@@ -1,29 +1,65 @@
 // components/sources/explore/SyncPanel.tsx
-// Right sidebar panel — shows selected resources and "Create sync" CTA
-// Palantir Foundry style: empty state with big ⊕, or resource list + create button
+// Right sidebar panel — "Resources to sync into Foundry"
+//
+// v3.0:
+// - Shows output folder path with ✏️ edit button
+// - Edit opens ProjectLocationPicker modal to change folder
+// - If no output folder → blocks sync, shows prompt to select one
+// - Existing dataset detection (orange warning)
+// - Disabled button when all datasets already exist
 
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { SourceResource } from './ExploreSource';
 
 interface SyncPanelProps {
   selectedResources: SourceResource[];
   outputFolder: string | null;
+  outputFolderInfo?: { projectId: string; folderId: string; folderPath: string } | null;
+  onOutputFolderChange?: (folder: { projectId: string; folderId: string; folderPath: string }) => void;
   onRemoveResource: (resourceId: string) => void;
   onCreateSync: () => void;
   isSyncing: boolean;
+  existingDatasets?: Set<string>;
+  userId?: string;
 }
 
 export default function SyncPanel({
   selectedResources,
   outputFolder,
+  outputFolderInfo,
+  onOutputFolderChange,
   onRemoveResource,
   onCreateSync,
   isSyncing,
+  existingDatasets,
+  userId,
 }: SyncPanelProps) {
+  const [showFolderPicker, setShowFolderPicker] = useState(false);
+
   const count = selectedResources.length;
+  const allExist = existingDatasets && count > 0 &&
+    selectedResources.every(r => existingDatasets.has(r.name));
+  const newCount = existingDatasets
+    ? selectedResources.filter(r => !existingDatasets.has(r.name)).length
+    : count;
+
+  const hasOutputFolder = !!(outputFolderInfo?.projectId && outputFolderInfo?.folderId);
+  const folderDisplay = outputFolderInfo?.folderPath || outputFolder || null;
+
+  const handlePickerSelect = (loc: LocationSelection) => {
+    onOutputFolderChange?.({
+      projectId: loc.projectId,
+      folderId: loc.folderId || '',
+      folderPath: loc.folderPath,
+    });
+    setShowFolderPicker(false);
+  };
 
   return (
     <div className={styles.expSyncPanel}>
@@ -39,30 +75,46 @@ export default function SyncPanel({
               <line x1="8" y1="12" x2="16" y2="12" />
             </svg>
           </div>
-          <h4 className={styles.expSyncEmptyTitle}>Añade recursos para crear un Sync</h4>
+          <h4 className={styles.expSyncEmptyTitle}>Add resources to create a Sync</h4>
           <p className={styles.expSyncEmptyDesc}>
-            Un Sync sincroniza datos entre un sistema source externo y la plataforma.
-            Añade recursos aquí para comenzar el proceso de creación del Sync.
+            A Sync synchronizes data between an external source system and the platform.
+            Add resources here to start the Sync creation process.
           </p>
         </div>
       ) : (
         /* ── Resources selected ── */
         <div className={styles.expSyncContent}>
           <p className={styles.expSyncInstruction}>
-            Para completar la sincronización de datos en la plataforma, crea un Sync.
+            To complete synchronizing the data into Foundry, create a Sync.
           </p>
 
-          <button
-            className={styles.expSyncCreateBtn}
-            onClick={onCreateSync}
-            disabled={isSyncing}
-          >
-            {isSyncing
-              ? 'Sincronizando…'
-              : `Crear sync para ${count} dataset${count !== 1 ? 's' : ''}`
-            }
-          </button>
+          {/* ── Sync button ── */}
+          {hasOutputFolder ? (
+            <button
+              className={styles.expSyncCreateBtn}
+              onClick={onCreateSync}
+              disabled={isSyncing || !!allExist}
+              style={allExist ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+            >
+              {isSyncing
+                ? 'Syncing…'
+                : allExist
+                  ? 'All datasets already synced'
+                  : `Create sync for ${newCount} dataset${newCount !== 1 ? 's' : ''}`
+              }
+            </button>
+          ) : (
+            /* No output folder — show prompt */
+            <button
+              className={styles.expSyncCreateBtn}
+              onClick={() => setShowFolderPicker(true)}
+              style={{ background: '#c87619' }}
+            >
+              Select output folder to continue
+            </button>
+          )}
 
+          {/* ── Toggle ── */}
           <div className={styles.expSyncToggleRow}>
             <div className={styles.expSyncToggle}>
               <div className={`${styles.expSyncToggleTrack} ${styles.expSyncToggleOn}`}>
@@ -72,51 +124,111 @@ export default function SyncPanel({
             <span className={styles.expSyncToggleLabel}>Run syncs after creating</span>
           </div>
 
-          {outputFolder && (
-            <p className={styles.expSyncFolderNote}>
-              Los nuevos syncs se colocarán en <strong>{outputFolder}</strong>
+          {/* ── Output folder display ── */}
+          {folderDisplay ? (
+            <p style={{
+              fontSize: 12, color: '#8a9ba8', margin: '8px 0 0', lineHeight: 1.5,
+              padding: '8px 10px', background: '#f7f8fa', borderRadius: 4,
+              border: '1px solid #eff1f3',
+            }}>
+              New syncs will be placed in{' '}
+              <strong style={{ color: '#5c7080', wordBreak: 'break-all' }}>{folderDisplay}</strong>.
+              {onOutputFolderChange && (
+                <span
+                  role="button" tabIndex={0}
+                  onClick={() => setShowFolderPicker(true)}
+                  style={{
+                    marginLeft: 6, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                    width: 18, height: 18, borderRadius: 3, border: '1px solid #dce0e5',
+                    color: '#5c7080', fontSize: 11, cursor: 'pointer', verticalAlign: 'middle',
+                    background: '#fff',
+                  }}
+                  title="Change output folder"
+                >
+                  ✏
+                </span>
+              )}
+            </p>
+          ) : (
+            <p style={{
+              fontSize: 12, color: '#c87619', margin: '8px 0 0', lineHeight: 1.5,
+              padding: '8px 10px', background: '#fef6e7', borderRadius: 4,
+              border: '1px solid #f5deb3',
+            }}>
+              ⚠ No output folder configured. Select a folder where synced datasets will be stored.
+              <span
+                role="button" tabIndex={0}
+                onClick={() => setShowFolderPicker(true)}
+                style={{
+                  display: 'inline-block', marginLeft: 4, color: '#2d72d2',
+                  textDecoration: 'underline', cursor: 'pointer',
+                }}
+              >
+                Choose folder
+              </span>
             </p>
           )}
 
           <div className={styles.expSyncDivider} />
 
-          {/* Resource list */}
+          {/* ── Resource list ── */}
           <div className={styles.expSyncList}>
-            {selectedResources.map(resource => (
-              <div key={resource.id} className={styles.expSyncItem}>
-                <div className={styles.expSyncItemIcon}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                    <rect x="2" y="3" width="20" height="18" rx="2" />
-                  </svg>
+            {selectedResources.map(resource => {
+              const isExisting = existingDatasets?.has(resource.name);
+              return (
+                <div key={resource.id} className={styles.expSyncItem}>
+                  <div className={styles.expSyncItemIcon}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                      <rect x="2" y="3" width="20" height="18" rx="2" />
+                    </svg>
+                  </div>
+                  <div className={styles.expSyncItemInfo}>
+                    <span className={styles.expSyncItemName}>
+                      &quot;{resource.path.includes('.') ? resource.path.split('.')[0] : 'public'}&quot;.&quot;{resource.name}&quot;
+                    </span>
+                    {isExisting && (
+                      <span style={{
+                        display: 'block', fontSize: 11, color: '#c87619', lineHeight: 1.4,
+                        marginTop: 4,
+                      }}>
+                        Detected an existing dataset with the same name in{' '}
+                        {folderDisplay || '/Sources'}.{' '}
+                        Each dataset only needs to be synced into Foundry once.
+                      </span>
+                    )}
+                    {!isExisting && resource.path && (
+                      <span className={styles.expSyncItemPath}>{resource.path}</span>
+                    )}
+                  </div>
+                  <button className={styles.expSyncItemEdit} title="Edit">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                    </svg>
+                  </button>
+                  <button className={styles.expSyncItemRemove} onClick={() => onRemoveResource(resource.id)} title="Remove">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <circle cx="12" cy="12" r="10" />
+                      <line x1="15" y1="9" x2="9" y2="15" />
+                      <line x1="9" y1="9" x2="15" y2="15" />
+                    </svg>
+                  </button>
                 </div>
-                <div className={styles.expSyncItemInfo}>
-                  <span className={styles.expSyncItemName}>{resource.name}</span>
-                  <span className={styles.expSyncItemPath}>{resource.path}</span>
-                </div>
-                <button
-                  className={styles.expSyncItemEdit}
-                  title="Editar"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                  </svg>
-                </button>
-                <button
-                  className={styles.expSyncItemRemove}
-                  onClick={() => onRemoveResource(resource.id)}
-                  title="Eliminar"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="15" y1="9" x2="9" y2="15" />
-                    <line x1="9" y1="9" x2="15" y2="15" />
-                  </svg>
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
+      )}
+
+      {/* ── Folder Picker Modal ── */}
+      {showFolderPicker && userId && typeof document !== 'undefined' && createPortal(
+        <ProjectLocationPicker
+          userId={userId}
+          title="Select output folder for syncs"
+          onSelect={handlePickerSelect}
+          onClose={() => setShowFolderPicker(false)}
+        />,
+        document.body
       )}
     </div>
   );

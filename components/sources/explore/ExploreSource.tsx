@@ -1,11 +1,17 @@
 // components/sources/explore/ExploreSource.tsx
-// "Explore source" tab — 3-panel Foundry layout
-// Left: folder/path selector | Center: resource preview table | Right: SyncPanel
-// Resources load asynchronously; skeletons shown while connecting
+// "Explore source" tab — Palantir Foundry layout v3.0
+//
+// v3.0 FIXES:
+// - NO nested buttons (hydration error fix)
+// - Skeleton shimmer rows in CENTER while loading (not left sidebar)
+// - Tables show in CENTER table, tree in LEFT sidebar
+// - Existing dataset detection in SyncPanel (warning message)
+// - Preview always unlocked once resources are loaded
+// - Info banner at top
 
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import SyncPanel from './SyncPanel';
 
@@ -24,11 +30,16 @@ export interface SourceResource {
 
 interface ExploreSourceProps {
   serviceName: string;
+  serviceId: string;
   resources: SourceResource[];
   isLoading: boolean;
   outputFolder: string | null;
+  outputFolderInfo?: { projectId: string; folderId: string; folderPath: string } | null;
+  onOutputFolderChange?: (folder: { projectId: string; folderId: string; folderPath: string }) => void;
   onCreateSync: (resourceIds: string[]) => void;
   isSyncing: boolean;
+  credentialId?: string | null;
+  userId?: string;
 }
 
 // ============================================================================
@@ -37,222 +48,475 @@ interface ExploreSourceProps {
 
 export default function ExploreSource({
   serviceName,
+  serviceId,
   resources,
   isLoading,
   outputFolder,
+  outputFolderInfo,
+  onOutputFolderChange,
   onCreateSync,
   isSyncing,
+  credentialId,
+  userId,
 }: ExploreSourceProps) {
-  const [filter, setFilter] = useState('');
+  const [treeFilter, setTreeFilter] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [sortField, setSortField] = useState<'name' | 'path' | 'size' | 'lastUpdated'>('name');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [previewResource, setPreviewResource] = useState<SourceResource | null>(null);
+  const [previewData, setPreviewData] = useState<{ columns: { name: string; type: string }[]; rows: Record<string, any>[]; totalRows: number } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [collapsedSchemas, setCollapsedSchemas] = useState<Set<string>>(new Set());
+  const [existingDatasets, setExistingDatasets] = useState<Set<string>>(new Set());
 
-  // Filter + sort
-  const filtered = useMemo(() => {
-    let list = resources;
-    if (filter.trim()) {
-      const q = filter.toLowerCase();
-      list = list.filter(r => r.name.toLowerCase().includes(q) || r.path.toLowerCase().includes(q));
-    }
-    return [...list].sort((a, b) => {
-      const va = a[sortField];
-      const vb = b[sortField];
-      return sortDir === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
+  // Group resources by schema for tree
+  const resourceTree = useMemo(() => {
+    const tree: Record<string, SourceResource[]> = {};
+    const q = treeFilter.toLowerCase();
+    resources.forEach(r => {
+      if (q && !r.name.toLowerCase().includes(q) && !r.path.toLowerCase().includes(q)) return;
+      const parts = r.path.split('.');
+      const schema = parts.length > 1 ? parts[0] : 'root';
+      if (!tree[schema]) tree[schema] = [];
+      tree[schema].push(r);
     });
-  }, [resources, filter, sortField, sortDir]);
+    return tree;
+  }, [resources, treeFilter]);
+
+  // Filter resources for center table
+  const filteredResources = useMemo(() => {
+    if (!treeFilter.trim()) return resources;
+    const q = treeFilter.toLowerCase();
+    return resources.filter(r => r.name.toLowerCase().includes(q) || r.path.toLowerCase().includes(q));
+  }, [resources, treeFilter]);
 
   const selectedResources = useMemo(
     () => resources.filter(r => selectedIds.has(r.id)),
     [resources, selectedIds]
   );
 
-  const toggleSort = (field: typeof sortField) => {
-    if (sortField === field) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
-    else { setSortField(field); setSortDir('asc'); }
-  };
+  // Check existing datasets on load
+  useEffect(() => {
+    if (!userId || !credentialId || resources.length === 0) return;
+    const checkExisting = async () => {
+      try {
+        const resp = await fetch(`/api/datasets?userId=${userId}&credentialId=${credentialId}`);
+        if (resp.ok) {
+          const data = await resp.json();
+          const names = new Set<string>((data.datasets || []).map((d: any) => d.name));
+          setExistingDatasets(names);
+        }
+      } catch { /* ignore */ }
+    };
+    checkExisting();
+  }, [userId, credentialId, resources.length]);
 
-  const toggleResource = (id: string) => {
+  const toggleAddToSync = useCallback((resource: SourceResource) => {
     setSelectedIds(prev => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(resource.id)) next.delete(resource.id);
+      else next.add(resource.id);
       return next;
     });
-  };
+  }, []);
 
-  const removeResource = (id: string) => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
-  };
+  const removeResource = useCallback((id: string) => {
+    setSelectedIds(prev => { const next = new Set(prev); next.delete(id); return next; });
+  }, []);
 
-  const handleCreateSync = () => {
+  const handleCreateSync = useCallback(() => {
     onCreateSync(Array.from(selectedIds));
-  };
+  }, [selectedIds, onCreateSync]);
+
+  const toggleSchema = useCallback((schema: string) => {
+    setCollapsedSchemas(prev => {
+      const next = new Set(prev);
+      if (next.has(schema)) next.delete(schema); else next.add(schema);
+      return next;
+    });
+  }, []);
+
+  // Preview resource data
+  const handlePreviewResource = useCallback(async (resource: SourceResource) => {
+    setPreviewResource(resource);
+    setPreviewData(null);
+    if (!credentialId || !userId) return;
+
+    setPreviewLoading(true);
+    try {
+      const resp = await fetch(`/api/datasets?userId=${userId}&credentialId=${credentialId}`);
+      if (resp.ok) {
+        const data = await resp.json();
+        const match = (data.datasets || []).find((d: any) =>
+          d.name === resource.name || d.name === resource.path
+        );
+        if (match) {
+          const rowResp = await fetch(`/api/datasets?userId=${userId}&datasetId=${match.id}&rows=true&pageSize=100`);
+          if (rowResp.ok) {
+            const rowData = await rowResp.json();
+            const schema = rowData.dataset?.schema || [];
+            const rows = (rowData.rows || []).map((r: any) => r.data || r);
+            setPreviewData({
+              columns: schema.map((col: any) => ({ name: col.name, type: col.type || 'STRING' })),
+              rows, totalRows: rowData.totalRows || rows.length,
+            });
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[ExploreSource] Preview fetch failed:', err);
+    } finally {
+      setPreviewLoading(false);
+    }
+  }, [credentialId, userId]);
 
   // ============================================================================
   // RENDER
   // ============================================================================
 
   return (
-    <div className={styles.expLayout}>
-      {/* ══ LEFT SIDEBAR ══ */}
-      <aside className={styles.expLeftSidebar}>
-        <h4 className={styles.expLeftTitle}>Explorar este source</h4>
-        <p className={styles.expLeftDesc}>
-          Estás previsualizando recursos del sistema remoto que aún no han sido sincronizados.
-          Añade los archivos deseados a un sync para importarlos.
-        </p>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      {/* ── Info banner ── */}
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 8, padding: '8px 20px',
+        background: '#eef5ff', borderBottom: '1px solid rgba(45,114,210,0.12)',
+        fontSize: 13, color: '#2d72d2', flexShrink: 0,
+      }}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+          <circle cx="12" cy="12" r="10" fill="#2d72d2" opacity="0.15" />
+          <path d="M12 8v4M12 16h.01" stroke="#2d72d2" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+        You are previewing resources on the remote system that have not been synced to Foundry yet.
+        Start by selecting resources from the resource list and then create a sync to import the data.
+      </div>
 
-        <div className={styles.expFolderSection}>
-          <div className={styles.expFolderLabel}>
-            <span className={styles.expFolderNumber}>1</span>
-            <span>Seleccionar carpeta</span>
-          </div>
-          <div className={styles.expFolderInput}>
-            <input type="text" value="/" readOnly className={styles.expFolderPath} />
-            <span className={styles.expFolderCheck}>✓</span>
-          </div>
-          <div className={styles.expFolderTree}>
-            <div className={styles.expFolderTreeItem + ' ' + styles.expFolderTreeItemActive}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" className={styles.expFolderTreeIcon}>
-                <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
-              </svg>
-              <span>/</span>
+      {/* ── 3-panel layout ── */}
+      <div className={styles.expLayout}>
+
+        {/* ══ LEFT — Previewing source tree ══ */}
+        <aside className={styles.expLeftSidebar} style={{ padding: 0 }}>
+          {/* Header */}
+          <div style={{ padding: '14px 16px', borderBottom: '1px solid #eff1f3' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+              <span style={{ fontWeight: 600, fontSize: 14, color: '#1c2127' }}>Previewing source</span>
+              <span style={{
+                display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 10px',
+                border: '1px solid #dce0e5', borderRadius: 3, background: '#fff',
+                color: '#5c7080', fontSize: 12, fontWeight: 500, cursor: 'pointer',
+              }}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M23 4v6h-6M1 20v-6h6" />
+                  <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" />
+                </svg>
+                Refresh
+              </span>
             </div>
-          </div>
-        </div>
-      </aside>
-
-      {/* ══ CENTER PREVIEW ══ */}
-      <main className={styles.expCenter}>
-        <div className={styles.expPreviewHeader}>
-          <div className={styles.expPreviewLabel}>
-            <span className={styles.expPreviewNumber}>2</span>
-            <span className={styles.expPreviewTitle}>Preview</span>
-          </div>
-          <div className={styles.expPreviewActions}>
-            <span className={styles.expPreviewMeta}>
-              Create a sync with <span className={styles.expPreviewBadge}>📁 root</span> and <span className={styles.expPreviewBadge}>🔽 0 filters</span>
-            </span>
-            <button
-              className={styles.expAddSyncBtn}
-              onClick={() => {
-                // Select all visible resources
-                const allIds = new Set(filtered.map(r => r.id));
-                setSelectedIds(allIds);
-              }}
-            >
-              Add sync →
-            </button>
-          </div>
-        </div>
-
-        {/* Filter bar */}
-        <div className={styles.expFilterBar}>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-          </svg>
-          <input
-            type="text"
-            placeholder="Filter files..."
-            value={filter}
-            onChange={e => setFilter(e.target.value)}
-            className={styles.expFilterInput}
-          />
-        </div>
-
-        {/* Table */}
-        <div className={styles.expTable}>
-          <div className={styles.expTableHead}>
-            <span className={styles.expColAdd}></span>
-            <button className={styles.expColName} onClick={() => toggleSort('name')}>
-              NAME {sortField === 'name' && (sortDir === 'asc' ? '▲' : '▼')}
-            </button>
-            <button className={styles.expColPath} onClick={() => toggleSort('path')}>
-              PATH {sortField === 'path' && (sortDir === 'asc' ? '▲' : '▼')}
-            </button>
-            <button className={styles.expColSize} onClick={() => toggleSort('size')}>
-              SIZE {sortField === 'size' && (sortDir === 'asc' ? '▲' : '▼')}
-            </button>
-            <button className={styles.expColUpdated} onClick={() => toggleSort('lastUpdated')}>
-              LAST UPDATED {sortField === 'lastUpdated' && (sortDir === 'asc' ? '▲' : '▼')}
-            </button>
+            <p style={{ fontSize: 12, color: '#8a9ba8', margin: 0, lineHeight: 1.5 }}>
+              These resources are a preview of what can be synced into Foundry.
+            </p>
           </div>
 
-          {isLoading ? (
-            /* ── Skeleton rows ── */
-            Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className={styles.expTableRow}>
-                <span className={styles.expColAdd} />
-                <span className={styles.expColName}><span className={styles.expSkeleton} style={{ width: `${60 + Math.random() * 80}px` }} /></span>
-                <span className={styles.expColPath}><span className={styles.expSkeleton} style={{ width: `${80 + Math.random() * 60}px` }} /></span>
-                <span className={styles.expColSize}><span className={styles.expSkeleton} style={{ width: '40px' }} /></span>
-                <span className={styles.expColUpdated}><span className={styles.expSkeleton} style={{ width: '100px' }} /></span>
+          {/* Search */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderBottom: '1px solid #eff1f3' }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a7b6c2" strokeWidth="2">
+              <circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" />
+            </svg>
+            <input type="text" placeholder="Filter by name…" value={treeFilter}
+              onChange={e => setTreeFilter(e.target.value)}
+              style={{ border: 'none', background: 'transparent', flex: 1, fontSize: 13, fontFamily: 'inherit', color: '#1c2127', outline: 'none' }}
+            />
+          </div>
+
+          {/* Tree */}
+          <div style={{ flex: 1, overflow: 'auto', padding: '4px 0' }}>
+            {isLoading ? (
+              <div style={{ padding: 20, textAlign: 'center', color: '#8a9ba8', fontSize: 12 }}>Connecting to source…</div>
+            ) : Object.keys(resourceTree).length === 0 ? (
+              <div style={{ padding: 20, textAlign: 'center', color: '#8a9ba8', fontSize: 12 }}>
+                {treeFilter ? 'No matching resources.' : 'No resources found.'}
               </div>
-            ))
-          ) : filtered.length === 0 ? (
-            <div className={styles.expTableEmpty}>
-              {resources.length === 0
-                ? 'Conectando al source… Los recursos aparecerán aquí.'
-                : 'No se encontraron recursos con ese filtro.'
-              }
-            </div>
-          ) : (
-            filtered.map(resource => {
-              const isSelected = selectedIds.has(resource.id);
+            ) : Object.entries(resourceTree).map(([schema, items]) => {
+              const isCollapsed = collapsedSchemas.has(schema);
               return (
-                <div
-                  key={resource.id}
-                  className={`${styles.expTableRow} ${isSelected ? styles.expTableRowSelected : ''}`}
-                >
-                  <span className={styles.expColAdd}>
-                    <button
-                      className={`${styles.expAddBtn} ${isSelected ? styles.expAddBtnActive : ''}`}
-                      onClick={() => toggleResource(resource.id)}
-                      title={isSelected ? 'Quitar del sync' : 'Añadir al sync'}
-                    >
-                      {isSelected ? (
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                      ) : (
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <circle cx="12" cy="12" r="10" />
-                          <line x1="12" y1="8" x2="12" y2="16" />
-                          <line x1="8" y1="12" x2="16" y2="12" />
-                        </svg>
-                      )}
-                    </button>
-                  </span>
-                  <span className={styles.expColName}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={styles.expResourceIcon}>
-                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                      <polyline points="14 2 14 8 20 8" />
+                <div key={schema}>
+                  {/* Schema folder — use div, not button, to avoid nesting */}
+                  <div
+                    onClick={() => toggleSchema(schema)}
+                    role="button" tabIndex={0}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 6, width: '100%',
+                      padding: '7px 16px', cursor: 'pointer', fontSize: 13, fontWeight: 500, color: '#1c2127',
+                    }}
+                  >
+                    <svg width="8" height="8" viewBox="0 0 8 8" fill="#5c7080"
+                      style={{ transition: 'transform 0.15s', transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}>
+                      <path d="M1 2l3 3.5L7 2" />
                     </svg>
-                    <span>{resource.name}</span>
-                  </span>
-                  <span className={styles.expColPath}>{resource.path}</span>
-                  <span className={styles.expColSize}>{resource.size}</span>
-                  <span className={styles.expColUpdated}>{resource.lastUpdated}</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="#a7b6c2">
+                      <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+                    </svg>
+                    <span style={{ flex: 1 }}>{schema}</span>
+                    {/* ⊕ for schema — separate click zone, NOT nested button */}
+                    <span
+                      onClick={e => { e.stopPropagation(); items.forEach(item => toggleAddToSync(item)); }}
+                      role="button" tabIndex={0}
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: '50%', color: '#8a9ba8', cursor: 'pointer', flexShrink: 0 }}
+                      title="Add all to sync"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                        <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" />
+                      </svg>
+                    </span>
+                  </div>
+
+                  {/* Items under schema */}
+                  {!isCollapsed && items.map(item => {
+                    const isActive = previewResource?.id === item.id;
+                    const isInSync = selectedIds.has(item.id);
+                    return (
+                      <div key={item.id}
+                        onClick={() => handlePreviewResource(item)}
+                        style={{
+                          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                          padding: '6px 16px 6px 42px', cursor: 'pointer',
+                          background: isActive ? '#eef5ff' : 'transparent',
+                          borderLeft: isActive ? '3px solid #2d72d2' : '3px solid transparent',
+                          transition: 'background 0.1s',
+                        }}
+                      >
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1c2127', minWidth: 0 }}>
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill={isActive ? '#2d72d2' : '#8a9ba8'} style={{ flexShrink: 0 }}>
+                            <rect x="2" y="3" width="20" height="18" rx="2" />
+                          </svg>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
+                        </span>
+                        <span
+                          onClick={e => { e.stopPropagation(); toggleAddToSync(item); }}
+                          role="button" tabIndex={0}
+                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: '50%', color: isInSync ? '#238551' : '#8a9ba8', cursor: 'pointer', flexShrink: 0 }}
+                          title={isInSync ? 'Remove from sync' : 'Add to sync'}
+                        >
+                          {isInSync ? (
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#238551" strokeWidth="2.5"><polyline points="20 6 9 17 4 12" /></svg>
+                          ) : (
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               );
-            })
-          )}
-        </div>
-      </main>
+            })}
+          </div>
+        </aside>
 
-      {/* ══ RIGHT PANEL ══ */}
-      <SyncPanel
-        selectedResources={selectedResources}
-        outputFolder={outputFolder}
-        onRemoveResource={removeResource}
-        onCreateSync={handleCreateSync}
-        isSyncing={isSyncing}
-      />
+        {/* ══ CENTER — Preview area ══ */}
+        <main className={styles.expCenter} style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+
+          {/* Loading state — skeleton rows in center */}
+          {isLoading ? (
+            <div style={{ flex: 1 }}>
+              <div style={{
+                display: 'grid', gridTemplateColumns: '40px 1fr 1fr 80px 140px',
+                padding: '8px 16px', fontSize: 11, fontWeight: 600, textTransform: 'uppercase',
+                letterSpacing: '0.05em', color: '#5c7080', borderBottom: '1px solid #dce0e5', background: '#f7f8fa',
+              }}>
+                <span></span><span>NAME</span><span>PATH</span><span>SIZE</span><span>LAST UPDATED</span>
+              </div>
+              {Array.from({ length: 8 }).map((_, i) => (
+                <div key={i} style={{
+                  display: 'grid', gridTemplateColumns: '40px 1fr 1fr 80px 140px',
+                  padding: '10px 16px', borderBottom: '1px solid #eff1f3', alignItems: 'center',
+                }}>
+                  <span />
+                  <span><span className={styles.expSkeleton} style={{ width: `${60 + Math.random() * 80}px` }} /></span>
+                  <span><span className={styles.expSkeleton} style={{ width: `${80 + Math.random() * 60}px` }} /></span>
+                  <span><span className={styles.expSkeleton} style={{ width: '40px' }} /></span>
+                  <span><span className={styles.expSkeleton} style={{ width: '100px' }} /></span>
+                </div>
+              ))}
+            </div>
+          ) : !previewResource ? (
+            /* ── No resource selected: show table list OR empty ── */
+            resources.length > 0 ? (
+              <>
+                {/* Header */}
+                <div style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                  padding: '10px 16px', borderBottom: '1px solid #dce0e5', background: '#fff', flexShrink: 0,
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, color: '#1c2127' }}>
+                    <span style={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      width: 20, height: 20, borderRadius: '50%', background: '#e1e8ed', color: '#5c7080', fontSize: 11, fontWeight: 700,
+                    }}>2</span>
+                    Preview
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span style={{ fontSize: 12, color: '#8a9ba8' }}>{filteredResources.length} resource{filteredResources.length !== 1 ? 's' : ''} found</span>
+                    <button className={styles.expAddSyncBtn}
+                      onClick={() => setSelectedIds(new Set(filteredResources.map(r => r.id)))}>
+                      Add sync →
+                    </button>
+                  </div>
+                </div>
+
+                {/* Filter bar */}
+                <div className={styles.expFilterBar}>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+                  </svg>
+                  <input type="text" placeholder="Filter files..." value={treeFilter}
+                    onChange={e => setTreeFilter(e.target.value)} className={styles.expFilterInput} />
+                </div>
+
+                {/* Resource table */}
+                <div className={styles.expTable}>
+                  <div className={styles.expTableHead}>
+                    <span></span><span>NAME</span><span>PATH</span><span>SIZE</span><span>LAST UPDATED</span>
+                  </div>
+                  {filteredResources.map(resource => {
+                    const isSelected = selectedIds.has(resource.id);
+                    return (
+                      <div key={resource.id}
+                        className={`${styles.expTableRow} ${isSelected ? styles.expTableRowSelected : ''}`}
+                        onClick={() => handlePreviewResource(resource)}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        <span className={styles.expColAdd}>
+                          <span
+                            role="button" tabIndex={0}
+                            className={`${styles.expAddBtn} ${isSelected ? styles.expAddBtnActive : ''}`}
+                            onClick={e => { e.stopPropagation(); toggleAddToSync(resource); }}
+                            title={isSelected ? 'Remove' : 'Add to sync'}
+                          >
+                            {isSelected ? (
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="20 6 9 17 4 12" /></svg>
+                            ) : (
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
+                            )}
+                          </span>
+                        </span>
+                        <span className={styles.expColName}>
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={styles.expResourceIcon}>
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                            <polyline points="14 2 14 8 20 8" />
+                          </svg>
+                          <span>{resource.name}</span>
+                        </span>
+                        <span className={styles.expColPath}>{resource.path}</span>
+                        <span className={styles.expColSize}>{resource.size}</span>
+                        <span className={styles.expColUpdated}>{resource.lastUpdated}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              /* Empty state */
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 40, textAlign: 'center' }}>
+                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#bfccd6" strokeWidth="1" style={{ marginBottom: 16 }}>
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" /><path d="M9 15l2 2 4-4" />
+                </svg>
+                <h3 style={{ fontSize: 16, fontWeight: 600, color: '#1c2127', margin: '0 0 8px' }}>Select a resource to preview data</h3>
+                <p style={{ fontSize: 13, color: '#8a9ba8', margin: 0, maxWidth: 400, lineHeight: 1.55 }}>
+                  Select a resource from the left sidebar to preview it here.
+                  To synchronize it into Foundry, start by clicking &quot;Add dataset to Sync&quot;.
+                </p>
+              </div>
+            )
+          ) : (
+            /* ── Resource selected: show preview ── */
+            <>
+              <div style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                padding: '10px 16px', borderBottom: '1px solid #dce0e5', background: '#fff', flexShrink: 0,
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button onClick={() => setPreviewResource(null)} style={{
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    width: 28, height: 28, border: 'none', borderRadius: 3, background: 'none',
+                    color: '#5c7080', cursor: 'pointer', fontSize: 16,
+                  }}>←</button>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="#5c7080"><rect x="2" y="3" width="20" height="18" rx="2" /></svg>
+                  <span style={{ fontSize: 14, fontWeight: 600, color: '#1c2127' }}>
+                    &quot;{previewResource.path.includes('.') ? previewResource.path.split('.')[0] : 'public'}&quot;.&quot;{previewResource.name}&quot;
+                  </span>
+                </div>
+                <button onClick={() => toggleAddToSync(previewResource)} style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
+                  padding: '7px 16px', borderRadius: 3, border: 'none',
+                  background: selectedIds.has(previewResource.id) ? '#238551' : '#2d72d2',
+                  color: '#fff', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
+                }}>
+                  {selectedIds.has(previewResource.id) ? 'Added to Sync ✓' : 'Add dataset to Sync →'}
+                </button>
+              </div>
+
+              <div style={{ flex: 1, overflow: 'auto', background: '#fff' }}>
+                {previewLoading ? (
+                  <div style={{ padding: 40, textAlign: 'center', color: '#8a9ba8', fontSize: 13 }}>Loading preview…</div>
+                ) : previewData && previewData.columns.length > 0 ? (
+                  <div style={{ overflow: 'auto', height: '100%' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: previewData.columns.length * 160 }}>
+                      <thead>
+                        <tr>
+                          <th style={{ position: 'sticky', top: 0, zIndex: 2, padding: '6px 12px', background: '#f7f8fa', borderBottom: '2px solid #dce0e5', textAlign: 'center', fontSize: 11, color: '#8a9ba8', fontWeight: 400, width: 40 }}>#</th>
+                          {previewData.columns.map(col => (
+                            <th key={col.name} style={{ position: 'sticky', top: 0, zIndex: 2, padding: '8px 12px', background: '#f7f8fa', borderBottom: '2px solid #dce0e5', textAlign: 'left', fontWeight: 600, color: '#1c2127' }}>
+                              <div>{col.name}</div>
+                              <div style={{ fontSize: 10, fontWeight: 500, color: '#8a9ba8', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{col.type}</div>
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {previewData.rows.map((row, i) => (
+                          <tr key={i} style={{ borderBottom: '1px solid #eff1f3' }}>
+                            <td style={{ padding: '6px 12px', color: '#8a9ba8', textAlign: 'center', fontSize: 11 }}>{i + 1}</td>
+                            {previewData.columns.map(col => (
+                              <td key={col.name} style={{ padding: '6px 12px', color: '#1c2127', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 300 }}>
+                                {row[col.name] != null ? String(row[col.name]) : ''}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <div style={{ padding: '8px 16px', fontSize: 12, color: '#8a9ba8', borderTop: '1px solid #eff1f3' }}>
+                      Showing {previewData.rows.length} of {previewData.totalRows} rows
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ padding: 24 }}>
+                    <div style={{ padding: '12px 16px', background: '#f7f8fa', borderRadius: 4, border: '1px solid #eff1f3', marginBottom: 16 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: '#1c2127', marginBottom: 4 }}>{previewResource.name}</div>
+                      <div style={{ fontSize: 12, color: '#8a9ba8' }}>{previewResource.path} · {previewResource.size} · {previewResource.lastUpdated}</div>
+                    </div>
+                    <div style={{ textAlign: 'center', padding: '32px 20px', color: '#8a9ba8', fontSize: 13 }}>
+                      <p style={{ margin: '0 0 8px', fontWeight: 500, color: '#5c7080' }}>No preview data available yet</p>
+                      <p style={{ margin: 0, fontSize: 12 }}>Create a sync to import this resource. Once synced, data will appear here.</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </main>
+
+        {/* ══ RIGHT — Sync Panel ══ */}
+        <SyncPanel
+          selectedResources={selectedResources}
+          outputFolder={outputFolder}
+          outputFolderInfo={outputFolderInfo || null}
+          onOutputFolderChange={onOutputFolderChange}
+          onRemoveResource={removeResource}
+          onCreateSync={handleCreateSync}
+          isSyncing={isSyncing}
+          existingDatasets={existingDatasets}
+          userId={userId}
+        />
+      </div>
     </div>
   );
 }

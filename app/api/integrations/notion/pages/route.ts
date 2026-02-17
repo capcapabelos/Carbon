@@ -1,26 +1,17 @@
 // app/api/integrations/notion/pages/route.ts
 /**
- * Notion Page Browser & Ingestion API
+ * Notion Page Browser & Ingestion API v2.0 — DATASETS PARADIGM
  *
- * Navigable page browser — browse workspace pages, drill into sub-pages,
- * select pages for content ingestion into data_signals.
+ * v2.0 CHANGES:
+ * - REPLACED data_signals writes with DatasetWriter (inline ingestion)
+ * - persistPageInline → DatasetWriter.writeDataset() with SNAPSHOT
+ * - Single dataset "notion_pages" per user
+ * - Accept outputFolder in PUT body and persist to connection data
+ * - FIX: Filter out pages with undefined/invalid IDs before extraction
  *
- * GET  /api/integrations/notion/pages?userId=xxx
- *   → Returns root-level pages/databases from workspace
- *
- * GET  /api/integrations/notion/pages?userId=xxx&parentId=abc123
- *   → Returns child pages of a specific parent page
- *
- * GET  /api/integrations/notion/pages?userId=xxx&query=design
- *   → Searches workspace for pages matching query
- *
- * PUT  /api/integrations/notion/pages
- *   → Saves page selection and triggers content ingestion
- *
- * POST /api/integrations/notion/pages
- *   → Force re-discovery (clear cached page catalog)
- *
- * v1.0: Page browser with hierarchical navigation + inline ingestion
+ * GET  → Browse workspace pages / search
+ * PUT  → Save selection + ingest via DatasetWriter
+ * POST → Force re-discovery (clear cache)
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -28,6 +19,7 @@ import { createClient } from '@supabase/supabase-js';
 import { Queue } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import { NotionAdapter } from '@/lib/workers/adapters/cloud/notion-adapter';
+import { DatasetWriter, ColumnSchema } from '@/lib/workers/polling/dataset-writer';
 import { prepareForPersist } from '@/lib/workers/utils/content-cleaner';
 
 const supabaseAdmin = createClient(
@@ -40,9 +32,20 @@ const supabaseAdmin = createClient(
 // ============================================================================
 
 const NOTION_QUEUE = 'notion-polling';
-const PAGE_CATALOG_TTL = 10 * 60 * 1000;  // 10 min cache
-const MAX_INLINE_INGEST = 30;               // Max pages to ingest inline (vs via worker)
-const MAX_CONTENT_LENGTH = 15_000;
+const PAGE_CATALOG_TTL = 10 * 60 * 1000;
+const MAX_INLINE_INGEST = 30;
+const DATASET_NAME = 'notion_pages';
+
+const NOTION_SCHEMA: ColumnSchema[] = [
+  { name: 'page_id', type: 'string', nullable: false },
+  { name: 'title', type: 'string', nullable: false },
+  { name: 'content', type: 'string', nullable: true },
+  { name: 'word_count', type: 'integer', nullable: false },
+  { name: 'last_edited_at', type: 'datetime', nullable: true },
+  { name: 'url', type: 'string', nullable: true },
+  { name: 'block_count', type: 'integer', nullable: true },
+  { name: 'sub_pages', type: 'integer', nullable: true },
+];
 
 // ============================================================================
 // TYPES
@@ -106,8 +109,29 @@ async function updateConnectionData(
     .eq('service_type', 'notion');
 }
 
+function buildPageRow(doc: {
+  pageId: string; title: string; content: string;
+  wordCount: number; metadata: Record<string, any>;
+}): Record<string, any> {
+  const { content: cleanContent } = prepareForPersist(
+    'Notion', 'page', doc.content,
+    { word_count: doc.wordCount, page_title: doc.title },
+    doc.wordCount
+  );
+  return {
+    page_id: doc.pageId,
+    title: doc.title,
+    content: cleanContent,
+    word_count: doc.wordCount,
+    last_edited_at: doc.metadata?.lastEditedAt || null,
+    url: doc.metadata?.url || null,
+    block_count: doc.metadata?.block_count || 0,
+    sub_pages: doc.metadata?.sub_pages || 0,
+  };
+}
+
 // ============================================================================
-// GET — Browse pages
+// GET — Browse pages (UNCHANGED)
 // ============================================================================
 
 export async function GET(request: NextRequest) {
@@ -121,7 +145,6 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'userId required' }, { status: 400 });
     }
 
-    // 1. Get connection
     const conn = await getNotionConnection(userId);
     if (!conn) {
       return NextResponse.json(
@@ -130,14 +153,12 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // 2. If browsing root AND we have a fresh catalog, use it
+    // Use cached catalog for root
     if (!parentId && !query && !cursor && conn.data.page_catalog) {
       const discoveredAt = conn.data.discovered_at;
       const catalogAge = discoveredAt ? Date.now() - new Date(discoveredAt).getTime() : Infinity;
 
       if (catalogAge < PAGE_CATALOG_TTL) {
-        console.log(`[Notion Pages] Using cached catalog (${conn.data.page_catalog.length} pages)`);
-
         return NextResponse.json({
           status: 'ready',
           pages: conn.data.page_catalog,
@@ -150,7 +171,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // 3. Live search/browse
+    // Live search/browse
     const adapter = new NotionAdapter();
     await adapter.connect({
       accessToken: conn.accessToken,
@@ -158,27 +179,17 @@ export async function GET(request: NextRequest) {
       workspaceName: conn.workspaceName,
     });
 
-    console.log(`[Notion Pages] Browsing ${parentId ? `children of ${parentId}` : 'workspace root'}...`);
-
     const result = await adapter.searchPages({
-      parentId,
-      query,
-      cursor,
-      pageSize: 50,
+      parentId, query, cursor, pageSize: 50,
     });
 
-    // If root browse, cache the catalog
+    // Cache root catalog
     if (!parentId && !query && !cursor) {
       await updateConnectionData(userId, {
-        page_catalog: result.pages.map(p => ({
-          id: p.id,
-          title: p.title,
-          type: p.type,
-          icon: p.icon,
-          parentType: p.parentType,
-          parentId: p.parentId,
-          lastEditedAt: p.lastEditedAt,
-          hasChildren: p.hasChildren,
+        page_catalog: result.pages.map((p: any) => ({
+          id: p.id, title: p.title, type: p.type, icon: p.icon,
+          parentType: p.parentType, parentId: p.parentId,
+          lastEditedAt: p.lastEditedAt, hasChildren: p.hasChildren,
         })),
         discovered_at: new Date().toISOString(),
         discovery_status: 'complete',
@@ -197,17 +208,13 @@ export async function GET(request: NextRequest) {
       nextCursor: result.nextCursor,
       cached: false,
     });
-
   } catch (err: any) {
-    console.error('[Notion Pages] GET error:', err);
-
     if (err.message?.includes('unauthorized')) {
       return NextResponse.json(
         { status: 'expired', error: 'Notion token expired. Please reconnect.' },
         { status: 401 },
       );
     }
-
     return NextResponse.json(
       { status: 'error', error: err.message || 'Browse failed' },
       { status: 500 },
@@ -216,25 +223,24 @@ export async function GET(request: NextRequest) {
 }
 
 // ============================================================================
-// PUT — Save selection and trigger ingestion
+// PUT — Save selection and ingest via DatasetWriter (v2.0)
 // ============================================================================
 
 export async function PUT(request: NextRequest) {
   try {
     const body = await request.json();
-    const { userId, selectedPages } = body as {
+    const { userId, selectedPages, outputFolder } = body as {
       userId: string;
       selectedPages: SelectedPage[];
+      outputFolder?: { projectId: string; folderId: string; folderPath?: string };
     };
 
     if (!userId) {
       return NextResponse.json({ error: 'userId required' }, { status: 400 });
     }
-
     if (!Array.isArray(selectedPages) || selectedPages.length === 0) {
       return NextResponse.json({ error: 'selectedPages[] required' }, { status: 400 });
     }
-
     if (selectedPages.length > 100) {
       return NextResponse.json(
         { error: `Maximum 100 pages allowed. You selected ${selectedPages.length}.` },
@@ -248,24 +254,34 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: 'Notion not connected.' }, { status: 401 });
     }
 
-    // 2. Save selection immediately
+    // 2. Persist outputFolder to connection data if provided
+    if (outputFolder && !conn.data.output_folder) {
+      await updateConnectionData(userId, { output_folder: outputFolder });
+      conn.data.output_folder = outputFolder;
+    }
+
+    // 3. Save selection
     await updateConnectionData(userId, {
       selected_pages: selectedPages.map(p => ({
-        id: p.id,
-        title: p.title,
-        type: p.type,
-        icon: p.icon,
+        id: p.id, title: p.title, type: p.type, icon: p.icon,
       })),
       pages_selected_at: new Date().toISOString(),
       ingestion_status: 'in_progress',
     });
 
-    // 3. Ingest inline if small batch, else dispatch to worker
-    const pageIds = selectedPages.map(p => p.id);
+    // 4. Filter out pages with invalid IDs (FIX for undefined pageId bug)
+    const validPages = selectedPages.filter(p => p.id && p.id !== 'undefined' && p.id.length > 8);
+    if (validPages.length === 0) {
+      return NextResponse.json({
+        error: 'No valid page IDs found in selection. Please re-select pages.',
+      }, { status: 400 });
+    }
+
+    const pageIds = validPages.map(p => p.id);
 
     if (pageIds.length <= MAX_INLINE_INGEST) {
-      // ── INLINE INGESTION (fast, synchronous response) ──
-      console.log(`[Notion Ingest] Inline ingestion of ${pageIds.length} pages...`);
+      // ── INLINE INGESTION via DatasetWriter (v2.0) ──
+      console.log(`[Notion Ingest] Inline ingestion of ${pageIds.length} pages via DatasetWriter...`);
 
       const adapter = new NotionAdapter();
       await adapter.connect({
@@ -277,41 +293,48 @@ export async function PUT(request: NextRequest) {
       const extracted = await adapter.extractMultiplePages(pageIds);
       adapter.disconnect();
 
-      let pagesIngested = 0;
-      let errors = 0;
+      // Build dataset rows
+      const rows: Record<string, any>[] = [];
       const itemResults: Array<{
         id: string; title: string; words: number; success: boolean;
       }> = [];
 
       for (const doc of extracted) {
         try {
-          await persistPageInline(userId, doc);
-          pagesIngested++;
-          itemResults.push({
-            id: doc.pageId,
-            title: doc.title,
-            words: doc.wordCount,
-            success: true,
-          });
-        } catch (err: any) {
-          errors++;
-          itemResults.push({
-            id: doc.pageId,
-            title: doc.title,
-            words: 0,
-            success: false,
-          });
+          const row = buildPageRow(doc);
+          if (row.content && row.content.length >= 30) {
+            rows.push(row);
+            itemResults.push({ id: doc.pageId, title: doc.title, words: doc.wordCount, success: true });
+          } else {
+            itemResults.push({ id: doc.pageId, title: doc.title, words: 0, success: false });
+          }
+        } catch {
+          itemResults.push({ id: doc.pageId, title: doc.title, words: 0, success: false });
         }
       }
 
+      // Write to dataset via DatasetWriter
+      const writer = new DatasetWriter(userId, null, 'notion');
+      await writer.init(conn.data);
+
+      if (rows.length > 0 && writer.hasOutputFolder) {
+        await writer.writeDataset(DATASET_NAME, NOTION_SCHEMA, rows, 'SNAPSHOT', {
+          job_type: 'inline_ingest', pages_persisted: rows.length,
+        });
+        console.log(`[Notion Ingest] ✅ ${rows.length} pages → dataset`);
+      } else if (!writer.hasOutputFolder) {
+        console.warn(`[Notion Ingest] ⚠️ No output folder. ${rows.length} pages extracted but not persisted.`);
+      }
+
+      const pagesIngested = itemResults.filter(r => r.success).length;
+      const errors = itemResults.filter(r => !r.success).length;
+
       // Save ingestion results
       const ingestedPages = extracted
-        .filter((_, i) => itemResults[i].success)
+        .filter((_, i) => itemResults[i]?.success)
         .map(d => ({
-          pageId: d.pageId,
-          title: d.title,
-          lastEditedAt: d.metadata.lastEditedAt,
-          wordCount: d.wordCount,
+          pageId: d.pageId, title: d.title,
+          lastEditedAt: d.metadata.lastEditedAt, wordCount: d.wordCount,
         }));
 
       await updateConnectionData(userId, {
@@ -323,166 +346,80 @@ export async function PUT(request: NextRequest) {
           pagesRequested: pageIds.length,
           errors,
         },
-        // Enable scheduling
         last_full_sync: new Date().toISOString(),
         adaptive_interval_minutes: 45,
         sync_streak: { type: 'none', count: 0 },
       });
 
-      // Schedule first incremental sync
+      // Schedule incremental sync
       try {
         const queue = new Queue(NOTION_QUEUE, { connection: getRedisConnection() });
         await queue.add(`notion-first-sync-${userId}`, {
-          userId,
-          jobType: 'incremental_sync',
-          serviceType: 'notion',
+          userId, jobType: 'incremental_sync', serviceType: 'notion',
         }, {
           delay: 45 * 60 * 1000,
           jobId: `notion-incremental-${userId}`,
           priority: 3,
           removeOnComplete: true,
         });
-      } catch { /* scheduler will pick it up anyway */ }
-
-      console.log(`[Notion Ingest] ✅ ${pagesIngested} pages, ${errors} errors`);
+      } catch { /* scheduler will pick it up */ }
 
       return NextResponse.json({
         success: true,
         pagesIngested,
         totalErrors: errors,
         itemResults,
-        message: `${pagesIngested} page${pagesIngested !== 1 ? 's' : ''} learned.`,
+        message: `${pagesIngested} page${pagesIngested !== 1 ? 's' : ''} synced to dataset.`,
       });
 
     } else {
       // ── WORKER-BASED INGESTION (async for large batches) ──
       const queue = new Queue(NOTION_QUEUE, { connection: getRedisConnection() });
       await queue.add(`notion-ingest-${userId}`, {
-        userId,
-        jobType: 'ingest_pages',
-        pageIds,
-        serviceType: 'notion',
+        userId, jobType: 'ingest_pages', pageIds, serviceType: 'notion',
         triggeredAt: new Date().toISOString(),
-      }, {
-        priority: 1,
-        removeOnComplete: true,
-      });
+      }, { priority: 1, removeOnComplete: true });
 
       return NextResponse.json({
-        success: true,
-        async: true,
-        message: `${pageIds.length} pages queued for ingestion. This will complete in the background.`,
+        success: true, async: true,
+        message: `${pageIds.length} pages queued for ingestion.`,
       });
     }
-
   } catch (err: any) {
     console.error('[Notion Ingest] PUT error:', err);
-
     if (err.message?.includes('unauthorized')) {
-      return NextResponse.json({ error: 'Notion token expired. Please reconnect.' }, { status: 401 });
+      return NextResponse.json({ error: 'Notion token expired.' }, { status: 401 });
     }
-
     return NextResponse.json({ error: err.message || 'Ingestion failed' }, { status: 500 });
   }
 }
 
 // ============================================================================
-// INLINE PERSIST — Used during synchronous ingestion
-// ============================================================================
-
-async function persistPageInline(
-  userId: string,
-  doc: { pageId: string; title: string; content: string; wordCount: number; metadata: Record<string, any> }
-): Promise<void> {
-  const { content: cleanContent, summary, metadata: cleanMeta } = prepareForPersist(
-    'Notion', 'page', doc.content, {
-      ...doc.metadata,
-      word_count: doc.wordCount,
-      page_title: doc.title,
-    }, doc.wordCount
-  );
-
-  // Skip near-empty pages
-  if (cleanContent.length < 30) return;
-
-  const entities: Record<string, any> = {
-    people: [], organizations: [], dates: [], references: [],
-  };
-
-  const dateMatches = cleanContent.match(/\d{4}-\d{2}-\d{2}/g);
-  if (dateMatches) entities.dates = [...new Set(dateMatches)].slice(0, 10);
-
-  let richness = 5;
-  if (cleanContent.length > 1000) richness += 1;
-  if (cleanContent.length > 3000) richness += 1;
-  if (doc.wordCount > 500) richness += 1;
-  richness = Math.min(10, Math.max(1, richness));
-
-  // Source ID: notion:{userId}:page:{pageId}
-  const sourceId = `notion:${userId}:page:${doc.pageId}`;
-  const safe = doc.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').substring(0, 40);
-  const sourceTable = `notion_${safe || 'page'}`;
-
-  const { error } = await supabaseAdmin.from('data_signals').upsert({
-    user_id: userId,
-    source_table: sourceTable,
-    source_id: sourceId,
-    category: 'DOCUMENT',
-    richness_score: richness,
-    summary: doc.wordCount > 0 ? `"${doc.title}" — ${doc.wordCount} words` : summary,
-    raw_intent: 'Notion page sync',
-    entities,
-    extraction_confidence: 0.95,
-    raw_content: cleanContent,
-    status: 'indexed',
-    metadata: {
-      ...cleanMeta,
-      notion_page_id: doc.pageId,
-      notion_url: doc.metadata.url,
-    },
-  }, { onConflict: 'user_id, source_table, source_id' });
-
-  if (error && error.code !== '23505') throw error;
-}
-
-// ============================================================================
-// POST — Force re-discovery (clear catalog cache)
+// POST — Force re-discovery (UNCHANGED)
 // ============================================================================
 
 export async function POST(request: NextRequest) {
   try {
     const { userId } = await request.json();
-
     if (!userId) {
       return NextResponse.json({ error: 'userId required' }, { status: 400 });
     }
 
-    // Clear cached catalog
     await updateConnectionData(userId, {
-      page_catalog: null,
-      discovered_at: null,
-      discovery_status: null,
+      page_catalog: null, discovered_at: null, discovery_status: null,
     });
 
-    // Dispatch discovery job
     try {
       const queue = new Queue(NOTION_QUEUE, { connection: getRedisConnection() });
       await queue.add(`notion-rediscover-${userId}`, {
-        userId,
-        jobType: 'discovery',
-        serviceType: 'notion',
+        userId, jobType: 'discovery', serviceType: 'notion',
         triggeredAt: new Date().toISOString(),
-      }, {
-        priority: 1,
-        removeOnComplete: true,
-      });
+      }, { priority: 1, removeOnComplete: true });
     } catch { /* worker will handle it */ }
 
     return NextResponse.json({
-      success: true,
-      message: 'Catalog cache cleared. Re-discovery in progress.',
+      success: true, message: 'Catalog cache cleared. Re-discovery in progress.',
     });
-
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

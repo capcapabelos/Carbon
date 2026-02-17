@@ -1,7 +1,8 @@
 // app/dashboard/integraciones/IntegracionesClient.tsx
 /**
- * IntegracionesClient — v5.1 "Foundry"
- * Cleaned: removed deleted modals + Spinner
+ * IntegracionesClient — v5.2 "Foundry"
+ * CHANGE: Clicking existing source navigates to SourceDetailView
+ *         instead of showing toast. Added previousViewRef for proper back nav.
  */
 
 'use client';
@@ -65,6 +66,11 @@ export default function IntegracionesClient() {
   const [oauthConnected, setOauthConnected] = useState(false);
   const [resumeWizardStep, setResumeWizardStep] = useState<string | undefined>(undefined);
   const [subView, setSubView] = useState<{ label: string; logo?: string } | null>(null);
+
+  // Track where user came from before entering source-detail
+  const previousViewRef = useRef<ActiveView>('overview');
+  // credentialId for existing sources (not from wizard)
+  const [existingCredentialId, setExistingCredentialId] = useState<string | null>(null);
 
   // ── Status data ──
   const statusData = useIntegrationStatus(userId);
@@ -269,27 +275,45 @@ export default function IntegracionesClient() {
     setSourceConfig(config);
     setOauthConnected(false);
     setResumeWizardStep(undefined);
+    setExistingCredentialId(null);
     const integration = IntegrationRegistry.getAll().find(i => i.id === config.integrationId);
     if (integration) {
       setSelectedIntegration(integration);
     }
+    previousViewRef.current = 'overview';
     setActiveView('source-detail');
   }, []);
 
   const handleBackFromDetail = useCallback(() => {
-    setActiveView('sources');
+    setActiveView(previousViewRef.current || 'overview');
     setSelectedIntegration(null);
     setSourceConfig(null);
+    setExistingCredentialId(null);
     setSubView(null);
     statusData.refetch();
   }, [statusData]);
 
+  /** Navigate to SourceDetailView for an existing connected source */
   const handleSelectExistingSource = useCallback((source: ConnectedSource) => {
-    toast.info(`Source: ${source.name}`, {
-      description: 'Vista detallada próximamente.',
-      duration: 3000,
-    });
-  }, []);
+    const integration = IntegrationRegistry.getAll().find(i => i.id === source.integrationId);
+    if (!integration) {
+      toast.error('Integration not found', { description: source.integrationId });
+      return;
+    }
+
+    const config: SourceConfig = {
+      integrationId: source.integrationId,
+      sourceName: source.name,
+      credentials: {},
+      outputFolder: null,
+    };
+
+    previousViewRef.current = activeView;
+    setSelectedIntegration(integration);
+    setSourceConfig(config);
+    setExistingCredentialId(source.credentialId || null);
+    setActiveView('source-detail');
+  }, [activeView]);
 
   const handleDisconnect = useCallback(async (source: ConnectedSource) => {
     if (!userId) return;
@@ -494,6 +518,7 @@ export default function IntegracionesClient() {
             integration={selectedIntegration}
             sourceConfig={sourceConfig}
             userId={userId}
+            existingCredentialId={existingCredentialId}
             onBack={handleBackFromDetail}
             onSyncComplete={() => statusData.refetch()}
             hideHeader

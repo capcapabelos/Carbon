@@ -103,7 +103,7 @@ export default function ModelTab() {
                 fontSize: 12, color: darkMode ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.35)',
                 margin: '2px 0 0',
               }}>
-                Manage ontology models, schemas, and versions
+                Build custom models from your own data
               </p>
             </div>
           </div>

@@ -1,23 +1,16 @@
 // app/api/integrations/drive/files/route.ts
 /**
- * Google Drive File Browser & Ingestion API
+ * Google Drive File Browser & Ingestion API v2.0 — DATASETS PARADIGM
  *
- * Navigate Drive folder tree, select files for content ingestion.
+ * v2.0 CHANGES:
+ * - REPLACED data_signals writes with DatasetWriter (inline ingestion)
+ * - persistFileInline → DatasetWriter.writeDataset() with SNAPSHOT
+ * - Single dataset "drive_files" per user
+ * - Accept outputFolder in PUT body and persist to connection data
  *
- * GET  /api/integrations/drive/files?userId=xxx
- *   → Root-level files and folders
- *
- * GET  /api/integrations/drive/files?userId=xxx&folderId=abc123
- *   → Children of a specific folder
- *
- * GET  /api/integrations/drive/files?userId=xxx&query=report
- *   → Full-text search across Drive
- *
- * PUT  /api/integrations/drive/files
- *   → Save selection and trigger content ingestion
- *
- * POST /api/integrations/drive/files
- *   → Force re-discovery (clear cache)
+ * GET  → Browse root / folder / search
+ * PUT  → Save selection + ingest via DatasetWriter
+ * POST → Force re-discovery (clear cache)
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -25,6 +18,7 @@ import { createClient } from '@supabase/supabase-js';
 import { Queue } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import { DriveAdapter, DriveCredentials } from '@/lib/workers/adapters/cloud/drive-adapter';
+import { DatasetWriter, ColumnSchema } from '@/lib/workers/polling/dataset-writer';
 import { prepareForPersist } from '@/lib/workers/utils/content-cleaner';
 
 const supabaseAdmin = createClient(
@@ -33,8 +27,21 @@ const supabaseAdmin = createClient(
 );
 
 const DRIVE_QUEUE = 'drive-polling';
-const FILE_CATALOG_TTL = 10 * 60 * 1000; // 10min cache
+const FILE_CATALOG_TTL = 10 * 60 * 1000;
 const MAX_INLINE_INGEST = 25;
+const DATASET_NAME = 'drive_files';
+
+const DRIVE_SCHEMA: ColumnSchema[] = [
+  { name: 'file_id', type: 'string', nullable: false },
+  { name: 'file_name', type: 'string', nullable: false },
+  { name: 'content', type: 'string', nullable: true },
+  { name: 'word_count', type: 'integer', nullable: false },
+  { name: 'mime_type', type: 'string', nullable: true },
+  { name: 'file_type_label', type: 'string', nullable: true },
+  { name: 'modified_time', type: 'datetime', nullable: true },
+  { name: 'web_view_link', type: 'string', nullable: true },
+  { name: 'size_bytes', type: 'integer', nullable: true },
+];
 
 // ============================================================================
 // TYPES
@@ -100,8 +107,31 @@ async function updateConnectionData(userId: string, updates: Record<string, any>
     .eq('user_id', userId).eq('service_type', 'drive');
 }
 
+function buildFileRow(doc: {
+  fileId: string; fileName: string; content: string; wordCount: number;
+  mimeType: string; fileTypeLabel: string; modifiedTime: string;
+  metadata: Record<string, any>;
+}): Record<string, any> {
+  const { content: cleanContent } = prepareForPersist(
+    'Google Drive', doc.fileTypeLabel, doc.content,
+    { word_count: doc.wordCount, file_name: doc.fileName },
+    doc.wordCount
+  );
+  return {
+    file_id: doc.fileId,
+    file_name: doc.fileName,
+    content: cleanContent,
+    word_count: doc.wordCount,
+    mime_type: doc.mimeType,
+    file_type_label: doc.fileTypeLabel,
+    modified_time: doc.modifiedTime || null,
+    web_view_link: doc.metadata?.webViewLink || null,
+    size_bytes: doc.metadata?.size || null,
+  };
+}
+
 // ============================================================================
-// GET — Browse files
+// GET — Browse files (UNCHANGED)
 // ============================================================================
 
 export async function GET(request: NextRequest) {
@@ -118,7 +148,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ status: 'disconnected', error: 'Drive not connected.' }, { status: 401 });
     }
 
-    // Use cached catalog for root (no folder, no query, no pagination)
+    // Use cached catalog for root
     if (!folderId && !query && !pageToken && conn.data.file_catalog) {
       const catalogAge = conn.data.discovered_at
         ? Date.now() - new Date(conn.data.discovered_at).getTime() : Infinity;
@@ -136,13 +166,12 @@ export async function GET(request: NextRequest) {
     // Live browse
     const adapter = new DriveAdapter();
     await adapter.connect(buildCredentials(conn));
-
     const result = await adapter.listFiles({ folderId, query, pageToken, pageSize: 100 });
 
     // Cache root catalog
     if (!folderId && !query && !pageToken) {
       await updateConnectionData(userId, {
-        file_catalog: result.files.map(f => ({
+        file_catalog: result.files.map((f: any) => ({
           id: f.id, name: f.name, mimeType: f.mimeType, type: f.type,
           icon: f.icon, size: f.size, modifiedTime: f.modifiedTime,
           extractable: f.extractable, fileTypeLabel: f.fileTypeLabel,
@@ -164,9 +193,7 @@ export async function GET(request: NextRequest) {
       nextPageToken: result.nextPageToken,
       cached: false,
     });
-
   } catch (err: any) {
-    console.error('[Drive Files] GET error:', err);
     if (err.message?.includes('unauthorized')) {
       return NextResponse.json({ status: 'expired', error: 'Drive token expired.' }, { status: 401 });
     }
@@ -175,13 +202,17 @@ export async function GET(request: NextRequest) {
 }
 
 // ============================================================================
-// PUT — Save selection and ingest
+// PUT — Save selection + ingest via DatasetWriter (v2.0)
 // ============================================================================
 
 export async function PUT(request: NextRequest) {
   try {
     const body = await request.json();
-    const { userId, selectedFiles } = body as { userId: string; selectedFiles: SelectedFile[] };
+    const { userId, selectedFiles, outputFolder } = body as {
+      userId: string;
+      selectedFiles: SelectedFile[];
+      outputFolder?: { projectId: string; folderId: string; folderPath?: string };
+    };
 
     if (!userId) return NextResponse.json({ error: 'userId required' }, { status: 400 });
     if (!Array.isArray(selectedFiles) || selectedFiles.length === 0) {
@@ -194,6 +225,13 @@ export async function PUT(request: NextRequest) {
     const conn = await getDriveConnection(userId);
     if (!conn) return NextResponse.json({ error: 'Drive not connected.' }, { status: 401 });
 
+    // Persist outputFolder to connection data if provided
+    if (outputFolder && !conn.data.output_folder) {
+      await updateConnectionData(userId, { output_folder: outputFolder });
+      conn.data.output_folder = outputFolder;
+    }
+
+    // Save selection
     await updateConnectionData(userId, {
       selected_files: selectedFiles.map(f => ({ id: f.id, name: f.name, mimeType: f.mimeType, icon: f.icon })),
       files_selected_at: new Date().toISOString(),
@@ -203,31 +241,56 @@ export async function PUT(request: NextRequest) {
     const fileMetas = selectedFiles.map(f => ({ id: f.id, name: f.name, mimeType: f.mimeType }));
 
     if (fileMetas.length <= MAX_INLINE_INGEST) {
-      // ── INLINE INGESTION ──
+      // ── INLINE INGESTION via DatasetWriter (v2.0) ──
+      console.log(`[Drive Ingest] Inline ingestion of ${fileMetas.length} files via DatasetWriter...`);
+
       const adapter = new DriveAdapter();
       await adapter.connect(buildCredentials(conn));
       const extracted = await adapter.extractMultipleFiles(fileMetas);
       adapter.disconnect();
 
-      let filesIngested = 0;
-      let errors = 0;
-      const itemResults: Array<{ id: string; title: string; words: number; success: boolean; type: string }> = [];
+      // Build dataset rows
+      const rows: Record<string, any>[] = [];
+      const itemResults: Array<{
+        id: string; title: string; words: number; success: boolean; type: string;
+      }> = [];
 
       for (const doc of extracted) {
         try {
-          await persistFileInline(userId, doc);
-          filesIngested++;
-          itemResults.push({ id: doc.fileId, title: doc.fileName, words: doc.wordCount, success: true, type: doc.fileTypeLabel });
+          const row = buildFileRow(doc);
+          if (row.content && row.content.length >= 30) {
+            rows.push(row);
+            itemResults.push({ id: doc.fileId, title: doc.fileName, words: doc.wordCount, success: true, type: doc.fileTypeLabel });
+          } else {
+            itemResults.push({ id: doc.fileId, title: doc.fileName, words: 0, success: false, type: doc.fileTypeLabel });
+          }
         } catch {
-          errors++;
           itemResults.push({ id: doc.fileId, title: doc.fileName, words: 0, success: false, type: doc.fileTypeLabel });
         }
       }
 
-      const ingestedFiles = extracted.filter((_, i) => itemResults[i].success).map(d => ({
-        fileId: d.fileId, fileName: d.fileName, mimeType: d.mimeType,
-        modifiedTime: d.modifiedTime, wordCount: d.wordCount,
-      }));
+      // Write to dataset via DatasetWriter
+      const writer = new DatasetWriter(userId, null, 'drive');
+      await writer.init(conn.data);
+
+      if (rows.length > 0 && writer.hasOutputFolder) {
+        await writer.writeDataset(DATASET_NAME, DRIVE_SCHEMA, rows, 'SNAPSHOT', {
+          job_type: 'inline_ingest', files_persisted: rows.length,
+        });
+        console.log(`[Drive Ingest] ✅ ${rows.length} files → dataset`);
+      } else if (!writer.hasOutputFolder) {
+        console.warn(`[Drive Ingest] ⚠️ No output folder. ${rows.length} files extracted but not persisted.`);
+      }
+
+      const filesIngested = itemResults.filter(r => r.success).length;
+      const errors = itemResults.filter(r => !r.success).length;
+
+      const ingestedFiles = extracted
+        .filter((_, i) => itemResults[i]?.success)
+        .map(d => ({
+          fileId: d.fileId, fileName: d.fileName, mimeType: d.mimeType,
+          modifiedTime: d.modifiedTime, wordCount: d.wordCount,
+        }));
 
       await updateConnectionData(userId, {
         ingested_files: ingestedFiles,
@@ -248,7 +311,7 @@ export async function PUT(request: NextRequest) {
 
       return NextResponse.json({
         success: true, filesIngested, totalErrors: errors, itemResults,
-        message: `${filesIngested} archivo${filesIngested !== 1 ? 's' : ''} aprendido${filesIngested !== 1 ? 's' : ''}.`,
+        message: `${filesIngested} file${filesIngested !== 1 ? 's' : ''} synced to dataset.`,
       });
 
     } else {
@@ -261,7 +324,7 @@ export async function PUT(request: NextRequest) {
 
       return NextResponse.json({
         success: true, async: true,
-        message: `${fileMetas.length} archivos en cola para ingesta.`,
+        message: `${fileMetas.length} files queued for ingestion.`,
       });
     }
   } catch (err: any) {
@@ -274,44 +337,7 @@ export async function PUT(request: NextRequest) {
 }
 
 // ============================================================================
-// INLINE PERSIST
-// ============================================================================
-
-async function persistFileInline(
-  userId: string,
-  doc: { fileId: string; fileName: string; content: string; wordCount: number; mimeType: string; fileTypeLabel: string; modifiedTime: string; metadata: Record<string, any> }
-): Promise<void> {
-  const { content: cleanContent, summary, metadata: cleanMeta } = prepareForPersist(
-    'Google Drive', doc.fileTypeLabel, doc.content, {
-      ...doc.metadata, word_count: doc.wordCount, file_name: doc.fileName, mime_type: doc.mimeType,
-    }, doc.wordCount
-  );
-  if (cleanContent.length < 30) return;
-
-  let richness = 5;
-  if (cleanContent.length > 1000) richness++;
-  if (cleanContent.length > 3000) richness++;
-  if (doc.wordCount > 500) richness++;
-  richness = Math.min(10, Math.max(1, richness));
-
-  const sourceId = `drive:${userId}:file:${doc.fileId}`;
-  const safe = doc.fileName.toLowerCase().replace(/\.[^.]+$/, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').substring(0, 40);
-
-  const { error } = await supabaseAdmin.from('data_signals').upsert({
-    user_id: userId, source_table: `drive_${safe || 'file'}`, source_id: sourceId,
-    category: 'DOCUMENT', richness_score: richness,
-    summary: doc.wordCount > 0 ? `"${doc.fileName}" (${doc.fileTypeLabel}) — ${doc.wordCount} words` : summary,
-    raw_intent: 'Google Drive file sync',
-    entities: { people: [], organizations: [], dates: [], references: [] },
-    extraction_confidence: 0.90, raw_content: cleanContent, status: 'indexed',
-    metadata: { ...cleanMeta, drive_file_id: doc.fileId, drive_url: doc.metadata.webViewLink, mime_type: doc.mimeType },
-  }, { onConflict: 'user_id, source_table, source_id' });
-
-  if (error && error.code !== '23505') throw error;
-}
-
-// ============================================================================
-// POST — Force re-discovery
+// POST — Force re-discovery (UNCHANGED)
 // ============================================================================
 
 export async function POST(request: NextRequest) {

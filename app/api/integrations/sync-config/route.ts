@@ -32,12 +32,40 @@ export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   const userId = sp.get('userId');
   const credentialId = sp.get('credentialId');
+  const serviceType = sp.get('serviceType');
 
-  if (!userId || !credentialId) {
-    return NextResponse.json(
-      { error: 'userId and credentialId required' },
-      { status: 400 }
-    );
+  if (!userId) {
+    return NextResponse.json({ error: 'userId required' }, { status: 400 });
+  }
+
+  // ── PATH A: Read from api_connections (OAuth services) ──
+  if (serviceType && !credentialId) {
+    const { data: conn, error } = await supabaseAdmin
+      .from('api_connections')
+      .select('data')
+      .eq('user_id', userId)
+      .eq('service_type', serviceType)
+      .single();
+
+    if (error || !conn) {
+      return NextResponse.json({ error: 'Connection not found' }, { status: 404 });
+    }
+
+    const connData = (conn.data as Record<string, any>) || {};
+    return NextResponse.json({
+      output_folder: connData.output_folder || null,
+      connectionData: connData,
+      syncStatus: {
+        last_full_sync: connData.last_full_sync || null,
+        last_incremental_sync: connData.last_incremental_sync || null,
+        adaptive_interval_minutes: connData.adaptive_interval_minutes || null,
+      },
+    });
+  }
+
+  // ── PATH B: Read from user_credentials (DB services) ──
+  if (!credentialId) {
+    return NextResponse.json({ error: 'credentialId or serviceType required' }, { status: 400 });
   }
 
   const { data, error } = await supabaseAdmin
@@ -54,6 +82,7 @@ export async function GET(request: NextRequest) {
   const meta = data.metadata || {};
 
   return NextResponse.json({
+    output_folder: meta.output_folder || null,
     syncSchedule: meta.sync_schedule || null,
     syncStatus: {
       last_full_sync: meta.last_full_sync || null,

@@ -5,7 +5,8 @@
  * GET  → Returns discovered tables for a credential (runs discovery inline if needed)
  * PUT  → Saves user's table selections and triggers selective sync
  * 
- * v3.5: Added Oracle inline discovery
+ * v3.6: PUT now accepts outputFolder and persists it to credential metadata
+ *       so DatasetWriter can find it during sync execution
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -304,7 +305,6 @@ async function discoverTablesInline(
           connectionString: connStr,
         });
 
-        // Use the connected user as the owner/schema
         const owner = credentials.user.toUpperCase();
 
         console.log(`[Tables API] Oracle connected, discovering tables for owner: ${owner}`);
@@ -333,7 +333,6 @@ async function discoverTablesInline(
           const tableOwner = row.OWNER;
 
           try {
-            // Get columns info
             const colsResult = await conn.execute(`
               SELECT 
                 COUNT(*) AS COL_COUNT,
@@ -366,7 +365,6 @@ async function discoverTablesInline(
       }
 
       case 'dynamodb': {
-        // DynamoDB uses AWS SDK
         const { DynamoDBClient, ListTablesCommand, DescribeTableCommand } = 
           await import('@aws-sdk/client-dynamodb') as typeof import('@aws-sdk/client-dynamodb');
 
@@ -380,7 +378,6 @@ async function discoverTablesInline(
           ...(credentials.endpoint ? { endpoint: credentials.endpoint } : {}),
         });
 
-        // List tables
         const listResponse = await client.send(new ListTablesCommand({}));
         const tableNames = listResponse.TableNames || [];
 
@@ -398,7 +395,7 @@ async function discoverTablesInline(
               schema: credentials.region,
               rows: table?.ItemCount || 0,
               columns_count: table?.AttributeDefinitions?.length || 0,
-              has_timestamp: false, // DynamoDB doesn't have native timestamps
+              has_timestamp: false,
               timestamp_column: undefined,
             });
           } catch (err: any) {
@@ -472,7 +469,6 @@ export async function GET(
       tables = result.tables;
       discoveredAt = new Date().toISOString();
 
-      // Update metadata with discovered tables
       const updatedMetadata = {
         ...metadata,
         tables,
@@ -503,7 +499,6 @@ export async function GET(
     }
   }
 
-  // Discovery completed but no tables found
   if (tables.length === 0) {
     return NextResponse.json({
       credentialId: credential.id,
@@ -517,7 +512,6 @@ export async function GET(
     });
   }
 
-  // Discovery complete with tables
   return NextResponse.json({
     credentialId: credential.id,
     status: 'ready',
@@ -534,11 +528,16 @@ export async function GET(
     discoveredAt,
     totalTables: tables.length,
     lastSyncAt: metadata.last_full_sync || metadata.last_incremental_sync || null,
+    // v3.6: Include output_folder so frontend can read it
+    credential: {
+      output_folder: metadata.output_folder || null,
+    },
   });
 }
 
 // ============================================================================
 // PUT — Save table selections and trigger selective sync
+// v3.6: Now accepts outputFolder and persists to credential metadata
 // ============================================================================
 
 export async function PUT(
@@ -548,7 +547,8 @@ export async function PUT(
   const { service } = await params;
 
   const body = await request.json();
-  const { userId, credentialId, selectedTables, syncConfig } = body;
+  // v3.6 FIX 1: Added outputFolder to destructured body
+  const { userId, credentialId, selectedTables, syncConfig, outputFolder } = body;
 
   if (!userId) {
     return NextResponse.json({ error: 'userId required' }, { status: 400 });
@@ -596,6 +596,13 @@ export async function PUT(
     selected_tables: selectedTables,
     sync_config: finalSyncConfig,
     tables_selected_at: new Date().toISOString(),
+    // v3.6 FIX 2: Persist outputFolder to credential metadata
+    // so DatasetWriter can find it during sync execution
+    ...(outputFolder ? { output_folder: {
+      projectId: outputFolder.projectId,
+      folderId: outputFolder.folderId,
+      folderPath: outputFolder.folderPath,
+    }} : {}),
   };
 
   await supabaseAdmin
