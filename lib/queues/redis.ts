@@ -179,7 +179,7 @@ function createConnection(purpose: string): Redis {
  *
  * NOT for Workers — workers need their own connection (see createRedisConnection).
  */
-export const getRedisConnection = (): Redis => {
+export const getRedisConnection = (): any => {
   if (!queueConnection) {
     queueConnection = createConnection('queue');
   }
@@ -204,7 +204,7 @@ export const getRedisConnection = (): Redis => {
  *
  * Each worker process should call this once at startup.
  */
-export const createRedisConnection = (): Redis => {
+export const createRedisConnection = (): any => {
   return createConnection('worker');
 };
 
