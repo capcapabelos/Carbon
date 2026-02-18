@@ -65,8 +65,8 @@ const CONFIG = {
   MAX_ROWS_PER_DATASET: 200,
   /** Max characters of content to send per AI call */
   MAX_CONTENT_CHARS: 120_000,
-  /** Max tokens for AI response */
-  MAX_AI_TOKENS: 12_000,
+  /** Max tokens for AI response — increased for rich entity extraction */
+  MAX_AI_TOKENS: 16_000,
   /** AI model to use */
   AI_MODEL: 'claude-sonnet-4-20250514',
   /** Fields likely to contain rich text content */
@@ -593,70 +593,32 @@ async function readDatasetContent(
 // ============================================================================
 
 function buildSystemPrompt(config: DetectionConfig): string {
-  return `You are an expert entity extraction system for a business automation platform. Your job is to analyze ACTUAL DATA CONTENT and discover real-world entities — specific people, organizations, locations, products, events, and their relationships.
+  return `You are a Named Entity Recognition (NER) engine. You read documents and structured data, then extract every concrete, named entity you find — grouping them into meaningful types.
 
-CRITICAL DISTINCTION:
-- You are NOT creating generic categories (❌ "Organization", "Location", "Person")
-- You ARE discovering specific entity TYPES from the data (✅ "Research Institution", "Field Site", "Principal Investigator")
-- The difference: generic categories are useless ontology — specific types reflect what's actually IN the data
+Output ONLY valid JSON. No markdown, no backticks, no commentary.
 
-For example, if analyzing research documents that mention MIT, Stanford, and CERN:
-- ❌ WRONG: Create one object type called "Organization"
-- ✅ RIGHT: Create "Research Institution" (with instances MIT, Stanford, CERN)
-
-If analyzing sales data with customers and products:
-- ❌ WRONG: Create one object type called "Data Record"
-- ✅ RIGHT: Create "Customer" and "Product" as separate object types
-
-You respond ONLY with valid JSON — no markdown, no explanations, no backticks. Just raw JSON.
-
-The JSON must follow this exact structure:
+JSON structure:
 {
   "objectTypes": [
     {
       "tempId": "temp_1",
-      "name": "Research Institution",
-      "pluralName": "Research Institutions",
-      "description": "Universities, labs, and research centers mentioned in the documents",
-      "color": "#2d72d2",
+      "name": "<specific type name>",
+      "pluralName": "<plural>",
+      "description": "<what this type represents based on the content>",
+      "color": "<hex>",
       "datasetId": "<from input>",
       "datasetName": "<from input>",
       "sourceService": "<from input>",
-      "sourceId": "<from input>",
-      "primaryKeyColumn": "title",
-      "titleColumn": "title",
+      "sourceId": "",
+      "primaryKeyColumn": "id",
+      "titleColumn": "name",
       "properties": [
-        {
-          "columnName": "name",
-          "displayName": "Institution Name",
-          "dataType": "Text",
-          "rawType": "text",
-          "role": "title",
-          "enabled": true,
-          "searchable": true
-        },
-        {
-          "columnName": "type",
-          "displayName": "Type",
-          "dataType": "Text",
-          "rawType": "text",
-          "role": null,
-          "enabled": true,
-          "searchable": true
-        },
-        {
-          "columnName": "country",
-          "displayName": "Country",
-          "dataType": "Text",
-          "rawType": "text",
-          "role": null,
-          "enabled": true,
-          "searchable": true
-        }
+        { "columnName": "id", "displayName": "ID", "dataType": "Text", "rawType": "text", "role": "primary", "enabled": true, "searchable": false },
+        { "columnName": "name", "displayName": "Name", "dataType": "Text", "rawType": "text", "role": "title", "enabled": true, "searchable": true },
+        { "columnName": "<attr>", "displayName": "<Attr>", "dataType": "Text|Number|Date|Boolean", "rawType": "<type>", "role": null, "enabled": true, "searchable": true }
       ],
       "instances": [
-        { "name": "MIT", "properties": { "type": "University", "country": "USA" } },
-        { "name": "CERN", "properties": { "type": "Research Lab", "country": "Switzerland" } }
+        { "name": "<real entity found in text>", "properties": { "<attr>": "<value from text>" } }
       ],
       "actions": [
         { "type": "create", "enabled": true },
@@ -667,97 +629,90 @@ The JSON must follow this exact structure:
   ],
   "linkTypes": [
     {
-      "name": "affiliated_with",
-      "displayName": "Researcher affiliated with Institution",
-      "description": "Researchers who work at or are affiliated with institutions",
-      "sourceTypeName": "Principal Investigator",
-      "targetTypeName": "Research Institution",
-      "cardinality": "many_to_many"
+      "name": "<verb_phrase>",
+      "displayName": "<human readable>",
+      "description": "<what this relationship means>",
+      "sourceTypeName": "<type name>",
+      "targetTypeName": "<type name>",
+      "cardinality": "one_to_one|one_to_many|many_to_one|many_to_many"
     }
   ]
 }
 
-Rules:
-- Analyze the ACTUAL CONTENT provided — read the text, find real entities
-- Create object types that represent SPECIFIC business concepts found in the data, not generic categories
-- For text-heavy data (documents, pages, articles): extract entity types from the text content
-- For structured data (tables): analyze column patterns and sample values to identify what the data represents
-- Properties should reflect attributes you observe in the data for each entity type
-- The "instances" array is OPTIONAL but encouraged — include 3-10 example entities you discovered in the content
-- Each object type needs exactly one property with role="primary" and one with role="title"
-- Properties for extracted entities should be relevant attributes, NOT the source dataset columns
-- Colors: use distinct hex values (#2d72d2, #d13913, #0d8050, #bf7326, #7157d9, #c23030, #008075)
-- Link cardinality: "one_to_one", "one_to_many", "many_to_one", "many_to_many"
-- Create links when you observe relationships between entity types in the data
-- Use business-friendly names (not camelCase, not snake_case)`;
+Key principles:
+- Every property with role="primary" must use columnName "id"
+- Every property with role="title" must use columnName "name"  
+- Properties represent real attributes found in the content — the more you find, the better
+- instances[] must contain actual entities extracted from the text with real values
+- Colors: #2d72d2 #d13913 #0d8050 #bf7326 #7157d9 #c23030 #008075 #9f1239 #4338ca #0369a1`;
 }
 
 function buildExtractionPrompt(contents: DatasetContent[], config: DetectionConfig): string {
   const parts: string[] = [];
 
-  parts.push('Analyze the following data and extract real entity types with their relationships.\n');
-
-  // Categories filter
+  // ── USER MISSION — this is the #1 priority ──
   const enabledCats = config.categories.filter(c => c.enabled);
-  if (enabledCats.length > 0 && enabledCats.length < config.categories.length) {
-    parts.push(`Focus on extracting these types of entities: ${enabledCats.map(c => c.label).join(', ')}\n`);
+  const hasNLPrompt = config.naturalLanguagePrompt?.trim();
+  const hasCategories = enabledCats.length > 0 && enabledCats.length < config.categories.length;
+
+  if (hasNLPrompt || hasCategories) {
+    parts.push('YOUR MISSION:');
+
+    if (hasNLPrompt) {
+      parts.push(config.naturalLanguagePrompt!.trim());
+      parts.push('');
+    }
+
+    if (hasCategories) {
+      parts.push(`Entity types to extract: ${enabledCats.map(c => c.label).join(', ')}`);
+      parts.push('Focus extraction on these categories. For each, find every concrete instance in the content and capture all attributes mentioned about them.');
+      parts.push('');
+    }
+  } else {
+    parts.push('Extract every distinct named entity from the content below. Group them by type. Capture all attributes mentioned.\n');
   }
 
-  // NL instructions
-  if (config.naturalLanguagePrompt?.trim()) {
-    parts.push(`Additional instructions: "${config.naturalLanguagePrompt.trim()}"\n`);
-  }
-
-  // Relationships toggle
   if (!config.detectRelationships) {
-    parts.push('Do NOT detect relationships — return an empty linkTypes array.\n');
+    parts.push('Relationships: skip — return empty linkTypes[].\n');
+  } else {
+    parts.push('Also detect relationships between entity types where the content implies a connection.\n');
   }
 
-  // ── Content for each dataset ────────────────────────────────────
+  // ── CONTENT ──
   let totalChars = 0;
 
   for (const ds of contents) {
-    parts.push(`\n${'═'.repeat(60)}`);
-    parts.push(`DATASET: "${ds.datasetName}"`);
-    parts.push(`Source: ${ds.sourceService} | ID: ${ds.datasetId} | Rows: ${ds.rowCount}`);
-    parts.push(`Data type: ${ds.isTextHeavy ? 'TEXT-HEAVY (documents/pages)' : 'STRUCTURED (tabular)'}`);
-    parts.push(`Columns: ${ds.columns.map(c => `${c.name} (${c.type})`).join(', ')}`);
-    parts.push(`${'═'.repeat(60)}\n`);
+    parts.push(`${'─'.repeat(60)}`);
+    parts.push(`Source: "${ds.datasetName}" (${ds.sourceService}) — ${ds.rowCount} rows`);
+    parts.push(`datasetId: ${ds.datasetId}`);
+    parts.push(`${'─'.repeat(60)}`);
 
     if (ds.isTextHeavy && ds.textContent.length > 0) {
-      // ── Text-heavy: include actual document content ──
-      parts.push('DOCUMENT CONTENT (read this carefully to extract entities):\n');
-
       for (const text of ds.textContent) {
         if (totalChars + text.length > CONFIG.MAX_CONTENT_CHARS) {
-          parts.push('\n[... content truncated due to size ...]');
+          parts.push('\n[... truncated ...]');
           break;
         }
         parts.push(text);
         totalChars += text.length;
       }
     } else {
-      // ── Structured: include column details + sample rows ──
-      parts.push('COLUMN DETAILS:');
-      for (const col of ds.columns) {
-        const samples = col.sampleValues.length > 0
-          ? ` | examples: ${col.sampleValues.slice(0, 5).map(v => JSON.stringify(v)).join(', ')}`
-          : '';
-        parts.push(`  - ${col.name} (${col.type}${col.nullable ? ', nullable' : ''})${samples}`);
-      }
+      parts.push('Columns: ' + ds.columns.map(c => `${c.name} (${c.type})`).join(', '));
 
       if (ds.structuredSamples.length > 0) {
-        parts.push('\nSAMPLE ROWS (analyze these to understand the data):');
+        parts.push('\nSample rows:');
         for (const row of ds.structuredSamples.slice(0, 8)) {
           parts.push(`  ${JSON.stringify(row)}`);
           totalChars += JSON.stringify(row).length;
         }
       }
     }
+
+    parts.push('');
   }
 
-  parts.push(`\n${'═'.repeat(60)}`);
-  parts.push('Based on the above data, extract entity types and return the JSON response now:');
+  parts.push(`${'─'.repeat(60)}`);
+  parts.push('Extract entities now. Return JSON.');
 
   return parts.join('\n');
 }
