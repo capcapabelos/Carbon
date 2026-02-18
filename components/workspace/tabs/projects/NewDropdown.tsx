@@ -5,7 +5,7 @@
  * Categories on left, resource types on right.
  * Based on Foundry's "Create new" menu:
  *   All | Data integration | Application development | Models | ...
- *   → Folder, Web link, Upload files, Dataset, Notebook
+ *   → Folder, Web link, Upload files, Dataset, Notebook, Object type
  */
 
 'use client';
@@ -18,7 +18,7 @@ import styles from './projects.module.css';
 // ============================================================================
 
 export interface NewItemAction {
-  type: 'folder' | 'file' | 'link' | 'dataset' | 'notebook' | 'upload';
+  type: 'folder' | 'file' | 'link' | 'dataset' | 'notebook' | 'upload' | 'object_type';
   name?: string;
   url?: string;
 }
@@ -42,7 +42,7 @@ const CATEGORIES = [
 
 interface DropdownItem {
   id: string;
-  icon: 'folder' | 'link' | 'upload' | 'dataset' | 'notebook';
+  icon: 'folder' | 'link' | 'upload' | 'dataset' | 'notebook' | 'object_type';
   name: string;
   desc: string;
   category: string[];
@@ -73,6 +73,12 @@ const ITEMS: DropdownItem[] = [
     desc: 'Create or import a structured dataset.',
     category: ['all', 'data', 'models'],
     action: 'dataset',
+  },
+  {
+    id: 'object_type', icon: 'object_type', name: 'Object type',
+    desc: 'Define a semantic object type mapping a dataset to a business concept.',
+    category: ['all', 'data', 'models'],
+    action: 'object_type',
   },
   {
     id: 'notebook', icon: 'notebook', name: 'Notebook',
@@ -113,6 +119,14 @@ function ItemIcon({ type }: { type: string }) {
         <svg className={styles.newDropdownItemIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
           <rect x="2" y="3" width="14" height="12" rx="2" />
           <path d="M2 7h14M2 11h14M7 3v12" />
+        </svg>
+      );
+    case 'object_type':
+      return (
+        <svg className={`${styles.newDropdownItemIcon} ${styles.newDropdownItemObjectIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4">
+          <path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" />
+          <path d="M2.5 5.75L9 9.5l6.5-3.75" />
+          <path d="M9 16V9.5" />
         </svg>
       );
     case 'notebook':

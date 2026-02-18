@@ -173,14 +173,24 @@ async function handleIngestFiles(
     });
 
     const rows: Record<string, any>[] = [];
+    const rowDocs: typeof extracted = [];
     for (const doc of extracted) {
       const row = buildFileRow(doc);
-      if (row.content && row.content.length >= 30) rows.push(row);
+      if (row.content && row.content.length >= 30) {
+        rows.push(row);
+        rowDocs.push(doc);
+      }
     }
 
-    if (rows.length > 0) {
-      await writer.writeDataset(DATASET_NAME, DRIVE_SCHEMA, rows, 'SNAPSHOT', {
-        job_type: 'ingest_files', files_persisted: rows.length,
+    // Write ONE dataset per file
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const doc = rowDocs[i];
+      const fileName = `drive_${row.file_id}`;
+      await writer.writeDataset(fileName, DRIVE_SCHEMA, [row], 'SNAPSHOT', {
+        job_type: 'ingest_files', files_persisted: 1,
+        display_name: doc.fileName || 'Untitled',
+        content_type: 'file',
       });
     }
 
@@ -275,9 +285,13 @@ async function handleIncrementalSync(userId: string, job: Job<DriveJobData>) {
       await job.updateProgress(Math.floor(((i + 1) / ingestedFiles.length) * 100));
     }
 
-    if (allRows.length > 0) {
-      await writer.writeDataset(DATASET_NAME, DRIVE_SCHEMA, allRows, 'SNAPSHOT', {
-        job_type: 'incremental_sync', changes: changesDetected, total: allRows.length,
+    // Write each file to its own dataset
+    for (const row of allRows) {
+      const fileName = `drive_${row.file_id}`;
+      await writer.writeDataset(fileName, DRIVE_SCHEMA, [row], 'SNAPSHOT', {
+        job_type: 'incremental_sync', changes: changesDetected,
+        display_name: row.file_name || 'Untitled',
+        content_type: 'file',
       });
     }
 

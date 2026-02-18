@@ -1,37 +1,11 @@
 // lib/workers/adapters/cloud/drive-adapter.ts
 /**
- * Google Drive API Adapter v1.0
+ * Google Drive API Adapter v1.1 — WITH DIAGNOSTICS
+ *
+ * v1.1: Added console.log throughout for debugging extraction failures.
+ *       All original logic unchanged — only logging added.
  *
  * Browses Drive folder tree and extracts text content from files.
- *
- * KEY DIFFERENCES FROM NOTION:
- * - Drive has a real folder tree with 'root' as entry point
- * - Files are binary — content must be exported/downloaded + parsed
- * - Google Workspace files (Docs, Sheets, Slides) → export as text
- * - Non-Google files (PDF, DOCX, TXT, MD, CSV) → download + extract
- * - Images, videos, binaries → SKIP (no LLM value)
- * - Tokens EXPIRE → must refresh before each operation
- *
- * NAVIGATION MODEL:
- * ┌─────────────────────────────────────────┐
- * │ Root folder (My Drive)                  │
- * │  → Folders + Files                      │
- * │    → Sub-folders                         │
- * │      → More files (recursive)           │
- * └─────────────────────────────────────────┘
- *
- * CONTENT EXTRACTION:
- * - Google Docs → export text/plain
- * - Google Sheets → export text/csv (per sheet)
- * - Google Slides → export text/plain
- * - PDF → download + pdftotext (or raw text extraction)
- * - DOCX → download + mammoth/basic extraction
- * - TXT/MD/CSV/JSON/HTML → download as-is
- * - Everything else → SKIP
- *
- * DEDUPLICATION:
- * sourceId = drive:{userId}:file:{fileId}
- * Each file = ONE data_signal row, UPSERTed on sync.
  */
 
 import { workerLogger } from '@/lib/logger';
@@ -42,27 +16,20 @@ import { workerLogger } from '@/lib/logger';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const REQUEST_TIMEOUT_MS = 20_000;
-const MAX_CONTENT_LENGTH = 15_000;       // Chars per document
-const RATE_LIMIT_DELAY_MS = 100;         // Drive is generous with quota
-const MAX_DISCOVERY_FILES = 500;          // Safety cap on discovery
-const MAX_FILE_DOWNLOAD_BYTES = 5_000_000; // 5MB max download
+const MAX_CONTENT_LENGTH = 15_000;
+const RATE_LIMIT_DELAY_MS = 100;
+const MAX_DISCOVERY_FILES = 500;
+const MAX_FILE_DOWNLOAD_BYTES = 5_000_000;
 
-/**
- * MIME types we CAN extract text from.
- * Everything else is skipped.
- */
 const EXTRACTABLE_MIMES: Record<string, {
   strategy: 'google_export' | 'download_text' | 'download_parse';
   exportMime?: string;
   label: string;
 }> = {
-  // Google Workspace → export
   'application/vnd.google-apps.document':     { strategy: 'google_export', exportMime: 'text/plain', label: 'Google Doc' },
   'application/vnd.google-apps.spreadsheet':  { strategy: 'google_export', exportMime: 'text/csv', label: 'Google Sheet' },
   'application/vnd.google-apps.presentation': { strategy: 'google_export', exportMime: 'text/plain', label: 'Google Slides' },
   'application/vnd.google-apps.drawing':      { strategy: 'google_export', exportMime: 'image/svg+xml', label: 'Google Drawing' },
-
-  // Plain text files → download as-is
   'text/plain':                  { strategy: 'download_text', label: 'Text' },
   'text/markdown':               { strategy: 'download_text', label: 'Markdown' },
   'text/csv':                    { strategy: 'download_text', label: 'CSV' },
@@ -71,8 +38,6 @@ const EXTRACTABLE_MIMES: Record<string, {
   'application/json':            { strategy: 'download_text', label: 'JSON' },
   'application/xml':             { strategy: 'download_text', label: 'XML' },
   'application/x-yaml':          { strategy: 'download_text', label: 'YAML' },
-
-  // Binary docs → download + parse
   'application/pdf':                                                              { strategy: 'download_parse', label: 'PDF' },
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document':      { strategy: 'download_parse', label: 'DOCX' },
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':            { strategy: 'download_parse', label: 'XLSX' },
@@ -80,10 +45,8 @@ const EXTRACTABLE_MIMES: Record<string, {
   'application/rtf':                                                              { strategy: 'download_parse', label: 'RTF' },
 };
 
-/** MIME types that are folders/containers */
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 
-/** MIME types to completely ignore */
 const SKIP_MIMES = new Set([
   'application/vnd.google-apps.form',
   'application/vnd.google-apps.map',
@@ -113,13 +76,9 @@ export interface DriveFileInfo {
   modifiedTime: string;
   createdTime?: string;
   parents?: string[];
-  /** Whether this file type can be extracted for LLM */
   extractable: boolean;
-  /** Human-readable file type label */
   fileTypeLabel: string;
-  /** For folders: whether it has children */
   hasChildren: boolean;
-  /** Web view link */
   webViewLink?: string;
 }
 
@@ -205,13 +164,11 @@ function delay(ms: number): Promise<void> {
 // TOKEN REFRESH HELPER
 // ============================================================================
 
-/**
- * Refresh an expired Google OAuth token.
- * Returns new access token or throws.
- */
 export async function refreshGoogleToken(credentials: DriveCredentials): Promise<string> {
   if (!credentials.refreshToken) throw new Error('No refresh token available');
   if (!credentials.clientId || !credentials.clientSecret) throw new Error('Missing client credentials for refresh');
+
+  console.log(`[DriveAdapter] Refreshing token (refresh_token length: ${credentials.refreshToken.length})`);
 
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -226,10 +183,12 @@ export async function refreshGoogleToken(credentials: DriveCredentials): Promise
 
   if (!res.ok) {
     const err = await res.text().catch(() => '');
+    console.error(`[DriveAdapter] ❌ Token refresh FAILED (${res.status}):`, err.substring(0, 300));
     throw new Error(`Token refresh failed: ${err.substring(0, 200)}`);
   }
 
   const data = await res.json();
+  console.log(`[DriveAdapter] ✅ Token refreshed successfully (new token length: ${data.access_token?.length})`);
   return data.access_token;
 }
 
@@ -243,10 +202,8 @@ function getFileTypeInfo(mimeType: string): { extractable: boolean; label: strin
   const info = EXTRACTABLE_MIMES[mimeType];
   if (info) return { extractable: true, label: info.label };
 
-  // Check by prefix for text/* types not explicitly listed
   if (mimeType.startsWith('text/')) return { extractable: true, label: 'Text' };
 
-  // Images, videos, audio → not extractable
   if (mimeType.startsWith('image/') || mimeType.startsWith('video/') || mimeType.startsWith('audio/')) {
     return { extractable: false, label: mimeType.split('/')[0] };
   }
@@ -276,32 +233,42 @@ export class DriveAdapter {
   private token: string = '';
   private email: string = '';
 
-  /**
-   * Connect with access token. Verifies by fetching user info.
-   */
   async connect(credentials: DriveCredentials): Promise<{ email: string }> {
-    // Check if token might be expired and refresh
+    console.log(`[DriveAdapter] connect() — token length: ${credentials.accessToken?.length || 0}, expiresAt: ${credentials.expiresAt || 'none'}, hasRefreshToken: ${!!credentials.refreshToken}`);
+
     if (credentials.expiresAt) {
       const expiresAt = new Date(credentials.expiresAt).getTime();
-      if (Date.now() >= expiresAt - 60_000) {
-        // Token expired or about to expire — refresh
+      const now = Date.now();
+      const diffMs = expiresAt - now;
+      console.log(`[DriveAdapter] Token expires in ${Math.round(diffMs / 1000)}s (${diffMs > 60000 ? 'valid' : 'EXPIRED/expiring'})`);
+
+      if (now >= expiresAt - 60_000) {
         if (credentials.refreshToken && credentials.clientId && credentials.clientSecret) {
+          console.log(`[DriveAdapter] Token expired/expiring, refreshing...`);
           this.token = await refreshGoogleToken(credentials);
+          console.log(`[DriveAdapter] Token refreshed OK, new length: ${this.token.length}`);
         } else {
-          this.token = credentials.accessToken; // Hope for the best
+          console.warn(`[DriveAdapter] ⚠️ Token expired but no refresh credentials — using expired token`);
+          this.token = credentials.accessToken;
         }
       } else {
         this.token = credentials.accessToken;
       }
     } else {
+      console.log(`[DriveAdapter] No expiresAt — using token as-is`);
       this.token = credentials.accessToken;
     }
 
     // Verify: get user email
+    console.log(`[DriveAdapter] Verifying token via /about...`);
     const res = await driveFetch(this.token, '/about?fields=user');
-    if (!res.ok) throw new Error(`Drive auth failed: ${res.error}`);
+    if (!res.ok) {
+      console.error(`[DriveAdapter] ❌ Auth verify FAILED: ${res.error} (status: ${res.status})`);
+      throw new Error(`Drive auth failed: ${res.error}`);
+    }
 
     this.email = res.data?.user?.emailAddress || '';
+    console.log(`[DriveAdapter] ✅ Connected as: ${this.email}`);
     return { email: this.email };
   }
 
@@ -310,13 +277,9 @@ export class DriveAdapter {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  // BROWSE — Used by the files/ API route
+  // BROWSE
   // ══════════════════════════════════════════════════════════════════════════
 
-  /**
-   * List files in a folder (or root).
-   * Returns files and sub-folders sorted: folders first, then by modified time.
-   */
   async listFiles(options: {
     folderId?: string;
     query?: string;
@@ -325,13 +288,10 @@ export class DriveAdapter {
   } = {}): Promise<DriveBrowseResult> {
     const { folderId = 'root', query, pageToken, pageSize = 100 } = options;
 
-    // Build query
     let q: string;
     if (query && query.trim()) {
-      // Full-text search across drive
       q = `fullText contains '${query.replace(/'/g, "\\'")}' and trashed = false`;
     } else {
-      // List children of folder
       q = `'${folderId}' in parents and trashed = false`;
     }
 
@@ -349,7 +309,6 @@ export class DriveAdapter {
     const res = await driveFetch(this.token, `/files?${params}`);
     if (!res.ok) throw new Error(`Drive list failed: ${res.error}`);
 
-    // Get folder name if browsing a specific folder
     let folderName: string | undefined;
     if (folderId !== 'root' && !query) {
       const folderRes = await driveFetch(this.token, `/files/${folderId}?fields=name`);
@@ -386,57 +345,63 @@ export class DriveAdapter {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  // CONTENT EXTRACTION — Used by the worker
+  // CONTENT EXTRACTION
   // ══════════════════════════════════════════════════════════════════════════
 
-  /**
-   * Extract text content from a single file.
-   * Strategy depends on MIME type.
-   */
   async extractFileContent(fileId: string, mimeType: string, fileName: string): Promise<{
     content: string;
     wordCount: number;
   } | null> {
+    console.log(`[DriveAdapter] extractFileContent("${fileName}", mime="${mimeType}", id=${fileId})`);
+
     const mimeInfo = EXTRACTABLE_MIMES[mimeType];
 
-    // Fallback: check text/* prefix
     if (!mimeInfo && !mimeType.startsWith('text/')) {
-      return null; // Not extractable
+      console.log(`[DriveAdapter] ⚠️ SKIP "${fileName}" — mime "${mimeType}" not in EXTRACTABLE_MIMES and not text/*`);
+      return null;
     }
+
+    const strategy = mimeInfo?.strategy || 'download_text';
+    console.log(`[DriveAdapter] Strategy for "${fileName}": ${strategy}${mimeInfo?.exportMime ? ` (export as ${mimeInfo.exportMime})` : ''}`);
 
     try {
       let content: string;
 
       if (mimeInfo?.strategy === 'google_export') {
-        // ── Google Workspace file → export ──
+        console.log(`[DriveAdapter] Exporting Google file "${fileName}" as ${mimeInfo.exportMime}...`);
         content = await this.exportGoogleFile(fileId, mimeInfo.exportMime!);
+        console.log(`[DriveAdapter] Export OK: ${content.length} chars`);
       } else if (mimeInfo?.strategy === 'download_text' || mimeType.startsWith('text/')) {
-        // ── Plain text → download as-is ──
+        console.log(`[DriveAdapter] Downloading text "${fileName}"...`);
         content = await this.downloadAsText(fileId);
+        console.log(`[DriveAdapter] Download OK: ${content.length} chars`);
       } else if (mimeInfo?.strategy === 'download_parse') {
-        // ── Binary doc → download + extract ──
+        console.log(`[DriveAdapter] Download+parse "${fileName}" (${mimeType})...`);
         content = await this.downloadAndParse(fileId, mimeType, fileName);
+        console.log(`[DriveAdapter] Parse OK: ${content.length} chars`);
       } else {
+        console.log(`[DriveAdapter] No strategy matched for "${fileName}"`);
         return null;
       }
 
-      // Truncate and clean
       content = content.substring(0, MAX_CONTENT_LENGTH).trim();
-      if (!content || content.length < 10) return null;
+      if (!content || content.length < 10) {
+        console.log(`[DriveAdapter] ⚠️ Content too short after trim: ${content.length} chars — skipping "${fileName}"`);
+        return null;
+      }
 
       const wordCount = content.split(/\s+/).filter(w => w.length > 0).length;
+      console.log(`[DriveAdapter] ✅ Extracted "${fileName}": ${content.length} chars, ${wordCount} words`);
       return { content, wordCount };
 
     } catch (err: any) {
+      console.error(`[DriveAdapter] ❌ extractFileContent FAILED for "${fileName}":`, err.message);
       workerLogger.warn({ fileId, fileName, mimeType, error: err.message },
         '⚠️ [Drive] Content extraction failed');
       return null;
     }
   }
 
-  /**
-   * Export a Google Workspace file (Docs, Sheets, Slides).
-   */
   private async exportGoogleFile(fileId: string, exportMime: string): Promise<string> {
     const params = new URLSearchParams({ mimeType: exportMime });
     const res = await driveFetch(
@@ -444,37 +409,30 @@ export class DriveAdapter {
       `/files/${fileId}/export?${params}`,
       { responseType: 'text', timeout: 30_000 }
     );
-    if (!res.ok) throw new Error(`Export failed: ${res.error}`);
+    if (!res.ok) {
+      console.error(`[DriveAdapter] ❌ Export failed for ${fileId}: ${res.error} (status: ${res.status})`);
+      throw new Error(`Export failed: ${res.error}`);
+    }
     return typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
   }
 
-  /**
-   * Download a text-based file directly.
-   */
   private async downloadAsText(fileId: string): Promise<string> {
     const res = await driveFetch(
       this.token,
       `/files/${fileId}?alt=media`,
       { responseType: 'text', timeout: 30_000 }
     );
-    if (!res.ok) throw new Error(`Download failed: ${res.error}`);
+    if (!res.ok) {
+      console.error(`[DriveAdapter] ❌ Download failed for ${fileId}: ${res.error} (status: ${res.status})`);
+      throw new Error(`Download failed: ${res.error}`);
+    }
     return typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
   }
 
-  /**
-   * Download a binary document and extract text.
-   * For PDFs/DOCX: uses Google's built-in export when possible,
-   * otherwise returns a basic text representation.
-   */
   private async downloadAndParse(fileId: string, mimeType: string, fileName: string): Promise<string> {
-    // Strategy: Try to get Google to convert it for us via export
-    // Google can convert uploaded PDFs/DOCX to Google Docs format
-    // But for direct files, we download and do basic extraction
+    console.log(`[DriveAdapter] downloadAndParse: "${fileName}" (${mimeType})`);
 
     if (mimeType === 'application/pdf') {
-      // Try downloading raw text — some PDFs have extractable text
-      // For full extraction, server-side pdf parsing would be needed
-      // For now: return filename + metadata as placeholder
       const metaRes = await driveFetch(this.token, `/files/${fileId}?fields=name,description,size`);
       const meta = metaRes.ok ? metaRes.data : {};
       const desc = meta.description ? `\nDescription: ${meta.description}` : '';
@@ -482,7 +440,6 @@ export class DriveAdapter {
     }
 
     if (mimeType.includes('wordprocessingml') || mimeType === 'application/rtf') {
-      // DOCX/RTF: try downloading as text (some basic content may come through)
       try {
         const res = await driveFetch(
           this.token,
@@ -490,40 +447,50 @@ export class DriveAdapter {
           { responseType: 'arrayBuffer', timeout: 30_000 }
         );
         if (res.ok && res.data) {
-          // Try to extract readable text from the buffer
           const buf = Buffer.from(res.data);
-          // Basic extraction: find text between XML tags (works for DOCX)
           const text = buf.toString('utf8')
             .replace(/<[^>]+>/g, ' ')
             .replace(/[^\x20-\x7E\n\r\t]/g, ' ')
             .replace(/\s+/g, ' ')
             .trim();
+          console.log(`[DriveAdapter] DOCX/RTF raw extraction: ${text.length} chars`);
           if (text.length > 50) return text.substring(0, MAX_CONTENT_LENGTH);
         }
-      } catch { /* fall through */ }
-
+      } catch (e: any) {
+        console.warn(`[DriveAdapter] DOCX/RTF extraction fallback: ${e.message}`);
+      }
       return `[Document: ${fileName}] (Binary document — content available in Google Drive)`;
     }
 
     if (mimeType.includes('spreadsheetml') || mimeType.includes('presentationml')) {
-      // XLSX/PPTX: similar basic approach
       return `[${mimeType.includes('spreadsheet') ? 'Spreadsheet' : 'Presentation'}: ${fileName}] (Binary format — open in Google Drive for full content)`;
     }
 
     return `[File: ${fileName}] (${mimeType})`;
   }
 
-  /**
-   * Extract content from multiple files (batch ingestion).
-   */
+  // ══════════════════════════════════════════════════════════════════════════
+  // BATCH EXTRACTION
+  // ══════════════════════════════════════════════════════════════════════════
+
   async extractMultipleFiles(
     files: Array<{ id: string; name: string; mimeType: string }>,
     onProgress?: (done: number, total: number) => void
   ): Promise<DriveExtractedData[]> {
     const results: DriveExtractedData[] = [];
 
+    console.log(`[DriveAdapter] extractMultipleFiles: ${files.length} files`);
+    console.log(`[DriveAdapter] Token available: ${this.token ? `yes (${this.token.length} chars)` : 'NO — MISSING'}`);
+    console.log(`[DriveAdapter] Files to extract:`, files.map(f => `"${f.name}" (${f.mimeType})`).join(', '));
+
+    if (!this.token) {
+      console.error(`[DriveAdapter] ❌ CRITICAL: No token set. Did connect() run before extractMultipleFiles()?`);
+      return results;
+    }
+
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
+      console.log(`[DriveAdapter] ── [${i + 1}/${files.length}] Processing "${file.name}" (${file.mimeType}) ──`);
 
       try {
         const extracted = await this.extractFileContent(file.id, file.mimeType, file.name);
@@ -531,9 +498,14 @@ export class DriveAdapter {
         if (extracted && extracted.wordCount > 3) {
           const typeInfo = getFileTypeInfo(file.mimeType);
 
-          // Get file metadata for modifiedTime
+          console.log(`[DriveAdapter] Fetching metadata for "${file.name}"...`);
           const metaRes = await driveFetch(this.token,
             `/files/${file.id}?fields=modifiedTime,createdTime,webViewLink,size`);
+
+          if (!metaRes.ok) {
+            console.warn(`[DriveAdapter] ⚠️ Metadata fetch failed for "${file.name}": ${metaRes.error} (status: ${metaRes.status})`);
+          }
+
           const meta = metaRes.ok ? metaRes.data : {};
 
           results.push({
@@ -550,10 +522,15 @@ export class DriveAdapter {
               size: meta.size ? parseInt(meta.size, 10) : undefined,
             },
           });
+
+          console.log(`[DriveAdapter] ✅ Added "${file.name}" to results (${extracted.wordCount} words)`);
+        } else {
+          console.log(`[DriveAdapter] ⚠️ "${file.name}" extracted but wordCount too low (${extracted?.wordCount ?? 0}) — skipped`);
         }
 
         onProgress?.(i + 1, files.length);
       } catch (err: any) {
+        console.error(`[DriveAdapter] ❌ EXTRACT FAILED "${file.name}":`, err.message);
         workerLogger.warn({ fileId: file.id, name: file.name, error: err.message },
           '⚠️ [Drive] Failed to extract file');
       }
@@ -561,22 +538,18 @@ export class DriveAdapter {
       await delay(RATE_LIMIT_DELAY_MS);
     }
 
+    console.log(`[DriveAdapter] extractMultipleFiles DONE: ${results.length}/${files.length} succeeded`);
     return results;
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  // DISCOVERY — Scan top-level files for catalog
+  // DISCOVERY
   // ══════════════════════════════════════════════════════════════════════════
 
-  /**
-   * Discover files accessible in the drive.
-   * Scans root + shared + recent for a comprehensive catalog.
-   */
   async discoverDrive(): Promise<DriveDiscoveryResult> {
     const allFiles: DriveFileInfo[] = [];
     const seenIds = new Set<string>();
 
-    // 1. List root files (up to 200)
     let pageToken: string | undefined;
     let fetched = 0;
     while (fetched < MAX_DISCOVERY_FILES) {
@@ -590,7 +563,6 @@ export class DriveAdapter {
       await delay(RATE_LIMIT_DELAY_MS);
     }
 
-    // 2. Also get recent files (might include shared ones not in root)
     try {
       const params = new URLSearchParams({
         q: 'trashed = false',

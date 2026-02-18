@@ -225,11 +225,20 @@ export async function PUT(request: NextRequest) {
     const conn = await getDriveConnection(userId);
     if (!conn) return NextResponse.json({ error: 'Drive not connected.' }, { status: 401 });
 
+    console.log(`[Drive Ingest] outputFolder from body:`, JSON.stringify(outputFolder || null));
+    console.log(`[Drive Ingest] output_folder in conn.data:`, JSON.stringify(conn.data.output_folder || null));
+
     // Persist outputFolder to connection data if provided
-    if (outputFolder && !conn.data.output_folder) {
-      await updateConnectionData(userId, { output_folder: outputFolder });
-      conn.data.output_folder = outputFolder;
+    // Also use what's already in conn.data if body doesn't have it
+    const effectiveOutputFolder = outputFolder || conn.data.output_folder;
+    if (effectiveOutputFolder && !conn.data.output_folder) {
+      await updateConnectionData(userId, { output_folder: effectiveOutputFolder });
+      conn.data.output_folder = effectiveOutputFolder;
+    } else if (!conn.data.output_folder && effectiveOutputFolder) {
+      conn.data.output_folder = effectiveOutputFolder;
     }
+
+    console.log(`[Drive Ingest] effective output_folder:`, JSON.stringify(conn.data.output_folder || null));
 
     // Save selection
     await updateConnectionData(userId, {
@@ -245,9 +254,21 @@ export async function PUT(request: NextRequest) {
       console.log(`[Drive Ingest] Inline ingestion of ${fileMetas.length} files via DatasetWriter...`);
 
       const adapter = new DriveAdapter();
-      await adapter.connect(buildCredentials(conn));
-      const extracted = await adapter.extractMultipleFiles(fileMetas);
+      try {
+        const connectResult = await adapter.connect(buildCredentials(conn));
+        console.log(`[Drive Ingest] Connected to Drive as: ${connectResult.email}`);
+      } catch (connectErr: any) {
+        console.error(`[Drive Ingest] ❌ adapter.connect() FAILED:`, connectErr.message);
+        throw connectErr;
+      }
+
+      console.log(`[Drive Ingest] Extracting ${fileMetas.length} files:`, fileMetas.map(f => `${f.name} (${f.mimeType})`));
+      const extracted = await adapter.extractMultipleFiles(fileMetas, (done, total) => {
+        console.log(`[Drive Ingest] Extract progress: ${done}/${total}`);
+      });
       adapter.disconnect();
+
+      console.log(`[Drive Ingest] Extracted ${extracted.length} files from Drive API`);
 
       // Build dataset rows
       const rows: Record<string, any>[] = [];
@@ -258,28 +279,59 @@ export async function PUT(request: NextRequest) {
       for (const doc of extracted) {
         try {
           const row = buildFileRow(doc);
-          if (row.content && row.content.length >= 30) {
+          const contentLen = row.content?.length || 0;
+          console.log(`[Drive Ingest] File "${doc.fileName}" → content=${contentLen} chars, words=${doc.wordCount}`);
+          if (row.content && contentLen >= 30) {
             rows.push(row);
             itemResults.push({ id: doc.fileId, title: doc.fileName, words: doc.wordCount, success: true, type: doc.fileTypeLabel });
           } else {
+            console.warn(`[Drive Ingest] ⚠️ Skipped "${doc.fileName}" — content too short (${contentLen} chars)`);
             itemResults.push({ id: doc.fileId, title: doc.fileName, words: 0, success: false, type: doc.fileTypeLabel });
           }
-        } catch {
+        } catch (buildErr: any) {
+          console.error(`[Drive Ingest] ❌ buildFileRow failed for "${doc.fileName}":`, buildErr.message);
           itemResults.push({ id: doc.fileId, title: doc.fileName, words: 0, success: false, type: doc.fileTypeLabel });
         }
       }
 
+      console.log(`[Drive Ingest] Rows built: ${rows.length} of ${extracted.length} files passed threshold`);
+
       // Write to dataset via DatasetWriter
+      const freshConn = await getDriveConnection(userId);
+      const writerData = { ...(freshConn?.data || conn.data) };
+      if (!writerData.output_folder && outputFolder) {
+        writerData.output_folder = outputFolder;
+      }
+
+      console.log(`[Drive Ingest] Writer data output_folder:`, JSON.stringify(writerData.output_folder || null));
+
       const writer = new DatasetWriter(userId, null, 'drive');
-      await writer.init(conn.data);
+      await writer.init(writerData);
+
+      console.log(`[Drive Ingest] Writer hasOutputFolder: ${writer.hasOutputFolder}`);
 
       if (rows.length > 0 && writer.hasOutputFolder) {
-        await writer.writeDataset(DATASET_NAME, DRIVE_SCHEMA, rows, 'SNAPSHOT', {
-          job_type: 'inline_ingest', files_persisted: rows.length,
-        });
-        console.log(`[Drive Ingest] ✅ ${rows.length} files → dataset`);
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i];
+          const result = itemResults.filter(r => r.success)[i];
+          const fileName = `drive_${row.file_id}`;
+          console.log(`[Drive Ingest] Writing dataset "${fileName}" (display: "${result?.title}")...`);
+          try {
+            const writeResult = await writer.writeDataset(fileName, DRIVE_SCHEMA, [row], 'SNAPSHOT', {
+              job_type: 'inline_ingest', files_persisted: 1,
+              display_name: result?.title || row.file_name || 'Untitled',
+              content_type: 'file',
+            });
+            console.log(`[Drive Ingest] writeDataset result:`, writeResult ? `OK (${writeResult.datasetId})` : 'null (failed silently)');
+          } catch (writeErr: any) {
+            console.error(`[Drive Ingest] ❌ writeDataset threw for "${fileName}":`, writeErr.message);
+          }
+        }
+        console.log(`[Drive Ingest] ✅ ${rows.length} files → ${rows.length} datasets`);
       } else if (!writer.hasOutputFolder) {
         console.warn(`[Drive Ingest] ⚠️ No output folder. ${rows.length} files extracted but not persisted.`);
+      } else if (rows.length === 0) {
+        console.warn(`[Drive Ingest] ⚠️ 0 rows passed content threshold. All ${extracted.length} files were too short or empty.`);
       }
 
       const filesIngested = itemResults.filter(r => r.success).length;

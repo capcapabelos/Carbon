@@ -1,5 +1,6 @@
 // components/sources/newsource/OverviewStep.tsx
 // Step 1: Overview — explains what creating a source does, with a pipeline diagram
+// v2.0: Removed AGENT/EGRESS POLICY from pipeline, replaced PLATAFORMA with Node logo
 
 'use client';
 
@@ -21,6 +22,7 @@ export default function OverviewStep({ serviceName, serviceLogo }: OverviewStepP
       <div className={styles.wizCard}>
         <div className={styles.wizOverviewHero}>
           <div className={styles.wizOverviewDiagram}>
+            {/* Source icon (service logo with + badge) */}
             <div className={styles.wizDiagramNode}>
               <div className={styles.wizDiagramIconWrap}>
                 <div className={styles.wizDiagramIconBox}>
@@ -29,19 +31,25 @@ export default function OverviewStep({ serviceName, serviceLogo }: OverviewStepP
                 <span className={styles.wizDiagramPlusBadge}>+</span>
               </div>
             </div>
+
             <span className={styles.wizDiagramDots}>·····</span>
+
+            {/* Node platform logo (like Foundry's Palantir circle) */}
             <div className={styles.wizDiagramNode}>
-              <div className={styles.wizDiagramIconCircle}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <circle cx="12" cy="12" r="10" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
+              <div className={styles.wizDiagramLogoCircle}>
+                <Image
+                  src="/icons/node.png"
+                  alt="Node"
+                  width={24}
+                  height={24}
+                  style={{ objectFit: 'contain' }}
+                />
               </div>
             </div>
           </div>
           <h3 className={styles.wizOverviewHeading}>Creando un nuevo Source</h3>
           <p className={styles.wizOverviewDesc}>
-            Un Source es cualquier sistema de datos que conectas a la plataforma. 
+            Un Source es cualquier sistema de datos que conectas a Node.
             Los sistemas source pueden soportar diversas capacidades incluyendo imports, streaming y webhooks.
           </p>
         </div>
@@ -68,24 +76,12 @@ export default function OverviewStep({ serviceName, serviceLogo }: OverviewStepP
                 </div>
                 <span className={styles.wizPipelineItemLabel}>SOURCE</span>
               </div>
-              <span className={styles.wizPipelineDots}>···</span>
-              <div className={styles.wizPipelineItem}>
-                <div className={styles.wizPipelineItemIcon}>
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                    <rect x="3" y="3" width="18" height="18" rx="2" />
-                    <line x1="9" y1="3" x2="9" y2="21" />
-                    <line x1="15" y1="3" x2="15" y2="21" />
-                    <line x1="3" y1="9" x2="21" y2="9" />
-                    <line x1="3" y1="15" x2="21" y2="15" />
-                  </svg>
-                </div>
-                <span className={styles.wizPipelineItemLabel}>AGENT /<br />EGRESS POLICY</span>
-              </div>
             </div>
           </div>
 
           <span className={styles.wizPipelineDots}>···</span>
 
+          {/* SYNC */}
           <div className={styles.wizPipelineItem}>
             <div className={styles.wizPipelineItemIcon}>
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -100,14 +96,18 @@ export default function OverviewStep({ serviceName, serviceLogo }: OverviewStepP
 
           <span className={styles.wizPipelineDots}>···</span>
 
+          {/* NODE — platform logo in circle */}
           <div className={styles.wizPipelineItem}>
-            <div className={styles.wizPipelineItemIcon}>
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <circle cx="12" cy="12" r="10" />
-                <circle cx="12" cy="12" r="3" />
-              </svg>
+            <div className={styles.wizPipelineLogoCircle}>
+              <Image
+                src="/icons/node.png"
+                alt="Node"
+                width={22}
+                height={22}
+                style={{ objectFit: 'contain' }}
+              />
             </div>
-            <span className={styles.wizPipelineItemLabel}>PLATAFORMA</span>
+            <span className={styles.wizPipelineItemLabel}>NODE</span>
           </div>
         </div>
 

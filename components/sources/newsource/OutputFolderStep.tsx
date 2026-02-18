@@ -153,10 +153,18 @@ export default function OutputFolderStep({
 
   // ── Pick existing folder ──
   const handlePickerSelect = (loc: LocationSelection) => {
+    // If user selected project root (no folderId), the folderId stays empty
+    // DatasetWriter handles null/empty folderId as project root (parent_id: null)
+    const selectedFolderId = loc.folderId || '';
+    const selectedFolderName = selectedFolderId
+      ? (loc.folderPath.split('/').pop() || loc.projectName)
+      : loc.projectName;
+    const selectedFolderPath = loc.folderPath || `/${loc.projectName}`;
+
     onOutputFolderChange({
-      folderId: loc.folderId || '',
-      folderName: loc.folderPath.split('/').pop() || loc.projectName,
-      folderPath: loc.folderPath,
+      folderId: selectedFolderId,
+      folderName: selectedFolderName,
+      folderPath: selectedFolderPath,
       projectId: loc.projectId,
       projectName: loc.projectName,
     });

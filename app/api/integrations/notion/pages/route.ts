@@ -254,11 +254,20 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: 'Notion not connected.' }, { status: 401 });
     }
 
+    console.log(`[Notion Ingest] outputFolder from body:`, JSON.stringify(outputFolder || null));
+    console.log(`[Notion Ingest] output_folder in conn.data:`, JSON.stringify(conn.data.output_folder || null));
+
     // 2. Persist outputFolder to connection data if provided
-    if (outputFolder && !conn.data.output_folder) {
-      await updateConnectionData(userId, { output_folder: outputFolder });
-      conn.data.output_folder = outputFolder;
+    //    Also read it back from conn.data if not in body (already saved via sync-config)
+    const effectiveOutputFolder = outputFolder || conn.data.output_folder;
+    if (effectiveOutputFolder && !conn.data.output_folder) {
+      await updateConnectionData(userId, { output_folder: effectiveOutputFolder });
+      conn.data.output_folder = effectiveOutputFolder;
+    } else if (!conn.data.output_folder && effectiveOutputFolder) {
+      conn.data.output_folder = effectiveOutputFolder;
     }
+
+    console.log(`[Notion Ingest] effective output_folder:`, JSON.stringify(conn.data.output_folder || null));
 
     // 3. Save selection
     await updateConnectionData(userId, {
@@ -314,14 +323,33 @@ export async function PUT(request: NextRequest) {
       }
 
       // Write to dataset via DatasetWriter
-      const writer = new DatasetWriter(userId, null, 'notion');
-      await writer.init(conn.data);
+      // Re-read connection data to get latest output_folder (may have been saved by sync-config PUT)
+      const freshConn = await getNotionConnection(userId);
+      const writerData = { ...(freshConn?.data || conn.data) };
+      // Also inject from request body as fallback
+      if (!writerData.output_folder && outputFolder) {
+        writerData.output_folder = outputFolder;
+      }
 
+      console.log(`[Notion Ingest] Writer data output_folder:`, JSON.stringify(writerData.output_folder || null));
+
+      const writer = new DatasetWriter(userId, null, 'notion');
+      await writer.init(writerData);
+
+      // Write ONE dataset per page (each appears as its own file in Projects)
       if (rows.length > 0 && writer.hasOutputFolder) {
-        await writer.writeDataset(DATASET_NAME, NOTION_SCHEMA, rows, 'SNAPSHOT', {
-          job_type: 'inline_ingest', pages_persisted: rows.length,
-        });
-        console.log(`[Notion Ingest] ✅ ${rows.length} pages → dataset`);
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i];
+          const result = itemResults[i];
+          const pageName = `notion_${row.page_id}`;
+          const displayName = result?.title || row.title || 'Untitled';
+          await writer.writeDataset(pageName, NOTION_SCHEMA, [row], 'SNAPSHOT', {
+            job_type: 'inline_ingest', pages_persisted: 1,
+            display_name: displayName,
+            content_type: 'page',
+          });
+        }
+        console.log(`[Notion Ingest] ✅ ${rows.length} pages → ${rows.length} datasets`);
       } else if (!writer.hasOutputFolder) {
         console.warn(`[Notion Ingest] ⚠️ No output folder. ${rows.length} pages extracted but not persisted.`);
       }

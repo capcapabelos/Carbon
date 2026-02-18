@@ -31,6 +31,37 @@ import type { Project, ProjectFile } from './ProjectDetailView';
 type TopTab = 'catalog' | 'projects' | 'your-files' | 'shared';
 type FilterTab = 'recents' | 'favorites' | 'all';
 
+interface GlobalSearchResult {
+  id: string;
+  name: string;
+  type: string;
+  projectId?: string;
+  parentId?: string | null;
+  path: string;
+  updatedAt: string;
+}
+
+// ── Type icon for global search results ──
+function SearchTypeIcon({ type }: { type: string }) {
+  const base = { width: 20, height: 20, flexShrink: 0 as const };
+  switch (type) {
+    case 'project':
+      return <svg style={base} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="3" width="14" height="14" rx="2" /><path d="M3 7h14" /></svg>;
+    case 'folder':
+      return <svg style={{ ...base, color: '#d4a82a' }} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
+    case 'dataset':
+      return <svg style={{ ...base, color: '#2d72d2' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>;
+      case 'object_type':
+  return <svg style={{ ...base, color: '#2d72d2' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /><path d="M2.5 5.75L9 9.5l6.5-3.75" /><path d="M9 16V9.5" /></svg>;
+    case 'page':
+      return <svg style={{ ...base, color: '#7c3aed' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>;
+    case 'file':
+      return <svg style={{ ...base, color: '#0d8050' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /></svg>;
+    default:
+      return <svg style={base} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M6 6h6M6 9h6M6 12h3" /></svg>;
+  }
+}
+
 // ============================================================================
 // COMPONENT
 // ============================================================================
@@ -49,6 +80,14 @@ export default function FilesTab() {
   const [filterTab, setFilterTab] = useState<FilterTab>('recents');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+  const [initialFolderId, setInitialFolderId] = useState<string | null>(null);
+
+  // Global search
+  const [globalResults, setGlobalResults] = useState<GlobalSearchResult[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [showSearchDropdown, setShowSearchDropdown] = useState(false);
+  const searchTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchContainerRef = React.useRef<HTMLDivElement>(null);
 
   // Track project navigation
   const selectProject = useCallback((project: Project) => {
@@ -66,6 +105,7 @@ export default function FilesTab() {
   // Go back to project list
   const handleBack = useCallback(() => {
     setSelectedProject(null);
+    setInitialFolderId(null);
   }, []);
 
   // Create modal
@@ -104,6 +144,60 @@ export default function FilesTab() {
     else if (topTab === 'your-files') fetchMyFiles();
   }, [topTab, fetchProjects, fetchMyFiles]);
 
+  // ── Global search (debounced) — loads recent items when empty ──
+  useEffect(() => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+
+    if (topTab !== 'projects' || !showSearchDropdown) {
+      return;
+    }
+
+    // Empty query → load recent items (all types)
+    if (!searchQuery.trim()) {
+      setIsSearching(true);
+      searchTimerRef.current = setTimeout(async () => {
+        try {
+          const resp = await fetch(`/api/projects?userId=${userId}&scope=search&q=`);
+          if (resp.ok) {
+            const data = await resp.json();
+            setGlobalResults(data.results || []);
+          }
+        } catch { setGlobalResults([]); }
+        finally { setIsSearching(false); }
+      }, 100);
+      return;
+    }
+
+    setIsSearching(true);
+    searchTimerRef.current = setTimeout(async () => {
+      try {
+        const resp = await fetch(`/api/projects?userId=${userId}&scope=search&q=${encodeURIComponent(searchQuery.trim())}`);
+        if (resp.ok) {
+          const data = await resp.json();
+          setGlobalResults(data.results || []);
+        }
+      } catch {
+        setGlobalResults([]);
+      } finally {
+        setIsSearching(false);
+      }
+    }, 250);
+
+    return () => { if (searchTimerRef.current) clearTimeout(searchTimerRef.current); };
+  }, [searchQuery, userId, topTab, showSearchDropdown]);
+
+  // ── Close dropdown on click outside ──
+  useEffect(() => {
+    if (!showSearchDropdown) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
+        setShowSearchDropdown(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showSearchDropdown]);
+
   // ── Create project ──
   const handleCreate = useCallback(async () => {
     if (!newName.trim() || !isLoaded || !userId) return;
@@ -128,10 +222,8 @@ export default function FilesTab() {
 
   // ── Filter ──
   const filtered = projects.filter(p => {
-    const q = searchQuery.toLowerCase();
-    const matchesSearch = !searchQuery || p.name.toLowerCase().includes(q) || (p.description || '').toLowerCase().includes(q);
-    if (filterTab === 'favorites') return matchesSearch && p.starred;
-    return matchesSearch;
+    if (filterTab === 'favorites') return p.starred;
+    return true;
   });
 
   // ── Loading ──
@@ -151,6 +243,7 @@ export default function FilesTab() {
       <ProjectDetailView
         project={selectedProject}
         userId={userId}
+        initialFolderId={initialFolderId}
         onBack={() => { handleBack(); fetchProjects(); }}
         onRefresh={() => {
           fetch(`/api/projects?userId=${userId}&projectId=${selectedProject.id}`)
@@ -225,9 +318,67 @@ export default function FilesTab() {
         <>
           <div className={styles.heroSection}>
             <h1 className={styles.heroTitle}>Explore all files</h1>
-            <div className={styles.heroSearch}>
+            <div className={styles.heroSearch} ref={searchContainerRef} style={{ position: 'relative' }}>
               <svg className={styles.heroSearchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
-              <input className={styles.heroSearchInput} placeholder="Filter projects…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
+              <input
+                className={styles.heroSearchInput}
+                placeholder="Search…"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                onFocus={() => setShowSearchDropdown(true)}
+              />
+
+              {/* ── Search dropdown results ── */}
+              {showSearchDropdown && (
+                <div className={styles.searchDropdown}>
+                  <div className={styles.searchDropdownScroll}>
+                    {isSearching ? (
+                      <div className={styles.searchDropdownLoading}><div className={styles.spinner} /> Searching…</div>
+                    ) : globalResults.length === 0 ? (
+                      <div className={styles.searchDropdownEmpty}>
+                        {searchQuery.trim() ? `No results for "${searchQuery}"` : 'No recent items'}
+                      </div>
+                    ) : (
+                      globalResults.map(item => (
+                        <div
+                          key={`${item.type}-${item.id}`}
+                          className={styles.searchDropdownItem}
+                          onClick={() => {
+                            let targetFolderId: string | null = null;
+                            // If item is a folder, navigate INTO it
+                            if (item.type === 'folder') targetFolderId = item.id;
+                            // If item lives inside a folder, navigate to that folder
+                            else if (item.parentId) targetFolderId = item.parentId;
+
+                            if (item.type === 'project') {
+                              const proj = projects.find(p => p.id === item.id);
+                              if (proj) { setInitialFolderId(null); selectProject(proj); }
+                            } else if (item.projectId) {
+                              const proj = projects.find(p => p.id === item.projectId);
+                              if (proj) { setInitialFolderId(targetFolderId); selectProject(proj); }
+                            }
+                            setShowSearchDropdown(false);
+                            setSearchQuery('');
+                          }}
+                        >
+                          <SearchTypeIcon type={item.type} />
+                          <div className={styles.searchDropdownItemInfo}>
+                            <div className={styles.searchDropdownItemName}>{item.name}</div>
+                            <div className={styles.searchDropdownItemPath}>{item.path}</div>
+                          </div>
+                          <svg className={styles.searchDropdownItemRecent} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="8" cy="8" r="6" /><path d="M8 5v3l2 1.5" /></svg>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className={styles.searchDropdownFooter}>
+                    <span className={styles.searchDropdownFooterLink}>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
+                      Open full page search
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -261,9 +412,7 @@ export default function FilesTab() {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 48, gap: 10, color: 'var(--ws-text-secondary)' }}><div className={styles.spinner} /> Loading…</div>
               ) : filtered.length === 0 ? (
                 <div className={styles.ptEmpty}>
-                  {searchQuery ? (
-                    <>No projects match &ldquo;{searchQuery}&rdquo;</>
-                  ) : filterTab === 'favorites' ? (
+                  {filterTab === 'favorites' ? (
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
                       <svg width="40" height="40" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1"><path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" /></svg>
                       <span>No favorited projects yet</span>

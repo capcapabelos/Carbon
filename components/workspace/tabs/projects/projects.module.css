@@ -28,7 +28,7 @@
 /* ── Hero section ── */
 .heroSection { padding:36px 24px 28px; text-align:center; background:var(--ws-bg-elevated); border-bottom:1px solid var(--ws-border-strong); }
 .heroTitle { font-size:22px; font-weight:600; color:var(--ws-text); margin:0 0 16px; }
-.heroSearch { max-width:520px; margin:0 auto; position:relative; }
+.heroSearch { max-width:520px; margin:0 auto; position:relative; z-index:50; }
 .heroSearchIcon { position:absolute; left:14px; top:50%; transform:translateY(-50%); color:var(--ws-text-tertiary); width:16px; height:16px; }
 .heroSearchInput { width:100%; padding:10px 16px 10px 40px; border:1px solid var(--ws-border); border-radius:3px; font-size:14px; color:var(--ws-text); font-family:inherit; background:var(--ws-input-bg); }
 .heroSearchInput:focus { outline:none; border-color:#2d72d2; box-shadow:0 0 0 1px #2d72d2; background:var(--ws-bg-elevated); }
@@ -119,7 +119,9 @@
 .pdFileIcon { width:16px; height:16px; flex-shrink:0; }
 .pdFolderIcon { color:#d4a82a; }
 .pdDatasetIcon { color:#2d72d2; }
+.pdPageIcon { color:#7c3aed; }
 .pdLinkIcon { color:var(--ws-text-secondary); }
+.pdObjectTypeIcon { color:#2d72d2; }
 .pdFileIcon2 { color:var(--ws-text-tertiary); }
 .pdFilesEmpty { padding:64px 24px; text-align:center; color:var(--ws-text-tertiary); font-size:14px; }
 .pdFilesEmptyIcon { width:48px; height:48px; color:var(--ws-text-quaternary); margin-bottom:12px; }
@@ -240,3 +242,52 @@
 /* ── Spinner ── */
 @keyframes spin { to { transform:rotate(360deg); } }
 .spinner { width:18px; height:18px; border:2px solid var(--ws-border-subtle); border-top-color:#2d72d2; border-radius:50%; animation:spin .7s linear infinite; }
+
+/* ============================================================================
+   FILE CONTEXT MENU (right-click)
+   ============================================================================ */
+.ctxMenu { position:fixed; width:220px; background:var(--ws-bg-elevated); border:1px solid var(--ws-border-strong); border-radius:6px; box-shadow:0 6px 24px var(--ws-shadow-heavy); z-index:500; padding:4px 0; animation:ctxFadeIn .1s ease; }
+@keyframes ctxFadeIn { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:translateY(0); } }
+.ctxMenuItem { display:flex; align-items:center; gap:10px; width:100%; padding:7px 14px; border:none; background:none; font-size:13px; font-weight:400; color:var(--ws-text); cursor:pointer; font-family:inherit; text-align:left; transition:background .08s; }
+.ctxMenuItem:hover { background:rgba(45,114,210,.12); color:#2d72d2; }
+.ctxMenuItemDanger { color:var(--ws-text); }
+.ctxMenuItemDanger:hover { background:rgba(205,66,70,.08); color:#cd4246; }
+.ctxMenuItemDisabled { opacity:.4; cursor:not-allowed; }
+.ctxMenuItemDisabled:hover { background:none; color:var(--ws-text-tertiary); }
+.ctxMenuItemIcon { width:14px; height:14px; display:flex; align-items:center; justify-content:center; flex-shrink:0; color:inherit; }
+.ctxMenuDivider { height:1px; background:var(--ws-border-subtle); margin:4px 10px; }
+
+/* ============================================================================
+   INLINE EDIT ROW (create folder / rename)
+   ============================================================================ */
+.pdInlineEditRow { background:rgba(45,114,210,.12); }
+.pdInlineEditRow td { padding:6px 20px !important; }
+.pdInlineInput { border:2px solid #2d72d2; border-radius:3px; padding:5px 10px; font-size:13px; font-weight:500; color:var(--ws-text); font-family:inherit; background:var(--ws-bg-elevated); width:100%; outline:none; box-shadow:0 0 0 2px rgba(45,114,210,.15); }
+.pdInlineInput::placeholder { color:var(--ws-text-tertiary); }
+.pdInlineActions { display:flex; gap:4px; align-items:center; }
+.pdInlineConfirm { padding:3px 10px; border-radius:3px; border:1px solid #238551; background:#238551; color:#fff; font-size:11px; font-weight:600; cursor:pointer; font-family:inherit; }
+.pdInlineConfirm:hover { background:#1c6e42; }
+.pdInlineConfirm:disabled { opacity:.5; cursor:not-allowed; }
+.pdInlineCancel { padding:3px 10px; border-radius:3px; border:1px solid var(--ws-border); background:var(--ws-bg-elevated); color:var(--ws-text-secondary); font-size:11px; font-weight:500; cursor:pointer; font-family:inherit; }
+.pdInlineCancel:hover { background:var(--ws-bg-hover); }
+
+/* ============================================================================
+   SEARCH DROPDOWN (Explore all files — Palantir Foundry style)
+   ============================================================================ */
+.searchDropdown { position:absolute; top:calc(100% + 4px); left:0; right:0; background:var(--ws-bg-elevated); border:1px solid var(--ws-border-strong); border-radius:8px; box-shadow:0 8px 32px var(--ws-shadow-heavy); z-index:120; max-height:420px; display:flex; flex-direction:column; overflow:hidden; animation:ctxFadeIn .12s ease; }
+.searchDropdownScroll { flex:1; overflow-y:auto; max-height:340px; }
+.searchDropdownLoading { display:flex; align-items:center; justify-content:center; gap:8px; padding:24px; color:var(--ws-text-secondary); font-size:13px; }
+.searchDropdownEmpty { padding:24px; text-align:center; color:var(--ws-text-tertiary); font-size:13px; }
+.searchDropdownItem { display:flex; align-items:center; gap:12px; padding:10px 16px; cursor:pointer; transition:background .08s; border-left:3px solid transparent; }
+.searchDropdownItem:hover { background:var(--ws-bg-hover); }
+.searchDropdownItemInfo { flex:1; min-width:0; }
+.searchDropdownItemName { font-size:13.5px; font-weight:500; color:var(--ws-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.searchDropdownItemPath { font-size:11.5px; color:var(--ws-text-tertiary); margin-top:1px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.searchDropdownItemRecent { width:18px; height:18px; color:var(--ws-text-quaternary); flex-shrink:0; }
+.searchDropdownFooter { padding:10px 16px; border-top:1px solid var(--ws-border-subtle); }
+.searchDropdownFooterLink { font-size:13px; color:#2d72d2; cursor:pointer; font-weight:500; display:inline-flex; align-items:center; gap:6px; }
+.searchDropdownFooterLink:hover { text-decoration:underline; }
+
+/* Duplicate name error inline */
+.pdInlineError { display:flex; align-items:center; gap:6px; padding:4px 0 0; font-size:11px; color:#c23030; }
+.newDropdownItemObjectIcon { color: #2d72d2; }

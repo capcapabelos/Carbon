@@ -48,6 +48,8 @@ interface SourceDetailViewProps {
   onSyncComplete?: () => void;
   hideHeader?: boolean;
   onSubViewChange?: (subView: { label: string; logo?: string } | null) => void;
+  /** Current subView from parent — when set to null, close internal sub-views */
+  subView?: { label: string; logo?: string } | null;
 }
 
 type DetailTab = 'overview' | 'connection' | 'edit-syncs' | 'explore' | 'builds';
@@ -83,6 +85,7 @@ export default function SourceDetailView({
   onSyncComplete,
   hideHeader,
   onSubViewChange,
+  subView,
 }: SourceDetailViewProps) {
   const isExisting = !!existingCredentialId;
   const [activeTab, setActiveTab] = useState<DetailTab>(isExisting ? 'overview' : 'explore');
@@ -145,20 +148,29 @@ export default function SourceDetailView({
   // Sync configuration view state
   const [configuringSyncs, setConfiguringSyncs] = useState<SyncItem[] | null>(null);
 
+  // When parent clears subView (breadcrumb click), close internal sub-views
+  useEffect(() => {
+    if (subView === null) {
+      setOpenedDataset(null);
+      setConfiguringSyncs(null);
+    }
+  }, [subView]);
+
   // Previewing source — show/hide in Connection settings
   const [showPreview, setShowPreview] = useState(true);
 
   /** Called when user clicks "Open →" on a dataset in BuildView */
-  const handleOpenDataset = useCallback((datasetName: string) => {
+  const handleOpenDataset = useCallback((datasetName: string, datasetId?: string) => {
     const info: DatasetInfo = {
       name: datasetName,
+      datasetId,
       service: integration.id,
       outputFolder: sourceConfig.outputFolder || `/Sources/${integration.name}/raw`,
       credentialId: credentialIdRef.current || undefined,
       status: 'succeeded',
     };
     setOpenedDataset(info);
-    onSubViewChange?.({ label: datasetName });
+    onSubViewChange?.({ label: datasetName }); // UI label stays human-readable
   }, [integration, sourceConfig, onSubViewChange]);
 
   /** Called when user clicks "Configure →" in EditSyncsTab */
@@ -220,10 +232,10 @@ export default function SourceDetailView({
             }
           }
 
-          // ── Fetch tables ──
+          // ── Fetch tables (always live from source, not cache) ──
           if (credentialId) {
             const tablesResp = await fetch(
-              `/api/integrations/${serviceId}/tables?userId=${userId}&credentialId=${credentialId}`
+              `/api/integrations/${serviceId}/tables?userId=${userId}&credentialId=${credentialId}&refresh=true`
             );
             if (tablesResp.ok) {
               const data = await tablesResp.json();
@@ -300,6 +312,7 @@ export default function SourceDetailView({
               size: f.size ? formatBytes(Number(f.size)) : '—',
               lastUpdated: f.modifiedTime ? new Date(f.modifiedTime).toLocaleString() : '—',
               type: 'file' as const,
+              mimeType: f.mimeType || undefined,
             }));
           }
         } else if (OAUTH_SERVICES.has(serviceId)) {
@@ -329,7 +342,7 @@ export default function SourceDetailView({
                 const metaResp = await fetch(`/api/integrations/credential-metadata?credentialId=${cid}&userId=${userId}`);
                 if (metaResp.ok) {
                   const meta = await metaResp.json();
-                  if (meta.output_folder?.projectId && meta.output_folder?.folderId) {
+                  if (meta.output_folder?.projectId) {
                     setResolvedOutputFolder(meta.output_folder);
                   }
                 }
@@ -341,7 +354,7 @@ export default function SourceDetailView({
               if (connResp.ok) {
                 const connData = await connResp.json();
                 const of = connData.output_folder || connData.connectionData?.output_folder;
-                if (of?.projectId && of?.folderId) {
+                if (of?.projectId) {
                   setResolvedOutputFolder(of);
                 }
               }
@@ -362,6 +375,29 @@ export default function SourceDetailView({
             }),
           }).catch(err => console.warn('[SourceDetail] output_folder persist failed:', err));
         }
+
+        // ── For existing OAuth sources: populate syncs from datasets table ──
+        if (isExisting && !isDatabase && OAUTH_SERVICES.has(serviceId)) {
+          try {
+            const dsResp = await fetch(`/api/datasets?userId=${userId}&service=${serviceId}`);
+            if (dsResp.ok) {
+              const dsData = await dsResp.json();
+              const actualDatasets = dsData.datasets || [];
+              if (actualDatasets.length > 0) {
+                setSyncs(actualDatasets.map((d: any) => ({
+                  id: d.id,
+                  name: d.display_name || d.name,
+                  path: sourceConfig.outputFolder || `/Sources/${integration.name}/raw`,
+                  status: d.status === 'error' ? 'failed' as const
+                    : d.row_count > 0 ? 'succeeded' as const
+                    : 'pending' as const,
+                })));
+              }
+            }
+          } catch (err) {
+            console.warn('[SourceDetail] Failed to fetch OAuth datasets for syncs:', err);
+          }
+        }
       } catch (err: any) {
         console.error('Failed to fetch resources:', err);
         toast.error('Error al conectar con el source', {
@@ -375,6 +411,209 @@ export default function SourceDetailView({
     fetchResources();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [integration, sourceConfig, userId, isExisting]);
+
+  // ============================================================================
+  // REFRESH RESOURCES (re-fetch tables from remote source without reconnecting)
+  // ============================================================================
+
+  const refreshResources = useCallback(async () => {
+    setIsLoading(true);
+    const serviceId = integration.id;
+    const isDatabase = integration.category === 'database';
+
+    try {
+      let fetched: SourceResource[] = [];
+
+      if (isDatabase) {
+        const credentialId = credentialIdRef.current;
+        if (credentialId) {
+          const tablesResp = await fetch(
+            `/api/integrations/${serviceId}/tables?userId=${userId}&credentialId=${credentialId}&refresh=true`
+          );
+          if (tablesResp.ok) {
+            const data = await tablesResp.json();
+            fetched = (data.tables || []).map((t: any) => ({
+              id: t.name, name: t.name,
+              path: t.schema ? `${t.schema}.${t.name}` : t.name,
+              size: t.estimatedRows != null ? `${Number(t.estimatedRows).toLocaleString()} rows` : '—',
+              lastUpdated: t.columnsCount ? `${t.columnsCount} columns` : '—',
+              type: 'table' as const,
+            }));
+          }
+        }
+      } else if (serviceId === 'box') {
+        const resp = await fetch(`/api/integrations/box/folders?userId=${userId}&folderId=0`);
+        if (resp.ok) {
+          const data = await resp.json();
+          fetched = [
+            ...(data.folders || []).map((f: any) => ({
+              id: f.id, name: f.name, path: f.name,
+              size: f.item_count != null ? `${f.item_count} items` : '—',
+              lastUpdated: f.modified_at ? new Date(f.modified_at).toLocaleString() : '—',
+              type: 'folder' as const,
+            })),
+            ...(data.files || []).map((f: any) => ({
+              id: f.id, name: f.name, path: f.name,
+              size: f.size ? formatBytes(f.size) : '—',
+              lastUpdated: f.modified_at ? new Date(f.modified_at).toLocaleString() : '—',
+              type: 'file' as const,
+            })),
+          ];
+        }
+      } else if (serviceId === 'notion') {
+        const resp = await fetch(`/api/integrations/notion/pages?userId=${userId}`);
+        if (resp.ok) {
+          const data = await resp.json();
+          fetched = (data.pages || data.results || []).map((p: any) => ({
+            id: p.id, name: p.title || p.name || 'Untitled',
+            path: p.title || p.url || '/', size: '—',
+            lastUpdated: p.last_edited_time ? new Date(p.last_edited_time).toLocaleString() : '—',
+            type: 'page' as const,
+          }));
+        }
+      } else if (serviceId === 'drive') {
+        const resp = await fetch(`/api/integrations/drive/files?userId=${userId}`);
+        if (resp.ok) {
+          const data = await resp.json();
+          fetched = (data.files || []).map((f: any) => ({
+            id: f.id, name: f.name || 'Untitled', path: f.name || '/',
+            size: f.size ? formatBytes(Number(f.size)) : '—',
+            lastUpdated: f.modifiedTime ? new Date(f.modifiedTime).toLocaleString() : '—',
+            type: 'file' as const, mimeType: f.mimeType || undefined,
+          }));
+        }
+      } else if (OAUTH_SERVICES.has(serviceId)) {
+        const resp = await fetch(`/api/integrations/${serviceId}/resources?userId=${userId}`);
+        if (resp.ok) {
+          const data = await resp.json();
+          const items = data.resources || data.items || (Array.isArray(data) ? data : []);
+          fetched = items.map((item: any) => ({
+            id: item.id || item.name, name: item.name || item.title || 'Resource',
+            path: item.path || item.name || '/',
+            size: item.size ? formatBytes(Number(item.size)) : '—',
+            lastUpdated: item.updatedAt || item.modified || '—',
+            type: 'file' as const,
+          }));
+        }
+      }
+
+      setResources(fetched);
+      toast.success(`Refreshed: ${fetched.length} resource${fetched.length !== 1 ? 's' : ''} found`);
+    } catch (err: any) {
+      console.error('[SourceDetail] Refresh failed:', err);
+      toast.error('Failed to refresh resources');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [integration, userId]);
+
+  // ============================================================================
+  // AUTO-REFRESH: When Explore tab is active, silently poll source every 30s
+  // (Foundry behavior: source changes appear automatically)
+  // ============================================================================
+
+  useEffect(() => {
+    if (activeTab !== 'explore') return;
+    // Don't auto-refresh while initial load or sync is in progress
+    if (isLoading || isSyncing) return;
+
+    const serviceId = integration.id;
+    const isDatabase = integration.category === 'database';
+
+    const silentRefresh = async () => {
+      try {
+        let fetched: SourceResource[] = [];
+
+        if (isDatabase) {
+          const credentialId = credentialIdRef.current;
+          if (!credentialId) return;
+          const resp = await fetch(
+            `/api/integrations/${serviceId}/tables?userId=${userId}&credentialId=${credentialId}&refresh=true`
+          );
+          if (!resp.ok) return;
+          const data = await resp.json();
+          fetched = (data.tables || []).map((t: any) => ({
+            id: t.name, name: t.name,
+            path: t.schema ? `${t.schema}.${t.name}` : t.name,
+            size: t.estimatedRows != null ? `${Number(t.estimatedRows).toLocaleString()} rows` : '—',
+            lastUpdated: t.columnsCount ? `${t.columnsCount} columns` : '—',
+            type: 'table' as const,
+          }));
+        } else if (serviceId === 'box') {
+          const resp = await fetch(`/api/integrations/box/folders?userId=${userId}&folderId=0`);
+          if (!resp.ok) return;
+          const data = await resp.json();
+          fetched = [
+            ...(data.folders || []).map((f: any) => ({
+              id: f.id, name: f.name, path: f.name,
+              size: f.item_count != null ? `${f.item_count} items` : '—',
+              lastUpdated: f.modified_at ? new Date(f.modified_at).toLocaleString() : '—',
+              type: 'folder' as const,
+            })),
+            ...(data.files || []).map((f: any) => ({
+              id: f.id, name: f.name, path: f.name,
+              size: f.size ? formatBytes(f.size) : '—',
+              lastUpdated: f.modified_at ? new Date(f.modified_at).toLocaleString() : '—',
+              type: 'file' as const,
+            })),
+          ];
+        } else if (serviceId === 'notion') {
+          const resp = await fetch(`/api/integrations/notion/pages?userId=${userId}`);
+          if (!resp.ok) return;
+          const data = await resp.json();
+          fetched = (data.pages || data.results || []).map((p: any) => ({
+            id: p.id, name: p.title || p.name || 'Untitled',
+            path: p.title || p.url || '/', size: '—',
+            lastUpdated: p.last_edited_time ? new Date(p.last_edited_time).toLocaleString() : '—',
+            type: 'page' as const,
+          }));
+        } else if (serviceId === 'drive') {
+          const resp = await fetch(`/api/integrations/drive/files?userId=${userId}`);
+          if (!resp.ok) return;
+          const data = await resp.json();
+          fetched = (data.files || []).map((f: any) => ({
+            id: f.id, name: f.name || 'Untitled', path: f.name || '/',
+            size: f.size ? formatBytes(Number(f.size)) : '—',
+            lastUpdated: f.modifiedTime ? new Date(f.modifiedTime).toLocaleString() : '—',
+            type: 'file' as const, mimeType: f.mimeType || undefined,
+          }));
+        } else if (OAUTH_SERVICES.has(serviceId)) {
+          const resp = await fetch(`/api/integrations/${serviceId}/resources?userId=${userId}`);
+          if (!resp.ok) return;
+          const data = await resp.json();
+          const items = data.resources || data.items || (Array.isArray(data) ? data : []);
+          fetched = items.map((item: any) => ({
+            id: item.id || item.name, name: item.name || item.title || 'Resource',
+            path: item.path || item.name || '/',
+            size: item.size ? formatBytes(Number(item.size)) : '—',
+            lastUpdated: item.updatedAt || item.modified || '—',
+            type: 'file' as const,
+          }));
+        }
+
+        // Only update if the resource count or content changed (avoid unnecessary rerenders)
+        if (fetched.length > 0) {
+          setResources(prev => {
+            const prevIds = new Set(prev.map(r => r.id));
+            const newIds = new Set(fetched.map(r => r.id));
+            // Quick check: different count or different IDs
+            if (prev.length !== fetched.length || 
+                fetched.some(r => !prevIds.has(r.id)) ||
+                prev.some(r => !newIds.has(r.id))) {
+              console.log(`[SourceDetail] Auto-refresh: ${prev.length} → ${fetched.length} resources`);
+              return fetched;
+            }
+            return prev; // No change, skip rerender
+          });
+        }
+      } catch {
+        // Silent — don't disrupt the user
+      }
+    };
+
+    const intervalId = setInterval(silentRefresh, 30_000); // Every 30 seconds
+    return () => clearInterval(intervalId);
+  }, [activeTab, isLoading, isSyncing, integration, userId]);
 
   // ============================================================================
   // CREATE SYNC
@@ -442,12 +681,26 @@ export default function SourceDetailView({
         const resp = await fetch('/api/integrations/drive/files', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             userId,
-            selectedFiles: selectedResources.map(r => ({ id: r.id, name: r.name, mimeType: r.type || 'application/octet-stream' })),
+            selectedFiles: selectedResources.map(r => ({ id: r.id, name: r.name, mimeType: r.mimeType || 'application/octet-stream' })),
             outputFolder: resolvedOutputFolder || sourceConfig.outputFolderInfo || undefined,
           }),
         });
         if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `Drive sync failed`);
-        finalizeBuild(now, newSyncs, true); return;
+        const driveResult = await resp.json();
+        // Use actual per-item results to set correct status per dataset
+        const itemResults = driveResult.itemResults as Array<{ id: string; title: string; success: boolean }> | undefined;
+        if (itemResults) {
+          const updatedSyncs = newSyncs.map(s => {
+            const match = itemResults.find(r => r.id === s.id || r.title === s.name);
+            return { ...s, status: (match?.success ? 'succeeded' : 'failed') as 'succeeded' | 'failed' };
+          });
+          const allOk = updatedSyncs.every(s => s.status === 'succeeded');
+          const anyOk = updatedSyncs.some(s => s.status === 'succeeded');
+          finalizeBuild(now, updatedSyncs, anyOk);
+        } else {
+          finalizeBuild(now, newSyncs, (driveResult.filesIngested || 0) > 0);
+        }
+        return;
       }
       finalizeBuild(now, newSyncs, true);
     } catch (err: any) {
@@ -846,6 +1099,7 @@ export default function SourceDetailView({
             outputFolderInfo={resolvedOutputFolder || sourceConfig.outputFolderInfo || null}
             onOutputFolderChange={handleOutputFolderChange}
             onCreateSync={handleCreateSync}
+            onRefresh={refreshResources}
             isSyncing={isSyncing}
             credentialId={credentialIdRef.current}
             userId={userId}

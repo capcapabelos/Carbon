@@ -1,5 +1,6 @@
 /**
  * BullMQ Queue Definitions
+ * v2.4 - Entity Extraction: Added ENTITY_EXTRACTION queue
  * v2.3 - Cortex Pipeline: Added PIPELINE_PROCESSING queue
  * v2.2 - OAuth Content Services: Added NOTION_POLLING, DRIVE_POLLING queues
  * v2.1 - Cloud API Edition: Added CLOUDFLARE, HUBSPOT, FIGMA
@@ -35,6 +36,9 @@ export const QUEUE_NAMES = {
 
   // 🧠 CORTEX PIPELINE (v2.3)
   PIPELINE_PROCESSING: 'pipeline-processing',
+
+  // 🔬 ENTITY EXTRACTION (v2.4)
+  ENTITY_EXTRACTION: 'entity-extraction',
 } as const;
 
 export enum JobPriority {
@@ -196,6 +200,19 @@ const pipelineQueueConfig: QueueOptions = {
   },
 };
 
+/** Entity extraction queue — on-demand AI entity extraction from datasets */
+const entityExtractionQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.ENTITY_EXTRACTION),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.ENTITY_EXTRACTION).defaultJobOptions,
+    attempts: 2,
+    backoff: { type: 'exponential', delay: 15000 },
+    priority: JobPriority.NORMAL,
+    removeOnComplete: { age: 7200, count: 200 },
+    removeOnFail: { age: 86400, count: 500 },
+  },
+};
+
 // ============================================================================
 // QUEUE SINGLETONS
 // ============================================================================
@@ -217,6 +234,7 @@ let figmaPollingQueue: Queue | null = null;
 let notionPollingQueue: Queue | null = null;
 let drivePollingQueue: Queue | null = null;
 let pipelineProcessingQueue: Queue | null = null;
+let entityExtractionQueue: Queue | null = null;
 
 // ============================================================================
 // QUEUE GETTERS
@@ -319,6 +337,17 @@ export const getPipelineProcessingQueue = (): Queue => {
   return pipelineProcessingQueue;
 };
 
+// ── Entity Extraction queue (v2.4) ──
+
+export const getEntityExtractionQueue = (): Queue => {
+  if (!entityExtractionQueue) {
+    entityExtractionQueue = new Queue(QUEUE_NAMES.ENTITY_EXTRACTION, entityExtractionQueueConfig);
+    entityExtractionQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.ENTITY_EXTRACTION }, 'Queue error'));
+    queueLogger.info({ queue: QUEUE_NAMES.ENTITY_EXTRACTION }, 'Queue initialized (Entity Extraction)');
+  }
+  return entityExtractionQueue;
+};
+
 // ============================================================================
 // AGGREGATE
 // ============================================================================
@@ -329,7 +358,7 @@ export const getAllQueues = (): Queue[] => [
   getDataIngestionQueue(), getOrchestratorQueue(), getWorkflowExecutionQueue(),
   getProfileSyncQueue(), getCloudflarePollingQueue(), getHubSpotPollingQueue(),
   getFigmaPollingQueue(), getNotionPollingQueue(), getDrivePollingQueue(),
-  getPipelineProcessingQueue(),
+  getPipelineProcessingQueue(), getEntityExtractionQueue(),
 ];
 
 export const closeAllQueues = async (): Promise<void> => {
@@ -339,7 +368,7 @@ export const closeAllQueues = async (): Promise<void> => {
     dataIngestionQueue, opportunityQueue, orchestratorBatchQueue,
     workflowExecutionQueue, profileSyncQueue, cloudflarePollingQueue,
     hubspotPollingQueue, figmaPollingQueue, notionPollingQueue, drivePollingQueue,
-    pipelineProcessingQueue,
+    pipelineProcessingQueue, entityExtractionQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -353,7 +382,7 @@ export const closeAllQueues = async (): Promise<void> => {
   dataIngestionQueue = null; opportunityQueue = null; orchestratorBatchQueue = null;
   workflowExecutionQueue = null; profileSyncQueue = null; cloudflarePollingQueue = null;
   hubspotPollingQueue = null; figmaPollingQueue = null; notionPollingQueue = null;
-  drivePollingQueue = null; pipelineProcessingQueue = null;
+  drivePollingQueue = null; pipelineProcessingQueue = null; entityExtractionQueue = null;
 };
 
 // ============================================================================
@@ -378,6 +407,7 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.NOTION_POLLING]: getNotionPollingQueue,
   [QUEUE_NAMES.DRIVE_POLLING]: getDrivePollingQueue,
   [QUEUE_NAMES.PIPELINE_PROCESSING]: getPipelineProcessingQueue,
+  [QUEUE_NAMES.ENTITY_EXTRACTION]: getEntityExtractionQueue,
 });
 
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {

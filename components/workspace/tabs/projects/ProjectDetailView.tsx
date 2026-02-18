@@ -19,6 +19,8 @@ import { toast } from 'sonner';
 import { useWorkspace } from '../../WorkspaceShell';
 import styles from './projects.module.css';
 import NewDropdown from './NewDropdown';
+import FileContextMenu from './FileContextMenu';
+import type { ContextAction, ContextMenuFile } from './FileContextMenu';
 import type { NewItemAction } from './NewDropdown';
 
 // ============================================================================
@@ -47,7 +49,7 @@ export interface ProjectFile {
   user_id: string;
   parent_id: string | null;
   name: string;
-  type: 'folder' | 'file' | 'dataset' | 'link' | 'notebook';
+  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'notebook' | 'object_type';
   size_bytes: number;
   tags: string[];
   url: string;
@@ -67,6 +69,7 @@ type SidebarSection = 'cover' | 'files' | 'autosaved' | 'references' | 'file-ref
 interface ProjectDetailViewProps {
   project: Project;
   userId: string;
+  initialFolderId?: string | null;
   onBack: () => void;
   onRefresh: () => void;
 }
@@ -92,8 +95,14 @@ function FileTypeIcon({ type }: { type: string }) {
       return <svg className={`${styles.pdFileIcon} ${styles.pdFolderIcon}`} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
     case 'dataset':
       return <svg className={`${styles.pdFileIcon} ${styles.pdDatasetIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>;
+    case 'page':
+      return <svg className={`${styles.pdFileIcon} ${styles.pdPageIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>;
+    case 'file':
+      return <svg className={`${styles.pdFileIcon} ${styles.pdFileIcon2}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /></svg>;
     case 'link':
       return <svg className={`${styles.pdFileIcon} ${styles.pdLinkIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>;
+    case 'object_type':
+      return <svg className={`${styles.pdFileIcon} ${styles.pdObjectTypeIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /><path d="M2.5 5.75L9 9.5l6.5-3.75" /><path d="M9 16V9.5" /></svg>;
     default:
       return <svg className={`${styles.pdFileIcon} ${styles.pdFileIcon2}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M6 6h6M6 9h6M6 12h3" /></svg>;
   }
@@ -118,7 +127,7 @@ function SidebarIcon({ type }: { type: string }) {
 // ============================================================================
 
 export default function ProjectDetailView({
-  project, userId, onBack, onRefresh,
+  project, userId, initialFolderId, onBack, onRefresh,
 }: ProjectDetailViewProps) {
   const { trackRecent } = useWorkspace();
   const [sidebarSection, setSidebarSection] = useState<SidebarSection>('files');
@@ -147,6 +156,20 @@ export default function ProjectDetailView({
   // Cover page edit state
   const [editingDoc, setEditingDoc] = useState(false);
   const [docText, setDocText] = useState(project.documentation || '');
+
+  // Inline creation state (replaces browser prompt)
+  const [inlineCreate, setInlineCreate] = useState<{ type: string } | null>(null);
+  const [inlineName, setInlineName] = useState('');
+  const [inlineError, setInlineError] = useState('');
+  const inlineInputRef = useRef<HTMLInputElement>(null);
+
+  // Context menu state
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: ContextMenuFile } | null>(null);
+
+  // Rename state
+  const [renamingFileId, setRenamingFileId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const renameInputRef = useRef<HTMLInputElement>(null);
 
   const currentParentId = folderStack.length > 0 ? folderStack[folderStack.length - 1].id : null;
 
@@ -202,6 +225,24 @@ export default function ProjectDetailView({
     fetchPinned();
   }, [fetchFiles, fetchPinned, currentParentId]);
 
+  // ── Navigate into folder when coming from global search ──
+  const initialFolderHandled = useRef(false);
+  useEffect(() => {
+    if (!initialFolderId || initialFolderHandled.current) return;
+    initialFolderHandled.current = true;
+
+    // Fetch folder info to get its name for breadcrumb
+    (async () => {
+      try {
+        const resp = await fetch(`/api/projects?userId=${userId}&projectId=${project.id}&parentId=${initialFolderId}`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const folderName = data.folderName || 'Folder';
+        setFolderStack([{ id: initialFolderId, name: folderName }]);
+      } catch {}
+    })();
+  }, [initialFolderId, userId, project.id]);
+
   // Load section data when sidebar changes
   useEffect(() => {
     switch (sidebarSection) {
@@ -213,53 +254,134 @@ export default function ProjectDetailView({
     }
   }, [sidebarSection, fetchSection]);
 
-  // ── Create file/folder ──
+  // ── Create file/folder — triggers inline row ──
   const handleNewAction = useCallback(async (action: NewItemAction) => {
     if (action.type === 'upload') { fileInputRef.current?.click(); return; }
 
-    let name = '';
-    if (action.type === 'folder') name = prompt('Folder name:') || '';
-    else if (action.type === 'link') {
-      name = prompt('Link name:') || '';
+    if (action.type === 'link') {
+      // Links still use a mini flow (can't do inline)
+      const name = prompt('Link name:') || '';
       if (!name) return;
       const url = prompt('URL:') || '';
       if (!url) return;
-      action.url = url; action.name = name;
-    } else if (action.type === 'dataset') name = prompt('Dataset name:') || '';
-    else if (action.type === 'notebook') name = prompt('Notebook name:') || '';
+      try {
+        await fetch('/api/projects', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, projectId: project.id, parentId: currentParentId, name: name.trim(), fileType: 'link', url }),
+        });
+        toast.success('Link created');
+        fetchFiles(currentParentId);
+      } catch { toast.error('Failed to create link'); }
+      return;
+    }
 
-    if (!name?.trim()) return;
+    // For folder, dataset, notebook → show inline editable row
+    setInlineCreate({ type: action.type });
+    setInlineName(action.type === 'folder' ? '' : '');
+    setInlineError('');
+    setShowNewDropdown(false);
+    // Auto-focus after render
+    setTimeout(() => inlineInputRef.current?.focus(), 50);
+  }, [userId, project.id, currentParentId, fetchFiles]);
+
+  // ── Confirm inline creation ──
+  const handleInlineConfirm = useCallback(async () => {
+    if (!inlineCreate || !inlineName.trim()) return;
+
+    // Check for duplicate name
+    const duplicate = files.some(f => f.name.toLowerCase() === inlineName.trim().toLowerCase());
+    if (duplicate) {
+      setInlineError(`A file or folder named "${inlineName.trim()}" already exists. Please enter a unique name.`);
+      return;
+    }
+
     try {
       const resp = await fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId, projectId: project.id, parentId: currentParentId,
-          name: name.trim(), fileType: action.type, url: action.url || '',
+          name: inlineName.trim(), fileType: inlineCreate.type,
         }),
       });
       if (!resp.ok) throw new Error('Failed');
-      toast.success(`${action.type.charAt(0).toUpperCase() + action.type.slice(1)} created`);
+      toast.success(`${inlineCreate.type.charAt(0).toUpperCase() + inlineCreate.type.slice(1)} created`);
+      setInlineCreate(null);
+      setInlineName('');
+      setInlineError('');
       fetchFiles(currentParentId);
     } catch { toast.error('Failed to create resource'); }
-  }, [userId, project.id, currentParentId, fetchFiles]);
+  }, [inlineCreate, inlineName, files, userId, project.id, currentParentId, fetchFiles]);
+
+  // ── Cancel inline creation ──
+  const handleInlineCancel = useCallback(() => {
+    setInlineCreate(null);
+    setInlineName('');
+    setInlineError('');
+  }, []);
+
+  // ── Context menu handler ──
+  const handleContextMenu = useCallback((e: React.MouseEvent, file: ProjectFile) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      file: { id: file.id, name: file.name, type: file.type, pinned: file.pinned },
+    });
+  }, []);
+
+  // ── Rename confirm ──
+  const handleRenameConfirm = useCallback(async () => {
+    if (!renamingFileId || !renameValue.trim()) return;
+
+    // Check duplicate
+    const duplicate = files.some(f => f.id !== renamingFileId && f.name.toLowerCase() === renameValue.trim().toLowerCase());
+    if (duplicate) {
+      toast.error(`"${renameValue.trim()}" already exists`);
+      return;
+    }
+
+    try {
+      await fetch('/api/projects', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, id: renamingFileId, type: 'file', updates: { name: renameValue.trim() } }),
+      });
+      setRenamingFileId(null);
+      setRenameValue('');
+      fetchFiles(currentParentId);
+      toast.success('Renamed');
+    } catch { toast.error('Failed to rename'); }
+  }, [renamingFileId, renameValue, files, userId, fetchFiles, currentParentId]);
+
+  // ── Rename cancel ──
+  const handleRenameCancel = useCallback(() => {
+    setRenamingFileId(null);
+    setRenameValue('');
+  }, []);
 
   // ── Navigation ──
   const handleOpenFolder = useCallback((file: ProjectFile) => {
     if (file.type === 'folder') {
       setFolderStack(prev => {
-        const next = [...prev, { id: file.id, name: file.name }];
-        const pathParts = ['Files', project.name, ...next.map(f => f.name)];
-        trackRecent({
-          key: `folder:${file.id}`,
-          iconType: 'folder',
-          label: file.name,
-          path: pathParts.join(' > '),
-          color: '#E8A838',
-          nav: { viewType: 'files', viewLabel: 'Files', deepState: { projectId: project.id, folderId: file.id, folderStack: next } },
-        });
-        return next;
+        // Prevent duplicate entries (fixes duplicate key warning)
+        if (prev.some(f => f.id === file.id)) return prev;
+        return [...prev, { id: file.id, name: file.name }];
       });
+      // Track in recents AFTER state update (not inside updater)
+      setTimeout(() => {
+        setFolderStack(current => {
+          const pathParts = ['Files', project.name, ...current.map(f => f.name)];
+          trackRecent({
+            key: `folder:${file.id}`,
+            iconType: 'folder',
+            label: file.name,
+            path: pathParts.join(' > '),
+            color: '#E8A838',
+            nav: { viewType: 'files', viewLabel: 'Files', deepState: { projectId: project.id, folderId: file.id, folderStack: current } },
+          });
+          return current; // Don't change state, just read it
+        });
+      }, 0);
     }
   }, [project.name, project.id, trackRecent]);
 
@@ -292,9 +414,8 @@ export default function ProjectDetailView({
     } catch { toast.error('Failed'); }
   }, [userId, fetchFiles, fetchPinned, currentParentId]);
 
-  // ── Delete file (trash) ──
+  // ── Delete file (trash) — no browser confirm ──
   const handleDeleteFile = useCallback(async (fileId: string) => {
-    if (!confirm('Move to trash?')) return;
     try {
       await fetch(`/api/projects?userId=${userId}&id=${fileId}&type=file`, { method: 'DELETE' });
       fetchFiles(currentParentId);
@@ -302,6 +423,39 @@ export default function ProjectDetailView({
       toast.success('Moved to trash');
     } catch { toast.error('Failed'); }
   }, [userId, fetchFiles, fetchPinned, currentParentId]);
+
+  // ── Context menu actions (after all dependencies are declared) ──
+  const handleContextAction = useCallback(async (action: ContextAction, file: ContextMenuFile) => {
+    switch (action) {
+      case 'open': {
+        const f = files.find(x => x.id === file.id);
+        if (f && f.type === 'folder') handleOpenFolder(f);
+        break;
+      }
+      case 'rename':
+        setRenamingFileId(file.id);
+        setRenameValue(file.name);
+        setTimeout(() => renameInputRef.current?.select(), 50);
+        break;
+      case 'copyRID':
+        navigator.clipboard?.writeText(file.id);
+        toast.success('RID copied');
+        break;
+      case 'copyLink':
+        navigator.clipboard?.writeText(`${window.location.origin}/project/${project.id}/file/${file.id}`);
+        toast.success('Link copied');
+        break;
+      case 'pin':
+        handleTogglePin(file.id, false);
+        break;
+      case 'unpin':
+        handleTogglePin(file.id, true);
+        break;
+      case 'trash':
+        handleDeleteFile(file.id);
+        break;
+    }
+  }, [files, handleOpenFolder, project.id, handleTogglePin, handleDeleteFile]);
 
   // ── Restore from trash ──
   const handleRestore = useCallback(async (fileId: string) => {
@@ -417,7 +571,7 @@ export default function ProjectDetailView({
           <>
             <span className={styles.pdBreadcrumbLink} onClick={() => handleBreadcrumbClick(-1)}>{project.name}</span>
             {folderStack.map((f, i) => (
-              <React.Fragment key={f.id}>
+              <React.Fragment key={`${f.id}-${i}`}>
                 <span className={styles.pdBreadcrumbSep}>›</span>
                 {i === folderStack.length - 1
                   ? <span className={styles.pdBreadcrumbCurrent}>{f.name}</span>
@@ -532,25 +686,6 @@ export default function ProjectDetailView({
           {/* ══ SECTION: FILES (with pinned banner) ══ */}
           {sidebarSection === 'files' && (
             <>
-              {/* Pinned banner */}
-              {pinnedFiles.length > 0 && !currentParentId && (
-                <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--ws-border-subtle)', background: 'var(--ws-bg-subtle)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="#f5c518"><path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" /></svg>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ws-text)' }}>Pinned</span>
-                    <span style={{ fontSize: 12, color: 'var(--ws-text-tertiary)' }}>The most important files in this project</span>
-                    <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--ws-text-tertiary)' }}>{pinnedFiles.length} item{pinnedFiles.length !== 1 ? 's' : ''}</span>
-                  </div>
-                  {pinnedFiles.map(f => (
-                    <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', fontSize: 13, color: 'var(--ws-text)', cursor: 'pointer' }}
-                      onClick={() => f.type === 'folder' ? handleOpenFolder(f) : null}>
-                      <FileTypeIcon type={f.type} />
-                      <span style={{ fontWeight: 500 }}>{f.name}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
               <div className={styles.pdMainToolbar}>
                 <h2 className={styles.pdMainTitle}>Files</h2>
                 <button className={styles.pdActionsBtn} onClick={() => fileInputRef.current?.click()}>
@@ -585,15 +720,85 @@ export default function ProjectDetailView({
                       <th style={{ width: 40 }}></th>
                     </tr></thead>
                     <tbody>
+                      {/* ── Inline creation row ── */}
+                      {inlineCreate && (
+                        <tr className={styles.pdInlineEditRow}>
+                          <td>
+                            <div className={styles.pdFileName}>
+                              <FileTypeIcon type={inlineCreate.type} />
+                              <div style={{ flex: 1 }}>
+                                <input
+                                  ref={inlineInputRef}
+                                  className={styles.pdInlineInput}
+                                  value={inlineName}
+                                  onChange={e => { setInlineName(e.target.value); setInlineError(''); }}
+                                  onKeyDown={e => {
+                                    if (e.key === 'Enter' && inlineName.trim()) handleInlineConfirm();
+                                    if (e.key === 'Escape') handleInlineCancel();
+                                  }}
+                                  placeholder={`New ${inlineCreate.type} name…`}
+                                  spellCheck={false}
+                                  autoComplete="off"
+                                />
+                                {inlineError && (
+                                  <div className={styles.pdInlineError}>
+                                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="7" stroke="#c23030" strokeWidth="1.5" /><path d="M8 5v4" stroke="#c23030" strokeWidth="1.5" strokeLinecap="round" /><circle cx="8" cy="11.5" r=".75" fill="#c23030" /></svg>
+                                    {inlineError}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td></td>
+                          <td></td>
+                          <td>
+                            <div className={styles.pdInlineActions}>
+                              <button className={styles.pdInlineConfirm} onClick={handleInlineConfirm} disabled={!inlineName.trim()}>Create</button>
+                              <button className={styles.pdInlineCancel} onClick={handleInlineCancel}>✕</button>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+
+                      {/* ── File rows ── */}
                       {sortedFiles.map(file => (
-                        <tr key={file.id} onClick={() => file.type === 'folder' ? handleOpenFolder(file) : null}>
-                          <td><div className={styles.pdFileName}><FileTypeIcon type={file.type} />{file.name}{file.pinned && <svg width="12" height="12" viewBox="0 0 16 16" fill="#f5c518" style={{ marginLeft: 4, flexShrink: 0 }}><path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" /></svg>}</div></td>
+                        <tr
+                          key={file.id}
+                          onClick={() => file.type === 'folder' && !renamingFileId ? handleOpenFolder(file) : null}
+                          onContextMenu={(e) => handleContextMenu(e, file)}
+                        >
+                          <td>
+                            <div className={styles.pdFileName}>
+                              <FileTypeIcon type={file.type} />
+                              {renamingFileId === file.id ? (
+                                <input
+                                  ref={renameInputRef}
+                                  className={styles.pdInlineInput}
+                                  value={renameValue}
+                                  onChange={e => setRenameValue(e.target.value)}
+                                  onKeyDown={e => {
+                                    if (e.key === 'Enter') handleRenameConfirm();
+                                    if (e.key === 'Escape') handleRenameCancel();
+                                  }}
+                                  onBlur={handleRenameConfirm}
+                                  onClick={e => e.stopPropagation()}
+                                  spellCheck={false}
+                                  autoFocus
+                                />
+                              ) : (
+                                <>
+                                  {file.name}
+                                  {file.pinned && <svg width="12" height="12" viewBox="0 0 16 16" fill="#f5c518" style={{ marginLeft: 4, flexShrink: 0 }}><path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" /></svg>}
+                                </>
+                              )}
+                            </div>
+                          </td>
                           <td>{formatDate(file.updated_at)}</td>
                           <td>{file.tags.length > 0 ? file.tags.join(', ') : <span style={{ color: 'var(--ws-text-quaternary)' }}>—</span>}</td>
                           <td onClick={e => e.stopPropagation()}>
                             <div style={{ display: 'flex', gap: 4 }}>
                               <button title={file.pinned ? 'Unpin' : 'Pin'} onClick={() => handleTogglePin(file.id, file.pinned)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, color: file.pinned ? '#f5c518' : 'var(--ws-text-quaternary)', fontSize: 11 }}>★</button>
-                              <button title="Delete" onClick={() => handleDeleteFile(file.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, color: 'var(--ws-text-quaternary)', fontSize: 11 }}>✕</button>
+                              <button title="More actions" onClick={(e) => { e.stopPropagation(); handleContextMenu(e as any, file); }} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, color: 'var(--ws-text-quaternary)', fontSize: 11 }}>⋯</button>
                             </div>
                           </td>
                         </tr>
@@ -789,6 +994,17 @@ export default function ProjectDetailView({
           </aside>
         )}
       </div>
+
+      {/* ── Context menu portal ── */}
+      {contextMenu && (
+        <FileContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          file={contextMenu.file}
+          onAction={handleContextAction}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   );
 }

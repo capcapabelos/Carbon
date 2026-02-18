@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// app/dashboard/page.tsx — v3.0 (Foundry Hero + CSS Modules)
+// app/dashboard/page.tsx — v4.0 (Isometric Infrastructure Hero)
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
@@ -71,20 +71,6 @@ const TYPE_COLORS: Record<string, string> = {
 /** Picks 'dark' or 'light' class variant */
 const dm = (dark: boolean) => dark ? s.dark : s.light;
 
-/** Scattered accent circles — matches Foundry's decorative nodes */
-const ACCENT_DOTS = [
-  { top: '12%', left: '18%', size: 10, opacity: 0.25, delay: 0 },
-  { top: '22%', left: '78%', size: 14, opacity: 0.15, delay: 1.2 },
-  { top: '55%', left: '85%', size: 8,  opacity: 0.2,  delay: 2.5 },
-  { top: '68%', left: '12%', size: 12, opacity: 0.12, delay: 0.8 },
-  { top: '35%', left: '92%', size: 6,  opacity: 0.3,  delay: 3.0 },
-  { top: '8%',  left: '55%', size: 8,  opacity: 0.18, delay: 1.8 },
-  { top: '75%', left: '65%', size: 10, opacity: 0.1,  delay: 4.0 },
-  { top: '18%', left: '38%', size: 7,  opacity: 0.22, delay: 0.5 },
-  { top: '45%', left: '8%',  size: 11, opacity: 0.14, delay: 2.0 },
-  { top: '60%', left: '42%', size: 6,  opacity: 0.2,  delay: 3.5 },
-];
-
 // ============================================================================
 // DATA HOOK
 // ============================================================================
@@ -138,6 +124,244 @@ function useHomeData(userId: string | undefined) {
 
   useEffect(() => { load(); }, [load]);
   return { health, types, events, loading, refetch: load };
+}
+
+// ============================================================================
+// ISOMETRIC SCENE SVG
+// ============================================================================
+
+function IsometricScene({ darkMode }: { darkMode: boolean }) {
+  // Color intensities shift between dark/light mode
+  const a = darkMode ? 1 : 0.7; // alpha multiplier
+
+  return (
+    <svg
+      viewBox="0 0 1400 380"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      preserveAspectRatio="xMidYMid slice"
+      className={s.heroSvg}
+    >
+      <defs>
+        {/* Prism face gradients */}
+        <linearGradient id="prismTop" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={`rgba(100,180,255,${0.18 * a})`} />
+          <stop offset="100%" stopColor={`rgba(80,140,220,${0.08 * a})`} />
+        </linearGradient>
+        <linearGradient id="prismLeft" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={`rgba(60,120,200,${0.12 * a})`} />
+          <stop offset="100%" stopColor={`rgba(40,80,160,${0.04 * a})`} />
+        </linearGradient>
+        <linearGradient id="prismRight" x1="1" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={`rgba(80,150,240,${0.15 * a})`} />
+          <stop offset="100%" stopColor={`rgba(60,110,200,${0.06 * a})`} />
+        </linearGradient>
+        <linearGradient id="glassTop" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={`rgba(120,200,255,${0.22 * a})`} />
+          <stop offset="100%" stopColor={`rgba(100,170,240,${0.1 * a})`} />
+        </linearGradient>
+        <linearGradient id="glassLeft" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={`rgba(70,130,210,${0.15 * a})`} />
+          <stop offset="100%" stopColor={`rgba(50,100,180,${0.05 * a})`} />
+        </linearGradient>
+        <linearGradient id="glassRight" x1="1" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={`rgba(90,160,250,${0.18 * a})`} />
+          <stop offset="100%" stopColor={`rgba(70,130,220,${0.07 * a})`} />
+        </linearGradient>
+        <linearGradient id="accentGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={`rgba(0,200,220,${0.25 * a})`} />
+          <stop offset="100%" stopColor={`rgba(60,140,255,${0.12 * a})`} />
+        </linearGradient>
+        <linearGradient id="chartBar" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stopColor={`rgba(80,180,255,${0.05 * a})`} />
+          <stop offset="100%" stopColor={`rgba(80,180,255,${0.3 * a})`} />
+        </linearGradient>
+        <linearGradient id="networkLine" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={`rgba(80,160,240,${0.3 * a})`} />
+          <stop offset="100%" stopColor={`rgba(80,160,240,${0.05 * a})`} />
+        </linearGradient>
+
+        <filter id="glow">
+          <feGaussianBlur stdDeviation="3" result="blur" />
+          <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+        </filter>
+      </defs>
+
+      {/* ═══ LEFT: Tall Prism ═══ */}
+      <g className={`${s.floatSlow} ${s.floatD1}`} opacity="0.9">
+        <polygon points="180,95 220,75 260,95 220,115" fill="url(#prismTop)" stroke={`rgba(100,170,255,${0.2 * a})`} strokeWidth="0.5" />
+        <polygon points="180,95 220,115 220,195 180,175" fill="url(#prismLeft)" stroke={`rgba(100,170,255,${0.12 * a})`} strokeWidth="0.5" />
+        <polygon points="260,95 220,115 220,195 260,175" fill="url(#prismRight)" stroke={`rgba(100,170,255,${0.15 * a})`} strokeWidth="0.5" />
+        <line x1="220" y1="75" x2="220" y2="115" stroke={`rgba(140,200,255,${0.15 * a})`} strokeWidth="0.5" />
+      </g>
+
+      {/* ═══ LEFT: Small Floating Cube ═══ */}
+      <g className={`${s.floatMed} ${s.floatD3}`} opacity="0.7">
+        <polygon points="140,140 160,130 180,140 160,150" fill="url(#glassTop)" stroke={`rgba(100,180,255,${0.18 * a})`} strokeWidth="0.5" />
+        <polygon points="140,140 160,150 160,175 140,165" fill="url(#glassLeft)" stroke={`rgba(100,180,255,${0.1 * a})`} strokeWidth="0.5" />
+        <polygon points="180,140 160,150 160,175 180,165" fill="url(#glassRight)" stroke={`rgba(100,180,255,${0.12 * a})`} strokeWidth="0.5" />
+      </g>
+
+      {/* ═══ LEFT-CENTER: Bar Chart on Platform ═══ */}
+      <g className={`${s.floatSlow} ${s.floatD2}`} opacity="0.85">
+        {/* Platform */}
+        <polygon points="300,210 370,175 440,210 370,245" fill={`rgba(60,120,200,${0.06 * a})`} stroke={`rgba(80,150,240,${0.12 * a})`} strokeWidth="0.5" />
+        {/* Bar 1 */}
+        <polygon points="315,218 325,213 325,190 315,195" fill="url(#chartBar)" stroke={`rgba(80,180,255,${0.2 * a})`} strokeWidth="0.4">
+          <animate attributeName="opacity" values="0.4;0.9;0.4" dur="4s" repeatCount="indefinite" />
+        </polygon>
+        <polygon points="325,213 335,218 335,195 325,190" fill={`rgba(60,150,240,${0.15 * a})`} stroke={`rgba(80,180,255,${0.15 * a})`} strokeWidth="0.4" />
+        {/* Bar 2 */}
+        <polygon points="340,218 350,213 350,178 340,183" fill="url(#chartBar)" stroke={`rgba(80,180,255,${0.2 * a})`} strokeWidth="0.4">
+          <animate attributeName="opacity" values="0.5;1;0.5" dur="3.5s" begin="0.5s" repeatCount="indefinite" />
+        </polygon>
+        <polygon points="350,213 360,218 360,183 350,178" fill={`rgba(60,150,240,${0.15 * a})`} stroke={`rgba(80,180,255,${0.15 * a})`} strokeWidth="0.4" />
+        {/* Bar 3 (tallest, accent) */}
+        <polygon points="365,218 375,213 375,165 365,170" fill="url(#chartBar)" stroke={`rgba(0,200,220,${0.25 * a})`} strokeWidth="0.4">
+          <animate attributeName="opacity" values="0.6;1;0.6" dur="3s" begin="1s" repeatCount="indefinite" />
+        </polygon>
+        <polygon points="375,213 385,218 385,170 375,165" fill={`rgba(0,180,200,${0.12 * a})`} stroke={`rgba(0,200,220,${0.2 * a})`} strokeWidth="0.4" />
+        {/* Bar 4 */}
+        <polygon points="390,218 400,213 400,185 390,190" fill="url(#chartBar)" stroke={`rgba(80,180,255,${0.2 * a})`} strokeWidth="0.4">
+          <animate attributeName="opacity" values="0.45;0.95;0.45" dur="4.2s" begin="1.5s" repeatCount="indefinite" />
+        </polygon>
+        <polygon points="400,213 410,218 410,190 400,185" fill={`rgba(60,150,240,${0.12 * a})`} stroke={`rgba(80,180,255,${0.15 * a})`} strokeWidth="0.4" />
+        {/* Bar 5 */}
+        <polygon points="415,218 425,213 425,195 415,200" fill="url(#chartBar)" stroke={`rgba(80,180,255,${0.2 * a})`} strokeWidth="0.4">
+          <animate attributeName="opacity" values="0.3;0.85;0.3" dur="3.8s" begin="0.8s" repeatCount="indefinite" />
+        </polygon>
+        <polygon points="425,213 435,218 435,200 425,195" fill={`rgba(60,150,240,${0.12 * a})`} stroke={`rgba(80,180,255,${0.15 * a})`} strokeWidth="0.4" />
+      </g>
+
+      {/* ═══ CENTER: Network Graph ═══ */}
+      <g opacity="0.6" filter="url(#glow)">
+        {/* Connections */}
+        <line x1="650" y1="150" x2="710" y2="130" stroke="url(#networkLine)" strokeWidth="0.8" strokeDasharray="4,3">
+          <animate attributeName="stroke-dashoffset" values="14;0" dur="3s" repeatCount="indefinite" />
+        </line>
+        <line x1="710" y1="130" x2="750" y2="170" stroke="url(#networkLine)" strokeWidth="0.8" strokeDasharray="4,3">
+          <animate attributeName="stroke-dashoffset" values="14;0" dur="2.8s" begin="0.5s" repeatCount="indefinite" />
+        </line>
+        <line x1="750" y1="170" x2="690" y2="190" stroke="url(#networkLine)" strokeWidth="0.6" strokeDasharray="4,3">
+          <animate attributeName="stroke-dashoffset" values="14;0" dur="3.2s" begin="1s" repeatCount="indefinite" />
+        </line>
+        <line x1="690" y1="190" x2="650" y2="150" stroke="url(#networkLine)" strokeWidth="0.6" strokeDasharray="4,3">
+          <animate attributeName="stroke-dashoffset" values="14;0" dur="2.5s" begin="0.3s" repeatCount="indefinite" />
+        </line>
+        <line x1="710" y1="130" x2="680" y2="100" stroke="url(#networkLine)" strokeWidth="0.5" strokeDasharray="3,4">
+          <animate attributeName="stroke-dashoffset" values="14;0" dur="3.5s" begin="0.8s" repeatCount="indefinite" />
+        </line>
+        <line x1="750" y1="170" x2="790" y2="155" stroke="url(#networkLine)" strokeWidth="0.5" strokeDasharray="3,4">
+          <animate attributeName="stroke-dashoffset" values="14;0" dur="2.6s" begin="1.2s" repeatCount="indefinite" />
+        </line>
+        {/* Nodes */}
+        <circle cx="650" cy="150" r="3" fill={`rgba(80,180,255,${0.5 * a})`}>
+          <animate attributeName="r" values="2.5;3.5;2.5" dur="4s" repeatCount="indefinite" />
+        </circle>
+        <circle cx="710" cy="130" r="4" fill={`rgba(0,200,220,${0.6 * a})`}>
+          <animate attributeName="r" values="3;5;3" dur="3.5s" repeatCount="indefinite" />
+        </circle>
+        <circle cx="750" cy="170" r="3" fill={`rgba(100,160,255,${0.5 * a})`}>
+          <animate attributeName="r" values="2.5;3.5;2.5" dur="4.2s" begin="0.5s" repeatCount="indefinite" />
+        </circle>
+        <circle cx="690" cy="190" r="2.5" fill={`rgba(80,180,255,${0.4 * a})`}>
+          <animate attributeName="r" values="2;3;2" dur="3.8s" begin="1s" repeatCount="indefinite" />
+        </circle>
+        <circle cx="680" cy="100" r="2" fill={`rgba(100,170,255,${0.35 * a})`} />
+        <circle cx="790" cy="155" r="2" fill={`rgba(100,170,255,${0.35 * a})`} />
+      </g>
+
+      {/* ═══ RIGHT: Large Translucent Cube ═══ */}
+      <g className={`${s.floatSlow} ${s.floatD4}`} opacity="0.8">
+        <polygon points="950,110 1010,80 1070,110 1010,140" fill="url(#glassTop)" stroke={`rgba(100,180,255,${0.2 * a})`} strokeWidth="0.7" />
+        <polygon points="950,110 1010,140 1010,220 950,190" fill="url(#glassLeft)" stroke={`rgba(100,180,255,${0.12 * a})`} strokeWidth="0.7" />
+        <polygon points="1070,110 1010,140 1010,220 1070,190" fill="url(#glassRight)" stroke={`rgba(100,180,255,${0.15 * a})`} strokeWidth="0.7" />
+        <line x1="1010" y1="80" x2="1010" y2="140" stroke={`rgba(140,200,255,${0.12 * a})`} strokeWidth="0.4" />
+        <line x1="950" y1="110" x2="1070" y2="110" stroke={`rgba(140,200,255,${0.08 * a})`} strokeWidth="0.4" strokeDasharray="3,3" />
+        {/* Data lines inside cube */}
+        <rect x="970" y="150" width="18" height="2" rx="1" fill={`rgba(0,200,220,${0.3 * a})`}>
+          <animate attributeName="width" values="8;22;8" dur="3s" repeatCount="indefinite" />
+          <animate attributeName="opacity" values="0.2;0.6;0.2" dur="3s" repeatCount="indefinite" />
+        </rect>
+        <rect x="975" y="162" width="14" height="2" rx="1" fill={`rgba(80,180,255,${0.25 * a})`}>
+          <animate attributeName="width" values="14;6;14" dur="2.8s" begin="0.5s" repeatCount="indefinite" />
+          <animate attributeName="opacity" values="0.15;0.5;0.15" dur="2.8s" begin="0.5s" repeatCount="indefinite" />
+        </rect>
+        <rect x="968" y="174" width="20" height="2" rx="1" fill={`rgba(100,170,255,${0.2 * a})`}>
+          <animate attributeName="width" values="12;24;12" dur="3.4s" begin="1s" repeatCount="indefinite" />
+          <animate attributeName="opacity" values="0.1;0.45;0.1" dur="3.4s" begin="1s" repeatCount="indefinite" />
+        </rect>
+      </g>
+
+      {/* ═══ FAR RIGHT: Small Prism ═══ */}
+      <g className={`${s.floatFast} ${s.floatD5}`} opacity="0.65">
+        <polygon points="1180,145 1210,130 1240,145 1210,160" fill="url(#prismTop)" stroke={`rgba(100,180,255,${0.18 * a})`} strokeWidth="0.5" />
+        <polygon points="1180,145 1210,160 1210,200 1180,185" fill="url(#prismLeft)" stroke={`rgba(100,180,255,${0.1 * a})`} strokeWidth="0.5" />
+        <polygon points="1240,145 1210,160 1210,200 1240,185" fill="url(#prismRight)" stroke={`rgba(100,180,255,${0.12 * a})`} strokeWidth="0.5" />
+      </g>
+
+      {/* ═══ UPPER RIGHT: Flat Data Panel ═══ */}
+      <g className={`${s.floatMed} ${s.floatD2}`} opacity="0.55">
+        <polygon points="1080,60 1140,35 1200,60 1140,85" fill={`rgba(80,150,240,${0.08 * a})`} stroke={`rgba(100,180,255,${0.15 * a})`} strokeWidth="0.5" />
+        <line x1="1105" y1="55" x2="1135" y2="42" stroke={`rgba(100,180,255,${0.15 * a})`} strokeWidth="0.8" />
+        <line x1="1110" y1="62" x2="1145" y2="48" stroke={`rgba(100,180,255,${0.1 * a})`} strokeWidth="0.8" />
+        <line x1="1115" y1="69" x2="1150" y2="55" stroke={`rgba(100,180,255,${0.08 * a})`} strokeWidth="0.8" />
+      </g>
+
+      {/* ═══ UPPER LEFT: Accent Diamond ═══ */}
+      <g className={`${s.floatFast} ${s.floatD3}`} opacity="0.5">
+        <polygon points="250,50 270,40 290,50 270,60" fill="url(#accentGrad)" stroke={`rgba(0,200,220,${0.2 * a})`} strokeWidth="0.5" />
+      </g>
+
+      {/* ═══ LOWER LEFT: Surface with dots ═══ */}
+      <g className={`${s.floatSlow} ${s.floatD5}`} opacity="0.45">
+        <polygon points="80,250 140,225 200,250 140,275" fill={`rgba(60,120,200,${0.04 * a})`} stroke={`rgba(80,150,240,${0.1 * a})`} strokeWidth="0.5" />
+        <circle cx="110" cy="242" r="1.5" fill={`rgba(100,180,255,${0.2 * a})`} />
+        <circle cx="130" cy="235" r="1.5" fill={`rgba(100,180,255,${0.15 * a})`} />
+        <circle cx="150" cy="242" r="1.5" fill={`rgba(100,180,255,${0.2 * a})`} />
+        <circle cx="140" cy="252" r="1.5" fill={`rgba(0,200,220,${0.25 * a})`} />
+        <circle cx="120" cy="255" r="1.5" fill={`rgba(100,180,255,${0.15 * a})`} />
+        <circle cx="160" cy="255" r="1.5" fill={`rgba(100,180,255,${0.12 * a})`} />
+      </g>
+
+      {/* ═══ LOWER RIGHT: Stacked slabs ═══ */}
+      <g className={`${s.floatMed} ${s.floatD1}`} opacity="0.6">
+        <polygon points="1100,260 1160,235 1220,260 1160,285" fill={`rgba(60,120,200,${0.06 * a})`} stroke={`rgba(80,150,240,${0.1 * a})`} strokeWidth="0.5" />
+        <polygon points="1100,245 1160,220 1220,245 1160,270" fill={`rgba(70,140,220,${0.05 * a})`} stroke={`rgba(80,150,240,${0.12 * a})`} strokeWidth="0.5" />
+        <polygon points="1100,230 1160,205 1220,230 1160,255" fill={`rgba(80,160,240,${0.04 * a})`} stroke={`rgba(100,170,255,${0.14 * a})`} strokeWidth="0.5" />
+        <circle cx="1160" cy="218" r="2.5" fill={`rgba(0,200,220,${0.35 * a})`}>
+          <animate attributeName="r" values="2;3.5;2" dur="4s" repeatCount="indefinite" />
+          <animate attributeName="opacity" values="0.3;0.7;0.3" dur="4s" repeatCount="indefinite" />
+        </circle>
+      </g>
+
+      {/* ═══ Scattered accent nodes ═══ */}
+      <circle cx="480" cy="120" r="2" fill={`rgba(100,170,255,${0.2 * a})`}>
+        <animate attributeName="opacity" values="0.15;0.4;0.15" dur="5s" repeatCount="indefinite" />
+      </circle>
+      <circle cx="560" cy="230" r="1.5" fill={`rgba(0,200,220,${0.25 * a})`}>
+        <animate attributeName="opacity" values="0.2;0.5;0.2" dur="4s" begin="1s" repeatCount="indefinite" />
+      </circle>
+      <circle cx="870" cy="100" r="2" fill={`rgba(100,180,255,${0.18 * a})`}>
+        <animate attributeName="opacity" values="0.1;0.35;0.1" dur="6s" begin="2s" repeatCount="indefinite" />
+      </circle>
+      <circle cx="830" cy="260" r="1.5" fill={`rgba(80,160,240,${0.2 * a})`}>
+        <animate attributeName="opacity" values="0.15;0.4;0.15" dur="4.5s" begin="0.5s" repeatCount="indefinite" />
+      </circle>
+      <circle cx="350" cy="90" r="1.8" fill={`rgba(0,200,220,${0.2 * a})`}>
+        <animate attributeName="opacity" values="0.12;0.35;0.12" dur="5.5s" begin="1.5s" repeatCount="indefinite" />
+      </circle>
+      <circle cx="1050" cy="280" r="2" fill={`rgba(100,170,255,${0.15 * a})`}>
+        <animate attributeName="opacity" values="0.1;0.3;0.1" dur="4.8s" begin="2.5s" repeatCount="indefinite" />
+      </circle>
+
+      {/* ═══ Inter-element connections ═══ */}
+      <line x1="260" y1="95" x2="300" y2="210" stroke={`rgba(80,150,240,${0.06 * a})`} strokeWidth="0.5" strokeDasharray="4,6" />
+      <line x1="440" y1="210" x2="650" y2="150" stroke={`rgba(80,150,240,${0.05 * a})`} strokeWidth="0.5" strokeDasharray="3,8" />
+      <line x1="790" y1="155" x2="950" y2="110" stroke={`rgba(80,150,240,${0.05 * a})`} strokeWidth="0.5" strokeDasharray="3,8" />
+      <line x1="1070" y1="110" x2="1180" y2="145" stroke={`rgba(80,150,240,${0.04 * a})`} strokeWidth="0.5" strokeDasharray="3,8" />
+    </svg>
+  );
 }
 
 // ============================================================================
@@ -385,20 +609,11 @@ export default function WorkspaceHome() {
 
   return (
     <div>
-      {/* ═══════════════════ HERO — Foundry Grid (outside .root for full bleed) ═══════════════════ */}
+      {/* ═══════════════════ HERO — Isometric Infrastructure ═══════════════════ */}
       <section className={`${s.hero} ${dm(darkMode)}`}>
         <div className={s.heroGrid} />
-        <div className={s.heroNodes} />
-        <div className={s.heroAccentDots}>
-          {ACCENT_DOTS.map((dot, i) => (
-            <div key={i} className={s.heroAccentDot} style={{
-              top: dot.top, left: dot.left, width: dot.size, height: dot.size,
-              background: darkMode
-                ? `rgba(100, 160, 240, ${dot.opacity})`
-                : `rgba(80, 120, 200, ${dot.opacity})`,
-              animationDelay: `${dot.delay}s`,
-            }} />
-          ))}
+        <div className={s.heroIsometry}>
+          <IsometricScene darkMode={darkMode} />
         </div>
         <div className={s.heroGlow} />
         <div className={`${s.heroFade} ${dm(darkMode)}`} />

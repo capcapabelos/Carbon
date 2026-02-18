@@ -374,13 +374,16 @@ export async function PUT(request: NextRequest) {
       }
     }
 
-    // ── v2.0: Write all rows as a single dataset ──
+    // ── v2.1: Write ONE dataset per file ──
     if (allRows.length > 0 && writer.hasOutputFolder) {
-      await writer.writeDataset(DATASET_NAME, BOX_DATASET_SCHEMA, allRows, 'SNAPSHOT', {
-        job_type: 'box_browser_ingest',
-        items_selected: selectedItems.length,
-        files_extracted: allRows.length,
-      });
+      for (const row of allRows) {
+        const fileName = `box_${row.file_id}`;
+        await writer.writeDataset(fileName, BOX_DATASET_SCHEMA, [row], 'SNAPSHOT', {
+          job_type: 'box_browser_ingest',
+          display_name: row.file_name || 'Untitled',
+          content_type: 'file',
+        });
+      }
     }
 
     // Update status

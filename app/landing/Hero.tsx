@@ -195,7 +195,7 @@ export default function NewHero() {
       {/* Banner layer */}
       <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', zIndex: 2, overflow: 'hidden' }}>
         <img
-          src="/images/ciro-space.webp"
+          src="/images/ciro.png"
           alt="Storely AI Space Background"
           style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center' }}
         />

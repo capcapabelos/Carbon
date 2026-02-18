@@ -22,7 +22,7 @@ interface BuildViewProps {
   build: BuildInfo | null;
   onRebuild?: () => void;
   /** Called when user clicks "Open →" on a dataset row */
-  onOpenDataset?: (datasetName: string) => void;
+  onOpenDataset?: (datasetName: string, datasetId?: string) => void;
 }
 
 const STATUS_COLORS: Record<string, string> = {

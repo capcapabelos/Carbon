@@ -113,7 +113,9 @@ export default function DatasetDetailView({
 
   const DB_SERVICES = new Set(['oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb']);
   const isDatabase = DB_SERVICES.has(dataset.service);
-  const fileName = isDatabase ? `${dataset.name}.csv` : dataset.name;
+  // Use display_name from dsRecord when available, fallback to dataset.name
+  const displayName = dsRecord?.display_name || dataset.name;
+  const fileName = isDatabase ? `${displayName}` : displayName;
 
   const columns = useMemo(() => {
     if (!dsRecord?.schema) return [];
@@ -148,17 +150,27 @@ export default function DatasetDetailView({
           if (dataset.credentialId) {
             lookupParams.set('credentialId', dataset.credentialId);
           }
+          lookupParams.set('service', dataset.service);
           const lookupResp = await fetch(`/api/datasets?${lookupParams}`);
           if (lookupResp.ok) {
             const lookupData = await lookupResp.json();
             const datasets = lookupData.datasets || [];
-            // Try exact match (name + service)
+            // Try exact match by name + service
             let match = datasets.find(
               (d: any) => d.name === dataset.name && d.service === dataset.service
             );
-            // Fallback: match by name only (service might differ, e.g. supabase vs postgresql)
+            // Fallback: match by name only
             if (!match) {
               match = datasets.find((d: any) => d.name === dataset.name);
+            }
+            // Fallback: match by display_name (for per-resource datasets like notion_{pageId})
+            if (!match) {
+              match = datasets.find(
+                (d: any) => d.display_name === dataset.name && d.service === dataset.service
+              );
+            }
+            if (!match) {
+              match = datasets.find((d: any) => d.display_name === dataset.name);
             }
             if (match) datasetId = match.id;
           }

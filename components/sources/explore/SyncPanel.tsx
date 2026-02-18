@@ -29,6 +29,22 @@ interface SyncPanelProps {
   userId?: string;
 }
 
+/** Derive human-readable label from selected resources (dataset/page/file) */
+function resourceLabel(resources: SourceResource[]): string {
+  if (resources.length === 0) return 'dataset';
+  const types = new Set(resources.map(r => r.type));
+  if (types.size === 1) {
+    const t = types.values().next().value;
+    if (t === 'page') return 'page';
+    if (t === 'file') return 'file';
+    if (t === 'table') return 'dataset';
+    if (t === 'folder') return 'folder';
+    if (t === 'channel') return 'channel';
+    return 'dataset';
+  }
+  return 'resource'; // Mixed types
+}
+
 export default function SyncPanel({
   selectedResources,
   outputFolder,
@@ -45,18 +61,19 @@ export default function SyncPanel({
   const count = selectedResources.length;
   const allExist = existingDatasets && count > 0 &&
     selectedResources.every(r => existingDatasets.has(r.name));
-  const newCount = existingDatasets
-    ? selectedResources.filter(r => !existingDatasets.has(r.name)).length
-    : count;
+  const newResources = existingDatasets
+    ? selectedResources.filter(r => !existingDatasets.has(r.name))
+    : selectedResources;
+  const newCount = newResources.length;
 
-  const hasOutputFolder = !!(outputFolderInfo?.projectId && outputFolderInfo?.folderId);
+  const hasOutputFolder = !!(outputFolderInfo?.projectId || outputFolderInfo?.folderPath || outputFolder);
   const folderDisplay = outputFolderInfo?.folderPath || outputFolder || null;
 
   const handlePickerSelect = (loc: LocationSelection) => {
     onOutputFolderChange?.({
       projectId: loc.projectId,
       folderId: loc.folderId || '',
-      folderPath: loc.folderPath,
+      folderPath: loc.folderPath || `/${loc.projectName || 'Project'}`,
     });
     setShowFolderPicker(false);
   };
@@ -88,23 +105,28 @@ export default function SyncPanel({
             To complete synchronizing the data into Foundry, create a Sync.
           </p>
 
-          {/* ── Sync button ── */}
-          {hasOutputFolder ? (
+          {/* ── Sync button — allExist always wins over missing folder ── */}
+          {allExist ? (
+            <button
+              className={styles.expSyncCreateBtn}
+              disabled
+              style={{ opacity: 0.5, cursor: 'not-allowed' }}
+            >
+              All {resourceLabel(selectedResources)}s already synced
+            </button>
+          ) : hasOutputFolder ? (
             <button
               className={styles.expSyncCreateBtn}
               onClick={onCreateSync}
-              disabled={isSyncing || !!allExist}
-              style={allExist ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+              disabled={isSyncing}
             >
               {isSyncing
                 ? 'Syncing…'
-                : allExist
-                  ? 'All datasets already synced'
-                  : `Create sync for ${newCount} dataset${newCount !== 1 ? 's' : ''}`
+                : `Create sync for ${newCount} ${resourceLabel(newResources)}${newCount !== 1 ? 's' : ''}`
               }
             </button>
           ) : (
-            /* No output folder — show prompt */
+            /* No output folder AND new datasets to sync — show prompt */
             <button
               className={styles.expSyncCreateBtn}
               onClick={() => setShowFolderPicker(true)}

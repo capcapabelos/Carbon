@@ -26,6 +26,8 @@ export interface SourceResource {
   size: string;
   lastUpdated: string;
   type: 'table' | 'file' | 'folder' | 'page' | 'channel' | 'label';
+  /** Real MIME type from the source API (e.g. Drive). Used for extraction. */
+  mimeType?: string;
 }
 
 interface ExploreSourceProps {
@@ -37,6 +39,7 @@ interface ExploreSourceProps {
   outputFolderInfo?: { projectId: string; folderId: string; folderPath: string } | null;
   onOutputFolderChange?: (folder: { projectId: string; folderId: string; folderPath: string }) => void;
   onCreateSync: (resourceIds: string[]) => void;
+  onRefresh?: () => void;
   isSyncing: boolean;
   credentialId?: string | null;
   userId?: string;
@@ -55,6 +58,7 @@ export default function ExploreSource({
   outputFolderInfo,
   onOutputFolderChange,
   onCreateSync,
+  onRefresh,
   isSyncing,
   credentialId,
   userId,
@@ -63,6 +67,7 @@ export default function ExploreSource({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [previewResource, setPreviewResource] = useState<SourceResource | null>(null);
   const [previewData, setPreviewData] = useState<{ columns: { name: string; type: string }[]; rows: Record<string, any>[]; totalRows: number } | null>(null);
+  const [contentPreview, setContentPreview] = useState<{ title: string; content: string; metadata: Record<string, any> } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [collapsedSchemas, setCollapsedSchemas] = useState<Set<string>>(new Set());
   const [existingDatasets, setExistingDatasets] = useState<Set<string>>(new Set());
@@ -134,30 +139,76 @@ export default function ExploreSource({
     });
   }, []);
 
-  // Preview resource data
+  // Preview resource data — queries the LIVE remote source (Foundry behavior)
+  const OAUTH_PREVIEW_SERVICES = useMemo(() => new Set(['notion', 'box', 'drive', 'gmail', 'slack']), []);
+
   const handlePreviewResource = useCallback(async (resource: SourceResource) => {
     setPreviewResource(resource);
     setPreviewData(null);
-    if (!credentialId || !userId) return;
+    setContentPreview(null);
+    if (!userId) return;
 
     setPreviewLoading(true);
     try {
-      const resp = await fetch(`/api/datasets?userId=${userId}&credentialId=${credentialId}`);
-      if (resp.ok) {
-        const data = await resp.json();
-        const match = (data.datasets || []).find((d: any) =>
-          d.name === resource.name || d.name === resource.path
-        );
-        if (match) {
-          const rowResp = await fetch(`/api/datasets?userId=${userId}&datasetId=${match.id}&rows=true&pageSize=100`);
-          if (rowResp.ok) {
-            const rowData = await rowResp.json();
-            const schema = rowData.dataset?.schema || [];
-            const rows = (rowData.rows || []).map((r: any) => r.data || r);
-            setPreviewData({
-              columns: schema.map((col: any) => ({ name: col.name, type: col.type || 'STRING' })),
-              rows, totalRows: rowData.totalRows || rows.length,
-            });
+      const isOAuth = OAUTH_PREVIEW_SERVICES.has(serviceId);
+
+      // Build preview URL based on service type
+      let previewUrl: string;
+      if (isOAuth) {
+        // OAuth services: pass resourceId (page ID, file ID, etc.) — no credentialId needed
+        previewUrl = `/api/integrations/${serviceId}/preview?userId=${userId}&resourceId=${encodeURIComponent(resource.id)}&table=${encodeURIComponent(resource.name)}&resourceType=${encodeURIComponent(resource.type)}`;
+      } else {
+        // Database services: pass credentialId + table + schema
+        if (!credentialId) return;
+        const schema = resource.path.includes('.') ? resource.path.split('.')[0] : 'public';
+        previewUrl = `/api/integrations/${serviceId}/preview?userId=${userId}&credentialId=${credentialId}&table=${encodeURIComponent(resource.name)}&schema=${encodeURIComponent(schema)}&limit=100`;
+      }
+
+      const previewResp = await fetch(previewUrl);
+
+      if (previewResp.ok) {
+        const data = await previewResp.json();
+
+        if (data.previewType === 'content') {
+          // Content-based preview (Notion pages, Box files, etc.)
+          setContentPreview({
+            title: data.title || resource.name,
+            content: data.content || '',
+            metadata: data.metadata || {},
+          });
+          return;
+        }
+
+        // Table-based preview (databases)
+        if (data.columns?.length > 0 || data.rows?.length > 0) {
+          setPreviewData({
+            columns: data.columns || [],
+            rows: data.rows || [],
+            totalRows: data.totalRows || data.rows?.length || 0,
+          });
+          return;
+        }
+      }
+
+      // Fallback: check local datasets (for already-synced data)
+      if (credentialId) {
+        const resp = await fetch(`/api/datasets?userId=${userId}&credentialId=${credentialId}`);
+        if (resp.ok) {
+          const data = await resp.json();
+          const match = (data.datasets || []).find((d: any) =>
+            d.name === resource.name || d.name === resource.path
+          );
+          if (match) {
+            const rowResp = await fetch(`/api/datasets?userId=${userId}&datasetId=${match.id}&rows=true&pageSize=100`);
+            if (rowResp.ok) {
+              const rowData = await rowResp.json();
+              const schemaArr = rowData.dataset?.schema || [];
+              const rows = (rowData.rows || []).map((r: any) => r.data || r);
+              setPreviewData({
+                columns: schemaArr.map((col: any) => ({ name: col.name, type: col.type || 'STRING' })),
+                rows, totalRows: rowData.totalRows || rows.length,
+              });
+            }
           }
         }
       }
@@ -166,7 +217,7 @@ export default function ExploreSource({
     } finally {
       setPreviewLoading(false);
     }
-  }, [credentialId, userId]);
+  }, [credentialId, userId, serviceId, OAUTH_PREVIEW_SERVICES]);
 
   // ============================================================================
   // RENDER
@@ -197,7 +248,10 @@ export default function ExploreSource({
           <div style={{ padding: '14px 16px', borderBottom: '1px solid #eff1f3' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
               <span style={{ fontWeight: 600, fontSize: 14, color: '#1c2127' }}>Previewing source</span>
-              <span style={{
+              <span
+                onClick={() => onRefresh?.()}
+                role="button" tabIndex={0}
+                style={{
                 display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 10px',
                 border: '1px solid #dce0e5', borderRadius: 3, background: '#fff',
                 color: '#5c7080', fontSize: 12, fontWeight: 500, cursor: 'pointer',
@@ -433,14 +487,25 @@ export default function ExploreSource({
                 padding: '10px 16px', borderBottom: '1px solid #dce0e5', background: '#fff', flexShrink: 0,
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <button onClick={() => setPreviewResource(null)} style={{
+                  <button onClick={() => { setPreviewResource(null); setContentPreview(null); }} style={{
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     width: 28, height: 28, border: 'none', borderRadius: 3, background: 'none',
                     color: '#5c7080', cursor: 'pointer', fontSize: 16,
                   }}>←</button>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="#5c7080"><rect x="2" y="3" width="20" height="18" rx="2" /></svg>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="#5c7080">
+                    {previewResource.type === 'table' ? (
+                      <rect x="2" y="3" width="20" height="18" rx="2" />
+                    ) : previewResource.type === 'page' ? (
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    ) : (
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    )}
+                  </svg>
                   <span style={{ fontSize: 14, fontWeight: 600, color: '#1c2127' }}>
-                    &quot;{previewResource.path.includes('.') ? previewResource.path.split('.')[0] : 'public'}&quot;.&quot;{previewResource.name}&quot;
+                    {previewResource.type === 'table'
+                      ? `"${previewResource.path.includes('.') ? previewResource.path.split('.')[0] : 'public'}"."${previewResource.name}"`
+                      : contentPreview?.title || previewResource.name
+                    }
                   </span>
                 </div>
                 <button onClick={() => toggleAddToSync(previewResource)} style={{
@@ -449,7 +514,7 @@ export default function ExploreSource({
                   background: selectedIds.has(previewResource.id) ? '#238551' : '#2d72d2',
                   color: '#fff', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
                 }}>
-                  {selectedIds.has(previewResource.id) ? 'Added to Sync ✓' : 'Add dataset to Sync →'}
+                  {selectedIds.has(previewResource.id) ? 'Added to Sync ✓' : `Add ${previewResource.type === 'page' ? 'page' : previewResource.type === 'file' ? 'file' : 'dataset'} to Sync →`}
                 </button>
               </div>
 
@@ -487,6 +552,68 @@ export default function ExploreSource({
                       Showing {previewData.rows.length} of {previewData.totalRows} rows
                     </div>
                   </div>
+                ) : contentPreview ? (
+                  /* ── Content-based preview (Notion pages, Box files, etc.) ── */
+                  <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+                    {/* Metadata bar */}
+                    <div style={{
+                      display: 'flex', flexWrap: 'wrap', gap: 16, padding: '12px 20px',
+                      background: '#f7f8fa', borderBottom: '1px solid #eff1f3', fontSize: 12, color: '#5c7080',
+                    }}>
+                      {contentPreview.metadata.wordCount != null && (
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                          {contentPreview.metadata.wordCount.toLocaleString()} words
+                        </span>
+                      )}
+                      {contentPreview.metadata.blockCount != null && contentPreview.metadata.blockCount > 0 && (
+                        <span>{contentPreview.metadata.blockCount} blocks</span>
+                      )}
+                      {contentPreview.metadata.subPages != null && contentPreview.metadata.subPages > 0 && (
+                        <span>{contentPreview.metadata.subPages} sub-pages</span>
+                      )}
+                      {contentPreview.metadata.lastEditedAt && (
+                        <span>Edited {new Date(contentPreview.metadata.lastEditedAt).toLocaleDateString()}</span>
+                      )}
+                      {contentPreview.metadata.size && (
+                        <span>{typeof contentPreview.metadata.size === 'number' ? `${(contentPreview.metadata.size / 1024).toFixed(1)} KB` : contentPreview.metadata.size}</span>
+                      )}
+                      {contentPreview.metadata.url && (
+                        <a href={contentPreview.metadata.url} target="_blank" rel="noopener noreferrer"
+                          style={{ color: '#2d72d2', textDecoration: 'none' }}>
+                          Open in source ↗
+                        </a>
+                      )}
+                    </div>
+
+                    {/* Content body */}
+                    <div style={{ flex: 1, overflow: 'auto', padding: '20px 24px' }}>
+                      {contentPreview.content ? (
+                        <div style={{
+                          fontSize: 13, lineHeight: 1.7, color: '#1c2127',
+                          whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                          maxWidth: 800, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+                        }}>
+                          {contentPreview.content.length > 10000
+                            ? contentPreview.content.substring(0, 10000) + '\n\n… (truncated)'
+                            : contentPreview.content}
+                        </div>
+                      ) : (
+                        <div style={{ textAlign: 'center', padding: '40px 20px', color: '#8a9ba8' }}>
+                          <p style={{ margin: '0 0 4px', fontWeight: 500, color: '#5c7080', fontSize: 14 }}>No content extracted</p>
+                          <p style={{ margin: 0, fontSize: 12 }}>This page may be empty or contain only embeds/images.</p>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Footer */}
+                    <div style={{
+                      padding: '8px 20px', fontSize: 11, color: '#8a9ba8',
+                      borderTop: '1px solid #eff1f3', background: '#fafbfc',
+                    }}>
+                      Live preview from remote source · Content will be synced as-is when you create a sync
+                    </div>
+                  </div>
                 ) : (
                   <div style={{ padding: 24 }}>
                     <div style={{ padding: '12px 16px', background: '#f7f8fa', borderRadius: 4, border: '1px solid #eff1f3', marginBottom: 16 }}>
@@ -494,8 +621,8 @@ export default function ExploreSource({
                       <div style={{ fontSize: 12, color: '#8a9ba8' }}>{previewResource.path} · {previewResource.size} · {previewResource.lastUpdated}</div>
                     </div>
                     <div style={{ textAlign: 'center', padding: '32px 20px', color: '#8a9ba8', fontSize: 13 }}>
-                      <p style={{ margin: '0 0 8px', fontWeight: 500, color: '#5c7080' }}>No preview data available yet</p>
-                      <p style={{ margin: 0, fontSize: 12 }}>Create a sync to import this resource. Once synced, data will appear here.</p>
+                      <p style={{ margin: '0 0 8px', fontWeight: 500, color: '#5c7080' }}>This resource is empty or preview is not available</p>
+                      <p style={{ margin: 0, fontSize: 12 }}>The resource has no data, or live preview is not supported for this source type.</p>
                     </div>
                   </div>
                 )}

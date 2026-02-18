@@ -107,7 +107,7 @@ function buildPageRow(extracted: NotionExtractedData): Record<string, any> {
     last_edited_at: extracted.metadata?.lastEditedAt || null,
     url: extracted.metadata?.url || null,
     block_count: extracted.metadata?.block_count || 0,
-sub_pages: extracted.metadata?.sub_pages || 0,
+    sub_pages: extracted.metadata?.sub_pages || 0,
   };
 }
 
@@ -186,14 +186,24 @@ async function handleIngestPages(userId: string, pageIds: string[], job: Job<Not
     });
 
     const rows: Record<string, any>[] = [];
+    const extractedDocs: typeof extracted = [];
     for (const doc of extracted) {
       const row = buildPageRow(doc);
-      if (row.content && row.content.length >= 30) rows.push(row);
+      if (row.content && row.content.length >= 30) {
+        rows.push(row);
+        extractedDocs.push(doc);
+      }
     }
 
-    if (rows.length > 0) {
-      await writer.writeDataset(DATASET_NAME, NOTION_SCHEMA, rows, 'SNAPSHOT', {
-        job_type: 'ingest_pages', pages_persisted: rows.length,
+    // Write ONE dataset per page
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const doc = extractedDocs[i];
+      const pageName = `notion_${row.page_id}`;
+      await writer.writeDataset(pageName, NOTION_SCHEMA, [row], 'SNAPSHOT', {
+        job_type: 'ingest_pages', pages_persisted: 1,
+        display_name: doc.title || 'Untitled',
+        content_type: 'page',
       });
     }
 
@@ -275,10 +285,13 @@ async function handleIncrementalSync(userId: string, job: Job<NotionJobData>) {
       await job.updateProgress(Math.floor(((i + 1) / ingestedPages.length) * 100));
     }
 
-    // SNAPSHOT all rows to dataset
-    if (allRows.length > 0) {
-      await writer.writeDataset(DATASET_NAME, NOTION_SCHEMA, allRows, 'SNAPSHOT', {
+    // SNAPSHOT each page to its own dataset
+    for (const row of allRows) {
+      const pageName = `notion_${row.page_id}`;
+      await writer.writeDataset(pageName, NOTION_SCHEMA, [row], 'SNAPSHOT', {
         job_type: 'incremental_sync', changes: changesDetected, total: allRows.length,
+        display_name: row.title || 'Untitled',
+        content_type: 'page',
       });
     }
 

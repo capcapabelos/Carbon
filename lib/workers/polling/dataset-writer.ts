@@ -71,23 +71,23 @@ export class DatasetWriter {
   async init(metadata: Record<string, any> | null): Promise<void> {
     const of = metadata?.output_folder;
     if (of) {
-      this.projectId = of.projectId || of.project_id;
-      this.folderId = of.folderId || of.folder_id;
+      this.projectId = of.projectId || of.project_id || null;
+      this.folderId = of.folderId || of.folder_id || null;
     }
-    if (!this.projectId || !this.folderId) {
+    if (!this.projectId) {
       workerLogger.warn({ userId: this.userId, service: this.serviceType },
         `⚠️ [DatasetWriter] No output_folder — datasets won't be created`);
     }
   }
 
   /** Init with explicit projectId/folderId */
-  async initDirect(projectId: string, folderId: string): Promise<void> {
+  async initDirect(projectId: string, folderId: string | null): Promise<void> {
     this.projectId = projectId;
     this.folderId = folderId;
   }
 
   get hasOutputFolder(): boolean {
-    return !!(this.projectId && this.folderId);
+    return !!this.projectId;
   }
 
   // ============================================================================
@@ -106,7 +106,9 @@ export class DatasetWriter {
 
     try {
       const isNew = !this.datasetCache.has(datasetName);
-      const dataset = await this.findOrCreateDataset(datasetName, columns);
+      const displayName = metadata?.display_name as string | undefined;
+      const contentType = (metadata?.content_type as 'table' | 'page' | 'file') || 'table';
+      const dataset = await this.findOrCreateDataset(datasetName, columns, displayName, contentType);
 
       // SNAPSHOT → replace all existing rows
       if (txnType === 'SNAPSHOT') {
@@ -177,9 +179,9 @@ export class DatasetWriter {
       workerLogger.error({ datasetName, error: err.message }, `❌ [DatasetWriter] Write failed`);
       const cached = this.datasetCache.get(datasetName);
       if (cached) {
-       await supabaseAdmin.from('datasets')
-  .update({ status: 'error', sync_error: err.message?.substring(0, 500) })
-  .eq('id', cached.id);
+        await supabaseAdmin.from('datasets')
+          .update({ status: 'error', sync_error: err.message?.substring(0, 500) })
+          .eq('id', cached.id).then(() => {});
       }
       return null;
     }
@@ -190,10 +192,14 @@ export class DatasetWriter {
   // ============================================================================
 
   private async findOrCreateDataset(
-    datasetName: string, columns: ColumnSchema[]
+    datasetName: string, columns: ColumnSchema[], displayName?: string,
+    contentType: 'table' | 'page' | 'file' = 'table'
   ): Promise<DatasetMeta> {
     const cached = this.datasetCache.get(datasetName);
     if (cached) return cached;
+
+    // Map content_type → project_files.type
+    const fileType = contentType === 'table' ? 'dataset' : contentType; // 'page' | 'file' | 'dataset'
 
     // DB lookup
     let existing: any = null;
@@ -215,19 +221,28 @@ export class DatasetWriter {
     }
 
     if (existing) {
+      // Ensure content_type and project_files.type are correct (backfill)
+      await supabaseAdmin.from('datasets')
+        .update({ content_type: contentType })
+        .eq('id', existing.id).then(() => {});
+      await supabaseAdmin.from('project_files')
+        .update({ type: fileType })
+        .eq('id', existing.file_id).then(() => {});
+
       const meta: DatasetMeta = { id: existing.id, fileId: existing.file_id, projectId: existing.project_id };
       this.datasetCache.set(datasetName, meta);
       return meta;
     }
 
     // Create project_file + dataset
+    const fileDisplayName = displayName || datasetName;
     const { data: file, error: fileErr } = await supabaseAdmin
       .from('project_files')
       .insert({
         project_id: this.projectId!, user_id: this.userId,
-        parent_id: this.folderId!, name: datasetName, type: 'dataset',
+        parent_id: this.folderId || null, name: fileDisplayName, type: fileType,
         source_id: this.credentialId || '',
-        metadata: { service: this.serviceType, credential_id: this.credentialId, auto_created: true },
+        metadata: { service: this.serviceType, credential_id: this.credentialId, auto_created: true, content_type: contentType, dataset_name: datasetName },
       })
       .select('id').single();
 
@@ -238,8 +253,9 @@ export class DatasetWriter {
       .insert({
         user_id: this.userId, project_id: this.projectId!, file_id: file!.id,
         credential_id: this.credentialId, service: this.serviceType,
-        name: datasetName, display_name: datasetName,
+        name: datasetName, display_name: displayName || datasetName,
         schema: columns, column_count: columns.length,
+        content_type: contentType,
       })
       .select('id').single();
 
@@ -287,7 +303,7 @@ export class DatasetWriter {
 
     // Also delete project_files entries
     for (const ds of data) {
-      await supabaseAdmin.from('project_files').delete().eq('id', ds.file_id);
+      await supabaseAdmin.from('project_files').delete().eq('id', ds.file_id).then(() => {});
     }
 
     this.datasetCache.clear();

@@ -51,7 +51,7 @@ const WorkflowsTab     = dynamic(() => import('./tabs/WorkflowsTab'),     { load
 const IntegrationsTab  = dynamic(() => import('./tabs/IntegrationsTab'),  { loading: () => <ViewLoader />, ssr: false });
 const SettingsTab = dynamic(() => import('./tabs/SettingsTab'),      { loading: () => <ViewLoader />, ssr: false });
 const FilesTab    = dynamic(() => import('./tabs/projects/FilesTab'),{ loading: () => <ViewLoader />, ssr: false });
-const ModelTab    = dynamic(() => import('./tabs/ModelTab'),         { loading: () => <ViewLoader />, ssr: false });
+const ModelTab    = dynamic(() => import('./tabs/modelmanager/ModelTab'),         { loading: () => <ViewLoader />, ssr: false });
 
 function ViewLoader() {
   return <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0.3 }}>Loading…</div>;
@@ -491,7 +491,7 @@ function ToolRail({
       {/* Logo */}
       <div style={{ display: 'flex', alignItems: expanded ? 'center' : 'center', flexDirection: expanded ? 'row' : 'column', gap: expanded ? 10 : 0, padding: expanded ? '4px 16px 0' : '4px 0 0', marginBottom: 4 }}>
         <div style={{ width: 32, height: 32, flexShrink: 0 }}>
-          <img src="/icons/chama.png" alt="StorelyAI" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+          <img src="/icons/node.png" alt="StorelyAI" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
         </div>
       </div>
 

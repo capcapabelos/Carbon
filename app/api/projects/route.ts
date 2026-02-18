@@ -53,6 +53,94 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ files: data || [] });
   }
 
+  // ── Scope: Global search — search ALL items (projects, files, folders, datasets) ──
+  if (scope === 'search') {
+    const q = sp.get('q') || '';
+    const searchResults: any[] = [];
+
+    if (!q.trim()) {
+      // Empty query → return recent items across all types
+      const { data: recentProjects } = await supabaseAdmin
+        .from('user_projects')
+        .select('id, name, description, space, updated_at')
+        .eq('user_id', userId)
+        .eq('trash_status', 'active')
+        .order('updated_at', { ascending: false })
+        .limit(5);
+
+      const { data: recentFiles } = await supabaseAdmin
+        .from('project_files')
+        .select('id, name, type, parent_id, project_id, updated_at, user_projects!inner(name, space)')
+        .eq('user_id', userId)
+        .eq('trash_status', 'active')
+        .order('updated_at', { ascending: false })
+        .limit(15);
+
+      for (const f of (recentFiles || [])) {
+        const proj = (f as any).user_projects;
+        searchResults.push({
+          id: f.id, name: f.name, type: f.type,
+          projectId: f.project_id,
+          parentId: f.parent_id || null,
+          path: `/${proj?.space || 'Default'}/${proj?.name || 'Project'}`,
+          updatedAt: f.updated_at,
+        });
+      }
+
+      for (const p of (recentProjects || [])) {
+        searchResults.push({
+          id: p.id, name: p.name, type: 'project',
+          path: `/${p.space}`, updatedAt: p.updated_at,
+        });
+      }
+
+      searchResults.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      return NextResponse.json({ results: searchResults.slice(0, 15) });
+    }
+
+    // Query provided → search by name
+    const searchTerm = `%${q.trim()}%`;
+
+    const { data: matchedProjects } = await supabaseAdmin
+      .from('user_projects')
+      .select('id, name, description, space, updated_at')
+      .eq('user_id', userId)
+      .eq('trash_status', 'active')
+      .ilike('name', searchTerm)
+      .order('updated_at', { ascending: false })
+      .limit(10);
+
+    const { data: matchedFiles } = await supabaseAdmin
+      .from('project_files')
+      .select('id, name, type, parent_id, project_id, updated_at, user_projects!inner(name, space)')
+      .eq('user_id', userId)
+      .eq('trash_status', 'active')
+      .ilike('name', searchTerm)
+      .order('updated_at', { ascending: false })
+      .limit(20);
+
+    for (const p of (matchedProjects || [])) {
+      searchResults.push({
+        id: p.id, name: p.name, type: 'project',
+        path: `/${p.space}`, updatedAt: p.updated_at,
+      });
+    }
+
+    for (const f of (matchedFiles || [])) {
+      const proj = (f as any).user_projects;
+      searchResults.push({
+        id: f.id, name: f.name, type: f.type,
+        projectId: f.project_id,
+        parentId: f.parent_id || null,
+        path: `/${proj?.space || 'Default'}/${proj?.name || 'Project'}`,
+        updatedAt: f.updated_at,
+      });
+    }
+
+    searchResults.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    return NextResponse.json({ results: searchResults.slice(0, 20) });
+  }
+
   // ── List all projects ──
   if (!projectId) {
     const { data, error } = await supabaseAdmin
@@ -160,12 +248,24 @@ export async function GET(request: NextRequest) {
     .eq('project_id', projectId)
     .eq('trash_status', 'trashed');
 
+  // If inside a folder, fetch its name for breadcrumb
+  let folderName: string | null = null;
+  if (parentId) {
+    const { data: parentFolder } = await supabaseAdmin
+      .from('project_files')
+      .select('name')
+      .eq('id', parentId)
+      .single();
+    folderName = parentFolder?.name || null;
+  }
+
   return NextResponse.json({
     project,
     files: files || [],
     totalFiles: count || 0,
     pinnedCount: pinnedCount || 0,
     trashedCount: trashedCount || 0,
+    ...(folderName && { folderName }),
   });
 }
 
@@ -218,7 +318,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'projectId, name, fileType required' }, { status: 400 });
   }
 
-  const validTypes = ['folder', 'file', 'dataset', 'link', 'notebook'];
+  const validTypes = ['folder', 'file', 'dataset', 'link', 'notebook', 'object_type'];
   if (!validTypes.includes(fileType)) {
     return NextResponse.json({ error: `Invalid fileType. Must be: ${validTypes.join(', ')}` }, { status: 400 });
   }
@@ -289,6 +389,14 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
+  // If restoring from trash (trash_status changed to 'active'), also restore associated datasets
+  if (type === 'file' && safeFields.trash_status === 'active') {
+    await supabaseAdmin
+      .from('datasets')
+      .update({ status: 'active' })
+      .eq('file_id', id);
+  }
+
   return NextResponse.json({ [type === 'project' ? 'project' : 'file']: data });
 }
 
@@ -310,7 +418,56 @@ export async function DELETE(request: NextRequest) {
   const table = type === 'project' ? 'user_projects' : 'project_files';
 
   if (permanent) {
-    // Hard delete — permanently remove
+    // Hard delete — permanently remove + cascade to datasets
+    // 1. Delete associated dataset_rows and datasets if this is a dataset file
+    const { data: linkedDatasets } = await supabaseAdmin
+      .from('datasets')
+      .select('id')
+      .eq('file_id', id);
+
+    if (linkedDatasets && linkedDatasets.length > 0) {
+      const datasetIds = linkedDatasets.map(d => d.id);
+      // Delete rows first
+      for (const dsId of datasetIds) {
+        await supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', dsId);
+        await supabaseAdmin.from('dataset_transactions').delete().eq('dataset_id', dsId);
+      }
+      // Delete datasets
+      await supabaseAdmin.from('datasets').delete().in('id', datasetIds);
+      console.log(`[Projects API] Cascade-deleted ${datasetIds.length} datasets for file ${id}`);
+    }
+
+    // 2. If it's a folder, also delete children recursively
+    if (type === 'file') {
+      // Get all child files (for folders)
+      const { data: children } = await supabaseAdmin
+        .from('project_files')
+        .select('id')
+        .eq('parent_id', id)
+        .eq('user_id', userId);
+
+      if (children && children.length > 0) {
+        for (const child of children) {
+          // Cascade-delete child datasets
+          const { data: childDs } = await supabaseAdmin
+            .from('datasets')
+            .select('id')
+            .eq('file_id', child.id);
+
+          if (childDs && childDs.length > 0) {
+            for (const ds of childDs) {
+              await supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', ds.id);
+              await supabaseAdmin.from('dataset_transactions').delete().eq('dataset_id', ds.id);
+            }
+            await supabaseAdmin.from('datasets').delete().in('id', childDs.map(d => d.id));
+          }
+        }
+        // Delete all children files
+        await supabaseAdmin.from('project_files').delete().in('id', children.map(c => c.id));
+      }
+    }
+
+    // 3. Delete the file/project itself
     const { error } = await supabaseAdmin
       .from(table)
       .delete()
@@ -323,15 +480,49 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ success: true, deleted: id, permanent: true });
   }
 
-  // Soft delete — move to trash
+  // Soft delete — move to trash (cascade to children if folder)
+  const now = new Date().toISOString();
   const { error } = await supabaseAdmin
     .from(table)
-    .update({ trash_status: 'trashed' })
+    .update({ trash_status: 'trashed', trashed_at: now })
     .eq('id', id)
     .eq('user_id', userId);
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  // Also mark associated datasets as trashed (soft — reversible)
+  if (type === 'file') {
+    await supabaseAdmin
+      .from('datasets')
+      .update({ status: 'trashed' })
+      .eq('file_id', id);
+  }
+
+  // Cascade: also trash children if it's a folder
+  if (type === 'file') {
+    const { data: children } = await supabaseAdmin
+      .from('project_files')
+      .select('id')
+      .eq('parent_id', id)
+      .eq('user_id', userId);
+
+    await supabaseAdmin
+      .from('project_files')
+      .update({ trash_status: 'trashed', trashed_at: now })
+      .eq('parent_id', id)
+      .eq('user_id', userId);
+
+    // Also trash datasets of children
+    if (children && children.length > 0) {
+      for (const child of children) {
+        await supabaseAdmin
+          .from('datasets')
+          .update({ status: 'trashed' })
+          .eq('file_id', child.id);
+      }
+    }
   }
 
   return NextResponse.json({ success: true, trashed: id });

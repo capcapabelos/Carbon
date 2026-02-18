@@ -1,5 +1,5 @@
 /* ============================================================================
-// app/dashboard/integraciones/integrations.module.css — v5.0 "Foundry"
+ * styles/integrations.module.css — v5.0 "Foundry"
  *
  * Palantir Foundry-inspired design system for Data Connection.
  * Top nav bar with underlined tabs, setup cards, table-based source lists
@@ -2228,6 +2228,7 @@
 .wizPipelineGroupLabel {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   font-size: 10.5px;
   font-weight: 700;
@@ -2260,6 +2261,7 @@
 .wizPipelineGroupItems {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
 }
 
@@ -4712,4 +4714,246 @@
 
 .dark .loginPrompt {
   color: #8a9ba8;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   DIAGRAM — Logo circle (Foundry-style platform mark)
+   ══════════════════════════════════════════════════════════════════ */
+
+.wizDiagramLogoCircle {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1.5px solid #dce0e5;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  transition: border-color 0.2s ease;
+}
+
+.dark .wizDiagramLogoCircle {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+/* Pipeline version (slightly smaller) */
+.wizPipelineLogoCircle {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1.5px solid #dce0e5;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.dark .wizPipelineLogoCircle {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   DATA PROTECTION PANEL — replaces network/egress mock
+   ══════════════════════════════════════════════════════════════════ */
+
+.dpHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.dpHeaderIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: rgba(35, 133, 81, 0.08);
+  color: #238551;
+  flex-shrink: 0;
+}
+
+.dark .dpHeaderIcon {
+  background: rgba(98, 217, 107, 0.08);
+  color: #62d96b;
+}
+
+.dpDescription {
+  font-size: 13px;
+  color: #5c7080;
+  margin: 0 0 20px 0;
+  line-height: 1.55;
+}
+
+.dark .dpDescription {
+  color: #8a9ba8;
+}
+
+.dpGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 16px;
+}
+
+.dark .dpGrid {
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+.dpItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #eff1f3;
+  background: #fff;
+  transition: background 0.1s ease;
+}
+
+.dpItem:last-child {
+  border-bottom: none;
+}
+
+.dpItem:hover {
+  background: #f7f8fa;
+}
+
+.dark .dpItem {
+  background: #1a1f28;
+  border-bottom-color: rgba(255, 255, 255, 0.04);
+}
+
+.dark .dpItem:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.dpItemIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: rgba(35, 133, 81, 0.06);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.dark .dpItemIcon {
+  background: rgba(98, 217, 107, 0.06);
+}
+
+.dpItemContent {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dpItemTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1c2127;
+}
+
+.dark .dpItemTitle {
+  color: #f5f6f7;
+}
+
+.dpItemDesc {
+  font-size: 12px;
+  color: #8a9ba8;
+  line-height: 1.45;
+}
+
+.dpItemStatus {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-top: 4px;
+}
+
+/* Connection info summary */
+
+.dpConnectionInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #f7f8fa;
+}
+
+.dark .dpConnectionInfo {
+  background: rgba(255, 255, 255, 0.02);
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+.dpConnectionRow {
+  display: flex;
+  align-items: center;
+  padding: 10px 16px;
+  border-bottom: 1px solid #eff1f3;
+}
+
+.dpConnectionRow:last-child {
+  border-bottom: none;
+}
+
+.dark .dpConnectionRow {
+  border-bottom-color: rgba(255, 255, 255, 0.04);
+}
+
+.dpConnectionLabel {
+  width: 100px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #5c7080;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.dark .dpConnectionLabel {
+  color: #8a9ba8;
+}
+
+.dpConnectionValue {
+  font-size: 13px;
+  color: #1c2127;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dark .dpConnectionValue {
+  color: #d4d7dc;
+}
+
+.dpConnectionBadge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: rgba(35, 133, 81, 0.08);
+  color: #238551;
+  white-space: nowrap;
+}
+
+.dark .dpConnectionBadge {
+  background: rgba(98, 217, 107, 0.08);
+  color: #62d96b;
 }

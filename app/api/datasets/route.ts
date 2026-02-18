@@ -33,6 +33,7 @@ export async function GET(request: NextRequest) {
   const datasetId = sp.get('datasetId');
   const projectId = sp.get('projectId');
   const credentialId = sp.get('credentialId');
+  const service = sp.get('service');
   const fileId = sp.get('fileId');
   const includeRows = sp.get('rows') === 'true';
   const page = parseInt(sp.get('page') || '0', 10);
@@ -109,6 +110,7 @@ export async function GET(request: NextRequest) {
 
   if (projectId) query = query.eq('project_id', projectId);
   if (credentialId) query = query.eq('credential_id', credentialId);
+  if (service) query = query.eq('service', service);
 
   const { data, error } = await query.limit(100);
 

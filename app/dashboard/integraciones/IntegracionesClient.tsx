@@ -523,6 +523,7 @@ export default function IntegracionesClient() {
             onSyncComplete={() => statusData.refetch()}
             hideHeader
             onSubViewChange={setSubView}
+            subView={subView}
           />
         )}
       </div>

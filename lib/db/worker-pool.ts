@@ -1,6 +1,10 @@
 // lib/db/worker-pool.ts
 /**
- * Worker Database Pool v1.0 — Direct Postgres for Workers
+ * Worker Database Pool v1.1 — Direct Postgres for Workers
+ *
+ * v1.1: Removed obsolete data_signals helpers (upsertDataSignal,
+ *       batchUpsertDataSignals, deleteDataSignalsByPattern).
+ *       Data now flows through DatasetWriter → datasets/dataset_rows.
  *
  * WHY THIS EXISTS:
  * supabaseAdmin uses PostgREST (HTTP) which has overhead:
@@ -19,11 +23,6 @@
  * │ Overhead/req     │ HTTP + JSON parse + REST  │ Binary    │
  * └──────────────────────────────────────────────────────────┘
  *
- * AT SCALE:
- * - 40 workers × 8 queries/job × 10 jobs/min = ~3,200 queries/min
- * - PostgREST: 3,200 HTTP requests/min → pgBouncer pressure
- * - Direct:    3,200 pooled queries/min → negligible (pg handles 10K+/s)
- *
  * SUPABASE SETUP:
  * 1. Go to Supabase Dashboard → Settings → Database
  * 2. Copy "Connection string" (the one with pgBouncer port 6543)
@@ -33,11 +32,6 @@
  * NOTE: Port 6543 = pgBouncer (transaction mode, pooled)
  *       Port 5432 = Direct Postgres (limited connections)
  *       ALWAYS use 6543 for workers.
- *
- * MIGRATION STRATEGY:
- * Phase 1: Create pool, add helpers for hot-path operations (this file)
- * Phase 2: Workers use workerDb.* for heavy operations
- * Phase 3: supabaseAdmin only used for non-worker code (API routes, UI)
  *
  * ⚠️  This is NOT a replacement for supabaseAdmin everywhere.
  *     API routes and UI code should continue using supabaseAdmin.
@@ -54,22 +48,15 @@ import { logger } from '@/lib/logger';
 const POOL_CONFIG: PoolConfig = {
   connectionString: process.env.SUPABASE_DB_URL,
 
-  // Pool sizing — tuned for worker processes
-  // Supabase Pro: ~200 connections total (shared with PostgREST)
-  // We take 20 for workers, leaving 180 for PostgREST/UI
   max: parseInt(process.env.WORKER_DB_POOL_MAX || '20', 10),
   min: parseInt(process.env.WORKER_DB_POOL_MIN || '2', 10),
 
-  // Timeouts
-  idleTimeoutMillis: 30_000,        // Close idle connections after 30s
-  connectionTimeoutMillis: 10_000,   // Fail if can't connect in 10s
-  allowExitOnIdle: true,             // Let process exit if pool is idle
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 10_000,
+  allowExitOnIdle: true,
 
-  // Statement timeout — prevent runaway queries
-  statement_timeout: 30_000,         // 30s max per query
+  statement_timeout: 30_000,
 
-  // pgBouncer compatibility (transaction mode)
-  // These are critical for Supabase's pgBouncer on port 6543
   application_name: 'storely-workers',
 };
 
@@ -110,15 +97,6 @@ function getPool(): Pool {
 // RAW QUERY
 // ============================================================================
 
-/**
- * Execute a parameterized SQL query.
- *
- * @example
- * const { rows } = await workerDb.query(
- *   'SELECT id, metadata FROM user_credentials WHERE id = $1',
- *   [credentialId]
- * );
- */
 async function query<T extends Record<string, any> = any>(text: string, params?: any[]): Promise<QueryResult<T>> {
   const p = getPool();
   const start = Date.now();
@@ -144,16 +122,9 @@ async function query<T extends Record<string, any> = any>(text: string, params?:
 }
 
 // ============================================================================
-// HIGH-LEVEL HELPERS (match the patterns used in BasePollingWorker)
-//
-// These mirror what supabaseAdmin.from().select/upsert/update do,
-// but via direct SQL. Workers can swap gradually.
+// CREDENTIAL HELPERS
 // ============================================================================
 
-/**
- * Get credential metadata by ID.
- * Replaces: supabaseAdmin.from('user_credentials').select('metadata').eq('id', id).single()
- */
 async function getCredentialMetadata(credentialId: string): Promise<Record<string, any> | null> {
   const { rows } = await query(
     'SELECT metadata FROM user_credentials WHERE id = $1',
@@ -162,10 +133,6 @@ async function getCredentialMetadata(credentialId: string): Promise<Record<strin
   return rows[0]?.metadata || null;
 }
 
-/**
- * Get credential with encrypted_data for decryption.
- * Replaces: supabaseAdmin.from('user_credentials').select('encrypted_data, metadata')...
- */
 async function getCredential(
   credentialId: string, userId: string
 ): Promise<{ encrypted_data: any; metadata: any } | null> {
@@ -177,12 +144,7 @@ async function getCredential(
 }
 
 /**
- * Update credential metadata (merge, not replace).
- * Replaces: the read-merge-write pattern in BasePollingWorker.updateCredentialMetadata()
- *
- * CRITICAL IMPROVEMENT: Uses jsonb_concat (||) which is atomic.
- * supabaseAdmin required 2 calls (SELECT + UPDATE) with a race window.
- * This does it in 1 atomic operation.
+ * Update credential metadata (atomic merge via jsonb ||).
  */
 async function updateCredentialMetadata(
   credentialId: string, updates: Record<string, any>
@@ -196,11 +158,15 @@ async function updateCredentialMetadata(
   );
 }
 
+// ============================================================================
+// SCHEDULING HELPERS
+// ============================================================================
+
 /**
  * Set next_sync_at for scheduler v4.
  *
  * For user_credentials: uses `id` column (single PK).
- * For api_connections: uses `(user_id, service_type)` composite key (no `id` column).
+ * For api_connections: uses `(user_id, service_type)` composite key.
  */
 async function setNextSyncAt(
   table: 'user_credentials' | 'api_connections',
@@ -214,7 +180,6 @@ async function setNextSyncAt(
       [nextSyncAt.toISOString(), idOrUserId]
     );
   } else {
-    // api_connections has no `id` — keyed by (user_id, service_type)
     if (!serviceType) {
       throw new Error('setNextSyncAt for api_connections requires serviceType');
     }
@@ -226,118 +191,39 @@ async function setNextSyncAt(
   }
 }
 
-/**
- * Upsert a data_signal row.
- * Replaces: supabaseAdmin.from('data_signals').upsert({...}, { onConflict: '...' })
- *
- * CRITICAL IMPROVEMENT: Single INSERT ... ON CONFLICT instead of
- * Supabase's POST which does the upsert but with HTTP overhead.
- */
-async function upsertDataSignal(signal: {
-  user_id: string;
-  source_table: string;
-  source_id: string;
-  category: string;
-  richness_score: number;
-  summary: string;
-  raw_intent: string;
-  entities: Record<string, any>;
-  extraction_confidence: number;
-  raw_content: string;
-  status: string;
-  metadata: Record<string, any>;
-}): Promise<void> {
-  await query(
-    `INSERT INTO data_signals (
-       user_id, source_table, source_id, category, richness_score,
-       summary, raw_intent, entities, extraction_confidence,
-       raw_content, status, metadata
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-     ON CONFLICT (user_id, source_table, source_id) DO UPDATE SET
-       category = EXCLUDED.category,
-       richness_score = EXCLUDED.richness_score,
-       summary = EXCLUDED.summary,
-       raw_intent = EXCLUDED.raw_intent,
-       entities = EXCLUDED.entities,
-       extraction_confidence = EXCLUDED.extraction_confidence,
-       raw_content = EXCLUDED.raw_content,
-       status = EXCLUDED.status,
-       metadata = EXCLUDED.metadata,
-       updated_at = NOW()`,
-    [
-      signal.user_id, signal.source_table, signal.source_id,
-      signal.category, signal.richness_score, signal.summary,
-      signal.raw_intent, JSON.stringify(signal.entities),
-      signal.extraction_confidence, signal.raw_content,
-      signal.status, JSON.stringify(signal.metadata),
-    ]
+async function getDueCredentials(limit: number): Promise<Array<{
+  id: string; user_id: string; service_type: string;
+}>> {
+  const { rows } = await query(
+    `SELECT id, user_id, service_type
+     FROM user_credentials
+     WHERE next_sync_at <= NOW() AND next_sync_at IS NOT NULL
+     ORDER BY next_sync_at ASC
+     LIMIT $1`,
+    [limit]
   );
+  return rows;
 }
 
-/**
- * Batch upsert data_signals — much faster than N individual upserts.
- * Uses a single multi-row INSERT ... ON CONFLICT.
- *
- * At 20 tables per sync: 1 query instead of 20 HTTP requests.
- */
-async function batchUpsertDataSignals(signals: Array<{
-  user_id: string;
-  source_table: string;
-  source_id: string;
-  category: string;
-  richness_score: number;
-  summary: string;
-  raw_intent: string;
-  entities: Record<string, any>;
-  extraction_confidence: number;
-  raw_content: string;
-  status: string;
-  metadata: Record<string, any>;
-}>): Promise<void> {
-  if (signals.length === 0) return;
-
-  // Build multi-row VALUES clause
-  const values: any[] = [];
-  const placeholders: string[] = [];
-
-  for (let i = 0; i < signals.length; i++) {
-    const s = signals[i];
-    const offset = i * 12;
-    placeholders.push(
-      `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7}, $${offset + 8}, $${offset + 9}, $${offset + 10}, $${offset + 11}, $${offset + 12})`
-    );
-    values.push(
-      s.user_id, s.source_table, s.source_id, s.category, s.richness_score,
-      s.summary, s.raw_intent, JSON.stringify(s.entities),
-      s.extraction_confidence, s.raw_content, s.status, JSON.stringify(s.metadata)
-    );
-  }
-
-  await query(
-    `INSERT INTO data_signals (
-       user_id, source_table, source_id, category, richness_score,
-       summary, raw_intent, entities, extraction_confidence,
-       raw_content, status, metadata
-     ) VALUES ${placeholders.join(', ')}
-     ON CONFLICT (user_id, source_table, source_id) DO UPDATE SET
-       category = EXCLUDED.category,
-       richness_score = EXCLUDED.richness_score,
-       summary = EXCLUDED.summary,
-       raw_intent = EXCLUDED.raw_intent,
-       entities = EXCLUDED.entities,
-       extraction_confidence = EXCLUDED.extraction_confidence,
-       raw_content = EXCLUDED.raw_content,
-       status = EXCLUDED.status,
-       metadata = EXCLUDED.metadata,
-       updated_at = NOW()`,
-    values
+async function getDueConnections(limit: number): Promise<Array<{
+  user_id: string; service_type: string;
+}>> {
+  const { rows } = await query(
+    `SELECT user_id, service_type
+     FROM api_connections
+     WHERE next_sync_at <= NOW() AND next_sync_at IS NOT NULL
+       AND connection_status = 'connected'
+     ORDER BY next_sync_at ASC
+     LIMIT $1`,
+    [limit]
   );
+  return rows;
 }
 
-/**
- * Upsert polling_states row.
- * Replaces: supabaseAdmin.from('polling_states').upsert({...})
- */
+// ============================================================================
+// POLLING STATE HELPERS
+// ============================================================================
+
 async function upsertPollingState(state: {
   connection_id: string;
   table_name: string;
@@ -371,10 +257,6 @@ async function upsertPollingState(state: {
   );
 }
 
-/**
- * Get polling state for a table.
- * Replaces: supabaseAdmin.from('polling_states').select('*').eq(...).single()
- */
 async function getPollingState(
   connectionId: string, tableName: string
 ): Promise<Record<string, any> | null> {
@@ -385,10 +267,10 @@ async function getPollingState(
   return rows[0] || null;
 }
 
-/**
- * Get api_connection for standalone workers (Notion, Drive).
- * Replaces: supabaseAdmin.from('api_connections').select(...).eq(...).single()
- */
+// ============================================================================
+// API CONNECTION HELPERS (Notion, Drive, etc.)
+// ============================================================================
+
 async function getApiConnection(
   userId: string, serviceType: string
 ): Promise<Record<string, any> | null> {
@@ -403,10 +285,7 @@ async function getApiConnection(
 }
 
 /**
- * Update api_connection data (merge).
- * Replaces: the read-merge-write in Notion/Drive workers.
- *
- * ATOMIC: Uses jsonb || instead of SELECT + merge in JS + UPDATE.
+ * Update api_connection data (atomic merge via jsonb ||).
  */
 async function updateApiConnectionData(
   userId: string, serviceType: string, updates: Record<string, any>
@@ -420,69 +299,10 @@ async function updateApiConnectionData(
   );
 }
 
-/**
- * Delete data_signals by source_id pattern.
- * Replaces: the batched delete loop in handleCleanup.
- *
- * Single query instead of SELECT ids + batch DELETE in loop.
- */
-async function deleteDataSignalsByPattern(
-  userId: string, sourceIdPattern: string
-): Promise<number> {
-  const result = await query(
-    'DELETE FROM data_signals WHERE user_id = $1 AND source_id LIKE $2',
-    [userId, sourceIdPattern]
-  );
-  return result.rowCount || 0;
-}
-
-// ============================================================================
-// SCHEDULER v4 HELPERS
-// ============================================================================
-
-/**
- * Get due credentials for scheduler tick.
- * Replaces: the scheduler's Supabase query.
- */
-async function getDueCredentials(limit: number): Promise<Array<{
-  id: string; user_id: string; service_type: string;
-}>> {
-  const { rows } = await query(
-    `SELECT id, user_id, service_type
-     FROM user_credentials
-     WHERE next_sync_at <= NOW() AND next_sync_at IS NOT NULL
-     ORDER BY next_sync_at ASC
-     LIMIT $1`,
-    [limit]
-  );
-  return rows;
-}
-
-/**
- * Get due api_connections for scheduler tick.
- */
-async function getDueConnections(limit: number): Promise<Array<{
-  user_id: string; service_type: string;
-}>> {
-  const { rows } = await query(
-    `SELECT user_id, service_type
-     FROM api_connections
-     WHERE next_sync_at <= NOW() AND next_sync_at IS NOT NULL
-       AND connection_status = 'connected'
-     ORDER BY next_sync_at ASC
-     LIMIT $1`,
-    [limit]
-  );
-  return rows;
-}
-
 // ============================================================================
 // POOL MANAGEMENT
 // ============================================================================
 
-/**
- * Health check — verify pool is alive.
- */
 async function healthCheck(): Promise<{ alive: boolean; totalCount: number; idleCount: number; waitingCount: number }> {
   const p = getPool();
   try {
@@ -498,9 +318,6 @@ async function healthCheck(): Promise<{ alive: boolean; totalCount: number; idle
   }
 }
 
-/**
- * Graceful shutdown — drain pool.
- */
 async function shutdown(): Promise<void> {
   if (pool) {
     logger.info('[WorkerPool] Draining connections...');
@@ -528,16 +345,11 @@ export const workerDb = {
   getDueCredentials,
   getDueConnections,
 
-  // Data signals
-  upsertDataSignal,
-  batchUpsertDataSignals,
-  deleteDataSignalsByPattern,
-
   // Polling state
   upsertPollingState,
   getPollingState,
 
-  // API connections (Notion, Drive)
+  // API connections (Notion, Drive, etc.)
   getApiConnection,
   updateApiConnectionData,
 

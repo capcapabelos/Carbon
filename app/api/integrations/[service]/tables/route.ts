@@ -427,6 +427,7 @@ export async function GET(
   const { service } = await params;
   const credentialId = request.nextUrl.searchParams.get('credentialId');
   const userId = request.nextUrl.searchParams.get('userId');
+  const forceRefresh = request.nextUrl.searchParams.get('refresh') === 'true';
 
   if (!credentialId) {
     return NextResponse.json({ error: 'credentialId required' }, { status: 400 });
@@ -454,9 +455,11 @@ export async function GET(
   const syncConfig = metadata.sync_config || {};
   let discoveredAt = metadata.discovered_at;
 
-  // If no tables discovered yet, do inline discovery NOW
-  if (!discoveredAt || tables.length === 0) {
-    console.log(`[Tables API] No tables cached for ${service}, running inline discovery...`);
+  // ── Fresh discovery: when no cache OR when refresh=true (re-query actual source) ──
+  const needsDiscovery = forceRefresh || !discoveredAt || tables.length === 0;
+
+  if (needsDiscovery) {
+    console.log(`[Tables API] ${forceRefresh ? 'Forced refresh' : 'No cache'} for ${service}, running inline discovery...`);
     
     try {
       const credentials = decryptCredentials(credential.encrypted_data);
@@ -474,6 +477,7 @@ export async function GET(
         tables,
         discovered_at: discoveredAt,
         status: tables.length > 0 ? 'discovery_complete' : 'no_tables',
+        ...(forceRefresh ? { last_refreshed_at: discoveredAt } : {}),
       };
 
       await supabaseAdmin

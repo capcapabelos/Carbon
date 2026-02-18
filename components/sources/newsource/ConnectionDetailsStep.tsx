@@ -1,5 +1,6 @@
 // components/sources/newsource/ConnectionDetailsStep.tsx
-// Step 3: Connection Details — dynamic credential fields from registry + OAuth connect + network policy mock
+// Step 3: Connection Details — dynamic credential fields + OAuth + Data Protection panel
+// v2.0: Replaced network/egress policy mock with real Data Protection summary
 
 'use client';
 
@@ -18,7 +19,7 @@ const OAUTH_SERVICES = new Set([
 ]);
 
 // ============================================================================
-// FIELD FILTERING (from v4 IntegracionesClient)
+// FIELD FILTERING
 // ============================================================================
 
 function getBasicCredentialFields(fields: CredentialField[]): CredentialField[] {
@@ -52,9 +53,7 @@ interface ConnectionDetailsStepProps {
   credentials: Record<string, any>;
   onCredentialChange: (field: string, value: any) => void;
   userId?: string;
-  /** Called before OAuth redirect so parent can save state */
   onOAuthInitiate?: () => void;
-  /** Whether OAuth connection was already established */
   oauthConnected?: boolean;
 }
 
@@ -76,7 +75,6 @@ export default function ConnectionDetailsStep({
   const isOAuth = OAUTH_SERVICES.has(integrationId);
   const [isConnecting, setIsConnecting] = useState(false);
 
-  // ── OAuth connect handler ──
   const handleOAuthConnect = async () => {
     if (!userId) {
       toast.error('Error', { description: 'User ID not available.' });
@@ -85,7 +83,6 @@ export default function ConnectionDetailsStep({
 
     setIsConnecting(true);
     try {
-      // Save wizard state before redirecting
       onOAuthInitiate?.();
 
       const response = await fetch(`/api/integrations/${integrationId}/connect`, {
@@ -100,7 +97,6 @@ export default function ConnectionDetailsStep({
         throw new Error(data.message || data.error || 'Failed to initiate OAuth');
       }
 
-      // Redirect to OAuth provider
       window.location.href = data.authUrl;
     } catch (err: any) {
       setIsConnecting(false);
@@ -117,7 +113,7 @@ export default function ConnectionDetailsStep({
       {/* ── Compute badge ── */}
       <div className={styles.wizComputeBadge}>
         <span>Compute</span>
-        <span className={styles.wizComputeWorker}>Foundry worker ▾</span>
+        <span className={styles.wizComputeWorker}>Node worker ▾</span>
       </div>
 
       {/* ── Connection Settings ── */}
@@ -125,7 +121,6 @@ export default function ConnectionDetailsStep({
         <h4 className={styles.wizCardHeading}>Connection settings</h4>
 
         {isOAuth ? (
-          /* ── OAuth flow ── */
           oauthConnected ? (
             <div className={styles.wizOAuthSuccess}>
               <div className={styles.wizOAuthSuccessIcon}>
@@ -247,50 +242,104 @@ export default function ConnectionDetailsStep({
         )}
       </div>
 
-      {/* ── Network connectivity (mock) ── */}
+      {/* ── Data Protection ── */}
       <div className={styles.wizCard}>
-        <h4 className={styles.wizCardHeading}>Conectividad de red</h4>
-        <div className={styles.wizNetworkSection}>
-          <div className={styles.wizNetworkIcon}>
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round">
-              <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+        <div className={styles.dpHeader}>
+          <div className={styles.dpHeaderIcon}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
             </svg>
           </div>
-          <h5 className={styles.wizNetworkTitle}>Seleccionar una política</h5>
-          <p className={styles.wizNetworkDesc}>
-            Se requiere una política de egress de red para conectarse a sources fuera de la red segura de la plataforma.
-          </p>
-          <div className={styles.wizNetworkActions}>
-            <button className={styles.wizNetworkBtn} disabled>
-              + Usar política existente
-            </button>
-            <button className={styles.wizNetworkBtn} disabled>
-              🔒 Solicitar nueva política
-            </button>
+          <h4 className={styles.wizCardHeading} style={{ margin: 0 }}>Protección de datos</h4>
+        </div>
+        <p className={styles.dpDescription}>
+          Todos los datos importados desde {serviceName} están protegidos por las siguientes medidas de seguridad.
+        </p>
+
+        <div className={styles.dpGrid}>
+          {/* Encryption at rest */}
+          <div className={styles.dpItem}>
+            <div className={styles.dpItemIcon}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#238551" strokeWidth="2">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              </svg>
+            </div>
+            <div className={styles.dpItemContent}>
+              <span className={styles.dpItemTitle}>Credenciales encriptadas</span>
+              <span className={styles.dpItemDesc}>AES-256 en reposo. Las credenciales nunca se exponen en logs ni respuestas API.</span>
+            </div>
+            <span className={styles.dpItemStatus}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="#238551">
+                <circle cx="8" cy="8" r="6" />
+                <path d="M5 8l2 2 4-4" stroke="#fff" strokeWidth="1.5" fill="none" />
+              </svg>
+            </span>
           </div>
-          <div className={styles.wizNetworkSuggested}>
-            <div className={styles.wizNetworkSuggestedHeader}>
-              <span>✨ Políticas de egress sugeridas</span>
+
+          {/* TLS */}
+          <div className={styles.dpItem}>
+            <div className={styles.dpItemIcon}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#238551" strokeWidth="2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
             </div>
-            <p className={styles.wizNetworkSuggestedDesc}>
-              Estas políticas son necesarias para conectar la plataforma con tu source.
-            </p>
-            <div className={styles.wizNetworkPolicyCard}>
-              <div className={styles.wizNetworkPolicyInfo}>
-                <span className={styles.wizNetworkPolicyName}>
-                  {serviceName.toLowerCase()}::api.{serviceName.toLowerCase()}.com (Puerto 443)
-                </span>
-                <span className={styles.wizNetworkPolicyDesc}>
-                  Acceso a &quot;{serviceName}&quot; via API endpoint
-                </span>
-                <span className={styles.wizNetworkPolicyTag}>Conexión directa</span>
-              </div>
-              <button className={styles.wizNetworkPolicyBtn} disabled>
-                🔒 Solicitar y auto-aprobar
-              </button>
+            <div className={styles.dpItemContent}>
+              <span className={styles.dpItemTitle}>Transporte seguro</span>
+              <span className={styles.dpItemDesc}>Todas las conexiones utilizan TLS 1.2+ con certificados verificados.</span>
             </div>
+            <span className={styles.dpItemStatus}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="#238551">
+                <circle cx="8" cy="8" r="6" />
+                <path d="M5 8l2 2 4-4" stroke="#fff" strokeWidth="1.5" fill="none" />
+              </svg>
+            </span>
+          </div>
+
+          {/* Data isolation */}
+          <div className={styles.dpItem}>
+            <div className={styles.dpItemIcon}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#238551" strokeWidth="2">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M12 8v4M12 16h.01" />
+              </svg>
+            </div>
+            <div className={styles.dpItemContent}>
+              <span className={styles.dpItemTitle}>Aislamiento de datos</span>
+              <span className={styles.dpItemDesc}>Cada workspace opera con Row Level Security. Tus datos son invisibles para otros usuarios.</span>
+            </div>
+            <span className={styles.dpItemStatus}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="#238551">
+                <circle cx="8" cy="8" r="6" />
+                <path d="M5 8l2 2 4-4" stroke="#fff" strokeWidth="1.5" fill="none" />
+              </svg>
+            </span>
+          </div>
+
+          {/* Audit trail */}
+          <div className={styles.dpItem}>
+            <div className={styles.dpItemIcon}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#238551" strokeWidth="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="16" y1="13" x2="8" y2="13" />
+                <line x1="16" y1="17" x2="8" y2="17" />
+              </svg>
+            </div>
+            <div className={styles.dpItemContent}>
+              <span className={styles.dpItemTitle}>Registro de actividad</span>
+              <span className={styles.dpItemDesc}>Cada conexión, sync y acceso a datos queda registrado con timestamp y usuario.</span>
+            </div>
+            <span className={styles.dpItemStatus}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="#238551">
+                <circle cx="8" cy="8" r="6" />
+                <path d="M5 8l2 2 4-4" stroke="#fff" strokeWidth="1.5" fill="none" />
+              </svg>
+            </span>
           </div>
         </div>
+
+
       </div>
     </div>
   );

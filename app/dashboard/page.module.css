@@ -1,8 +1,9 @@
 /* ═══════════════════════════════════════════════════════════════════
-   app/dashboard/page.module.css — Workspace Home v3.0
+   app/dashboard/page.module.css — Workspace Home v4.0
    
-   All styles extracted from inline + Foundry-inspired hero header
-   with isometric grid, radial glow, and depth layering.
+   Isometric Infrastructure Hero — Floating prisms, translucent cubes,
+   data network graphs, and bar chart visualizations on an isometric
+   wireframe grid. Blue/cyan monochromatic palette.
    ═══════════════════════════════════════════════════════════════════ */
 
 /* ────────────────────────────── ANIMATIONS ────────────────────────── */
@@ -17,14 +18,24 @@
   100% { background-position: 200% 0; }
 }
 
-@keyframes gridPulse {
-  0%, 100% { opacity: 0.45; }
-  50%      { opacity: 0.7; }
+@keyframes glowBreathe {
+  0%, 100% { opacity: 0.5; }
+  50%      { opacity: 0.85; }
 }
 
-@keyframes glowBreathe {
-  0%, 100% { opacity: 0.55; }
-  50%      { opacity: 0.85; }
+@keyframes floatSlow {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-6px); }
+}
+
+@keyframes floatMed {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-10px); }
+}
+
+@keyframes floatFast {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-4px); }
 }
 
 /* ────────────────────────────── ROOT ────────────────────────── */
@@ -37,20 +48,21 @@
 }
 
 /* ════════════════════════════════════════════════════════════════════
-   HERO — Foundry-inspired isometric grid header
+   HERO — Isometric Infrastructure
    
    Layers (bottom → top):
-   0  ::before    — base gradient (dark navy)
-   1  .heroGrid   — isometric SVG grid lines + intersection nodes
-   2  .heroNodes  — floating decorative circles
-   3  .heroGlow   — radial light bloom (center-top)
-   4  .heroFade   — bottom gradient blend into page bg
-   5  .heroContent — text + search
+   0  ::before       — deep navy gradient base
+   1  .heroGrid      — isometric wireframe grid (CSS)
+   2  .heroIsometry  — SVG scene (prisms, cubes, charts, network)
+   3  .heroGlow      — radial ambient light bloom
+   4  .heroFade      — bottom gradient blend into page bg
+   5  .heroContent   — text + search
    ════════════════════════════════════════════════════════════════════ */
 
 .hero {
   position: relative;
   width: 100%;
+  min-height: 340px;
   padding: 56px 24px 52px;
   text-align: center;
   overflow: hidden;
@@ -68,166 +80,138 @@
 .hero.dark::before {
   background: linear-gradient(
     175deg,
-    #080e1a 0%,
-    #0c1a30 30%,
-    #0e2040 55%,
-    #0c1a30 80%,
-    #080e1a 100%
+    #060c18 0%,
+    #0a1628 25%,
+    #0d1f3a 50%,
+    #0a1628 75%,
+    #060c18 100%
   );
 }
 
 .hero.light::before {
   background: linear-gradient(
     175deg,
-    #e8eef6 0%,
-    #dce6f2 30%,
-    #d4dff0 55%,
-    #dce6f2 80%,
-    #edf1f7 100%
+    #e6ecf4 0%,
+    #d8e4f2 25%,
+    #cddaee 50%,
+    #d8e4f2 75%,
+    #eaeff5 100%
   );
 }
 
-/* ── Isometric grid (SVG encoded) ── 
-   Diamond grid: two sets of diagonal lines at 60° + nodes at intersections.
-   Uses an inline SVG as background-image for crisp rendering at all DPIs.
+/* ── Isometric Grid (CSS repeating gradients) ──
+   Diamond pattern: 60° and -60° diagonals + horizontals.
+   Masked with a radial gradient for soft edge falloff.
 */
 .heroGrid {
   position: absolute;
-  inset: -20%;
+  inset: -30%;
   z-index: 1;
   pointer-events: none;
-  /* Isometric: two diagonal line sets + horizontal */
   background-image:
-    /* Diagonal lines going ↗ */
     repeating-linear-gradient(
       60deg,
       var(--grid-line) 0px,
       var(--grid-line) 1px,
       transparent 1px,
-      transparent 56px
+      transparent 52px
     ),
-    /* Diagonal lines going ↘ */
     repeating-linear-gradient(
       -60deg,
       var(--grid-line) 0px,
       var(--grid-line) 1px,
       transparent 1px,
-      transparent 56px
+      transparent 52px
     ),
-    /* Horizontal lines */
     repeating-linear-gradient(
       0deg,
-      var(--grid-line) 0px,
-      var(--grid-line) 1px,
+      var(--grid-h) 0px,
+      var(--grid-h) 1px,
       transparent 1px,
-      transparent 48px
+      transparent 45px
     );
-  /* Fade grid at edges using radial mask */
   mask-image: radial-gradient(
-    ellipse 70% 75% at 50% 45%,
-    black 5%,
-    rgba(0,0,0,0.6) 30%,
-    rgba(0,0,0,0.2) 60%,
+    ellipse 75% 80% at 50% 50%,
+    black 0%,
+    rgba(0,0,0,0.5) 35%,
+    rgba(0,0,0,0.15) 60%,
     transparent 80%
   );
   -webkit-mask-image: radial-gradient(
-    ellipse 70% 75% at 50% 45%,
-    black 5%,
-    rgba(0,0,0,0.6) 30%,
-    rgba(0,0,0,0.2) 60%,
+    ellipse 75% 80% at 50% 50%,
+    black 0%,
+    rgba(0,0,0,0.5) 35%,
+    rgba(0,0,0,0.15) 60%,
     transparent 80%
   );
 }
 
 .hero.dark .heroGrid {
-  --grid-line: rgba(100, 160, 240, 0.1);
+  --grid-line: rgba(80, 140, 220, 0.06);
+  --grid-h: rgba(80, 140, 220, 0.035);
 }
 
 .hero.light .heroGrid {
-  --grid-line: rgba(80, 120, 200, 0.12);
+  --grid-line: rgba(60, 110, 180, 0.09);
+  --grid-h: rgba(60, 110, 180, 0.05);
 }
 
-/* ── Floating decorative nodes ── 
-   Pseudo-element with radial-gradient dots to mimic Foundry's intersection circles.
-   Uses a repeating pattern of small circles.
-*/
-.heroNodes {
-  position: absolute;
-  inset: -10%;
-  z-index: 2;
-  pointer-events: none;
-  /* Create dot grid using radial gradients */
-  background-image:
-    radial-gradient(circle 3px, var(--node-color) 100%, transparent 100%),
-    radial-gradient(circle 2px, var(--node-dim) 100%, transparent 100%);
-  background-size: 56px 48px, 112px 96px;
-  background-position: 0 0, 28px 24px;
-  mask-image: radial-gradient(
-    ellipse 60% 65% at 50% 45%,
-    rgba(0,0,0,0.7) 5%,
-    rgba(0,0,0,0.3) 35%,
-    transparent 70%
-  );
-  -webkit-mask-image: radial-gradient(
-    ellipse 60% 65% at 50% 45%,
-    rgba(0,0,0,0.7) 5%,
-    rgba(0,0,0,0.3) 35%,
-    transparent 70%
-  );
-}
-
-.hero.dark .heroNodes {
-  --node-color: rgba(100, 160, 240, 0.2);
-  --node-dim: rgba(100, 160, 240, 0.08);
-}
-
-.hero.light .heroNodes {
-  --node-color: rgba(80, 120, 200, 0.2);
-  --node-dim: rgba(80, 120, 200, 0.1);
-}
-
-/* ── Larger accent circles (like Foundry's scattered dots) ── */
-.heroAccentDots {
+/* ── SVG Isometric Scene ── */
+.heroIsometry {
   position: absolute;
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.heroAccentDot {
-  position: absolute;
-  border-radius: 50%;
-  animation: glowBreathe 6s ease-in-out infinite;
+.heroSvg {
+  width: 100%;
+  max-width: 1400px;
+  height: 100%;
 }
 
-/* ── Radial glow (top-center bloom) ── */
+/* ── Float animations for SVG groups ── */
+.floatSlow { animation: floatSlow 8s ease-in-out infinite; }
+.floatMed  { animation: floatMed 6s ease-in-out infinite; }
+.floatFast { animation: floatFast 5s ease-in-out infinite; }
+
+.floatD1 { animation-delay: 0s; }
+.floatD2 { animation-delay: 1.5s; }
+.floatD3 { animation-delay: 3s; }
+.floatD4 { animation-delay: 0.8s; }
+.floatD5 { animation-delay: 2.2s; }
+
+/* ── Radial Glow (top-center bloom) ── */
 .heroGlow {
   position: absolute;
-  top: -25%;
+  top: -30%;
   left: 50%;
   transform: translateX(-50%);
-  width: 900px;
-  height: 450px;
+  width: 1000px;
+  height: 500px;
   z-index: 3;
   pointer-events: none;
-  animation: glowBreathe 6s ease-in-out infinite;
+  animation: glowBreathe 7s ease-in-out infinite;
 }
 
 .hero.dark .heroGlow {
   background: radial-gradient(
     ellipse at center,
-    rgba(60, 140, 255, 0.14) 0%,
-    rgba(99, 102, 241, 0.06) 40%,
-    transparent 70%
+    rgba(50, 120, 220, 0.12) 0%,
+    rgba(80, 160, 255, 0.05) 35%,
+    rgba(99, 102, 241, 0.03) 55%,
+    transparent 75%
   );
 }
 
 .hero.light .heroGlow {
   background: radial-gradient(
     ellipse at center,
-    rgba(255, 255, 255, 0.7) 0%,
-    rgba(220, 230, 250, 0.3) 40%,
+    rgba(255, 255, 255, 0.65) 0%,
+    rgba(210, 225, 250, 0.3) 35%,
     transparent 70%
   );
 }
@@ -238,7 +222,7 @@
   bottom: 0;
   left: 0;
   right: 0;
-  height: 90px;
+  height: 100px;
   z-index: 4;
   pointer-events: none;
 }
@@ -266,7 +250,7 @@
 
 .hero.dark .heroTitle {
   color: #f5f5f7;
-  text-shadow: 0 1px 16px rgba(0,0,0,0.4);
+  text-shadow: 0 2px 20px rgba(0,0,0,0.5);
 }
 
 .hero.light .heroTitle {
@@ -281,11 +265,11 @@
 }
 
 .hero.dark .heroSub {
-  color: rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.4);
 }
 
 .hero.light .heroSub {
-  color: rgba(30, 50, 80, 0.5);
+  color: rgba(30, 50, 80, 0.45);
 }
 
 /* ════════════════════════════════════════════════════════════════════
@@ -308,34 +292,33 @@
   transition: all 0.25s cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
-/* dark states */
 .searchBar.dark {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(20px);
 }
 
 .searchBar.dark:focus-within {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(99, 102, 241, 0.45);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(80, 150, 240, 0.4);
+  box-shadow: 0 0 0 3px rgba(80, 150, 240, 0.1), 0 4px 24px rgba(0, 0, 0, 0.2);
 }
 
-/* light states */
 .searchBar.light {
-  background: rgba(255, 255, 255, 0.7);
-  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px solid rgba(0, 0, 0, 0.06);
   backdrop-filter: blur(16px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 
 .searchBar.light:focus-within {
-  background: rgba(255, 255, 255, 0.9);
-  border-color: rgba(99, 102, 241, 0.35);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.08), 0 2px 8px rgba(0, 0, 0, 0.04);
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(80, 130, 220, 0.35);
+  box-shadow: 0 0 0 3px rgba(80, 130, 220, 0.08), 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 
 .searchIcon.dark {
-  color: rgba(255, 255, 255, 0.35);
+  color: rgba(255, 255, 255, 0.3);
 }
 
 .searchIcon.light {
@@ -348,7 +331,7 @@
 }
 
 .searchBar:focus-within .searchIcon {
-  color: #6366f1;
+  color: rgba(100, 170, 255, 0.8);
 }
 
 .searchInput {
@@ -372,7 +355,7 @@
 }
 
 .searchInput.dark::placeholder {
-  color: rgba(255, 255, 255, 0.28);
+  color: rgba(255, 255, 255, 0.25);
 }
 
 .searchInput.light::placeholder {
@@ -392,8 +375,8 @@
 }
 
 .searchKbd.dark {
-  color: rgba(255, 255, 255, 0.25);
-  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .searchKbd.light {
@@ -888,9 +871,16 @@
 @media (max-width: 768px) {
   .hero {
     padding: 40px 16px 36px;
+    min-height: 280px;
   }
 
   .heroTitle { font-size: 26px; }
+
+  .heroSvg {
+    /* Scale down isometric elements on mobile */
+    transform: scale(1.2);
+    transform-origin: center;
+  }
 
   .root { padding: 0 16px 60px; }
 
