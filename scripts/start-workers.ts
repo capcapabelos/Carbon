@@ -2,6 +2,7 @@
 /**
  * Worker Process Launcher - UNIFIED
  *
+ * v4.2: Added Object Population Worker (extract object instances from datasets)
  * v4.1: Added Entity Extraction Worker (semantic model auto-detect)
  * v4.0: Added Reactive Computation Engine (Phase 2 — living graph)
  * v3.0: Added Cortex Pipeline Worker (AI-driven reactive intelligence)
@@ -67,6 +68,14 @@ import {
 } from '../lib/workers/entity-extraction-worker';
 
 // ============================================================================
+// 🏭 OBJECT POPULATION (v4.2)
+// ============================================================================
+import {
+  startObjectPopulationWorker,
+  stopObjectPopulationWorker,
+} from '../lib/workers/object-population-worker';
+
+// ============================================================================
 // 🔄 REACTIVE COMPUTATION ENGINE (v4.0)
 // ============================================================================
 import { startReactiveEngine, stopReactiveEngine } from '../lib/reactive/engine';
@@ -121,6 +130,9 @@ const CONFIG = {
   // 🔬 Entity Extraction (ON by default — semantic model layer)
   ENABLE_ENTITY_EXTRACTION: process.env.ENABLE_ENTITY_EXTRACTION !== 'false',
 
+  // 🏭 Object Population (ON by default — instance extraction from datasets)
+  ENABLE_OBJECT_POPULATION: process.env.ENABLE_OBJECT_POPULATION !== 'false',
+
   // 🔄 Reactive Computation Engine (ON by default — Phase 2)
   ENABLE_REACTIVE: process.env.ENABLE_REACTIVE !== 'false',
 
@@ -139,6 +151,7 @@ const cloudApiWorkers: Worker[] = [];
 const oauthContentWorkers: Worker[] = [];
 let pipelineWorkerInstance: Worker | null = null;
 let entityExtractionWorkerInstance: Worker | null = null;
+let objectPopulationWorkerInstance: Worker | null = null;
 let reactiveEngineRunning = false;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
@@ -234,6 +247,17 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── 🏭 OBJECT POPULATION WORKER (v4.2) ──
+    if (CONFIG.ENABLE_OBJECT_POPULATION) {
+      console.log('\n🏭 Starting Object Population Worker...');
+      try {
+        objectPopulationWorkerInstance = startObjectPopulationWorker();
+        workerLogger.info('✅ Object Population Worker started (instance extraction from datasets)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, '❌ Failed to start Object Population Worker');
+      }
+    }
+
     // ── 🔄 REACTIVE COMPUTATION ENGINE (v4.0) ──
     if (CONFIG.ENABLE_REACTIVE) {
       console.log('\n🔄 Starting Reactive Computation Engine...');
@@ -253,13 +277,15 @@ async function startWorkers(): Promise<void> {
     // ── SUMMARY ──
     const totalWorkers = workers.length + pollingWorkers.length + cloudApiWorkers.length
       + oauthContentWorkers.length + (pipelineWorkerInstance ? 1 : 0)
-      + (entityExtractionWorkerInstance ? 1 : 0) + (reactiveEngineRunning ? 1 : 0);
+      + (entityExtractionWorkerInstance ? 1 : 0) + (objectPopulationWorkerInstance ? 1 : 0)
+      + (reactiveEngineRunning ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
       cloudApiWorkers: cloudApiWorkers.length, oauthContentWorkers: oauthContentWorkers.length,
       pipelineWorker: pipelineWorkerInstance ? 1 : 0,
       entityExtraction: entityExtractionWorkerInstance ? 1 : 0,
+      objectPopulation: objectPopulationWorkerInstance ? 1 : 0,
       reactiveEngine: reactiveEngineRunning ? 1 : 0,
       total: totalWorkers,
     }, '✅ All workers started successfully');
@@ -271,6 +297,7 @@ async function startWorkers(): Promise<void> {
           cloudApi: cloudApiWorkers.length, oauthContent: oauthContentWorkers.length,
           pipeline: pipelineWorkerInstance ? 'active' : 'disabled',
           entityExtraction: entityExtractionWorkerInstance ? 'active' : 'disabled',
+          objectPopulation: objectPopulationWorkerInstance ? 'active' : 'disabled',
           reactive: reactiveEngineRunning ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, '💓 Workers heartbeat');
@@ -317,6 +344,14 @@ async function shutdown(): Promise<void> {
       await stopEntityExtractionWorker(entityExtractionWorkerInstance);
       entityExtractionWorkerInstance = null;
       workerLogger.info('✅ Entity Extraction Worker stopped');
+    }
+
+    // Object Population Worker (v4.2)
+    if (objectPopulationWorkerInstance) {
+      workerLogger.info('Shutting down Object Population Worker...');
+      await stopObjectPopulationWorker(objectPopulationWorkerInstance);
+      objectPopulationWorkerInstance = null;
+      workerLogger.info('✅ Object Population Worker stopped');
     }
 
     // OAuth content workers
@@ -372,7 +407,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v4.1');
+console.log('🚀 Starting StorelyAI Worker Cluster v4.2');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -396,9 +431,10 @@ console.log('   - 📥 Data Ingestion (Palantir)');
 console.log('   - 🧠 Opportunity Evaluator');
 console.log('   - 🎯 Orchestrator Batch');
 console.log('   - ⚡ Workflow Execution');
-console.log(`\n🧠 Cortex Pipeline:    ${CONFIG.ENABLE_PIPELINE ? '✅ (AI-driven, event-reactive)' : '❌'}`);
-console.log(`🔬 Entity Extraction:  ${CONFIG.ENABLE_ENTITY_EXTRACTION ? '✅ (semantic model auto-detect)' : '❌'}`);
-console.log(`🔄 Reactive Engine:    ${CONFIG.ENABLE_REACTIVE ? '✅ (computed properties, cascading)' : '❌'}`);
+console.log(`\n🧠 Cortex Pipeline:     ${CONFIG.ENABLE_PIPELINE ? '✅ (AI-driven, event-reactive)' : '❌'}`);
+console.log(`🔬 Entity Extraction:   ${CONFIG.ENABLE_ENTITY_EXTRACTION ? '✅ (semantic model auto-detect)' : '❌'}`);
+console.log(`🏭 Object Population:   ${CONFIG.ENABLE_OBJECT_POPULATION ? '✅ (instance extraction)' : '❌'}`);
+console.log(`🔄 Reactive Engine:     ${CONFIG.ENABLE_REACTIVE ? '✅ (computed properties, cascading)' : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');
 console.log(`\n⏰ Polling Scheduler: ${CONFIG.ENABLE_POLLING_SCHEDULER ? '✅' : '❌'}`);
