@@ -404,7 +404,7 @@ async function readDatasetContent(
 
     // Try direct dataset lookup
     const { rows: dsRows } = await workerDb.query(
-      `SELECT id, name, source_service, source_id, column_defs
+      `SELECT id, name, service, schema as column_defs
        FROM datasets WHERE id = $1 AND user_id = $2`,
       [item.id, userId],
     );
@@ -414,7 +414,7 @@ async function readDatasetContent(
     } else {
       // Try by file_id reference
       const { rows: fileDs } = await workerDb.query(
-        `SELECT id, name, source_service, source_id, column_defs
+        `SELECT id, name, service, schema as column_defs
          FROM datasets WHERE file_id = $1 AND user_id = $2 LIMIT 1`,
         [item.id, userId],
       );
@@ -573,8 +573,8 @@ async function readDatasetContent(
     return {
       datasetId,
       datasetName: datasetInfo.name || item.name,
-      sourceService: datasetInfo.source_service || 'unknown',
-      sourceId: datasetInfo.source_id || '',
+      sourceService: datasetInfo.service || 'unknown',
+      sourceId: item.sourceId || '',
       rowCount,
       columns,
       textContent,

@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
     // 1. Verify dataset exists
     const { data: dataset } = await supabaseAdmin
       .from('datasets')
-      .select('id, name, column_defs, source_service')
+      .select('id, name, schema, service')
       .eq('id', datasetId)
       .single();
 
@@ -55,13 +55,13 @@ export async function GET(request: NextRequest) {
     const { data: sampleRows } = await query;
 
     if (!sampleRows || sampleRows.length === 0) {
-      // If dataset has column_defs from metadata, use those
-      if (dataset.column_defs && Array.isArray(dataset.column_defs)) {
-        const columns = dataset.column_defs.map((cd: any) => ({
+      // If dataset has schema metadata, use those
+      if (dataset.schema && Array.isArray(dataset.schema)) {
+        const columns = dataset.schema.map((cd: any) => ({
           name: cd.name,
           type: cd.type || 'text',
         }));
-        return NextResponse.json({ columns, rowCount: 0, source: 'column_defs' });
+        return NextResponse.json({ columns, rowCount: 0, source: 'schema' });
       }
 
       return NextResponse.json({ error: 'No data rows found in dataset' }, { status: 404 });
@@ -84,10 +84,10 @@ export async function GET(request: NextRequest) {
       const values = keyValues[key] || [];
       const nonNull = values.filter(v => v != null);
 
-      // Use column_defs type if available
+      // Use schema metadata type if available
       let type = inferType(nonNull);
-      if (dataset.column_defs && Array.isArray(dataset.column_defs)) {
-        const colDef = dataset.column_defs.find((cd: any) => cd.name === key);
+      if (dataset.schema && Array.isArray(dataset.schema)) {
+        const colDef = dataset.schema.find((cd: any) => cd.name === key);
         if (colDef?.type) type = colDef.type;
       }
 
@@ -109,7 +109,7 @@ export async function GET(request: NextRequest) {
       columns,
       rowCount: count || sampleRows.length,
       datasetName: dataset.name,
-      sourceService: dataset.source_service,
+      sourceService: dataset.service,
       source: 'dataset_rows',
     });
 
