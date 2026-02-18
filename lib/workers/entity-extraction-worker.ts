@@ -330,7 +330,7 @@ async function processJob(job: Job<ExtractionJobData>): Promise<ExtractionResult
   // ── Phase 2: Build prompt and call AI ───────────────────────────
   await job.updateProgress({
     phase: 'analyzing',
-    message: 'AI is analyzing content for entities...',
+    message: 'AI is analyzing content for entities. This may take a few moments.',
   });
 
   const prompt = buildExtractionPrompt(datasetContents, detectionConfig);

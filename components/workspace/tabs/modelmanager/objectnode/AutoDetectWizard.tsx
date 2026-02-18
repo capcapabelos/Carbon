@@ -113,6 +113,8 @@ export default function AutoDetectWizard({ onClose, onComplete, userId }: AutoDe
   const [isSaving, setIsSaving] = useState(false);
   const [detectError, setDetectError] = useState<string | null>(null);
   const [progressMessage, setProgressMessage] = useState<string>('');
+  const [showSuccess, setShowSuccess] = useState(false);
+  const [successSummary, setSuccessSummary] = useState({ types: 0, links: 0 });
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
 
   const currentIdx = STEPS.findIndex(s => s.id === currentStep);
@@ -223,14 +225,24 @@ export default function AutoDetectWizard({ onClose, onComplete, userId }: AutoDe
 
       setProposals(objectProposals);
       setLinkProposals(linkProps);
+
+      // Show success state before transitioning to review
+      setSuccessSummary({ types: objectProposals.length, links: linkProps.length });
+      setShowSuccess(true);
+      setIsDetecting(false);
+      setProgressMessage('');
+
+      // Hold success state, then transition to review
+      await new Promise(resolve => setTimeout(resolve, 2800));
+      setShowSuccess(false);
       setCurrentStep('review');
 
     } catch (err: any) {
       console.error('[AutoDetect] Detection error:', err);
       setDetectError(err.message || 'Something went wrong during detection');
-    } finally {
       setIsDetecting(false);
       setProgressMessage('');
+    } finally {
       if (pollingRef.current) {
         clearTimeout(pollingRef.current);
         pollingRef.current = null;
@@ -441,13 +453,65 @@ export default function AutoDetectWizard({ onClose, onComplete, userId }: AutoDe
           <div className={styles.wizContent}>
             <div className={styles.wizContentInner}>
               {/* Loading state while detecting */}
-              {isDetecting && (
+              {isDetecting && !showSuccess && (
                 <div className={styles.detectingState}>
                   <div className={styles.detectingSpinner} />
                   <h3 className={styles.detectingTitle}>Analyzing your data…</h3>
                   <p className={styles.detectingDesc}>
                     {progressMessage || `The AI is examining ${selectedItems.length} dataset${selectedItems.length !== 1 ? 's' : ''} to identify entity types, properties, and relationships.`}
                   </p>
+                </div>
+              )}
+
+              {/* Success state — spinner morphs to checkmark */}
+              {showSuccess && (
+                <div className={styles.detectingState} style={{ animation: 'fadeIn 0.3s ease' }}>
+                  <div style={{
+                    width: 56, height: 56, position: 'relative',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  }}>
+                    <svg width="56" height="56" viewBox="0 0 56 56" style={{ position: 'absolute' }}>
+                      <circle
+                        cx="28" cy="28" r="24"
+                        fill="none" stroke="#238551" strokeWidth="2.5"
+                        strokeDasharray="150.8" strokeDashoffset="150.8"
+                        style={{
+                          animation: 'successCircle 0.5s ease forwards',
+                        }}
+                      />
+                    </svg>
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
+                      stroke="#238551" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+                      style={{ opacity: 0, animation: 'successCheck 0.3s ease 0.4s forwards' }}
+                    >
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  </div>
+                  <h3 className={styles.detectingTitle} style={{ color: '#238551', marginTop: 16 }}>
+                    Extraction complete
+                  </h3>
+                  <p className={styles.detectingDesc} style={{
+                    opacity: 0, animation: 'fadeIn 0.3s ease 0.6s forwards',
+                  }}>
+                    Found {successSummary.types} entity type{successSummary.types !== 1 ? 's' : ''}
+                    {successSummary.links > 0 && ` and ${successSummary.links} relationship${successSummary.links !== 1 ? 's' : ''}`}
+                  </p>
+
+                  {/* Inline keyframes */}
+                  <style>{`
+                    @keyframes successCircle {
+                      to { stroke-dashoffset: 0; }
+                    }
+                    @keyframes successCheck {
+                      0% { opacity: 0; transform: scale(0.5); }
+                      50% { opacity: 1; transform: scale(1.15); }
+                      100% { opacity: 1; transform: scale(1); }
+                    }
+                    @keyframes fadeIn {
+                      from { opacity: 0; transform: translateY(6px); }
+                      to { opacity: 1; transform: translateY(0); }
+                    }
+                  `}</style>
                 </div>
               )}
 
@@ -468,7 +532,7 @@ export default function AutoDetectWizard({ onClose, onComplete, userId }: AutoDe
               )}
 
               {/* Step content */}
-              {!isDetecting && !detectError && (
+              {!isDetecting && !showSuccess && !detectError && (
                 <>
                   {currentStep === 'select' && (
                     <SelectDataStep
@@ -504,7 +568,7 @@ export default function AutoDetectWizard({ onClose, onComplete, userId }: AutoDe
             </div>
 
             {/* Footer */}
-            {!isDetecting && (
+            {!isDetecting && !showSuccess && (
               <div className={styles.wizFooter}>
                 {currentIdx > 0 && (
                   <button
