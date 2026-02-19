@@ -43,6 +43,7 @@ export default function ExtractionProgress({ jobId, objectTypeName, onComplete, 
   const [successResult, setSuccessResult] = useState<ExtractionResult | null>(null);
   const pollRef = useRef<NodeJS.Timeout | null>(null);
   const completedRef = useRef(false);
+  const emptyResultRetries = useRef(0);
 
   useEffect(() => {
     if (!jobId) return;
@@ -55,16 +56,49 @@ export default function ExtractionProgress({ jobId, objectTypeName, onComplete, 
         const data = await res.json();
 
         if (data.status === 'completed' && !completedRef.current) {
+          // BullMQ race condition: job.returnvalue may not be ready yet
+          // Retry up to 5 times (5s) before accepting empty result
+          const hasResult = data.result &&
+            (data.result.objectsCreated > 0 || data.result.objectsMerged > 0 ||
+             (data.result.objects && data.result.objects.length > 0));
+
+          if (!hasResult && emptyResultRetries.current < 5) {
+            emptyResultRetries.current++;
+            return; // Let the interval poll again
+          }
+
           completedRef.current = true;
           if (pollRef.current) clearInterval(pollRef.current);
 
-          const result: ExtractionResult = data.result || {
+          // If result is still empty after retries, try loading from DB
+          let result: ExtractionResult = data.result || {
             objectsCreated: 0,
             objectsMerged: 0,
             linksCreated: 0,
             objects: [],
             errors: [],
           };
+
+          // Fallback: if result seems empty, fetch real counts from extraction record
+          if (result.objectsCreated === 0 && result.objectsMerged === 0) {
+            try {
+              const fallback = await fetch(
+                `/api/model/objects/extract?extractionId=${encodeURIComponent(jobId)}`
+              );
+              if (fallback.ok) {
+                const fbData = await fallback.json();
+                if (fbData.objectsNew > 0 || fbData.objectsMerged > 0) {
+                  result = {
+                    objectsCreated: fbData.objectsNew || 0,
+                    objectsMerged: fbData.objectsMerged || 0,
+                    linksCreated: fbData.linksCreated || 0,
+                    objects: result.objects || [],
+                    errors: result.errors || [],
+                  };
+                }
+              }
+            } catch {}
+          }
 
           // Show success animation
           setCurrentPhase('complete');

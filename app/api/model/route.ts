@@ -2,21 +2,26 @@
 /**
  * Semantic Model API — CRUD for object_types, properties, actions, link_types
  *
- * GET    /api/model?userId=X&projectId=Y                              → list all object types
- * GET    /api/model?userId=X&objectTypeId=Z                           → single object type + properties + actions + links
- * GET    /api/model?userId=X&projectId=Y&resource=link_types          → list link types for project
- * GET    /api/model?userId=X&scope=counts                             → counts of all resource types
- * GET    /api/model?userId=X&scope=all_properties                     → all properties across all types
- * GET    /api/model?userId=X&scope=all_link_types                     → all link types with enriched data
- * GET    /api/model?userId=X&scope=all_action_types                   → all action types across all types
- * GET    /api/model?userId=X&includeArchived=true                     → include archived object types
- * POST   /api/model                                                   → create object type (+ properties + actions)
- * PUT    /api/model                                                   → update object type / archive / toggle action
- * DELETE /api/model?userId=X&id=Z&resource=object_type                → delete object type
+ * GET scopes:
+ *   ?userId=X                                    → list all object types (enriched with counts)
+ *   ?userId=X&objectTypeId=Z                     → single object type + properties + actions + links
+ *   ?userId=X&projectId=Y&resource=link_types    → link types for project
+ *   ?userId=X&scope=counts                       → sidebar badge counts
+ *   ?userId=X&scope=all_properties               → all properties across all types
+ *   ?userId=X&scope=all_link_types               → all link types with enriched data
+ *   ?userId=X&scope=all_action_types             → all action types across all types
+ *   ?userId=X&includeArchived=true               → include archived object types
+ *
+ * POST: create object type (single, batch, or link)
+ * PUT:  update object type / archive / toggle action / update link type
+ * DELETE: delete object type or link type
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
+
+// ── Default actions created for every new object type ──
+const DEFAULT_ACTIONS = ['create', 'modify', 'delete'];
 
 // ============================================================================
 // GET
@@ -37,9 +42,7 @@ export async function GET(request: NextRequest) {
 
   try {
 
-    // ────────────────────────────────────────────────────────────────
-    // SCOPE: counts — sidebar badge numbers
-    // ────────────────────────────────────────────────────────────────
+    // ── SCOPE: counts ──
     if (scope === 'counts') {
       const [otRes, propRes, linkRes, actionRes] = await Promise.all([
         supabaseAdmin
@@ -71,16 +74,13 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // ────────────────────────────────────────────────────────────────
-    // SCOPE: all_properties — properties section table
-    // ────────────────────────────────────────────────────────────────
+    // ── SCOPE: all_properties ──
     if (scope === 'all_properties') {
       const { data, error } = await supabaseAdmin
         .from('object_type_properties')
         .select(`
           id, column_name, display_name, data_type, role,
-          enabled, searchable, sort_order,
-          object_type_id,
+          enabled, searchable, sort_order, object_type_id,
           object_types!inner (name, color, user_id, status)
         `)
         .eq('object_types.user_id', userId)
@@ -106,9 +106,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ properties });
     }
 
-    // ────────────────────────────────────────────────────────────────
-    // SCOPE: all_link_types — link types section table
-    // ────────────────────────────────────────────────────────────────
+    // ── SCOPE: all_link_types ──
     if (scope === 'all_link_types') {
       const { data, error } = await supabaseAdmin
         .from('link_types')
@@ -150,9 +148,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ linkTypes });
     }
 
-    // ────────────────────────────────────────────────────────────────
-    // SCOPE: all_action_types — action types section table
-    // ────────────────────────────────────────────────────────────────
+    // ── SCOPE: all_action_types ──
     if (scope === 'all_action_types') {
       const { data, error } = await supabaseAdmin
         .from('object_type_actions')
@@ -181,9 +177,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ actionTypes });
     }
 
-    // ────────────────────────────────────────────────────────────────
-    // Single object type with full details
-    // ────────────────────────────────────────────────────────────────
+    // ── Single object type with full details ──
     if (objectTypeId) {
       const { data: objectType, error: otErr } = await supabaseAdmin
         .from('object_types')
@@ -221,9 +215,7 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // ────────────────────────────────────────────────────────────────
-    // Link types for project
-    // ────────────────────────────────────────────────────────────────
+    // ── Link types for project ──
     if (resource === 'link_types' && projectId) {
       const { data, error } = await supabaseAdmin
         .from('link_types')
@@ -233,15 +225,11 @@ export async function GET(request: NextRequest) {
         .eq('status', 'active')
         .order('created_at', { ascending: false });
 
-      if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
-      }
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       return NextResponse.json({ linkTypes: data || [] });
     }
 
-    // ────────────────────────────────────────────────────────────────
-    // List all object types (with enriched counts)
-    // ────────────────────────────────────────────────────────────────
+    // ── List all object types (enriched with counts) ──
     let query = supabaseAdmin
       .from('object_types')
       .select('*')
@@ -251,18 +239,13 @@ export async function GET(request: NextRequest) {
     if (!includeArchived) {
       query = query.neq('status', 'archived');
     }
-
     if (projectId) {
       query = query.eq('project_id', projectId);
     }
 
     const { data: otRows, error: otErr } = await query;
+    if (otErr) return NextResponse.json({ error: otErr.message }, { status: 500 });
 
-    if (otErr) {
-      return NextResponse.json({ error: otErr.message }, { status: 500 });
-    }
-
-    // Enrich with counts
     const objectTypes = [];
     for (const ot of otRows || []) {
       const [propRes, linkRes, objRes] = await Promise.all([
@@ -308,25 +291,37 @@ export async function POST(request: NextRequest) {
   }
 
   const { userId, action } = body;
-  if (!userId) {
-    return NextResponse.json({ error: 'userId required' }, { status: 400 });
-  }
+  if (!userId) return NextResponse.json({ error: 'userId required' }, { status: 400 });
 
-  // ── Batch create (from auto-detect) ──
-  if (action === 'batch_create') {
-    return handleBatchCreate(body);
-  }
-
-  // ── Create link type ──
-  if (action === 'create_link') {
-    return handleCreateLink(body);
-  }
-
-  // ── Single object type creation ──
+  if (action === 'batch_create') return handleBatchCreate(body);
+  if (action === 'create_link') return handleCreateLink(body);
   return handleCreateObjectType(body);
 }
 
-// ── Create a single object type + properties + actions ──
+// ── Helper: create default actions for an object type ──
+async function createDefaultActions(objectTypeId: string) {
+  const rows = DEFAULT_ACTIONS.map(actionType => ({
+    object_type_id: objectTypeId,
+    action_type: actionType,
+    enabled: true,
+    permissions: {},
+  }));
+
+  const { error } = await supabaseAdmin
+    .from('object_type_actions')
+    .insert(rows);
+
+  // If insert fails (e.g., duplicates), try upsert approach
+  if (error) {
+    for (const row of rows) {
+      await supabaseAdmin
+        .from('object_type_actions')
+        .upsert(row, { onConflict: 'object_type_id,action_type', ignoreDuplicates: true });
+    }
+  }
+}
+
+// ── Create single object type ──
 async function handleCreateObjectType(body: any) {
   const {
     userId, projectId, name, pluralName, description, color,
@@ -383,12 +378,13 @@ async function handleCreateObjectType(body: any) {
       .from('object_type_properties')
       .insert(propRows);
 
-    if (propErr) {
-      console.error('[Model API] Insert properties error:', propErr);
-    }
+    if (propErr) console.error('[Model API] Insert properties error:', propErr);
   }
 
-  // 3. Actions are auto-generated by trigger; update if custom provided
+  // 3. Create default actions (create, modify, delete)
+  await createDefaultActions(objectType.id);
+
+  // 3b. Override with custom actions if provided
   if (actions && actions.length > 0) {
     for (const action of actions) {
       await supabaseAdmin
@@ -403,7 +399,7 @@ async function handleCreateObjectType(body: any) {
     }
   }
 
-  // 4. Create project_file entry if saveLocation provided
+  // 4. Create project_file entry
   if (body.saveLocation?.projectId) {
     const { error: pfError } = await supabaseAdmin
       .from('project_files')
@@ -423,28 +419,18 @@ async function handleCreateObjectType(body: any) {
         },
       });
 
-    if (pfError) {
-      console.error('[Model API] Failed to create project_file:', pfError);
-    }
+    if (pfError) console.error('[Model API] Failed to create project_file:', pfError);
   }
 
-  // Fetch complete data
+  // 5. Fetch complete data
   const { data: fullOT } = await supabaseAdmin
-    .from('object_types')
-    .select('*')
-    .eq('id', objectType.id)
-    .single();
+    .from('object_types').select('*').eq('id', objectType.id).single();
 
   const { data: fullProps } = await supabaseAdmin
-    .from('object_type_properties')
-    .select('*')
-    .eq('object_type_id', objectType.id)
-    .order('sort_order');
+    .from('object_type_properties').select('*').eq('object_type_id', objectType.id).order('sort_order');
 
   const { data: fullActions } = await supabaseAdmin
-    .from('object_type_actions')
-    .select('*')
-    .eq('object_type_id', objectType.id);
+    .from('object_type_actions').select('*').eq('object_type_id', objectType.id);
 
   return NextResponse.json({
     objectType: fullOT,
@@ -464,6 +450,7 @@ async function handleBatchCreate(body: any) {
   const createdObjects: any[] = [];
   const errors: string[] = [];
 
+  // Create folder if needed
   let folderId: string | null = saveLocation?.folderId || null;
   if (saveLocation?.projectId && saveLocation?.folderName) {
     const { data: folder } = await supabaseAdmin
@@ -507,14 +494,12 @@ async function handleBatchCreate(body: any) {
       .select()
       .single();
 
-    if (error) {
-      errors.push(`Failed to create ${ot.name}: ${error.message}`);
-      continue;
-    }
+    if (error) { errors.push(`Failed to create ${ot.name}: ${error.message}`); continue; }
 
     if (ot.tempId) objectTypeIdMap[ot.tempId] = created.id;
     objectTypeIdMap[ot.name] = created.id;
 
+    // Insert properties
     if (ot.properties && ot.properties.length > 0) {
       const propRows = ot.properties.map((p: any, idx: number) => ({
         object_type_id: created.id,
@@ -527,10 +512,13 @@ async function handleBatchCreate(body: any) {
         searchable: p.searchable !== false,
         sort_order: idx,
       }));
-
       await supabaseAdmin.from('object_type_properties').insert(propRows);
     }
 
+    // Create default actions
+    await createDefaultActions(created.id);
+
+    // Override with custom actions
     if (ot.actions) {
       for (const action of ot.actions) {
         await supabaseAdmin
@@ -541,6 +529,7 @@ async function handleBatchCreate(body: any) {
       }
     }
 
+    // Create project_file entry
     if (saveLocation?.projectId) {
       const { error: pfError } = await supabaseAdmin
         .from('project_files')
@@ -560,15 +549,13 @@ async function handleBatchCreate(body: any) {
           },
         });
 
-      if (pfError) {
-        console.error('[Model API] Failed to create project_file for object type:', pfError);
-        errors.push(`Failed to store "${ot.name}" in project: ${pfError.message}`);
-      }
+      if (pfError) errors.push(`Failed to store "${ot.name}" in project: ${pfError.message}`);
     }
 
     createdObjects.push(created);
   }
 
+  // Create link types
   const createdLinks: any[] = [];
   if (linkTypes && Array.isArray(linkTypes)) {
     for (const lt of linkTypes) {
@@ -598,11 +585,8 @@ async function handleBatchCreate(body: any) {
         .select()
         .single();
 
-      if (linkErr) {
-        errors.push(`Failed to create link ${lt.name}: ${linkErr.message}`);
-      } else {
-        createdLinks.push(link);
-      }
+      if (linkErr) errors.push(`Failed to create link ${lt.name}: ${linkErr.message}`);
+      else createdLinks.push(link);
     }
   }
 
@@ -640,10 +624,7 @@ async function handleCreateLink(body: any) {
     .select()
     .single();
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ linkType: data }, { status: 201 });
 }
 
@@ -765,7 +746,7 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ success: true, deleted: id });
   }
 
-  // Delete object type (cascades to properties + actions via FK)
+  // Delete object type
   const { data: otData } = await supabaseAdmin
     .from('object_types')
     .select('id')
@@ -777,6 +758,7 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: 'Object type not found' }, { status: 404 });
   }
 
+  // Remove project_file entries
   await supabaseAdmin
     .from('project_files')
     .delete()
@@ -784,6 +766,15 @@ export async function DELETE(request: NextRequest) {
     .eq('type', 'object_type')
     .filter('metadata->>objectTypeId', 'eq', id);
 
+  // Also remove child object entries
+  await supabaseAdmin
+    .from('project_files')
+    .delete()
+    .eq('user_id', userId)
+    .eq('type', 'object')
+    .filter('metadata->>objectTypeId', 'eq', id);
+
+  // Delete the object type (cascades properties + actions via FK)
   const { error } = await supabaseAdmin
     .from('object_types')
     .delete()

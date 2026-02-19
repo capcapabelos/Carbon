@@ -390,22 +390,39 @@ export default function ObjectDetail({
                     {/* Actions */}
                     <div style={{ display: 'flex', gap: 4, flexShrink: 0, alignItems: 'center' }}>
                       {pl.typeExists ? (
-                        <button
-                          onClick={() => {
-                            setResolvingLink(pl);
-                            setResolveSearch(pl.targetObjectName || '');
-                            if (pl.targetTypeId) searchCandidates(pl.targetObjectName || '', pl.targetTypeId);
-                          }}
-                          disabled={!!actionLoading}
-                          style={{
-                            padding: '4px 10px', borderRadius: 4, fontSize: 11, fontWeight: 600,
-                            border: '1px solid rgba(35, 133, 81, 0.25)', background: 'rgba(35, 133, 81, 0.06)',
-                            color: '#238551', cursor: 'pointer', fontFamily: 'inherit',
-                            opacity: actionLoading === pl.id ? 0.5 : 1,
-                          }}
-                        >
-                          Resolve
-                        </button>
+                        pl.objectExists && pl.targetObjectId ? (
+                          // Target object already exists — resolve directly
+                          <button
+                            onClick={() => handleResolve(pl.id, pl.targetObjectId!)}
+                            disabled={!!actionLoading}
+                            style={{
+                              padding: '4px 10px', borderRadius: 4, fontSize: 11, fontWeight: 600,
+                              border: '1px solid rgba(35, 133, 81, 0.25)', background: 'rgba(35, 133, 81, 0.06)',
+                              color: '#238551', cursor: 'pointer', fontFamily: 'inherit',
+                              opacity: actionLoading === pl.id ? 0.5 : 1,
+                            }}
+                          >
+                            {actionLoading === pl.id ? '…' : 'Link now'}
+                          </button>
+                        ) : (
+                          // Target type exists but object doesn't — search & pick
+                          <button
+                            onClick={() => {
+                              setResolvingLink(pl);
+                              setResolveSearch(pl.targetObjectName || '');
+                              if (pl.targetTypeId) searchCandidates(pl.targetObjectName || '', pl.targetTypeId);
+                            }}
+                            disabled={!!actionLoading}
+                            style={{
+                              padding: '4px 10px', borderRadius: 4, fontSize: 11, fontWeight: 600,
+                              border: '1px solid rgba(35, 133, 81, 0.25)', background: 'rgba(35, 133, 81, 0.06)',
+                              color: '#238551', cursor: 'pointer', fontFamily: 'inherit',
+                              opacity: actionLoading === pl.id ? 0.5 : 1,
+                            }}
+                          >
+                            Resolve
+                          </button>
+                        )
                       ) : (
                         <span style={{
                           fontSize: 10, color: '#8b949e', padding: '4px 8px',

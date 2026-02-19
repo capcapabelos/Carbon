@@ -1,11 +1,19 @@
-// components/workspace/tabs/modelmanager/objecttype/ExtractObjectsWizard.tsx — v3
-// Changes from v2:
-//   - Review step footer: removed "Extract more" button, only "Done" remains
+// ═══════════════════════════════════════════════════════════════════
+// components/workspace/tabs/modelmanager/objecttype/ExtractObjectsWizard.tsx — v5
+// 2-step wizard:
+//   Step 1: Select data sources (FileBrowserModal)
+//   Step 2: Output location — folder name + project/path (ProjectLocationPicker)
+// Extract button blocked until both complete.
+// ═══════════════════════════════════════════════════════════════════
 'use client';
 
 import React, { useState, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import styles from './objecttype.module.css';
+import wizStyles from '../modelmanager.module.css';
 import FileBrowserModal, { type BrowsedItem } from '../FileBrowserModal';
+import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import ExtractionProgress from './ExtractionProgress';
 import ReviewExtractedStep from './ReviewExtractedStep';
 
@@ -21,7 +29,7 @@ interface ExtractionResult {
   errors: string[];
 }
 
-type WizardStep = 'select' | 'extracting' | 'review';
+type WizardStep = 'sources' | 'output' | 'extracting' | 'review';
 
 interface Props {
   objectTypeId: string;
@@ -57,28 +65,55 @@ export default function ExtractObjectsWizard({
   onClose,
   onComplete,
 }: Props) {
-  const [step, setStep] = useState<WizardStep>('select');
+  const [step, setStep] = useState<WizardStep>('sources');
+
+  // ── Step 1: Sources ──
   const [selectedSources, setSelectedSources] = useState<BrowsedItem[]>([]);
-  const [showBrowser, setShowBrowser] = useState(false);
+  const [showSourceBrowser, setShowSourceBrowser] = useState(false);
+
+  // ── Step 2: Output ──
+  const [folderName, setFolderName] = useState(`${objectTypeName} Objects`);
+  const [projectId, setProjectId] = useState('');
+  const [projectName, setProjectName] = useState('');
+  const [folderId, setFolderId] = useState<string | null>(null);
+  const [folderPath, setFolderPath] = useState('');
+  const [showLocationPicker, setShowLocationPicker] = useState(false);
+
+  // ── Extraction ──
   const [jobId, setJobId] = useState<string | null>(null);
   const [result, setResult] = useState<ExtractionResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
 
-  // ── FileBrowserModal confirm ──
-  const handleBrowserConfirm = useCallback((items: BrowsedItem[]) => {
+  // ── Derived ──
+  const hasSources = selectedSources.length > 0;
+  const hasLocation = projectId.length > 0;
+  const hasFolderName = folderName.trim().length > 0;
+  const canExtract = hasSources && hasLocation && hasFolderName;
+  const currentStepIndex = step === 'sources' ? 0 : step === 'output' ? 1 : -1;
+
+  // ── Source handlers ──
+  const handleSourceConfirm = useCallback((items: BrowsedItem[]) => {
     setSelectedSources(items);
-    setShowBrowser(false);
+    setShowSourceBrowser(false);
   }, []);
 
-  // ── Remove a selected source ──
   const removeSource = (id: string) => {
     setSelectedSources(prev => prev.filter(s => s.id !== id));
   };
 
+  // ── Location handler ──
+  const handleLocationSelect = useCallback((loc: LocationSelection) => {
+    setProjectId(loc.projectId);
+    setProjectName(loc.projectName);
+    setFolderId(loc.folderId);
+    setFolderPath(loc.folderPath);
+    setShowLocationPicker(false);
+  }, []);
+
   // ── Start extraction ──
   const handleStartExtraction = useCallback(async () => {
-    if (selectedSources.length === 0) return;
+    if (!canExtract) return;
     setStarting(true);
     setError(null);
 
@@ -92,6 +127,12 @@ export default function ExtractObjectsWizard({
           objectTypeId,
           datasetIds,
           userId,
+          saveLocation: {
+            projectId,
+            projectName,
+            folderId,
+            folderName: folderName.trim(),
+          },
         }),
       });
 
@@ -108,9 +149,8 @@ export default function ExtractObjectsWizard({
     } finally {
       setStarting(false);
     }
-  }, [objectTypeId, selectedSources, userId]);
+  }, [objectTypeId, selectedSources, userId, canExtract, projectId, projectName, folderId, folderName]);
 
-  // ── Extraction callbacks ──
   const handleExtractionComplete = useCallback((res: ExtractionResult) => {
     setResult(res);
     setStep('review');
@@ -118,43 +158,53 @@ export default function ExtractObjectsWizard({
 
   const handleExtractionError = useCallback((errMsg: string) => {
     setError(errMsg);
-    setStep('select');
+    setStep('output');
   }, []);
 
-  // ── Overlay click (don't close during extraction) ──
   const handleOverlayClick = (e: React.MouseEvent) => {
-    if (e.target === e.currentTarget && step !== 'extracting') {
-      onClose();
-    }
+    if (e.target === e.currentTarget && step !== 'extracting') onClose();
   };
 
-  // ── Step metadata ──
-  const stepTitle = step === 'select'
-    ? 'Extract objects from data'
-    : step === 'extracting'
-      ? 'Extracting objects'
-      : 'Extraction results';
+  // ════════════════════════════════════════════════════
+  // STEP INDICATORS
+  // ════════════════════════════════════════════════════
 
-  const stepSubtitle = step === 'select'
-    ? `Select datasources to scan for ${objectTypeName} instances`
-    : step === 'extracting'
-      ? 'AI is reading your data and finding instances…'
-      : `Review what was found for ${objectTypeName}`;
+  const steps = [
+    { label: 'Data sources', done: hasSources },
+    { label: 'Output location', done: hasLocation && hasFolderName },
+  ];
+
+  // ════════════════════════════════════════════════════
+  // RENDER
+  // ════════════════════════════════════════════════════
 
   return (
     <>
       <div className={styles.wizOverlay} onClick={handleOverlayClick}>
         <div className={styles.wizModal} style={step === 'review' ? { maxWidth: 700 } : undefined}>
-          {/* Header */}
+
+          {/* ── Header ── */}
           <div className={styles.wizHeader}>
             <div>
               <div className={styles.wizTitle}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                   <path d="M12 2l1.09 3.41L16 4l-1.41 2.91L18 8l-3.41 1.09L16 12l-2.91-1.41L12 14l-1.09-3.41L8 12l1.41-2.91L6 8l3.41-1.09L8 4l2.91 1.41z" />
                 </svg>
-                {stepTitle}
+                {step === 'sources' || step === 'output'
+                  ? 'Extract objects'
+                  : step === 'extracting'
+                    ? 'Extracting…'
+                    : 'Extraction results'}
               </div>
-              <div className={styles.wizSubtitle}>{stepSubtitle}</div>
+              <div className={styles.wizSubtitle}>
+                {step === 'sources'
+                  ? `Select data to scan for ${objectTypeName} instances`
+                  : step === 'output'
+                    ? 'Choose where to save the extracted objects'
+                    : step === 'extracting'
+                      ? 'AI is reading your data and finding instances…'
+                      : `Review what was found for ${objectTypeName}`}
+              </div>
             </div>
             {step !== 'extracting' && (
               <button className={styles.wizCloseBtn} onClick={onClose}>
@@ -165,33 +215,84 @@ export default function ExtractObjectsWizard({
             )}
           </div>
 
-          {/* Body */}
+          {/* ── Step indicator (only for configure steps) ── */}
+          {(step === 'sources' || step === 'output') && (
+            <div style={{
+              display: 'flex', gap: 0, padding: '0 24px',
+              borderBottom: '1px solid var(--ws-border, #e1e4e8)',
+            }}>
+              {steps.map((s, i) => {
+                const isActive = i === currentStepIndex;
+                const isDone = s.done && i < currentStepIndex;
+                return (
+                  <button
+                    key={i}
+                    onClick={() => {
+                      if (i === 0) setStep('sources');
+                      if (i === 1 && hasSources) setStep('output');
+                    }}
+                    style={{
+                      padding: '10px 16px',
+                      fontSize: 12, fontWeight: isActive ? 700 : 500,
+                      color: isActive
+                        ? 'var(--ws-accent, #2d72d2)'
+                        : isDone
+                          ? '#238551'
+                          : 'var(--ws-text-tertiary, #8b949e)',
+                      border: 'none', background: 'none', cursor: 'pointer',
+                      borderBottom: isActive ? '2px solid var(--ws-accent, #2d72d2)' : '2px solid transparent',
+                      fontFamily: 'inherit',
+                      display: 'flex', alignItems: 'center', gap: 6,
+                      transition: 'color 0.15s, border-color 0.15s',
+                    }}
+                  >
+                    <span style={{
+                      width: 18, height: 18, borderRadius: '50%',
+                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: 10, fontWeight: 700,
+                      background: isActive
+                        ? 'var(--ws-accent, #2d72d2)'
+                        : isDone
+                          ? '#238551'
+                          : 'var(--ws-bg-subtle, #f6f8fa)',
+                      color: isActive || isDone ? '#fff' : 'var(--ws-text-tertiary)',
+                      border: !isActive && !isDone ? '1px solid var(--ws-border)' : 'none',
+                    }}>
+                      {isDone ? '✓' : i + 1}
+                    </span>
+                    {s.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* ── Body ── */}
           <div className={styles.wizBody}>
-            {/* ── Step: Select sources ── */}
-            {step === 'select' && (
+
+            {/* ══════════ STEP 1: Select sources ══════════ */}
+            {step === 'sources' && (
               <div>
                 {selectedSources.length > 0 && (
                   <div style={{ marginBottom: 16 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600, color: '#57606a', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+                    <div style={{
+                      fontSize: 11, fontWeight: 700, color: 'var(--ws-text-tertiary)',
+                      textTransform: 'uppercase' as const, letterSpacing: '0.06em', marginBottom: 8,
+                    }}>
                       Selected sources ({selectedSources.length})
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                       {selectedSources.map(src => (
-                        <div key={src.id} className={styles.srcItem} style={{ cursor: 'default', borderColor: '#0969da', background: '#f0f7ff' }}>
+                        <div key={src.id} className={styles.srcItem}
+                          style={{ cursor: 'default', borderColor: '#0969da', background: '#f0f7ff' }}>
                           <div className={styles.srcIcon} style={{ width: 28, height: 28 }}>
                             <TypeIcon type={src.type} />
                           </div>
                           <div className={styles.srcInfo}>
                             <div className={styles.srcName}>{src.displayName || src.name}</div>
-                            <div className={styles.srcMeta}>
-                              {src.type} · {src.projectName}
-                            </div>
+                            <div className={styles.srcMeta}>{src.type} · {src.projectName}</div>
                           </div>
-                          <button
-                            className={styles.dsRemoveBtn}
-                            onClick={() => removeSource(src.id)}
-                            title="Remove"
-                          >
+                          <button className={styles.dsRemoveBtn} onClick={() => removeSource(src.id)} title="Remove">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
                             </svg>
@@ -204,7 +305,7 @@ export default function ExtractObjectsWizard({
 
                 <button
                   className={`${styles.sectionBtn} ${selectedSources.length === 0 ? styles.sectionBtnPrimary : ''}`}
-                  onClick={() => setShowBrowser(true)}
+                  onClick={() => setShowSourceBrowser(true)}
                   style={{ width: '100%', justifyContent: 'center', padding: selectedSources.length === 0 ? '14px 20px' : '8px 16px' }}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -219,16 +320,77 @@ export default function ExtractObjectsWizard({
                     for <strong>{objectTypeName}</strong> instances.
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* ══════════ STEP 2: Output location ══════════ */}
+            {step === 'output' && (
+              <div>
+                {/* Folder name */}
+                <div className={wizStyles.defFormGroup}>
+                  <label className={wizStyles.defFormLabel}>Folder name</label>
+                  <input
+                    className={wizStyles.defInput}
+                    value={folderName}
+                    onChange={e => setFolderName(e.target.value)}
+                    placeholder="e.g. Extracted Researchers"
+                    autoFocus
+                    spellCheck={false}
+                  />
+                  <span className={wizStyles.adFieldHint}>
+                    Extracted objects will be saved as items inside this folder.
+                  </span>
+                </div>
+
+                {/* Location picker */}
+                <div className={wizStyles.defFormGroup} style={{ marginTop: 16 }}>
+                  <label className={wizStyles.defFormLabel}>Save to</label>
+                  <div className={wizStyles.locationSelector}>
+                    <div className={wizStyles.locationDisplay}>
+                      {hasLocation ? (
+                        <div className={wizStyles.locationSelected}>
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#238551" strokeWidth="1.5" strokeLinecap="round">
+                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                          </svg>
+                          <span className={wizStyles.locationName}>{folderPath || projectName}</span>
+                        </div>
+                      ) : (
+                        <div className={wizStyles.locationEmpty}>
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                            <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+                          </svg>
+                          <span>No location selected</span>
+                        </div>
+                      )}
+                    </div>
+                    <button className={wizStyles.locationBrowseBtn} onClick={() => setShowLocationPicker(true)}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                      </svg>
+                      {hasLocation ? 'Change' : 'Select folder'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Preview */}
+                {hasLocation && hasFolderName && (
+                  <div className={wizStyles.adOutputPreview} style={{ marginTop: 16 }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#238551" strokeWidth="2" strokeLinecap="round">
+                      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" />
+                    </svg>
+                    <span>
+                      Objects will be saved to <strong>{folderPath || projectName}/{folderName.trim()}</strong>
+                    </span>
+                  </div>
+                )}
 
                 {error && (
-                  <div className={styles.progressError} style={{ marginTop: 12 }}>
-                    {error}
-                  </div>
+                  <div className={styles.progressError} style={{ marginTop: 12 }}>{error}</div>
                 )}
               </div>
             )}
 
-            {/* ── Step: Extraction Progress ── */}
+            {/* ══════════ Extracting ══════════ */}
             {step === 'extracting' && jobId && (
               <ExtractionProgress
                 jobId={jobId}
@@ -238,7 +400,7 @@ export default function ExtractObjectsWizard({
               />
             )}
 
-            {/* ── Step: Review Results ── */}
+            {/* ══════════ Review ══════════ */}
             {step === 'review' && result && (
               <ReviewExtractedStep
                 result={result}
@@ -247,16 +409,36 @@ export default function ExtractObjectsWizard({
             )}
           </div>
 
-          {/* Footer */}
+          {/* ── Footer ── */}
           <div className={styles.wizFooter}>
-            {step === 'select' && (
+
+            {step === 'sources' && (
               <>
-                <button className={styles.wizBtnSecondary} onClick={onClose}>
-                  Cancel
+                <button className={styles.wizBtnSecondary} onClick={onClose}>Cancel</button>
+                <button
+                  className={styles.wizBtnPrimary}
+                  disabled={!hasSources}
+                  onClick={() => setStep('output')}
+                >
+                  Next
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M5 12h14M12 5l7 7-7 7" />
+                  </svg>
+                </button>
+              </>
+            )}
+
+            {step === 'output' && (
+              <>
+                <button className={styles.wizBtnSecondary} onClick={() => setStep('sources')}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M19 12H5M12 19l-7-7 7-7" />
+                  </svg>
+                  Back
                 </button>
                 <button
                   className={styles.wizBtnPrimary}
-                  disabled={selectedSources.length === 0 || starting}
+                  disabled={!canExtract || starting}
                   onClick={handleStartExtraction}
                 >
                   {starting ? (
@@ -294,7 +476,8 @@ export default function ExtractObjectsWizard({
         </div>
       </div>
 
-      {showBrowser && (
+      {/* Source Browser — portal to escape wizard stacking context */}
+      {showSourceBrowser && createPortal(
         <FileBrowserModal
           userId={userId}
           mode="multi"
@@ -302,9 +485,21 @@ export default function ExtractObjectsWizard({
           confirmLabel="Use selected sources"
           selectableTypes={['dataset', 'file', 'page']}
           initialSelection={selectedSources}
-          onConfirm={handleBrowserConfirm}
-          onClose={() => setShowBrowser(false)}
-        />
+          onConfirm={handleSourceConfirm}
+          onClose={() => setShowSourceBrowser(false)}
+        />,
+        document.body
+      )}
+
+      {/* Location Picker — portal to escape wizard stacking context */}
+      {showLocationPicker && createPortal(
+        <ProjectLocationPicker
+          userId={userId}
+          onSelect={handleLocationSelect}
+          onClose={() => setShowLocationPicker(false)}
+          title="Select location for extracted objects"
+        />,
+        document.body
       )}
     </>
   );

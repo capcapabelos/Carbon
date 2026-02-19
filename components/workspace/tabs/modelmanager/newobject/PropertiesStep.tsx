@@ -1,9 +1,8 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/modelmanager/newobject/PropertiesStep.tsx — v2
+// components/workspace/tabs/modelmanager/newobject/PropertiesStep.tsx — v3
 // ═══════════════════════════════════════════════════════════════════
-// Step 3: Map dataset columns to object properties.
-// v2: Fetches real column schema from /api/model/schema?datasetId=xxx
-//     instead of using MOCK data.
+// v3: Gracefully handles "no data rows" by showing manual property
+//     editor. Also handles dataset-not-found with fallback UI.
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
@@ -85,7 +84,6 @@ function autoDetectRoles(columns: { name: string; type: string }[]): {
   let primaryKey: string | null = null;
   let title: string | null = null;
 
-  const pkPatterns = ['id', 'uuid', '_id', 'pk', 'key'];
   const titlePatterns = ['name', 'title', 'display_name', 'label', 'email', 'subject', 'heading', 'first_name'];
 
   for (const col of columns) {
@@ -106,11 +104,16 @@ function autoDetectRoles(columns: { name: string; type: string }[]): {
     }
   }
 
-  // Fallback: first column as PK
   if (!primaryKey && columns.length > 0) primaryKey = columns[0].name;
 
   return { primaryKey, title };
 }
+
+// ============================================================================
+// AVAILABLE TYPES FOR MANUAL ADD
+// ============================================================================
+
+const MANUAL_TYPES = ['Text', 'Number', 'Decimal', 'Yes/No', 'Date', 'Date & time', 'Email', 'URL', 'Data'];
 
 // ============================================================================
 // COMPONENT
@@ -120,10 +123,14 @@ export default function PropertiesStep({
   value, onChange, datasetId, showTip, onDismissTip,
 }: PropertiesStepProps) {
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [schemaUnavailable, setSchemaUnavailable] = useState(false);
   const [initialized, setInitialized] = useState(false);
 
-  // ── Fetch real schema from API when entering this step ──
+  // ── Manual add state ──
+  const [newColName, setNewColName] = useState('');
+  const [newColType, setNewColType] = useState('Text');
+
+  // ── Fetch real schema from API ──
   useEffect(() => {
     if (initialized || value.length > 0 || !datasetId) return;
 
@@ -131,19 +138,35 @@ export default function PropertiesStep({
 
     async function fetchSchema() {
       setLoading(true);
-      setError(null);
 
       try {
         const res = await fetch(`/api/model/schema?datasetId=${encodeURIComponent(datasetId)}`);
         const data = await res.json();
 
-        if (!res.ok) throw new Error(data.error || 'Failed to fetch schema');
         if (cancelled) return;
+
+        if (!res.ok) {
+          // Dataset not found or no rows — switch to manual mode
+          console.warn('[PropertiesStep] Schema not available:', data.error);
+          setSchemaUnavailable(true);
+          // Create default ID + Name properties for the user
+          onChange([
+            { columnName: 'id', displayName: 'ID', type: 'Text', rawType: 'text', enabled: true, role: 'primary' },
+            { columnName: 'name', displayName: 'Name', type: 'Text', rawType: 'text', enabled: true, role: 'title' },
+          ]);
+          setInitialized(true);
+          return;
+        }
 
         const columns: { name: string; type: string }[] = data.columns || [];
 
         if (columns.length === 0) {
-          setError('No columns found in this dataset. It may be empty.');
+          setSchemaUnavailable(true);
+          onChange([
+            { columnName: 'id', displayName: 'ID', type: 'Text', rawType: 'text', enabled: true, role: 'primary' },
+            { columnName: 'name', displayName: 'Name', type: 'Text', rawType: 'text', enabled: true, role: 'title' },
+          ]);
+          setInitialized(true);
           return;
         }
 
@@ -165,7 +188,12 @@ export default function PropertiesStep({
       } catch (err: any) {
         if (!cancelled) {
           console.error('[PropertiesStep] Schema fetch error:', err);
-          setError(err.message || 'Failed to load dataset columns');
+          setSchemaUnavailable(true);
+          onChange([
+            { columnName: 'id', displayName: 'ID', type: 'Text', rawType: 'text', enabled: true, role: 'primary' },
+            { columnName: 'name', displayName: 'Name', type: 'Text', rawType: 'text', enabled: true, role: 'title' },
+          ]);
+          setInitialized(true);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -176,40 +204,56 @@ export default function PropertiesStep({
     return () => { cancelled = true; };
   }, [datasetId, value.length, initialized, onChange]);
 
-  // Toggle a property
+  // ── Handlers ──
   const toggleProp = useCallback((idx: number) => {
     const next = [...value];
     next[idx] = { ...next[idx], enabled: !next[idx].enabled };
     onChange(next);
   }, [value, onChange]);
 
-  // Update display name
   const updateName = useCallback((idx: number, name: string) => {
     const next = [...value];
     next[idx] = { ...next[idx], displayName: name };
     onChange(next);
   }, [value, onChange]);
 
-  // Change primary key
   const setPrimaryKey = useCallback((colName: string) => {
     const next = value.map(p => ({
       ...p,
       role: p.columnName === colName ? 'primary' as const
-        : p.role === 'primary' ? null
-        : p.role,
+        : p.role === 'primary' ? null : p.role,
     }));
     onChange(next);
   }, [value, onChange]);
 
-  // Change title
   const setTitleProp = useCallback((colName: string) => {
     const next = value.map(p => ({
       ...p,
       role: p.columnName === colName ? 'title' as const
-        : p.role === 'title' ? null
-        : p.role,
+        : p.role === 'title' ? null : p.role,
     }));
     onChange(next);
+  }, [value, onChange]);
+
+  const addManualProperty = useCallback(() => {
+    if (!newColName.trim()) return;
+    const colName = newColName.trim().toLowerCase().replace(/\s+/g, '_');
+    // Check for duplicate
+    if (value.some(p => p.columnName === colName)) return;
+
+    onChange([...value, {
+      columnName: colName,
+      displayName: humanizeName(colName),
+      type: newColType,
+      rawType: newColType.toLowerCase(),
+      enabled: true,
+      role: null,
+    }]);
+    setNewColName('');
+  }, [newColName, newColType, value, onChange]);
+
+  const removeProperty = useCallback((idx: number) => {
+    onChange(value.filter((_, i) => i !== idx));
   }, [value, onChange]);
 
   const primaryKeyProp = value.find(p => p.role === 'primary');
@@ -229,37 +273,17 @@ export default function PropertiesStep({
     );
   }
 
-  // ── Error state ──
-  if (error) {
-    return (
-      <>
-        <div className={styles.wizStepLabel}>STEP 3</div>
-        <h2 className={styles.wizStepTitle}>Properties</h2>
-        <div className={styles.detectError}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c23030" strokeWidth="2" strokeLinecap="round">
-            <circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" />
-          </svg>
-          <div>
-            <strong>Could not load columns</strong>
-            <p>{error}</p>
-          </div>
-          <button className={styles.detectErrorRetry} onClick={() => { setInitialized(false); setError(null); }}>
-            Retry
-          </button>
-        </div>
-      </>
-    );
-  }
-
   return (
     <>
       <div className={styles.wizStepLabel}>STEP 3</div>
       <h2 className={styles.wizStepTitle}>Properties</h2>
       <p className={styles.wizStepDesc}>
-        These are the columns from your dataset. Select which ones to include as object properties.
+        {schemaUnavailable
+          ? 'Dataset schema not available. Define your properties manually below.'
+          : 'These are the columns from your dataset. Select which ones to include as object properties.'}
       </p>
 
-      {showTip && (
+      {showTip && !schemaUnavailable && (
         <div className={styles.aiTip}>
           <svg className={styles.aiTipIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" />
@@ -267,8 +291,7 @@ export default function PropertiesStep({
           <div className={styles.aiTipContent}>
             <div className={styles.aiTipTitle}>Columns auto-detected</div>
             <div className={styles.aiTipText}>
-              We automatically identified the <strong>primary key</strong> (unique identifier)
-              and <strong>title</strong> (display name). You can change them if needed.
+              We automatically identified the <strong>primary key</strong> and <strong>title</strong>. You can change them if needed.
             </div>
           </div>
           <button className={styles.aiTipDismiss} onClick={onDismissTip}>
@@ -286,6 +309,7 @@ export default function PropertiesStep({
           <span>Property</span>
           <span>Type</span>
           <span>Role</span>
+          {schemaUnavailable && <span></span>}
         </div>
         {value.map((prop, idx) => {
           const friendlyType = getFriendlyType(prop.rawType);
@@ -304,7 +328,7 @@ export default function PropertiesStep({
                   className={styles.propsColNameEditable}
                   value={prop.displayName}
                   onChange={e => updateName(idx, e.target.value)}
-                  title={`Original column: ${prop.columnName}`}
+                  title={`Column: ${prop.columnName}`}
                   spellCheck={false}
                 />
               </div>
@@ -316,20 +340,80 @@ export default function PropertiesStep({
               </div>
               <div>
                 {prop.role === 'primary' && (
-                  <span className={`${styles.propsRoleBadge} ${styles.propsRolePrimary}`}>
-                    PK
-                  </span>
+                  <span className={`${styles.propsRoleBadge} ${styles.propsRolePrimary}`}>PK</span>
                 )}
                 {prop.role === 'title' && (
-                  <span className={`${styles.propsRoleBadge} ${styles.propsRoleTitle}`}>
-                    TITLE
-                  </span>
+                  <span className={`${styles.propsRoleBadge} ${styles.propsRoleTitle}`}>TITLE</span>
                 )}
               </div>
+              {schemaUnavailable && (
+                <div>
+                  <button
+                    onClick={() => removeProperty(idx)}
+                    style={{
+                      border: 'none', background: 'none', cursor: 'pointer', padding: 4,
+                      color: 'var(--ws-text-quaternary)', borderRadius: 4,
+                    }}
+                    title="Remove property"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                      <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                  </button>
+                </div>
+              )}
             </div>
           );
         })}
       </div>
+
+      {/* Manual add row */}
+      {schemaUnavailable && (
+        <div style={{
+          display: 'flex', gap: 8, alignItems: 'center',
+          marginTop: 8, padding: '8px 0',
+        }}>
+          <input
+            placeholder="Column name…"
+            value={newColName}
+            onChange={e => setNewColName(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && addManualProperty()}
+            style={{
+              flex: 1, padding: '6px 10px', borderRadius: 4,
+              border: '1px solid var(--ws-border)', fontSize: 13,
+              fontFamily: 'inherit', background: 'var(--ws-input-bg, #fff)',
+              color: 'var(--ws-text)',
+            }}
+            spellCheck={false}
+          />
+          <select
+            value={newColType}
+            onChange={e => setNewColType(e.target.value)}
+            style={{
+              padding: '6px 8px', borderRadius: 4,
+              border: '1px solid var(--ws-border)', fontSize: 12,
+              fontFamily: 'inherit', background: 'var(--ws-input-bg, #fff)',
+              color: 'var(--ws-text)',
+            }}
+          >
+            {MANUAL_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+          </select>
+          <button
+            onClick={addManualProperty}
+            disabled={!newColName.trim()}
+            style={{
+              padding: '6px 12px', borderRadius: 4, fontSize: 12, fontWeight: 600,
+              border: '1px solid var(--ws-accent, #2d72d2)',
+              background: 'var(--ws-accent, #2d72d2)', color: '#fff',
+              cursor: newColName.trim() ? 'pointer' : 'not-allowed',
+              opacity: newColName.trim() ? 1 : 0.5,
+              fontFamily: 'inherit',
+            }}
+          >
+            Add
+          </button>
+        </div>
+      )}
 
       {/* Key selection */}
       <div className={styles.propsSection}>
@@ -337,7 +421,7 @@ export default function PropertiesStep({
           <div className={styles.propsKeyField}>
             <label className={styles.propsKeyFieldLabel}>
               Primary key
-              <span title="The unique identifier for each record (e.g. ID)" style={{ cursor: 'help', opacity: 0.5, marginLeft: 4 }}>ⓘ</span>
+              <span title="Unique identifier for each record" style={{ cursor: 'help', opacity: 0.5, marginLeft: 4 }}>ⓘ</span>
             </label>
             <select
               className={styles.propsSelect}
@@ -346,16 +430,14 @@ export default function PropertiesStep({
             >
               <option value="">Select field…</option>
               {value.filter(p => p.enabled).map(p => (
-                <option key={p.columnName} value={p.columnName}>
-                  {p.displayName}
-                </option>
+                <option key={p.columnName} value={p.columnName}>{p.displayName}</option>
               ))}
             </select>
           </div>
           <div className={styles.propsKeyField}>
             <label className={styles.propsKeyFieldLabel}>
               Title property
-              <span title="The display name when viewing an object (e.g. Name, Email)" style={{ cursor: 'help', opacity: 0.5, marginLeft: 4 }}>ⓘ</span>
+              <span title="Display name when viewing an object" style={{ cursor: 'help', opacity: 0.5, marginLeft: 4 }}>ⓘ</span>
             </label>
             <select
               className={styles.propsSelect}
@@ -364,9 +446,7 @@ export default function PropertiesStep({
             >
               <option value="">Select field…</option>
               {value.filter(p => p.enabled).map(p => (
-                <option key={p.columnName} value={p.columnName}>
-                  {p.displayName}
-                </option>
+                <option key={p.columnName} value={p.columnName}>{p.displayName}</option>
               ))}
             </select>
           </div>

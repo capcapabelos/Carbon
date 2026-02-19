@@ -227,11 +227,13 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack }: ObjectT
           {activeTab === 'overview' && (
             <>
               <ObjectTypeOverview
-                objectType={objectType}
-                properties={properties}
-                linkTypes={linkTypes}
-                objectCount={objectCount}
-              />
+     objectType={objectType}
+     properties={properties}
+    linkTypes={linkTypes}
+     objectCount={objectCount}
+     userId={userId}
+   />
+   
 
               <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <ObjectTypeProperties properties={properties} />

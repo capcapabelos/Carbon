@@ -1044,9 +1044,73 @@ async function saveLinksWithPending(
           if (rowCount && rowCount > 0) created++;
           continue; // Done with this link
         }
+
+        // ── No exact link_type match but both objects exist → try relaxed match or auto-create ──
+        // First: try relaxed match (any link_type between these two types)
+        const relaxedLt = schema.linkTypes.find(l =>
+          (l.sourceTypeId === objectTypeId && l.targetTypeId === targetTypeId) ||
+          (l.targetTypeId === objectTypeId && l.sourceTypeId === targetTypeId)
+        );
+
+        if (relaxedLt) {
+          const sObjId = relaxedLt.sourceTypeId === objectTypeId ? sourceObjectId : targetObjectId;
+          const tObjId = relaxedLt.sourceTypeId === objectTypeId ? targetObjectId : sourceObjectId;
+
+          const { rowCount } = await workerDb.query(
+            `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
+             VALUES ($1, $2, $3, $4, $5, 'ai')
+             ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
+            [relaxedLt.id, sObjId, tObjId, userId, link.confidence],
+          );
+
+          if (rowCount && rowCount > 0) created++;
+          continue;
+        }
+
+        // No link_type exists between these types at all → auto-create one
+        const relationshipName = link.relationship || link.linkTypeName || 'related_to';
+        const autoLtName = relationshipName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+        const displayName = `${schema.name} ${relationshipName} ${targetTypeName}`;
+
+        try {
+          const { rows: newLtRows } = await workerDb.query(
+            `SELECT id FROM link_types
+             WHERE user_id = $1 AND lower(name) = lower($2) AND source_type_id = $3 AND target_type_id = $4
+             LIMIT 1`,
+            [userId, autoLtName, objectTypeId, targetTypeId],
+          );
+
+          let autoLinkTypeId: string;
+          if (newLtRows.length > 0) {
+            autoLinkTypeId = newLtRows[0].id;
+          } else {
+            const { rows: inserted } = await workerDb.query(
+              `INSERT INTO link_types (user_id, name, display_name, source_type_id, target_type_id, cardinality, auto_detected, status)
+               VALUES ($1, $2, $3, $4, $5, 'many_to_one', true, 'active')
+               RETURNING id`,
+              [userId, autoLtName, displayName, objectTypeId, targetTypeId],
+            );
+            autoLinkTypeId = inserted[0].id;
+          }
+
+          const { rowCount } = await workerDb.query(
+            `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
+             VALUES ($1, $2, $3, $4, $5, 'ai')
+             ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
+            [autoLinkTypeId, sourceObjectId, targetObjectId, userId, link.confidence],
+          );
+
+          if (rowCount && rowCount > 0) created++;
+          workerLogger.info({ linkType: autoLtName, from: schema.name, to: targetTypeName },
+            '🔗 [ObjectPopulation] Auto-created link type');
+          continue;
+        } catch (autoLtErr: any) {
+          workerLogger.warn({ error: autoLtErr.message },
+            '[ObjectPopulation] Failed to auto-create link type, falling to pending');
+        }
       }
 
-      // ── Target missing or no link_type → create pending link ──
+      // ── Target missing → create pending link ──
       await workerDb.query(
         `INSERT INTO object_pending_links (
            source_object_id, source_type_id,
@@ -1104,7 +1168,7 @@ async function resolveIncomingPendingLinks(
   try {
     // Find pending links targeting this type (by name, case-insensitive)
     const { rows: pendingRows } = await workerDb.query(
-      `SELECT id, source_object_id, target_object_name, relationship, confidence
+      `SELECT id, source_object_id, source_type_id, target_object_name, relationship, confidence
        FROM object_pending_links
        WHERE user_id = $1
          AND status = 'pending'
@@ -1143,10 +1207,59 @@ async function resolveIncomingPendingLinks(
         const match = targetKey ? objectsByKey.get(targetKey) : null;
 
         if (match) {
-          // Find or create a suitable link type
-          // For now, we just record it as a resolved pending link
-          // (The object_links table needs a link_type_id which may not exist for cross-type)
-          // Mark as resolved with the target info
+          // Find or auto-create a link type for this relationship
+          let linkTypeId: string | null = null;
+
+          // Check existing link types between source type and current type
+          const { rows: existingLts } = await workerDb.query(
+            `SELECT id, name FROM link_types
+             WHERE user_id = $1
+               AND ((source_type_id = $2 AND target_type_id = $3) OR (source_type_id = $3 AND target_type_id = $2))
+               AND status = 'active'
+             LIMIT 1`,
+            [userId, pl.source_type_id || currentTypeId, currentTypeId],
+          );
+
+          if (existingLts.length > 0) {
+            linkTypeId = existingLts[0].id;
+          } else {
+            // Auto-create link type
+            const relName = (pl.relationship || 'related_to').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+            const sourceTypeId = pl.source_type_id || currentTypeId;
+
+            // Check if link type already exists (by name + types)
+            const { rows: existByName } = await workerDb.query(
+              `SELECT id FROM link_types
+               WHERE user_id = $1 AND lower(name) = lower($2)
+                 AND source_type_id = $3 AND target_type_id = $4
+               LIMIT 1`,
+              [userId, relName, sourceTypeId, currentTypeId],
+            );
+
+            if (existByName.length > 0) {
+              linkTypeId = existByName[0].id;
+            } else {
+              const { rows: newLt } = await workerDb.query(
+                `INSERT INTO link_types (user_id, name, display_name, source_type_id, target_type_id, cardinality, auto_detected, status)
+                 VALUES ($1, $2, $3, $4, $5, 'many_to_one', true, 'active')
+                 RETURNING id`,
+                [userId, relName, pl.relationship || 'related_to', sourceTypeId, currentTypeId],
+              );
+              if (newLt.length > 0) linkTypeId = newLt[0].id;
+            }
+          }
+
+          // Create the actual object_link if we have a link type
+          if (linkTypeId) {
+            await workerDb.query(
+              `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
+               VALUES ($1, $2, $3, $4, $5, 'auto-resolve')
+               ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
+              [linkTypeId, pl.source_object_id, match.id, userId, pl.confidence || 0.8],
+            );
+          }
+
+          // Mark pending link as resolved
           await workerDb.query(
             `UPDATE object_pending_links
              SET status = 'resolved',

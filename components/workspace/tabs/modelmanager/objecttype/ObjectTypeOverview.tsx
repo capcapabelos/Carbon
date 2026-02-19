@@ -1,15 +1,18 @@
 // components/workspace/tabs/modelmanager/objecttype/ObjectTypeOverview.tsx
+// v3 — Adds clickable link types that open LinkTypeModal
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import styles from './objecttype.module.css';
 import type { ObjectTypeData, PropertyData, LinkTypeData } from './ObjectTypeView';
+import LinkTypeModal from '../LinkTypeModal';
 
 interface Props {
   objectType: ObjectTypeData;
   properties: PropertyData[];
   linkTypes: LinkTypeData[];
   objectCount: number;
+  userId: string;
 }
 
 // ── Foundry 3D cube icon (matches ModelTab cards) ──
@@ -40,7 +43,8 @@ function ServiceIcon({ service }: { service: string }) {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#57606a" strokeWidth="1.8" strokeLinecap="round"><ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" /><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" /></svg>;
 }
 
-export default function ObjectTypeOverview({ objectType, properties, linkTypes, objectCount }: Props) {
+export default function ObjectTypeOverview({ objectType, properties, linkTypes, objectCount, userId }: Props) {
+  const [selectedLinkType, setSelectedLinkType] = useState<LinkTypeData | null>(null);
   const statusClass = objectType.status === 'active' ? styles.statusActive
     : objectType.status === 'archived' ? styles.statusArchived
     : styles.statusExperimental;
@@ -143,7 +147,11 @@ export default function ObjectTypeOverview({ objectType, properties, linkTypes, 
             </div>
             <div className={styles.sectionBody}>
               {linkTypes.map(lt => (
-                <div key={lt.id} className={styles.linkRow}>
+                <div key={lt.id} className={styles.linkRow}
+                  onClick={() => setSelectedLinkType(lt)}
+                  style={{ cursor: 'pointer' }}
+                  title="Click to view details"
+                >
                   <span className={styles.linkSource}>
                     {lt.source_type_name || 'Source'}
                   </span>
@@ -223,6 +231,19 @@ export default function ObjectTypeOverview({ objectType, properties, linkTypes, 
           </div>
         </div>
       </div>
+
+      {/* Link Type Modal */}
+      {selectedLinkType && (
+        <LinkTypeModal
+          linkType={{
+            ...selectedLinkType,
+            source_type_color: objectType.color,
+            target_type_color: objectType.color,
+          }}
+          userId={userId}
+          onClose={() => setSelectedLinkType(null)}
+        />
+      )}
     </div>
   );
 }

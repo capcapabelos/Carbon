@@ -323,13 +323,87 @@ export async function PUT(request: NextRequest) {
         return NextResponse.json({ error: 'Target object not found' }, { status: 404 });
       }
 
-      // Mark as resolved
+      const sourceTypeId = pl.source_type_id;
+      const targetTypeId = targetObj.object_type_id;
+
+      // ── Find or create link_type ──
+      let linkTypeId: string | null = null;
+
+      // 1) Try exact relationship name match between these types
+      const relName = (pl.relationship || 'related_to').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+      const { data: exactLt } = await supabaseAdmin
+        .from('link_types')
+        .select('id')
+        .eq('user_id', userId)
+        .ilike('name', relName)
+        .or(`and(source_type_id.eq.${sourceTypeId},target_type_id.eq.${targetTypeId}),and(source_type_id.eq.${targetTypeId},target_type_id.eq.${sourceTypeId})`)
+        .limit(1)
+        .maybeSingle();
+
+      if (exactLt) {
+        linkTypeId = exactLt.id;
+      } else {
+        // 2) Try any link type between these two types
+        const { data: anyLt } = await supabaseAdmin
+          .from('link_types')
+          .select('id')
+          .eq('user_id', userId)
+          .or(`and(source_type_id.eq.${sourceTypeId},target_type_id.eq.${targetTypeId}),and(source_type_id.eq.${targetTypeId},target_type_id.eq.${sourceTypeId})`)
+          .limit(1)
+          .maybeSingle();
+
+        if (anyLt) {
+          linkTypeId = anyLt.id;
+        } else {
+          // 3) Auto-create link type
+          const { data: newLt, error: ltErr } = await supabaseAdmin
+            .from('link_types')
+            .insert({
+              user_id: userId,
+              name: relName,
+              display_name: pl.relationship || 'related_to',
+              source_type_id: sourceTypeId,
+              target_type_id: targetTypeId,
+              cardinality: 'many_to_one',
+              auto_detected: true,
+              status: 'active',
+            })
+            .select('id')
+            .single();
+
+          if (ltErr) {
+            console.error('[Links API] Failed to auto-create link type:', ltErr);
+          } else {
+            linkTypeId = newLt.id;
+          }
+        }
+      }
+
+      // ── Create actual object_link ──
+      if (linkTypeId) {
+        const { error: linkErr } = await supabaseAdmin
+          .from('object_links')
+          .upsert({
+            link_type_id: linkTypeId,
+            source_object_id: pl.source_object_id,
+            target_object_id: targetObjectId,
+            user_id: userId,
+            confidence: pl.confidence || 0.9,
+            created_by: 'user-resolve',
+          }, { onConflict: 'link_type_id,source_object_id,target_object_id' });
+
+        if (linkErr) {
+          console.error('[Links API] Failed to create object_link:', linkErr);
+        }
+      }
+
+      // ── Mark pending link as resolved ──
       const { error: updateErr } = await supabaseAdmin
         .from('object_pending_links')
         .update({
           status: 'resolved',
           target_object_id: targetObjectId,
-          target_type_id: targetObj.object_type_id,
+          target_type_id: targetTypeId,
           resolved_at: new Date().toISOString(),
           resolved_by: 'user',
         })
@@ -338,7 +412,7 @@ export async function PUT(request: NextRequest) {
 
       if (updateErr) throw updateErr;
 
-      return NextResponse.json({ status: 'resolved', targetObjectId });
+      return NextResponse.json({ status: 'resolved', targetObjectId, linkTypeId });
     }
 
     return NextResponse.json({ error: 'action must be "resolve" or "reject"' }, { status: 400 });
