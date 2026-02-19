@@ -58,7 +58,7 @@ const QUEUE_NAME = 'object-population';
 const CONFIG = {
   MAX_ROWS_PER_DATASET: 200,
   MAX_CONTENT_CHARS: 120_000,
-  MAX_AI_TOKENS: 16_000,
+  MAX_AI_TOKENS: 32_000,
   AI_MODEL: 'claude-sonnet-4-20250514',
   RESOLVER_MODEL: 'claude-sonnet-4-20250514',
   RESOLVER_MAX_TOKENS: 2_000,
@@ -679,7 +679,9 @@ async function readDatasetContent(datasetId: string, userId: string): Promise<Da
     const textContent: string[] = [];
     const structuredSamples: Record<string, any>[] = [];
 
-    if (isTextHeavy) {
+    // Always build textContent for ALL rows — structured or text-heavy
+    // This ensures the AI sees every record, not just 10 samples
+    {
       let totalChars = 0;
       for (const data of allRowData) {
         if (totalChars >= CONFIG.MAX_CONTENT_CHARS) break;
@@ -689,17 +691,23 @@ async function readDatasetContent(datasetId: string, userId: string): Promise<Da
           const key = Object.keys(data).find(k => k.toLowerCase().includes(field));
           if (key && data[key]) parts.push(`[${key}]: ${String(data[key])}`);
         }
-        for (const field of textFieldNames) {
-          const key = Object.keys(data).find(k => k.toLowerCase().includes(field));
-          if (key && data[key] && typeof data[key] === 'string') {
-            parts.push(`[${key}]: ${String(data[key]).substring(0, 4_000)}`);
+
+        if (isTextHeavy) {
+          // Text-heavy: include long text fields
+          for (const field of textFieldNames) {
+            const key = Object.keys(data).find(k => k.toLowerCase().includes(field));
+            if (key && data[key] && typeof data[key] === 'string') {
+              parts.push(`[${key}]: ${String(data[key]).substring(0, 4_000)}`);
+            }
           }
         }
+
+        // Include all short fields for both structured and text-heavy
         for (const [key, value] of Object.entries(data)) {
           if (
             !textFieldNames.some(tf => key.toLowerCase().includes(tf)) &&
             !CONFIG.IDENTITY_FIELDS.some(f => key.toLowerCase().includes(f)) &&
-            value != null && typeof value === 'string' && (value as string).length < 200
+            value != null && String(value).length < 500
           ) {
             parts.push(`[${key}]: ${value}`);
           }
@@ -912,7 +920,8 @@ function buildUserPrompt(schema: ObjectTypeSchema, contents: DatasetContent[]): 
     parts.push(`Source: "${ds.datasetName}" — ${ds.rowCount} rows`);
     parts.push(`${'─'.repeat(50)}`);
 
-    if (ds.isTextHeavy && ds.textContent.length > 0) {
+    // Always use textContent (now populated for both structured and text-heavy)
+    if (ds.textContent.length > 0) {
       for (const text of ds.textContent) {
         if (totalChars + text.length > CONFIG.MAX_CONTENT_CHARS) {
           parts.push('\n[... truncated ...]');
@@ -922,6 +931,7 @@ function buildUserPrompt(schema: ObjectTypeSchema, contents: DatasetContent[]): 
         totalChars += text.length;
       }
     } else if (ds.structuredSamples.length > 0) {
+      // Fallback: raw JSON samples (should rarely happen now)
       parts.push('Sample rows:');
       for (const row of ds.structuredSamples.slice(0, 10)) {
         parts.push(`  ${JSON.stringify(row)}`);
