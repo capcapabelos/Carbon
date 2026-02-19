@@ -3006,3 +3006,727 @@
 .wizFooterBtnCreate:disabled {
   opacity: 0.5;
 }
+
+/* ============================================================================
+   ONTOLOGY MANAGER — Foundry-style section table (om* prefix)
+   Used by: LinkTypesSection, ObjectTypesSection, ActionTypesSection, PropertiesSection
+   ============================================================================ */
+
+/* ── Container: fills mainContent area ── */
+
+.omContainer {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ── Header bar: checkbox + title + count | actions ── */
+
+.omHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--ws-border);
+  background: var(--ws-bg-elevated);
+  flex-shrink: 0;
+  min-height: 44px;
+}
+
+.omHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.omHeaderCheckbox {
+  display: flex;
+  align-items: center;
+}
+
+.omCheckbox {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  border: 1.5px solid var(--ws-border-strong);
+  background: transparent;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all 0.1s ease;
+}
+
+.omCheckbox:hover {
+  border-color: #2d72d2;
+}
+
+.omCheckboxChecked {
+  background: #2d72d2;
+  border-color: #2d72d2;
+}
+
+.omHeaderTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text);
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.omHeaderCount {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ws-text-tertiary);
+}
+
+.omHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.omHeaderNewBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 3px;
+  border: none;
+  background: transparent;
+  color: #2d72d2;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.1s ease;
+}
+
+.omHeaderNewBtn:hover {
+  background: rgba(45, 114, 210, 0.06);
+}
+
+.omHeaderNewBtn svg {
+  color: #2d72d2;
+}
+
+.omHeaderIconBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: 3px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.1s ease;
+}
+
+.omHeaderIconBtn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.omHeaderIconBtnActive {
+  background: rgba(45, 114, 210, 0.08);
+  color: #2d72d2;
+}
+
+/* ── Inline search (appears below header when toggled) ── */
+
+.omInlineSearch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--ws-border);
+  background: var(--ws-bg-subtle);
+  flex-shrink: 0;
+  color: var(--ws-text-tertiary);
+}
+
+.omInlineSearchInput {
+  flex: 1;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--ws-text);
+  padding: 4px 0;
+}
+
+.omInlineSearchInput::placeholder {
+  color: var(--ws-text-quaternary);
+}
+
+.omInlineSearchClear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: var(--ws-bg-hover);
+  border-radius: 50%;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.omInlineSearchClear:hover {
+  background: var(--ws-border);
+  color: var(--ws-text);
+}
+
+/* ── Column headers row ── */
+
+.omColHeaders {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 100px 100px 36px;
+  padding: 0 20px;
+  height: 36px;
+  align-items: center;
+  border-bottom: 1px solid var(--ws-border);
+  background: var(--ws-bg);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+}
+
+.omColHeaderName,
+.omColHeaderSource,
+.omColHeaderCardinality,
+.omColHeaderStatus {
+  padding: 0 4px;
+}
+
+.omColHeaderGear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ws-text-quaternary);
+}
+
+/* ── Table body (scrollable) ── */
+
+.omTableBody {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+/* ── Data row ── */
+
+.omRow {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 100px 100px 36px;
+  padding: 0 20px;
+  min-height: 44px;
+  align-items: center;
+  border-bottom: 1px solid var(--ws-border-subtle);
+  font-size: 13px;
+  color: var(--ws-text);
+  transition: background 0.08s ease;
+}
+
+.omRow:hover {
+  background: var(--ws-bg-hover);
+}
+
+.omRow:last-child {
+  border-bottom: none;
+}
+
+.omRowName {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 4px;
+}
+
+.omRowNameInner {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.omRowNameText {
+  font-weight: 500;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.omRowNameSub {
+  font-size: 11px;
+  color: var(--ws-text-quaternary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.omRowSource {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  min-width: 0;
+  padding: 0 4px;
+}
+
+.omRowCardinality {
+  padding: 0 4px;
+  text-align: center;
+}
+
+.omRowStatus {
+  padding: 0 4px;
+}
+
+.omRowGear {
+  width: 36px;
+}
+
+/* ── Link path elements ── */
+
+.omLinkNode {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  color: var(--ws-text);
+  white-space: nowrap;
+}
+
+.omColorDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.omLinkArrow {
+  color: var(--ws-text-quaternary);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.omLinkVerb {
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 11px;
+  color: #BF5AF2;
+  background: rgba(191, 90, 242, 0.06);
+  padding: 1px 5px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.omCode {
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+  background: var(--ws-bg-subtle);
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+
+/* ── Status badges ── */
+
+.omBadgeActive {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(35, 133, 81, 0.08);
+  color: #238551;
+}
+
+.omBadgeArchived {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(107, 114, 128, 0.08);
+  color: var(--ws-text-tertiary);
+}
+
+.omBadgeExperimental {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(245, 158, 11, 0.08);
+  color: #d97706;
+}
+
+/* ── Empty state (centered, inside table body) ── */
+
+.omEmptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 80px 40px;
+  text-align: center;
+  flex: 1;
+}
+
+.omEmptyIcon {
+  color: var(--ws-text-quaternary);
+  opacity: 0.4;
+  margin-bottom: 12px;
+}
+
+.omEmptyTitle {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary);
+  margin: 0;
+}
+
+.omEmptySubtext {
+  font-size: 12.5px;
+  color: var(--ws-text-quaternary);
+  margin-top: 4px;
+}
+
+.omEmptyLink {
+  font-size: 12.5px;
+  color: #2d72d2;
+  margin-top: 4px;
+  cursor: pointer;
+  border: none;
+  background: none;
+  font-family: inherit;
+}
+
+.omEmptyLink:hover {
+  text-decoration: underline;
+}
+
+/* ── Spinner ── */
+
+.omSpinner {
+  width: 24px;
+  height: 24px;
+  border: 2.5px solid var(--ws-border);
+  border-top-color: #2d72d2;
+  border-radius: 50%;
+  animation: omSpin 0.7s linear infinite;
+  margin-bottom: 12px;
+}
+
+@keyframes omSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── ObjectTypesSection extras ── */
+
+.omBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.omRowArchived {
+  opacity: 0.5;
+}
+
+.omRowArchived:hover {
+  opacity: 0.7;
+}
+
+.omNameCell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.omNameText {
+  font-weight: 500;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.omNameSub {
+  font-size: 11px;
+  color: var(--ws-text-quaternary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 200px;
+}
+
+.omCellNum {
+  font-variant-numeric: tabular-nums;
+  color: var(--ws-text-secondary);
+  text-align: center;
+}
+
+.omMuted {
+  color: var(--ws-text-quaternary);
+  font-size: 12px;
+}
+
+.omSourceBadge {
+  font-size: 11px;
+  color: var(--ws-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+  display: inline-block;
+}
+
+/* ── Context menu (ObjectTypesSection) ── */
+
+.omDotsBtn {
+  width: 28px;
+  height: 28px;
+  border-radius: 3px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-quaternary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  transition: all 0.08s ease;
+}
+
+.omDotsBtn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.omContextMenu {
+  position: fixed;
+  z-index: 100;
+  min-width: 180px;
+  padding: 4px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.omContextMenu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  background: none;
+  color: var(--ws-text);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: background 0.08s ease;
+  text-align: left;
+}
+
+.omContextMenu button:hover {
+  background: var(--ws-bg-hover);
+}
+
+.omCtxDanger {
+  color: #c23030 !important;
+}
+
+.omCtxDanger:hover {
+  background: rgba(194, 48, 48, 0.06) !important;
+}
+
+/* ── Toggle (ObjectTypesSection show archived) ── */
+
+.omToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+}
+
+.omToggle input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: #2d72d2;
+  cursor: pointer;
+}
+
+/* ── Foundry-style <table> (used by ObjectTypesSection, LinkTypesSection alt) ── */
+
+.omTableWrap {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.omTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.omTable thead tr {
+  border-bottom: 1px solid var(--ws-border);
+  background: var(--ws-bg);
+}
+
+.omTable th {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.omTable tbody tr {
+  border-bottom: 1px solid var(--ws-border-subtle);
+  cursor: pointer;
+  transition: background 0.08s ease;
+}
+
+.omTable tbody tr:hover {
+  background: var(--ws-bg-hover);
+}
+
+.omTable tbody tr:last-child {
+  border-bottom: none;
+}
+
+.omTable td {
+  padding: 10px 12px;
+  color: var(--ws-text);
+  vertical-align: middle;
+}
+
+.omEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 80px 40px;
+  text-align: center;
+  flex: 1;
+  min-height: 300px;
+}
+
+/* ── Section header (alternative style used by some sections) ── */
+
+.omSectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--ws-border);
+  background: var(--ws-bg-elevated);
+  flex-shrink: 0;
+}
+
+.omSectionTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.omSectionTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text);
+  margin: 0;
+}
+
+.omSectionCount {
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  font-weight: 500;
+}
+
+.omSectionActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.omSearchWrapSmall {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 3px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-input-bg);
+  max-width: 200px;
+}
+
+.omSearchIcon {
+  color: var(--ws-text-quaternary);
+  flex-shrink: 0;
+}
+
+.omSearchInputSmall {
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--ws-text);
+  width: 100%;
+}
+
+.omSearchInputSmall::placeholder {
+  color: var(--ws-text-quaternary);
+}
+
+.omFilterBtn {
+  width: 28px;
+  height: 28px;
+  border-radius: 3px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.08s ease;
+}
+
+.omFilterBtn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+/* ── Link path (inside <table> variant) ── */
+
+.omLinkPath {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+}

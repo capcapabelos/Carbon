@@ -250,23 +250,26 @@ export async function GET(request: NextRequest) {
 
   // If inside a folder, fetch its name for breadcrumb
   let folderName: string | null = null;
-  if (parentId) {
+   let folderParentId: string | null = null;
+   if (parentId) {
     const { data: parentFolder } = await supabaseAdmin
-      .from('project_files')
-      .select('name')
+       .from('project_files')
+       .select('name, parent_id')
       .eq('id', parentId)
-      .single();
-    folderName = parentFolder?.name || null;
-  }
+       .single();
+     folderName = parentFolder?.name || null;
+     folderParentId = parentFolder?.parent_id || null;
+   }
 
-  return NextResponse.json({
-    project,
-    files: files || [],
-    totalFiles: count || 0,
-    pinnedCount: pinnedCount || 0,
-    trashedCount: trashedCount || 0,
-    ...(folderName && { folderName }),
-  });
+   return NextResponse.json({
+     project,
+     files: files || [],
+     totalFiles: count || 0,
+     pinnedCount: pinnedCount || 0,
+     trashedCount: trashedCount || 0,
+     ...(folderName && { folderName }),
+     ...(folderParentId && { folderParentId }),
+   });
 }
 
 // ============================================================================

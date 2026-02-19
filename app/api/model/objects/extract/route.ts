@@ -1,9 +1,12 @@
 // app/api/model/objects/extract/route.ts
 /**
- * Object Extraction API — Enqueue + Poll
+ * Object Extraction API — Enqueue + Poll (v2)
  *
  * POST /api/model/objects/extract
  *   → body: { objectTypeId, datasetIds, userId }
+ *   → FIX: "datasetIds" from the frontend are actually project_files IDs
+ *     (FileBrowserModal returns project_files.id, not datasets.id).
+ *     This route resolves them to real dataset IDs before enqueuing.
  *   → Creates extraction record, enqueues worker, returns { jobId, extractionId }
  *
  * GET /api/model/objects/extract?jobId=xxx
@@ -33,13 +36,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { objectTypeId, datasetIds, userId } = body;
+  const { objectTypeId, datasetIds: rawIds, userId } = body;
 
   if (!objectTypeId || !userId) {
     return NextResponse.json({ error: 'objectTypeId and userId required' }, { status: 400 });
   }
 
-  if (!datasetIds || !Array.isArray(datasetIds) || datasetIds.length === 0) {
+  if (!rawIds || !Array.isArray(rawIds) || rawIds.length === 0) {
     return NextResponse.json({ error: 'At least one datasetId required' }, { status: 400 });
   }
 
@@ -56,13 +59,86 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Object type not found' }, { status: 404 });
     }
 
+    // ─────────────────────────────────────────────────────────────────
+    // RESOLVE IDs: Frontend sends project_files IDs from FileBrowserModal
+    // but the worker needs real dataset IDs from the datasets table.
+    //
+    // Strategy:
+    //   1. Check if any rawIds exist directly in datasets.id
+    //   2. For remaining IDs, check datasets WHERE file_id IN (rawIds)
+    //      (datasets.file_id references project_files.id)
+    //   3. For still-remaining IDs, check datasets WHERE source_id IN (rawIds)
+    //      (some integrations store the external ID as source_id)
+    //   4. Combine all matches
+    // ─────────────────────────────────────────────────────────────────
+
+    const resolvedDatasetIds: Set<string> = new Set();
+    let unresolvedIds = [...rawIds];
+
+    // Step 1: Direct match on datasets.id
+    if (unresolvedIds.length > 0) {
+      const { data: directMatches } = await supabaseAdmin
+        .from('datasets')
+        .select('id')
+        .in('id', unresolvedIds)
+        .eq('user_id', userId);
+
+      for (const d of (directMatches || [])) {
+        resolvedDatasetIds.add(d.id);
+      }
+      unresolvedIds = unresolvedIds.filter(id => !resolvedDatasetIds.has(id));
+    }
+
+    // Step 2: Match on datasets.file_id (project_files.id → datasets)
+    if (unresolvedIds.length > 0) {
+      const { data: fileMatches } = await supabaseAdmin
+        .from('datasets')
+        .select('id, file_id')
+        .in('file_id', unresolvedIds)
+        .eq('user_id', userId);
+
+      const matchedFileIds = new Set<string>();
+      for (const ds of (fileMatches || [])) {
+        resolvedDatasetIds.add(ds.id);
+        if (ds.file_id) matchedFileIds.add(ds.file_id);
+      }
+      unresolvedIds = unresolvedIds.filter(id => !matchedFileIds.has(id));
+    }
+
+    // Step 3: Match on datasets.source_id (external integration IDs)
+    if (unresolvedIds.length > 0) {
+      const { data: sourceMatches } = await supabaseAdmin
+        .from('datasets')
+        .select('id, source_id')
+        .in('source_id', unresolvedIds)
+        .eq('user_id', userId);
+
+      for (const ds of (sourceMatches || [])) {
+        resolvedDatasetIds.add(ds.id);
+      }
+    }
+
+    const finalDatasetIds = Array.from(resolvedDatasetIds);
+
+    if (finalDatasetIds.length === 0) {
+      console.error('[Objects Extract API] No datasets resolved for raw IDs:', rawIds);
+      return NextResponse.json({
+        error: `No datasets found for the selected sources. The items may be files that haven't been ingested as datasets yet. Try selecting datasets directly.`,
+      }, { status: 400 });
+    }
+
+    console.log(
+      `[Objects Extract API] Resolved ${rawIds.length} input IDs → ${finalDatasetIds.length} dataset IDs`,
+      unresolvedIds.length > 0 ? `(${unresolvedIds.length} unresolved)` : ''
+    );
+
     // Create extraction tracking record
     const { data: extraction, error: exError } = await supabaseAdmin
       .from('object_extractions')
       .insert({
         object_type_id: objectTypeId,
         user_id: userId,
-        dataset_ids: datasetIds,
+        dataset_ids: finalDatasetIds,
         status: 'pending',
       })
       .select()
@@ -75,7 +151,7 @@ export async function POST(request: NextRequest) {
       jobType: 'populate-objects',
       userId,
       objectTypeId,
-      datasetIds,
+      datasetIds: finalDatasetIds,
       extractionId: extraction.id,
     };
 
@@ -86,6 +162,7 @@ export async function POST(request: NextRequest) {
       extractionId: extraction.id,
       status: 'queued',
       objectTypeName: objectType.name,
+      datasetsResolved: finalDatasetIds.length,
     });
 
   } catch (err: any) {
@@ -103,7 +180,6 @@ export async function GET(request: NextRequest) {
   const jobId = searchParams.get('jobId');
   const extractionId = searchParams.get('extractionId');
 
-  // Can poll by jobId (BullMQ) or extractionId (DB)
   if (!jobId && !extractionId) {
     return NextResponse.json({ error: 'jobId or extractionId required' }, { status: 400 });
   }

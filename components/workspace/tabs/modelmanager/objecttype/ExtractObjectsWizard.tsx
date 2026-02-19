@@ -1,4 +1,6 @@
-// components/workspace/tabs/modelmanager/objecttype/ExtractObjectsWizard.tsx
+// components/workspace/tabs/modelmanager/objecttype/ExtractObjectsWizard.tsx — v3
+// Changes from v2:
+//   - Review step footer: removed "Extract more" button, only "Done" remains
 'use client';
 
 import React, { useState, useCallback } from 'react';
@@ -81,8 +83,6 @@ export default function ExtractObjectsWizard({
     setError(null);
 
     try {
-      // Extract dataset IDs from selected items
-      // Items can be datasets, files, or pages — the worker handles all
       const datasetIds = selectedSources.map(s => s.id);
 
       const res = await fetch('/api/model/objects/extract', {
@@ -170,7 +170,6 @@ export default function ExtractObjectsWizard({
             {/* ── Step: Select sources ── */}
             {step === 'select' && (
               <div>
-                {/* Selected sources list */}
                 {selectedSources.length > 0 && (
                   <div style={{ marginBottom: 16 }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: '#57606a', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.3px' }}>
@@ -203,7 +202,6 @@ export default function ExtractObjectsWizard({
                   </div>
                 )}
 
-                {/* Browse button */}
                 <button
                   className={`${styles.sectionBtn} ${selectedSources.length === 0 ? styles.sectionBtnPrimary : ''}`}
                   onClick={() => setShowBrowser(true)}
@@ -212,10 +210,7 @@ export default function ExtractObjectsWizard({
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                     <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
                   </svg>
-                  {selectedSources.length === 0
-                    ? 'Browse datasources…'
-                    : 'Add more sources'
-                  }
+                  {selectedSources.length === 0 ? 'Browse datasources…' : 'Add more sources'}
                 </button>
 
                 {selectedSources.length === 0 && (
@@ -288,28 +283,17 @@ export default function ExtractObjectsWizard({
             )}
 
             {step === 'review' && (
-              <>
-                <button
-                  className={styles.wizBtnSecondary}
-                  onClick={() => {
-                    setStep('select');
-                    setResult(null);
-                    setJobId(null);
-                    setSelectedSources([]);
-                  }}
-                >
-                  Extract more
-                </button>
-                <button className={styles.wizBtnPrimary} onClick={onComplete}>
-                  Done
-                </button>
-              </>
+              <button className={styles.wizBtnPrimary} onClick={onComplete}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                Done
+              </button>
             )}
           </div>
         </div>
       </div>
 
-      {/* FileBrowserModal — renders via portal, sits above the wizard */}
       {showBrowser && (
         <FileBrowserModal
           userId={userId}

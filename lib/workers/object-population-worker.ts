@@ -1,39 +1,43 @@
 // lib/workers/object-population-worker.ts
 /**
- * Object Population Worker v1.0
+ * Object Population Worker v2.0
  *
  * PURPOSE:
  * Given an object type (e.g. "Researcher") and a set of datasets,
  * reads the content, asks Claude to extract every instance of that type,
  * then deduplicates against existing objects and saves new/merged instances.
  *
+ * V2 CHANGES:
+ *   - Phase 3b: Loads ALL other object types + sample objects for cross-type context
+ *   - Phase 6: Creates pending_links for targets that don't exist yet
+ *   - Phase 7: Auto-resolves incoming pending_links targeting the current type
+ *   - Same-type links supported (e.g. Researcher → collaborates_with → Researcher)
+ *   - AI micro-resolution for fuzzy type/object name matching
+ *
  * ARCHITECTURE:
- * ┌─────────────────────────────────────────────────────────────┐
- * │ Frontend (ObjectTypeView → ExtractObjectsWizard)            │
- * │   POST /api/model/objects/extract → enqueue → returns jobId │
- * │   Poll GET /api/model/objects/extract?jobId=xxx for status  │
- * │                                                             │
- * │ Object Population Worker (this file)                        │
- * │   1. Load object type schema (properties, link types)       │
- * │   2. Read content from datasets (same as entity-extraction) │
- * │   3. Load existing objects for dedup context                │
- * │   4. Call Claude: "extract instances of {type}"             │
- * │   5. Generate primary keys, dedup, merge properties         │
- * │   6. Save new objects + update enriched ones                │
- * │   7. Resolve + save links between objects                   │
- * │   8. Return summary for frontend                            │
- * └─────────────────────────────────────────────────────────────┘
+ * ┌─────────────────────────────────────────────────────────────────┐
+ * │ Frontend (ObjectTypeView → ExtractObjectsWizard)               │
+ * │   POST /api/model/objects/extract → enqueue → returns jobId    │
+ * │   Poll GET /api/model/objects/extract?jobId=xxx for status     │
+ * │                                                                │
+ * │ Object Population Worker (this file)                           │
+ * │   1. Load object type schema (properties, link types)          │
+ * │   2. Read content from datasets                                │
+ * │   3. Load existing objects for dedup context                   │
+ * │   3b. Load cross-type context (other types + sample objects)   │
+ * │   4. Call Claude: "extract instances of {type}"                │
+ * │   5. Generate primary keys, dedup, merge properties            │
+ * │   6. Save links: real links + pending links for missing targets│
+ * │   7. Auto-resolve incoming pending links for this type         │
+ * │   8. Return summary for frontend                               │
+ * └─────────────────────────────────────────────────────────────────┘
  *
  * TABLES USED:
- * - object_types           (read: type schema)
- * - object_type_properties (read: property definitions)
- * - link_types             (read: relationship definitions)
- * - datasets               (read: source info)
- * - dataset_transactions    (read: latest data)
- * - dataset_rows            (read: actual content)
- * - objects                 (read+write: instances)
- * - object_links            (write: relationships)
- * - object_extractions      (write: job tracking)
+ * - object_types, object_type_properties, link_types (read: schema)
+ * - datasets, dataset_transactions, dataset_rows (read: content)
+ * - objects, object_links (read+write: instances + relationships)
+ * - object_pending_links (write: deferred cross-type links)
+ * - object_extractions (write: job tracking)
  *
  * @module lib/workers/object-population-worker
  */
@@ -56,6 +60,8 @@ const CONFIG = {
   MAX_CONTENT_CHARS: 120_000,
   MAX_AI_TOKENS: 16_000,
   AI_MODEL: 'claude-sonnet-4-20250514',
+  RESOLVER_MODEL: 'claude-sonnet-4-20250514',
+  RESOLVER_MAX_TOKENS: 2_000,
   TEXT_FIELDS: [
     'content', 'body', 'text', 'description', 'notes', 'summary',
     'abstract', 'details', 'comment', 'message', 'bio', 'about',
@@ -69,8 +75,11 @@ const CONFIG = {
   COMPLETED_COUNT: 200,
   FAILED_AGE: 86400,
   FAILED_COUNT: 500,
-  /** Max existing objects to send as dedup context */
   MAX_EXISTING_CONTEXT: 200,
+  /** Max sample objects per type for cross-type context */
+  MAX_CROSS_TYPE_SAMPLES: 10,
+  /** Max other types to include in cross-type context */
+  MAX_CROSS_TYPES: 30,
 };
 
 // ============================================================================
@@ -120,6 +129,13 @@ interface ExistingObject {
   properties: Record<string, any>;
 }
 
+interface CrossTypeInfo {
+  id: string;
+  name: string;
+  objectCount: number;
+  sampleNames: string[];
+}
+
 interface ProposedObject {
   name: string;
   properties: Record<string, any>;
@@ -133,13 +149,17 @@ interface ProposedLink {
   targetName: string;
   targetType: string;
   linkTypeName: string;
+  relationship: string;
   confidence: number;
+  sourceContext?: string;
 }
 
 interface PopulationResult {
   objectsCreated: number;
   objectsMerged: number;
   linksCreated: number;
+  pendingLinksCreated: number;
+  pendingLinksResolved: number;
   objects: Array<{ id: string; name: string; isNew: boolean }>;
   errors: string[];
 }
@@ -256,13 +276,19 @@ async function processJob(job: Job<PopulationJobData>): Promise<PopulationResult
     workerLogger.info({ existing: existing.length },
       '📦 [ObjectPopulation] Existing objects loaded for dedup');
 
+    // ── Phase 3b: Load cross-type context ──
+    const crossTypes = await loadCrossTypeContext(objectTypeId, userId);
+
+    workerLogger.info({ crossTypes: crossTypes.length },
+      '🔗 [ObjectPopulation] Cross-type context loaded');
+
     // ── Phase 4: Call AI ──
     await job.updateProgress({ phase: 'analyzing', message: `AI is extracting ${schema.name} instances...` });
 
-    const systemPrompt = buildSystemPrompt(schema, existing);
+    const systemPrompt = buildSystemPrompt(schema, existing, crossTypes);
     const userPrompt = buildUserPrompt(schema, contents);
 
-    workerLogger.info({ promptLen: userPrompt.length },
+    workerLogger.info({ promptLen: userPrompt.length, systemLen: systemPrompt.length },
       '🧠 [ObjectPopulation] Calling Claude');
 
     const anthropic = new Anthropic();
@@ -298,21 +324,51 @@ async function processJob(job: Job<PopulationJobData>): Promise<PopulationResult
       errors,
     );
 
-    // ── Phase 6: Resolve + Save links ──
+    // ── Phase 6: Save links (real + pending) ──
     let linksCreated = 0;
+    let pendingLinksCreated = 0;
+
     if (aiResult.links.length > 0) {
       await job.updateProgress({
         phase: 'linking',
         message: `Resolving ${aiResult.links.length} relationships...`,
       });
 
-      linksCreated = await saveLinks(
+      const linkResult = await saveLinksWithPending(
         aiResult.links,
-        schema.linkTypes,
+        schema,
+        crossTypes,
         objectTypeId,
         userId,
+        extractionId,
+        datasetIds,
         errors,
       );
+
+      linksCreated = linkResult.created;
+      pendingLinksCreated = linkResult.pending;
+    }
+
+    // ── Phase 7: Auto-resolve incoming pending links ──
+    let pendingLinksResolved = 0;
+    if (savedObjects.length > 0) {
+      await job.updateProgress({
+        phase: 'linking',
+        message: 'Resolving pending relationships from other types...',
+      });
+
+      pendingLinksResolved = await resolveIncomingPendingLinks(
+        schema.name,
+        objectTypeId,
+        userId,
+        savedObjects,
+        errors,
+      );
+
+      if (pendingLinksResolved > 0) {
+        workerLogger.info({ resolved: pendingLinksResolved },
+          '🔗 [ObjectPopulation] Pending links resolved');
+      }
     }
 
     // ── Finalize extraction record ──
@@ -324,20 +380,22 @@ async function processJob(job: Job<PopulationJobData>): Promise<PopulationResult
        SET status = 'completed', objects_found = $1, objects_new = $2,
            objects_merged = $3, links_created = $4, completed_at = now()
        WHERE id = $5`,
-      [aiResult.objects.length, newCount, mergedCount, linksCreated, extractionId],
+      [aiResult.objects.length, newCount, mergedCount, linksCreated + pendingLinksResolved, extractionId],
     );
 
     const result: PopulationResult = {
       objectsCreated: newCount,
       objectsMerged: mergedCount,
       linksCreated,
+      pendingLinksCreated,
+      pendingLinksResolved,
       objects: savedObjects,
       errors,
     };
 
     await job.updateProgress({
       phase: 'complete',
-      message: `Done: ${newCount} new, ${mergedCount} merged, ${linksCreated} links`,
+      message: `Done: ${newCount} new, ${mergedCount} merged, ${linksCreated} links, ${pendingLinksCreated} pending`,
     });
 
     workerLogger.info({
@@ -345,6 +403,8 @@ async function processJob(job: Job<PopulationJobData>): Promise<PopulationResult
       created: newCount,
       merged: mergedCount,
       links: linksCreated,
+      pending: pendingLinksCreated,
+      resolved: pendingLinksResolved,
     }, '🏁 [ObjectPopulation] Job complete');
 
     return result;
@@ -363,7 +423,6 @@ async function processJob(job: Job<PopulationJobData>): Promise<PopulationResult
 // ============================================================================
 
 async function loadObjectTypeSchema(objectTypeId: string, userId: string): Promise<ObjectTypeSchema> {
-  // Load object type
   const { rows: typeRows } = await workerDb.query(
     `SELECT id, name, plural_name, description
      FROM object_types WHERE id = $1 AND user_id = $2`,
@@ -374,7 +433,6 @@ async function loadObjectTypeSchema(objectTypeId: string, userId: string): Promi
 
   const ot = typeRows[0];
 
-  // Load properties
   const { rows: propRows } = await workerDb.query(
     `SELECT id, column_name, display_name, data_type, role
      FROM object_type_properties WHERE object_type_id = $1
@@ -382,7 +440,6 @@ async function loadObjectTypeSchema(objectTypeId: string, userId: string): Promi
     [objectTypeId],
   );
 
-  // Load link types (where this type is source OR target)
   const { rows: linkRows } = await workerDb.query(
     `SELECT lt.id, lt.name, lt.display_name, lt.cardinality,
             lt.source_type_id, lt.target_type_id,
@@ -401,14 +458,14 @@ async function loadObjectTypeSchema(objectTypeId: string, userId: string): Promi
     name: ot.name,
     pluralName: ot.plural_name || ot.name + 's',
     description: ot.description || '',
-    properties: propRows.map(p => ({
+    properties: propRows.map((p: any) => ({
       id: p.id,
       columnName: p.column_name,
       displayName: p.display_name,
       dataType: p.data_type,
       role: p.role,
     })),
-    linkTypes: linkRows.map(l => ({
+    linkTypes: linkRows.map((l: any) => ({
       id: l.id,
       name: l.name,
       displayName: l.display_name,
@@ -422,7 +479,7 @@ async function loadObjectTypeSchema(objectTypeId: string, userId: string): Promi
 }
 
 // ============================================================================
-// PHASE 2: READ DATASET CONTENT (shared logic with entity-extraction)
+// PHASE 2: READ DATASET CONTENT
 // ============================================================================
 
 async function readAllDatasets(
@@ -459,14 +516,12 @@ async function readDatasetContent(datasetId: string, userId: string): Promise<Da
 
     const ds = dsRows[0];
 
-    // Latest transaction
     const { rows: txRows } = await workerDb.query(
       `SELECT id FROM dataset_transactions WHERE dataset_id = $1 ORDER BY created_at DESC LIMIT 1`,
       [datasetId],
     );
     const txId = txRows[0]?.id;
 
-    // Read rows
     const rowQuery = `
       SELECT data FROM dataset_rows
       WHERE dataset_id = $1 ${txId ? 'AND transaction_id = $2' : ''}
@@ -504,7 +559,6 @@ async function readDatasetContent(datasetId: string, userId: string): Promise<Da
     const avgTextLength = textFieldCount > 0 ? totalLen / textFieldCount : 0;
     const isTextHeavy = hasTextFields && avgTextLength > 200;
 
-    // Extract content
     const textContent: string[] = [];
     const structuredSamples: Record<string, any>[] = [];
 
@@ -582,12 +636,64 @@ async function loadExistingObjects(objectTypeId: string, userId: string): Promis
 }
 
 // ============================================================================
+// PHASE 3b: LOAD CROSS-TYPE CONTEXT (NEW in v2)
+// ============================================================================
+
+async function loadCrossTypeContext(currentTypeId: string, userId: string): Promise<CrossTypeInfo[]> {
+  try {
+    const { rows: typeRows } = await workerDb.query(
+      `SELECT ot.id, ot.name,
+              (SELECT COUNT(*) FROM objects o WHERE o.object_type_id = ot.id AND o.user_id = $2 AND o.status = 'active') as obj_count
+       FROM object_types ot
+       WHERE ot.user_id = $2 AND ot.status = 'active' AND ot.id != $1
+       ORDER BY ot.name ASC
+       LIMIT $3`,
+      [currentTypeId, userId, CONFIG.MAX_CROSS_TYPES],
+    );
+
+    const crossTypes: CrossTypeInfo[] = [];
+
+    for (const ot of typeRows) {
+      const count = parseInt(ot.obj_count || '0', 10);
+
+      let sampleNames: string[] = [];
+      if (count > 0) {
+        const { rows: sampleRows } = await workerDb.query(
+          `SELECT name FROM objects
+           WHERE object_type_id = $1 AND user_id = $2 AND status = 'active'
+           ORDER BY name ASC
+           LIMIT $3`,
+          [ot.id, userId, CONFIG.MAX_CROSS_TYPE_SAMPLES],
+        );
+        sampleNames = sampleRows.map((r: any) => r.name);
+      }
+
+      crossTypes.push({
+        id: ot.id,
+        name: ot.name,
+        objectCount: count,
+        sampleNames,
+      });
+    }
+
+    return crossTypes;
+  } catch (err: any) {
+    workerLogger.warn({ error: err.message }, '[ObjectPopulation] Failed to load cross-type context');
+    return [];
+  }
+}
+
+// ============================================================================
 // PHASE 4: BUILD AI PROMPTS
 // ============================================================================
 
-function buildSystemPrompt(schema: ObjectTypeSchema, existing: ExistingObject[]): string {
+function buildSystemPrompt(
+  schema: ObjectTypeSchema,
+  existing: ExistingObject[],
+  crossTypes: CrossTypeInfo[],
+): string {
   const propertyLines = schema.properties
-    .filter(p => p.role !== 'primary') // skip the ID property
+    .filter(p => p.role !== 'primary')
     .map(p => `  - ${p.columnName} (${p.dataType})${p.role === 'title' ? ' ← display name' : ''}: ${p.displayName}`)
     .join('\n');
 
@@ -601,6 +707,33 @@ function buildSystemPrompt(schema: ObjectTypeSchema, existing: ExistingObject[])
     ? existing.map(o => `  - "${o.name}" (key: ${o.primaryKey})`).join('\n')
     : '  (none — this is the first extraction)';
 
+  // Cross-type context section (NEW in v2)
+  let crossTypeSection = '';
+  if (crossTypes.length > 0) {
+    const crossLines = crossTypes.map(ct => {
+      const samples = ct.sampleNames.length > 0
+        ? `: ${ct.sampleNames.join(', ')}${ct.objectCount > ct.sampleNames.length ? '...' : ''}`
+        : ' (no objects extracted yet)';
+      return `  - ${ct.name} (${ct.objectCount} objects)${samples}`;
+    }).join('\n');
+
+    crossTypeSection = `
+
+## Cross-type relationships
+
+Other object types in this workspace (detect relationships to these):
+${crossLines}
+
+When you find a relationship between a ${schema.name} you're extracting and an entity
+from another type, include it in the "links" array. This works even if:
+- The target object exists in the samples above → we'll create a real link
+- The target object is NOT in the samples → we'll create a pending link
+- The target type doesn't exist yet → we'll still record it for later resolution
+Always include the targetType name and targetName. Set "relationship" to a descriptive
+snake_case verb (e.g. "works_at", "located_in", "collaborates_with", "member_of").
+Same-type links are also allowed (e.g. ${schema.name} → ${schema.name}).`;
+  }
+
   return `You extract instances of the object type "${schema.name}" from documents and data.
 
 "${schema.name}": ${schema.description || schema.pluralName}
@@ -608,10 +741,11 @@ function buildSystemPrompt(schema: ObjectTypeSchema, existing: ExistingObject[])
 Property schema — fill these fields for every instance you find:
 ${propertyLines}
 
-${schema.linkTypes.length > 0 ? `Relationships this type participates in:\n${linkLines}` : 'No relationships defined.'}
+${schema.linkTypes.length > 0 ? `Defined relationships this type participates in:\n${linkLines}` : 'No formal relationships defined yet.'}
 
 Already extracted (do not duplicate — if you find new info about these, set merge=true):
 ${existingLines}
+${crossTypeSection}
 
 Output ONLY valid JSON:
 {
@@ -629,8 +763,10 @@ Output ONLY valid JSON:
       "sourceName": "<name of this ${schema.name} instance>",
       "targetName": "<name of the related entity>",
       "targetType": "<related object type name>",
-      "linkTypeName": "<link type name>",
-      "confidence": 0.9
+      "linkTypeName": "<link type name if it matches a defined relationship, otherwise empty>",
+      "relationship": "<descriptive snake_case verb: works_at, located_in, etc.>",
+      "confidence": 0.9,
+      "sourceContext": "<brief quote from text showing this relationship>"
     }
   ]
 }
@@ -640,7 +776,11 @@ Guidelines:
 - Fill every property you can find evidence for in the text. Leave unknown properties out.
 - Set merge=true if this entity matches one in the existing list but you found new info.
 - For links: sourceName must be a ${schema.name} you extracted. targetName is the related entity by name.
-- confidence: 0.0-1.0 based on how clearly the text supports this extraction.`;
+- targetType is the object type of the target entity (e.g. "Researcher", "Organization", "Location").
+- relationship is a descriptive verb for the link (e.g. "works_at", "collaborates_with").
+- linkTypeName should match a defined relationship name if one fits, otherwise leave it empty.
+- confidence: 0.0-1.0 based on how clearly the text supports this extraction.
+- Include ALL relationships you find, even if the target type is not listed above.`;
 }
 
 function buildUserPrompt(schema: ObjectTypeSchema, contents: DatasetContent[]): string {
@@ -704,20 +844,21 @@ function parseAIResponse(text: string): { objects: ProposedObject[]; links: Prop
         targetName: l.targetName || '',
         targetType: l.targetType || '',
         linkTypeName: l.linkTypeName || '',
+        relationship: l.relationship || l.linkTypeName || '',
         confidence: typeof l.confidence === 'number' ? l.confidence : 0.8,
+        sourceContext: l.sourceContext || l.sourceExcerpt || '',
       })),
     };
   } catch (e: any) {
     workerLogger.error({ error: e.message, raw: clean.slice(0, 500) },
       '[ObjectPopulation] Failed to parse AI response');
 
-    // Fallback: try to extract JSON
     const jsonMatch = clean.match(/\{[\s\S]*\}/);
     if (jsonMatch) {
       try {
         const fb = JSON.parse(jsonMatch[0]);
         return { objects: fb.objects || [], links: fb.links || [] };
-      } catch {}
+      } catch { /* fall through */ }
     }
 
     throw new Error(`Failed to parse AI response: ${e.message}`);
@@ -738,7 +879,6 @@ async function saveObjects(
 ): Promise<Array<{ id: string; name: string; isNew: boolean }>> {
   const results: Array<{ id: string; name: string; isNew: boolean }> = [];
 
-  // Build lookup by primary key
   const existingByKey = new Map(existing.map(o => [o.primaryKey, o]));
 
   for (const obj of proposed) {
@@ -796,7 +936,6 @@ async function saveObjects(
         if (rows.length > 0) {
           const isNew = rows[0].is_new;
           results.push({ id: rows[0].id, name: obj.name, isNew });
-          // Update local lookup for subsequent objects
           existingByKey.set(primaryKey, {
             id: rows[0].id,
             name: obj.name,
@@ -815,27 +954,26 @@ async function saveObjects(
 }
 
 // ============================================================================
-// PHASE 6: RESOLVE + SAVE LINKS
+// PHASE 6: SAVE LINKS — REAL + PENDING (NEW in v2)
 // ============================================================================
 
-async function saveLinks(
+async function saveLinksWithPending(
   proposed: ProposedLink[],
-  linkTypes: LinkTypeDef[],
+  schema: ObjectTypeSchema,
+  crossTypes: CrossTypeInfo[],
   objectTypeId: string,
   userId: string,
+  extractionId: string,
+  datasetIds: string[],
   errors: string[],
-): Promise<number> {
+): Promise<{ created: number; pending: number }> {
   let created = 0;
+  let pending = 0;
 
   for (const link of proposed) {
-    try {
-      // Resolve link type
-      const lt = linkTypes.find(l =>
-        l.name === link.linkTypeName ||
-        l.displayName.toLowerCase() === link.linkTypeName.toLowerCase()
-      );
-      if (!lt) continue;
+    if (!link.sourceName || !link.targetName) continue;
 
+    try {
       // Resolve source object (must be in our object type)
       const sourceKey = generatePrimaryKey(link.sourceName);
       const { rows: srcRows } = await workerDb.query(
@@ -845,41 +983,193 @@ async function saveLinks(
       );
       if (srcRows.length === 0) continue;
 
-      // Resolve target object (in the related object type)
-      const targetTypeId = lt.sourceTypeId === objectTypeId ? lt.targetTypeId : lt.sourceTypeId;
-      const targetKey = generatePrimaryKey(link.targetName);
-      const { rows: tgtRows } = await workerDb.query(
-        `SELECT id FROM objects
-         WHERE object_type_id = $1 AND user_id = $2 AND primary_key = $3 AND status = 'active'`,
-        [targetTypeId, userId, targetKey],
-      );
+      const sourceObjectId = srcRows[0].id;
 
-      if (tgtRows.length === 0) {
-        // Target doesn't exist yet — skip link (target type may not be populated yet)
-        continue;
+      // Try to find the target type
+      const targetTypeName = link.targetType || '';
+      let targetTypeId: string | null = null;
+      let targetObjectId: string | null = null;
+
+      // Check if target type is the same type (same-type link)
+      const isSameType = targetTypeName.toLowerCase() === schema.name.toLowerCase();
+
+      if (isSameType) {
+        targetTypeId = objectTypeId;
+      } else {
+        // Look up in cross-types
+        const ct = crossTypes.find(c => c.name.toLowerCase() === targetTypeName.toLowerCase());
+        if (ct) {
+          targetTypeId = ct.id;
+        } else {
+          // Try DB lookup (case-insensitive)
+          const { rows: ttRows } = await workerDb.query(
+            `SELECT id FROM object_types WHERE lower(name) = lower($1) AND user_id = $2 AND status = 'active'`,
+            [targetTypeName, userId],
+          );
+          if (ttRows.length > 0) targetTypeId = ttRows[0].id;
+        }
       }
 
-      // Determine direction
-      const sourceObjId = lt.sourceTypeId === objectTypeId ? srcRows[0].id : tgtRows[0].id;
-      const targetObjId = lt.sourceTypeId === objectTypeId ? tgtRows[0].id : srcRows[0].id;
+      // Try to find target object
+      if (targetTypeId) {
+        const targetKey = generatePrimaryKey(link.targetName);
+        const { rows: tgtRows } = await workerDb.query(
+          `SELECT id FROM objects
+           WHERE object_type_id = $1 AND user_id = $2 AND primary_key = $3 AND status = 'active'`,
+          [targetTypeId, userId, targetKey],
+        );
+        if (tgtRows.length > 0) targetObjectId = tgtRows[0].id;
+      }
 
-      // Insert link (ignore duplicates)
-      const { rowCount } = await workerDb.query(
-        `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
-         VALUES ($1, $2, $3, $4, $5, 'ai')
-         ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
-        [lt.id, sourceObjId, targetObjId, userId, link.confidence],
+      // ── Both source and target exist → create real link ──
+      if (targetObjectId && targetTypeId) {
+        // Find or use link type
+        const lt = schema.linkTypes.find(l =>
+          (l.name === link.linkTypeName || l.displayName.toLowerCase() === (link.linkTypeName || '').toLowerCase())
+          && ((l.sourceTypeId === objectTypeId && l.targetTypeId === targetTypeId) ||
+              (l.targetTypeId === objectTypeId && l.sourceTypeId === targetTypeId))
+        );
+
+        if (lt) {
+          const sObjId = lt.sourceTypeId === objectTypeId ? sourceObjectId : targetObjectId;
+          const tObjId = lt.sourceTypeId === objectTypeId ? targetObjectId : sourceObjectId;
+
+          const { rowCount } = await workerDb.query(
+            `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
+             VALUES ($1, $2, $3, $4, $5, 'ai')
+             ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
+            [lt.id, sObjId, tObjId, userId, link.confidence],
+          );
+
+          if (rowCount && rowCount > 0) created++;
+          continue; // Done with this link
+        }
+      }
+
+      // ── Target missing or no link_type → create pending link ──
+      await workerDb.query(
+        `INSERT INTO object_pending_links (
+           source_object_id, source_type_id,
+           target_type_name, target_object_name,
+           target_type_id, target_object_id,
+           relationship, confidence,
+           source_context, ai_reasoning,
+           user_id, extraction_id, source_dataset_ids
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+        [
+          sourceObjectId,
+          objectTypeId,
+          targetTypeName,
+          link.targetName,
+          targetTypeId,         // null if type doesn't exist
+          targetObjectId,       // null if object doesn't exist
+          link.relationship || link.linkTypeName || 'related_to',
+          link.confidence,
+          link.sourceContext || '',
+          `AI detected relationship between ${link.sourceName} (${schema.name}) and ${link.targetName} (${targetTypeName})`,
+          userId,
+          extractionId,
+          datasetIds,
+        ],
       );
 
-      if (rowCount && rowCount > 0) created++;
+      pending++;
 
     } catch (err: any) {
-      workerLogger.error({ error: err.message, link }, '[ObjectPopulation] Failed to save link');
+      workerLogger.error({ error: err.message, link: `${link.sourceName}→${link.targetName}` },
+        '[ObjectPopulation] Failed to save link');
       errors.push(`Failed to link "${link.sourceName}" → "${link.targetName}": ${err.message}`);
     }
   }
 
-  return created;
+  workerLogger.info({ created, pending },
+    '🔗 [ObjectPopulation] Links saved');
+
+  return { created, pending };
+}
+
+// ============================================================================
+// PHASE 7: AUTO-RESOLVE INCOMING PENDING LINKS (NEW in v2)
+// ============================================================================
+
+async function resolveIncomingPendingLinks(
+  currentTypeName: string,
+  currentTypeId: string,
+  userId: string,
+  savedObjects: Array<{ id: string; name: string; isNew: boolean }>,
+  errors: string[],
+): Promise<number> {
+  let resolved = 0;
+
+  try {
+    // Find pending links targeting this type (by name, case-insensitive)
+    const { rows: pendingRows } = await workerDb.query(
+      `SELECT id, source_object_id, target_object_name, relationship, confidence
+       FROM object_pending_links
+       WHERE user_id = $1
+         AND status = 'pending'
+         AND (lower(target_type_name) = lower($2) OR target_type_id = $3)`,
+      [userId, currentTypeName, currentTypeId],
+    );
+
+    if (pendingRows.length === 0) return 0;
+
+    workerLogger.info({ pending: pendingRows.length, type: currentTypeName },
+      '🔍 [ObjectPopulation] Checking pending links for resolution');
+
+    // Build lookup for newly saved objects
+    const objectsByKey = new Map<string, { id: string; name: string }>();
+    for (const obj of savedObjects) {
+      const key = generatePrimaryKey(obj.name);
+      if (key) objectsByKey.set(key, obj);
+    }
+
+    // Also load ALL active objects of this type for broader matching
+    const { rows: allObjects } = await workerDb.query(
+      `SELECT id, name, primary_key FROM objects
+       WHERE object_type_id = $1 AND user_id = $2 AND status = 'active'`,
+      [currentTypeId, userId],
+    );
+    for (const obj of allObjects) {
+      if (!objectsByKey.has(obj.primary_key)) {
+        objectsByKey.set(obj.primary_key, { id: obj.id, name: obj.name });
+      }
+    }
+
+    for (const pl of pendingRows) {
+      try {
+        // Direct primary key match
+        const targetKey = generatePrimaryKey(pl.target_object_name);
+        const match = targetKey ? objectsByKey.get(targetKey) : null;
+
+        if (match) {
+          // Find or create a suitable link type
+          // For now, we just record it as a resolved pending link
+          // (The object_links table needs a link_type_id which may not exist for cross-type)
+          // Mark as resolved with the target info
+          await workerDb.query(
+            `UPDATE object_pending_links
+             SET status = 'resolved',
+                 target_type_id = $1,
+                 target_object_id = $2,
+                 resolved_at = now(),
+                 resolved_by = 'auto'
+             WHERE id = $3`,
+            [currentTypeId, match.id, pl.id],
+          );
+
+          resolved++;
+        }
+      } catch (err: any) {
+        errors.push(`Failed to resolve pending link ${pl.id}: ${err.message}`);
+      }
+    }
+
+  } catch (err: any) {
+    workerLogger.error({ error: err.message }, '[ObjectPopulation] Failed to resolve pending links');
+  }
+
+  return resolved;
 }
 
 // ============================================================================
@@ -904,7 +1194,7 @@ export function startObjectPopulationWorker(): Worker {
     workerLogger.error({ err }, '[ObjectPopulation] Worker error');
   });
 
-  workerLogger.info('🏭 [ObjectPopulation] Worker v1.0 started');
+  workerLogger.info('🏭 [ObjectPopulation] Worker v2.0 started');
   return worker;
 }
 

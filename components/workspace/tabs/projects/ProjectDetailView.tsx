@@ -227,21 +227,32 @@ export default function ProjectDetailView({
 
   // ── Navigate into folder when coming from global search ──
   const initialFolderHandled = useRef(false);
-  useEffect(() => {
-    if (!initialFolderId || initialFolderHandled.current) return;
-    initialFolderHandled.current = true;
+   useEffect(() => {
+     if (!initialFolderId || initialFolderHandled.current) return;
+     initialFolderHandled.current = true;
 
-    // Fetch folder info to get its name for breadcrumb
-    (async () => {
-      try {
-        const resp = await fetch(`/api/projects?userId=${userId}&projectId=${project.id}&parentId=${initialFolderId}`);
-        if (!resp.ok) return;
-        const data = await resp.json();
-        const folderName = data.folderName || 'Folder';
-        setFolderStack([{ id: initialFolderId, name: folderName }]);
-      } catch {}
-    })();
-  }, [initialFolderId, userId, project.id]);
+     // Walk the parent_id chain upward to build the FULL breadcrumb path
+     // e.g. Sources → Detected Objects (not just Detected Objects)
+     (async () => {
+       try {
+         const chain: Array<{ id: string; name: string }> = [];
+         let currentId: string | null = initialFolderId;
+
+        while (currentId && chain.length < 20) {
+  const resp: Response = await fetch(
+    `/api/projects?userId=${userId}&projectId=${project.id}&parentId=${currentId}`
+  );
+  if (!resp.ok) break;
+  const data: any = await resp.json();
+           chain.unshift({ id: currentId, name: data.folderName || 'Folder' });
+           // Walk up to the parent folder (null = reached project root)
+           currentId = data.folderParentId || null;
+         }
+
+         setFolderStack(chain);
+       } catch {}
+     })();
+   }, [initialFolderId, userId, project.id]);
 
   // Load section data when sidebar changes
   useEffect(() => {
