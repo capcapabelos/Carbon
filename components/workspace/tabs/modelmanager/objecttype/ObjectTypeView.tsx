@@ -8,6 +8,8 @@ import ObjectTypeProperties from './ObjectTypeProperties';
 import ObjectTypeActions from './ObjectTypeActions';
 import ObjectTypeDatasources from './ObjectTypeDatasources';
 import ObjectsList from './ObjectsList';
+import ObjectTypeMapView from '../objects/ObjectTypeMapView';
+import ObjectView from '../objects/ObjectView';
 
 // ═══════════════════════════════════════════════════
 // TYPES
@@ -86,7 +88,7 @@ interface ObjectTypeViewProps {
   onBack: () => void;
 }
 
-type TabId = 'overview' | 'objects';
+type TabId = 'overview' | 'objects' | 'map';
 
 // ═══════════════════════════════════════════════════
 // COMPONENT
@@ -102,6 +104,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack }: ObjectT
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const [selectedObject, setSelectedObject] = useState<{ id: string; name: string } | null>(null);
 
   // ── Fetch all data ──
   const loadData = useCallback(async () => {
@@ -190,10 +193,40 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack }: ObjectT
   const tabs: { id: TabId; label: string; count?: number }[] = [
     { id: 'overview', label: 'Overview' },
     { id: 'objects', label: 'Objects', count: objectCount },
+    { id: 'map', label: 'Map' },
   ];
 
   return (
     <div className={styles.container}>
+      {/* ── If an object is selected, show ObjectView ── */}
+      {selectedObject && objectType ? (
+        <>
+          <div className={styles.topBar}>
+            <button className={styles.backBtn} onClick={onBack}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <polyline points="15 18 9 12 15 6" />
+              </svg>
+              Model
+            </button>
+            <span className={styles.breadcrumb} style={{ cursor: 'pointer' }} onClick={() => setSelectedObject(null)}>
+              / {objectType.name}
+            </span>
+            <span className={styles.breadcrumb}>/ {selectedObject.name}</span>
+          </div>
+          <div style={{ flex: 1, overflow: 'hidden' }}>
+            <ObjectView
+              objectId={selectedObject.id}
+              objectName={selectedObject.name}
+              objectTypeName={objectType.name}
+              objectTypeColor={objectType.color}
+              objectTypeId={objectType.id}
+              userId={userId}
+              onBack={() => setSelectedObject(null)}
+            />
+          </div>
+        </>
+      ) : (
+        <>
       {/* Top bar */}
       <div className={styles.topBar}>
         <button className={styles.backBtn} onClick={onBack}>
@@ -227,13 +260,12 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack }: ObjectT
           {activeTab === 'overview' && (
             <>
               <ObjectTypeOverview
-     objectType={objectType}
-     properties={properties}
-    linkTypes={linkTypes}
-     objectCount={objectCount}
-     userId={userId}
-   />
-   
+  objectType={objectType}
+  properties={properties}
+  linkTypes={linkTypes}
+  objectCount={objectCount}
+  userId={userId}
+/>
 
               <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <ObjectTypeProperties properties={properties} />
@@ -258,10 +290,25 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack }: ObjectT
               userId={userId}
               onCountChange={setObjectCount}
               onExtractComplete={refreshObjectCount}
+              onSelectObject={(obj: { id: string; name: string }) => setSelectedObject(obj)}
             />
+          )}
+
+          {activeTab === 'map' && (
+            <div style={{ flex: 1, minHeight: 500 }}>
+              <ObjectTypeMapView
+                objectTypeId={objectTypeId}
+                objectTypeName={objectType.name}
+                objectTypeColor={objectType.color}
+                userId={userId}
+                onSelectObject={(obj) => setSelectedObject(obj)}
+              />
+            </div>
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

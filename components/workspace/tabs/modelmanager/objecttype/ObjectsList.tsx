@@ -5,7 +5,6 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import styles from './objecttype.module.css';
 import type { PropertyData, ObjectData } from './ObjectTypeView';
 import ExtractObjectsWizard from './ExtractObjectsWizard';
-import ObjectDetail from './ObjectDetail';
 
 interface Props {
   objectTypeId: string;
@@ -15,17 +14,10 @@ interface Props {
   userId: string;
   onCountChange?: (count: number) => void;
   onExtractComplete?: () => void;
+  onSelectObject?: (obj: { id: string; name: string }) => void;
 }
 
 const PAGE_SIZE = 50;
-
-// Foundry sparkle icon
-const SparkleIcon = ({ size = 14 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-    <path d="M12 3v2M12 19v2M4.93 4.93l1.41 1.41M16.24 16.24l1.41 1.41M3 12h2M19 12h2M4.93 19.07l1.41-1.41M16.24 7.76l1.41-1.41" />
-    <circle cx="12" cy="12" r="4" />
-  </svg>
-);
 
 export default function ObjectsList({
   objectTypeId,
@@ -35,6 +27,7 @@ export default function ObjectsList({
   userId,
   onCountChange,
   onExtractComplete,
+  onSelectObject,
 }: Props) {
   const [objects, setObjects] = useState<ObjectData[]>([]);
   const [total, setTotal] = useState(0);
@@ -44,14 +37,16 @@ export default function ObjectsList({
   const [error, setError] = useState<string | null>(null);
   const searchTimer = useRef<NodeJS.Timeout | null>(null);
 
+  // Wizard + Detail states
   const [showWizard, setShowWizard] = useState(false);
-  const [selectedObject, setSelectedObject] = useState<ObjectData | null>(null);
 
+  // ── Visible columns: title + up to 3 more ──
   const titleProp = properties.find(p => p.role === 'title');
   const displayProps = properties
     .filter(p => p.role !== 'primary' && p.role !== 'title' && p.enabled)
     .slice(0, 3);
 
+  // ── Fetch objects ──
   const loadObjects = useCallback(async (pageNum: number, searchTerm: string) => {
     setLoading(true);
     setError(null);
@@ -77,14 +72,21 @@ export default function ObjectsList({
     }
   }, [objectTypeId, userId, onCountChange]);
 
-  useEffect(() => { loadObjects(page, search); }, [page, loadObjects]);
+  useEffect(() => {
+    loadObjects(page, search);
+  }, [page, loadObjects]);
 
+  // ── Debounced search ──
   const handleSearch = (value: string) => {
     setSearch(value);
     if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => { setPage(1); loadObjects(1, value); }, 300);
+    searchTimer.current = setTimeout(() => {
+      setPage(1);
+      loadObjects(1, value);
+    }, 300);
   };
 
+  // ── After extraction completes ──
   const handleExtractionDone = () => {
     setShowWizard(false);
     setPage(1);
@@ -92,6 +94,7 @@ export default function ObjectsList({
     onExtractComplete?.();
   };
 
+  // ── Manual create ──
   const handleManualCreate = async () => {
     const name = window.prompt(`New ${objectTypeName} name:`);
     if (!name?.trim()) return;
@@ -107,6 +110,7 @@ export default function ObjectsList({
     }
   };
 
+  // ── Delete handler ──
   const handleDelete = async (id: string) => {
     try {
       await fetch('/api/model/objects', {
@@ -114,15 +118,16 @@ export default function ObjectsList({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, userId }),
       });
-      setSelectedObject(null);
       loadObjects(page, search);
     } catch (err) {
       console.error('[ObjectsList] Delete error:', err);
     }
   };
 
+  // ── Pagination ──
   const totalPages = Math.ceil(total / PAGE_SIZE);
 
+  // ── Helpers ──
   const confBadge = (confidence: number) => {
     const dotClass = confidence >= 0.8 ? styles.confHigh : confidence >= 0.5 ? styles.confMed : styles.confLow;
     return (
@@ -160,7 +165,9 @@ export default function ObjectsList({
               className={`${styles.sectionBtn} ${styles.sectionBtnPrimary}`}
               onClick={() => setShowWizard(true)}
             >
-              <SparkleIcon size={12} />
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d="M12 2l1.09 3.41L16 4l-1.41 2.91L18 8l-3.41 1.09L16 12l-2.91-1.41L12 14l-1.09-3.41L8 12l1.41-2.91L6 8l3.41-1.09L8 4l2.91 1.41z" />
+              </svg>
               Extract from AI
             </button>
           </div>
@@ -199,25 +206,27 @@ export default function ObjectsList({
               </button>
             </div>
           ) : objects.length === 0 ? (
-            /* ── Empty state — fully centered ── */
-            <div className={styles.sectionEmpty} style={{ padding: '56px 24px' }}>
-              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#d0d7de" strokeWidth="1" strokeLinecap="round" style={{ marginBottom: 12 }}>
-                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-                <line x1="12" y1="22.08" x2="12" y2="12" />
-              </svg>
-              <div style={{ fontSize: 15, fontWeight: 600, color: '#24292f', marginBottom: 6 }}>
+            <div className={styles.sectionEmpty} style={{ padding: '48px 16px' }}>
+              <div className={styles.sectionEmptyIcon}>
+                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#d0d7de" strokeWidth="1.2" strokeLinecap="round">
+                  <rect x="3" y="3" width="18" height="18" rx="3" />
+                  <path d="M9 3v18M3 9h18" />
+                </svg>
+              </div>
+              <div style={{ fontSize: 15, fontWeight: 500, color: '#24292f', marginBottom: 4 }}>
                 No {objectTypeName.toLowerCase()} objects yet
               </div>
-              <div style={{ maxWidth: 360, lineHeight: 1.5, marginBottom: 20 }}>
+              <div style={{ maxWidth: 340, lineHeight: 1.5 }}>
                 Create objects manually or extract them from your data using AI.
               </div>
               <button
                 className={`${styles.sectionBtn} ${styles.sectionBtnPrimary}`}
-                style={{ padding: '10px 24px', fontSize: 13 }}
+                style={{ marginTop: 16, padding: '8px 20px', fontSize: 13 }}
                 onClick={() => setShowWizard(true)}
               >
-                <SparkleIcon size={14} />
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <path d="M12 2l1.09 3.41L16 4l-1.41 2.91L18 8l-3.41 1.09L16 12l-2.91-1.41L12 14l-1.09-3.41L8 12l1.41-2.91L6 8l3.41-1.09L8 4l2.91 1.41z" />
+                </svg>
                 Extract from AI
               </button>
             </div>
@@ -235,7 +244,7 @@ export default function ObjectsList({
                   </thead>
                   <tbody>
                     {objects.map(obj => (
-                      <tr key={obj.id} onClick={() => setSelectedObject(obj)}>
+                      <tr key={obj.id} onClick={() => onSelectObject?.({ id: obj.id, name: obj.name })} style={{ cursor: 'pointer' }}>
                         <td><span className={styles.objName}>{obj.name}</span></td>
                         {displayProps.map(p => (
                           <td key={p.id}>
@@ -268,6 +277,7 @@ export default function ObjectsList({
         </div>
       </div>
 
+      {/* Extract Objects Wizard Modal */}
       {showWizard && (
         <ExtractObjectsWizard
           objectTypeId={objectTypeId}
@@ -275,18 +285,6 @@ export default function ObjectsList({
           userId={userId}
           onClose={() => setShowWizard(false)}
           onComplete={handleExtractionDone}
-        />
-      )}
-
-      {selectedObject && (
-        <ObjectDetail
-          object={selectedObject}
-          objectTypeName={objectTypeName}
-          objectTypeColor={objectTypeColor || '#2d72d2'}
-          properties={properties}
-          userId={userId}
-          onClose={() => setSelectedObject(null)}
-          onDelete={handleDelete}
         />
       )}
     </>

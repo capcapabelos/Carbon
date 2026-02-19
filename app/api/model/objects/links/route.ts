@@ -129,18 +129,21 @@ export async function GET(request: NextRequest) {
       objectIds.add(l.target_object_id);
     }
 
-    const objectNameMap = new Map<string, { name: string; typeName: string; typeId: string }>();
+    const objectNameMap = new Map<string, { name: string; typeName: string; typeId: string; typeColor: string; properties: Record<string, any> }>();
     if (objectIds.size > 0) {
       const { data: objData } = await supabaseAdmin
         .from('objects')
-        .select('id, name, object_type_id, object_types!inner(name)')
+        .select('id, name, properties, object_type_id, object_types!inner(name, color)')
         .in('id', Array.from(objectIds));
 
       for (const obj of objData || []) {
+        const ot = (obj as any).object_types;
         objectNameMap.set(obj.id, {
           name: obj.name,
-          typeName: (obj as any).object_types?.name || '',
+          typeName: ot?.name || '',
           typeId: obj.object_type_id,
+          typeColor: ot?.color || '#2d72d2',
+          properties: obj.properties || {},
         });
       }
     }
@@ -160,6 +163,8 @@ export async function GET(request: NextRequest) {
         otherObjectName: other?.name || 'Unknown',
         otherTypeName: other?.typeName || '',
         otherTypeId: other?.typeId || '',
+        otherTypeColor: other?.typeColor || '#2d72d2',
+        otherProperties: other?.properties || {},
         confidence: l.confidence,
         createdAt: l.created_at,
         createdBy: l.created_by,

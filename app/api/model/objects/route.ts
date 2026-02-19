@@ -35,16 +35,36 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const objectTypeId = searchParams.get('objectTypeId');
   const userId = searchParams.get('userId');
+  const objectId = searchParams.get('objectId');
   const search = searchParams.get('search') || '';
   const page = parseInt(searchParams.get('page') || '1', 10);
   const limit = Math.min(parseInt(searchParams.get('limit') || '50', 10), 200);
   const offset = (page - 1) * limit;
 
-  if (!objectTypeId || !userId) {
-    return NextResponse.json({ error: 'objectTypeId and userId required' }, { status: 400 });
+  if (!userId) {
+    return NextResponse.json({ error: 'userId required' }, { status: 400 });
   }
 
   try {
+    // ── Single object fetch ──
+    if (objectId) {
+      const { data: obj, error } = await supabaseAdmin
+        .from('objects')
+        .select('*')
+        .eq('id', objectId)
+        .eq('user_id', userId)
+        .single();
+
+      if (error || !obj) {
+        return NextResponse.json({ error: 'Object not found' }, { status: 404 });
+      }
+
+      return NextResponse.json({ object: obj });
+    }
+
+    if (!objectTypeId) {
+      return NextResponse.json({ error: 'objectTypeId required' }, { status: 400 });
+    }
     let query = supabaseAdmin
       .from('objects')
       .select('*', { count: 'exact' })
