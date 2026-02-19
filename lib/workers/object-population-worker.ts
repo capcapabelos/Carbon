@@ -299,12 +299,16 @@ async function processJob(job: Job<PopulationJobData>): Promise<PopulationResult
       '🧠 [ObjectPopulation] Calling Claude');
 
     const anthropic = new Anthropic();
-    const response = await anthropic.messages.create({
+
+    // Use streaming to avoid SDK timeout with high max_tokens
+    const stream = anthropic.messages.stream({
       model: CONFIG.AI_MODEL,
       max_tokens: CONFIG.MAX_AI_TOKENS,
       system: systemPrompt,
       messages: [{ role: 'user', content: userPrompt }],
     });
+
+    const response = await stream.finalMessage();
 
     const textBlock = response.content.find(b => b.type === 'text');
     if (!textBlock || textBlock.type !== 'text') throw new Error('AI returned no text response');
