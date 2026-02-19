@@ -1,16 +1,18 @@
 // app/api/model/objects/extract/route.ts
 /**
- * Object Extraction API — Enqueue + Poll (v2)
+ * Object Extraction API — Enqueue + Poll
  *
  * POST /api/model/objects/extract
- *   → body: { objectTypeId, datasetIds, userId }
- *   → FIX: "datasetIds" from the frontend are actually project_files IDs
- *     (FileBrowserModal returns project_files.id, not datasets.id).
+ *   → body: { objectTypeId, datasetIds, userId, saveLocation? }
+ *   → "datasetIds" from frontend are project_files IDs (FileBrowserModal).
  *     This route resolves them to real dataset IDs before enqueuing.
  *   → Creates extraction record, enqueues worker, returns { jobId, extractionId }
  *
  * GET /api/model/objects/extract?jobId=xxx
  *   → Poll worker status → returns { status, progress, result }
+ *
+ * GET /api/model/objects/extract?extractionId=xxx
+ *   → Fallback: read from object_extractions table
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -36,7 +38,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { objectTypeId, datasetIds: rawIds, userId } = body;
+  const { objectTypeId, datasetIds: rawIds, userId, saveLocation } = body;
 
   if (!objectTypeId || !userId) {
     return NextResponse.json({ error: 'objectTypeId and userId required' }, { status: 400 });
@@ -146,13 +148,14 @@ export async function POST(request: NextRequest) {
 
     if (exError) throw exError;
 
-    // Enqueue worker job
+    // Enqueue worker job — include saveLocation for project_files integration
     const jobData: PopulationJobData = {
       jobType: 'populate-objects',
       userId,
       objectTypeId,
       datasetIds: finalDatasetIds,
       extractionId: extraction.id,
+      saveLocation: saveLocation || null,
     };
 
     const jobId = await enqueuePopulation(jobData);

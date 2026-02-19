@@ -92,6 +92,12 @@ export interface PopulationJobData {
   objectTypeId: string;
   datasetIds: string[];
   extractionId: string;
+  saveLocation?: {
+    projectId: string;
+    projectName?: string;
+    folderId: string | null;
+    folderName: string;
+  } | null;
 }
 
 interface ObjectTypeSchema {
@@ -99,6 +105,7 @@ interface ObjectTypeSchema {
   name: string;
   pluralName: string;
   description: string;
+  color: string;
   properties: PropertyDef[];
   linkTypes: LinkTypeDef[];
 }
@@ -375,6 +382,115 @@ async function processJob(job: Job<PopulationJobData>): Promise<PopulationResult
     const newCount = savedObjects.filter(o => o.isNew).length;
     const mergedCount = savedObjects.filter(o => !o.isNew).length;
 
+    // ── Phase 5b: Save new objects to project_files ──
+    if (newCount > 0) {
+      try {
+        let parentFileId: string | null = null;
+        let targetProjectId: string | null = null;
+
+        // Check if saveLocation was passed via job data
+        if (job.data.saveLocation?.projectId) {
+          targetProjectId = job.data.saveLocation.projectId;
+
+          // Find the output folder created by the wizard
+          const folderName = job.data.saveLocation.folderName || `${schema.name} Objects`;
+          const { rows: folderRows } = await workerDb.query(
+            `SELECT id FROM project_files
+             WHERE user_id = $1
+               AND project_id = $2
+               AND type = 'folder'
+               AND name = $3
+             ORDER BY created_at DESC LIMIT 1`,
+            [userId, targetProjectId, folderName],
+          );
+
+          if (folderRows.length > 0) {
+            parentFileId = folderRows[0].id;
+          } else {
+            // Folder doesn't exist yet — create it
+            const { rows: newFolder } = await workerDb.query(
+              `INSERT INTO project_files (project_id, user_id, parent_id, name, type, url, source_id, metadata)
+               VALUES ($1, $2, $3, $4, 'folder', '', '', $5::jsonb)
+               RETURNING id`,
+              [
+                targetProjectId,
+                userId,
+                job.data.saveLocation.folderId || null,
+                folderName,
+                JSON.stringify({ autoCreated: true, objectTypeId, extractionId }),
+              ],
+            );
+            if (newFolder.length > 0) parentFileId = newFolder[0].id;
+          }
+        }
+
+        // Fallback: use object_type's project_file as parent
+        if (!targetProjectId) {
+          const { rows: otFileRows } = await workerDb.query(
+            `SELECT id, project_id FROM project_files
+             WHERE user_id = $1
+               AND type = 'object_type'
+               AND (metadata->>'objectTypeId')::text = $2
+             LIMIT 1`,
+            [userId, objectTypeId],
+          );
+          if (otFileRows.length > 0) {
+            parentFileId = otFileRows[0].id;
+            targetProjectId = otFileRows[0].project_id;
+          }
+        }
+
+        if (targetProjectId) {
+          const newObjects = savedObjects.filter(o => o.isNew);
+
+          for (let i = 0; i < newObjects.length; i += 50) {
+            const chunk = newObjects.slice(i, i + 50);
+            const values: any[] = [];
+            const placeholders = chunk.map((obj, idx) => {
+              const base = idx * 7;
+              values.push(
+                targetProjectId,
+                userId,
+                parentFileId,
+                obj.name || 'Unnamed object',
+                'object',
+                obj.id,
+                JSON.stringify({
+                  objectId: obj.id,
+                  objectTypeId,
+                  objectTypeName: schema.name,
+                  color: schema.color || '#2d72d2',
+                  extractionId,
+                }),
+              );
+              return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}::jsonb)`;
+            }).join(', ');
+
+            await workerDb.query(
+              `INSERT INTO project_files (project_id, user_id, parent_id, name, type, source_id, metadata)
+               VALUES ${placeholders}
+               ON CONFLICT DO NOTHING`,
+              values,
+            );
+          }
+
+          workerLogger.info(
+            { count: newCount, parentFileId, projectId: targetProjectId },
+            '📁 [ObjectPopulation] Objects saved to project_files',
+          );
+        } else {
+          workerLogger.warn(
+            '[ObjectPopulation] No project context found — objects created in objects table only',
+          );
+        }
+      } catch (pfErr: any) {
+        workerLogger.warn(
+          { error: pfErr.message },
+          '[ObjectPopulation] Failed to save to project_files (non-fatal)',
+        );
+      }
+    }
+
     await workerDb.query(
       `UPDATE object_extractions
        SET status = 'completed', objects_found = $1, objects_new = $2,
@@ -424,7 +540,7 @@ async function processJob(job: Job<PopulationJobData>): Promise<PopulationResult
 
 async function loadObjectTypeSchema(objectTypeId: string, userId: string): Promise<ObjectTypeSchema> {
   const { rows: typeRows } = await workerDb.query(
-    `SELECT id, name, plural_name, description
+    `SELECT id, name, plural_name, description, color
      FROM object_types WHERE id = $1 AND user_id = $2`,
     [objectTypeId, userId],
   );
@@ -458,6 +574,7 @@ async function loadObjectTypeSchema(objectTypeId: string, userId: string): Promi
     name: ot.name,
     pluralName: ot.plural_name || ot.name + 's',
     description: ot.description || '',
+    color: ot.color || '#2d72d2',
     properties: propRows.map((p: any) => ({
       id: p.id,
       columnName: p.column_name,
