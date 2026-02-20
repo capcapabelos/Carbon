@@ -1,7 +1,7 @@
 // components/workspace/tabs/modelmanager/objecttype/ObjectTypeView.tsx
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import styles from './objecttype.module.css';
 import ObjectTypeOverview from './ObjectTypeOverview';
 import ObjectTypeProperties from './ObjectTypeProperties';
@@ -106,6 +106,15 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack }: ObjectT
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [selectedObject, setSelectedObject] = useState<{ id: string; name: string } | null>(null);
 
+  // ── Detect if this object type has geo properties (for dynamic map) ──
+  const hasGeoProperties = useMemo(() => {
+    if (properties.length === 0) return false;
+    const geoPatterns = ['geo_latitude', 'geo_longitude', 'latitude', 'longitude', 'lat', 'lng', 'lon', 'coordinates', 'coords', 'location'];
+    return properties.some(p =>
+      geoPatterns.some(pat => (p.column_name || '').toLowerCase().includes(pat))
+    );
+  }, [properties]);
+
   // ── Fetch all data ──
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -193,7 +202,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack }: ObjectT
   const tabs: { id: TabId; label: string; count?: number }[] = [
     { id: 'overview', label: 'Overview' },
     { id: 'objects', label: 'Objects', count: objectCount },
-    { id: 'map', label: 'Map' },
+    ...(hasGeoProperties ? [{ id: 'map' as TabId, label: 'Map' }] : []),
   ];
 
   return (
@@ -266,6 +275,19 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack }: ObjectT
   objectCount={objectCount}
   userId={userId}
 />
+
+              {/* Dynamic map — appears if object type has geo properties */}
+              {objectCount > 0 && hasGeoProperties && (
+                <div style={{ marginTop: 20 }}>
+                  <ObjectTypeMapView
+                    objectTypeId={objectTypeId}
+                    objectTypeName={objectType.name}
+                    objectTypeColor={objectType.color}
+                    userId={userId}
+                    onSelectObject={(obj) => setSelectedObject(obj)}
+                  />
+                </div>
+              )}
 
               <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <ObjectTypeProperties properties={properties} />

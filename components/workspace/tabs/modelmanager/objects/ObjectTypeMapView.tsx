@@ -54,6 +54,17 @@ interface LinkArc {
   color: string;
 }
 
+interface PositionFrame {
+  objectId: string;
+  objectName?: string;
+  objectTypeId: string;
+  lat: number;
+  lng: number;
+  speed?: number;
+  heading?: number;
+  timestamp: number;
+}
+
 export interface ObjectTypeMapViewProps {
   objectTypeId: string;
   objectTypeName: string;
@@ -366,6 +377,44 @@ export default function ObjectTypeMapView({
     load();
   }, [objectTypeId, userId]);
 
+  // ── Poll real-time positions from API (every 3s if available) ──
+  const livePositions = useRef<Map<string, { lat: number; lng: number; speed?: number; heading?: number }>>(new Map());
+  const [hasLiveData, setHasLiveData] = useState(false);
+
+  useEffect(() => {
+    if (entities.length === 0) return;
+    let cancelled = false;
+
+    const pollPositions = async () => {
+      try {
+        const res = await fetch(
+          `/api/model/objects/positions?objectTypeId=${objectTypeId}&userId=${userId}`
+        );
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        const frames: PositionFrame[] = data.frames || [];
+
+        if (frames.length > 0) {
+          for (const f of frames) {
+            livePositions.current.set(f.objectId, {
+              lat: f.lat, lng: f.lng,
+              speed: f.speed, heading: f.heading,
+            });
+          }
+          setHasLiveData(true);
+          setAnimTick(t => t + 1); // Trigger re-render
+        }
+      } catch { /* silent — positions API may not have data */ }
+    };
+
+    // Initial poll
+    pollPositions();
+    // Poll every 3 seconds
+    const interval = setInterval(pollPositions, 3000);
+
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [objectTypeId, userId, entities.length]);
+
   // ── Animation loop for objects with trails ──
   const hasTrails = useMemo(() => entities.some(e => e.trail && e.trail.length >= 2), [entities]);
 
@@ -383,20 +432,29 @@ export default function ObjectTypeMapView({
     return () => { if (animRef.current) cancelAnimationFrame(animRef.current); };
   }, [hasTrails]);
 
-  // Animated entity positions
+  // Animated entity positions — live data takes priority over trail simulation
   const animatedEntities = useMemo(() => {
-    if (!hasTrails) return entities;
     const now = Date.now();
     return entities.map(e => {
-      if (!e.trail || e.trail.length < 2) return e;
-      // Each entity cycles through its trail over 60 seconds, with offset by hash
-      const hash = e.id.split('').reduce((a, c) => a + c.charCodeAt(0), 0);
-      const cycleDuration = 60000; // 60 seconds per full trail
-      const progress = ((now + hash * 1000) % cycleDuration) / cycleDuration;
-      const pos = interpolateTrail(e.trail, progress);
-      return { ...e, animLat: pos.lat, animLng: pos.lng };
+      // Priority 1: Live position data from real-time API
+      const live = livePositions.current.get(e.id);
+      if (live) {
+        return { ...e, animLat: live.lat, animLng: live.lng, speed: live.speed, heading: live.heading };
+      }
+
+      // Priority 2: Trail-based simulation
+      if (e.trail && e.trail.length >= 2) {
+        const hash = e.id.split('').reduce((a, c) => a + c.charCodeAt(0), 0);
+        const cycleDuration = 60000;
+        const progress = ((now + hash * 1000) % cycleDuration) / cycleDuration;
+        const pos = interpolateTrail(e.trail, progress);
+        return { ...e, animLat: pos.lat, animLng: pos.lng };
+      }
+
+      // Priority 3: Static position
+      return e;
     });
-  }, [entities, hasTrails, animTick]);
+  }, [entities, hasTrails, hasLiveData, animTick]);
 
   // Entity lookup for arcs
   const entityMap = useMemo(() => {
@@ -721,7 +779,8 @@ export default function ObjectTypeMapView({
           display: 'flex', gap: 12,
         }}>
           <span>{entities.length} objects</span>
-          {hasTrails && <span style={{ color: objectTypeColor }}>● live</span>}
+          {hasLiveData && <span style={{ color: '#4ade80' }}>● live</span>}
+          {hasTrails && !hasLiveData && <span style={{ color: objectTypeColor }}>● simulated</span>}
         </div>
       </div>
 

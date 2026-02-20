@@ -870,14 +870,10 @@ Same-type links are also allowed (e.g. ${schema.name} → ${schema.name}).`;
 Property schema — fill these fields for every instance you find:
 ${propertyLines}
 
-IMPORTANT — Geolocation: For EVERY object you extract, also include these two extra properties:
-  - geo_latitude (number): The latitude of this entity. Estimate from context if not explicit.
-  - geo_longitude (number): The longitude of this entity. Estimate from context if not explicit.
-  For people: use their workplace/institution/city coordinates.
-  For organizations: use their headquarters or known location.
-  For events: use where they took place.
-  For species/animals: use their primary habitat or observation location.
-  If truly unknown, omit them. But try your best — even a city-level estimate is valuable.
+If geo_latitude and geo_longitude are in the schema above, populate them with the best
+coordinates you can infer from context (city-level estimates are fine). Use your knowledge
+of real-world geography — for people use their known city/institution, for places use
+actual coordinates, for organizations use HQ location, for tracked assets use base location.
 
 ${schema.linkTypes.length > 0 ? `Defined relationships this type participates in:\n${linkLines}` : 'No formal relationships defined yet.'}
 

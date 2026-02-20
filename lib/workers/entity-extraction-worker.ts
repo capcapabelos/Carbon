@@ -330,7 +330,7 @@ async function processJob(job: Job<ExtractionJobData>): Promise<ExtractionResult
   // ── Phase 2: Build prompt and call AI ───────────────────────────
   await job.updateProgress({
     phase: 'analyzing',
-    message: 'AI is analyzing content for entities. This may take a few moments.',
+    message: 'AI is analyzing content for entities...',
   });
 
   const prompt = buildExtractionPrompt(datasetContents, detectionConfig);
@@ -593,19 +593,20 @@ async function readDatasetContent(
 // ============================================================================
 
 function buildSystemPrompt(config: DetectionConfig): string {
-  return `You are a Named Entity Recognition (NER) engine. You read documents and structured data, then extract every concrete, named entity you find — grouping them into meaningful types.
+  return `You are an entity type extraction engine. You read documents and structured data, then identify the distinct categories of real-world entities present in the content.
+
+Each entity type becomes an object type — a structural definition with properties that describe instances of that type.
 
 Output ONLY valid JSON. No markdown, no backticks, no commentary.
 
-JSON structure:
 {
   "objectTypes": [
     {
       "tempId": "temp_1",
-      "name": "<specific type name>",
-      "pluralName": "<plural>",
-      "description": "<what this type represents based on the content>",
-      "color": "<hex>",
+      "name": "Researcher",
+      "pluralName": "Researchers",
+      "description": "Scientists and academics studying bird migration mentioned across the documents",
+      "color": "#2d72d2",
       "datasetId": "<from input>",
       "datasetName": "<from input>",
       "sourceService": "<from input>",
@@ -614,11 +615,17 @@ JSON structure:
       "titleColumn": "name",
       "properties": [
         { "columnName": "id", "displayName": "ID", "dataType": "Text", "rawType": "text", "role": "primary", "enabled": true, "searchable": false },
-        { "columnName": "name", "displayName": "Name", "dataType": "Text", "rawType": "text", "role": "title", "enabled": true, "searchable": true },
-        { "columnName": "<attr>", "displayName": "<Attr>", "dataType": "Text|Number|Date|Boolean", "rawType": "<type>", "role": null, "enabled": true, "searchable": true }
+        { "columnName": "name", "displayName": "Full Name", "dataType": "Text", "rawType": "text", "role": "title", "enabled": true, "searchable": true },
+        { "columnName": "affiliation", "displayName": "Affiliation", "dataType": "Text", "rawType": "text", "role": null, "enabled": true, "searchable": true },
+        { "columnName": "specialization", "displayName": "Specialization", "dataType": "Text", "rawType": "text", "role": null, "enabled": true, "searchable": true },
+        { "columnName": "nationality", "displayName": "Nationality", "dataType": "Text", "rawType": "text", "role": null, "enabled": true, "searchable": true },
+        { "columnName": "role", "displayName": "Role", "dataType": "Text", "rawType": "text", "role": null, "enabled": true, "searchable": true },
+        { "columnName": "active_since", "displayName": "Active Since", "dataType": "Text", "rawType": "text", "role": null, "enabled": true, "searchable": false },
+        { "columnName": "email", "displayName": "Email", "dataType": "Text", "rawType": "email", "role": null, "enabled": true, "searchable": true }
       ],
       "instances": [
-        { "name": "<real entity found in text>", "properties": { "<attr>": "<value from text>" } }
+        { "name": "Dr. Fernanda López", "properties": { "affiliation": "University of Seville", "specialization": "Raptor migration" } },
+        { "name": "Prof. James Chen", "properties": { "affiliation": "Cornell Lab", "specialization": "Passerine navigation" } }
       ],
       "actions": [
         { "type": "create", "enabled": true },
@@ -629,22 +636,32 @@ JSON structure:
   ],
   "linkTypes": [
     {
-      "name": "<verb_phrase>",
-      "displayName": "<human readable>",
-      "description": "<what this relationship means>",
-      "sourceTypeName": "<type name>",
-      "targetTypeName": "<type name>",
-      "cardinality": "one_to_one|one_to_many|many_to_one|many_to_many"
+      "name": "works_at",
+      "displayName": "Works at",
+      "description": "Researcher is affiliated with an organization",
+      "sourceTypeName": "Researcher",
+      "targetTypeName": "Organization",
+      "cardinality": "many_to_one"
     }
   ]
 }
 
-Key principles:
-- Every property with role="primary" must use columnName "id"
-- Every property with role="title" must use columnName "name"  
-- Properties represent real attributes found in the content — the more you find, the better
-- instances[] must contain actual entities extracted from the text with real values
-- Colors: #2d72d2 #d13913 #0d8050 #bf7326 #7157d9 #c23030 #008075 #9f1239 #4338ca #0369a1`;
+Key points:
+- "name" is the type name (Researcher, Organization, Location) — not an instance name
+- "instances" previews real entities found in the text — these validate the type makes sense
+- Properties define the schema: every attribute that instances of this type can have. More = better.
+- One property must have role="primary" (use columnName "id"), one role="title" (use columnName "name")
+- Colors: #2d72d2 #d13913 #0d8050 #bf7326 #7157d9 #c23030 #008075 #9f1239 #4338ca #0369a1
+
+SPATIAL AWARENESS — Map-ready object types:
+When an entity type is inherently spatial or locatable (places, vehicles, infrastructure,
+species with habitats, organizations with physical presence, routes, tracked assets, etc.),
+include geo_latitude (Number) and geo_longitude (Number) in its properties schema, and
+populate them for each instance using the best coordinates you can infer from context.
+Do NOT add geo properties to abstract or non-spatial types (concepts, categories, metrics,
+document types, roles, skills, etc.) — only when location is meaningful for the type.
+Use your judgment: "Airport" → yes. "Programming Language" → no. "Delivery Order" → yes
+(origin/destination). "Mathematical Theorem" → no.`;
 }
 
 function buildExtractionPrompt(contents: DatasetContent[], config: DetectionConfig): string {
@@ -664,12 +681,12 @@ function buildExtractionPrompt(contents: DatasetContent[], config: DetectionConf
     }
 
     if (hasCategories) {
-      parts.push(`Entity types to extract: ${enabledCats.map(c => c.label).join(', ')}`);
-      parts.push('Focus extraction on these categories. For each, find every concrete instance in the content and capture all attributes mentioned about them.');
+      parts.push(`Entity categories to focus on: ${enabledCats.map(c => c.label).join(', ')}`);
+      parts.push('For each category, define an object type with a rich property schema and list example instances from the content.');
       parts.push('');
     }
   } else {
-    parts.push('Extract every distinct named entity from the content below. Group them by type. Capture all attributes mentioned.\n');
+    parts.push('Identify every distinct entity type present in the content below. For each type, define a rich property schema and list example instances found in the text.\n');
   }
 
   if (!config.detectRelationships) {
