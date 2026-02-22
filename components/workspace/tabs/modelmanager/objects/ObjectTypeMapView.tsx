@@ -1,12 +1,13 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/objects/ObjectTypeMapView.tsx
-// Globe Map — All objects in an object type rendered on a 3D globe
+// Globe Map — All objects in an object type, with clustering + 3D models
 //
-// Uses react-map-gl/maplibre (globe projection) + deck.gl overlaid.
-// Detects locatable objects, renders as interactive markers.
-// Objects with trail/route data animate in real-time.
-//
-// v1.0 — Real-time capable globe visualization
+// v3.0 — 3D Model Rendering:
+//   1. Three.js procedural models rendered via MapLibre custom layer
+//   2. AI auto-classification: object type name → 3D model
+//   3. ScatterplotLayer markers hidden when 3D active (but still pickable)
+//   4. Coexists with deck.gl trails, labels, clusters
+//   5. All v2.0 features preserved
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
@@ -16,9 +17,16 @@ import React, {
 import { Map as MapGL, Popup, NavigationControl, useControl, type MapRef } from 'react-map-gl/maplibre';
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import type { DeckProps } from '@deck.gl/core';
-import { ScatterplotLayer, ArcLayer, PathLayer } from '@deck.gl/layers';
+import { ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import styles from './objects.module.css';
+
+// 3D Model Rendering
+import { useThreeJsObjectLayer, detect3DModelType, type TrackedEntity } from '@/lib/3d/three-map-layer';
+import type { ModelType } from '@/lib/3d/procedural-models';
+
+// Real-time position streaming
+import { usePositionStream, type ConnectionState } from '@/hooks/usePositionStream';
 
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
@@ -31,38 +39,28 @@ interface MapEntity {
   lng: number;
   properties: Record<string, any>;
   trail?: TrailPoint[];
-  /** Current animated position (overrides lat/lng when animating) */
   animLat?: number;
   animLng?: number;
   speed?: number;
   heading?: number;
 }
 
-interface TrailPoint {
-  lat: number;
-  lng: number;
-  timestamp?: number;
-}
-
-interface LinkArc {
-  sourceId: string;
-  targetId: string;
-  sourceLat: number;
-  sourceLng: number;
-  targetLat: number;
-  targetLng: number;
-  color: string;
-}
+interface TrailPoint { lat: number; lng: number; timestamp?: number; }
 
 interface PositionFrame {
   objectId: string;
-  objectName?: string;
-  objectTypeId: string;
+  lat: number; lng: number;
+  speed?: number; heading?: number;
+  timestamp: number;
+}
+
+interface ClusterNode {
+  id: string;
   lat: number;
   lng: number;
-  speed?: number;
-  heading?: number;
-  timestamp: number;
+  count: number;
+  entity?: MapEntity;
+  entityIds: string[];
 }
 
 export interface ObjectTypeMapViewProps {
@@ -77,15 +75,10 @@ export interface ObjectTypeMapViewProps {
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════
 
-const CARTO_DARK = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
-const CARTO_LIGHT = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
-
-const MARKER_MIN_R = 6;
-const MARKER_MAX_R = 14;
-const GLOW_MULT = 2.5;
-const AUTO_ROTATE_SPEED = 0.03;
-const IDLE_BEFORE_ROTATE = 4000;
-const TRAIL_FADE_SEGMENTS = 20;
+const CARTO_POSITRON = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
+const MIN_CLUSTER_R = 18;
+const MAX_CLUSTER_R = 50;
+const SINGLE_R = 8;
 
 const HIDDEN_KEYS = new Set([
   'id', 'object_type_id', 'user_id', 'status',
@@ -94,7 +87,7 @@ const HIDDEN_KEYS = new Set([
 ]);
 
 // ═══════════════════════════════════════════════════════════════════
-// GEO EXTRACTION (same logic as ObjectMapView)
+// GEO EXTRACTION
 // ═══════════════════════════════════════════════════════════════════
 
 const LAT_PAT = ['latitude', 'lat_deg', 'lat', 'location_lat', 'geo_lat', 'geo_latitude', 'y_coord'];
@@ -123,7 +116,6 @@ function extractGeo(props: Record<string, any>): { lat: number; lng: number } | 
   const keys = Object.keys(props);
   let lat: number | null = null;
   let lng: number | null = null;
-
   for (const key of keys) {
     const lower = key.toLowerCase();
     if (lat === null) {
@@ -144,7 +136,6 @@ function extractGeo(props: Record<string, any>): { lat: number; lng: number } | 
     }
   }
   if (lat !== null && lng !== null) return { lat, lng };
-
   for (const key of keys) {
     const lower = key.toLowerCase();
     for (const p of COORD_PAT) {
@@ -154,7 +145,6 @@ function extractGeo(props: Record<string, any>): { lat: number; lng: number } | 
       }
     }
   }
-
   for (const key of keys) {
     const val = props[key];
     if (typeof val === 'string' && val.match(/\d+\.?\d*°?\s*[NSEWnsew]/)) {
@@ -162,145 +152,99 @@ function extractGeo(props: Record<string, any>): { lat: number; lng: number } | 
       if (r) return r;
     }
   }
-
   return null;
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// TRAIL EXTRACTION — detect route/migration data in properties
+// TRAIL EXTRACTION
 // ═══════════════════════════════════════════════════════════════════
 
-const ROUTE_KEYS = ['route', 'trail', 'path', 'migration', 'waypoints', 'trajectory', 'itinerary', 'ruta', 'migratoria'];
+const ROUTE_KEYS = ['route', 'trail', 'path', 'migration', 'waypoints', 'trajectory', 'ruta'];
 
 function extractTrail(props: Record<string, any>): TrailPoint[] | null {
   for (const key of Object.keys(props)) {
     const lower = key.toLowerCase();
-    const isRouteKey = ROUTE_KEYS.some(rk => lower.includes(rk));
-    if (!isRouteKey) continue;
-
+    if (!ROUTE_KEYS.some(rk => lower.includes(rk))) continue;
     const val = props[key];
-
-    // Array of {lat, lng} or [[lng, lat], ...]
     if (Array.isArray(val)) {
-      const points: TrailPoint[] = [];
+      const pts: TrailPoint[] = [];
       for (const item of val) {
-        if (typeof item === 'object' && item.lat != null && item.lng != null) {
-          points.push({ lat: Number(item.lat), lng: Number(item.lng), timestamp: item.timestamp });
-        } else if (Array.isArray(item) && item.length >= 2) {
-          points.push({ lat: Number(item[1]), lng: Number(item[0]) });
-        }
+        if (typeof item === 'object' && item.lat != null && item.lng != null) pts.push({ lat: +item.lat, lng: +item.lng });
+        else if (Array.isArray(item) && item.length >= 2) pts.push({ lat: +item[1], lng: +item[0] });
       }
-      if (points.length >= 2) return points;
+      if (pts.length >= 2) return pts;
     }
-
-    // JSON string of route data
     if (typeof val === 'string') {
       try {
         const parsed = JSON.parse(val);
         if (Array.isArray(parsed)) {
-          const points: TrailPoint[] = [];
-          for (const item of parsed) {
-            if (typeof item === 'object' && item.lat != null) {
-              points.push({ lat: Number(item.lat), lng: Number(item.lng || item.lon), timestamp: item.timestamp });
-            }
-          }
-          if (points.length >= 2) return points;
+          const pts: TrailPoint[] = [];
+          for (const it of parsed) { if (it?.lat != null) pts.push({ lat: +it.lat, lng: +(it.lng || it.lon) }); }
+          if (pts.length >= 2) return pts;
         }
-      } catch { /* not JSON */ }
-
-      // Semicolon-separated coords: "lat,lng;lat,lng;..."
-      if (val.includes(';') && val.includes(',')) {
-        const segments = val.split(';');
-        const points: TrailPoint[] = [];
-        for (const seg of segments) {
-          const [a, b] = seg.split(',').map(Number);
-          if (!isNaN(a) && !isNaN(b)) {
-            points.push({ lat: a, lng: b });
-          }
-        }
-        if (points.length >= 2) return points;
-      }
+      } catch {}
     }
   }
   return null;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// CLUSTERING
+// ═══════════════════════════════════════════════════════════════════
+
+function clusterEntities(entities: MapEntity[], zoom: number): ClusterNode[] {
+  if (entities.length === 0) return [];
+  if (zoom > 12) {
+    return entities.map(e => ({
+      id: e.id, lat: e.animLat ?? e.lat, lng: e.animLng ?? e.lng,
+      count: 1, entity: e, entityIds: [e.id],
+    }));
+  }
+  const cellSize = 360 / Math.pow(2, zoom + 2);
+  const grid = new Map<string, { lats: number[]; lngs: number[]; entities: MapEntity[] }>();
+  for (const e of entities) {
+    const lat = e.animLat ?? e.lat;
+    const lng = e.animLng ?? e.lng;
+    const key = `${Math.floor(lat / cellSize)}_${Math.floor(lng / cellSize)}`;
+    if (!grid.has(key)) grid.set(key, { lats: [], lngs: [], entities: [] });
+    const cell = grid.get(key)!;
+    cell.lats.push(lat); cell.lngs.push(lng); cell.entities.push(e);
+  }
+  const out: ClusterNode[] = [];
+  for (const [, cell] of grid) {
+    const avgLat = cell.lats.reduce((a, b) => a + b, 0) / cell.lats.length;
+    const avgLng = cell.lngs.reduce((a, b) => a + b, 0) / cell.lngs.length;
+    out.push({
+      id: cell.entities.length === 1 ? cell.entities[0].id : `cl-${avgLat.toFixed(3)}-${avgLng.toFixed(3)}`,
+      lat: avgLat, lng: avgLng, count: cell.entities.length,
+      entity: cell.entities.length === 1 ? cell.entities[0] : undefined,
+      entityIds: cell.entities.map(e => e.id),
+    });
+  }
+  return out;
+}
+
+function clusterR(count: number): number {
+  if (count <= 1) return SINGLE_R;
+  return Math.min(MIN_CLUSTER_R + Math.sqrt(count) * 5, MAX_CLUSTER_R);
 }
 
 // ═══════════════════════════════════════════════════════════════════
 // HELPERS
 // ═══════════════════════════════════════════════════════════════════
 
-function hexToRgba(hex: string, alpha: number): [number, number, number, number] {
+function hexToRgba(hex: string, a: number): [number, number, number, number] {
   const h = hex.replace('#', '');
-  return [
-    parseInt(h.substring(0, 2), 16),
-    parseInt(h.substring(2, 4), 16),
-    parseInt(h.substring(4, 6), 16),
-    Math.round(alpha * 255),
-  ];
+  return [parseInt(h.substring(0, 2), 16), parseInt(h.substring(2, 4), 16), parseInt(h.substring(4, 6), 16), Math.round(a * 255)];
 }
 
-function markerRadius(entity: MapEntity): number {
-  return MARKER_MIN_R + Math.min((entity.trail?.length || 0) * 0.5, MARKER_MAX_R - MARKER_MIN_R);
-}
-
-/** Interpolate position along trail based on time progress (0..1 looping) */
 function interpolateTrail(trail: TrailPoint[], progress: number): { lat: number; lng: number } {
-  const totalSegments = trail.length - 1;
-  const rawIdx = progress * totalSegments;
-  const segIdx = Math.floor(rawIdx) % totalSegments;
-  const t = rawIdx - Math.floor(rawIdx);
-  const a = trail[segIdx];
-  const b = trail[segIdx + 1] || trail[segIdx];
-  return {
-    lat: a.lat + (b.lat - a.lat) * t,
-    lng: a.lng + (b.lng - a.lng) * t,
-  };
-}
-
-// ═══════════════════════════════════════════════════════════════════
-// GRATICULE (grid lines for globe)
-// ═══════════════════════════════════════════════════════════════════
-
-const GRATICULE: GeoJSON.FeatureCollection = (() => {
-  const features: GeoJSON.Feature[] = [];
-  for (let lng = -180; lng <= 180; lng += 30) {
-    const coords: [number, number][] = [];
-    for (let lat = -80; lat <= 80; lat += 2) coords.push([lng, lat]);
-    features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } });
-  }
-  for (let lat = -60; lat <= 60; lat += 30) {
-    const coords: [number, number][] = [];
-    for (let lng = -180; lng <= 180; lng += 2) coords.push([lng, lat]);
-    features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } });
-  }
-  return { type: 'FeatureCollection', features };
-})();
-
-// ═══════════════════════════════════════════════════════════════════
-// STARFIELD (CSS stars behind the globe)
-// ═══════════════════════════════════════════════════════════════════
-
-function Starfield() {
-  const stars = useMemo(() => {
-    let seed = 42;
-    const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
-    const smalls: string[] = [];
-    const meds: string[] = [];
-    for (let i = 0; i < 250; i++) {
-      smalls.push(`${Math.round(rand() * 2400)}px ${Math.round(rand() * 1600)}px rgba(180,200,240,${(0.3 + rand() * 0.7).toFixed(2)})`);
-    }
-    for (let i = 0; i < 60; i++) {
-      meds.push(`${Math.round(rand() * 2400)}px ${Math.round(rand() * 1600)}px rgba(200,215,255,${(0.4 + rand() * 0.6).toFixed(2)})`);
-    }
-    return { smalls, meds };
-  }, []);
-
-  return (
-    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none', zIndex: 0 }}>
-      <div style={{ position: 'absolute', width: 1, height: 1, boxShadow: stars.smalls.join(',') }} />
-      <div style={{ position: 'absolute', width: 1.5, height: 1.5, borderRadius: '50%', boxShadow: stars.meds.join(',') }} />
-    </div>
-  );
+  const n = trail.length - 1;
+  const raw = progress * n;
+  const i = Math.floor(raw) % n;
+  const t = raw - Math.floor(raw);
+  const a = trail[i]; const b = trail[i + 1] || a;
+  return { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t };
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -308,9 +252,7 @@ function Starfield() {
 // ═══════════════════════════════════════════════════════════════════
 
 function DeckOverlay(props: DeckProps) {
-  const overlay = useControl<MapboxOverlay>(
-    () => new MapboxOverlay({ interleaved: false }),
-  );
+  const overlay = useControl<MapboxOverlay>(() => new MapboxOverlay({ interleaved: false }));
   overlay.setProps(props);
   return null;
 }
@@ -320,15 +262,9 @@ function DeckOverlay(props: DeckProps) {
 // ═══════════════════════════════════════════════════════════════════
 
 export default function ObjectTypeMapView({
-  objectTypeId,
-  objectTypeName,
-  objectTypeColor,
-  userId,
-  onSelectObject,
+  objectTypeId, objectTypeName, objectTypeColor, userId, onSelectObject,
 }: ObjectTypeMapViewProps) {
   const mapRef = useRef<MapRef>(null);
-  const lastInteraction = useRef(Date.now());
-  const rotationRef = useRef<number | null>(null);
   const animRef = useRef<number | null>(null);
 
   const [entities, setEntities] = useState<MapEntity[]>([]);
@@ -336,316 +272,240 @@ export default function ObjectTypeMapView({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [animTick, setAnimTick] = useState(0);
-  const [darkMode] = useState(true); // Globe looks best dark
+  const [currentZoom, setCurrentZoom] = useState(2);
 
-  // ── Load all objects ──
+  const livePositions = useRef<Map<string, { lat: number; lng: number; speed?: number; heading?: number }>>(new Map());
+  const [hasLiveData, setHasLiveData] = useState(false);
+
+  // ── 3D Model state ──
+  const [modelType, setModelType] = useState<ModelType | null>(null);
+  const [has3DConfig, setHas3DConfig] = useState(false);
+
+  // ── Load objects ──
   useEffect(() => {
-    const load = async () => {
+    (async () => {
       setLoading(true);
       try {
-        // Fetch ALL objects (up to 500 for map)
-        const res = await fetch(
-          `/api/model/objects?objectTypeId=${objectTypeId}&userId=${userId}&limit=500`
-        );
+        const res = await fetch(`/api/model/objects?objectTypeId=${objectTypeId}&userId=${userId}&limit=500`);
         if (!res.ok) return;
         const data = await res.json();
-
         const mapped: MapEntity[] = [];
         for (const obj of data.objects || []) {
           const props = obj.properties || {};
           const geo = extractGeo(props);
           if (!geo) continue;
-
-          const trail = extractTrail(props);
-          mapped.push({
-            id: obj.id,
-            name: obj.name,
-            lat: geo.lat,
-            lng: geo.lng,
-            properties: props,
-            trail: trail || undefined,
-          });
+          mapped.push({ id: obj.id, name: obj.name, lat: geo.lat, lng: geo.lng, properties: props, trail: extractTrail(props) || undefined });
         }
-
         setEntities(mapped);
-      } catch (err) {
-        console.error('[ObjectTypeMapView] Load error:', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
+      } catch (err) { console.error('[MapView] Load error:', err); }
+      finally { setLoading(false); }
+    })();
   }, [objectTypeId, userId]);
 
-  // ── Poll real-time positions from API (every 3s if available) ──
-  const livePositions = useRef<Map<string, { lat: number; lng: number; speed?: number; heading?: number }>>(new Map());
-  const [hasLiveData, setHasLiveData] = useState(false);
-
+  // ── Detect 3D model type on mount ──
   useEffect(() => {
-    if (entities.length === 0) return;
-    let cancelled = false;
+    detect3DModelType(objectTypeId, objectTypeName, userId).then(({ modelType: mt, isConfigured }) => {
+      setModelType(mt);
+      // Only hide ScatterplotLayer when user EXPLICITLY configured 3D in Tracking settings
+      // Auto-classification to 'marker' should NOT hide the default dots
+      setHas3DConfig(isConfigured === true);
+    });
+  }, [objectTypeId, objectTypeName, userId]);
 
-    const pollPositions = async () => {
-      try {
-        const res = await fetch(
-          `/api/model/objects/positions?objectTypeId=${objectTypeId}&userId=${userId}`
-        );
-        if (!res.ok || cancelled) return;
-        const data = await res.json();
-        const frames: PositionFrame[] = data.frames || [];
+  // ── Real-time position stream (SSE with polling fallback) ──
+  const { connectionState, isStreaming } = usePositionStream({
+    userId,
+    objectTypeId,
+    enabled: entities.length > 0,
+    onPosition: (frame) => {
+      // Match frame to known entities
+      const entityId = frame.objectId;
+      if (!entityId) return;
+      livePositions.current.set(entityId, {
+        lat: frame.lat,
+        lng: frame.lng,
+        speed: frame.speed,
+        heading: frame.heading,
+      });
+      setHasLiveData(true);
+      setAnimTick(t => t + 1);
+    },
+  });
 
-        if (frames.length > 0) {
-          for (const f of frames) {
-            livePositions.current.set(f.objectId, {
-              lat: f.lat, lng: f.lng,
-              speed: f.speed, heading: f.heading,
-            });
-          }
-          setHasLiveData(true);
-          setAnimTick(t => t + 1); // Trigger re-render
-        }
-      } catch { /* silent — positions API may not have data */ }
-    };
-
-    // Initial poll
-    pollPositions();
-    // Poll every 3 seconds
-    const interval = setInterval(pollPositions, 3000);
-
-    return () => { cancelled = true; clearInterval(interval); };
-  }, [objectTypeId, userId, entities.length]);
-
-  // ── Animation loop for objects with trails ──
+  // ── Trail animation ──
   const hasTrails = useMemo(() => entities.some(e => e.trail && e.trail.length >= 2), [entities]);
-
   useEffect(() => {
     if (!hasTrails) return;
-    let frame = 0;
-    const animate = () => {
-      frame++;
-      if (frame % 2 === 0) { // ~30fps
-        setAnimTick(t => t + 1);
-      }
-      animRef.current = requestAnimationFrame(animate);
-    };
-    animRef.current = requestAnimationFrame(animate);
+    let f = 0;
+    const tick = () => { f++; if (f % 2 === 0) setAnimTick(t => t + 1); animRef.current = requestAnimationFrame(tick); };
+    animRef.current = requestAnimationFrame(tick);
     return () => { if (animRef.current) cancelAnimationFrame(animRef.current); };
   }, [hasTrails]);
 
-  // Animated entity positions — live data takes priority over trail simulation
+  // ── Animated positions ──
   const animatedEntities = useMemo(() => {
     const now = Date.now();
     return entities.map(e => {
-      // Priority 1: Live position data from real-time API
       const live = livePositions.current.get(e.id);
-      if (live) {
-        return { ...e, animLat: live.lat, animLng: live.lng, speed: live.speed, heading: live.heading };
-      }
-
-      // Priority 2: Trail-based simulation
+      if (live) return { ...e, animLat: live.lat, animLng: live.lng, speed: live.speed, heading: live.heading };
       if (e.trail && e.trail.length >= 2) {
         const hash = e.id.split('').reduce((a, c) => a + c.charCodeAt(0), 0);
-        const cycleDuration = 60000;
-        const progress = ((now + hash * 1000) % cycleDuration) / cycleDuration;
-        const pos = interpolateTrail(e.trail, progress);
-        return { ...e, animLat: pos.lat, animLng: pos.lng };
+        return { ...e, ...interpolateTrail(e.trail, ((now + hash * 1000) % 60000) / 60000) };
       }
-
-      // Priority 3: Static position
       return e;
     });
   }, [entities, hasTrails, hasLiveData, animTick]);
 
-  // Entity lookup for arcs
-  const entityMap = useMemo(() => {
-    const m = new Map<string, MapEntity>();
-    for (const e of animatedEntities) m.set(e.id, e);
-    return m;
-  }, [animatedEntities]);
+  const entityMap = useMemo(() => new Map(animatedEntities.map(e => [e.id, e])), [animatedEntities]);
 
-  // ── Globe setup ──
-  const onStyleLoad = useCallback(() => {
+  // ── 3D entities for Three.js layer ──
+  const threeEntities: TrackedEntity[] = useMemo(() => {
+    if (!has3DConfig || !modelType) return [];
+    return animatedEntities.map(e => ({
+      id: e.id,
+      name: e.name,
+      lat: e.lat,
+      lng: e.lng,
+      animLat: e.animLat,
+      animLng: e.animLng,
+      heading: e.heading,
+      speed: e.speed,
+      isLive: !!livePositions.current.get(e.id),
+    }));
+  }, [animatedEntities, has3DConfig, modelType]);
+
+  // ── Three.js 3D model layer ──
+  const mapInstance = useMemo(() => {
+    try {
+      return mapRef.current?.getMap?.() ?? null;
+    } catch { return null; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapRef.current, loading]);
+
+  useThreeJsObjectLayer({
+    map: mapInstance,
+    modelType: modelType || 'marker',
+    entities: threeEntities,
+    color: objectTypeColor,
+    enabled: has3DConfig && !!modelType && !loading,
+    selectedId,
+  });
+
+  // ── Clusters ──
+  const clusters = useMemo(() => clusterEntities(animatedEntities, currentZoom), [animatedEntities, currentZoom]);
+  const multiClusters = useMemo(() => clusters.filter(c => c.count > 1), [clusters]);
+  const singleClusters = useMemo(() => clusters.filter(c => c.count === 1), [clusters]);
+
+  // ── Map load ──
+  const onMapLoad = useCallback(() => {
     const map = mapRef.current?.getMap?.() ?? (mapRef.current as any);
     if (!map) return;
-
-    if (typeof map.setProjection === 'function') {
-      map.setProjection({ type: 'globe' });
-    }
-
-    // Graticule
-    if (!map.getSource('graticule')) {
-      map.addSource('graticule', { type: 'geojson', data: GRATICULE });
-      map.addLayer({
-        id: 'graticule-lines',
-        type: 'line',
-        source: 'graticule',
-        paint: {
-          'line-color': darkMode ? 'rgba(40,60,90,0.3)' : 'rgba(160,175,200,0.25)',
-          'line-width': 0.5,
-        },
-      });
-    }
-
-    // Fit bounds to entities
-    if (entities.length >= 2) {
-      let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
-      for (const e of entities) {
-        minLat = Math.min(minLat, e.lat); maxLat = Math.max(maxLat, e.lat);
-        minLng = Math.min(minLng, e.lng); maxLng = Math.max(maxLng, e.lng);
+    try { if (typeof map.setProjection === 'function') map.setProjection({ type: 'globe' }); } catch {}
+    try {
+      if (typeof map.setFog === 'function') {
+        map.setFog({ color: 'rgba(186, 210, 235, 0.5)', 'high-color': 'rgba(36, 92, 223, 0.4)', 'horizon-blend': 0.02, 'space-color': 'rgba(11, 11, 25, 1.0)', 'star-intensity': 0.6 });
       }
-      map.fitBounds([[minLng, minLat], [maxLng, maxLat]], { padding: 60, maxZoom: 8, duration: 1200 });
+    } catch {}
+    if (entities.length >= 2) {
+      let mnLa = 90, mxLa = -90, mnLo = 180, mxLo = -180;
+      for (const e of entities) { mnLa = Math.min(mnLa, e.lat); mxLa = Math.max(mxLa, e.lat); mnLo = Math.min(mnLo, e.lng); mxLo = Math.max(mxLo, e.lng); }
+      map.fitBounds([[mnLo, mnLa], [mxLo, mxLa]], { padding: 60, maxZoom: 10, duration: 1200 });
     } else if (entities.length === 1) {
       map.flyTo({ center: [entities[0].lng, entities[0].lat], zoom: 6, duration: 1200 });
     }
-  }, [darkMode, entities]);
+  }, [entities]);
 
-  // ── Auto-rotate when idle ──
-  useEffect(() => {
-    const animate = () => {
-      const map = mapRef.current?.getMap?.() ?? (mapRef.current as any);
-      if (map && !selectedId) {
-        const idle = Date.now() - lastInteraction.current;
-        if (idle > IDLE_BEFORE_ROTATE) {
-          const center = map.getCenter();
-          map.setCenter([center.lng + AUTO_ROTATE_SPEED, center.lat]);
-        }
+  // ── Click cluster ──
+  const handleClick = useCallback((cluster: ClusterNode) => {
+    const map = mapRef.current?.getMap?.() ?? (mapRef.current as any);
+    if (!map) return;
+    if (cluster.count > 1) {
+      let mnLa = 90, mxLa = -90, mnLo = 180, mxLo = -180;
+      for (const eid of cluster.entityIds) {
+        const e = entityMap.get(eid); if (!e) continue;
+        const la = e.animLat ?? e.lat; const lo = e.animLng ?? e.lng;
+        mnLa = Math.min(mnLa, la); mxLa = Math.max(mxLa, la); mnLo = Math.min(mnLo, lo); mxLo = Math.max(mxLo, lo);
       }
-      rotationRef.current = requestAnimationFrame(animate);
-    };
-    rotationRef.current = requestAnimationFrame(animate);
-    return () => { if (rotationRef.current) cancelAnimationFrame(rotationRef.current); };
-  }, [selectedId]);
-
-  const onMapInteraction = useCallback(() => { lastInteraction.current = Date.now(); }, []);
-
-  // ── Click handler ──
-  const handleClick = useCallback((id: string) => {
-    setSelectedId(prev => prev === id ? null : id);
-    lastInteraction.current = Date.now();
-    const e = entityMap.get(id);
-    if (e) {
-      mapRef.current?.flyTo({
-        center: [e.animLng ?? e.lng, e.animLat ?? e.lat],
-        zoom: Math.max(mapRef.current?.getZoom() ?? 1.5, 5),
-        duration: 1000,
-      });
+      map.fitBounds([[mnLo, mnLa], [mxLo, mxLa]], { padding: 60, maxZoom: 14, duration: 800 });
+    } else if (cluster.entity) {
+      setSelectedId(prev => prev === cluster.entity!.id ? null : cluster.entity!.id);
+      map.flyTo({ center: [cluster.lng, cluster.lat], zoom: Math.max(map.getZoom(), 8), duration: 600 });
     }
   }, [entityMap]);
 
   // ═════════════════════════════════════════════════════════════════
-  // DECK.GL LAYERS
+  // LAYERS
   // ═════════════════════════════════════════════════════════════════
 
   const layers = useMemo(() => {
+    const c = objectTypeColor;
     const result: any[] = [];
-    const color = objectTypeColor;
 
-    // ── Trail paths (for entities with trails) ──
-    const trailEntities = animatedEntities.filter(e => e.trail && e.trail.length >= 2);
-    if (trailEntities.length > 0) {
-      // Build trail path data: show a fading trail behind the current position
-      const trailPaths: Array<{ path: [number, number][]; color: [number, number, number, number] }> = [];
-      for (const e of trailEntities) {
-        if (!e.trail) continue;
-        const hash = e.id.split('').reduce((a, c) => a + c.charCodeAt(0), 0);
-        const progress = ((Date.now() + hash * 1000) % 60000) / 60000;
-        const totalPts = e.trail.length;
-        const currentIdx = Math.floor(progress * (totalPts - 1));
-        // Trail: last N points before current
-        const trailStart = Math.max(0, currentIdx - TRAIL_FADE_SEGMENTS);
-        const trailPts = e.trail.slice(trailStart, currentIdx + 1);
-        if (trailPts.length >= 2) {
-          trailPaths.push({
-            path: trailPts.map(p => [p.lng, p.lat] as [number, number]),
-            color: hexToRgba(color, 0.4),
-          });
-        }
-      }
-
-      if (trailPaths.length > 0) {
-        result.push(
-          new PathLayer({
-            id: 'trails',
-            data: trailPaths,
-            pickable: false,
-            widthUnits: 'pixels',
-            getPath: (d: any) => d.path,
-            getColor: (d: any) => d.color,
-            getWidth: 2,
-            jointRounded: true,
-            capRounded: true,
-            updateTriggers: { getPath: [animTick] },
-          })
-        );
-      }
+    // Multi-clusters (always visible — 3D doesn't affect clusters)
+    if (multiClusters.length > 0) {
+      result.push(new ScatterplotLayer({
+        id: 'cl-glow', data: multiClusters, pickable: false, opacity: 0.15,
+        stroked: false, filled: true, radiusUnits: 'pixels' as const,
+        getPosition: (d: ClusterNode) => [d.lng, d.lat],
+        getRadius: (d: ClusterNode) => clusterR(d.count) * 1.6,
+        getFillColor: hexToRgba(c, 0.25),
+      }));
+      result.push(new ScatterplotLayer({
+        id: 'cl-fill', data: multiClusters, pickable: true, opacity: 0.7,
+        stroked: true, filled: true, radiusUnits: 'pixels' as const, lineWidthMinPixels: 2,
+        getPosition: (d: ClusterNode) => [d.lng, d.lat],
+        getRadius: (d: ClusterNode) => clusterR(d.count),
+        getFillColor: hexToRgba(c, 0.55),
+        getLineColor: [255, 255, 255, 140] as [number, number, number, number],
+        getLineWidth: 2,
+        onClick: (info: any) => { if (info.object) handleClick(info.object); },
+      }));
+      result.push(new TextLayer({
+        id: 'cl-labels', data: multiClusters, pickable: false,
+        getPosition: (d: ClusterNode) => [d.lng, d.lat],
+        getText: (d: ClusterNode) => String(d.count),
+        getSize: (d: ClusterNode) => Math.min(11 + d.count * 0.4, 18),
+        getColor: [255, 255, 255, 230],
+        fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif',
+        fontWeight: 700,
+        getTextAnchor: 'middle' as const,
+        getAlignmentBaseline: 'center' as const,
+      }));
     }
 
-    // ── Glow rings ──
-    result.push(
-      new ScatterplotLayer({
-        id: 'glow',
-        data: animatedEntities,
-        pickable: false,
-        opacity: 0.2,
-        stroked: false,
-        filled: true,
-        radiusUnits: 'pixels',
-        getPosition: (d: MapEntity) => [d.animLng ?? d.lng, d.animLat ?? d.lat],
-        getRadius: (d: MapEntity) => markerRadius(d) * GLOW_MULT,
-        getFillColor: hexToRgba(color, 0.3),
-        updateTriggers: { getPosition: [animTick] },
-      })
-    );
-
-    // ── Markers ──
-    result.push(
-      new ScatterplotLayer({
-        id: 'markers',
-        data: animatedEntities,
-        pickable: true,
-        opacity: 1,
-        stroked: true,
-        filled: true,
-        radiusUnits: 'pixels',
-        lineWidthMinPixels: 1,
-        getPosition: (d: MapEntity) => [d.animLng ?? d.lng, d.animLat ?? d.lat],
-        getRadius: (d: MapEntity) => {
-          const r = markerRadius(d);
-          if (d.id === selectedId) return r * 1.6;
-          if (d.id === hoveredId) return r * 1.3;
-          return r;
+    // Singles — hidden when 3D active (3D models replace flat markers)
+    if (singleClusters.length > 0) {
+      result.push(new ScatterplotLayer({
+        id: 'sg-glow', data: singleClusters, pickable: false,
+        opacity: has3DConfig ? 0 : 0.2,
+        stroked: false, filled: true, radiusUnits: 'pixels' as const,
+        getPosition: (d: ClusterNode) => [d.lng, d.lat],
+        getRadius: SINGLE_R * 2.5, getFillColor: hexToRgba(c, 0.3),
+      }));
+      result.push(new ScatterplotLayer({
+        id: 'sg-markers', data: singleClusters, pickable: true,
+        opacity: has3DConfig ? 0 : 1,
+        stroked: true, filled: true, radiusUnits: 'pixels' as const, lineWidthMinPixels: 1.5,
+        getPosition: (d: ClusterNode) => [d.lng, d.lat],
+        getRadius: (d: ClusterNode) => {
+          if (d.entity?.id === selectedId) return SINGLE_R * 1.6;
+          if (d.entity?.id === hoveredId) return SINGLE_R * 1.3;
+          return SINGLE_R;
         },
-        getFillColor: (d: MapEntity) => {
-          const a = d.id === selectedId ? 1 : d.id === hoveredId ? 0.95 : 0.85;
-          return hexToRgba(color, a);
-        },
-        getLineColor: (d: MapEntity) =>
-          d.id === selectedId
-            ? ([255, 255, 255, 220] as [number, number, number, number])
-            : hexToRgba(color, 0.4),
-        getLineWidth: (d: MapEntity) => d.id === selectedId ? 2.5 : 1,
-        onClick: (info: any) => {
-          if (info.object) handleClick(info.object.id);
-        },
-        onHover: (info: any) => setHoveredId(info.object?.id || null),
-        updateTriggers: {
-          getPosition: [animTick],
-          getRadius: [selectedId, hoveredId],
-          getFillColor: [selectedId, hoveredId],
-          getLineColor: [selectedId],
-        },
-      })
-    );
+        getFillColor: (d: ClusterNode) => hexToRgba(c, d.entity?.id === selectedId ? 1 : d.entity?.id === hoveredId ? 0.95 : 0.85),
+        getLineColor: [255, 255, 255, 200] as [number, number, number, number],
+        getLineWidth: 1.5,
+        onClick: (info: any) => { if (info.object) handleClick(info.object); },
+        onHover: (info: any) => setHoveredId(info.object?.entity?.id || null),
+        updateTriggers: { getRadius: [selectedId, hoveredId], getFillColor: [selectedId, hoveredId], opacity: [has3DConfig] },
+      }));
+    }
 
     return result;
-  }, [animatedEntities, objectTypeColor, selectedId, hoveredId, animTick, handleClick]);
+  }, [multiClusters, singleClusters, objectTypeColor, selectedId, hoveredId, handleClick, has3DConfig]);
 
-  // ── Hovered entity for popup ──
-  const hoveredEntity = useMemo(
-    () => hoveredId ? entityMap.get(hoveredId) || null : null,
-    [hoveredId, entityMap]
-  );
-
+  // ── Popup data ──
+  const hoveredEntity = useMemo(() => hoveredId ? entityMap.get(hoveredId) || null : null, [hoveredId, entityMap]);
   const popupEntries = useMemo(() => {
     if (!hoveredEntity) return [];
     return Object.entries(hoveredEntity.properties)
@@ -659,92 +519,68 @@ export default function ObjectTypeMapView({
   // ═════════════════════════════════════════════════════════════════
 
   if (loading) {
-    return (
-      <div className={styles.mapFullContainer}>
-        <div className={styles.mapFullLoading}>
-          <div className={styles.spinner} />
-          Loading map data…
-        </div>
-      </div>
-    );
+    return <div className={styles.mapFullContainer} style={{ background: '#f6f8fa', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#656d76', fontSize: 13 }}>Loading map data…</div>;
   }
 
   if (entities.length === 0) {
     return (
-      <div className={styles.mapFullContainer}>
+      <div className={styles.mapFullContainer} style={{ background: '#f6f8fa' }}>
         <div className={styles.emptyState}>
           <svg className={styles.emptyStateIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-            <circle cx="12" cy="10" r="3" />
-            <path d="M12 2a8 8 0 018 8c0 5.4-8 12-8 12S4 15.4 4 10a8 8 0 018-8z" />
+            <circle cx="12" cy="10" r="3" /><path d="M12 2a8 8 0 018 8c0 5.4-8 12-8 12S4 15.4 4 10a8 8 0 018-8z" />
           </svg>
           <div className={styles.emptyStateTitle}>No locatable objects</div>
-          <div className={styles.emptyStateText}>
-            Objects in {objectTypeName} don&apos;t have geographic coordinates yet.
-            Re-extract to automatically assign latitude and longitude.
-          </div>
+          <div className={styles.emptyStateText}>Objects in {objectTypeName} don&apos;t have geographic coordinates yet.</div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className={styles.mapFullContainer}>
-      {/* Starfield behind globe */}
-      <Starfield />
+    <div className={styles.mapFullContainer} style={{ background: '#bdd5ea' }}>
+      <MapGL
+        ref={mapRef}
+        initialViewState={{ latitude: entities.length === 1 ? entities[0].lat : 20, longitude: entities.length === 1 ? entities[0].lng : 0, zoom: entities.length === 1 ? 6 : 2 }}
+        mapStyle={CARTO_POSITRON}
+        projection={'globe' as any}
+        renderWorldCopies={false}
+        style={{ width: '100%', height: '100%' }}
+        onLoad={onMapLoad}
+        onZoom={(e) => setCurrentZoom(Math.floor(e.viewState.zoom))}
+        onClick={() => { if (!hoveredId) setSelectedId(null); }}
+        cursor={hoveredId ? 'pointer' : 'grab'}
+        attributionControl={false}
+      >
+        <DeckOverlay layers={layers} />
+        <NavigationControl position="bottom-left" showCompass />
 
-      {/* Globe map */}
-      <div style={{ position: 'relative', width: '100%', height: '100%', zIndex: 1 }}>
-        <MapGL
-          ref={mapRef}
-          initialViewState={{
-            latitude: entities.length === 1 ? entities[0].lat : 20,
-            longitude: entities.length === 1 ? entities[0].lng : 0,
-            zoom: entities.length === 1 ? 6 : 1.5,
-          }}
-          mapStyle={darkMode ? CARTO_DARK : CARTO_LIGHT}
-          style={{ width: '100%', height: '100%' }}
-          onLoad={onStyleLoad}
-          onMouseDown={onMapInteraction}
-          onTouchStart={onMapInteraction}
-          onWheel={onMapInteraction}
-          onClick={() => { if (!hoveredId) setSelectedId(null); }}
-          cursor={hoveredId ? 'pointer' : 'grab'}
-          attributionControl={false}
-        >
-          <DeckOverlay layers={layers} />
-          <NavigationControl position="bottom-left" showCompass={false} />
-
-          {/* Hover popup */}
-          {hoveredEntity && (
+        {hoveredEntity && (() => {
+          const map = mapRef.current?.getMap?.() ?? (mapRef.current as any);
+          let useAnchorTop = false;
+          if (map) {
+            try {
+              const projected = map.project([hoveredEntity.animLng ?? hoveredEntity.lng, hoveredEntity.animLat ?? hoveredEntity.lat]);
+              const container = map.getContainer();
+              if (projected && container) useAnchorTop = projected.y < container.clientHeight * 0.4;
+            } catch {}
+          }
+          return (
             <Popup
               longitude={hoveredEntity.animLng ?? hoveredEntity.lng}
               latitude={hoveredEntity.animLat ?? hoveredEntity.lat}
-              offset={14}
-              closeButton={false}
-              closeOnClick={false}
-              anchor="bottom"
+              offset={useAnchorTop ? [0, 16] as [number, number] : [0, -16] as [number, number]}
+              closeButton={false} closeOnClick={false}
+              anchor={useAnchorTop ? 'top' : 'bottom'}
+              style={{ zIndex: 100 }}
             >
               <div style={{ minWidth: 180, fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif' }}>
-                <div style={{
-                  display: 'flex', alignItems: 'center', gap: 6,
-                  marginBottom: 6, paddingBottom: 6, borderBottom: '1px solid #eaeef2',
-                }}>
-                  <div style={{
-                    width: 16, height: 16, borderRadius: 4, background: objectTypeColor,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                  }}>
-                    <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5">
-                      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                    </svg>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, paddingBottom: 6, borderBottom: '1px solid #eaeef2' }}>
+                  <div style={{ width: 16, height: 16, borderRadius: 4, background: objectTypeColor, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg>
                   </div>
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 12, color: '#24292f', lineHeight: 1.2 }}>
-                      {hoveredEntity.name}
-                    </div>
-                    <div style={{ fontSize: 10, color: '#8b949e' }}>
-                      {objectTypeName}
-                      {hoveredEntity.trail ? ` · ${hoveredEntity.trail.length} waypoints` : ''}
-                    </div>
+                    <div style={{ fontWeight: 600, fontSize: 12, color: '#24292f' }}>{hoveredEntity.name}</div>
+                    <div style={{ fontSize: 10, color: '#8b949e' }}>{objectTypeName}</div>
                   </div>
                 </div>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
@@ -759,101 +595,65 @@ export default function ObjectTypeMapView({
                 </table>
               </div>
             </Popup>
-          )}
-        </MapGL>
-      </div>
+          );
+        })()}
+      </MapGL>
 
-      {/* Stats overlay */}
+      {/* Stats */}
       <div style={{
-        position: 'absolute', bottom: 12, left: 52, zIndex: 10,
-        display: 'flex', gap: 8, pointerEvents: 'none',
+        position: 'absolute', bottom: 12, right: 12, zIndex: 10, pointerEvents: 'none',
+        padding: '4px 10px', background: 'rgba(255,255,255,0.9)', border: '1px solid #d0d7de',
+        borderRadius: 6, fontSize: 10, color: '#656d76', fontWeight: 500, display: 'flex', gap: 10,
+        backdropFilter: 'blur(8px)',
       }}>
-        <div style={{
-          padding: '4px 10px',
-          background: 'rgba(10,12,16,0.8)',
-          border: '1px solid rgba(255,255,255,0.06)',
-          borderRadius: 6,
-          fontFamily: "'JetBrains Mono', monospace",
-          fontSize: 10,
-          color: '#555968',
-          display: 'flex', gap: 12,
-        }}>
-          <span>{entities.length} objects</span>
-          {hasLiveData && <span style={{ color: '#4ade80' }}>● live</span>}
-          {hasTrails && !hasLiveData && <span style={{ color: objectTypeColor }}>● simulated</span>}
-        </div>
+        <span>{entities.length} objects</span>
+        {isStreaming && connectionState === 'connected' && <span style={{ color: '#1a7f37' }}>● SSE live</span>}
+        {isStreaming && connectionState === 'polling_fallback' && <span style={{ color: '#d4a017' }}>● polling</span>}
+        {hasLiveData && !isStreaming && <span style={{ color: '#1a7f37' }}>● live</span>}
+        {hasTrails && !hasLiveData && !isStreaming && <span style={{ color: objectTypeColor }}>● simulated</span>}
+        {has3DConfig && modelType && <span style={{ color: '#a78bfa' }}>◆ 3D {modelType}</span>}
       </div>
 
-      {/* Selected entity panel */}
+      {/* Selected panel */}
       {selectedId && (() => {
         const ent = entityMap.get(selectedId);
         if (!ent) return null;
-        const entries = Object.entries(ent.properties)
-          .filter(([k, v]) => v != null && v !== '' && !HIDDEN_KEYS.has(k.toLowerCase()))
-          .slice(0, 10);
+        const entries = Object.entries(ent.properties).filter(([k, v]) => v != null && v !== '' && !HIDDEN_KEYS.has(k.toLowerCase())).slice(0, 10);
         return (
           <div style={{
-            position: 'absolute', top: 12, right: 12, zIndex: 10,
-            width: 280, maxHeight: 'calc(100% - 24px)', overflow: 'auto',
-            background: 'rgba(10,12,16,0.92)', border: '1px solid rgba(255,255,255,0.08)',
-            borderRadius: 8, padding: 16, fontFamily: '-apple-system, sans-serif',
+            position: 'absolute', top: 12, right: 12, zIndex: 10, width: 260,
+            maxHeight: 'calc(100% - 24px)', overflow: 'auto',
+            background: 'white', border: '1px solid #d0d7de', borderRadius: 8,
+            padding: 14, fontFamily: '-apple-system, sans-serif', boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-              <div style={{
-                width: 28, height: 28, borderRadius: 6, background: objectTypeColor,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2">
-                  <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                </svg>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+              <div style={{ width: 24, height: 24, borderRadius: 5, background: objectTypeColor, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg>
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 600, fontSize: 13, color: '#e4e6eb', lineHeight: 1.2 }}>
-                  {ent.name}
-                </div>
-                <div style={{ fontSize: 10, color: '#6e7681' }}>
-                  {objectTypeName} · {ent.id.substring(0, 8)}…
-                </div>
+                <div style={{ fontWeight: 600, fontSize: 13, color: '#24292f' }}>{ent.name}</div>
+                <div style={{ fontSize: 10, color: '#8b949e' }}>{objectTypeName}</div>
               </div>
-              <button
-                onClick={() => setSelectedId(null)}
-                style={{
-                  background: 'none', border: 'none', cursor: 'pointer',
-                  color: '#6e7681', padding: 4, lineHeight: 0,
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
+              <button onClick={() => setSelectedId(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8b949e', padding: 4 }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
               </button>
             </div>
-
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
               <tbody>
                 {entries.map(([k, v]) => (
-                  <tr key={k}>
-                    <td style={{ padding: '4px 8px 4px 0', color: '#6e7681', whiteSpace: 'nowrap', textTransform: 'capitalize' }}>
-                      {k.replace(/_/g, ' ')}
-                    </td>
-                    <td style={{ padding: '4px 0', color: '#c9d1d9', textAlign: 'right', fontWeight: 500, wordBreak: 'break-word' }}>
-                      {String(v).substring(0, 60)}
-                    </td>
+                  <tr key={k} style={{ borderTop: '1px solid #f0f2f5' }}>
+                    <td style={{ padding: '5px 8px 5px 0', color: '#8b949e', textTransform: 'capitalize' }}>{k.replace(/_/g, ' ')}</td>
+                    <td style={{ padding: '5px 0', color: '#24292f', textAlign: 'right', fontWeight: 500, wordBreak: 'break-word' }}>{String(v).substring(0, 60)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-
             {onSelectObject && (
-              <button
-                onClick={() => onSelectObject({ id: ent.id, name: ent.name })}
-                style={{
-                  marginTop: 12, width: '100%', padding: '6px 12px',
-                  background: objectTypeColor, color: 'white', border: 'none',
-                  borderRadius: 4, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                }}
-              >
-                Open Object →
-              </button>
+              <button onClick={() => onSelectObject({ id: ent.id, name: ent.name })} style={{
+                marginTop: 10, width: '100%', padding: '6px 12px',
+                background: objectTypeColor, color: 'white', border: 'none',
+                borderRadius: 4, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+              }}>Open Object →</button>
             )}
           </div>
         );

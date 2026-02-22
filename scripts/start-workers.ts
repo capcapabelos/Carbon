@@ -2,6 +2,7 @@
 /**
  * Worker Process Launcher - UNIFIED
  *
+ * v4.3: Added Position Resolution Worker (real-time object tracking pipeline)
  * v4.2: Added Object Population Worker (extract object instances from datasets)
  * v4.1: Added Entity Extraction Worker (semantic model auto-detect)
  * v4.0: Added Reactive Computation Engine (Phase 2 — living graph)
@@ -76,6 +77,14 @@ import {
 } from '../lib/workers/object-population-worker';
 
 // ============================================================================
+// 📡 POSITION RESOLUTION (v4.3) — Real-time object tracking
+// ============================================================================
+import {
+  startPositionResolutionWorker,
+  stopPositionResolutionWorker,
+} from '../lib/workers/position-resolution-worker';
+
+// ============================================================================
 // 🔄 REACTIVE COMPUTATION ENGINE (v4.0)
 // ============================================================================
 import { startReactiveEngine, stopReactiveEngine } from '../lib/reactive/engine';
@@ -124,16 +133,19 @@ const CONFIG = {
   ENABLE_NOTION_WORKER: process.env.ENABLE_NOTION_WORKER !== 'false',
   ENABLE_DRIVE_WORKER: process.env.ENABLE_DRIVE_WORKER !== 'false',
 
-  // 🧠 Cortex Pipeline (ON by default — the intelligence core)
+  // 🧠 Cortex Pipeline (ON by default)
   ENABLE_PIPELINE: process.env.ENABLE_PIPELINE !== 'false',
 
-  // 🔬 Entity Extraction (ON by default — semantic model layer)
+  // 🔬 Entity Extraction (ON by default)
   ENABLE_ENTITY_EXTRACTION: process.env.ENABLE_ENTITY_EXTRACTION !== 'false',
 
-  // 🏭 Object Population (ON by default — instance extraction from datasets)
+  // 🏭 Object Population (ON by default)
   ENABLE_OBJECT_POPULATION: process.env.ENABLE_OBJECT_POPULATION !== 'false',
 
-  // 🔄 Reactive Computation Engine (ON by default — Phase 2)
+  // 📡 Position Resolution (ON by default — real-time tracking pipeline)
+  ENABLE_POSITION_RESOLUTION: process.env.ENABLE_POSITION_RESOLUTION !== 'false',
+
+  // 🔄 Reactive Computation Engine (ON by default)
   ENABLE_REACTIVE: process.env.ENABLE_REACTIVE !== 'false',
 
   // Polling scheduler
@@ -152,6 +164,7 @@ const oauthContentWorkers: Worker[] = [];
 let pipelineWorkerInstance: Worker | null = null;
 let entityExtractionWorkerInstance: Worker | null = null;
 let objectPopulationWorkerInstance: Worker | null = null;
+let positionResolutionRunning = false;
 let reactiveEngineRunning = false;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
@@ -166,7 +179,6 @@ async function startWorkers(): Promise<void> {
   try {
     initSentry();
 
-    // ── v2.5: Check Redis AND Postgres pool health before starting ──
     const redisHealthy = await checkRedisHealth();
     if (!redisHealthy) throw new Error('Redis connection unhealthy');
     workerLogger.info('✅ Redis connection healthy');
@@ -258,6 +270,18 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── 📡 POSITION RESOLUTION WORKER (v4.3) ──
+    if (CONFIG.ENABLE_POSITION_RESOLUTION) {
+      console.log('\n📡 Starting Position Resolution Worker...');
+      try {
+        await startPositionResolutionWorker();
+        positionResolutionRunning = true;
+        workerLogger.info('✅ Position Resolution Worker started (Redis polling, external_id matching, alert detection)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, '❌ Failed to start Position Resolution Worker');
+      }
+    }
+
     // ── 🔄 REACTIVE COMPUTATION ENGINE (v4.0) ──
     if (CONFIG.ENABLE_REACTIVE) {
       console.log('\n🔄 Starting Reactive Computation Engine...');
@@ -278,7 +302,7 @@ async function startWorkers(): Promise<void> {
     const totalWorkers = workers.length + pollingWorkers.length + cloudApiWorkers.length
       + oauthContentWorkers.length + (pipelineWorkerInstance ? 1 : 0)
       + (entityExtractionWorkerInstance ? 1 : 0) + (objectPopulationWorkerInstance ? 1 : 0)
-      + (reactiveEngineRunning ? 1 : 0);
+      + (positionResolutionRunning ? 1 : 0) + (reactiveEngineRunning ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
@@ -286,6 +310,7 @@ async function startWorkers(): Promise<void> {
       pipelineWorker: pipelineWorkerInstance ? 1 : 0,
       entityExtraction: entityExtractionWorkerInstance ? 1 : 0,
       objectPopulation: objectPopulationWorkerInstance ? 1 : 0,
+      positionResolution: positionResolutionRunning ? 1 : 0,
       reactiveEngine: reactiveEngineRunning ? 1 : 0,
       total: totalWorkers,
     }, '✅ All workers started successfully');
@@ -298,6 +323,7 @@ async function startWorkers(): Promise<void> {
           pipeline: pipelineWorkerInstance ? 'active' : 'disabled',
           entityExtraction: entityExtractionWorkerInstance ? 'active' : 'disabled',
           objectPopulation: objectPopulationWorkerInstance ? 'active' : 'disabled',
+          positionResolution: positionResolutionRunning ? 'active' : 'disabled',
           reactive: reactiveEngineRunning ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, '💓 Workers heartbeat');
@@ -322,12 +348,20 @@ async function shutdown(): Promise<void> {
     if (metricsCollectionCleanup) metricsCollectionCleanup();
     stopPollingScheduler();
 
-    // 🔄 Reactive Engine (stop first — it has its own pg pool)
+    // 🔄 Reactive Engine
     if (reactiveEngineRunning) {
       workerLogger.info('Shutting down Reactive Engine...');
       await stopReactiveEngine();
       reactiveEngineRunning = false;
       workerLogger.info('✅ Reactive Engine stopped');
+    }
+
+    // 📡 Position Resolution Worker (v4.3)
+    if (positionResolutionRunning) {
+      workerLogger.info('Shutting down Position Resolution Worker...');
+      await stopPositionResolutionWorker();
+      positionResolutionRunning = false;
+      workerLogger.info('✅ Position Resolution Worker stopped');
     }
 
     // Cortex Pipeline Worker (v3.0)
@@ -384,7 +418,6 @@ async function shutdown(): Promise<void> {
     await closeAllQueues();
     await closeAllPollingQueues();
 
-    // ── v2.5: Drain worker DB pool before closing Redis ──
     await workerDb.shutdown();
     workerLogger.info('✅ Worker DB pool drained');
 
@@ -407,7 +440,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v4.2');
+console.log('🚀 Starting StorelyAI Worker Cluster v4.3');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -434,6 +467,7 @@ console.log('   - ⚡ Workflow Execution');
 console.log(`\n🧠 Cortex Pipeline:     ${CONFIG.ENABLE_PIPELINE ? '✅ (AI-driven, event-reactive)' : '❌'}`);
 console.log(`🔬 Entity Extraction:   ${CONFIG.ENABLE_ENTITY_EXTRACTION ? '✅ (semantic model auto-detect)' : '❌'}`);
 console.log(`🏭 Object Population:   ${CONFIG.ENABLE_OBJECT_POPULATION ? '✅ (instance extraction)' : '❌'}`);
+console.log(`📡 Position Resolution: ${CONFIG.ENABLE_POSITION_RESOLUTION ? '✅ (real-time tracking, alert detection)' : '❌'}`);
 console.log(`🔄 Reactive Engine:     ${CONFIG.ENABLE_REACTIVE ? '✅ (computed properties, cascading)' : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');

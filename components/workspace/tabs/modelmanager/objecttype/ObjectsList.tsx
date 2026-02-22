@@ -1,10 +1,19 @@
-// components/workspace/tabs/modelmanager/objecttype/ObjectsList.tsx
+// components/workspace/tabs/modelmanager/objecttype/ObjectsList.tsx — v2
+// 
+// Changes:
+//   - "New" button replaced with "New object" → opens NewObjectWizard
+//     (mini Foundry-style dataset browser + primary key selection)
+//   - Removed window.prompt for manual create
+//   - "Extract from AI" button unchanged
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import styles from './objecttype.module.css';
 import type { PropertyData, ObjectData } from './ObjectTypeView';
 import ExtractObjectsWizard from './ExtractObjectsWizard';
+import NewObjectWizard from '@/components/workspace/tabs/modelmanager/objects/newobject/NewObjectWizard';
+import MaterializePendingModal from '@/components/workspace/tabs/modelmanager/objects/newobject/pending/MaterializePendingModal';
+import type { MaterializeData } from '@/components/workspace/tabs/modelmanager/objects/newobject/pending/MaterializePendingModal';
 
 interface Props {
   objectTypeId: string;
@@ -15,6 +24,9 @@ interface Props {
   onCountChange?: (count: number) => void;
   onExtractComplete?: () => void;
   onSelectObject?: (obj: { id: string; name: string }) => void;
+  /** Passed from ModelTab when navigating via deepState from GraphEditor "Materialize" */
+  materializeData?: MaterializeData | null;
+  onMaterializeHandled?: () => void;
 }
 
 const PAGE_SIZE = 50;
@@ -28,6 +40,8 @@ export default function ObjectsList({
   onCountChange,
   onExtractComplete,
   onSelectObject,
+  materializeData,
+  onMaterializeHandled,
 }: Props) {
   const [objects, setObjects] = useState<ObjectData[]>([]);
   const [total, setTotal] = useState(0);
@@ -37,8 +51,17 @@ export default function ObjectsList({
   const [error, setError] = useState<string | null>(null);
   const searchTimer = useRef<NodeJS.Timeout | null>(null);
 
-  // Wizard + Detail states
-  const [showWizard, setShowWizard] = useState(false);
+  // Wizard states
+  const [showExtractWizard, setShowExtractWizard] = useState(false);
+  const [showNewObjectWizard, setShowNewObjectWizard] = useState(false);
+  const [showMaterializeModal, setShowMaterializeModal] = useState(false);
+
+  // ── Auto-open materialize modal when deepState arrives ──
+  useEffect(() => {
+    if (materializeData?.pendingLinkId) {
+      setShowMaterializeModal(true);
+    }
+  }, [materializeData]);
 
   // ── Visible columns: title + up to 3 more ──
   const titleProp = properties.find(p => p.role === 'title');
@@ -88,26 +111,25 @@ export default function ObjectsList({
 
   // ── After extraction completes ──
   const handleExtractionDone = () => {
-    setShowWizard(false);
+    setShowExtractWizard(false);
     setPage(1);
     loadObjects(1, search);
     onExtractComplete?.();
   };
 
-  // ── Manual create ──
-  const handleManualCreate = async () => {
-    const name = window.prompt(`New ${objectTypeName} name:`);
-    if (!name?.trim()) return;
-    try {
-      await fetch('/api/model/objects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ objectTypeId, userId, name: name.trim(), properties: {} }),
-      });
-      loadObjects(page, search);
-    } catch (err) {
-      console.error('[ObjectsList] Manual create error:', err);
-    }
+  // ── After manual object creation ──
+  const handleNewObjectDone = () => {
+    setShowNewObjectWizard(false);
+    setPage(1);
+    loadObjects(1, search);
+  };
+
+  // ── After materializing a pending link ──
+  const handleMaterializeDone = () => {
+    setShowMaterializeModal(false);
+    setPage(1);
+    loadObjects(1, search);
+    onMaterializeHandled?.();
   };
 
   // ── Delete handler ──
@@ -155,15 +177,15 @@ export default function ObjectsList({
             <span className={styles.sectionCount}>{total}</span>
           </span>
           <div className={styles.sectionActions}>
-            <button className={styles.sectionBtn} onClick={handleManualCreate}>
+            <button className={styles.sectionBtn} onClick={() => setShowNewObjectWizard(true)}>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
               </svg>
-              New
+              New object
             </button>
             <button
               className={`${styles.sectionBtn} ${styles.sectionBtnPrimary}`}
-              onClick={() => setShowWizard(true)}
+              onClick={() => setShowExtractWizard(true)}
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <path d="M12 2l1.09 3.41L16 4l-1.41 2.91L18 8l-3.41 1.09L16 12l-2.91-1.41L12 14l-1.09-3.41L8 12l1.41-2.91L6 8l3.41-1.09L8 4l2.91 1.41z" />
@@ -217,18 +239,30 @@ export default function ObjectsList({
                 No {objectTypeName.toLowerCase()} objects yet
               </div>
               <div style={{ maxWidth: 340, lineHeight: 1.5 }}>
-                Create objects manually or extract them from your data using AI.
+                Create objects manually from a dataset or extract them from your data using AI.
               </div>
-              <button
-                className={`${styles.sectionBtn} ${styles.sectionBtnPrimary}`}
-                style={{ marginTop: 16, padding: '8px 20px', fontSize: 13 }}
-                onClick={() => setShowWizard(true)}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <path d="M12 2l1.09 3.41L16 4l-1.41 2.91L18 8l-3.41 1.09L16 12l-2.91-1.41L12 14l-1.09-3.41L8 12l1.41-2.91L6 8l3.41-1.09L8 4l2.91 1.41z" />
-                </svg>
-                Extract from AI
-              </button>
+              <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+                <button
+                  className={styles.sectionBtn}
+                  style={{ padding: '8px 16px', fontSize: 13 }}
+                  onClick={() => setShowNewObjectWizard(true)}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                  </svg>
+                  New object
+                </button>
+                <button
+                  className={`${styles.sectionBtn} ${styles.sectionBtnPrimary}`}
+                  style={{ padding: '8px 20px', fontSize: 13 }}
+                  onClick={() => setShowExtractWizard(true)}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M12 2l1.09 3.41L16 4l-1.41 2.91L18 8l-3.41 1.09L16 12l-2.91-1.41L12 14l-1.09-3.41L8 12l1.41-2.91L6 8l3.41-1.09L8 4l2.91 1.41z" />
+                  </svg>
+                  Extract from AI
+                </button>
+              </div>
             </div>
           ) : (
             <>
@@ -278,13 +312,44 @@ export default function ObjectsList({
       </div>
 
       {/* Extract Objects Wizard Modal */}
-      {showWizard && (
+      {showExtractWizard && (
         <ExtractObjectsWizard
           objectTypeId={objectTypeId}
           objectTypeName={objectTypeName}
           userId={userId}
-          onClose={() => setShowWizard(false)}
+          onClose={() => setShowExtractWizard(false)}
           onComplete={handleExtractionDone}
+        />
+      )}
+
+      {/* New Object Wizard Modal */}
+      {showNewObjectWizard && (
+        <NewObjectWizard
+          objectTypeId={objectTypeId}
+          objectTypeName={objectTypeName}
+          objectTypeColor={objectTypeColor}
+          userId={userId}
+          onClose={() => setShowNewObjectWizard(false)}
+          onComplete={handleNewObjectDone}
+        />
+      )}
+
+      {/* Materialize Pending Link Modal */}
+      {showMaterializeModal && materializeData && (
+        <MaterializePendingModal
+          data={materializeData}
+          objectTypeId={objectTypeId}
+          objectTypeName={objectTypeName}
+          objectTypeColor={objectTypeColor}
+          properties={properties.map(p => ({
+            column_name: p.column_name,
+            display_name: p.display_name,
+            data_type: p.data_type,
+            role: p.role || undefined,
+          }))}
+          userId={userId}
+          onClose={() => { setShowMaterializeModal(false); onMaterializeHandled?.(); }}
+          onComplete={handleMaterializeDone}
         />
       )}
     </>

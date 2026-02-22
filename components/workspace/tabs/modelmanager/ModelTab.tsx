@@ -1,5 +1,10 @@
 // ═══════════════════════════════════════════════════════════════════
-// ModelTab.tsx — v6.0 (Clean)
+// ModelTab.tsx — v6.1 (Materialize deepState support)
+//
+// v6.1 CHANGES (over v6.0):
+//   - Added materializeData state + deepState.materialize consumption
+//   - ObjectTypeView receives materializeData + onMaterializeHandled
+//   - Supports GraphEditor → "Materialize as object" → navigate here
 //
 // Simplified sidebar focused on what the user actually needs:
 //   - Object Types (main)
@@ -18,13 +23,16 @@
 
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useUser } from '@clerk/nextjs';
+import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import styles from './modelmanager.module.css';
 import { CreateObjectWizard, type ObjectTypeConfig } from './newobject';
 import AutoDetectWizard from './objectnode/AutoDetectWizard';
 import NewObjectModal from './NewObjectModal';
+import ObjectExplorer from './ObjectExplorer';
 import { ObjectTypeView } from './objecttype';
+import TrackingSection from './TrackingSection';
 
 // ============================================================================
 // LOCAL TYPES
@@ -51,7 +59,7 @@ interface ObjectTypeRecord {
 // SIMPLIFIED SIDEBAR NAV
 // ============================================================================
 
-type SidebarSection = 'object_types' | 'relationships' | 'activity' | 'settings';
+type SidebarSection = 'object_types' | 'relationships' | 'tracking' | 'activity' | 'settings';
 
 interface NavItem {
   id: SidebarSection;
@@ -86,15 +94,31 @@ const NAV_ITEMS: NavItem[] = [
     comingSoon: true,
   },
   {
-    id: 'activity',
-    label: 'Activity',
+    id: 'tracking',
+    label: 'Tracking',
+    showCount: true,
     icon: (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-        <circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" />
+        <circle cx="12" cy="12" r="10" />
+        <circle cx="12" cy="12" r="6" />
+        <circle cx="12" cy="12" r="2" />
+        <line x1="12" y1="2" x2="12" y2="4" />
+        <line x1="12" y1="20" x2="12" y2="22" />
+        <line x1="2" y1="12" x2="4" y2="12" />
+        <line x1="20" y1="12" x2="22" y2="12" />
       </svg>
     ),
-    comingSoon: true,
   },
+  {
+  id: 'activity' as SidebarSection,
+  label: 'Activity',
+  icon: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+      <circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" />
+    </svg>
+  ),
+  comingSoon: true,
+},
   {
     id: 'settings',
     label: 'Settings',
@@ -134,6 +158,7 @@ function mapObjectType(ot: any): ObjectTypeRecord {
 export default function ModelTab() {
   const { user } = useUser();
   const userId = user?.id || '';
+  const { currentView } = useWorkspace();
 
   const [activeSection, setActiveSection] = useState<SidebarSection>('object_types');
   const [searchQuery, setSearchQuery] = useState('');
@@ -142,10 +167,18 @@ export default function ModelTab() {
   const [showManualInfo, setShowManualInfo] = useState(false);
   const [showNewObjectModal, setShowNewObjectModal] = useState(false);
   const [selectedObjectTypeId, setSelectedObjectTypeId] = useState<string | null>(null);
+  const [selectedObjectNav, setSelectedObjectNav] = useState<{ objectTypeId: string; objectId: string; objectName: string } | null>(null);
 
   const [objectTypes, setObjectTypes] = useState<ObjectTypeRecord[]>([]);
   const [hoveredCard, setHoveredCard] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [trackingSourceCount, setTrackingSourceCount] = useState(0);
+
+  // ← ADDED: Materialize data from GraphEditor deepState
+  const [materializeData, setMaterializeData] = useState<any>(null);
+
+  // Track whether we've consumed the deep navigation from currentView
+  const deepNavConsumed = useRef(false);
 
   const loadObjectTypes = useCallback(async () => {
     if (!userId) return;
@@ -168,13 +201,49 @@ export default function ModelTab() {
 
   useEffect(() => { loadObjectTypes(); }, [loadObjectTypes]);
 
+  // ── Deep navigation from OmniSearch / Recents / GraphEditor materialize ──
+  // Handles two deepState shapes:
+  //   1. { objectTypeId, objectId?, objectName? } — from OmniSearch/Recents
+  //   2. { materialize: { targetObjectTypeId, pendingLinkId, ... } } — from GraphEditor
+  useEffect(() => {
+    if (deepNavConsumed.current || isLoading || objectTypes.length === 0) return;
+    const ds = (currentView as any).deepState as Record<string, any> | undefined;
+    if (!ds) return;
+
+    // ← ADDED: Handle materialize deepState from GraphEditor
+    if (ds.materialize) {
+      const m = ds.materialize;
+      if (m.targetObjectTypeId) {
+        setSelectedObjectTypeId(m.targetObjectTypeId);
+        setMaterializeData(m);
+        setActiveSection('object_types');
+        deepNavConsumed.current = true;
+        return;
+      }
+    }
+
+    // Original: OmniSearch / Recents navigation
+    if (ds.objectTypeId) {
+      setSelectedObjectTypeId(ds.objectTypeId);
+      if (ds.objectId && ds.objectName) {
+        setSelectedObjectNav({
+          objectTypeId: ds.objectTypeId,
+          objectId: ds.objectId,
+          objectName: ds.objectName,
+        });
+      }
+      deepNavConsumed.current = true;
+    }
+  }, [currentView, isLoading, objectTypes]);
+
   const counts = useMemo<Partial<Record<SidebarSection, number>>>(() => {
     const totalLinks = objectTypes.reduce((s, o) => s + (o.linkCount || 0), 0);
     return {
       object_types: objectTypes.length,
       relationships: totalLinks,
+      tracking: trackingSourceCount,
     };
-  }, [objectTypes]);
+  }, [objectTypes, trackingSourceCount]);
 
   const handleCreateComplete = useCallback(async (config: ObjectTypeConfig) => {
     try {
@@ -253,7 +322,7 @@ export default function ModelTab() {
             <button
               key={item.id}
               className={`${styles.sidebarItem} ${activeSection === item.id ? styles.sidebarItemActive : ''}`}
-              onClick={() => { setActiveSection(item.id); setSelectedObjectTypeId(null); }}
+              onClick={() => { setActiveSection(item.id); setSelectedObjectTypeId(null); setMaterializeData(null); }}
               style={item.comingSoon ? { opacity: 0.5 } : undefined}
             >
               <span className={styles.sidebarItemIcon}>{item.icon}</span>
@@ -271,7 +340,11 @@ export default function ModelTab() {
           <ObjectTypeView
             objectTypeId={selectedObjectTypeId}
             userId={userId}
-            onBack={() => { setSelectedObjectTypeId(null); loadObjectTypes(); }}
+            initialObjectId={selectedObjectNav?.objectTypeId === selectedObjectTypeId ? selectedObjectNav.objectId : undefined}
+            initialObjectName={selectedObjectNav?.objectTypeId === selectedObjectTypeId ? selectedObjectNav.objectName : undefined}
+            onBack={() => { setSelectedObjectTypeId(null); setSelectedObjectNav(null); setMaterializeData(null); loadObjectTypes(); }}
+            materializeData={materializeData}
+            onMaterializeHandled={() => setMaterializeData(null)}
           />
         </div>
       </div>
@@ -314,25 +387,37 @@ export default function ModelTab() {
 
       {/* ── Main ── */}
       <div className={styles.main}>
-        <div className={styles.topBar}>
-          <div className={styles.topBarSearch}>
-            <svg className={styles.topBarSearchIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
-            <input
-              className={styles.topBarSearchInput}
-              placeholder="Search object types…"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              spellCheck={false}
-            />
-            <span className={styles.topBarSearchKbd}>Ctrl + K</span>
-          </div>
-          <div className={styles.topBarSpacer} />
-          <div className={styles.topBarActions}>
-            <button className={styles.topBarNewBtn} onClick={() => setShowNewObjectModal(true)}>
-              New ▾
-            </button>
+        {activeSection === 'tracking' ? (
+          <TrackingSection
+            userId={userId}
+            objectTypes={objectTypes.map(o => ({ id: o.id, name: o.name, color: o.color }))}
+            onSourceCountChange={setTrackingSourceCount}
+          />
+        ) : (
+        <>
+        {/* ── Object Explorer search ── */}
+        <div style={{ padding: '20px 24px 0' }}>
+          <ObjectExplorer
+            objectTypes={objectTypes.map(o => ({
+              id: o.id, name: o.name, color: o.color, objectCount: o.objectCount,
+            }))}
+            userId={userId}
+            onSelectObjectType={(id) => setSelectedObjectTypeId(id)}
+            onSelectObject={(typeId, objId, objName) => {
+              setSelectedObjectNav({ objectTypeId: typeId, objectId: objId, objectName: objName });
+              setSelectedObjectTypeId(typeId);
+            }}
+          />
+        </div>
+
+        <div style={{ padding: '0 24px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className={styles.topBarSpacer} />
+            <div className={styles.topBarActions}>
+              <button className={styles.topBarNewBtn} onClick={() => setShowNewObjectModal(true)}>
+                New ▾
+              </button>
+            </div>
           </div>
         </div>
 
@@ -464,6 +549,8 @@ export default function ModelTab() {
             </div>
           ) : null}
         </div>
+        </>
+        )}
       </div>
 
       {showNewObjectModal && (

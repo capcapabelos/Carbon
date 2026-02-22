@@ -10,6 +10,7 @@ import ObjectTypeDatasources from './ObjectTypeDatasources';
 import ObjectsList from './ObjectsList';
 import ObjectTypeMapView from '../objects/ObjectTypeMapView';
 import ObjectView from '../objects/ObjectView';
+import type { MaterializeData } from '@/components/workspace/tabs/modelmanager/objects/newobject/pending/MaterializePendingModal';
 
 // ═══════════════════════════════════════════════════
 // TYPES
@@ -86,6 +87,12 @@ interface ObjectTypeViewProps {
   objectTypeId: string;
   userId: string;
   onBack: () => void;
+  /** If set, immediately navigate to this object on mount */
+  initialObjectId?: string;
+  initialObjectName?: string;
+  /** When navigating from GraphEditor "Materialize as object" via deepState */
+  materializeData?: MaterializeData | null;
+  onMaterializeHandled?: () => void;
 }
 
 type TabId = 'overview' | 'objects' | 'map';
@@ -94,7 +101,7 @@ type TabId = 'overview' | 'objects' | 'map';
 // COMPONENT
 // ═══════════════════════════════════════════════════
 
-export default function ObjectTypeView({ objectTypeId, userId, onBack }: ObjectTypeViewProps) {
+export default function ObjectTypeView({ objectTypeId, userId, onBack, initialObjectId, initialObjectName, materializeData, onMaterializeHandled }: ObjectTypeViewProps) {
   // ── State ──
   const [objectType, setObjectType] = useState<ObjectTypeData | null>(null);
   const [properties, setProperties] = useState<PropertyData[]>([]);
@@ -104,7 +111,16 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack }: ObjectT
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('overview');
-  const [selectedObject, setSelectedObject] = useState<{ id: string; name: string } | null>(null);
+  const [selectedObject, setSelectedObject] = useState<{ id: string; name: string } | null>(
+    initialObjectId && initialObjectName ? { id: initialObjectId, name: initialObjectName } : null
+  );
+
+  // ── Auto-switch to Objects tab when materializeData arrives ──
+  useEffect(() => {
+    if (materializeData?.pendingLinkId) {
+      setActiveTab('objects');
+    }
+  }, [materializeData]);
 
   // ── Detect if this object type has geo properties (for dynamic map) ──
   const hasGeoProperties = useMemo(() => {
@@ -269,16 +285,16 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack }: ObjectT
           {activeTab === 'overview' && (
             <>
               <ObjectTypeOverview
-  objectType={objectType}
-  properties={properties}
-  linkTypes={linkTypes}
-  objectCount={objectCount}
-  userId={userId}
-/>
+                objectType={objectType}
+                properties={properties}
+                linkTypes={linkTypes}
+                objectCount={objectCount}
+                userId={userId}
+              />
 
               {/* Dynamic map — appears if object type has geo properties */}
               {objectCount > 0 && hasGeoProperties && (
-                <div style={{ marginTop: 20 }}>
+                <div style={{ marginTop: 20, height: 500, position: 'relative' }}>
                   <ObjectTypeMapView
                     objectTypeId={objectTypeId}
                     objectTypeName={objectType.name}
@@ -313,11 +329,13 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack }: ObjectT
               onCountChange={setObjectCount}
               onExtractComplete={refreshObjectCount}
               onSelectObject={(obj: { id: string; name: string }) => setSelectedObject(obj)}
+              materializeData={materializeData}
+              onMaterializeHandled={onMaterializeHandled}
             />
           )}
 
           {activeTab === 'map' && (
-            <div style={{ flex: 1, minHeight: 500 }}>
+            <div style={{ height: 700, position: 'relative' }}>
               <ObjectTypeMapView
                 objectTypeId={objectTypeId}
                 objectTypeName={objectType.name}

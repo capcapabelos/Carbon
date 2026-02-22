@@ -1,0 +1,355 @@
+// ═══════════════════════════════════════════════════════════════════
+// components/workspace/GlobalSearchModal.tsx — v2.1
+// Foundry-style global search modal (Ctrl+K / Search icon)
+// v2.1: Removed Globe (no longer a tab type)
+// ═══════════════════════════════════════════════════════════════════
+'use client';
+
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useUser } from '@clerk/nextjs';
+import { useDarkMode } from '@/context/DarkModeContext';
+import { useWorkspace, type TabType } from './WorkspaceShell';
+import {
+  Search, Network, Brain, Plug, FolderOpen,
+  Cuboid, Layers, FileText, Database,
+} from 'lucide-react';
+
+// ═══════════════════════════════════════════════════════════════════
+// TYPES
+// ═══════════════════════════════════════════════════════════════════
+
+interface SearchResult {
+  id: string;
+  category: 'app' | 'objectType' | 'object' | 'file';
+  name: string;
+  subtitle?: string;
+  path?: string;
+  color?: string;
+  badge?: string;
+  nav: { type: TabType; deepState?: Record<string, any> };
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// WORKSPACE APPS (static)
+// ═══════════════════════════════════════════════════════════════════
+
+const APPS: Array<{ id: string; name: string; desc: string; color: string; icon: any; navType: TabType }> = [
+  { id: 'nerve-center', name: 'Nerve Center', desc: 'Knowledge graph explorer', color: '#06B6D4', icon: Network, navType: 'graph' },
+  { id: 'canvas', name: 'Canvas', desc: 'Visual workflow builder', color: '#BF5AF2', icon: Layers, navType: 'workflows' },
+  { id: 'files', name: 'Files', desc: 'File & folder manager', color: '#4FC3F7', icon: FolderOpen, navType: 'files' },
+  { id: 'model', name: 'Model Manager', desc: 'Ontology model builder', color: '#FF6B6B', icon: Cuboid, navType: 'model' },
+  { id: 'ai-studio', name: 'AI Studio', desc: 'AI assistants & agents', color: '#FF2D92', icon: Brain, navType: 'ai-studio' },
+  { id: 'integrations', name: 'Data Connection', desc: 'Connected services', color: '#FF9500', icon: Plug, navType: 'integrations' },
+];
+
+// ═══════════════════════════════════════════════════════════════════
+// THEME TOKENS — all colors derived from dark boolean
+// ═══════════════════════════════════════════════════════════════════
+
+const T = (dark: boolean) => ({
+  overlay:       dark ? 'rgba(0,0,0,0.55)'               : 'rgba(0,0,0,0.18)',
+  card:          dark ? '#1e1e20'                         : '#ffffff',
+  cardBorder:    dark ? 'rgba(255,255,255,0.08)'          : 'rgba(0,0,0,0.08)',
+  cardShadow:    dark
+    ? '0 24px 80px rgba(0,0,0,0.5), 0 0 1px rgba(255,255,255,0.1)'
+    : '0 24px 80px rgba(0,0,0,0.12), 0 0 1px rgba(0,0,0,0.04)',
+  divider:       dark ? 'rgba(255,255,255,0.06)'          : 'rgba(0,0,0,0.06)',
+  dividerLight:  dark ? 'rgba(255,255,255,0.04)'          : 'rgba(0,0,0,0.04)',
+  text:          dark ? '#f0f0f0'                         : '#1d1d1f',
+  textSecondary: dark ? 'rgba(255,255,255,0.35)'          : 'rgba(0,0,0,0.4)',
+  textTertiary:  dark ? 'rgba(255,255,255,0.25)'          : 'rgba(0,0,0,0.3)',
+  textQuaternary:dark ? 'rgba(255,255,255,0.15)'          : 'rgba(0,0,0,0.18)',
+  hover:         dark ? 'rgba(255,255,255,0.05)'          : 'rgba(0,0,0,0.03)',
+  bgSecondary:   dark ? 'rgba(255,255,255,0.06)'          : 'rgba(0,0,0,0.04)',
+  accent:        '#6366f1',
+  kbdBg:         dark ? 'rgba(255,255,255,0.08)'          : 'rgba(0,0,0,0.06)',
+  kbdText:       dark ? 'rgba(255,255,255,0.3)'           : 'rgba(0,0,0,0.3)',
+  inputPlaceholder: dark ? 'rgba(255,255,255,0.25)'       : 'rgba(0,0,0,0.3)',
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// COMPONENT
+// ═══════════════════════════════════════════════════════════════════
+
+export default function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { user } = useUser();
+  const { darkMode } = useDarkMode();
+  const ws = useWorkspace();
+  const userId = user?.id;
+  const t = T(darkMode);
+
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<SearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (open) {
+      setQuery(''); setResults([]); setActiveIdx(0);
+      setTimeout(() => inputRef.current?.focus(), 50);
+    }
+  }, [open]);
+
+  // ── Search ──
+  const doSearch = useCallback(async (term: string) => {
+    const q = term.toLowerCase().trim();
+    const items: SearchResult[] = [];
+
+    for (const app of APPS) {
+      if (!q || app.name.toLowerCase().includes(q) || app.desc.toLowerCase().includes(q)) {
+        items.push({
+          id: `app-${app.id}`, category: 'app', name: app.name,
+          subtitle: app.desc, color: app.color, badge: 'Apps',
+          nav: { type: app.navType },
+        });
+      }
+    }
+
+    if (q.length >= 2 && userId) {
+      setSearching(true);
+      try {
+        const res = await fetch(`/api/omni-search?userId=${userId}&q=${encodeURIComponent(term)}&limit=10`);
+        if (res.ok) {
+          const data = await res.json();
+          for (const tp of (data.objectTypes || [])) {
+            items.push({ id: `type-${tp.id}`, category: 'objectType', name: tp.name, subtitle: 'Object type', color: tp.color, badge: 'Object Types', nav: { type: 'model', deepState: { objectTypeId: tp.id } } });
+          }
+          for (const o of (data.objects || [])) {
+            items.push({ id: `obj-${o.id}`, category: 'object', name: o.name, subtitle: o.objectTypeName, color: o.objectTypeColor, badge: 'Objects', nav: { type: 'model', deepState: { objectTypeId: o.objectTypeId, objectId: o.id, objectName: o.name } } });
+          }
+          for (const f of (data.files || [])) {
+            items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'Files', nav: { type: 'files', deepState: { projectId: f.projectId, fileId: f.id, fileName: f.name, parentId: f.parentId } } });
+          }
+        }
+      } catch (err) { console.error('[GlobalSearch]', err); }
+      finally { setSearching(false); }
+    }
+
+    setResults(q ? items : items.filter(i => i.category === 'app'));
+    setActiveIdx(0);
+  }, [userId]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => doSearch(query), 180);
+    return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
+  }, [query, open, doSearch]);
+
+  const handleSelect = useCallback((item: SearchResult) => {
+    onClose();
+    ws.navigateTo({ id: `${item.nav.type}-${Date.now()}`, type: item.nav.type, label: item.name, deepState: item.nav.deepState } as any);
+  }, [ws, onClose]);
+
+  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx(i => Math.min(i + 1, results.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIdx(i => Math.max(i - 1, 0)); }
+    else if (e.key === 'Enter' && results[activeIdx]) { e.preventDefault(); handleSelect(results[activeIdx]); }
+    else if (e.key === 'Escape') { onClose(); }
+  }, [results, activeIdx, handleSelect, onClose]);
+
+  useEffect(() => {
+    if (!listRef.current) return;
+    const el = listRef.current.children[activeIdx] as HTMLElement;
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [activeIdx]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, SearchResult[]>();
+    for (const r of results) {
+      const key = r.badge || 'Results';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(r);
+    }
+    return Array.from(map.entries());
+  }, [results]);
+
+  const fileIcon = (type?: string) => {
+    if (type === 'folder') return FolderOpen;
+    if (type === 'dataset') return Database;
+    return FileText;
+  };
+
+  if (!open) return null;
+
+  let flatIdx = 0;
+
+  return (
+    <div style={{
+      position: 'fixed', inset: 0, zIndex: 9999,
+      background: t.overlay,
+      backdropFilter: 'blur(8px)',
+      display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
+      paddingTop: 'min(15vh, 120px)',
+      animation: 'gsmFadeIn 0.12s ease',
+    }} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <style>{`
+        @keyframes gsmFadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes gsmSlideDown { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: translateY(0); } }
+      `}</style>
+
+      <div style={{
+        width: '100%', maxWidth: 680,
+        background: t.card,
+        border: `1px solid ${t.cardBorder}`,
+        borderRadius: 14,
+        boxShadow: t.cardShadow,
+        display: 'flex', flexDirection: 'column',
+        maxHeight: 'min(70vh, 560px)',
+        overflow: 'hidden',
+        animation: 'gsmSlideDown 0.15s ease',
+      }} onKeyDown={handleKeyDown}>
+
+        {/* ── Search input ── */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 12,
+          padding: '14px 18px',
+          borderBottom: `1px solid ${t.divider}`,
+        }}>
+          <Search size={20} style={{ color: t.textSecondary, flexShrink: 0 }} />
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Search apps, objects, files…"
+            spellCheck={false}
+            style={{
+              flex: 1, background: 'transparent', border: 'none', outline: 'none',
+              fontSize: 16, fontWeight: 400, fontFamily: 'inherit',
+              color: t.text,
+            }}
+          />
+          {query && (
+            <button onClick={() => setQuery('')} style={{
+              background: 'none', border: 'none', cursor: 'pointer', padding: 4,
+              color: t.textTertiary, fontSize: 13, fontWeight: 500, fontFamily: 'inherit',
+            }}>Clear</button>
+          )}
+          <button onClick={onClose} style={{
+            background: t.kbdBg, border: 'none', borderRadius: 6,
+            padding: '3px 8px', cursor: 'pointer',
+            fontSize: 11, fontWeight: 600, fontFamily: 'monospace', color: t.kbdText,
+          }}>ESC</button>
+        </div>
+
+        {/* ── "All search results" link ── */}
+        {query.length >= 2 && (
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 8,
+            padding: '8px 18px',
+            borderBottom: `1px solid ${t.dividerLight}`,
+            fontSize: 12, color: t.accent, cursor: 'pointer',
+          }}>
+            <Search size={13} />
+            <span>All search results for &lsquo;{query}&rsquo;</span>
+            <span style={{ marginLeft: 'auto', fontSize: 11, opacity: 0.5, color: t.textTertiary }}>↵ to see all results</span>
+          </div>
+        )}
+
+        {/* ── Results ── */}
+        <div ref={listRef} style={{ flex: 1, overflowY: 'auto', padding: '4px 0' }}>
+          {searching && results.length === 0 && (
+            <div style={{ padding: '24px 18px', textAlign: 'center', fontSize: 13, color: t.textTertiary }}>Searching…</div>
+          )}
+          {!searching && query.length >= 2 && results.length === 0 && (
+            <div style={{ padding: '24px 18px', textAlign: 'center', fontSize: 13, color: t.textTertiary }}>No results for &ldquo;{query}&rdquo;</div>
+          )}
+
+          {grouped.map(([groupLabel, items]) => (
+            <div key={groupLabel}>
+              <div style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                padding: '8px 18px 4px',
+                fontSize: 10, fontWeight: 700, textTransform: 'uppercase',
+                letterSpacing: '0.08em', color: t.textQuaternary,
+              }}>
+                <span>Jump to</span>
+                <span style={{ fontSize: 10, fontWeight: 500, textTransform: 'none', letterSpacing: 0 }}>{groupLabel}</span>
+              </div>
+
+              {items.map(item => {
+                const idx = flatIdx++;
+                const isActive = idx === activeIdx;
+                const AppIcon = item.category === 'app' ? (APPS.find(a => item.id === `app-${a.id}`)?.icon || Layers) : null;
+                const FIcon = item.category === 'file' ? fileIcon(item.path) : null;
+
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => handleSelect(item)}
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 12,
+                      width: '100%', padding: '9px 18px',
+                      border: 'none', cursor: 'pointer', fontFamily: 'inherit',
+                      textAlign: 'left',
+                      background: isActive ? t.hover : 'transparent',
+                      transition: 'background 0.06s',
+                    }}
+                  >
+                    {item.category === 'app' && AppIcon && (
+                      <div style={{ width: 28, height: 28, borderRadius: 7, background: `${item.color}15`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <AppIcon size={14} style={{ color: item.color }} />
+                      </div>
+                    )}
+                    {item.category === 'objectType' && (
+                      <div style={{ width: 28, height: 28, borderRadius: 7, background: item.color, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <Cuboid size={12} style={{ color: 'white' }} />
+                      </div>
+                    )}
+                    {item.category === 'object' && (
+                      <div style={{ width: 28, height: 28, borderRadius: 7, background: `${item.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <div style={{ width: 7, height: 7, borderRadius: 2, background: item.color }} />
+                      </div>
+                    )}
+                    {item.category === 'file' && FIcon && (
+                      <div style={{ width: 28, height: 28, borderRadius: 7, background: t.bgSecondary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        {item.path === 'folder'
+                          ? <FolderOpen size={14} style={{ color: '#E8A838' }} />
+                          : <FIcon size={13} style={{ color: t.textSecondary }} />}
+                      </div>
+                    )}
+
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 500, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.name}
+                        {item.subtitle && <span style={{ fontWeight: 400, marginLeft: 6, fontSize: 11, color: t.textTertiary }}>{item.subtitle}</span>}
+                      </div>
+                      {item.path && item.category === 'file' && (
+                        <div style={{ fontSize: 11, color: t.textQuaternary, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.path}</div>
+                      )}
+                    </div>
+
+                    <span style={{ fontSize: 10, fontWeight: 600, padding: '2px 7px', borderRadius: 4, background: t.bgSecondary, color: t.textTertiary, flexShrink: 0 }}>{item.badge}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+
+        {/* ── Footer hotkeys ── */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 16,
+          padding: '8px 18px',
+          borderTop: `1px solid ${t.divider}`,
+          fontSize: 10.5, fontWeight: 500, color: t.textQuaternary,
+        }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <kbd style={{ padding: '1px 5px', borderRadius: 3, background: t.kbdBg, fontSize: 10, fontFamily: 'monospace', color: t.kbdText }}>↑↓</kbd> Move
+          </span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <kbd style={{ padding: '1px 5px', borderRadius: 3, background: t.kbdBg, fontSize: 10, fontFamily: 'monospace', color: t.kbdText }}>↵</kbd> Select
+          </span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <kbd style={{ padding: '1px 5px', borderRadius: 3, background: t.kbdBg, fontSize: 10, fontFamily: 'monospace', color: t.kbdText }}>esc</kbd> Close
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}

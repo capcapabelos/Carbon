@@ -1,0 +1,971 @@
+/* ═══════════════════════════════════════════════════════════════════
+   components/workspace/tabs/node/graph/graph.module.css
+   Foundry Vertex graph editor styles
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* ── Main layout ── */
+.container {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #f8f9fa;
+  position: relative;
+}
+
+/* ══════════════════════════════════════════════════
+   TOP BAR — Graph name + Save
+   ══════════════════════════════════════════════════ */
+
+.topBar {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px 0 14px;
+  background: #fff;
+  border-bottom: 1px solid #e5e7eb;
+  flex-shrink: 0;
+  z-index: 20;
+}
+
+.topBarIcon {
+  width: 28px;
+  height: 28px;
+  color: #2d72d2;
+  flex-shrink: 0;
+}
+
+.topBarName {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1d1d1f;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topBarNameInput {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1d1d1f;
+  border: 1px solid #2d72d2;
+  border-radius: 4px;
+  padding: 2px 8px;
+  outline: none;
+  font-family: inherit;
+  background: #f0f7ff;
+  flex: 1;
+}
+
+.topBarBreadcrumb {
+  font-size: 11px;
+  color: #8b949e;
+  margin-left: -6px;
+}
+
+.topBarRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.topBarDataLabel {
+  font-size: 10px;
+  color: #8b949e;
+  text-align: right;
+  line-height: 1.3;
+}
+
+.topBarDataValue {
+  font-size: 10px;
+  color: #2d72d2;
+  font-weight: 600;
+}
+
+.topBarSaveBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  border-radius: 6px;
+  border: none;
+  background: #2d72d2;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.topBarSaveBtn:hover {
+  background: #2563b8;
+}
+
+.topBarSettingsBtn {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  cursor: pointer;
+  color: #6b7280;
+  transition: border-color 0.12s;
+}
+
+.topBarSettingsBtn:hover {
+  border-color: #2d72d2;
+  color: #2d72d2;
+}
+
+/* ══════════════════════════════════════════════════
+   BODY — Sidebar + Canvas
+   ══════════════════════════════════════════════════ */
+
+.body {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
+/* ── Left sidebar ── */
+.sidebar {
+  width: 300px;
+  background: #fff;
+  border-right: 1px solid #e5e7eb;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  z-index: 10;
+  transition: width 0.2s;
+}
+
+.sidebarCollapsed {
+  width: 0;
+  overflow: hidden;
+  border-right: none;
+}
+
+/* Sidebar tabs: Layers | Selection | Search | Histogram | Info */
+.sidebarTabs {
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  border-bottom: 1px solid #e5e7eb;
+  flex-shrink: 0;
+}
+
+.sidebarTab {
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #8b949e;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  transition: color 0.1s;
+  white-space: nowrap;
+}
+
+.sidebarTab:hover {
+  color: #57606a;
+}
+
+.sidebarTabActive {
+  color: #1d1d1f;
+  border-bottom-color: #2d72d2;
+  font-weight: 600;
+}
+
+.sidebarCollapseBtn {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: #8b949e;
+  flex-shrink: 0;
+}
+
+.sidebarCollapseBtn:hover {
+  background: #f3f4f6;
+  color: #57606a;
+}
+
+/* Sidebar body */
+.sidebarBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+/* Add object button in sidebar */
+.sidebarAddBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px dashed #d1d5db;
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: #57606a;
+  font-family: inherit;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.sidebarAddBtn:hover {
+  border-color: #2d72d2;
+  background: #f0f7ff;
+  color: #2d72d2;
+}
+
+/* Saved styles section */
+.sidebarSection {
+  margin-top: 16px;
+}
+
+.sidebarSectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8b949e;
+  margin-bottom: 6px;
+}
+
+.sidebarStyleSelect {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  font-size: 12px;
+  font-family: inherit;
+  color: #1d1d1f;
+  cursor: pointer;
+}
+
+.sidebarStyleActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.sidebarStyleBtn {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  cursor: pointer;
+  color: #6b7280;
+}
+
+.sidebarStyleBtn:hover {
+  border-color: #2d72d2;
+  color: #2d72d2;
+}
+
+/* ── Canvas area ── */
+.canvas {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  background: #f8f9fa;
+}
+
+.canvasEmpty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: #8b949e;
+}
+
+.canvasEmptyLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  color: #1d1d1f;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.12s;
+}
+
+.canvasEmptyLink:hover {
+  border-color: #2d72d2;
+  color: #2d72d2;
+}
+
+/* ══════════════════════════════════════════════════
+   FLOATING TOOLBAR — Center top
+   ══════════════════════════════════════════════════ */
+
+.toolbar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+  z-index: 15;
+}
+
+.toolbarGroup {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.toolbarDivider {
+  width: 1px;
+  height: 24px;
+  background: #e5e7eb;
+  margin: 0 6px;
+}
+
+.toolbarBtn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: #57606a;
+  font-family: inherit;
+  white-space: nowrap;
+  transition: background 0.1s, color 0.1s;
+}
+
+.toolbarBtn:hover {
+  background: #f3f4f6;
+  color: #1d1d1f;
+}
+
+.toolbarBtnActive {
+  background: #e8f0fe;
+  color: #2d72d2;
+}
+
+.toolbarBtnIcon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.toolbarDropdownArrow {
+  width: 10px;
+  height: 10px;
+  color: #8b949e;
+}
+
+.toolbarBtnSquare {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  cursor: pointer;
+  color: #57606a;
+}
+
+.toolbarBtnSquare:hover {
+  border-color: #2d72d2;
+  color: #2d72d2;
+}
+
+/* ── Right sidebar tabs (vertical) ── */
+.rightTabs {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-right: none;
+  border-radius: 6px 0 0 6px;
+  box-shadow: -2px 0 8px rgba(0, 0, 0, 0.04);
+  z-index: 15;
+  overflow: hidden;
+}
+
+.rightTab {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  padding: 14px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #8b949e;
+  background: none;
+  border: none;
+  border-bottom: 1px solid #e5e7eb;
+  cursor: pointer;
+  font-family: inherit;
+  transition: color 0.1s, background 0.1s;
+  white-space: nowrap;
+}
+
+.rightTab:last-child {
+  border-bottom: none;
+}
+
+.rightTab:hover {
+  background: #f3f4f6;
+  color: #57606a;
+}
+
+.rightTabActive {
+  color: #2d72d2;
+  background: #e8f0fe;
+}
+
+/* ── Bottom-left zoom controls ── */
+.zoomControls {
+  position: absolute;
+  bottom: 40px;
+  left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 15;
+}
+
+.zoomBtn {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  cursor: pointer;
+  color: #6b7280;
+  transition: border-color 0.12s;
+}
+
+.zoomBtn:hover {
+  border-color: #2d72d2;
+  color: #2d72d2;
+}
+
+/* ── Bottom-left timeline label ── */
+.timelineLabel {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  padding: 4px 12px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  color: #57606a;
+  z-index: 15;
+  cursor: default;
+}
+
+/* ── Bottom-right series label ── */
+.seriesLabel {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  font-size: 11px;
+  color: #8b949e;
+  z-index: 15;
+}
+
+/* ══════════════════════════════════════════════════
+   ADD OBJECTS MODAL
+   ══════════════════════════════════════════════════ */
+
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal {
+  width: 900px;
+  max-width: 90vw;
+  max-height: 80vh;
+  background: #fff;
+  border-radius: 12px;
+  border: 1px solid #e5e7eb;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Modal header */
+.modalHeader {
+  display: flex;
+  align-items: center;
+  padding: 14px 18px;
+  border-bottom: 1px solid #e5e7eb;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.modalSearchIcon {
+  width: 20px;
+  height: 20px;
+  color: #8b949e;
+  flex-shrink: 0;
+}
+
+.modalSearchInput {
+  flex: 1;
+  border: none;
+  outline: none;
+  font-size: 16px;
+  font-family: inherit;
+  color: #1d1d1f;
+  background: transparent;
+}
+
+.modalSearchInput::placeholder {
+  color: #c9d1d9;
+}
+
+.modalCloseBtn {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: #8b949e;
+  flex-shrink: 0;
+}
+
+.modalCloseBtn:hover {
+  background: #f3f4f6;
+  color: #57606a;
+}
+
+/* Modal body: left panel (types) + right panel (objects) */
+.modalBody {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  min-height: 400px;
+}
+
+/* Left panel — Object types list */
+.modalLeft {
+  width: 380px;
+  border-right: 1px solid #e5e7eb;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.modalLeftHeader {
+  padding: 10px 14px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8b949e;
+}
+
+.modalFilterRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 10px;
+}
+
+.modalFilterBtn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  color: #57606a;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.modalFilterBtn:hover {
+  border-color: #2d72d2;
+}
+
+.modalFilterSelect {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  font-size: 11px;
+  font-family: inherit;
+  color: #57606a;
+  cursor: pointer;
+  margin-left: auto;
+}
+
+/* Results divider */
+.modalResultsDivider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  font-size: 10px;
+  color: #8b949e;
+}
+
+.modalResultsDividerLine {
+  flex: 1;
+  height: 1px;
+  background: #e5e7eb;
+}
+
+/* Type row */
+.modalTypeRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  cursor: pointer;
+  transition: background 0.08s;
+}
+
+.modalTypeRow:hover {
+  background: #f8f9fa;
+}
+
+.modalTypeRowSelected {
+  background: #f0f7ff;
+}
+
+.modalTypeCheckbox {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1.5px solid #d1d5db;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color 0.1s, background 0.1s;
+}
+
+.modalTypeCheckboxChecked {
+  border-color: #2d72d2;
+  background: #2d72d2;
+}
+
+.modalTypeColor {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.modalTypeName {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #1d1d1f;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modalTypeCount {
+  font-size: 11px;
+  color: #8b949e;
+  flex-shrink: 0;
+}
+
+.modalTypeBar {
+  width: 60px;
+  height: 6px;
+  border-radius: 3px;
+  background: #e5e7eb;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.modalTypeBarFill {
+  height: 100%;
+  border-radius: 3px;
+  background: #2d72d2;
+  transition: width 0.2s;
+}
+
+.modalTypeInfo {
+  width: 16px;
+  height: 16px;
+  color: #c9d1d9;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.modalTypeInfo:hover {
+  color: #8b949e;
+}
+
+/* Filters button at bottom of left panel */
+.modalFiltersBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px;
+  border-top: 1px solid #e5e7eb;
+  background: #f8f9fa;
+  font-size: 12px;
+  font-weight: 500;
+  color: #57606a;
+  cursor: pointer;
+  font-family: inherit;
+  border: none;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.modalFiltersBtn:hover {
+  background: #f0f7ff;
+  color: #2d72d2;
+}
+
+/* Right panel — Objects list */
+.modalRight {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modalRightList {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.modalObjectRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 18px;
+  border-bottom: 1px solid #f3f4f6;
+  cursor: pointer;
+  transition: background 0.08s;
+}
+
+.modalObjectRow:hover {
+  background: #f8f9fa;
+}
+
+.modalObjectRowSelected {
+  background: #f0f7ff;
+}
+
+.modalObjectIcon {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.modalObjectInfo {
+  flex: 1;
+  min-width: 0;
+}
+
+.modalObjectName {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d1d1f;
+  margin-bottom: 2px;
+}
+
+.modalObjectType {
+  font-size: 11px;
+  color: #8b949e;
+  margin-bottom: 4px;
+}
+
+.modalObjectProps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11px;
+  color: #8b949e;
+}
+
+.modalObjectPropKey {
+  font-weight: 600;
+  color: #6b7280;
+}
+
+.modalRightEmpty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: #c9d1d9;
+}
+
+/* Modal footer */
+.modalFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid #e5e7eb;
+  flex-shrink: 0;
+}
+
+.modalFooterSelect {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  font-size: 12px;
+  font-family: inherit;
+  color: #57606a;
+  cursor: pointer;
+}
+
+.modalFooterBtn {
+  padding: 8px 16px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  color: #57606a;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.1s;
+}
+
+.modalFooterBtn:hover {
+  border-color: #2d72d2;
+  color: #2d72d2;
+}
+
+.modalFooterPrimary {
+  padding: 8px 18px;
+  border-radius: 6px;
+  border: none;
+  background: #2d72d2;
+  font-size: 12px;
+  font-weight: 600;
+  color: white;
+  cursor: pointer;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.12s;
+}
+
+.modalFooterPrimary:hover {
+  background: #2563b8;
+}
+
+.modalFooterPrimary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ── Loading spinner ── */
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid #e5e7eb;
+  border-top-color: #2d72d2;
+  border-radius: 50%;
+  animation: graphSpin 0.6s linear infinite;
+}
+
+@keyframes graphSpin {
+  to { transform: rotate(360deg); }
+}
+
+.loadingCenter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px;
+  color: #8b949e;
+  font-size: 12px;
+}
+
+/* Left panel scroll */
+.modalLeftList {
+  flex: 1;
+  overflow-y: auto;
+}

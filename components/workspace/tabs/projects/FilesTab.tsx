@@ -1,6 +1,10 @@
-// components/workspace/tabs/projects/FilesTab.tsx — v3.0
+// components/workspace/tabs/projects/FilesTab.tsx — v4.0
 /**
  * Files Tab — Full Palantir Foundry Compass
+ *
+ * v4: Added deep navigation via currentView.deepState from GlobalSearchModal.
+ *     When deepState.projectId is set, auto-selects the project after load.
+ *     When deepState.parentId is set, navigates to that folder inside the project.
  *
  * Top tabs:
  *   1. Data Catalog — curated content view
@@ -16,7 +20,8 @@
 
 'use client';
 
-import React, { useState, useCallback, useEffect } from 'react';
+// v4 change: added useRef
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useUser } from '@clerk/nextjs';
 import { useWorkspace } from '../../WorkspaceShell';
@@ -51,8 +56,8 @@ function SearchTypeIcon({ type }: { type: string }) {
       return <svg style={{ ...base, color: '#d4a82a' }} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
     case 'dataset':
       return <svg style={{ ...base, color: '#2d72d2' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>;
-      case 'object_type':
-  return <svg style={{ ...base, color: '#2d72d2' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /><path d="M2.5 5.75L9 9.5l6.5-3.75" /><path d="M9 16V9.5" /></svg>;
+    case 'object_type':
+      return <svg style={{ ...base, color: '#2d72d2' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /><path d="M2.5 5.75L9 9.5l6.5-3.75" /><path d="M9 16V9.5" /></svg>;
     case 'page':
       return <svg style={{ ...base, color: '#7c3aed' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>;
     case 'file':
@@ -69,7 +74,8 @@ function SearchTypeIcon({ type }: { type: string }) {
 export default function FilesTab() {
   const { user, isLoaded } = useUser();
   const userId = user?.id || '';
-  const { trackRecent } = useWorkspace();
+  // v4 change: added currentView
+  const { trackRecent, currentView } = useWorkspace();
 
   // ── Top-level state ──
   const [topTab, setTopTab] = useState<TopTab>('projects');
@@ -88,6 +94,9 @@ export default function FilesTab() {
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
   const searchTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchContainerRef = React.useRef<HTMLDivElement>(null);
+
+  // v4 change: deep nav tracking ref
+  const deepNavConsumed = useRef(false);
 
   // Track project navigation
   const selectProject = useCallback((project: Project) => {
@@ -143,6 +152,28 @@ export default function FilesTab() {
     if (topTab === 'projects') fetchProjects();
     else if (topTab === 'your-files') fetchMyFiles();
   }, [topTab, fetchProjects, fetchMyFiles]);
+
+  // ══════════════════════════════════════════════════════════════════
+  // v4: DEEP NAVIGATION from GlobalSearchModal / OmniSearch / Recents
+  // When navigateTo({ type: 'files', deepState: { projectId, fileId, parentId } })
+  // is called, auto-selects the project + folder once projects load.
+  // ══════════════════════════════════════════════════════════════════
+  useEffect(() => {
+    if (deepNavConsumed.current || isLoading || projects.length === 0) return;
+    const ds = (currentView as any).deepState as Record<string, any> | undefined;
+    if (!ds?.projectId) return;
+
+    const targetProject = projects.find(p => p.id === ds.projectId);
+    if (targetProject) {
+      if (ds.parentId) {
+        setInitialFolderId(ds.parentId);
+      } else if (ds.fileId) {
+        setInitialFolderId(ds.fileId);
+      }
+      selectProject(targetProject);
+      deepNavConsumed.current = true;
+    }
+  }, [currentView, isLoading, projects, selectProject]);
 
   // ── Global search (debounced) — loads recent items when empty ──
   useEffect(() => {
@@ -218,7 +249,7 @@ export default function FilesTab() {
       if (data.project) selectProject(data.project);
     } catch (err: any) { toast.error(err.message || 'Failed'); }
     finally { setIsCreating(false); }
-  }, [isLoaded, userId, newName, newDesc, fetchProjects]);
+  }, [isLoaded, userId, newName, newDesc, fetchProjects, selectProject]);
 
   // ── Filter ──
   const filtered = projects.filter(p => {
@@ -286,9 +317,6 @@ export default function FilesTab() {
         </div>
       </div>
 
-      {/* ══════════════════════════════════════════════════════════════
-          TAB: DATA CATALOG
-          ══════════════════════════════════════════════════════════════ */}
       {topTab === 'catalog' && (
         <>
           <div className={styles.heroSection}>
@@ -299,68 +327,43 @@ export default function FilesTab() {
             </div>
           </div>
           <div style={{ padding: 40, textAlign: 'center' }}>
-            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.5" style={{ marginBottom: 12 }}>
-              <circle cx="24" cy="24" r="20" />
-              <path d="M18 24l4 4 8-8" />
-            </svg>
+            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.5" style={{ marginBottom: 12 }}><circle cx="24" cy="24" r="20" /><path d="M18 24l4 4 8-8" /></svg>
             <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text)' }}>Curated content</div>
-            <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, margin: '8px auto' }}>
-              An interactive view of curated datasets, sources, and pipelines available to you across the platform. Content will appear here as your team curates resources.
-            </div>
+            <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, margin: '8px auto' }}>An interactive view of curated datasets, sources, and pipelines available to you across the platform. Content will appear here as your team curates resources.</div>
           </div>
         </>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════
-          TAB: PROJECTS
-          ══════════════════════════════════════════════════════════════ */}
       {topTab === 'projects' && (
         <>
           <div className={styles.heroSection}>
             <h1 className={styles.heroTitle}>Explore all files</h1>
             <div className={styles.heroSearch} ref={searchContainerRef} style={{ position: 'relative' }}>
               <svg className={styles.heroSearchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
-              <input
-                className={styles.heroSearchInput}
-                placeholder="Search…"
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                onFocus={() => setShowSearchDropdown(true)}
-              />
+              <input className={styles.heroSearchInput} placeholder="Search…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} onFocus={() => setShowSearchDropdown(true)} />
 
-              {/* ── Search dropdown results ── */}
               {showSearchDropdown && (
                 <div className={styles.searchDropdown}>
                   <div className={styles.searchDropdownScroll}>
                     {isSearching ? (
                       <div className={styles.searchDropdownLoading}><div className={styles.spinner} /> Searching…</div>
                     ) : globalResults.length === 0 ? (
-                      <div className={styles.searchDropdownEmpty}>
-                        {searchQuery.trim() ? `No results for "${searchQuery}"` : 'No recent items'}
-                      </div>
+                      <div className={styles.searchDropdownEmpty}>{searchQuery.trim() ? `No results for "${searchQuery}"` : 'No recent items'}</div>
                     ) : (
                       globalResults.map(item => (
-                        <div
-                          key={`${item.type}-${item.id}`}
-                          className={styles.searchDropdownItem}
-                          onClick={() => {
-                            let targetFolderId: string | null = null;
-                            // If item is a folder, navigate INTO it
-                            if (item.type === 'folder') targetFolderId = item.id;
-                            // If item lives inside a folder, navigate to that folder
-                            else if (item.parentId) targetFolderId = item.parentId;
-
-                            if (item.type === 'project') {
-                              const proj = projects.find(p => p.id === item.id);
-                              if (proj) { setInitialFolderId(null); selectProject(proj); }
-                            } else if (item.projectId) {
-                              const proj = projects.find(p => p.id === item.projectId);
-                              if (proj) { setInitialFolderId(targetFolderId); selectProject(proj); }
-                            }
-                            setShowSearchDropdown(false);
-                            setSearchQuery('');
-                          }}
-                        >
+                        <div key={`${item.type}-${item.id}`} className={styles.searchDropdownItem} onClick={() => {
+                          let targetFolderId: string | null = null;
+                          if (item.type === 'folder') targetFolderId = item.id;
+                          else if (item.parentId) targetFolderId = item.parentId;
+                          if (item.type === 'project') {
+                            const proj = projects.find(p => p.id === item.id);
+                            if (proj) { setInitialFolderId(null); selectProject(proj); }
+                          } else if (item.projectId) {
+                            const proj = projects.find(p => p.id === item.projectId);
+                            if (proj) { setInitialFolderId(targetFolderId); selectProject(proj); }
+                          }
+                          setShowSearchDropdown(false); setSearchQuery('');
+                        }}>
                           <SearchTypeIcon type={item.type} />
                           <div className={styles.searchDropdownItemInfo}>
                             <div className={styles.searchDropdownItemName}>{item.name}</div>
@@ -390,9 +393,7 @@ export default function FilesTab() {
                 { id: 'favorites' as FilterTab, label: 'Favorites' },
                 { id: 'all' as FilterTab, label: 'All' },
               ]).map(tab => (
-                <button key={tab.id} className={`${styles.projectsFilterBtn} ${filterTab === tab.id ? styles.projectsFilterBtnActive : ''}`} onClick={() => setFilterTab(tab.id)}>
-                  {tab.label}
-                </button>
+                <button key={tab.id} className={`${styles.projectsFilterBtn} ${filterTab === tab.id ? styles.projectsFilterBtnActive : ''}`} onClick={() => setFilterTab(tab.id)}>{tab.label}</button>
               ))}
             </div>
             <span className={styles.projectsSpacer} />
@@ -440,9 +441,7 @@ export default function FilesTab() {
                         {project.description && <span className={styles.ptProjectDesc}>{project.description}</span>}
                       </div>
                     </div>
-                    <span className={styles.ptCell}>
-                      {new Date(project.updated_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}
-                    </span>
+                    <span className={styles.ptCell}>{new Date(project.updated_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
                     <span className={styles.ptCell}>{project.role || 'Owner'}</span>
                     <span className={styles.ptCell}>{project.portfolio || '—'}</span>
                   </div>
@@ -453,9 +452,6 @@ export default function FilesTab() {
         </>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════
-          TAB: YOUR FILES
-          ══════════════════════════════════════════════════════════════ */}
       {topTab === 'your-files' && (
         <>
           <div className={styles.heroSection}>
@@ -465,7 +461,6 @@ export default function FilesTab() {
               <input className={styles.heroSearchInput} placeholder="Search your files…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
             </div>
           </div>
-
           <div className={styles.projectsTable}>
             <div className={styles.projectsTableInner}>
               <div className={styles.ptHead}>
@@ -489,9 +484,7 @@ export default function FilesTab() {
                   <div key={f.id} className={styles.ptRow}>
                     <div className={styles.ptProjectName}>
                       <svg className={styles.ptProjectIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M6 6h6M6 9h6M6 12h3" /></svg>
-                      <div className={styles.ptProjectInfo}>
-                        <span className={styles.ptProjectTitle}>{f.name}</span>
-                      </div>
+                      <div className={styles.ptProjectInfo}><span className={styles.ptProjectTitle}>{f.name}</span></div>
                     </div>
                     <span className={styles.ptCell}>{(f as any).user_projects?.name || '—'}</span>
                     <span className={styles.ptCell}>{f.type}</span>
@@ -504,9 +497,6 @@ export default function FilesTab() {
         </>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════
-          TAB: SHARED WITH YOU
-          ══════════════════════════════════════════════════════════════ */}
       {topTab === 'shared' && (
         <>
           <div className={styles.heroSection}>
@@ -517,21 +507,13 @@ export default function FilesTab() {
             </div>
           </div>
           <div style={{ padding: 40, textAlign: 'center' }}>
-            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.5" style={{ marginBottom: 12 }}>
-              <circle cx="16" cy="18" r="7" /><circle cx="32" cy="18" r="7" />
-              <path d="M4 40c0-6.6 5.4-12 12-12s12 5.4 12 12M20 40c0-6.6 5.4-12 12-12s12 5.4 12 12" />
-            </svg>
+            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.5" style={{ marginBottom: 12 }}><circle cx="16" cy="18" r="7" /><circle cx="32" cy="18" r="7" /><path d="M4 40c0-6.6 5.4-12 12-12s12 5.4 12 12M20 40c0-6.6 5.4-12 12-12s12 5.4 12 12" /></svg>
             <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text)' }}>No shared resources</div>
-            <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, margin: '8px auto' }}>
-              When other users share projects, datasets, or files with you, they&apos;ll appear here. You can also request access to projects from the Projects tab.
-            </div>
+            <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, margin: '8px auto' }}>When other users share projects, datasets, or files with you, they&apos;ll appear here. You can also request access to projects from the Projects tab.</div>
           </div>
         </>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════
-          CREATE PROJECT MODAL
-          ══════════════════════════════════════════════════════════════ */}
       {showCreateModal && (
         <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowCreateModal(false); }}>
           <div className={styles.modal}>

@@ -1,13 +1,20 @@
 // lib/workers/object-population-worker.ts
 /**
- * Object Population Worker v2.0
+ * Object Population Worker v2.1
  *
  * PURPOSE:
  * Given an object type (e.g. "Researcher") and a set of datasets,
  * reads the content, asks Claude to extract every instance of that type,
  * then deduplicates against existing objects and saves new/merged instances.
  *
- * V2 CHANGES:
+ * V2.1 CHANGES (over v2.0):
+ *   - Phase 6: Pending links now carry target_properties, target_links,
+ *     and target_confidence from the AI extraction — so when materialized,
+ *     the new object gets full properties (including geo coordinates)
+ *   - Cross-references proposed objects ↔ proposed links to enrich pending data
+ *   - Same-type links, auto-resolution, and all v2.0 features preserved
+ *
+ * V2.0 CHANGES:
  *   - Phase 3b: Loads ALL other object types + sample objects for cross-type context
  *   - Phase 6: Creates pending_links for targets that don't exist yet
  *   - Phase 7: Auto-resolves incoming pending_links targeting the current type
@@ -27,7 +34,7 @@
  * │   3b. Load cross-type context (other types + sample objects)   │
  * │   4. Call Claude: "extract instances of {type}"                │
  * │   5. Generate primary keys, dedup, merge properties            │
- * │   6. Save links: real links + pending links for missing targets│
+ * │   6. Save links: real links + pending links (enriched)         │
  * │   7. Auto-resolve incoming pending links for this type         │
  * │   8. Return summary for frontend                               │
  * └─────────────────────────────────────────────────────────────────┘
@@ -36,7 +43,7 @@
  * - object_types, object_type_properties, link_types (read: schema)
  * - datasets, dataset_transactions, dataset_rows (read: content)
  * - objects, object_links (read+write: instances + relationships)
- * - object_pending_links (write: deferred cross-type links)
+ * - object_pending_links (write: deferred cross-type links with properties)
  * - object_extractions (write: job tracking)
  *
  * @module lib/workers/object-population-worker
@@ -335,7 +342,7 @@ async function processJob(job: Job<PopulationJobData>): Promise<PopulationResult
       errors,
     );
 
-    // ── Phase 6: Save links (real + pending) ──
+    // ── Phase 6: Save links (real + pending, enriched) ──
     let linksCreated = 0;
     let pendingLinksCreated = 0;
 
@@ -347,6 +354,7 @@ async function processJob(job: Job<PopulationJobData>): Promise<PopulationResult
 
       const linkResult = await saveLinksWithPending(
         aiResult.links,
+        aiResult.objects, // ← v2.1: pass proposed objects for enrichment
         schema,
         crossTypes,
         objectTypeId,
@@ -684,7 +692,6 @@ async function readDatasetContent(datasetId: string, userId: string): Promise<Da
     const structuredSamples: Record<string, any>[] = [];
 
     // Always build textContent for ALL rows — structured or text-heavy
-    // This ensures the AI sees every record, not just 10 samples
     {
       let totalChars = 0;
       for (const data of allRowData) {
@@ -697,7 +704,6 @@ async function readDatasetContent(datasetId: string, userId: string): Promise<Da
         }
 
         if (isTextHeavy) {
-          // Text-heavy: include long text fields
           for (const field of textFieldNames) {
             const key = Object.keys(data).find(k => k.toLowerCase().includes(field));
             if (key && data[key] && typeof data[key] === 'string') {
@@ -706,7 +712,6 @@ async function readDatasetContent(datasetId: string, userId: string): Promise<Da
           }
         }
 
-        // Include all short fields for both structured and text-heavy
         for (const [key, value] of Object.entries(data)) {
           if (
             !textFieldNames.some(tf => key.toLowerCase().includes(tf)) &&
@@ -836,7 +841,7 @@ function buildSystemPrompt(
     ? existing.map(o => `  - "${o.name}" (key: ${o.primaryKey})`).join('\n')
     : '  (none — this is the first extraction)';
 
-  // Cross-type context section (NEW in v2)
+  // Cross-type context section
   let crossTypeSection = '';
   if (crossTypes.length > 0) {
     const crossLines = crossTypes.map(ct => {
@@ -929,7 +934,6 @@ function buildUserPrompt(schema: ObjectTypeSchema, contents: DatasetContent[]): 
     parts.push(`Source: "${ds.datasetName}" — ${ds.rowCount} rows`);
     parts.push(`${'─'.repeat(50)}`);
 
-    // Always use textContent (now populated for both structured and text-heavy)
     if (ds.textContent.length > 0) {
       for (const text of ds.textContent) {
         if (totalChars + text.length > CONFIG.MAX_CONTENT_CHARS) {
@@ -940,7 +944,6 @@ function buildUserPrompt(schema: ObjectTypeSchema, contents: DatasetContent[]): 
         totalChars += text.length;
       }
     } else if (ds.structuredSamples.length > 0) {
-      // Fallback: raw JSON samples (should rarely happen now)
       parts.push('Sample rows:');
       for (const row of ds.structuredSamples.slice(0, 10)) {
         parts.push(`  ${JSON.stringify(row)}`);
@@ -1090,11 +1093,63 @@ async function saveObjects(
 }
 
 // ============================================================================
-// PHASE 6: SAVE LINKS — REAL + PENDING (NEW in v2)
+// PHASE 6: SAVE LINKS — REAL + PENDING (v2.1: enriched pending links)
 // ============================================================================
+
+/**
+ * Build a lookup map from proposed objects: lowercased name → ProposedObject
+ * Used to find properties for pending link targets.
+ */
+function buildProposedObjectLookup(proposed: ProposedObject[]): Map<string, ProposedObject> {
+  const map = new Map<string, ProposedObject>();
+  for (const obj of proposed) {
+    if (obj.name) {
+      map.set(obj.name.toLowerCase().trim(), obj);
+    }
+  }
+  return map;
+}
+
+/**
+ * For a given target entity, find all OTHER links in the proposed set
+ * that reference it (either as source or target). These become target_links.
+ */
+function findRelatedLinks(targetName: string, allLinks: ProposedLink[]): Array<{
+  targetName: string;
+  targetType: string;
+  relationship: string;
+  confidence: number;
+}> {
+  const lowerTarget = targetName.toLowerCase().trim();
+  const related: Array<{ targetName: string; targetType: string; relationship: string; confidence: number }> = [];
+
+  for (const link of allLinks) {
+    // Links where this entity is the source → it links TO something else
+    if (link.sourceName.toLowerCase().trim() === lowerTarget) {
+      related.push({
+        targetName: link.targetName,
+        targetType: link.targetType,
+        relationship: link.relationship,
+        confidence: link.confidence,
+      });
+    }
+    // Links where this entity is the target from another source
+    if (link.targetName.toLowerCase().trim() === lowerTarget && link.sourceName.toLowerCase().trim() !== lowerTarget) {
+      related.push({
+        targetName: link.sourceName,
+        targetType: 'source', // reverse direction
+        relationship: `inverse_${link.relationship}`,
+        confidence: link.confidence,
+      });
+    }
+  }
+
+  return related;
+}
 
 async function saveLinksWithPending(
   proposed: ProposedLink[],
+  proposedObjects: ProposedObject[], // ← v2.1: for enrichment
   schema: ObjectTypeSchema,
   crossTypes: CrossTypeInfo[],
   objectTypeId: string,
@@ -1105,6 +1160,9 @@ async function saveLinksWithPending(
 ): Promise<{ created: number; pending: number }> {
   let created = 0;
   let pending = 0;
+
+  // v2.1: Build lookup for enriching pending links with target properties
+  const proposedLookup = buildProposedObjectLookup(proposedObjects);
 
   for (const link of proposed) {
     if (!link.sourceName || !link.targetName) continue;
@@ -1178,11 +1236,10 @@ async function saveLinksWithPending(
           );
 
           if (rowCount && rowCount > 0) created++;
-          continue; // Done with this link
+          continue;
         }
 
         // ── No exact link_type match but both objects exist → try relaxed match or auto-create ──
-        // First: try relaxed match (any link_type between these two types)
         const relaxedLt = schema.linkTypes.find(l =>
           (l.sourceTypeId === objectTypeId && l.targetTypeId === targetTypeId) ||
           (l.targetTypeId === objectTypeId && l.sourceTypeId === targetTypeId)
@@ -1246,7 +1303,18 @@ async function saveLinksWithPending(
         }
       }
 
-      // ── Target missing → create pending link ──
+      // ══════════════════════════════════════════════════════════════
+      // ── Target missing → create ENRICHED pending link (v2.1) ──
+      // ══════════════════════════════════════════════════════════════
+
+      // v2.1: Look up target entity in proposed objects to get its properties
+      const proposedTarget = proposedLookup.get(link.targetName.toLowerCase().trim());
+      const targetProperties = proposedTarget?.properties || {};
+      const targetConfidence = proposedTarget?.confidence || link.confidence;
+
+      // v2.1: Find other links this target entity participates in
+      const targetLinks = findRelatedLinks(link.targetName, proposed);
+
       await workerDb.query(
         `INSERT INTO object_pending_links (
            source_object_id, source_type_id,
@@ -1254,8 +1322,9 @@ async function saveLinksWithPending(
            target_type_id, target_object_id,
            relationship, confidence,
            source_context, ai_reasoning,
-           user_id, extraction_id, source_dataset_ids
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+           user_id, extraction_id, source_dataset_ids,
+           target_properties, target_links, target_confidence
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
         [
           sourceObjectId,
           objectTypeId,
@@ -1270,10 +1339,22 @@ async function saveLinksWithPending(
           userId,
           extractionId,
           datasetIds,
+          JSON.stringify(targetProperties),    // ← v2.1: full properties
+          JSON.stringify(targetLinks),          // ← v2.1: related links
+          targetConfidence,                     // ← v2.1: entity confidence
         ],
       );
 
       pending++;
+
+      if (Object.keys(targetProperties).length > 0) {
+        workerLogger.debug({
+          target: link.targetName,
+          propsCount: Object.keys(targetProperties).length,
+          hasGeo: 'geo_latitude' in targetProperties || 'latitude' in targetProperties,
+          linksCount: targetLinks.length,
+        }, '📎 [ObjectPopulation] Enriched pending link with target properties');
+      }
 
     } catch (err: any) {
       workerLogger.error({ error: err.message, link: `${link.sourceName}→${link.targetName}` },
@@ -1289,7 +1370,7 @@ async function saveLinksWithPending(
 }
 
 // ============================================================================
-// PHASE 7: AUTO-RESOLVE INCOMING PENDING LINKS (NEW in v2)
+// PHASE 7: AUTO-RESOLVE INCOMING PENDING LINKS (v2)
 // ============================================================================
 
 async function resolveIncomingPendingLinks(
@@ -1363,7 +1444,6 @@ async function resolveIncomingPendingLinks(
             const relName = (pl.relationship || 'related_to').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
             const sourceTypeId = pl.source_type_id || currentTypeId;
 
-            // Check if link type already exists (by name + types)
             const { rows: existByName } = await workerDb.query(
               `SELECT id FROM link_types
                WHERE user_id = $1 AND lower(name) = lower($2)
@@ -1443,7 +1523,7 @@ export function startObjectPopulationWorker(): Worker {
     workerLogger.error({ err }, '[ObjectPopulation] Worker error');
   });
 
-  workerLogger.info('🏭 [ObjectPopulation] Worker v2.0 started');
+  workerLogger.info('🏭 [ObjectPopulation] Worker v2.1 started');
   return worker;
 }
 
