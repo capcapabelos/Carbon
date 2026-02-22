@@ -1,15 +1,20 @@
 // components/sources/newsource/SourceSetupWizard.tsx
 // Multi-step wizard for creating a new source — Palantir Foundry style
-// Left sidebar with numbered steps + right content area + bottom nav buttons
+// v2: Step validation — Continue button disabled when step is incomplete
+//     - Step 2 (name): sourceName required + project location required
+//     - Step 3 (connection): OAuth must be connected, or all required fields filled
+//     - Step 4 (output): outputFolder must be set
+//     - Steps 1 & 5: always valid (overview + summary)
 
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import Image from 'next/image';
 import { toast } from 'sonner';
 import { useUser } from '@clerk/nextjs';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import { ArrowLeftIcon } from '@/components/sources/Icons';
+import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
 import type { IntegrationDefinition } from '@/app/dashboard/integraciones/lib/registry';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { OutputFolderInfo } from './OutputFolderStep';
@@ -44,7 +49,7 @@ export interface SourceConfig {
 }
 
 // ============================================================================
-// STEP DEFINITIONS
+// STEPS
 // ============================================================================
 
 const STEPS = [
@@ -56,6 +61,11 @@ const STEPS = [
 ] as const;
 
 type StepId = typeof STEPS[number]['id'];
+
+// OAuth services
+const OAUTH_SERVICES = new Set([
+  'gmail', 'slack', 'microsoft', 'calendar', 'drive', 'meta', 'notion', 'box', 'shopify',
+]);
 
 // ============================================================================
 // COMPONENT
@@ -70,7 +80,6 @@ export default function SourceSetupWizard({
   resumeStep,
   hideHeader,
 }: SourceSetupWizardProps) {
-  // ── Get userId from Clerk if not provided as prop ──
   const { user } = useUser();
   const userId = userIdProp || user?.id || '';
 
@@ -82,11 +91,9 @@ export default function SourceSetupWizard({
   );
   const [credentials, setCredentials] = useState<Record<string, any>>({});
 
-  // ── Real project location state ──
   const [projectLocation, setProjectLocation] = useState<LocationSelection | null>(null);
   const [outputFolderInfo, setOutputFolderInfo] = useState<OutputFolderInfo | null>(null);
 
-  // Legacy string path for backward compat
   const outputFolder = outputFolderInfo?.folderPath || null;
 
   // Restore state from sessionStorage if returning from OAuth
@@ -124,6 +131,58 @@ export default function SourceSetupWizard({
   const isFirst = currentIndex === 0;
   const isLast = currentIndex === STEPS.length - 1;
 
+  // ════════════════════════════════════════════════════
+  // STEP VALIDATION
+  // ════════════════════════════════════════════════════
+
+  const stepValidation = useMemo(() => {
+    const isOAuth = OAUTH_SERVICES.has(integration.id);
+
+    // Step 2: Name + project
+    const nameValid = !!sourceName.trim();
+    const locationValid = !!projectLocation;
+    const step2Valid = nameValid && locationValid;
+    const step2Reason = !nameValid ? 'Ingresa un nombre para el source'
+      : !locationValid ? 'Selecciona un proyecto' : '';
+
+    // Step 3: Connection
+    let step3Valid = true;
+    let step3Reason = '';
+    if (isOAuth) {
+      step3Valid = !!oauthConnected;
+      step3Reason = !oauthConnected ? `Conecta ${integration.name} via OAuth` : '';
+    } else {
+      // Check required credential fields
+      const allFields = IntegrationRegistry.getCredentialFields(integration.id);
+      const requiredFields = allFields.filter(f => f.required);
+      const missingFields = requiredFields.filter(f => {
+        const val = credentials[f.name];
+        return val === undefined || val === null || val === '';
+      });
+      if (missingFields.length > 0) {
+        step3Valid = false;
+        step3Reason = `Completa: ${missingFields.map(f => f.displayName).join(', ')}`;
+      }
+    }
+
+    // Step 4: Output folder
+    const step4Valid = !!outputFolderInfo;
+    const step4Reason = !outputFolderInfo ? 'Configura una carpeta de salida' : '';
+
+    return {
+      overview: { valid: true, reason: '' },
+      name: { valid: step2Valid, reason: step2Reason },
+      connection: { valid: step3Valid, reason: step3Reason },
+      output: { valid: step4Valid, reason: step4Reason },
+      summary: { valid: true, reason: '' },
+    };
+  }, [sourceName, projectLocation, oauthConnected, integration.id, integration.name, credentials, outputFolderInfo]);
+
+  const currentStepValid = stepValidation[currentStep]?.valid ?? true;
+  const currentStepReason = stepValidation[currentStep]?.reason ?? '';
+
+  // ════════════════════════════════════════════════════
+
   const goNext = useCallback(() => {
     if (currentIndex < STEPS.length - 1) {
       setCurrentStep(STEPS[currentIndex + 1].id);
@@ -157,9 +216,10 @@ export default function SourceSetupWizard({
 
   const getContinueLabel = () => {
     switch (currentStep) {
-      case 'name': return 'Crear source y continuar →';
-      case 'connection': return 'Guardar y continuar →';
-      default: return 'Continuar →';
+      case 'name': return 'Save and continue →';
+      case 'connection': return 'Save and continue →';
+      case 'output': return 'Save and continue →';
+      default: return 'Continue →';
     }
   };
 
@@ -169,7 +229,6 @@ export default function SourceSetupWizard({
 
   return (
     <div className={styles.wizContainer}>
-      {/* ── TOP BREADCRUMB BAR (hidden when parent provides nav) ── */}
       {!hideHeader && (
         <div className={styles.selectorHeader}>
           <button className={styles.selectorBackBtn} onClick={onBack}>
@@ -192,17 +251,10 @@ export default function SourceSetupWizard({
 
           <div className={styles.wizSidebarIdentity}>
             <div className={styles.wizSidebarLogo}>
-              <Image
-                src={integration.logo}
-                alt={integration.name}
-                fill
-                style={{ objectFit: 'contain' }}
-              />
+              <Image src={integration.logo} alt={integration.name} fill style={{ objectFit: 'contain' }} />
             </div>
             <div className={styles.wizSidebarMeta}>
-              <span className={styles.wizSidebarName}>
-                {sourceName || 'Untitled'}
-              </span>
+              <span className={styles.wizSidebarName}>{sourceName || 'Untitled'}</span>
               <span className={styles.wizSidebarType}>{integration.name}</span>
             </div>
           </div>
@@ -211,6 +263,11 @@ export default function SourceSetupWizard({
             {STEPS.map((step, idx) => {
               const isCurrent = step.id === currentStep;
               const isCompleted = idx < currentIndex;
+              const validation = stepValidation[step.id as StepId];
+              // Show a checkmark for completed+valid, warning for completed+invalid
+              const showCheck = isCompleted && validation?.valid;
+              const showWarn = isCompleted && !validation?.valid;
+
               return (
                 <button
                   key={step.id}
@@ -221,7 +278,9 @@ export default function SourceSetupWizard({
                   ].filter(Boolean).join(' ')}
                   onClick={() => goToStep(step.id)}
                 >
-                  <span className={styles.wizStepNavNumber}>{step.number}</span>
+                  <span className={styles.wizStepNavNumber} style={showWarn ? { background: '#fef3c7', color: '#92400e', borderColor: '#fcd34d' } : undefined}>
+                    {showCheck ? '✓' : showWarn ? '!' : step.number}
+                  </span>
                   <span className={styles.wizStepNavLabel}>{step.label}</span>
                 </button>
               );
@@ -234,9 +293,7 @@ export default function SourceSetupWizard({
               <span className={styles.wizSidebarHelpTitle}>¿Necesitas ayuda?</span>
               <span className={styles.wizSidebarHelpDesc}>Consulta la documentación de Source setup</span>
             </div>
-            <button className={styles.wizSidebarHelpBtn} disabled>
-              Abrir ↗
-            </button>
+            <button className={styles.wizSidebarHelpBtn} disabled>Abrir ↗</button>
           </div>
         </aside>
 
@@ -244,48 +301,34 @@ export default function SourceSetupWizard({
         <main className={styles.wizMain}>
           <div className={styles.wizMainInner}>
             {currentStep === 'overview' && (
-              <OverviewStep
-                serviceName={integration.name}
-                serviceLogo={integration.logo}
-              />
+              <OverviewStep serviceName={integration.name} serviceLogo={integration.logo} />
             )}
             {currentStep === 'name' && (
               <NameLocationStep
-                serviceName={integration.name}
-                sourceName={sourceName}
-                onSourceNameChange={setSourceName}
-                userId={userId}
-                selectedLocation={projectLocation}
-                onLocationChange={setProjectLocation}
+                serviceName={integration.name} sourceName={sourceName}
+                onSourceNameChange={setSourceName} userId={userId}
+                selectedLocation={projectLocation} onLocationChange={setProjectLocation}
               />
             )}
             {currentStep === 'connection' && (
               <ConnectionDetailsStep
-                integrationId={integration.id}
-                serviceName={integration.name}
-                credentials={credentials}
-                onCredentialChange={handleCredentialChange}
-                userId={userId}
-                onOAuthInitiate={handleOAuthInitiate}
+                integrationId={integration.id} serviceName={integration.name}
+                credentials={credentials} onCredentialChange={handleCredentialChange}
+                userId={userId} onOAuthInitiate={handleOAuthInitiate}
                 oauthConnected={oauthConnected}
               />
             )}
             {currentStep === 'output' && (
               <OutputFolderStep
-                serviceName={integration.name}
-                sourceName={sourceName}
-                userId={userId}
-                projectLocation={projectLocation}
-                outputFolder={outputFolderInfo}
-                onOutputFolderChange={setOutputFolderInfo}
+                serviceName={integration.name} sourceName={sourceName}
+                userId={userId} projectLocation={projectLocation}
+                outputFolder={outputFolderInfo} onOutputFolderChange={setOutputFolderInfo}
               />
             )}
             {currentStep === 'summary' && (
               <SummaryStep
-                serviceName={integration.name}
-                serviceLogo={integration.logo}
-                sourceName={sourceName}
-                outputFolder={outputFolder}
+                serviceName={integration.name} serviceLogo={integration.logo}
+                sourceName={sourceName} outputFolder={outputFolder}
                 onExplore={handleExplore}
               />
             )}
@@ -295,12 +338,18 @@ export default function SourceSetupWizard({
           <div className={styles.wizBottomBar}>
             {!isFirst && (
               <button className={styles.wizBackBtn} onClick={goPrev}>
-                Atrás
+                ← Back
               </button>
             )}
             <div className={styles.wizBottomSpacer} />
             {!isLast && (
-              <button className={styles.wizContinueBtn} onClick={goNext}>
+              <button
+                className={styles.wizContinueBtn}
+                onClick={goNext}
+                disabled={!currentStepValid}
+                title={!currentStepValid ? currentStepReason : undefined}
+                style={!currentStepValid ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+              >
                 {getContinueLabel()}
               </button>
             )}

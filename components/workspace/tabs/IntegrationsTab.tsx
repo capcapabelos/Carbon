@@ -7,7 +7,7 @@
 
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useCallback, useRef } from 'react';
 import IntegracionesClient from '@/app/dashboard/integraciones/IntegracionesClient';
 
 const IT_SESSION_KEY = 'integrations_tab_nav';
@@ -35,16 +35,28 @@ function restoreIntNav(): IntNavState | null {
 export default function IntegrationsTab() {
   const saved = useRef(restoreIntNav());
 
+  // If returning from OAuth callback, skip session restore —
+  // let IntegracionesClient handle the callback directly
+  const isOAuthReturn = useRef(false);
+  if (typeof window !== 'undefined' && !isOAuthReturn.current) {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('oauth_callback')) isOAuthReturn.current = true;
+    } catch {}
+  }
+
   const handleViewChange = useCallback((view: string, integrationId?: string | null, credentialId?: string | null) => {
     saveIntNav({ activeView: view, integrationId: integrationId || null, credentialId: credentialId || null });
   }, []);
 
+  const initial = isOAuthReturn.current ? null : saved.current;
+
   return (
     <div style={{ height: '100%', overflow: 'auto' }}>
       <IntegracionesClient
-        initialView={saved.current?.activeView}
-        initialIntegrationId={saved.current?.integrationId}
-        initialCredentialId={saved.current?.credentialId}
+        initialView={initial?.activeView}
+        initialIntegrationId={initial?.integrationId}
+        initialCredentialId={initial?.credentialId}
         onViewChange={handleViewChange}
       />
     </div>

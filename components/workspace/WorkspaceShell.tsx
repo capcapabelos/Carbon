@@ -402,11 +402,22 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   // ── Restore from session AFTER mount (avoids hydration mismatch) ──
   useEffect(() => {
-    const restored = restoreViewFromSession();
+    // If returning from OAuth callback, force navigate to integrations
+    let restored: WorkspaceTab | null = null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('oauth_callback')) {
+        restored = { id: 'integrations', type: 'integrations', label: 'Data Connection', closeable: true };
+      }
+    } catch {}
+
+    if (!restored) {
+      restored = restoreViewFromSession();
+    }
+
     if (restored && restored.type !== 'home') {
       setCurrentView(restored);
     }
-    // Replace initial history entry with actual view
     try {
       const v = restored || HOME_VIEW;
       window.history.replaceState({ wsView: v.type, wsId: v.id }, '', undefined);

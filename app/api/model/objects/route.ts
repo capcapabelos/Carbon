@@ -20,6 +20,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { generatePrimaryKey } from '@/lib/utils/primary-key';
+import { enqueueEnrichment } from '@/lib/workers/object-population-worker';
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -124,7 +125,27 @@ export async function POST(request: NextRequest) {
     }
 
     // Update object_count
-    if (created.length > 0) await updateObjectCount(objectTypeId);
+    if (created.length > 0) {
+      await updateObjectCount(objectTypeId);
+
+      // If properties look like raw dataset columns, trigger enrichment
+      const hasRawProps = created.some((o: any) => {
+        const keys = Object.keys(o.properties || {});
+        return keys.length > 0 && keys.some(k => k.includes('_') || k === k.toLowerCase());
+      });
+      if (hasRawProps && body.createdBy !== 'manual-form') {
+        try {
+          await enqueueEnrichment({
+            jobType: 'enrich-properties',
+            userId,
+            objectTypeId,
+            objectIds: created.map((o: any) => o.id),
+          });
+        } catch (err) {
+          console.error('[Objects API] Failed to enqueue enrichment (batch):', err);
+        }
+      }
+    }
 
     return NextResponse.json({ created, errors, total: created.length }, { status: created.length > 0 ? 201 : 400 });
   } catch (err: any) {
@@ -261,17 +282,29 @@ async function handleBulkCreate(body: any) {
   // ── Update object_count on the object_type ──
   await updateObjectCount(objectTypeId);
 
-  // ── Optionally trigger property enrichment (fire-and-forget) ──
-  // The objects route can't import the worker directly (edge vs node),
-  // so we call the extract API to enqueue the job. The frontend can also
-  // trigger this explicitly via POST /api/model/objects/enrich.
-  // For now, return the objectIds so the frontend can enqueue if desired.
+  // ── Auto-trigger property enrichment (fire-and-forget) ──
+  // Cleans up raw CSV column names → display-ready property names/values
+  const createdIds = created.map((o: any) => o.id);
+  if (createdIds.length > 0) {
+    try {
+      await enqueueEnrichment({
+        jobType: 'enrich-properties',
+        userId,
+        objectTypeId,
+        objectIds: createdIds,
+      });
+      console.log(`[Objects API] Enqueued enrichment for ${createdIds.length} objects`);
+    } catch (err) {
+      // Non-fatal: objects are created, enrichment just didn't start
+      console.error('[Objects API] Failed to enqueue enrichment:', err);
+    }
+  }
 
   return NextResponse.json({
     created, errors, total: created.length, skipped,
     rowsRead: rows.length,
     outputFolderId,
-    objectIds: created.map((o: any) => o.id),
+    objectIds: createdIds,
   }, { status: created.length > 0 ? 201 : 400 });
 }
 
