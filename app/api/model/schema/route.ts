@@ -1,87 +1,209 @@
 // app/api/model/schema/route.ts
 /**
- * Dataset Schema API — v2
+ * Dataset Schema API — v4
  *
  * GET /api/model/schema?datasetId=xxx&userId=yyy
  *
- * Returns column names and inferred types by reading sample rows.
- * v2: Falls back to project_files lookup when dataset not found directly.
+ * Returns column names, inferred types, and sample values by reading
+ * actual dataset_rows. Handles multiple ID resolution strategies:
+ *
+ *   A) datasetId is a datasets.id              → direct lookup
+ *   B) datasetId is a project_files.id         → resolve via metadata/name
+ *   C) datasetId matches datasets.file_id      → external file reference
+ *   D) datasetId matches datasets.credential_id → credential-based lookup
+ *
+ * REAL TABLE SCHEMA:
+ *   datasets: id, user_id, project_id, file_id, credential_id, service,
+ *             name, display_name, schema, row_count, size_bytes,
+ *             column_count, status, content_type, ...
+ *   (NO source_id column)
+ *
+ * v4 FIXES:
+ *   - Removed all references to datasets.source_id (column doesn't exist)
+ *   - Strategy B resolves project_file → dataset via name match or metadata
+ *   - Added file_id and credential_id lookup strategies
+ *   - Cleaner separation of concerns
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 
+// ─────────────────────────────────────────────────────────────────
+// Types
+// ─────────────────────────────────────────────────────────────────
+
+interface DatasetRecord {
+  id: string;
+  name: string;
+  schema: any;
+  service: string;
+}
+
+interface ColumnResult {
+  name: string;
+  type: string;
+  nullable: boolean;
+  sampleValues: any[];
+}
+
+// ─────────────────────────────────────────────────────────────────
+// GET handler
+// ─────────────────────────────────────────────────────────────────
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const datasetId = searchParams.get('datasetId');
   const userId = searchParams.get('userId');
+  const includeRows = searchParams.get('includeRows') === 'true';
 
   if (!datasetId) {
     return NextResponse.json({ error: 'datasetId required' }, { status: 400 });
   }
 
   try {
-    // 1. Try to find dataset — multiple strategies
-    let dataset: { id: string; name: string; schema: any; service: string } | null = null;
+    let dataset: DatasetRecord | null = null;
     let resolvedDatasetId = datasetId;
 
-    // Strategy A: Direct lookup in datasets table
-    const { data: ds } = await supabaseAdmin
-      .from('datasets')
-      .select('id, name, schema, service')
-      .eq('id', datasetId)
-      .single();
-
-    if (ds) {
-      dataset = ds;
-    }
-
-    // Strategy B: datasetId might be a source_id (e.g., Google Drive file ID)
-    if (!dataset) {
-      const { data: dsBySrc } = await supabaseAdmin
+    // ── Strategy A: Direct lookup by datasets.id ──
+    {
+      const { data: ds } = await supabaseAdmin
         .from('datasets')
         .select('id, name, schema, service')
-        .eq('source_id', datasetId)
-        .limit(1)
-        .maybeSingle();
-
-      if (dsBySrc) {
-        dataset = dsBySrc;
-        resolvedDatasetId = dsBySrc.id;
-      }
-    }
-
-    // Strategy C: Look up project_files and find the linked dataset
-    if (!dataset) {
-      const { data: pf } = await supabaseAdmin
-        .from('project_files')
-        .select('id, name, source_id, metadata, url')
         .eq('id', datasetId)
         .maybeSingle();
 
-      if (pf?.source_id) {
-        // Try datasets by source_id from the project_file
-        const { data: ds3 } = await supabaseAdmin
-          .from('datasets')
-          .select('id, name, schema, service')
-          .eq('source_id', pf.source_id)
-          .limit(1)
-          .maybeSingle();
+      if (ds) {
+        dataset = ds;
+      }
+    }
 
-        if (ds3) {
-          dataset = ds3;
-          resolvedDatasetId = ds3.id;
+    // ── Strategy B: datasetId is a project_files.id ──
+    // project_files.source_id often stores the credential_id, NOT datasets.id
+    // So we resolve via dataset name from project_file metadata or name match
+    if (!dataset) {
+      const { data: pf } = await supabaseAdmin
+        .from('project_files')
+        .select('id, name, source_id, metadata')
+        .eq('id', datasetId)
+        .maybeSingle();
+
+      if (pf) {
+        const meta = pf.metadata as Record<string, any> | null;
+
+        // B1: metadata has an explicit dataset_id
+        const embeddedDatasetId = meta?.datasetId || meta?.dataset_id;
+        if (embeddedDatasetId) {
+          const { data: ds2 } = await supabaseAdmin
+            .from('datasets')
+            .select('id, name, schema, service')
+            .eq('id', embeddedDatasetId)
+            .maybeSingle();
+
+          if (ds2) {
+            dataset = ds2;
+            resolvedDatasetId = ds2.id;
+          }
+        }
+
+        // B2: Match by dataset_name in metadata
+        if (!dataset && meta?.dataset_name) {
+          const { data: ds3 } = await supabaseAdmin
+            .from('datasets')
+            .select('id, name, schema, service')
+            .eq('name', meta.dataset_name)
+            .limit(1)
+            .maybeSingle();
+
+          if (ds3) {
+            dataset = ds3;
+            resolvedDatasetId = ds3.id;
+          }
+        }
+
+        // B3: Match by project_file.name = datasets.name
+        if (!dataset) {
+          const { data: ds4 } = await supabaseAdmin
+            .from('datasets')
+            .select('id, name, schema, service')
+            .eq('name', pf.name)
+            .limit(1)
+            .maybeSingle();
+
+          if (ds4) {
+            dataset = ds4;
+            resolvedDatasetId = ds4.id;
+          }
+        }
+
+        // B4: pf.source_id might be a datasets.id directly (some integrations)
+        if (!dataset && pf.source_id) {
+          const { data: ds5 } = await supabaseAdmin
+            .from('datasets')
+            .select('id, name, schema, service')
+            .eq('id', pf.source_id)
+            .maybeSingle();
+
+          if (ds5) {
+            dataset = ds5;
+            resolvedDatasetId = ds5.id;
+          }
+        }
+
+        // B5: pf.source_id might be a credential_id → find dataset by credential
+        if (!dataset && pf.source_id) {
+          const { data: ds6 } = await supabaseAdmin
+            .from('datasets')
+            .select('id, name, schema, service')
+            .eq('credential_id', pf.source_id)
+            .eq('name', pf.name)
+            .limit(1)
+            .maybeSingle();
+
+          if (ds6) {
+            dataset = ds6;
+            resolvedDatasetId = ds6.id;
+          }
+        }
+
+        // B6: Last resort — use project_file as pseudo-dataset
+        if (!dataset) {
+          dataset = {
+            id: pf.id,
+            name: pf.name,
+            schema: null,
+            service: (meta?.service || 'file') as string,
+          };
         }
       }
+    }
 
-      // If still no dataset found, use the project_file as a pseudo-dataset
-      if (!dataset && pf) {
-        dataset = {
-          id: pf.id,
-          name: pf.name,
-          schema: null,
-          service: (pf.metadata as any)?.sourceService || (pf.metadata as any)?.service || 'file',
-        };
+    // ── Strategy C: datasetId matches datasets.file_id ──
+    if (!dataset) {
+      const { data: dsByFile } = await supabaseAdmin
+        .from('datasets')
+        .select('id, name, schema, service')
+        .eq('file_id', datasetId)
+        .limit(1)
+        .maybeSingle();
+
+      if (dsByFile) {
+        dataset = dsByFile;
+        resolvedDatasetId = dsByFile.id;
+      }
+    }
+
+    // ── Strategy D: datasetId matches datasets.credential_id ──
+    if (!dataset) {
+      const { data: dsByCred } = await supabaseAdmin
+        .from('datasets')
+        .select('id, name, schema, service')
+        .eq('credential_id', datasetId)
+        .limit(1)
+        .maybeSingle();
+
+      if (dsByCred) {
+        dataset = dsByCred;
+        resolvedDatasetId = dsByCred.id;
       }
     }
 
@@ -89,49 +211,25 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
     }
 
-    // 2. Get latest transaction
-    const { data: latestTx } = await supabaseAdmin
-      .from('dataset_transactions')
-      .select('id')
-      .eq('dataset_id', resolvedDatasetId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    // 3. Get sample rows (25) for type inference
-    let query = supabaseAdmin
-      .from('dataset_rows')
-      .select('data')
-      .eq('dataset_id', resolvedDatasetId)
-      .limit(25);
-
-    if (latestTx) {
-      query = query.eq('transaction_id', latestTx.id);
-    }
-
-    const { data: sampleRows } = await query;
+    // ── Read sample rows ──
+    const sampleRows = await fetchSampleRows(resolvedDatasetId);
 
     if (!sampleRows || sampleRows.length === 0) {
-      // Try with the original datasetId (might be stored differently)
-      if (resolvedDatasetId !== datasetId) {
-        const { data: altRows } = await supabaseAdmin
-          .from('dataset_rows')
-          .select('data')
-          .eq('dataset_id', datasetId)
-          .limit(25);
-
-        if (altRows && altRows.length > 0) {
-          return processRows(altRows, dataset);
-        }
-      }
-
-      // If dataset has schema metadata, use those
+      // Fall back to schema metadata if available
       if (dataset.schema && Array.isArray(dataset.schema)) {
         const columns = dataset.schema.map((cd: any) => ({
           name: cd.name,
           type: cd.type || 'text',
+          nullable: true,
+          sampleValues: [],
         }));
-        return NextResponse.json({ columns, rowCount: 0, source: 'schema' });
+        return NextResponse.json({
+          columns,
+          rowCount: 0,
+          datasetName: dataset.name,
+          sourceService: dataset.service,
+          source: 'schema_metadata',
+        });
       }
 
       return NextResponse.json({
@@ -140,20 +238,67 @@ export async function GET(request: NextRequest) {
       }, { status: 404 });
     }
 
-    return processRows(sampleRows, dataset, resolvedDatasetId);
+    return buildResponse(sampleRows, dataset, resolvedDatasetId, includeRows);
 
   } catch (err: any) {
     console.error('[Schema API] Error:', err);
-    return NextResponse.json({ error: err.message || 'Failed to fetch schema' }, { status: 500 });
+    return NextResponse.json(
+      { error: err.message || 'Failed to fetch schema' },
+      { status: 500 },
+    );
   }
 }
 
-async function processRows(
+// ─────────────────────────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────────────────────────
+
+/**
+ * Fetch sample rows from dataset_rows.
+ * Tries with latest transaction first, then without.
+ */
+async function fetchSampleRows(datasetId: string): Promise<{ data: any }[] | null> {
+  // Get latest transaction
+  const { data: latestTx } = await supabaseAdmin
+    .from('dataset_transactions')
+    .select('id')
+    .eq('dataset_id', datasetId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  // Try with transaction
+  if (latestTx) {
+    const { data: rows } = await supabaseAdmin
+      .from('dataset_rows')
+      .select('data')
+      .eq('dataset_id', datasetId)
+      .eq('transaction_id', latestTx.id)
+      .limit(25);
+
+    if (rows && rows.length > 0) return rows;
+  }
+
+  // Try without transaction filter
+  const { data: rows } = await supabaseAdmin
+    .from('dataset_rows')
+    .select('data')
+    .eq('dataset_id', datasetId)
+    .limit(25);
+
+  return rows && rows.length > 0 ? rows : null;
+}
+
+/**
+ * Build the final JSON response from sample rows.
+ */
+async function buildResponse(
   sampleRows: { data: any }[],
-  dataset: { id: string; name: string; schema: any; service: string },
-  datasetId?: string,
+  dataset: DatasetRecord,
+  resolvedDatasetId: string,
+  includeRows: boolean = false,
 ) {
-  // 4. Infer columns from sample data
+  // Collect all keys and their values
   const allKeys = new Set<string>();
   const keyValues: Record<string, any[]> = {};
 
@@ -166,11 +311,14 @@ async function processRows(
     }
   }
 
-  const columns = Array.from(allKeys).map(key => {
+  // Build column definitions with inferred types
+  const columns: ColumnResult[] = Array.from(allKeys).map(key => {
     const values = keyValues[key] || [];
     const nonNull = values.filter(v => v != null);
 
     let type = inferType(nonNull);
+
+    // Override with dataset schema metadata if available
     if (dataset.schema && Array.isArray(dataset.schema)) {
       const colDef = dataset.schema.find((cd: any) => cd.name === key);
       if (colDef?.type) type = colDef.type;
@@ -184,26 +332,54 @@ async function processRows(
     };
   });
 
-  // 5. Get total row count
-  let count = sampleRows.length;
-  if (datasetId) {
-    const res = await supabaseAdmin
+  // Sort: identity-like columns first, then alphabetical
+  const identityPatterns = ['name', 'title', 'id', 'label', 'subject', 'key'];
+  columns.sort((a, b) => {
+    const aIsId = identityPatterns.some(p => a.name.toLowerCase().includes(p));
+    const bIsId = identityPatterns.some(p => b.name.toLowerCase().includes(p));
+    if (aIsId && !bIsId) return -1;
+    if (!aIsId && bIsId) return 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  // Get total row count
+  let rowCount = sampleRows.length;
+  const countRes = await supabaseAdmin
+    .from('dataset_rows')
+    .select('id', { count: 'exact', head: true })
+    .eq('dataset_id', resolvedDatasetId);
+
+  if (countRes.count != null) rowCount = countRes.count;
+
+  // If includeRows=true, fetch ALL rows for preview
+  let rows: Record<string, any>[] | undefined;
+  if (includeRows) {
+    const { data: allRows } = await supabaseAdmin
       .from('dataset_rows')
-      .select('id', { count: 'exact', head: true })
-      .eq('dataset_id', datasetId);
-    if (res.count) count = res.count;
+      .select('data')
+      .eq('dataset_id', resolvedDatasetId)
+      .order('created_at', { ascending: true })
+      .limit(500); // Safety cap
+
+    if (allRows && allRows.length > 0) {
+      rows = allRows.map(r => r.data || {});
+      rowCount = rows.length; // Use actual count
+    }
   }
 
   return NextResponse.json({
     columns,
-    rowCount: count,
+    rowCount,
     datasetName: dataset.name,
     sourceService: dataset.service,
     source: 'dataset_rows',
+    ...(rows ? { rows } : {}),
   });
 }
 
-// ── Type inference from sample values ──
+// ─────────────────────────────────────────────────────────────────
+// Type inference
+// ─────────────────────────────────────────────────────────────────
 
 function inferType(values: any[]): string {
   if (values.length === 0) return 'text';

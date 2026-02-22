@@ -193,16 +193,28 @@ export async function GET(request: NextRequest) {
       const status = await getPopulationStatus(jobId);
 
       if (status.status === 'completed' && status.result) {
+        const r = status.result;
+
+        // Narrow the union: PopulationResult has objectsCreated, EnrichResult does not
+        if ('objectsCreated' in r) {
+          return NextResponse.json({
+            status: 'completed',
+            progress: status.progress,
+            result: {
+              objectsCreated: r.objectsCreated,
+              objectsMerged: r.objectsMerged,
+              linksCreated: r.linksCreated,
+              objects: r.objects,
+              errors: r.errors,
+            },
+          });
+        }
+
+        // Fallback for EnrichResult or other result types
         return NextResponse.json({
           status: 'completed',
           progress: status.progress,
-          result: {
-            objectsCreated: status.result.objectsCreated,
-            objectsMerged: status.result.objectsMerged,
-            linksCreated: status.result.linksCreated,
-            objects: status.result.objects,
-            errors: status.result.errors,
-          },
+          result: r,
         });
       }
 

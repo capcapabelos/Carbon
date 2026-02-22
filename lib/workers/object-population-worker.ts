@@ -1,16 +1,24 @@
 // lib/workers/object-population-worker.ts
 /**
- * Object Population Worker v2.1
+ * Object Population Worker v3
  *
  * PURPOSE:
- * Given an object type (e.g. "Researcher") and a set of datasets,
- * reads the content, asks Claude to extract every instance of that type,
- * then deduplicates against existing objects and saves new/merged instances.
+ * Given an object type and datasets, extracts instances using AI.
+ * Also supports 'enrich-properties' job type to clean up raw CSV/dataset
+ * properties on manually-created objects.
+ *
+ * V3 CHANGES (over v2.1):
+ *   - New job type: 'enrich-properties'
+ *     → Takes objectIds with raw dataset properties
+ *     → Calls Claude to normalize: clean names, infer types, format values
+ *     → Updates objects with cleaned properties
+ *   - enqueueEnrichment() helper for the objects route to call after bulk create
+ *   - processJob dispatcher routes to populate or enrich based on jobType
+ *   - All v2.1 features preserved (pending links, cross-type, geo inference)
  *
  * V2.1 CHANGES (over v2.0):
  *   - Phase 6: Pending links now carry target_properties, target_links,
- *     and target_confidence from the AI extraction — so when materialized,
- *     the new object gets full properties (including geo coordinates)
+ *     and target_confidence from the AI extraction
  *   - Cross-references proposed objects ↔ proposed links to enrich pending data
  *   - Same-type links, auto-resolution, and all v2.0 features preserved
  *
@@ -67,6 +75,9 @@ const CONFIG = {
   MAX_CONTENT_CHARS: 120_000,
   MAX_AI_TOKENS: 32_000,
   AI_MODEL: 'claude-sonnet-4-20250514',
+  ENRICH_MODEL: 'claude-haiku-4-5-20251001',
+  ENRICH_MAX_TOKENS: 8_000,
+  ENRICH_BATCH_SIZE: 50,
   RESOLVER_MODEL: 'claude-sonnet-4-20250514',
   RESOLVER_MAX_TOKENS: 2_000,
   TEXT_FIELDS: [
@@ -106,6 +117,15 @@ export interface PopulationJobData {
     folderName: string;
   } | null;
 }
+
+export interface EnrichJobData {
+  jobType: 'enrich-properties';
+  userId: string;
+  objectTypeId: string;
+  objectIds: string[];
+}
+
+type AnyJobData = PopulationJobData | EnrichJobData;
 
 interface ObjectTypeSchema {
   id: string;
@@ -178,6 +198,11 @@ interface PopulationResult {
   errors: string[];
 }
 
+interface EnrichResult {
+  enriched: number;
+  errors: string[];
+}
+
 interface DatasetContent {
   datasetId: string;
   datasetName: string;
@@ -223,10 +248,23 @@ export async function enqueuePopulation(data: PopulationJobData): Promise<string
   return job.id || jobId;
 }
 
+/**
+ * Enqueue a lightweight enrichment job to clean up raw properties
+ * on manually-created objects. Call this after bulk creation.
+ */
+export async function enqueueEnrichment(data: EnrichJobData): Promise<string> {
+  const queue = getPopulationQueue();
+  const jobId = `enrich-${data.objectTypeId}-${Date.now()}`;
+  const job = await queue.add('enrich', data, { jobId, priority: 3 });
+  workerLogger.info({ jobId, objectTypeId: data.objectTypeId, objects: data.objectIds.length },
+    '✨ [ObjectPopulation] Enrich job enqueued');
+  return job.id || jobId;
+}
+
 export async function getPopulationStatus(jobId: string): Promise<{
   status: 'waiting' | 'active' | 'completed' | 'failed';
   progress?: any;
-  result?: PopulationResult;
+  result?: PopulationResult | EnrichResult;
   error?: string;
 }> {
   const queue = getPopulationQueue();
@@ -250,10 +288,133 @@ export async function getPopulationStatus(jobId: string): Promise<{
 }
 
 // ============================================================================
-// JOB PROCESSOR
+// JOB DISPATCHER (v3: routes to populate or enrich)
 // ============================================================================
 
-async function processJob(job: Job<PopulationJobData>): Promise<PopulationResult> {
+async function processJob(job: Job<AnyJobData>): Promise<PopulationResult | EnrichResult> {
+  const data = job.data;
+  if (data.jobType === 'enrich-properties') {
+    return processEnrichJob(job as Job<EnrichJobData>);
+  }
+  return processPopulateJob(job as Job<PopulationJobData>);
+}
+
+// ============================================================================
+// ENRICH JOB PROCESSOR (NEW in v3)
+// ============================================================================
+
+async function processEnrichJob(job: Job<EnrichJobData>): Promise<EnrichResult> {
+  const { userId, objectTypeId, objectIds } = job.data;
+  const errors: string[] = [];
+  let enriched = 0;
+
+  workerLogger.info({ jobId: job.id, objectTypeId, objects: objectIds.length },
+    '✨ [ObjectPopulation] Starting property enrichment');
+
+  try {
+    await job.updateProgress({ phase: 'loading', message: 'Loading schema...' });
+    const schema = await loadObjectTypeSchema(objectTypeId, userId);
+
+    // Load objects to enrich
+    const allObjects: Array<{ id: string; name: string; properties: Record<string, any> }> = [];
+    for (let i = 0; i < objectIds.length; i += CONFIG.ENRICH_BATCH_SIZE) {
+      const batch = objectIds.slice(i, i + CONFIG.ENRICH_BATCH_SIZE);
+      const { rows } = await workerDb.query(
+        `SELECT id, name, properties FROM objects
+         WHERE id = ANY($1::uuid[]) AND user_id = $2 AND status = 'active'`,
+        [batch, userId],
+      );
+      allObjects.push(...rows.map((r: any) => ({ id: r.id, name: r.name, properties: r.properties || {} })));
+    }
+
+    if (allObjects.length === 0) {
+      workerLogger.warn('[ObjectPopulation] No objects found to enrich');
+      return { enriched: 0, errors: ['No objects found'] };
+    }
+
+    await job.updateProgress({ phase: 'analyzing', message: `Cleaning properties for ${allObjects.length} objects...` });
+
+    const propertySchema = schema.properties
+      .filter(p => p.role !== 'primary')
+      .map(p => `  - "${p.columnName}" (${p.dataType}): ${p.displayName}`)
+      .join('\n');
+
+    const objectsForAI = allObjects.map(obj => ({ id: obj.id, name: obj.name, raw_properties: obj.properties }));
+
+    const systemPrompt = `You clean up and normalize properties on objects.
+
+The object type is "${schema.name}".
+
+The defined property schema is:
+${propertySchema || '  (no properties defined yet)'}
+
+For each object, you receive raw properties from a CSV/dataset. Your job:
+1. Clean property NAMES: snake_case/camelCase → readable display names
+   (e.g. "precio_unitario" → "Precio Unitario", "created_at" → "Created At")
+2. Clean VALUES: normalize formatting (dates, numbers, currencies, booleans)
+3. Infer correct data types and format accordingly
+4. Remove empty/null/meaningless properties
+5. If a raw property matches a schema property by column_name, keep column_name as key
+6. Add a "_display" map with clean display names for UI rendering
+
+Output JSON array: [{ "id": "<object_id>", "properties": { ... cleaned ... } }]
+
+IMPORTANT: Preserve ALL data — just clean it up. Return ONLY JSON, no explanation.`;
+
+    const userPrompt = `Clean these ${allObjects.length} objects:\n\n${JSON.stringify(objectsForAI, null, 2)}`;
+
+    const anthropic = new Anthropic();
+    const response = await anthropic.messages.create({
+      model: CONFIG.ENRICH_MODEL,
+      max_tokens: CONFIG.ENRICH_MAX_TOKENS,
+      system: systemPrompt,
+      messages: [{ role: 'user', content: userPrompt }],
+    });
+
+    const textBlock = response.content.find(b => b.type === 'text');
+    if (!textBlock || textBlock.type !== 'text') throw new Error('AI returned no text response');
+
+    let text = textBlock.text.trim();
+    if (text.startsWith('```')) text = text.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '');
+
+    let cleanedObjects: Array<{ id: string; properties: Record<string, any> }> = [];
+    try {
+      cleanedObjects = JSON.parse(text);
+    } catch {
+      const match = text.match(/\[[\s\S]*\]/);
+      if (match) cleanedObjects = JSON.parse(match[0]);
+      else throw new Error('Failed to parse enrichment response');
+    }
+
+    await job.updateProgress({ phase: 'saving', message: `Saving cleaned properties for ${cleanedObjects.length} objects...` });
+
+    for (const cleaned of cleanedObjects) {
+      if (!cleaned.id || !cleaned.properties) continue;
+      try {
+        await workerDb.query(
+          `UPDATE objects SET properties = $1, updated_at = now() WHERE id = $2 AND user_id = $3`,
+          [JSON.stringify(cleaned.properties), cleaned.id, userId],
+        );
+        enriched++;
+      } catch (err: any) {
+        errors.push(`Failed to update ${cleaned.id}: ${err.message}`);
+      }
+    }
+
+    await job.updateProgress({ phase: 'complete', message: `Enriched ${enriched} of ${allObjects.length} objects` });
+    workerLogger.info({ enriched, total: allObjects.length }, '✨ [ObjectPopulation] Enrichment complete');
+    return { enriched, errors };
+  } catch (err: any) {
+    workerLogger.error({ error: err.message }, '❌ [ObjectPopulation] Enrich job failed');
+    throw err;
+  }
+}
+
+// ============================================================================
+// POPULATE JOB PROCESSOR (original flow from v2.1)
+// ============================================================================
+
+async function processPopulateJob(job: Job<PopulationJobData>): Promise<PopulationResult> {
   const { userId, objectTypeId, datasetIds, extractionId } = job.data;
 
   workerLogger.info({ jobId: job.id, objectTypeId, datasets: datasetIds.length },
@@ -1523,7 +1684,7 @@ export function startObjectPopulationWorker(): Worker {
     workerLogger.error({ err }, '[ObjectPopulation] Worker error');
   });
 
-  workerLogger.info('🏭 [ObjectPopulation] Worker v2.1 started');
+  workerLogger.info('🏭 [ObjectPopulation] Worker v3 started (populate + enrich)');
   return worker;
 }
 

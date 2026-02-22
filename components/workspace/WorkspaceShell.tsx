@@ -1,15 +1,23 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/WorkspaceShell.tsx — v6.0
+// components/workspace/WorkspaceShell.tsx — v6.3
 // ═══════════════════════════════════════════════════════════════════
 //
-//  v6 changes:
-//    - Removed Globe tab entirely (type, icon, label, open function)
-//    - Graph tab now points to NodeTab (Foundry Vertex-style explorer)
-//    - Renamed "Graph" → "Node" in labels
-//    - Removed all openGlobe references
+//  v6.3 changes:
+//   - Browser history integration: pushState on navigateTo, popstate listener
+//     for back/forward button navigation between workspace views
+//   - View history stack (sessionStorage) so popstate can restore previous view
+//   - Fixed hydration errors: all numeric CSS values converted to strings in Btn/Div
 //
-//  Navigation: ToolRail (sidebar) + full-bleed content area.
-//  Each tab/module manages its own top navigation bar internally.
+//  v6.1 changes:
+//    - Persist currentView to sessionStorage on every navigation
+//    - Restore on mount → user stays in same module after refresh
+//    - deepState is also persisted so modules can read initial state
+//
+//  IMPORTANT: This only restores the TOP-LEVEL view (e.g. "model",
+//  "integrations", "graph"). For deep navigation within a module
+//  (e.g. which object type → which object → which tab), each module
+//  must persist its own internal state. WorkspaceShell provides
+//  deepState as the bridge — modules write to it, and it persists.
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -29,7 +37,6 @@ import {
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 
-// Lazy-load heavy tabs
 const ObjectTab         = dynamic(() => import('./tabs/ObjectTab'),                  { loading: () => <ViewLoader />, ssr: false });
 const ExplorerTab       = dynamic(() => import('./tabs/ExplorerTab'),                { loading: () => <ViewLoader />, ssr: false });
 const WorkflowsTab      = dynamic(() => import('./tabs/WorkflowsTab'),              { loading: () => <ViewLoader />, ssr: false });
@@ -39,7 +46,6 @@ const FilesTab          = dynamic(() => import('./tabs/projects/FilesTab'),     
 const ModelTab          = dynamic(() => import('./tabs/modelmanager/ModelTab'),      { loading: () => <ViewLoader />, ssr: false });
 const NodeTab           = dynamic(() => import('./tabs/node/NodeTab'),               { loading: () => <ViewLoader />, ssr: false });
 
-// v5: Global search modal (replaces SearchPanel)
 import GlobalSearchModal from './GlobalSearchModal';
 
 function ViewLoader() {
@@ -68,13 +74,9 @@ export interface WorkspaceTab {
   typeName?: string;
   query?: string;
   hasChanges?: boolean;
-  /** v5: Arbitrary deep navigation state — modules read this on mount */
   deepState?: Record<string, any>;
 }
 
-/**
- * RecentItem — tracks DEEP views, not generic tabs.
- */
 export type RecentIconType =
   | 'folder' | 'file' | 'project' | 'dataset' | 'notebook'
   | 'source' | 'object' | 'link' | 'app' | 'graph'
@@ -118,7 +120,6 @@ interface WorkspaceContextType {
   togglePanel: (panel: NonNullable<PanelType>) => void;
   railExpanded: boolean;
   setRailExpanded: (v: boolean) => void;
-  // Legacy compat
   tabs: WorkspaceTab[];
   activeTabId: string;
   setActiveTab: (id: string) => void;
@@ -141,6 +142,28 @@ export function useWorkspace() {
   const ctx = useContext(WorkspaceContext);
   if (!ctx) throw new Error('useWorkspace must be used within WorkspaceShell');
   return ctx;
+}
+
+// ============================================================================
+// SESSION PERSISTENCE
+// ============================================================================
+
+const SESSION_KEY = 'ws_current_view';
+
+function saveViewToSession(view: WorkspaceTab) {
+  try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(view)); } catch {}
+}
+
+function restoreViewFromSession(): WorkspaceTab | null {
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.type === 'string' && typeof parsed.id === 'string') {
+      return parsed as WorkspaceTab;
+    }
+  } catch {}
+  return null;
 }
 
 // ============================================================================
@@ -180,33 +203,15 @@ const VIEW_LABELS: Record<TabType, string> = {
 // ============================================================================
 
 function RecentItemIcon({ iconType, color, size = 14 }: { iconType: RecentIconType; color: string; size?: number }) {
-  if (iconType === 'folder') return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill={color}><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
-  );
-  if (iconType === 'project') return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" fill={color} /><path d="M9 7l.7 1.5 1.6.2-1.2 1.1.3 1.6L9 10.6l-1.4.8.3-1.6-1.2-1.1 1.6-.2z" fill="#fff" fillOpacity="0.8" /></svg>
-  );
-  if (iconType === 'dataset') return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>
-  );
-  if (iconType === 'notebook') return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><rect x="4" y="2" width="10" height="14" rx="1.5" /><path d="M7 5h4M7 8h4M7 11h2" /><path d="M2 5h2M2 9h2M2 13h2" /></svg>
-  );
-  if (iconType === 'source') return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><ellipse cx="9" cy="5" rx="5" ry="2" /><path d="M4 5v8c0 1.1 2.24 2 5 2s5-.9 5-2V5" /><path d="M4 9c0 1.1 2.24 2 5 2s5-.9 5-2" /></svg>
-  );
-  if (iconType === 'object') return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="5" fill={color} fillOpacity="0.2" stroke={color} strokeWidth="1.5" /><circle cx="9" cy="9" r="2" fill={color} /></svg>
-  );
-  if (iconType === 'link') return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>
-  );
-  if (iconType === 'app') return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><rect x="2" y="2" width="14" height="14" rx="2" /><path d="M2 6h14M7 6v10" /></svg>
-  );
-  if (iconType === 'file') return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><path d="M5 2h6l4 4v10a1 1 0 01-1 1H5a1 1 0 01-1-1V3a1 1 0 011-1z" /><path d="M11 2v4h4" /></svg>
-  );
+  if (iconType === 'folder') return <svg width={size} height={size} viewBox="0 0 18 18" fill={color}><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
+  if (iconType === 'project') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" fill={color} /><path d="M9 7l.7 1.5 1.6.2-1.2 1.1.3 1.6L9 10.6l-1.4.8.3-1.6-1.2-1.1 1.6-.2z" fill="#fff" fillOpacity="0.8" /></svg>;
+  if (iconType === 'dataset') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>;
+  if (iconType === 'notebook') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><rect x="4" y="2" width="10" height="14" rx="1.5" /><path d="M7 5h4M7 8h4M7 11h2" /><path d="M2 5h2M2 9h2M2 13h2" /></svg>;
+  if (iconType === 'source') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><ellipse cx="9" cy="5" rx="5" ry="2" /><path d="M4 5v8c0 1.1 2.24 2 5 2s5-.9 5-2V5" /><path d="M4 9c0 1.1 2.24 2 5 2s5-.9 5-2" /></svg>;
+  if (iconType === 'object') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="5" fill={color} fillOpacity="0.2" stroke={color} strokeWidth="1.5" /><circle cx="9" cy="9" r="2" fill={color} /></svg>;
+  if (iconType === 'link') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>;
+  if (iconType === 'app') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><rect x="2" y="2" width="14" height="14" rx="2" /><path d="M2 6h14M7 6v10" /></svg>;
+  if (iconType === 'file') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><path d="M5 2h6l4 4v10a1 1 0 01-1 1H5a1 1 0 01-1-1V3a1 1 0 011-1z" /><path d="M11 2v4h4" /></svg>;
   if (iconType === 'workflow') return <Network size={size} style={{ color }} />;
   if (iconType === 'graph') return <Network size={size} style={{ color }} />;
   if (iconType === 'search') return <Search size={size} style={{ color }} />;
@@ -227,48 +232,14 @@ function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
   onNavigate: (item: RecentItem) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
-    };
-    const t = setTimeout(() => document.addEventListener('mousedown', handler), 10);
-    return () => { clearTimeout(t); document.removeEventListener('mousedown', handler); };
-  }, [onClose]);
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [onClose]);
-
-  const ago = (ts: number) => {
-    const d = Date.now() - ts;
-    if (d < 60000) return 'just now';
-    if (d < 3600000) return `${Math.floor(d / 60000)}m ago`;
-    if (d < 86400000) return `${Math.floor(d / 3600000)}h ago`;
-    return `${Math.floor(d / 86400000)}d ago`;
-  };
+  useEffect(() => { const handler = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); }; const t = setTimeout(() => document.addEventListener('mousedown', handler), 10); return () => { clearTimeout(t); document.removeEventListener('mousedown', handler); }; }, [onClose]);
+  useEffect(() => { const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; document.addEventListener('keydown', handler); return () => document.removeEventListener('keydown', handler); }, [onClose]);
+  const ago = (ts: number) => { const d = Date.now() - ts; if (d < 60000) return 'just now'; if (d < 3600000) return `${Math.floor(d / 60000)}m ago`; if (d < 86400000) return `${Math.floor(d / 3600000)}h ago`; return `${Math.floor(d / 86400000)}d ago`; };
 
   return (
-    <div ref={ref} style={{
-      position: 'fixed', left: railW + 6, top: 100,
-      width: RECENTS_W, maxHeight: 'calc(100vh - 140px)',
-      borderRadius: 12,
-      background: darkMode ? 'linear-gradient(180deg, #333336, #2c2c2e)' : 'linear-gradient(180deg, #fff, #fafafa)',
-      border: `1px solid ${darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'}`,
-      boxShadow: darkMode ? '0 12px 40px rgba(0,0,0,0.5), 0 0 1px rgba(255,255,255,0.1)' : '0 12px 40px rgba(0,0,0,0.12), 0 0 1px rgba(0,0,0,0.04)',
-      zIndex: 300, display: 'flex', flexDirection: 'column', overflow: 'hidden',
-      animation: `wsSlideIn 0.15s ${EASE}`,
-    }}>
-      <div style={{
-        padding: '11px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        borderBottom: `1px solid ${darkMode ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)'}`,
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <Clock size={14} style={{ color: C.recents }} />
-          <span style={{ fontSize: 13, fontWeight: 600, color: darkMode ? '#ddd' : '#333' }}>Recents</span>
-        </div>
+    <div ref={ref} style={{ position: 'fixed', left: railW + 6, top: 100, width: RECENTS_W, maxHeight: 'calc(100vh - 140px)', borderRadius: 12, background: darkMode ? 'linear-gradient(180deg, #333336, #2c2c2e)' : 'linear-gradient(180deg, #fff, #fafafa)', border: `1px solid ${darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'}`, boxShadow: darkMode ? '0 12px 40px rgba(0,0,0,0.5), 0 0 1px rgba(255,255,255,0.1)' : '0 12px 40px rgba(0,0,0,0.12), 0 0 1px rgba(0,0,0,0.04)', zIndex: 300, display: 'flex', flexDirection: 'column', overflow: 'hidden', animation: `wsSlideIn 0.15s ${EASE}` }}>
+      <div style={{ padding: '11px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: `1px solid ${darkMode ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)'}` }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}><Clock size={14} style={{ color: C.recents }} /><span style={{ fontSize: 13, fontWeight: 600, color: darkMode ? '#ddd' : '#333' }}>Recents</span></div>
         <button onClick={onClose} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 22, height: 22, borderRadius: 6, background: 'transparent', border: 'none', cursor: 'pointer', color: darkMode ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.25)' }}><X size={13} /></button>
       </div>
       <div style={{ flex: 1, overflowY: 'auto', padding: '4px 6px' }}>
@@ -286,9 +257,7 @@ function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
                 style={{ display: 'flex', alignItems: 'center', gap: 9, width: '100%', padding: '7px 8px', borderRadius: 7, border: 'none', cursor: 'pointer', background: 'transparent', textAlign: 'left', fontFamily: 'inherit', transition: `background 0.08s ${EASE}` }}
                 onMouseEnter={e => e.currentTarget.style.background = darkMode ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.025)'}
                 onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                <div style={{ width: 28, height: 28, borderRadius: 7, background: `${color}12`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <RecentItemIcon iconType={item.iconType} color={color} size={14} />
-                </div>
+                <div style={{ width: 28, height: 28, borderRadius: 7, background: `${color}12`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><RecentItemIcon iconType={item.iconType} color={color} size={14} /></div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 12, fontWeight: 500, color: darkMode ? '#ddd' : '#1d1d1f', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</div>
                   <div style={{ fontSize: 10, color: darkMode ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.2)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.path}</div>
@@ -328,90 +297,53 @@ function ToolRail({
   const { isLoaded, isSignedIn } = useUser();
   const railW = expanded ? RAIL_EXPANDED : RAIL_COLLAPSED;
 
-  const Btn = ({ icon: Icon, label, active, color, onClick, badge }: {
-    icon: any; label: string; active?: boolean; color?: string;
-    onClick: () => void; badge?: number;
-  }) => {
+  const Btn = ({ icon: Icon, label, active, color, onClick, badge }: { icon: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; }) => {
     const [h, setH] = useState(false);
     const ac = color || '#007AFF';
     return (
-      <button onClick={onClick} onMouseEnter={() => setH(true)} onMouseLeave={() => setH(false)}
-        aria-label={label} title={!expanded ? label : undefined}
-        style={{
-          position: 'relative', display: 'flex', alignItems: 'center',
-          gap: 11, width: expanded ? 'calc(100% - 12px)' : 38,
-          height: 38, borderRadius: 10, border: 'none', cursor: 'pointer',
-          padding: expanded ? '0 12px' : 0, fontFamily: 'inherit',
-          justifyContent: expanded ? 'flex-start' : 'center',
-          background: active ? `${ac}20` : h ? 'rgba(255,255,255,0.07)' : 'transparent',
-          transition: `all 0.2s ${EASE}`, margin: expanded ? '0 6px' : 0,
-        }}>
-        {active && <div style={{ position: 'absolute', left: expanded ? -6 : -8, width: 3, height: 18, borderRadius: '0 3px 3px 0', background: ac, boxShadow: `0 0 10px ${ac}60` }} />}
+      <button onClick={onClick} onMouseEnter={() => setH(true)} onMouseLeave={() => setH(false)} aria-label={label} title={!expanded ? label : undefined}
+        style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '11px', width: expanded ? 'calc(100% - 12px)' : '38px', height: '38px', borderRadius: '10px', border: 'none', cursor: 'pointer', padding: expanded ? '0 12px' : '0px', fontFamily: 'inherit', justifyContent: expanded ? 'flex-start' : 'center', background: active ? `${ac}20` : h ? 'rgba(255,255,255,0.07)' : 'transparent', transition: `all 0.2s ${EASE}`, margin: expanded ? '0 6px' : '0px' }}>
+        {active && <div style={{ position: 'absolute', left: expanded ? '-6px' : '-8px', width: '3px', height: '18px', borderRadius: '0 3px 3px 0', background: ac, boxShadow: `0 0 10px ${ac}60` }} />}
         <Icon size={18} style={{ color: active ? ac : h ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)', transition: `color 0.15s ${EASE}`, flexShrink: 0 }} />
         {expanded && <span style={{ fontSize: 12.5, fontWeight: active ? 600 : 450, letterSpacing: '-0.01em', color: active ? '#fff' : h ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.45)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', transition: `color 0.15s ${EASE}` }}>{label}</span>}
-        {!!badge && badge > 0 && <div style={{ position: expanded ? 'relative' : 'absolute', top: expanded ? undefined : 3, right: expanded ? undefined : 3, marginLeft: expanded ? 'auto' : undefined, minWidth: 15, height: 15, borderRadius: 8, background: '#ef4444', color: '#fff', fontSize: 9, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px' }}>{badge > 99 ? '99+' : badge}</div>}
+        {!!badge && badge > 0 && <div style={{ position: expanded ? 'relative' : 'absolute', top: expanded ? undefined : '3px', right: expanded ? undefined : '3px', marginLeft: expanded ? 'auto' : undefined, minWidth: '15px', height: '15px', borderRadius: '8px', background: '#ef4444', color: '#fff', fontSize: '9px', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px' }}>{badge > 99 ? '99+' : badge}</div>}
       </button>
     );
   };
 
-  const Div = () => <div style={{ width: expanded ? 'calc(100% - 24px)' : 26, height: 1, margin: expanded ? '5px 12px' : '5px 0', background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent)' }} />;
-
-  const Label = ({ text }: { text: string }) => {
-    if (!expanded) return null;
-    return <div style={{ fontSize: 9.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'rgba(255,255,255,0.2)', padding: '8px 18px 4px', userSelect: 'none' }}>{text}</div>;
-  };
+  const Div = () => <div style={{ width: expanded ? 'calc(100% - 24px)' : '26px', height: '1px', margin: expanded ? '5px 12px' : '5px 0px', background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent)' }} />;
+  const Label = ({ text }: { text: string }) => { if (!expanded) return null; return <div style={{ fontSize: 9.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'rgba(255,255,255,0.2)', padding: '8px 18px 4px', userSelect: 'none' }}>{text}</div>; };
 
   return (
-    <aside style={{
-      width: railW, height: '100vh', position: 'fixed', top: 0, left: 0,
-      display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center',
-      justifyContent: 'space-between', padding: '10px 0 12px', zIndex: 200,
-      background: 'linear-gradient(180deg, #2d2d2f 0%, #28282a 100%)',
-      borderRight: '1px solid rgba(255,255,255,0.07)',
-      boxShadow: '2px 0 20px rgba(0,0,0,0.3), inset -1px 0 0 rgba(255,255,255,0.04)',
-      transition: `width 0.25s ${EASE}`, overflow: 'hidden',
-    }}>
+    <aside style={{ width: railW, height: '100vh', position: 'fixed', top: 0, left: 0, display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', justifyContent: 'space-between', padding: '10px 0 12px', zIndex: 200, background: 'linear-gradient(180deg, #2d2d2f 0%, #28282a 100%)', borderRight: '1px solid rgba(255,255,255,0.07)', boxShadow: '2px 0 20px rgba(0,0,0,0.3), inset -1px 0 0 rgba(255,255,255,0.04)', transition: `width 0.25s ${EASE}`, overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: expanded ? 'center' : 'center', flexDirection: expanded ? 'row' : 'column', gap: expanded ? 10 : 0, padding: expanded ? '4px 16px 0' : '4px 0 0', marginBottom: 4 }}>
-        <div style={{ width: 32, height: 32, flexShrink: 0 }}>
-          <img src="/icons/node.png" alt="StorelyAI" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-        </div>
+        <div style={{ width: 32, height: 32, flexShrink: 0 }}><img src="/icons/node.png" alt="StorelyAI" style={{ width: '100%', height: '100%', objectFit: 'contain' }} /></div>
       </div>
-
       <Div />
-
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2, flex: 1, paddingTop: 4, overflowY: 'auto', overflowX: 'hidden' }}>
         <Btn icon={Home} label="Home" active={currentView.type === 'home'} color={C.home} onClick={onOpenHome} />
-
-        <Div />
-        <Label text="Workspace" />
+        <Div /><Label text="Workspace" />
         <Btn icon={FolderOpen} label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} />
         <Btn icon={Cuboid} label="Model Manager" active={currentView.type === 'model'} color={C.model} onClick={onOpenModel} />
         <Btn icon={Network} label="Node" active={currentView.type === 'graph'} color={C.graph} onClick={onOpenGraph} />
-
-        <Div />
-        <Label text="Tools" />
+        <Div /><Label text="Tools" />
         <Btn icon={Clock} label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} />
         <Btn icon={Search} label="Search" active={false} color={C.search} onClick={onOpenGlobalSearch} />
         <Btn icon={Brain} label="AI Assistant" active={activePanel === 'ai'} color={C.ai} onClick={() => onTogglePanel('ai')} />
         <Btn icon={Bell} label="Notifications" active={activePanel === 'notifications'} color={C.notifications} onClick={() => onTogglePanel('notifications')} badge={0} />
       </div>
-
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2 }}>
         <Div />
         <Btn icon={darkMode ? Sun : Moon} label={darkMode ? 'Light mode' : 'Dark mode'} onClick={onToggleDarkMode} />
         <Btn icon={Settings} label="Settings" active={currentView.type === 'settings'} onClick={onOpenSettings} />
-
         {isLoaded && isSignedIn && (
           <div style={{ marginTop: 6, padding: expanded ? '4px 12px' : '4px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ borderRadius: '50%', padding: 2, background: 'rgba(255,255,255,0.06)', flexShrink: 0 }}>
-              <UserButton afterSignOutUrl="/sign-in" />
-            </div>
+            <div style={{ borderRadius: '50%', padding: 2, background: 'rgba(255,255,255,0.06)', flexShrink: 0 }}><UserButton afterSignOutUrl="/sign-in" /></div>
             {expanded && <span style={{ fontSize: 11.5, fontWeight: 450, color: 'rgba(255,255,255,0.4)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Account</span>}
           </div>
         )}
-
         <button onClick={onToggleExpanded} aria-label={expanded ? 'Collapse' : 'Expand'}
-          style={{ display: 'flex', alignItems: 'center', justifyContent: expanded ? 'flex-start' : 'center', gap: 10, width: expanded ? 'calc(100% - 12px)' : 38, height: 34, borderRadius: 8, border: 'none', cursor: 'pointer', padding: expanded ? '0 12px' : 0, margin: expanded ? '4px 6px 0' : '4px 0 0', background: 'transparent', color: 'rgba(255,255,255,0.25)', transition: `all 0.15s ${EASE}`, fontFamily: 'inherit' }}
+          style={{ display: 'flex', alignItems: 'center', justifyContent: expanded ? 'flex-start' : 'center', gap: '10px', width: expanded ? 'calc(100% - 12px)' : '38px', height: '34px', borderRadius: '8px', border: 'none', cursor: 'pointer', padding: expanded ? '0 12px' : '0px', margin: expanded ? '4px 6px 0' : '4px 0px 0px', background: 'transparent', color: 'rgba(255,255,255,0.25)', transition: `all 0.15s ${EASE}`, fontFamily: 'inherit' }}
           onMouseEnter={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; e.currentTarget.style.color = 'rgba(255,255,255,0.5)'; }}
           onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'rgba(255,255,255,0.25)'; }}>
           {expanded ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
@@ -423,16 +355,12 @@ function ToolRail({
 }
 
 // ============================================================================
-// SIDE PANELS: AI, Notifications
+// SIDE PANELS
 // ============================================================================
 
 function PanelHeader({ title, darkMode, onClose }: { title: string; darkMode: boolean; onClose: () => void }) {
   return (
-    <div style={{
-      height: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-      padding: '0 14px', borderBottom: `1px solid ${darkMode ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.04)'}`,
-      flexShrink: 0,
-    }}>
+    <div style={{ height: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 14px', borderBottom: `1px solid ${darkMode ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.04)'}`, flexShrink: 0 }}>
       <span style={{ fontSize: 13, fontWeight: 600, letterSpacing: '-0.01em', color: darkMode ? '#ddd' : '#333' }}>{title}</span>
       <button onClick={onClose} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 7, background: 'transparent', border: 'none', cursor: 'pointer', color: darkMode ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.28)' }}><X size={15} /></button>
     </div>
@@ -440,27 +368,15 @@ function PanelHeader({ title, darkMode, onClose }: { title: string; darkMode: bo
 }
 
 function AIPanel({ darkMode }: { darkMode: boolean }) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 10, textAlign: 'center', padding: 20 }}>
-      <div style={{ width: 48, height: 48, borderRadius: 15, background: `${C.ai}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Sparkles size={24} style={{ color: C.ai }} /></div>
-      <div style={{ fontSize: 14.5, fontWeight: 600, color: darkMode ? '#ddd' : '#333' }}>AI Assistant</div>
-      <div style={{ fontSize: 12, color: darkMode ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.35)', lineHeight: 1.5, maxWidth: 240 }}>Your AI co-pilot with full Ontology access.</div>
-    </div>
-  );
+  return (<div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 10, textAlign: 'center', padding: 20 }}><div style={{ width: 48, height: 48, borderRadius: 15, background: `${C.ai}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Sparkles size={24} style={{ color: C.ai }} /></div><div style={{ fontSize: 14.5, fontWeight: 600, color: darkMode ? '#ddd' : '#333' }}>AI Assistant</div><div style={{ fontSize: 12, color: darkMode ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.35)', lineHeight: 1.5, maxWidth: 240 }}>Your AI co-pilot with full Ontology access.</div></div>);
 }
 
 function NotificationsPanel({ darkMode }: { darkMode: boolean }) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 10, textAlign: 'center', padding: 20 }}>
-      <div style={{ width: 48, height: 48, borderRadius: 15, background: `${C.notifications}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Bell size={24} style={{ color: C.notifications }} /></div>
-      <div style={{ fontSize: 14.5, fontWeight: 600, color: darkMode ? '#ddd' : '#333' }}>All caught up</div>
-      <div style={{ fontSize: 12, color: darkMode ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.35)', lineHeight: 1.5 }}>Alerts and events will appear here.</div>
-    </div>
-  );
+  return (<div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 10, textAlign: 'center', padding: 20 }}><div style={{ width: 48, height: 48, borderRadius: 15, background: `${C.notifications}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Bell size={24} style={{ color: C.notifications }} /></div><div style={{ fontSize: 14.5, fontWeight: 600, color: darkMode ? '#ddd' : '#333' }}>All caught up</div><div style={{ fontSize: 12, color: darkMode ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.35)', lineHeight: 1.5 }}>Alerts and events will appear here.</div></div>);
 }
 
 // ============================================================================
-// WORKSPACE SHELL — Main Orchestrator
+// WORKSPACE SHELL
 // ============================================================================
 
 const HOME_VIEW: WorkspaceTab = { id: 'home', type: 'home', label: 'Home', pinned: true, closeable: false };
@@ -468,28 +384,93 @@ const HOME_VIEW: WorkspaceTab = { id: 'home', type: 'home', label: 'Home', pinne
 export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const { darkMode, toggleDarkMode } = useDarkMode();
 
+  // ── ALWAYS start with HOME_VIEW to match server render ──
+  // Session restore happens in useEffect to avoid hydration mismatch
   const [currentView, setCurrentView] = useState<WorkspaceTab>(HOME_VIEW);
+  const [hasMounted, setHasMounted] = useState(false);
+
   const [recents, setRecents] = useState<RecentItem[]>([]);
   const [showRecents, setShowRecents] = useState(false);
-
   const [activePanel, setActivePanel] = useState<PanelType>(null);
   const [railExpanded, setRailExpanded] = useState(false);
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
 
   const railW = railExpanded ? RAIL_EXPANDED : RAIL_COLLAPSED;
 
+  useEffect(() => { try { const saved = localStorage.getItem('ws_recents'); if (saved) setRecents(JSON.parse(saved)); } catch {} }, []);
+  useEffect(() => { try { localStorage.setItem('ws_recents', JSON.stringify(recents)); } catch {} }, [recents]);
+
+  // ── Restore from session AFTER mount (avoids hydration mismatch) ──
   useEffect(() => {
-    try { const saved = localStorage.getItem('ws_recents'); if (saved) setRecents(JSON.parse(saved)); } catch {}
+    const restored = restoreViewFromSession();
+    if (restored && restored.type !== 'home') {
+      setCurrentView(restored);
+    }
+    // Replace initial history entry with actual view
+    try {
+      const v = restored || HOME_VIEW;
+      window.history.replaceState({ wsView: v.type, wsId: v.id }, '', undefined);
+    } catch {}
+    setHasMounted(true);
   }, []);
+
+  // ── Persist view to session on every change (skip initial HOME) ──
   useEffect(() => {
-    try { localStorage.setItem('ws_recents', JSON.stringify(recents)); } catch {}
-  }, [recents]);
+    if (!hasMounted) return;
+    saveViewToSession(currentView);
+  }, [currentView, hasMounted]);
+
+  // ── Browser history ──
+  const isPopNav = useRef(false);
 
   const navigateTo = useCallback((cfg: Omit<WorkspaceTab, 'id'> & { id?: string }) => {
     const id = cfg.id || `${cfg.type}-${Date.now()}`;
     const next: WorkspaceTab = { ...cfg, id, closeable: cfg.closeable ?? true };
     setCurrentView(next);
+
+    // Push to browser history (skip if this came from popstate)
+    if (!isPopNav.current) {
+      try { window.history.pushState({ wsView: next.type, wsId: next.id }, '', undefined); } catch {}
+    }
+    isPopNav.current = false;
   }, []);
+
+  // popstate: browser back/forward → restore from the state we pushed
+  useEffect(() => {
+    const handlePopState = (e: PopStateEvent) => {
+      const state = e.state;
+      if (state?.wsView) {
+        // We stored the full view in sessionStorage keyed by id
+        const key = `ws_hist_${state.wsId}`;
+        try {
+          const raw = sessionStorage.getItem(key);
+          if (raw) {
+            const view = JSON.parse(raw) as WorkspaceTab;
+            isPopNav.current = true;
+            setCurrentView(view);
+            saveViewToSession(view);
+            return;
+          }
+        } catch {}
+        // Fallback: navigate to the view type's default
+        isPopNav.current = true;
+        const fallback: WorkspaceTab = { id: state.wsId || state.wsView, type: state.wsView, label: state.wsLabel || state.wsView, closeable: true };
+        setCurrentView(fallback);
+        saveViewToSession(fallback);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Store each view in sessionStorage keyed by its history id (for popstate restore)
+  useEffect(() => {
+    if (!hasMounted) return;
+    try {
+      const key = `ws_hist_${currentView.id}`;
+      sessionStorage.setItem(key, JSON.stringify(currentView));
+    } catch {}
+  }, [currentView, hasMounted]);
 
   const trackRecent = useCallback((item: Omit<RecentItem, 'timestamp'>) => {
     setRecents(prev => {
@@ -500,11 +481,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   const openObject = useCallback((oid: string, name: string, tn?: string, tc?: string) => {
     navigateTo({ type: 'object', label: name, objectId: oid, objectName: name, typeName: tn, typeColor: tc || '#06B6D4', color: tc || '#06B6D4' });
-    trackRecent({
-      key: `object:${oid}`, iconType: 'object', label: name,
-      path: `Explorer > ${tn || 'Object'} > ${name}`, color: tc || '#06B6D4',
-      nav: { viewType: 'object', viewLabel: name, objectId: oid, objectName: name, typeName: tn, typeColor: tc },
-    });
+    trackRecent({ key: `object:${oid}`, iconType: 'object', label: name, path: `Explorer > ${tn || 'Object'} > ${name}`, color: tc || '#06B6D4', nav: { viewType: 'object', viewLabel: name, objectId: oid, objectName: name, typeName: tn, typeColor: tc } });
   }, [navigateTo, trackRecent]);
 
   const openExplorer     = useCallback((q?: string) => navigateTo({ id: 'explorer', type: 'explorer', label: q ? `Search: ${q}` : 'Explorer', query: q }), [navigateTo]);
@@ -513,29 +490,19 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openIntegrations = useCallback(() => navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' }), [navigateTo]);
   const openFiles        = useCallback(() => navigateTo({ id: 'files', type: 'files', label: 'Files' }), [navigateTo]);
   const openModel        = useCallback(() => navigateTo({ id: 'model', type: 'model', label: 'Model Manager' }), [navigateTo]);
-  const openHome         = useCallback(() => { setCurrentView(HOME_VIEW); }, []);
+  const openHome         = useCallback(() => {
+    setCurrentView(HOME_VIEW);
+    try { window.history.pushState({ wsView: 'home', wsId: 'home' }, '', undefined); } catch {}
+  }, []);
   const openSettings     = useCallback(() => navigateTo({ id: 'settings', type: 'settings', label: 'Settings' }), [navigateTo]);
 
-  const togglePanel = useCallback((p: NonNullable<PanelType>) => {
-    setActivePanel(prev => prev === p ? null : p);
-    setShowRecents(false);
-  }, []);
-
-  const toggleRecents = useCallback(() => {
-    setShowRecents(prev => !prev);
-    setActivePanel(null);
-  }, []);
+  const togglePanel = useCallback((p: NonNullable<PanelType>) => { setActivePanel(prev => prev === p ? null : p); setShowRecents(false); }, []);
+  const toggleRecents = useCallback(() => { setShowRecents(prev => !prev); setActivePanel(null); }, []);
 
   const handleRecentNav = useCallback((item: RecentItem) => {
-    navigateTo({
-      type: item.nav.viewType, label: item.nav.viewLabel,
-      objectId: item.nav.objectId, objectName: item.nav.objectName,
-      typeName: item.nav.typeName, typeColor: item.nav.typeColor,
-      query: item.nav.query, deepState: item.nav.deepState,
-    });
+    navigateTo({ type: item.nav.viewType, label: item.nav.viewLabel, objectId: item.nav.objectId, objectName: item.nav.objectName, typeName: item.nav.typeName, typeColor: item.nav.typeColor, query: item.nav.query, deepState: item.nav.deepState });
   }, [navigateTo]);
 
-  // Ctrl+K opens GlobalSearchModal, Ctrl+B toggles rail
   useEffect(() => {
     const fn = (e: KeyboardEvent) => {
       const m = e.metaKey || e.ctrlKey;
@@ -548,68 +515,25 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   }, []);
 
   const value = useMemo<WorkspaceContextType>(() => ({
-    currentView, navigateTo,
-    trackRecent, recents,
-    openObject, openExplorer, openGraph,
-    openWorkflows, openIntegrations, openFiles, openModel,
-    activePanel, setActivePanel, togglePanel,
-    railExpanded, setRailExpanded,
-    openTab: navigateTo,
-    tabs: [currentView],
-    activeTabId: currentView.id,
-    setActiveTab: () => {},
-    closeTab: () => openHome(),
-    closeOtherTabs: () => {},
-    closeAllTabs: () => openHome(),
-    pinTab: () => {},
-    unpinTab: () => {},
-    updateTab: (id: string, u: Partial<WorkspaceTab>) => {
-      setCurrentView(prev => prev.id === id ? { ...prev, ...u } : prev);
-    },
-  }), [currentView, navigateTo, recents, trackRecent,
-    openObject, openExplorer, openGraph, openWorkflows,
-    openIntegrations, openFiles, openModel, activePanel, togglePanel,
-    railExpanded, openHome]);
+    currentView, navigateTo, trackRecent, recents,
+    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel,
+    activePanel, setActivePanel, togglePanel, railExpanded, setRailExpanded,
+    openTab: navigateTo, tabs: [currentView], activeTabId: currentView.id,
+    setActiveTab: () => {}, closeTab: () => openHome(),
+    closeOtherTabs: () => {}, closeAllTabs: () => openHome(),
+    pinTab: () => {}, unpinTab: () => {},
+    updateTab: (id: string, u: Partial<WorkspaceTab>) => { setCurrentView(prev => prev.id === id ? { ...prev, ...u } : prev); },
+  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, activePanel, togglePanel, railExpanded, openHome]);
 
   const hasPanel = activePanel !== null;
 
   return (
     <WorkspaceContext.Provider value={value}>
-      <style>{`
-        @keyframes wsFadeIn { from { opacity: 0; } to { opacity: 1; } }
-        @keyframes wsSlideIn { from { transform: translateX(16px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
-      `}</style>
-
-      <div style={{
-        display: 'flex', height: '100vh', overflow: 'hidden',
-        background: 'var(--ws-bg)', color: 'var(--ws-text)',
-        fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif',
-      }}>
-        <ToolRail
-          darkMode={darkMode} activePanel={activePanel}
-          expanded={railExpanded} currentView={currentView}
-          showRecents={showRecents}
-          onToggleExpanded={() => setRailExpanded(p => !p)}
-          onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode}
-          onOpenSettings={openSettings} onOpenFiles={openFiles}
-          onOpenModel={openModel} onOpenHome={openHome}
-          onOpenGraph={openGraph}
-          onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations}
-          onToggleRecents={toggleRecents}
-          onOpenGlobalSearch={() => setShowGlobalSearch(true)}
-        />
-
-        <div style={{
-          marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column',
-          height: '100vh',
-          transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`,
-          marginRight: hasPanel ? PANEL_W : 0,
-        }}>
-          <div style={{
-            flex: 1,
-            overflow: currentView.type === 'graph' ? 'hidden' : 'auto',
-            position: 'relative',
-          }}>
+      <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}`}</style>
+      <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenSettings={openSettings} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} />
+        <div style={{ marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? PANEL_W : 0 }}>
+          <div style={{ flex: 1, overflow: currentView.type === 'graph' ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
             {currentView.type === 'object'       && <ObjectTab tab={currentView} />}
             {currentView.type === 'explorer'     && <ExplorerTab tab={currentView} />}
@@ -621,55 +545,21 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'graph'        && <NodeTab />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>
-                <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Brain size={28} style={{ color: C['ai-studio'] }} />
-                </div>
+                <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Brain size={28} style={{ color: C['ai-studio'] }} /></div>
                 <div style={{ fontSize: 16, fontWeight: 600 }}>AI Studio</div>
                 <div style={{ fontSize: 12.5, color: darkMode ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.3)' }}>Coming soon</div>
               </div>
             )}
           </div>
         </div>
-
-        {/* ── Side Panel (AI / Notifications) ── */}
         {hasPanel && (
-          <div style={{
-            position: 'fixed', top: 0, right: 0, width: PANEL_W, height: '100vh',
-            background: darkMode
-              ? 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))'
-              : 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))',
-            backdropFilter: 'blur(40px) saturate(180%)',
-            borderLeft: `1px solid ${darkMode ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.04)'}`,
-            boxShadow: darkMode ? '-4px 0 20px rgba(0,0,0,0.25)' : '-4px 0 20px rgba(0,0,0,0.05)',
-            zIndex: 150, display: 'flex', flexDirection: 'column',
-            animation: `wsSlideIn 0.2s ${EASE}`,
-          }}>
-            <PanelHeader
-              title={activePanel === 'ai' ? 'AI Assistant' : 'Notifications'}
-              darkMode={darkMode} onClose={() => setActivePanel(null)} />
-            <div style={{ flex: 1, overflow: 'auto' }}>
-              {activePanel === 'ai'            && <AIPanel darkMode={darkMode} />}
-              {activePanel === 'notifications' && <NotificationsPanel darkMode={darkMode} />}
-            </div>
+          <div style={{ position: 'fixed', top: 0, right: 0, width: PANEL_W, height: '100vh', background: darkMode ? 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))' : 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))', backdropFilter: 'blur(40px) saturate(180%)', borderLeft: `1px solid ${darkMode ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.04)'}`, boxShadow: darkMode ? '-4px 0 20px rgba(0,0,0,0.25)' : '-4px 0 20px rgba(0,0,0,0.05)', zIndex: 150, display: 'flex', flexDirection: 'column', animation: `wsSlideIn 0.2s ${EASE}` }}>
+            <PanelHeader title={activePanel === 'ai' ? 'AI Assistant' : 'Notifications'} darkMode={darkMode} onClose={() => setActivePanel(null)} />
+            <div style={{ flex: 1, overflow: 'auto' }}>{activePanel === 'ai' && <AIPanel darkMode={darkMode} />}{activePanel === 'notifications' && <NotificationsPanel darkMode={darkMode} />}</div>
           </div>
         )}
-
-        {/* Global Search Modal */}
-        <GlobalSearchModal
-          open={showGlobalSearch}
-          onClose={() => setShowGlobalSearch(false)}
-        />
-
-        {/* ── Recents Flyout ── */}
-        {showRecents && (
-          <RecentsFlyout
-            recents={recents}
-            darkMode={darkMode}
-            railW={railW}
-            onNavigate={handleRecentNav}
-            onClose={() => setShowRecents(false)}
-          />
-        )}
+        <GlobalSearchModal open={showGlobalSearch} onClose={() => setShowGlobalSearch(false)} />
+        {showRecents && <RecentsFlyout recents={recents} darkMode={darkMode} railW={railW} onNavigate={handleRecentNav} onClose={() => setShowRecents(false)} />}
       </div>
     </WorkspaceContext.Provider>
   );

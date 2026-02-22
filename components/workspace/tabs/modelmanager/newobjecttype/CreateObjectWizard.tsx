@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/modelmanager/newobject/CreateObjectWizard.tsx — v2
+// components/workspace/tabs/modelmanager/newobjecttype/CreateObjectWizard.tsx — v2
 // ═══════════════════════════════════════════════════════════════════
 // 5-step wizard matching Foundry:
 // 1) Datasource  2) Metadata  3) Properties  4) Actions  5) Save location

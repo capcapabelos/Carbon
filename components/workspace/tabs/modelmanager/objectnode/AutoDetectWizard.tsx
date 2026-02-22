@@ -21,7 +21,7 @@ import ConfigureDetectionStep from './ConfigureDetectionStep';
 import OutputLocationStep from './OutputLocationStep';
 import ReviewProposalsStep from './ReviewProposalsStep';
 import type { ProposedObjectType, ProposedLink } from './ReviewProposalsStep';
-import type { ObjectTypeConfig } from '../newobject/CreateObjectWizard';
+import type { ObjectTypeConfig } from '../newobjecttype/CreateObjectWizard';
 
 // ============================================================================
 // TYPES

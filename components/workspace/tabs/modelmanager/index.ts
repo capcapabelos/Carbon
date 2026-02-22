@@ -2,7 +2,7 @@
 export { default as ModelTab } from './ModelTab';
 export {
   CreateObjectWizard,
-} from './newobject';
+} from './newobjecttype';
 
 export type {
   ObjectTypeConfig,
@@ -12,4 +12,4 @@ export type {
   ActionDef,
   ActionPermissions,
   SaveLocation,
-} from './newobject';
+} from './newobjecttype';

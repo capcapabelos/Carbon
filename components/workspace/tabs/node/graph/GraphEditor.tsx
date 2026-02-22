@@ -1079,10 +1079,13 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     <div className={styles.container}>
       {/* ══ TOP BAR ══ */}
       <div className={styles.topBar}>
-        <svg className={styles.topBarIcon} viewBox="0 0 28 28" fill="none" stroke="#2d72d2" strokeWidth="1.4" onClick={onBack} style={{ cursor: 'pointer' }}>
-          <circle cx="8" cy="14" r="3.5" fill="rgba(45,114,210,0.15)" /><circle cx="20" cy="8" r="3.5" fill="rgba(45,114,210,0.15)" /><circle cx="20" cy="20" r="3.5" fill="rgba(45,114,210,0.15)" />
-          <path d="M11.5 12.5L16.5 9.5M11.5 15.5L16.5 18.5" />
-        </svg>
+        <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 14px 6px 10px', borderRadius: '999px', border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: '13px', fontWeight: 500, color: '#1d1d1f', lineHeight: 1, whiteSpace: 'nowrap' }}>
+          <svg width="20" height="20" viewBox="0 0 28 28" fill="none" stroke="#2d72d2" strokeWidth="1.4">
+            <circle cx="8" cy="14" r="3.5" fill="rgba(45,114,210,0.15)" /><circle cx="20" cy="8" r="3.5" fill="rgba(45,114,210,0.15)" /><circle cx="20" cy="20" r="3.5" fill="rgba(45,114,210,0.15)" />
+            <path d="M11.5 12.5L16.5 9.5M11.5 15.5L16.5 18.5" />
+          </svg>
+          Back
+        </button>
         {isEditingName ? (
           <input className={styles.topBarNameInput} value={graphName} onChange={e => setGraphName(e.target.value)} onBlur={() => setIsEditingName(false)} onKeyDown={e => { if (e.key === 'Enter') setIsEditingName(false); }} autoFocus />
         ) : (
@@ -1299,7 +1302,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
             onClose={() => setContextMenu(null)}
             onRemove={() => removeNode(contextMenu.nodeId)}
             onDismiss={cmNode?.isPending && pe?.pendingLinkId ? () => dismissPendingLink(pe.pendingLinkId!, cmNode.id) : undefined}
-             onMaterialize={() => {
+            onMaterialize={() => {
               if (cmNode?.isPending) doMaterialize(cmNode);
             }}
           />
