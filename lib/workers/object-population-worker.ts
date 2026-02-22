@@ -349,17 +349,39 @@ The defined property schema is:
 ${propertySchema || '  (no properties defined yet)'}
 
 For each object, you receive raw properties from a CSV/dataset. Your job:
+
 1. Clean property NAMES: snake_case/camelCase → readable display names
    (e.g. "precio_unitario" → "Precio Unitario", "created_at" → "Created At")
+
 2. Clean VALUES: normalize formatting (dates, numbers, currencies, booleans)
+
 3. Infer correct data types and format accordingly
-4. Remove empty/null/meaningless properties
+
+4. Remove empty/null/meaningless properties (empty strings, "N/A", "null", "undefined", "none")
+
 5. If a raw property matches a schema property by column_name, keep column_name as key
-6. Add a "_display" map with clean display names for UI rendering
+
+6. FLATTEN NESTED JSON: If a value is a JSON array of objects like [{"name":"X","role":"Y"},...],
+   convert it into a human-readable string. Examples:
+   - [{"rol":"Doctor","nombre":"Dr. García"}] → "Dr. García (Doctor)"
+   - [{"name":"Tool A"},{"name":"Tool B"}] → "Tool A, Tool B"
+   - A single-item array [{"key":"val"}] → just the readable value
+   DO NOT preserve raw JSON brackets/braces in output values. ALL values must be
+   human-readable strings, numbers, booleans, or dates — never raw JSON.
+
+7. DETECT COORDINATES: If properties contain lat/lon, latitude/longitude, coordenadas,
+   or similar geo fields, merge them into a single "Coordinates" property as "lat, lon"
+   and also add "_geo" key: { "lat": number, "lon": number } for map rendering.
+
+8. Add a "_display" map with clean display names for UI rendering
 
 Output JSON array: [{ "id": "<object_id>", "properties": { ... cleaned ... } }]
 
-IMPORTANT: Preserve ALL data — just clean it up. Return ONLY JSON, no explanation.`;
+CRITICAL RULES:
+- ALL property values must be plain human-readable text. No JSON arrays, no objects, no brackets.
+- Preserve the MEANING of all data, but transform the FORMAT to be display-ready.
+- Return ONLY valid JSON, no explanation.`;
+
 
     const userPrompt = `Clean these ${allObjects.length} objects:\n\n${JSON.stringify(objectsForAI, null, 2)}`;
 
@@ -391,10 +413,27 @@ IMPORTANT: Preserve ALL data — just clean it up. Return ONLY JSON, no explanat
     for (const cleaned of cleanedObjects) {
       if (!cleaned.id || !cleaned.properties) continue;
       try {
-        await workerDb.query(
-          `UPDATE objects SET properties = $1, updated_at = now() WHERE id = $2 AND user_id = $3`,
-          [JSON.stringify(cleaned.properties), cleaned.id, userId],
-        );
+        // Extract _geo if AI detected coordinates
+        const geo = cleaned.properties._geo;
+        const props = { ...cleaned.properties };
+        delete props._geo; // Don't store _geo in properties column
+
+        if (geo && typeof geo.lat === 'number' && typeof geo.lon === 'number') {
+          // Save properties + update metadata with coordinates
+          await workerDb.query(
+            `UPDATE objects
+             SET properties = $1,
+                 metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('coordinates', jsonb_build_object('lat', $4::float, 'lon', $5::float)),
+                 updated_at = now()
+             WHERE id = $2 AND user_id = $3`,
+            [JSON.stringify(props), cleaned.id, userId, geo.lat, geo.lon],
+          );
+        } else {
+          await workerDb.query(
+            `UPDATE objects SET properties = $1, updated_at = now() WHERE id = $2 AND user_id = $3`,
+            [JSON.stringify(props), cleaned.id, userId],
+          );
+        }
         enriched++;
       } catch (err: any) {
         errors.push(`Failed to update ${cleaned.id}: ${err.message}`);
