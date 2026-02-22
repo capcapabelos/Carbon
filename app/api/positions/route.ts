@@ -23,7 +23,7 @@ const supabase = createClient(
 // ADAPTER REGISTRY — metadata for each adapter type
 // ─────────────────────────────────────────────────────────────────
 
-export const ADAPTER_REGISTRY: Record<string, {
+const ADAPTER_REGISTRY: Record<string, {
   name: string;
   description: string;
   icon: string;
