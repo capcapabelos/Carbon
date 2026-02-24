@@ -1,6 +1,6 @@
 // components/sources/newsource/ConnectionDetailsStep.tsx
 // Step 3: Connection Details — dynamic credential fields + OAuth + Data Protection panel
-// v2.0: Replaced network/egress policy mock with real Data Protection summary
+// v2.1: Conditional field rendering based on displayOptions.show + current credential values
 
 'use client';
 
@@ -19,28 +19,60 @@ const OAUTH_SERVICES = new Set([
 ]);
 
 // ============================================================================
-// FIELD FILTERING
+// FIELD FILTERING — v2.1: conditional display support
 // ============================================================================
 
-function getBasicCredentialFields(fields: CredentialField[]): CredentialField[] {
-  const toggleFieldNames = new Set<string>();
-  for (const field of fields) {
+/**
+ * Returns fields that should be visible given the current credential values.
+ *
+ * Logic:
+ * 1. Fields with NO displayOptions.show → always visible (unless advanced/optional)
+ * 2. Fields WITH displayOptions.show → visible only if parent field matches condition
+ * 3. Toggle booleans that ONLY serve as parents for displayOptions → always visible
+ * 4. Fields of type 'notice' or 'hidden' → never visible
+ */
+function getVisibleCredentialFields(
+  fields: CredentialField[],
+  credentials: Record<string, any>
+): CredentialField[] {
+  // Fields that are never shown in the form
+  const invisibleTypes = new Set(['hidden', 'notice']);
+
+  // Advanced optional fields to always hide
+  const advancedOptionalFields = new Set([
+    'domain', 'tls', 'allowUnauthorizedCerts', 'connectTimeout',
+    'requestTimeout', 'tdsVersion', 'customEndpoints', 'temporaryCredentials',
+  ]);
+
+  return fields.filter(field => {
+    // Never show hidden/notice
+    if (invisibleTypes.has(field.type)) return false;
+
+    // Skip advanced optional unless required
+    if (advancedOptionalFields.has(field.name) && !field.required) return false;
+
+    // If field has displayOptions.show, check conditions against current credentials
     if (field.displayOptions?.show) {
-      for (const [parentFieldName] of Object.entries(field.displayOptions.show)) {
-        toggleFieldNames.add(parentFieldName);
+      for (const [parentField, allowedValues] of Object.entries(field.displayOptions.show)) {
+        const currentValue = credentials[parentField] ?? getFieldDefault(fields, parentField);
+        
+        // allowedValues is an array of accepted values
+        if (Array.isArray(allowedValues)) {
+          if (!allowedValues.includes(currentValue)) return false;
+        }
       }
     }
-  }
-  return fields.filter(field => {
-    if (field.displayOptions?.show) return false;
-    if (field.type === 'boolean' && toggleFieldNames.has(field.name)) return false;
-    const advancedOptionalFields = [
-      'domain', 'tls', 'allowUnauthorizedCerts', 'connectTimeout',
-      'requestTimeout', 'tdsVersion', 'customEndpoints', 'temporaryCredentials',
-    ];
-    if (advancedOptionalFields.includes(field.name) && !field.required) return false;
+
     return true;
   });
+}
+
+/**
+ * Get the default value for a field by name
+ */
+function getFieldDefault(fields: CredentialField[], fieldName: string): any {
+  const field = fields.find(f => f.name === fieldName);
+  return field?.default;
 }
 
 // ============================================================================
@@ -71,7 +103,7 @@ export default function ConnectionDetailsStep({
   oauthConnected,
 }: ConnectionDetailsStepProps) {
   const allFields = IntegrationRegistry.getCredentialFields(integrationId);
-  const basicFields = getBasicCredentialFields(allFields);
+  const visibleFields = getVisibleCredentialFields(allFields, credentials);
   const isOAuth = OAUTH_SERVICES.has(integrationId);
   const [isConnecting, setIsConnecting] = useState(false);
 
@@ -160,9 +192,9 @@ export default function ConnectionDetailsStep({
               </div>
             </div>
           )
-        ) : basicFields.length > 0 ? (
+        ) : visibleFields.length > 0 ? (
           <div className={styles.wizFieldsGrid}>
-            {basicFields.map(field => {
+            {visibleFields.map(field => {
               const value = credentials[field.name]
                 ?? (field.default !== undefined ? field.default : '');
 
@@ -338,8 +370,6 @@ export default function ConnectionDetailsStep({
             </span>
           </div>
         </div>
-
-
       </div>
     </div>
   );
