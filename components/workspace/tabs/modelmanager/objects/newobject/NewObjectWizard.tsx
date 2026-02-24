@@ -1,18 +1,21 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/modelmanager/objecttype/NewObjectWizard.tsx — v7.1
+// components/workspace/tabs/modelmanager/objects/newobject/NewObjectWizard.tsx — v8.0
 // ═══════════════════════════════════════════════════════════════════
 // 3-step wizard: 1) Datasource  2) Review  3) Output location
 //
-// v7.1 fixes:
-//   - Step 2 copy: clarifies rows→objects, column→name source
-//   - ALL rows shown in preview, no toggle/collapse
-//   - Clear banner: "5 rows → 5 objects. All rows will be created."
-//   - ProjectLocationPicker rendered with z-index: 2000
-//   - Loads ALL rows via includeRows=true
+// v8.0 changes:
+//   - Step 2 redesign: intuitive UX for name column selection
+//     • Copy: "Each [type] needs a name. Which column has it?"
+//     • Auto-detected column preselected with inline object preview
+//     • Visual object cards showing name + properties clearly
+//     • Primary key auto-generated in backend (user never sees it)
+//   - Better suggestNameColumn: weighted scoring instead of simple patterns
+//   - Object preview: shows first 3 objects as mini-cards, rest in compact table
+//   - Toggle to exclude columns from properties (optional, non-blocking)
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import styles from '@/components/workspace/tabs/modelmanager/modelmanager.module.css';
 import FileBrowserModal, { type BrowsedItem } from '@/components/workspace/tabs/modelmanager/FileBrowserModal';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
@@ -56,21 +59,57 @@ const STEPS: { id: StepId; label: string; number: number }[] = [
 // HELPERS
 // ─────────────────────────────────────────────────────────────────
 
+/**
+ * Weighted name column detection — scores each column and picks the best.
+ * Higher score = more likely to be the "name" column.
+ */
 function suggestNameColumn(columns: ColumnInfo[]): string | null {
-  const names = columns.map(c => c.name.toLowerCase());
-  const patterns = [
-    /^producto$/, /^product$/, /^name$/, /^nombre$/, /^title$/, /^titulo$/,
-    /^label$/, /^subject$/, /^description$/, /^descripcion$/,
-    /name/i, /title/i, /producto/i, /label/i,
-  ];
-  for (const p of patterns) {
-    const idx = names.findIndex(n => p.test(n));
-    if (idx >= 0) return columns[idx].name;
-  }
-  const textCol = columns.find(c =>
-    c.type === 'text' || c.type === 'string' || c.type.includes('character') || c.type.includes('varchar')
-  );
-  return textCol?.name || columns[0]?.name || null;
+  if (columns.length === 0) return null;
+
+  const scores: { col: string; score: number }[] = columns.map(c => {
+    const lower = c.name.toLowerCase();
+    const type = c.type.toLowerCase();
+    let score = 0;
+
+    // Strong name indicators (+10)
+    if (/^(name|nombre|title|titulo|label)$/i.test(lower)) score += 10;
+    if (/^(product|producto|item|article|articulo)$/i.test(lower)) score += 8;
+
+    // Contains name-like words (+5)
+    if (/name|nombre|title|titulo/i.test(lower)) score += 5;
+    if (/product|producto|item|label|description|descripcion/i.test(lower)) score += 3;
+
+    // Penalize ID/key columns (-5)
+    if (/^id$/i.test(lower) || /^_id$/i.test(lower)) score -= 5;
+    if (/primary|foreign|fk_|pk_|_id$/i.test(lower)) score -= 4;
+
+    // Penalize numeric-only columns (-3)
+    if (/int|numeric|decimal|float|double|real|serial|bigint/i.test(type)) score -= 3;
+
+    // Penalize coordinate/measurement columns (-3)
+    if (/lat|lon|lng|coord|metros|km|altura|peso|precio|price|amount|quantity|cantidad/i.test(lower)) score -= 3;
+
+    // Penalize date columns (-2)
+    if (/date|time|timestamp|created|updated|_at$/i.test(lower)) score -= 2;
+
+    // Boost string/text types (+2)
+    if (/text|char|varchar|string/i.test(type)) score += 2;
+
+    // Boost if sample values look like names (varied text, not numbers)
+    const samples = c.sampleValues?.filter(v => v != null).map(String) || [];
+    if (samples.length > 0) {
+      const allText = samples.every(s => isNaN(Number(s)) && s.length > 1);
+      const varied = new Set(samples).size === samples.length;
+      if (allText && varied) score += 3;
+      // Bonus: values have spaces (likely real names like "Águila Real")
+      if (samples.some(s => s.includes(' '))) score += 2;
+    }
+
+    return { col: c.name, score };
+  });
+
+  scores.sort((a, b) => b.score - a.score);
+  return scores[0]?.score > 0 ? scores[0].col : columns[0]?.name || null;
 }
 
 function pluralize(name: string, count: number): string {
@@ -101,6 +140,7 @@ export default function NewObjectWizard({
   const [nameAutoDetected, setNameAutoDetected] = useState(false);
   const [loadingSchema, setLoadingSchema] = useState(false);
   const [schemaError, setSchemaError] = useState<string | null>(null);
+  const [excludedColumns, setExcludedColumns] = useState<Set<string>>(new Set());
 
   // Step 3
   const [folderName, setFolderName] = useState('');
@@ -111,15 +151,23 @@ export default function NewObjectWizard({
   const [creating, setCreating] = useState(false);
 
   const currentIdx = STEPS.findIndex(s => s.id === currentStep);
+  const color = objectTypeColor || '#2d72d2';
+  const typeLower = objectTypeName.toLowerCase();
+  const typePlural = pluralize(objectTypeName, rowCount);
+
+  // Property columns (excluding name column and excluded columns)
+  const propertyCols = useMemo(() =>
+    columns.filter(c => c.name !== nameColumn && !excludedColumns.has(c.name)),
+    [columns, nameColumn, excludedColumns]
+  );
 
   // ── Load schema + ALL rows ──
   const loadSchemaAndRows = useCallback(async (datasetId: string) => {
     setLoadingSchema(true);
     setColumns([]); setAllRows([]); setRowCount(0); setSchemaError(null);
-    setNameColumn(null); setNameAutoDetected(false);
+    setNameColumn(null); setNameAutoDetected(false); setExcludedColumns(new Set());
 
     try {
-      // Single call with includeRows=true → returns columns + all rows
       const res = await fetch(
         `/api/model/schema?datasetId=${encodeURIComponent(datasetId)}&userId=${encodeURIComponent(userId)}&includeRows=true`
       );
@@ -144,12 +192,10 @@ export default function NewObjectWizard({
       }));
       setColumns(cols);
 
-      // Use rows from response, fallback to sampleValues
       if (data.rows && Array.isArray(data.rows) && data.rows.length > 0) {
         setAllRows(data.rows);
         setRowCount(data.rows.length);
       } else {
-        // Fallback: transpose sampleValues
         const max = Math.max(...cols.map(c => c.sampleValues?.length || 0));
         const fallback: Record<string, any>[] = [];
         for (let i = 0; i < max; i++) {
@@ -161,7 +207,7 @@ export default function NewObjectWizard({
         setRowCount(data.rowCount || fallback.length);
       }
 
-      // Auto-detect name column
+      // Auto-detect name column with weighted scoring
       const suggested = suggestNameColumn(cols);
       if (suggested) { setNameColumn(suggested); setNameAutoDetected(true); }
 
@@ -215,7 +261,9 @@ export default function NewObjectWizard({
         body: JSON.stringify({
           objectTypeId, userId, bulk: true,
           datasetId: selectedDataset.sourceId || selectedDataset.id,
-          nameColumn, createdBy: 'manual-bulk',
+          nameColumn,
+          excludedColumns: Array.from(excludedColumns),
+          createdBy: 'manual-bulk',
           saveLocation: { projectId: saveLocation.projectId, folderId: saveLocation.folderId, folderName: folderName.trim() },
         }),
       });
@@ -223,7 +271,7 @@ export default function NewObjectWizard({
       else { const err = await res.json().catch(() => ({})); alert(err.error || 'Failed to create objects'); }
     } catch { alert('Failed to create objects'); }
     finally { setCreating(false); }
-  }, [selectedDataset, nameColumn, saveLocation, folderName, objectTypeId, userId, onComplete]);
+  }, [selectedDataset, nameColumn, excludedColumns, saveLocation, folderName, objectTypeId, userId, onComplete]);
 
   const handleFileConfirm = useCallback((items: BrowsedItem[]) => {
     if (items.length > 0) setSelectedDataset(items[0]);
@@ -235,10 +283,24 @@ export default function NewObjectWizard({
     setShowLocationPicker(false);
   }, []);
 
-  const propertyCols = columns.filter(c => c.name !== nameColumn);
-  const typePlural = pluralize(objectTypeName, rowCount);
-  const typeLower = objectTypeName.toLowerCase();
+  const toggleExcludeColumn = useCallback((colName: string) => {
+    setExcludedColumns(prev => {
+      const next = new Set(prev);
+      if (next.has(colName)) next.delete(colName);
+      else next.add(colName);
+      return next;
+    });
+  }, []);
+
   const isLastStep = currentStep === 'location';
+
+  // First 3 sample object names for preview
+  const sampleNames = useMemo(() => {
+    if (!nameColumn || allRows.length === 0) return [];
+    return allRows.slice(0, 3).map(r =>
+      r[nameColumn] != null ? String(r[nameColumn]) : null
+    ).filter(Boolean) as string[];
+  }, [nameColumn, allRows]);
 
   // ── FileBrowserModal ──
   if (showFileBrowser && currentStep === 'datasource') {
@@ -258,7 +320,7 @@ export default function NewObjectWizard({
           {/* Header */}
           <div className={styles.wizHeader}>
             <span className={styles.wizHeaderTitle}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={objectTypeColor || '#2d72d2'} strokeWidth="1.8" strokeLinecap="round">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round">
                 <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
                 <polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" />
               </svg>
@@ -319,14 +381,11 @@ export default function NewObjectWizard({
                   </>
                 )}
 
-                {/* ═══ STEP 2: REVIEW ═══ */}
+                {/* ═══ STEP 2: REVIEW (v8.0 redesign) ═══ */}
                 {currentStep === 'review' && (
                   <>
                     <div className={styles.wizStepLabel}>STEP 2</div>
                     <h2 className={styles.wizStepTitle}>Review &amp; configure</h2>
-                    <p className={styles.wizStepDesc}>
-                      Every row in the dataset will become one {typeLower}. Pick which column provides the <strong>name</strong> for each {typeLower}.
-                    </p>
 
                     {loadingSchema ? (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '24px 0', fontSize: 13, color: 'var(--ws-text-tertiary, #8b949e)' }}>
@@ -336,11 +395,11 @@ export default function NewObjectWizard({
                       <div style={{ padding: '12px 16px', borderRadius: 8, background: '#fffbeb', border: '1px solid #fde68a', fontSize: 13, color: '#92400e' }}>{schemaError}</div>
                     ) : columns.length > 0 ? (
                       <>
-                        {/* Conversion banner */}
+                        {/* ── Conversion banner ── */}
                         <div style={{
                           display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
                           borderRadius: 8, background: 'rgba(45,114,210,0.06)',
-                          border: '1px solid rgba(45,114,210,0.12)', marginBottom: 16,
+                          border: '1px solid rgba(45,114,210,0.12)', marginBottom: 20,
                         }}>
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="2" strokeLinecap="round">
                             <path d="M5 12h14M12 5l7 7-7 7" />
@@ -348,75 +407,219 @@ export default function NewObjectWizard({
                           <span style={{ fontSize: 12.5, color: 'var(--ws-text, #1d1d1f)' }}>
                             <strong>{allRows.length} {allRows.length === 1 ? 'row' : 'rows'}</strong>
                             {' → '}
-                            <strong>{allRows.length} {pluralize(typeLower, allRows.length)}</strong>
-                            {' '}will be created. Each row becomes one {typeLower}.
+                            <strong>{allRows.length} {pluralize(typeLower, allRows.length)}</strong>.
+                            {' '}Each row becomes one {typeLower}. All columns become properties.
                           </span>
                         </div>
 
-                        {/* Name column selector */}
-                        <div className={styles.defFormGroup}>
-                          <label className={styles.defFormLabel} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            Name column
-                            {nameAutoDetected && nameColumn && (
-                              <span style={{ fontSize: 10, color: '#15803d', fontWeight: 600 }}>✓ auto-detected</span>
+                        {/* ── Name column: the key question ── */}
+                        <div style={{ marginBottom: 20 }}>
+                          <p className={styles.wizStepDesc} style={{ margin: '0 0 10px' }}>
+                            Each {typeLower} needs a <strong>name</strong>. Which column has it?
+                          </p>
+
+                          <div style={{ position: 'relative' }}>
+                            <select
+                              className={styles.defInput}
+                              value={nameColumn || ''}
+                              onChange={e => { setNameColumn(e.target.value); setNameAutoDetected(false); }}
+                              style={{
+                                borderColor: nameAutoDetected ? '#22c55e' : undefined,
+                                paddingRight: nameAutoDetected ? 120 : undefined,
+                              }}
+                            >
+                              <option value="" disabled>Select a column…</option>
+                              {columns.map(c => {
+                                const sample = c.sampleValues?.[0];
+                                return (
+                                  <option key={c.name} value={c.name}>
+                                    {c.name}{sample != null ? ` — e.g. "${String(sample).substring(0, 40)}"` : ''}
+                                  </option>
+                                );
+                              })}
+                            </select>
+
+                            {nameAutoDetected && (
+                              <span style={{
+                                position: 'absolute', right: 36, top: '50%', transform: 'translateY(-50%)',
+                                fontSize: 10, fontWeight: 600, color: '#15803d',
+                                background: '#f0fdf4', padding: '2px 8px', borderRadius: 4,
+                                border: '1px solid #bbf7d0',
+                              }}>
+                                ✓ auto-detected
+                              </span>
                             )}
-                          </label>
-                          <select className={styles.defInput} value={nameColumn || ''} onChange={e => { setNameColumn(e.target.value); setNameAutoDetected(false); }}>
-                            <option value="" disabled>Select a column…</option>
-                            {columns.map(c => (
-                              <option key={c.name} value={c.name}>
-                                {c.name}{c.sampleValues?.[0] != null ? ` — e.g. "${String(c.sampleValues[0]).substring(0, 40)}"` : ''}
-                              </option>
-                            ))}
-                          </select>
-                          <span className={styles.adFieldHint}>
-                            The value from this column becomes each {typeLower}&apos;s name. All other columns become properties.
-                          </span>
+                          </div>
                         </div>
 
-                        {/* Preview table — ALL rows, no truncation */}
+                        {/* ── Visual preview: what the objects will look like ── */}
                         {nameColumn && allRows.length > 0 && (
-                          <div style={{ marginTop: 8 }}>
-                            <label className={styles.defFormLabel} style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
-                              All {allRows.length} {pluralize(typeLower, allRows.length)} to be created
-                            </label>
-                            <div style={{ borderRadius: 8, border: '1px solid var(--ws-border, #e5e7eb)', overflow: 'hidden' }}>
-                              <div style={{ maxHeight: 340, overflowY: 'auto', overflowX: 'auto' }}>
-                                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-                                  <thead>
-                                    <tr>
-                                      <th style={thStyle}>
-                                        <span style={{ color: objectTypeColor || '#2d72d2', marginRight: 4 }}>●</span>
-                                        Name <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0, opacity: 0.5 }}>({nameColumn})</span>
-                                      </th>
-                                      {propertyCols.slice(0, 4).map(c => (
-                                        <th key={c.name} style={thStyle}>{c.name}</th>
-                                      ))}
-                                      {propertyCols.length > 4 && (
-                                        <th style={{ ...thStyle, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 500, textTransform: 'none', letterSpacing: 0 }}>+{propertyCols.length - 4} cols</th>
-                                      )}
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {allRows.map((row, i) => (
-                                      <tr key={i} style={{ borderBottom: '1px solid var(--ws-border, #f0f0f0)' }}>
-                                        <td style={tdNameStyle}>
-                                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                            <span style={{ width: 6, height: 6, borderRadius: '50%', background: objectTypeColor || '#2d72d2', flexShrink: 0 }} />
-                                            {row[nameColumn!] != null ? String(row[nameColumn!]) : <em style={{ color: '#d0d7de', fontWeight: 400 }}>unnamed</em>}
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)', textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+                                Preview — {allRows.length} {pluralize(typeLower, allRows.length)}
+                              </span>
+                            </div>
+
+                            {/* Object cards: first 3 as visual cards */}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: allRows.length > 3 ? 12 : 0 }}>
+                              {allRows.slice(0, 3).map((row, i) => {
+                                const name = row[nameColumn!] != null ? String(row[nameColumn!]) : `Unnamed ${typeLower}`;
+                                const props = propertyCols.slice(0, 5);
+
+                                return (
+                                  <div key={i} style={{
+                                    display: 'flex', alignItems: 'flex-start', gap: 12,
+                                    padding: '12px 14px', borderRadius: 8,
+                                    border: '1px solid var(--ws-border, #e5e7eb)',
+                                    background: 'var(--ws-bg-elevated, #fff)',
+                                  }}>
+                                    {/* Object icon */}
+                                    <div style={{
+                                      width: 32, height: 32, borderRadius: 8,
+                                      background: `${color}15`, border: `1px solid ${color}30`,
+                                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                      flexShrink: 0,
+                                    }}>
+                                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.8">
+                                        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+                                      </svg>
+                                    </div>
+
+                                    {/* Object content */}
+                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)', marginBottom: 4 }}>
+                                        {name}
+                                      </div>
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
+                                        {props.map(c => {
+                                          const val = row[c.name];
+                                          return (
+                                            <span key={c.name} style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                                              <span style={{ color: 'var(--ws-text-secondary, #57606a)', fontWeight: 500 }}>{c.name}:</span>
+                                              {' '}{val != null ? String(val).substring(0, 30) : '—'}
+                                            </span>
+                                          );
+                                        })}
+                                        {propertyCols.length > 5 && (
+                                          <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                                            +{propertyCols.length - 5} more
                                           </span>
-                                        </td>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            {/* Remaining rows as compact table */}
+                            {allRows.length > 3 && (
+                              <div style={{
+                                borderRadius: 8, border: '1px solid var(--ws-border, #e5e7eb)',
+                                overflow: 'hidden',
+                              }}>
+                                <div style={{ maxHeight: 200, overflowY: 'auto', overflowX: 'auto' }}>
+                                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                                    <thead>
+                                      <tr>
+                                        <th style={thStyle}>
+                                          <span style={{ color, marginRight: 4 }}>●</span>
+                                          Name
+                                        </th>
                                         {propertyCols.slice(0, 4).map(c => (
-                                          <td key={c.name} style={tdStyle}>
-                                            {row[c.name] != null ? String(row[c.name]).substring(0, 50) : <span style={{ color: '#d0d7de' }}>—</span>}
-                                          </td>
+                                          <th key={c.name} style={thStyle}>{c.name}</th>
                                         ))}
-                                        {propertyCols.length > 4 && <td style={{ ...tdStyle, color: '#d0d7de' }}>…</td>}
+                                        {propertyCols.length > 4 && (
+                                          <th style={{ ...thStyle, fontWeight: 500, textTransform: 'none', letterSpacing: 0, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                                            +{propertyCols.length - 4} cols
+                                          </th>
+                                        )}
                                       </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
+                                    </thead>
+                                    <tbody>
+                                      {allRows.slice(3).map((row, i) => (
+                                        <tr key={i + 3} style={{ borderBottom: '1px solid var(--ws-border, #f0f0f0)' }}>
+                                          <td style={tdNameStyle}>
+                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                              <span style={{ width: 6, height: 6, borderRadius: '50%', background: color, flexShrink: 0 }} />
+                                              {row[nameColumn!] != null ? String(row[nameColumn!]) : <em style={{ color: '#d0d7de' }}>unnamed</em>}
+                                            </span>
+                                          </td>
+                                          {propertyCols.slice(0, 4).map(c => (
+                                            <td key={c.name} style={tdStyle}>
+                                              {row[c.name] != null ? String(row[c.name]).substring(0, 40) : <span style={{ color: '#d0d7de' }}>—</span>}
+                                            </td>
+                                          ))}
+                                          {propertyCols.length > 4 && <td style={{ ...tdStyle, color: '#d0d7de' }}>…</td>}
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
                               </div>
+                            )}
+
+                            {/* ── Column mapping summary ── */}
+                            <div style={{
+                              marginTop: 16, padding: '12px 14px', borderRadius: 8,
+                              background: 'var(--ws-bg-secondary, #f6f8fa)',
+                              border: '1px solid var(--ws-border, #e5e7eb)',
+                            }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                                <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.3px', color: 'var(--ws-text-secondary, #57606a)' }}>
+                                  Column → Property mapping
+                                </span>
+                                <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                                  {propertyCols.length} properties per {typeLower}
+                                </span>
+                              </div>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                {/* Name column chip */}
+                                <span style={{
+                                  display: 'inline-flex', alignItems: 'center', gap: 4,
+                                  padding: '3px 10px', borderRadius: 12,
+                                  background: `${color}15`, border: `1px solid ${color}30`,
+                                  fontSize: 11, fontWeight: 600, color,
+                                }}>
+                                  ● {nameColumn} → name
+                                </span>
+
+                                {/* Property chips */}
+                                {columns.filter(c => c.name !== nameColumn).map(c => {
+                                  const isExcluded = excludedColumns.has(c.name);
+                                  return (
+                                    <button
+                                      key={c.name}
+                                      onClick={() => toggleExcludeColumn(c.name)}
+                                      style={{
+                                        display: 'inline-flex', alignItems: 'center', gap: 4,
+                                        padding: '3px 10px', borderRadius: 12,
+                                        background: isExcluded ? 'transparent' : 'var(--ws-bg-elevated, #fff)',
+                                        border: `1px solid ${isExcluded ? 'var(--ws-border, #d0d7de)' : 'var(--ws-border, #e5e7eb)'}`,
+                                        fontSize: 11, color: isExcluded ? 'var(--ws-text-tertiary, #8b949e)' : 'var(--ws-text-secondary, #57606a)',
+                                        cursor: 'pointer', fontFamily: 'inherit',
+                                        textDecoration: isExcluded ? 'line-through' : 'none',
+                                        opacity: isExcluded ? 0.5 : 1,
+                                        transition: 'all 0.15s',
+                                      }}
+                                      title={isExcluded ? `Click to include ${c.name}` : `Click to exclude ${c.name}`}
+                                    >
+                                      {c.name}
+                                      {isExcluded && (
+                                        <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" style={{ opacity: 0.5 }}>
+                                          <line x1="4" y1="4" x2="12" y2="12" /><line x1="12" y1="4" x2="4" y2="12" />
+                                        </svg>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {excludedColumns.size > 0 && (
+                                <div style={{ marginTop: 6, fontSize: 10, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                                  {excludedColumns.size} column{excludedColumns.size !== 1 ? 's' : ''} excluded — click to re-include
+                                </div>
+                              )}
                             </div>
                           </div>
                         )}

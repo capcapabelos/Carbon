@@ -194,7 +194,7 @@ export default function ModelTab() {
           datasetId: config.source.datasetId, datasetName: config.source.datasetName,
           primaryKeyColumn: config.properties.find(p => p.role === 'primary')?.columnName || null,
           titleColumn: config.properties.find(p => p.role === 'title')?.columnName || null,
-          properties: config.properties, actions: config.actions, saveLocation: config.saveLocation,
+          properties: config.properties, saveLocation: config.saveLocation,
         }),
       });
       const data = await res.json();

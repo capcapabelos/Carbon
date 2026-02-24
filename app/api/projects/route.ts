@@ -321,7 +321,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'projectId, name, fileType required' }, { status: 400 });
   }
 
-  const validTypes = ['folder', 'file', 'dataset', 'link', 'notebook', 'object_type', 'object'];
+  const validTypes = ['folder', 'file', 'dataset', 'link', 'notebook', 'object_type', 'object', 'graph'];
   if (!validTypes.includes(fileType)) {
     return NextResponse.json({ error: `Invalid fileType. Must be: ${validTypes.join(', ')}` }, { status: 400 });
   }

@@ -2,16 +2,7 @@
 /**
  * Polling Queue Definitions
  * 
- * Define las colas de BullMQ para cada servicio de polling.
- * Cada servicio tiene su propia cola para:
- * - Aislar fallos (si Oracle falla, MySQL sigue funcionando)
- * - Escalar independientemente
- * - Monitorear por servicio
- * 
- * IMPORTAR EN definitions.ts:
- * ```typescript
- * export * from './polling-definitions';
- * ```
+ * v2.0: +EXCEL_POLLING, +AZURE_POLLING, +CLOUDFLARE_POLLING, +HUBSPOT_POLLING, +FIGMA_POLLING
  */
 
 import { Queue, QueueOptions } from 'bullmq';
@@ -39,10 +30,19 @@ export const POLLING_QUEUE_NAMES = {
   S3_POLLING: 's3-polling',
   GCS_POLLING: 'gcs-polling',
   
-  // ERPs & CRMs (sin webhooks nativos)
+  // ERPs & CRMs
   SAP_POLLING: 'sap-polling',
   NETSUITE_POLLING: 'netsuite-polling',
   QUICKBOOKS_POLLING: 'quickbooks-polling',
+
+  // Cloud API services
+  CLOUDFLARE_POLLING: 'cloudflare-polling',
+  HUBSPOT_POLLING: 'hubspot-polling',
+  FIGMA_POLLING: 'figma-polling',
+
+  // 🆕 v2.0: Microsoft services
+  EXCEL_POLLING: 'excel-polling',
+  AZURE_POLLING: 'azure-polling',
 } as const;
 
 // ============================================================================
@@ -55,14 +55,14 @@ const getPollingQueueConfig = (queueName: string): QueueOptions => ({
     attempts: 3,
     backoff: {
       type: 'exponential',
-      delay: 10000,  // 10s inicial para DBs
+      delay: 10000,
     },
     removeOnComplete: {
-      age: 24 * 3600,  // 24 horas
+      age: 24 * 3600,
       count: 500,
     },
     removeOnFail: {
-      age: 7 * 24 * 3600,  // 7 días
+      age: 7 * 24 * 3600,
       count: 100,
     },
   },
@@ -74,9 +74,6 @@ const getPollingQueueConfig = (queueName: string): QueueOptions => ({
 
 const pollingQueues: Map<string, Queue> = new Map();
 
-/**
- * Obtiene o crea una cola de polling
- */
 export function getPollingQueue(queueName: string): Queue {
   if (!pollingQueues.has(queueName)) {
     const queue = new Queue(queueName, getPollingQueueConfig(queueName));
@@ -118,13 +115,19 @@ export const getSAPPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.SAP_
 export const getNetsuitePollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.NETSUITE_POLLING);
 export const getQuickBooksPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.QUICKBOOKS_POLLING);
 
+// Cloud API
+export const getCloudflarePollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.CLOUDFLARE_POLLING);
+export const getHubspotPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.HUBSPOT_POLLING);
+export const getFigmaPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.FIGMA_POLLING);
+
+// 🆕 Microsoft services
+export const getExcelPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.EXCEL_POLLING);
+export const getAzurePollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.AZURE_POLLING);
+
 // ============================================================================
 // QUEUE MANAGEMENT
 // ============================================================================
 
-/**
- * Cierra todas las colas de polling
- */
 export async function closeAllPollingQueues(): Promise<void> {
   const closePromises = Array.from(pollingQueues.values()).map(q => q.close());
   await Promise.all(closePromises);
@@ -132,9 +135,6 @@ export async function closeAllPollingQueues(): Promise<void> {
   console.log('🛑 All polling queues closed');
 }
 
-/**
- * Obtiene métricas de una cola de polling
- */
 export async function getPollingQueueMetrics(queueName: string): Promise<Record<string, number>> {
   const queue = pollingQueues.get(queueName);
   if (!queue) {
@@ -149,26 +149,14 @@ export async function getPollingQueueMetrics(queueName: string): Promise<Record<
     queue.getDelayedCount(),
   ]);
 
-  return {
-    waiting,
-    active,
-    completed,
-    failed,
-    delayed,
-    total: waiting + active + completed + failed + delayed,
-  };
+  return { waiting, active, completed, failed, delayed, total: waiting + active + completed + failed + delayed };
 }
 
-/**
- * Obtiene métricas de todas las colas de polling
- */
 export async function getAllPollingQueueMetrics(): Promise<Record<string, Record<string, number>>> {
   const metrics: Record<string, Record<string, number>> = {};
-  
   for (const queueName of pollingQueues.keys()) {
     metrics[queueName] = await getPollingQueueMetrics(queueName);
   }
-  
   return metrics;
 }
 
@@ -190,92 +178,48 @@ export interface PollingJobData {
   };
 }
 
-/**
- * Encola un job de discovery
- */
-export async function enqueueDiscovery(
-  queueName: string,
-  userId: string,
-  connectionId: string
-): Promise<string> {
+export async function enqueueDiscovery(queueName: string, userId: string, connectionId: string): Promise<string> {
   const queue = getPollingQueue(queueName);
-  
-  const job = await queue.add('discovery', {
-    userId,
-    connectionId,
-    jobType: 'discovery',
-  } as PollingJobData, {
+  const job = await queue.add('discovery', { userId, connectionId, jobType: 'discovery' } as PollingJobData, {
     jobId: `discovery:${connectionId}:${Date.now()}`,
   });
-  
   return job.id || 'unknown';
 }
 
-/**
- * Encola un job de initial load
- */
 export async function enqueueInitialLoad(
-  queueName: string,
-  userId: string,
-  connectionId: string,
+  queueName: string, userId: string, connectionId: string,
   tableConfig: NonNullable<PollingJobData['tableConfig']>
 ): Promise<string> {
   const queue = getPollingQueue(queueName);
-  
   const job = await queue.add('initial_load', {
-    userId,
-    connectionId,
-    jobType: 'initial_load',
-    tableConfig,
+    userId, connectionId, jobType: 'initial_load', tableConfig,
   } as PollingJobData, {
     jobId: `initial:${connectionId}:${tableConfig.tableName}:${Date.now()}`,
-    attempts: 5,  // Más intentos para initial load
+    attempts: 5,
   });
-  
   return job.id || 'unknown';
 }
 
-/**
- * Encola un job de poll incremental
- */
 export async function enqueueIncrementalPoll(
-  queueName: string,
-  userId: string,
-  connectionId: string,
+  queueName: string, userId: string, connectionId: string,
   tableConfig: NonNullable<PollingJobData['tableConfig']>
 ): Promise<string> {
   const queue = getPollingQueue(queueName);
-  
   const job = await queue.add('incremental_poll', {
-    userId,
-    connectionId,
-    jobType: 'incremental_poll',
-    tableConfig,
+    userId, connectionId, jobType: 'incremental_poll', tableConfig,
   } as PollingJobData, {
     jobId: `poll:${connectionId}:${tableConfig.tableName}:${Date.now()}`,
   });
-  
   return job.id || 'unknown';
 }
 
-/**
- * Encola un test de conexión
- */
-export async function enqueueConnectionTest(
-  queueName: string,
-  userId: string,
-  connectionId: string
-): Promise<string> {
+export async function enqueueConnectionTest(queueName: string, userId: string, connectionId: string): Promise<string> {
   const queue = getPollingQueue(queueName);
-  
   const job = await queue.add('test_connection', {
-    userId,
-    connectionId,
-    jobType: 'test_connection',
+    userId, connectionId, jobType: 'test_connection',
   } as PollingJobData, {
     jobId: `test:${connectionId}:${Date.now()}`,
-    priority: 1,  // Alta prioridad para tests
+    priority: 1,
   });
-  
   return job.id || 'unknown';
 }

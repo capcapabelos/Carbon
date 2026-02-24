@@ -2,6 +2,8 @@
 /**
  * Polling Workers Index
  * 
+ * v2.0: +ExcelPollingWorker, +AzurePollingWorker
+ * 
  * Exporta todos los polling workers disponibles.
  * Cada servicio tiene su propio worker que extiende BasePollingWorker.
  * 
@@ -61,6 +63,10 @@ export { SQLServerPollingWorker, createSQLServerPollingWorker } from './sqlserve
 export { DynamoDBPollingWorker, createDynamoDBPollingWorker } from './dynamodb-polling-worker';
 export { BoxPollingWorker, createBoxPollingWorker } from './box-polling-worker';
 
+// 🆕 v2.0: Microsoft services
+export { ExcelPollingWorker, createExcelPollingWorker } from './excel-polling-worker';
+export { AzurePollingWorker, createAzurePollingWorker } from './azure-polling-worker';
+
 // ============================================================================
 // WORKER REGISTRY
 // ============================================================================
@@ -72,6 +78,8 @@ import { createSupabasePollingWorker } from './supabase-polling-worker';
 import { createSQLServerPollingWorker } from './sqlserver-polling-worker';
 import { createDynamoDBPollingWorker } from './dynamodb-polling-worker';
 import { createBoxPollingWorker } from './box-polling-worker';
+import { createExcelPollingWorker } from './excel-polling-worker';
+import { createAzurePollingWorker } from './azure-polling-worker';
 
 type PollingWorkerFactory = () => IPollingWorker;
 
@@ -86,6 +94,9 @@ export const POLLING_WORKER_REGISTRY: Record<string, PollingWorkerFactory> = {
   sqlserver: createSQLServerPollingWorker as PollingWorkerFactory,
   dynamodb: createDynamoDBPollingWorker as PollingWorkerFactory,
   box: createBoxPollingWorker as PollingWorkerFactory,
+  // 🆕 v2.0
+  excel: createExcelPollingWorker as PollingWorkerFactory,
+  azure: createAzurePollingWorker as PollingWorkerFactory,
 };
 
 export type PollingWorkerType = keyof typeof POLLING_WORKER_REGISTRY;

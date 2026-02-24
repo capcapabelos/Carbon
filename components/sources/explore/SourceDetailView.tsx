@@ -1,7 +1,13 @@
 // components/sources/explore/SourceDetailView.tsx
-// Source detail page — Palantir Foundry style v3.0
+// Source detail page — Palantir Foundry style v4.0
 //
-// v3.0 CHANGES:
+// v4.0 CHANGES:
+// - EditSyncsTab v3 integration: onRunSync, onSaveSchedule, userId, credentialId, serviceType props
+// - Connection settings: centered content, real source location with clickable nav to Projects & Files
+// - Overview: Batch syncs table with proper Foundry grid layout (fixed column alignment)
+// - SyncSchedule type imported from EditSyncsTab
+//
+// v3.0 CHANGES (preserved):
 // - existingCredentialId prop: skips POST /connect for existing sources
 // - Foundry-style Overview tab: Batch syncs table + Explore source capabilities
 // - Foundry-style Connection settings: sidebar nav + content panels
@@ -12,6 +18,7 @@
 
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import Image from 'next/image';
+import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import type { IntegrationDefinition } from '@/app/dashboard/integraciones/lib/registry';
@@ -19,7 +26,7 @@ import type { SourceConfig } from '@/components/sources/newsource/SourceSetupWiz
 import ExploreSource from './ExploreSource';
 import type { SourceResource } from './ExploreSource';
 import EditSyncsTab from './EditSyncsTab';
-import type { SyncItem } from './EditSyncsTab';
+import type { SyncItem, SyncSchedule } from './EditSyncsTab';
 import BuildView from './BuildView';
 import type { BuildInfo } from './BuildView';
 import { DatasetDetailView } from './actions';
@@ -88,6 +95,7 @@ export default function SourceDetailView({
   subView,
 }: SourceDetailViewProps) {
   const isExisting = !!existingCredentialId;
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<DetailTab>(isExisting ? 'overview' : 'explore');
   const [resources, setResources] = useState<SourceResource[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -116,7 +124,6 @@ export default function SourceDetailView({
 
     try {
       if (isDatabase && cid) {
-        // Database: save to user_credentials.metadata via credential-metadata API
         await fetch('/api/integrations/credential-metadata', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
@@ -126,7 +133,6 @@ export default function SourceDetailView({
           }),
         });
       } else {
-        // OAuth: save to api_connections.data via sync-config API
         await fetch('/api/integrations/sync-config', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -170,7 +176,7 @@ export default function SourceDetailView({
       status: 'succeeded',
     };
     setOpenedDataset(info);
-    onSubViewChange?.({ label: datasetName }); // UI label stays human-readable
+    onSubViewChange?.({ label: datasetName });
   }, [integration, sourceConfig, onSubViewChange]);
 
   /** Called when user clicks "Configure →" in EditSyncsTab */
@@ -178,6 +184,143 @@ export default function SourceDetailView({
     setConfiguringSyncs(selectedSyncs);
     onSubViewChange?.({ label: 'Configure syncs' });
   }, [onSubViewChange]);
+
+  // ============================================================================
+  // v4.0: handleRunSync — triggers sync from EditSyncsTab
+  // ============================================================================
+
+  const handleRunSync = useCallback(async (syncIds: string[]) => {
+    if (!credentialIdRef.current) return;
+    const serviceId = integration.id;
+
+    if (integration.category === 'database') {
+      const tableNames = syncIds.map(id => {
+        const sync = syncs.find(s => s.id === id);
+        const match = sync?.name?.match(/"([^"]+)"$/);
+        return match ? match[1] : sync?.name || id;
+      }).filter(Boolean);
+
+      if (tableNames.length === 0) return;
+
+      setIsSyncing(true);
+      const now = new Date();
+      const runningSyncs = syncs.filter(s => syncIds.includes(s.id))
+        .map(s => ({ ...s, status: 'running' as const }));
+
+      toast.success(`Running ${runningSyncs.length} sync${runningSyncs.length !== 1 ? 's' : ''}`, {
+        description: (<span>Sincronizando datos…{' '}
+          <button onClick={() => setActiveTab('builds')} style={{
+            background: 'none', border: 'none', color: '#fff', textDecoration: 'underline',
+            cursor: 'pointer', fontWeight: 600, padding: 0, fontFamily: 'inherit', fontSize: 'inherit',
+          }}>Open build details</button></span>),
+        duration: 6000, style: { background: '#238551', color: '#fff', border: 'none' },
+      });
+
+      setBuild({
+        id: `build-${Date.now().toString(36)}`,
+        status: 'running',
+        startedAt: now.toLocaleString(),
+        endedAt: null,
+        duration: '—',
+        datasets: runningSyncs,
+      });
+
+      try {
+        const resp = await fetch(`/api/integrations/${serviceId}/tables`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId,
+            credentialId: credentialIdRef.current,
+            selectedTables: tableNames,
+            outputFolder: resolvedOutputFolder || sourceConfig.outputFolderInfo || undefined,
+            syncConfig: Object.fromEntries(tableNames.map(t => [t, {
+              enabled: true, rowLimit: 500,
+              includeAggregations: true, includeSampleRows: true,
+            }])),
+          }),
+        });
+
+        if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'Sync failed');
+        await pollForCompletion(serviceId, credentialIdRef.current!, now, runningSyncs);
+      } catch (err: any) {
+        const failed = runningSyncs.map(s => ({ ...s, status: 'failed' as const }));
+        setSyncs(prev => prev.map(s => {
+          const f = failed.find(fs => fs.id === s.id);
+          return f || s;
+        }));
+        setBuild(prev => prev ? { ...prev, status: 'failed', datasets: failed } : null);
+        setIsSyncing(false);
+        toast.error('Sync failed', { description: err.message });
+      }
+    } else {
+      handleCreateSync(syncIds);
+    }
+  }, [integration, syncs, userId, sourceConfig, resolvedOutputFolder]);
+
+  // ============================================================================
+  // v4.0: handleSaveSchedule — persists schedule via credential-metadata API
+  // ============================================================================
+
+  const handleSaveSchedule = useCallback(async (syncId: string, schedule: SyncSchedule) => {
+    if (!credentialIdRef.current) return;
+
+    let intervalMinutes: number;
+    switch (schedule.unit) {
+      case 'minutes': intervalMinutes = schedule.interval; break;
+      case 'hours': intervalMinutes = schedule.interval * 60; break;
+      case 'days': intervalMinutes = schedule.interval * 1440; break;
+      default: intervalMinutes = 30;
+    }
+
+    try {
+      await fetch('/api/integrations/credential-metadata', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          credentialId: credentialIdRef.current,
+          metadataUpdate: {
+            sync_schedule: {
+              ...schedule,
+              interval_minutes: intervalMinutes,
+              updated_at: new Date().toISOString(),
+            },
+            adaptive_interval_minutes: intervalMinutes,
+          },
+        }),
+      });
+
+      setSyncs(prev => prev.map(s =>
+        s.id === syncId ? { ...s, schedule } : s
+      ));
+
+      toast.success('Schedule saved', {
+        description: schedule.enabled
+          ? `Sync will run every ${schedule.interval} ${schedule.unit}`
+          : 'Sync set to manual only',
+      });
+    } catch (err: any) {
+      toast.error('Failed to save schedule', { description: err.message });
+    }
+  }, [userId]);
+
+  // ============================================================================
+  // v4.0: Navigate to Projects & Files at the source output folder
+  // ============================================================================
+
+  const handleNavigateToSourceFolder = useCallback(() => {
+    const folder = resolvedOutputFolder || sourceConfig.outputFolderInfo;
+    if (folder?.projectId) {
+      // Navigate to the project + folder in Projects & Files
+      const params = new URLSearchParams({ tab: 'projects', projectId: folder.projectId });
+      if (folder.folderId) params.set('folderId', folder.folderId);
+      router.push(`/dashboard?${params.toString()}`);
+    } else if (sourceConfig.outputFolder) {
+      // Fallback: just go to dashboard projects tab
+      router.push('/dashboard?tab=projects');
+    }
+  }, [resolvedOutputFolder, sourceConfig, router]);
 
   // ============================================================================
   // INITIATE CONNECTION + FETCH RESOURCES
@@ -336,7 +479,6 @@ export default function SourceDetailView({
         if (isExisting && !sourceConfig.outputFolderInfo) {
           try {
             if (isDatabase) {
-              // Database sources: read from user_credentials.metadata
               const cid = credentialIdRef.current;
               if (cid) {
                 const metaResp = await fetch(`/api/integrations/credential-metadata?credentialId=${cid}&userId=${userId}`);
@@ -348,8 +490,6 @@ export default function SourceDetailView({
                 }
               }
             } else {
-              // OAuth sources (Notion, Drive, Box, etc.): read from api_connections.data
-              // The GET response for these services includes connection data
               const connResp = await fetch(`/api/integrations/sync-config?userId=${userId}&serviceType=${serviceId}`);
               if (connResp.ok) {
                 const connData = await connResp.json();
@@ -413,7 +553,7 @@ export default function SourceDetailView({
   }, [integration, sourceConfig, userId, isExisting]);
 
   // ============================================================================
-  // REFRESH RESOURCES (re-fetch tables from remote source without reconnecting)
+  // REFRESH RESOURCES
   // ============================================================================
 
   const refreshResources = useCallback(async () => {
@@ -509,12 +649,10 @@ export default function SourceDetailView({
 
   // ============================================================================
   // AUTO-REFRESH: When Explore tab is active, silently poll source every 30s
-  // (Foundry behavior: source changes appear automatically)
   // ============================================================================
 
   useEffect(() => {
     if (activeTab !== 'explore') return;
-    // Don't auto-refresh while initial load or sync is in progress
     if (isLoading || isSyncing) return;
 
     const serviceId = integration.id;
@@ -591,27 +729,24 @@ export default function SourceDetailView({
           }));
         }
 
-        // Only update if the resource count or content changed (avoid unnecessary rerenders)
         if (fetched.length > 0) {
           setResources(prev => {
             const prevIds = new Set(prev.map(r => r.id));
             const newIds = new Set(fetched.map(r => r.id));
-            // Quick check: different count or different IDs
-            if (prev.length !== fetched.length || 
+            if (prev.length !== fetched.length ||
                 fetched.some(r => !prevIds.has(r.id)) ||
                 prev.some(r => !newIds.has(r.id))) {
-              console.log(`[SourceDetail] Auto-refresh: ${prev.length} → ${fetched.length} resources`);
               return fetched;
             }
-            return prev; // No change, skip rerender
+            return prev;
           });
         }
       } catch {
-        // Silent — don't disrupt the user
+        // Silent
       }
     };
 
-    const intervalId = setInterval(silentRefresh, 30_000); // Every 30 seconds
+    const intervalId = setInterval(silentRefresh, 30_000);
     return () => clearInterval(intervalId);
   }, [activeTab, isLoading, isSyncing, integration, userId]);
 
@@ -668,33 +803,23 @@ export default function SourceDetailView({
       }
       if (serviceId === 'notion') {
         const resp = await fetch('/api/integrations/notion/pages', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId,
-            selectedPages: selectedResources.map(r => ({ id: r.id, title: r.name, type: 'page' })),
-            outputFolder: resolvedOutputFolder || sourceConfig.outputFolderInfo || undefined,
-          }),
+          body: JSON.stringify({ userId, selectedPages: selectedResources.map(r => ({ id: r.id, title: r.name, type: 'page' })), outputFolder: resolvedOutputFolder || sourceConfig.outputFolderInfo || undefined }),
         });
         if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `Notion sync failed`);
         finalizeBuild(now, newSyncs, true); return;
       }
       if (serviceId === 'drive') {
         const resp = await fetch('/api/integrations/drive/files', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId,
-            selectedFiles: selectedResources.map(r => ({ id: r.id, name: r.name, mimeType: r.mimeType || 'application/octet-stream' })),
-            outputFolder: resolvedOutputFolder || sourceConfig.outputFolderInfo || undefined,
-          }),
+          body: JSON.stringify({ userId, selectedFiles: selectedResources.map(r => ({ id: r.id, name: r.name, mimeType: r.mimeType || 'application/octet-stream' })), outputFolder: resolvedOutputFolder || sourceConfig.outputFolderInfo || undefined }),
         });
         if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `Drive sync failed`);
         const driveResult = await resp.json();
-        // Use actual per-item results to set correct status per dataset
         const itemResults = driveResult.itemResults as Array<{ id: string; title: string; success: boolean }> | undefined;
         if (itemResults) {
           const updatedSyncs = newSyncs.map(s => {
             const match = itemResults.find(r => r.id === s.id || r.title === s.name);
             return { ...s, status: (match?.success ? 'succeeded' : 'failed') as 'succeeded' | 'failed' };
           });
-          const allOk = updatedSyncs.every(s => s.status === 'succeeded');
           const anyOk = updatedSyncs.some(s => s.status === 'succeeded');
           finalizeBuild(now, updatedSyncs, anyOk);
         } else {
@@ -760,6 +885,20 @@ export default function SourceDetailView({
     return {};
   }, [sourceConfig.credentials, credentialMeta]);
 
+  // v4.0: Resolve the real source path for display
+  const resolvedSourcePath = useMemo(() => {
+    const folder = resolvedOutputFolder || sourceConfig.outputFolderInfo;
+    if (folder?.folderPath) return folder.folderPath;
+    return sourceConfig.outputFolder || `/Sources/${integration.name}/raw`;
+  }, [resolvedOutputFolder, sourceConfig, integration.name]);
+
+  const resolvedFolderName = useMemo(() => {
+    const folder = resolvedOutputFolder || sourceConfig.outputFolderInfo;
+    if (folder?.folderName) return folder.folderName;
+    if (folder?.folderPath) return folder.folderPath.split('/').filter(Boolean).pop() || 'Source';
+    return sourceConfig.outputFolder ? sourceConfig.outputFolder.split('/').filter(Boolean).pop() : 'Project';
+  }, [resolvedOutputFolder, sourceConfig]);
+
   // ============================================================================
   // RENDER
   // ============================================================================
@@ -784,6 +923,12 @@ export default function SourceDetailView({
       />
     );
   }
+
+  // Helper: truncate sync name for table display
+  const truncateSyncName = (name: string, max: number = 32) => {
+    if (name.length <= max) return name;
+    return name.substring(0, max) + '…';
+  };
 
   return (
     <div className={styles.sdvContainer}>
@@ -820,62 +965,110 @@ export default function SourceDetailView({
       {/* ── TAB CONTENT ── */}
       <div className={styles.sdvContent}>
 
-        {/* ══════════ OVERVIEW ══════════ */}
+        {/* ══════════ OVERVIEW (v4.0: Foundry-style Batch syncs table) ══════════ */}
         {activeTab === 'overview' && (
-          <div className={styles.sdvPlaceholder}>
+          <div className={styles.sdvPlaceholder} style={{ maxWidth: 1100, margin: '0 auto', width: '100%' }}>
 
             {/* Batch syncs */}
-            <div style={{ marginBottom: 32 }}>
+            <div style={{ marginBottom: 40 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <h3 style={{ fontSize: 16, fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <h3 style={{ fontSize: 17, fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
                   Batch syncs
                   {syncs.length > 0 && (
                     <span style={{ fontSize: 11, fontWeight: 700, padding: '1px 7px', borderRadius: 8, background: '#e1e8ed', color: '#5c7080' }}>{syncs.length}</span>
                   )}
                 </h3>
-                <button className={styles.newSourceBtn} style={{ fontSize: 12, padding: '5px 12px' }}>
+                <button className={styles.newSourceBtn} style={{ fontSize: 12, padding: '5px 14px' }}>
                   <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><line x1="8" y1="2" x2="8" y2="14" /><line x1="2" y1="8" x2="14" y2="8" /></svg>
                   New
                 </button>
               </div>
-              <p style={{ fontSize: 13, color: '#5c7080', margin: '0 0 12px' }}>
+              <p style={{ fontSize: 13, color: '#5c7080', margin: '0 0 14px' }}>
                 Batch syncs allow scheduled snapshot or incremental syncs to datasets.
               </p>
 
+              {/* ── v4.0: Proper Foundry table grid with fixed column widths ── */}
               <div className={styles.wizCard} style={{ padding: 0, overflow: 'hidden' }}>
+                {/* Table header */}
                 <div style={{
-                  display: 'grid', gridTemplateColumns: '1fr 1fr 140px 100px',
-                  padding: '8px 16px', fontSize: 11.5, fontWeight: 600, color: '#5c7080',
-                  textTransform: 'uppercase', letterSpacing: '0.04em',
-                  borderBottom: '1px solid #dce0e5', background: '#f7f8fa',
+                  display: 'grid',
+                  gridTemplateColumns: 'minmax(220px, 1.2fr) minmax(200px, 1.2fr) minmax(180px, 1fr) 100px',
+                  padding: '10px 20px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#5c7080',
+                  borderBottom: '1px solid #dce0e5',
+                  background: '#f7f8fa',
+                  gap: 12,
                 }}>
-                  <span>Name</span><span>Dataset</span><span>Build status</span><span>Next run</span>
+                  <span>Name</span>
+                  <span>Dataset</span>
+                  <span>Build status</span>
+                  <span>Next run</span>
                 </div>
+
+                {/* Table body */}
                 {syncs.length === 0 ? (
-                  <div style={{ padding: '24px 16px', textAlign: 'center', color: '#8a9ba8', fontSize: 13 }}>
+                  <div style={{ padding: '28px 20px', textAlign: 'center', color: '#8a9ba8', fontSize: 13 }}>
                     No syncs configured yet. Use Explore source to add resources.
                   </div>
-                ) : syncs.map(sync => (
-                  <div key={sync.id} style={{
-                    display: 'grid', gridTemplateColumns: '1fr 1fr 140px 100px',
-                    padding: '10px 16px', fontSize: 13, alignItems: 'center', borderBottom: '1px solid #eff1f3',
-                  }}>
-                    <span style={{ color: '#2d72d2', fontWeight: 500 }}>Sync for {sync.name}</span>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="#5c7080"><rect x="2" y="3" width="20" height="18" rx="2" /></svg>
-                      {sync.name}
-                    </span>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {sync.status === 'succeeded' && (<><svg width="14" height="14" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#238551" /><polyline points="8 12 11 15 16 9" fill="none" stroke="#fff" strokeWidth="2" /></svg><span style={{ color: '#238551', fontWeight: 500 }}>Succeeded</span></>)}
-                      {sync.status === 'running' && <span style={{ color: '#2d72d2' }}>Running…</span>}
-                      {sync.status === 'failed' && <span style={{ color: '#cd4246' }}>Failed</span>}
-                      {sync.status === 'pending' && <span style={{ color: '#8a9ba8' }}>Pending</span>}
-                    </span>
-                    <span style={{ fontSize: 11.5, padding: '2px 8px', borderRadius: 3, background: '#e1e8ed', color: '#5c7080', width: 'fit-content' }}>Manual</span>
+                ) : (
+                  <div style={{ maxHeight: 320, overflowY: 'auto' }}>
+                    {syncs.map(sync => (
+                      <div key={sync.id} style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'minmax(220px, 1.2fr) minmax(200px, 1.2fr) minmax(180px, 1fr) 100px',
+                        padding: '12px 20px',
+                        fontSize: 13,
+                        alignItems: 'center',
+                        borderBottom: '1px solid #eff1f3',
+                        gap: 12,
+                      }}>
+                        {/* Name */}
+                        <span style={{ color: '#2d72d2', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          Sync for {truncateSyncName(sync.name)}
+                        </span>
+
+                        {/* Dataset */}
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="#5c7080" style={{ flexShrink: 0 }}><rect x="2" y="3" width="20" height="18" rx="2" /></svg>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{truncateSyncName(sync.name)}</span>
+                        </span>
+
+                        {/* Build status */}
+                        <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            {sync.status === 'succeeded' && (
+                              <>
+                                <svg width="14" height="14" viewBox="0 0 24 24" style={{ flexShrink: 0 }}><circle cx="12" cy="12" r="10" fill="#238551" /><polyline points="8 12 11 15 16 9" fill="none" stroke="#fff" strokeWidth="2" /></svg>
+                                <span style={{ color: '#238551', fontWeight: 500 }}>Succeeded</span>
+                              </>
+                            )}
+                            {sync.status === 'running' && <span style={{ color: '#2d72d2', fontWeight: 500 }}>Running…</span>}
+                            {sync.status === 'failed' && <span style={{ color: '#cd4246', fontWeight: 500 }}>Failed</span>}
+                            {sync.status === 'pending' && <span style={{ color: '#8a9ba8' }}>Pending</span>}
+                          </span>
+                          {sync.status === 'succeeded' && (
+                            <span style={{ fontSize: 11, color: '#8a9ba8' }}>1 of 1 job succeeded</span>
+                          )}
+                        </span>
+
+                        {/* Next run */}
+                        <span style={{
+                          fontSize: 11.5, padding: '3px 10px', borderRadius: 3,
+                          background: '#e8ecf0', color: '#5c7080', width: 'fit-content',
+                          fontWeight: 500, border: '1px solid #d8dde4',
+                        }}>
+                          {sync.schedule?.enabled ? `${sync.schedule.interval}${sync.schedule.unit[0]}` : 'Manual'}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
+
+                {/* Footer */}
                 {syncs.length > 0 && (
-                  <div style={{ padding: '6px 16px', fontSize: 12, color: '#8a9ba8' }}>
+                  <div style={{ padding: '8px 20px', fontSize: 12, color: '#8a9ba8', borderTop: '1px solid #eff1f3' }}>
                     {syncs.filter(s => s.status === 'succeeded').length} of {syncs.length} job{syncs.length !== 1 ? 's' : ''} succeeded
                   </div>
                 )}
@@ -884,7 +1077,7 @@ export default function SourceDetailView({
 
             {/* Explore source capabilities */}
             <div>
-              <h3 style={{ fontSize: 16, fontWeight: 600, margin: '0 0 6px' }}>Explore source capabilities</h3>
+              <h3 style={{ fontSize: 17, fontWeight: 700, margin: '0 0 6px' }}>Explore source capabilities</h3>
               <p style={{ fontSize: 13, color: '#5c7080', margin: '0 0 16px' }}>
                 To get the most value out of your data source, it can help to test out the full suite of its capabilities.
               </p>
@@ -913,7 +1106,7 @@ export default function SourceDetailView({
           </div>
         )}
 
-        {/* ══════════ CONNECTION SETTINGS ══════════ */}
+        {/* ══════════ CONNECTION SETTINGS (v4.0: centered + real source path) ══════════ */}
         {activeTab === 'connection' && (
           <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
             {/* Sidebar */}
@@ -930,9 +1123,11 @@ export default function SourceDetailView({
               ))}
             </aside>
 
-            {/* Content */}
-            <main style={{ flex: 1, padding: '28px 40px', overflow: 'auto' }}>
-              <div style={{ maxWidth: 700 }}>
+            {/* Content — v4.0: centered with display:flex justify-content:center */}
+            <main style={{ flex: 1, padding: '28px 40px', overflow: 'auto', display: 'flex', justifyContent: 'center' }}>
+              <div style={{ maxWidth: 680, width: '100%' }}>
+
+                {/* ── Name and location (v4.0: clickable source location) ── */}
                 {connSection === 'name-location' && (<>
                   <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 24px' }}>Name and Project</h3>
                   <div className={styles.wizCard}>
@@ -945,13 +1140,28 @@ export default function SourceDetailView({
                   </div>
                   <div className={styles.wizCard}>
                     <h4 className={styles.wizCardHeading}>Source location</h4>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 0' }}>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="#5c7080"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>
-                      <div>
-                        <div style={{ fontSize: 13, fontWeight: 500, color: '#2d72d2' }}>{sourceConfig.outputFolder ? sourceConfig.outputFolder.split('/').pop() : "Project"}</div>
-                        <div style={{ fontSize: 12, color: '#8a9ba8' }}>{sourceConfig.outputFolder || '/Sources'}</div>
+                    <button
+                      onClick={handleNavigateToSourceFolder}
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px',
+                        background: 'none', border: '1px solid transparent', borderRadius: 6,
+                        cursor: 'pointer', width: '100%', textAlign: 'left', fontFamily: 'inherit',
+                        transition: 'all 0.15s',
+                      }}
+                      onMouseEnter={e => { e.currentTarget.style.background = '#f5f8fa'; e.currentTarget.style.borderColor = '#dce0e5'; }}
+                      onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.borderColor = 'transparent'; }}
+                    >
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="#2d72d2" style={{ flexShrink: 0 }}>
+                        <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+                      </svg>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: '#2d72d2' }}>{resolvedFolderName}</div>
+                        <div style={{ fontSize: 12, color: '#8a9ba8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{resolvedSourcePath}</div>
                       </div>
-                    </div>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#8a9ba8" strokeWidth="1.5" style={{ marginLeft: 'auto', flexShrink: 0 }}>
+                        <path d="M4 12L12 4M12 4H6M12 4v6" />
+                      </svg>
+                    </button>
                   </div>
                 </>)}
 
@@ -1004,13 +1214,28 @@ export default function SourceDetailView({
                   <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 16px' }}>Output folder</h3>
                   <div className={styles.wizCard}>
                     <h4 className={styles.wizCardHeading}>Sync output location</h4>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="#5c7080"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>
-                      <div>
-                        <div style={{ fontSize: 13, fontWeight: 500, color: '#1c2127' }}>{sourceConfig.outputFolder || `/Sources/${integration.name}/raw`}</div>
+                    <button
+                      onClick={handleNavigateToSourceFolder}
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px',
+                        background: 'none', border: '1px solid transparent', borderRadius: 6,
+                        cursor: 'pointer', width: '100%', textAlign: 'left', fontFamily: 'inherit',
+                        transition: 'all 0.15s',
+                      }}
+                      onMouseEnter={e => { e.currentTarget.style.background = '#f5f8fa'; e.currentTarget.style.borderColor = '#dce0e5'; }}
+                      onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.borderColor = 'transparent'; }}
+                    >
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="#2d72d2" style={{ flexShrink: 0 }}>
+                        <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+                      </svg>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: '#2d72d2' }}>{resolvedFolderName}</div>
                         <div style={{ fontSize: 12, color: '#8a9ba8' }}>Datasets synced from this source will be placed in this folder.</div>
                       </div>
-                    </div>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#8a9ba8" strokeWidth="1.5" style={{ flexShrink: 0 }}>
+                        <path d="M4 12L12 4M12 4H6M12 4v6" />
+                      </svg>
+                    </button>
                   </div>
                 </>)}
               </div>
@@ -1086,8 +1311,18 @@ export default function SourceDetailView({
           </div>
         )}
 
-        {/* ══════════ EDIT SYNCS / EXPLORE / BUILDS ══════════ */}
-        {activeTab === 'edit-syncs' && <EditSyncsTab syncs={syncs} onConfigure={handleConfigureSyncs} />}
+        {/* ══════════ EDIT SYNCS (v4.0: new props) ══════════ */}
+        {activeTab === 'edit-syncs' && (
+          <EditSyncsTab
+            syncs={syncs}
+            userId={userId}
+            credentialId={credentialIdRef.current}
+            serviceType={integration.id}
+            onRunSync={handleRunSync}
+            onSaveSchedule={handleSaveSchedule}
+            onConfigure={handleConfigureSyncs}
+          />
+        )}
 
         {activeTab === 'explore' && (
           <ExploreSource

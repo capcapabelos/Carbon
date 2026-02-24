@@ -1,13 +1,12 @@
 // app/dashboard/integraciones/IntegracionesClient.tsx
 /**
- * IntegracionesClient — v5.3
+ * IntegracionesClient — v5.4
  *
- * v5.3 CHANGES:
- *   - Accepts initialView, initialIntegrationId, onViewChange props
- *     for session persistence from IntegrationsTab wrapper
- *   - Reports activeView changes upstream via onViewChange
- *   - All v5.2 features preserved
+ * v5.4 CHANGES:
+ *   - Added excel, azure to statusMap and protocolMap
+ *   - All v5.3 features preserved
  *
+ * v5.3: Accepts initialView, initialIntegrationId, onViewChange props
  * v5.2: Clicking existing source navigates to SourceDetailView
  */
 
@@ -39,13 +38,9 @@ import SourceDetailView from '@/components/sources/explore/SourceDetailView';
 type ActiveView = 'overview' | 'sources' | 'new-source' | 'setup-source' | 'source-detail';
 
 interface IntegracionesClientProps {
-  /** Restore to this view on mount (from sessionStorage) */
   initialView?: string;
-  /** Restore selected integration by ID */
   initialIntegrationId?: string | null;
-  /** Restore credentialId for source-detail view */
   initialCredentialId?: string | null;
-  /** Called when activeView changes — for parent to persist */
   onViewChange?: (view: string, integrationId?: string | null, credentialId?: string | null) => void;
 }
 
@@ -72,7 +67,6 @@ export default function IntegracionesClient({
   const router = useRouter();
 
   // ── Navigation ──
-  // Restore safe views: overview, sources, source-detail (if credential exists)
   const canRestoreDeep = initialView === 'source-detail' && initialIntegrationId && initialCredentialId;
   const safeInitialView = (initialView === 'overview' || initialView === 'sources') ? initialView as ActiveView
     : canRestoreDeep ? 'source-detail' as ActiveView : 'overview';
@@ -85,7 +79,6 @@ export default function IntegracionesClient({
     return null;
   });
   const [sourceConfig, setSourceConfig] = useState<SourceConfig | null>(() => {
-    // Restore source config for source-detail view
     if (canRestoreDeep && initialIntegrationId) {
       const integration = IntegrationRegistry.getAll().find(i => i.id === initialIntegrationId);
       if (integration) {
@@ -122,6 +115,8 @@ export default function IntegracionesClient({
     oracle: statusData.oracle, mysql: statusData.mysql, postgresql: statusData.postgresql,
     supabase: statusData.supabase, dynamodb: statusData.dynamodb, sqlserver: statusData.sqlserver,
     cloudflare: statusData.cloudflare, hubspot: statusData.hubspot, figma: statusData.figma,
+    // 🆕 v5.4
+    excel: statusData.excel, azure: statusData.azure,
   }), [statusData]);
 
   const connectedSources: ConnectedSource[] = useMemo(() => {
@@ -137,6 +132,8 @@ export default function IntegracionesClient({
           notion: 'Notion (OAuth)', microsoft: 'Microsoft 365 (OAuth)', calendar: 'Google Calendar (OAuth)',
           meta: 'Meta (OAuth)', shopify: 'Shopify (OAuth)', box: 'Box (OAuth)',
           cloudflare: 'Cloudflare (API)', hubspot: 'HubSpot (API)', figma: 'Figma (API)',
+          // 🆕 v5.4
+          excel: 'Microsoft Excel (OAuth/API)', azure: 'Microsoft Azure (OAuth/API)',
         };
         sources.push({
           id: `${integration.id}-${status.credentialId || 'default'}`,

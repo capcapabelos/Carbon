@@ -1,13 +1,16 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/modelmanager/newobject/SaveLocationStep.tsx
+// components/workspace/tabs/modelmanager/newobject/SaveLocationStep.tsx — v2
 // ═══════════════════════════════════════════════════════════════════
 // Step 5: Select project to save this object type and generated actions.
-// Uses ProjectLocationPicker for the browse modal.
+//
+// v2 FIX: ProjectLocationPicker rendered via portal-style fixed overlay
+//   with z-index: 2000 so it doesn't clip inside the wizard modal.
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import styles from '../modelmanager.module.css';
 import type { SaveLocation } from './CreateObjectWizard';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
@@ -31,6 +34,21 @@ export default function SaveLocationStep({ value, onChange, userId }: SaveLocati
     });
     setShowPicker(false);
   }, [onChange]);
+
+  // Render picker in a portal to document.body to avoid modal clipping
+  const pickerOverlay = showPicker && typeof document !== 'undefined'
+    ? createPortal(
+        <div style={{ position: 'fixed', inset: 0, zIndex: 2000 }}>
+          <ProjectLocationPicker
+            userId={userId}
+            onSelect={handleSelect}
+            onClose={() => setShowPicker(false)}
+            title="Select folder for object type"
+          />
+        </div>,
+        document.body,
+      )
+    : null;
 
   return (
     <>
@@ -67,7 +85,7 @@ export default function SaveLocationStep({ value, onChange, userId }: SaveLocati
         </button>
       </div>
 
-      {/* Permissions info (collapsible) */}
+      {/* Permissions info */}
       <div className={styles.locationPermissions}>
         <div className={styles.locationPermissionsHeader}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -80,15 +98,8 @@ export default function SaveLocationStep({ value, onChange, userId }: SaveLocati
         </div>
       </div>
 
-      {/* Picker modal */}
-      {showPicker && (
-        <ProjectLocationPicker
-          userId={userId}
-          onSelect={handleSelect}
-          onClose={() => setShowPicker(false)}
-          title="Select folder for object type"
-        />
-      )}
+      {/* Picker rendered in portal — OUTSIDE wizard modal */}
+      {pickerOverlay}
     </>
   );
 }

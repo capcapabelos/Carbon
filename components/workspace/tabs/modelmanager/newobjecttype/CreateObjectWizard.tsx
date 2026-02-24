@@ -1,8 +1,9 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/modelmanager/newobjecttype/CreateObjectWizard.tsx — v2
+// components/workspace/tabs/modelmanager/newobjecttype/CreateObjectWizard.tsx — v3
 // ═══════════════════════════════════════════════════════════════════
-// 5-step wizard matching Foundry:
-// 1) Datasource  2) Metadata  3) Properties  4) Actions  5) Save location
+// 4-step wizard (Actions step removed — actions are configured post-creation
+// via the Action Types conversation interface on the ObjectType view):
+// 1) Datasource  2) Metadata  3) Properties  4) Save location
 // Clean Foundry style, no emojis.
 // ═══════════════════════════════════════════════════════════════════
 
@@ -13,7 +14,6 @@ import styles from '../modelmanager.module.css';
 import DataSourceStep from './DataSourceStep';
 import MetadataStep from './MetadataStep';
 import PropertiesStep from './PropertiesStep';
-import ActionsStep from './ActionsStep';
 import SaveLocationStep from './SaveLocationStep';
 
 // ============================================================================
@@ -45,18 +45,6 @@ export interface PropertyDef {
   role: 'primary' | 'title' | null;
 }
 
-export interface ActionDef {
-  type: 'create' | 'modify' | 'delete';
-  name: string;
-  description: string;
-  enabled: boolean;
-}
-
-export interface ActionPermissions {
-  scope: 'organization' | 'group' | 'user';
-  scopeValue: string;
-}
-
 export interface SaveLocation {
   projectId: string;
   projectName: string;
@@ -68,8 +56,6 @@ export interface ObjectTypeConfig {
   source: SourceSelection;
   metadata: ObjectMetadata;
   properties: PropertyDef[];
-  actions: ActionDef[];
-  permissions: ActionPermissions;
   saveLocation: SaveLocation;
 }
 
@@ -88,8 +74,7 @@ const STEPS = [
   { id: 'datasource', label: 'Datasource', number: 1 },
   { id: 'metadata', label: 'Metadata', number: 2 },
   { id: 'properties', label: 'Properties', number: 3 },
-  { id: 'actions', label: 'Actions', number: 4 },
-  { id: 'location', label: 'Save location', number: 5 },
+  { id: 'location', label: 'Save location', number: 4 },
 ] as const;
 
 type StepId = typeof STEPS[number]['id'];
@@ -109,14 +94,6 @@ export default function CreateObjectWizard({
     name: '', pluralName: '', description: '', iconColor: '#2d72d2',
   });
   const [properties, setProperties] = useState<PropertyDef[]>([]);
-  const [actions, setActions] = useState<ActionDef[]>([
-    { type: 'create', name: '', description: 'Create a new record', enabled: true },
-    { type: 'modify', name: '', description: 'Modify properties of records', enabled: false },
-    { type: 'delete', name: '', description: 'Delete records and their properties', enabled: true },
-  ]);
-  const [permissions, setPermissions] = useState<ActionPermissions>({
-    scope: 'organization', scopeValue: '',
-  });
   const [saveLocation, setSaveLocation] = useState<SaveLocation | null>(null);
 
   const currentIdx = STEPS.findIndex(s => s.id === currentStep);
@@ -126,33 +103,26 @@ export default function CreateObjectWizard({
       case 'datasource': return !!source;
       case 'metadata': return metadata.name.trim().length > 0;
       case 'properties': return properties.some(p => p.enabled) && properties.some(p => p.role === 'primary');
-      case 'actions': return actions.some(a => a.enabled);
       case 'location': return !!saveLocation;
       default: return false;
     }
-  }, [currentStep, source, metadata, properties, actions, saveLocation]);
+  }, [currentStep, source, metadata, properties, saveLocation]);
 
-  const stepOrder: StepId[] = ['datasource', 'metadata', 'properties', 'actions', 'location'];
+  const stepOrder: StepId[] = ['datasource', 'metadata', 'properties', 'location'];
 
   const handleNext = useCallback(() => {
     const idx = stepOrder.indexOf(currentStep);
-    if (currentStep === 'properties') {
-      setActions(prev => prev.map(a => ({
-        ...a,
-        name: a.name || `${a.type.charAt(0).toUpperCase() + a.type.slice(1)} ${metadata.name}`,
-      })));
-    }
     if (idx < stepOrder.length - 1) {
       setCurrentStep(stepOrder[idx + 1]);
     } else if (source && saveLocation) {
       onComplete({
-        source, metadata,
+        source,
+        metadata,
         properties: properties.filter(p => p.enabled),
-        actions: actions.filter(a => a.enabled),
-        permissions, saveLocation,
+        saveLocation,
       });
     }
-  }, [currentStep, source, metadata, properties, actions, permissions, saveLocation, onComplete]);
+  }, [currentStep, source, metadata, properties, saveLocation, onComplete]);
 
   const handleBack = useCallback(() => {
     const idx = stepOrder.indexOf(currentStep);
@@ -210,7 +180,6 @@ export default function CreateObjectWizard({
               {currentStep === 'datasource' && <DataSourceStep value={source} onChange={setSource} showTip={showTips} onDismissTip={() => setShowTips(false)} userId={userId} />}
               {currentStep === 'metadata' && <MetadataStep value={metadata} onChange={setMetadata} sourceName={source?.datasetName || ''} showTip={showTips} onDismissTip={() => setShowTips(false)} />}
               {currentStep === 'properties' && <PropertiesStep value={properties} onChange={setProperties} datasetId={source?.datasetId || ''} showTip={showTips} onDismissTip={() => setShowTips(false)} />}
-              {currentStep === 'actions' && <ActionsStep actions={actions} onActionsChange={setActions} permissions={permissions} onPermissionsChange={setPermissions} objectName={metadata.name} showTip={showTips} onDismissTip={() => setShowTips(false)} />}
               {currentStep === 'location' && <SaveLocationStep value={saveLocation} onChange={setSaveLocation} userId={userId} />}
             </div>
 

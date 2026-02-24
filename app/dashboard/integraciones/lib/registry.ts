@@ -1,15 +1,16 @@
 // app/dashboard/integraciones/lib/registry.ts
 /**
- * Integrations Registry - v5.0
+ * Integrations Registry - v5.1
  * 
  * Incluye:
  * - 8 integraciones OAuth nativas (Gmail, Slack, Microsoft, Calendar, Drive, Shopify, Meta, Notion)
  * - 6 bases de datos con worker implementado (Oracle, MySQL, PostgreSQL, Supabase, SQL Server, DynamoDB)
- * - 4 nuevas integraciones: Box, Cloudflare, HubSpot, Figma
+ * - 4 integraciones v5.0: Box, Cloudflare, HubSpot, Figma
+ * - 2 integraciones v5.1: Microsoft Excel, Microsoft Azure
  * 
  * Consume CredentialRegistry para campos dinámicos de credenciales.
  * 
- * 🔥 v5.0: +Box, +Cloudflare, +HubSpot, +Figma
+ * 🔥 v5.1: +Microsoft Excel (OAuth2), +Microsoft Azure (OAuth2 + SharedKey)
  */
 
 import { CredentialRegistry } from '@/lib/nodes/credentials/registry';
@@ -31,6 +32,7 @@ export type IntegrationCategory =
   | 'productivity'
   | 'design'
   | 'infrastructure'
+  | 'spreadsheet'
   | 'other';
 
 export interface IntegrationDefinition {
@@ -65,6 +67,7 @@ export const CATEGORY_LABELS: Record<IntegrationCategory, string> = {
   productivity: '📝 Productividad',
   design: '🎨 Diseño',
   infrastructure: '🔧 Infraestructura',
+  spreadsheet: '📊 Spreadsheets',
   other: '📦 Otros',
 };
 
@@ -254,7 +257,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
   },
 
   // =========================================================================
-  // 🆕 NUEVAS INTEGRACIONES (4)
+  // v5.0 INTEGRACIONES (4)
   // =========================================================================
 
   // CLOUD STORAGE — Box (OAuth2 redirect)
@@ -307,6 +310,36 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     connectPath: '/api/integrations/figma/connect',
     requiresSetup: true,
   },
+
+  // =========================================================================
+  // 🆕 v5.1 INTEGRACIONES (2)
+  // =========================================================================
+
+  // SPREADSHEET — Microsoft Excel (OAuth2, extends microsoftOAuth2Api)
+  {
+    id: 'excel',
+    name: 'Microsoft Excel',
+    description: 'Hojas de cálculo, tablas y datos de Excel Online vía Microsoft Graph.',
+    logo: '/logos/excel.svg',
+    category: 'spreadsheet',
+    type: 'polling',
+    credentialType: 'microsoftExcelOAuth2Api',
+    connectPath: '/api/integrations/excel/connect',
+    requiresSetup: true,
+  },
+
+  // INFRASTRUCTURE — Microsoft Azure (OAuth2 Monitor + CosmosDB SharedKey)
+  {
+    id: 'azure',
+    name: 'Microsoft Azure',
+    description: 'Azure Monitor, Cosmos DB y servicios cloud de Microsoft.',
+    logo: '/logos/azure.svg',
+    category: 'infrastructure',
+    type: 'polling',
+    credentialType: 'microsoftAzureMonitorOAuth2Api',
+    connectPath: '/api/integrations/azure/connect',
+    requiresSetup: true,
+  },
 ];
 
 // ============================================================================
@@ -347,17 +380,15 @@ class IntegrationRegistryClass {
   }
 
   /**
-   * 🔥 Obtiene los campos de credenciales desde CredentialRegistry
+   * Obtiene los campos de credenciales desde CredentialRegistry
    * Intenta múltiples variantes del nombre de credencial
    */
   getCredentialFields(integrationId: string) {
     const integration = this.getById(integrationId);
     if (!integration) return [];
     
-    // Intentar obtener campos con el credentialType directo
     let fields = CredentialRegistry.getFieldsForCredential(integration.credentialType);
     
-    // Si no encuentra, intentar con variantes comunes
     if (fields.length === 0) {
       const variants = [
         integration.credentialType,
@@ -376,9 +407,6 @@ class IntegrationRegistryClass {
     return fields;
   }
 
-  /**
-   * Verifica si la credencial existe en CredentialRegistry
-   */
   hasCredentialType(integrationId: string): boolean {
     const integration = this.getById(integrationId);
     if (!integration) return false;

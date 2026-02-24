@@ -2,11 +2,12 @@
 /**
  * Estado de TODAS las integraciones
  * 
+ * v3.1: +Excel, +Azure
  * v3.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
  * 
  * Lee de DOS tablas:
- * - api_connections → OAuth services (11)
- * - user_credentials → Credential services (9)
+ * - api_connections → OAuth services
+ * - user_credentials → Credential services
  */
 
 import { NextResponse } from 'next/server';
@@ -31,7 +32,7 @@ const OAUTH_SERVICES = [
   'drive',
   'notion',
   'slack',
-  // 🆕 OAuth2 redirect
+  // OAuth2 redirect
   'box',
   'salesforce',
   'quickbooks',
@@ -45,10 +46,13 @@ const CREDENTIAL_SERVICES = [
   'supabase',
   'sqlserver',
   'dynamodb',
-  // 🆕 API Token
+  // API Token
   'cloudflare',
   'hubspot',
   'figma',
+  // 🆕 v3.1: Microsoft Excel + Azure
+  'excel',
+  'azure',
 ];
 
 const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];
@@ -96,7 +100,6 @@ export async function GET(request: Request) {
     // 1. FETCH OAUTH SERVICES from api_connections
     // ================================================================
     
-    // Mapeo para buscar en DB: la DB puede tener nombres legacy
     const DB_TO_API_MAP: Record<string, string> = {
       'facebook': 'meta',
     };
@@ -105,7 +108,6 @@ export async function GET(request: Request) {
       'meta': 'facebook',
     };
     
-    // Construir lista de service_types para buscar en DB
     const dbServiceTypes = OAUTH_SERVICES.map(s => API_TO_DB_MAP[s] || s);
     
     const { data: oauthConnections, error: oauthError } = await supabase
@@ -118,11 +120,8 @@ export async function GET(request: Request) {
       console.error('[Status All] Error fetching OAuth connections:', oauthError);
     }
 
-    // Procesar OAuth connections
     for (const conn of oauthConnections || []) {
       let serviceType = conn.service_type;
-      
-      // Mapear de DB a API (facebook → meta)
       serviceType = DB_TO_API_MAP[serviceType] || serviceType;
       
       if (!OAUTH_SERVICES.includes(serviceType)) continue;
@@ -154,7 +153,6 @@ export async function GET(request: Request) {
       console.error('[Status All] Error fetching credentials:', credError);
     }
 
-    // Procesar credentials
     for (const cred of credentials || []) {
       const serviceType = cred.service_type;
       

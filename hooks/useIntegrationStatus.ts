@@ -2,11 +2,12 @@
 /**
  * Hook para obtener el estado de TODAS las integraciones
  * 
+ * v3.1: +Excel, +Azure
  * v3.0: +Box, +Cloudflare, +HubSpot, +Figma
  * 
  * Lee del endpoint /api/integrations/status/all que consulta:
  * - api_connections → OAuth services (9: 8 originales + box)
- * - user_credentials → Credential services (9: 6 databases + cloudflare, hubspot, figma)
+ * - user_credentials → Credential services (11: 6 databases + cloudflare, hubspot, figma + excel, azure)
  */
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
@@ -44,13 +45,14 @@ interface APIStatusResponse {
 // OAuth services (api_connections)
 const OAUTH_SERVICES = [
   'gmail', 'shopify', 'notion', 'meta', 'drive', 'outlook', 'calendar', 'slack',
-  'box',  // 🆕
+  'box',
 ] as const;
 
 // Credential services (user_credentials)
 const CREDENTIAL_SERVICES = [
   'oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb',
-  'cloudflare', 'hubspot', 'figma',  // 🆕
+  'cloudflare', 'hubspot', 'figma',
+  'excel', 'azure',  // 🆕 v3.1
 ] as const;
 
 // ============================================================================
@@ -80,7 +82,7 @@ export function useIntegrationStatus(userId: string | null | undefined) {
   const [calendar, setCalendar] = useState<IntegrationStatus>(createDefaultStatus());
   const [slack, setSlack] = useState<IntegrationStatus>(createDefaultStatus());
 
-  // 🆕 OAuth redirect services
+  // OAuth redirect services
   const [box, setBox] = useState<IntegrationStatus>(createDefaultStatus());
 
   // ── Credential services (databases) ──
@@ -91,10 +93,14 @@ export function useIntegrationStatus(userId: string | null | undefined) {
   const [sqlserver, setSqlserver] = useState<IntegrationStatus>(createDefaultStatus());
   const [dynamodb, setDynamodb] = useState<IntegrationStatus>(createDefaultStatus());
 
-  // 🆕 API Token credential services
+  // API Token credential services
   const [cloudflare, setCloudflare] = useState<IntegrationStatus>(createDefaultStatus());
   const [hubspot, setHubspot] = useState<IntegrationStatus>(createDefaultStatus());
   const [figma, setFigma] = useState<IntegrationStatus>(createDefaultStatus());
+
+  // 🆕 v3.1: Microsoft Excel + Azure
+  const [excel, setExcel] = useState<IntegrationStatus>(createDefaultStatus());
+  const [azure, setAzure] = useState<IntegrationStatus>(createDefaultStatus());
 
   const [refreshCount, setRefreshCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -109,7 +115,7 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     outlook: setMicrosoft,  // API devuelve 'outlook', mapeamos a 'microsoft'
     calendar: setCalendar,
     slack: setSlack,
-    // 🆕 OAuth
+    // OAuth
     box: setBox,
     // Databases
     oracle: setOracle,
@@ -118,10 +124,13 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     supabase: setSupabaseDb,
     sqlserver: setSqlserver,
     dynamodb: setDynamodb,
-    // 🆕 API Token
+    // API Token
     cloudflare: setCloudflare,
     hubspot: setHubspot,
     figma: setFigma,
+    // 🆕 v3.1
+    excel: setExcel,
+    azure: setAzure,
   };
 
   const refetch = useCallback(() => {
@@ -197,7 +206,7 @@ export function useIntegrationStatus(userId: string | null | undefined) {
   const stats = useMemo(() => {
     const oauthStates = [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, box];
     const dbStates = [oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb];
-    const tokenStates = [cloudflare, hubspot, figma];
+    const tokenStates = [cloudflare, hubspot, figma, excel, azure];
     
     const oauthConnected = oauthStates.filter(s => s.connected === 'connected').length;
     const databasesConnected = dbStates.filter(s => s.connected === 'connected').length;
@@ -213,7 +222,7 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     };
   }, [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, box,
       oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb,
-      cloudflare, hubspot, figma]);
+      cloudflare, hubspot, figma, excel, azure]);
 
   // Helper: isConnected
   const isConnected = useCallback((service: string): boolean => {
@@ -223,11 +232,12 @@ export function useIntegrationStatus(userId: string | null | undefined) {
       box,
       oracle, mysql, postgresql, supabase: supabaseDb, sqlserver, dynamodb,
       cloudflare, hubspot, figma,
+      excel, azure,
     };
     return statusMap[service]?.connected === 'connected';
   }, [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, box,
       oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb,
-      cloudflare, hubspot, figma]);
+      cloudflare, hubspot, figma, excel, azure]);
 
   // Helper: getStatus
   const getStatus = useCallback((service: string): IntegrationStatus => {
@@ -237,11 +247,12 @@ export function useIntegrationStatus(userId: string | null | undefined) {
       box,
       oracle, mysql, postgresql, supabase: supabaseDb, sqlserver, dynamodb,
       cloudflare, hubspot, figma,
+      excel, azure,
     };
     return statusMap[service] || createDefaultStatus(false);
   }, [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, box,
       oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb,
-      cloudflare, hubspot, figma]);
+      cloudflare, hubspot, figma, excel, azure]);
 
   return {
     // OAuth services (original)
@@ -254,7 +265,7 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     calendar,
     slack,
     
-    // 🆕 OAuth redirect services
+    // OAuth redirect services
     box,
     
     // Credential services (databases)
@@ -265,10 +276,14 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     sqlserver,
     dynamodb,
     
-    // 🆕 API Token credential services
+    // API Token credential services
     cloudflare,
     hubspot,
     figma,
+    
+    // 🆕 v3.1
+    excel,
+    azure,
     
     // Helpers
     refetch,

@@ -1,12 +1,12 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/NodeTab.tsx — v3.1
+// components/workspace/tabs/node/NodeTab.tsx — v3.3
 //
-// v3.1 changes:
-//   - sessionStorage persistence for view, homeTab, exploreTab, activeGraphId
-//   - On refresh, restores to same view (home/explore/editor)
-//   - If editor was active, restores the graph after graphs load
-//   - deepState from WorkspaceShell takes priority over session
-//   - All v3 features preserved (deep navigation, temp graphs)
+// v3.3 changes:
+//   - FIX: deep navigation race condition — deepState was lost before
+//     userId loaded from Clerk. Now captured in pendingDeepState ref
+//     immediately on arrival, consumed only when userId is ready.
+//   - DEBUG console.log in deep nav effect (remove after confirming fix)
+//   - All v3.2 features preserved
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
@@ -125,7 +125,8 @@ export default function NodeTab() {
   const { currentView } = ws;
 
   const savedNav = useRef(restoreNodeTabNav());
-  const hasDeepState = !!(currentView as any)?.deepState?.graphData;
+  const ds0 = (currentView as any)?.deepState;
+  const hasDeepState = !!(ds0?.graphData || ds0?.graphId);
 
   const [view, setView] = useState<View>(
     hasDeepState ? 'home' : (savedNav.current?.view || 'home')
@@ -137,12 +138,18 @@ export default function NodeTab() {
   const [exploreTab, setExploreTab] = useState<ExploreTab>(savedNav.current?.exploreTab || 'graphs');
 
   const [activeGraph, setActiveGraph] = useState<NodeGraph | null>(null);
-  const [tempGraph, setTempGraph] = useState<{ id: string; name: string; graph_data: any } | null>(null);
+  const [tempGraph, setTempGraph] = useState<{ id: string; name: string; graph_data: any; linkBuilderMode?: boolean; linkBuilderSourceNode?: any } | null>(null);
+  const [savedFileId, setSavedFileId] = useState<string | null>(null);
 
   const pendingGraphId = useRef<string | null>(
     hasDeepState ? null : (savedNav.current?.activeGraphId || null)
   );
   const deepNavConsumed = useRef<string | null>(null);
+
+  // v3.3: Capture deepState immediately so it survives currentView reference changes.
+  // Fixes race condition where Clerk's userId arrives AFTER currentView.deepState
+  // has been cleared by WorkspaceShell re-renders.
+  const pendingDeepState = useRef<Record<string, any> | null>(null);
 
   // ── Persist ──
   useEffect(() => {
@@ -165,28 +172,91 @@ export default function NodeTab() {
   // ── Restore graph from session after graphs load ──
   useEffect(() => {
     if (!pendingGraphId.current || isLoading) return;
-    // Graphs finished loading — try to find the saved graph
     const found = graphs.find(g => g.id === pendingGraphId.current);
     if (found) {
       setActiveGraph(found);
       setView('editor');
     } else {
-      // Graph not found (deleted, or zero graphs) — fall back to home
       setView('home');
     }
     pendingGraphId.current = null;
   }, [isLoading, graphs]);
 
-  // ── Deep nav ──
+  // v3.3: Capture deepState into ref as soon as it arrives (before userId may be ready)
   useEffect(() => {
-    if (deepNavConsumed.current === currentView.id) return;
-    const ds = (currentView as any).deepState as Record<string, any> | undefined;
-    if (!ds?.graphData) return;
-    const gd = ds.graphData;
-    setTempGraph({ id: `temp-${Date.now()}`, name: gd.name || 'Temporary Graph', graph_data: { nodes: gd.nodes || [], edges: gd.edges || [], viewport: gd.viewport || { x: 0, y: 0, zoom: 1 } } });
-    setActiveGraph(null); setView('editor');
-    deepNavConsumed.current = currentView.id;
+    const ds = (currentView as any)?.deepState as Record<string, any> | undefined;
+    if (ds && (ds.graphId || ds.graphData)) {
+      pendingDeepState.current = ds;
+    }
   }, [currentView]);
+
+  // ── Deep nav (graphId from ProjectDetailView, graphData/linkBuilderMode from ObjectView) ──
+  useEffect(() => {
+    // ── DEBUG: remove after confirming fix ──
+    const dsLive = (currentView as any)?.deepState;
+    const dsRef = pendingDeepState.current;
+    console.log('[NodeTab] deep nav check:', {
+      dsLive: dsLive ? Object.keys(dsLive) : null,
+      dsRef: dsRef ? Object.keys(dsRef) : null,
+      userId: userId || '(empty)',
+      consumed: deepNavConsumed.current,
+      viewId: currentView.id,
+    });
+    // ── END DEBUG ──
+
+    // Use live deepState if available, fall back to captured ref
+    const ds = (currentView as any)?.deepState as Record<string, any> | undefined
+      || pendingDeepState.current;
+    if (!ds) return;
+
+    // Content-based key so different graphIds/graphData are not blocked
+    const deepNavKey = ds.graphId
+      ? `gid-${ds.graphId}`
+      : ds.graphData
+        ? `gdata-${currentView.id}`
+        : null;
+    if (!deepNavKey || deepNavConsumed.current === deepNavKey) return;
+    if (!userId) return; // Safe to bail — deepState is preserved in pendingDeepState ref
+    deepNavConsumed.current = deepNavKey;
+    pendingDeepState.current = null; // Consumed — clear ref
+
+    // ── Case A: graphId — open existing graph from API ──
+    if (ds.graphId) {
+      (async () => {
+        try {
+          const res = await fetch(`/api/node/graphs?userId=${userId}&id=${ds.graphId}`);
+          if (!res.ok) throw new Error('Graph not found');
+          const data = await res.json();
+          const graph = data.graph || data.graphs?.[0];
+          if (!graph) throw new Error('Graph data missing');
+          setActiveGraph(graph);
+          setTempGraph(null);
+          setSavedFileId(null);
+          setView('editor');
+        } catch (err: any) {
+          console.error('[NodeTab] Deep nav graphId failed:', err);
+          toast.error(`Failed to open graph: ${err.message}`);
+          setView('home');
+        }
+      })();
+      return;
+    }
+
+    // ── Case B: graphData — temp graph (linkBuilderMode) ──
+    if (ds.graphData) {
+      const gd = ds.graphData;
+      setTempGraph({
+        id: `temp-${Date.now()}`,
+        name: gd.name || 'Temporary Graph',
+        graph_data: { nodes: gd.nodes || [], edges: gd.edges || [], viewport: gd.viewport || { x: 0, y: 0, zoom: 1 } },
+        linkBuilderMode: ds.linkBuilderMode || false,
+        linkBuilderSourceNode: ds.linkBuilderSourceNode || null,
+      });
+      setActiveGraph(null);
+      setSavedFileId(null);
+      setView('editor');
+    }
+  }, [currentView, userId]);
 
   // ── Handlers ──
   const handleNewExploration = useCallback(async () => {
@@ -194,13 +264,37 @@ export default function NodeTab() {
     try {
       const name = `Node graph - ${new Date().toISOString().replace('T', ' ').substring(0, 19)}`;
       const res = await fetch('/api/node/graphs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, name }) });
-      if (res.ok) { const data = await res.json(); setActiveGraph(data.graph); setTempGraph(null); setView('editor'); loadGraphs(); }
+      if (res.ok) { const data = await res.json(); setActiveGraph(data.graph); setTempGraph(null); setSavedFileId(null); setView('editor'); loadGraphs(); }
     } catch { toast.error('Failed to create graph'); }
   }, [userId, loadGraphs]);
 
-  const handleOpenGraph = useCallback((graph: NodeGraph) => { setActiveGraph(graph); setTempGraph(null); setView('editor'); }, []);
-  const handleGraphSaved = useCallback((updated: any) => { setGraphs(prev => prev.map(g => g.id === updated.id ? { ...g, ...updated } : g)); }, []);
-  const handleEditorBack = useCallback(() => { setView('home'); setActiveGraph(null); setTempGraph(null); loadGraphs(); }, [loadGraphs]);
+  const handleOpenGraph = useCallback((graph: NodeGraph) => {
+    setActiveGraph(graph);
+    setTempGraph(null);
+    setSavedFileId(null);
+    setView('editor');
+  }, []);
+
+  const handleEditorBack = useCallback(() => {
+    setView('home');
+    setActiveGraph(null);
+    setTempGraph(null);
+    setSavedFileId(null);
+    loadGraphs();
+  }, [loadGraphs]);
+
+  const handleGraphSaved = useCallback((updated: any) => {
+    if (tempGraph && updated.id && !updated.id.startsWith('temp-')) {
+      setActiveGraph(updated);
+      setTempGraph(null);
+    }
+    setGraphs(prev => {
+      const exists = prev.some(g => g.id === updated.id);
+      if (exists) return prev.map(g => g.id === updated.id ? { ...g, ...updated } : g);
+      return [updated, ...prev];
+    });
+    loadGraphs();
+  }, [tempGraph, loadGraphs]);
 
   const filteredGraphs = useMemo(() => {
     let list = graphs.filter(g => !g.is_template);
@@ -225,7 +319,6 @@ export default function NodeTab() {
 
   // ═══ EDITOR ═══
   if (view === 'editor') {
-    // Still loading graphs with a pending restore — show loading
     if (isLoading && pendingGraphId.current) {
       return (
         <div className={styles.container}>
@@ -251,7 +344,19 @@ export default function NodeTab() {
       );
     }
 
-    return <GraphEditor graph={editorGraph} userId={userId} onBack={handleEditorBack} onSave={handleGraphSaved} onMaterialize={(data) => { ws.navigateTo({ type: 'model', label: 'Model Manager', deepState: { materialize: data } }); }} />;
+    return (
+      <GraphEditor
+        graph={editorGraph}
+        userId={userId}
+        onBack={handleEditorBack}
+        onSave={handleGraphSaved}
+        onMaterialize={(data) => { ws.navigateTo({ type: 'model', label: 'Model Manager', deepState: { materialize: data } }); }}
+        linkBuilderMode={tempGraph?.linkBuilderMode}
+        linkBuilderSourceNode={tempGraph?.linkBuilderSourceNode}
+        isTemporary={!!tempGraph}
+        fileId={savedFileId}
+      />
+    );
   }
 
   // ═══ EXPLORE ═══

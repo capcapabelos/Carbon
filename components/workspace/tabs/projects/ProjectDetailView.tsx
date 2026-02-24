@@ -10,6 +10,12 @@
  *   File refs     → file references list
  *   External refs → external links list
  *   Trash         → trashed files with restore + permanent delete
+ *
+ * Clickable file types:
+ *   folder      → navigate into folder
+ *   graph       → open in Node tab editor
+ *   object_type → open in Model Manager (ObjectTypeView)
+ *   object      → open in Model Manager (ObjectTypeView → specific object)
  */
 
 'use client';
@@ -49,7 +55,7 @@ export interface ProjectFile {
   user_id: string;
   parent_id: string | null;
   name: string;
-  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'notebook' | 'object_type';
+  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'notebook' | 'object_type' | 'object' | 'graph';
   size_bytes: number;
   tags: string[];
   url: string;
@@ -103,6 +109,10 @@ function FileTypeIcon({ type }: { type: string }) {
       return <svg className={`${styles.pdFileIcon} ${styles.pdLinkIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>;
     case 'object_type':
       return <svg className={`${styles.pdFileIcon} ${styles.pdObjectTypeIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /><path d="M2.5 5.75L9 9.5l6.5-3.75" /><path d="M9 16V9.5" /></svg>;
+    case 'object':
+      return <svg className={`${styles.pdFileIcon}`} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.4"><circle cx="9" cy="9" r="6" /><circle cx="9" cy="9" r="2" fill="rgba(45,114,210,0.15)" /></svg>;
+    case 'graph':
+      return <svg className={`${styles.pdFileIcon}`} width="18" height="18" viewBox="0 0 20 20" fill="none" strokeWidth="1.3" strokeLinecap="round"><circle cx="6" cy="10" r="2.5" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><circle cx="14" cy="5" r="2.5" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><circle cx="14" cy="15" r="2.5" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><path d="M8.3 8.8L11.7 6.2M8.3 11.2L11.7 13.8" stroke="#2d72d2" /></svg>;
     default:
       return <svg className={`${styles.pdFileIcon} ${styles.pdFileIcon2}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M6 6h6M6 9h6M6 12h3" /></svg>;
   }
@@ -122,6 +132,11 @@ function SidebarIcon({ type }: { type: string }) {
   }
 }
 
+/** Determine if a file type is clickable (navigable) */
+function isClickableType(type: string): boolean {
+  return ['folder', 'graph', 'object_type', 'object'].includes(type);
+}
+
 // ============================================================================
 // COMPONENT
 // ============================================================================
@@ -129,7 +144,8 @@ function SidebarIcon({ type }: { type: string }) {
 export default function ProjectDetailView({
   project, userId, initialFolderId, onBack, onRefresh,
 }: ProjectDetailViewProps) {
-  const { trackRecent } = useWorkspace();
+  const ws = useWorkspace();
+  const { trackRecent } = ws;
   const [sidebarSection, setSidebarSection] = useState<SidebarSection>('files');
   const [files, setFiles] = useState<ProjectFile[]>([]);
   const [pinnedFiles, setPinnedFiles] = useState<ProjectFile[]>([]);
@@ -231,8 +247,6 @@ export default function ProjectDetailView({
      if (!initialFolderId || initialFolderHandled.current) return;
      initialFolderHandled.current = true;
 
-     // Walk the parent_id chain upward to build the FULL breadcrumb path
-     // e.g. Sources → Detected Objects (not just Detected Objects)
      (async () => {
        try {
          const chain: Array<{ id: string; name: string }> = [];
@@ -245,7 +259,6 @@ export default function ProjectDetailView({
   if (!resp.ok) break;
   const data: any = await resp.json();
            chain.unshift({ id: currentId, name: data.folderName || 'Folder' });
-           // Walk up to the parent folder (null = reached project root)
            currentId = data.folderParentId || null;
          }
 
@@ -261,7 +274,7 @@ export default function ProjectDetailView({
       case 'autosaved': fetchSection('autosaved'); break;
       case 'file-refs': fetchSection('file_ref'); break;
       case 'ext-refs': fetchSection('ext_ref'); break;
-      case 'references': fetchSection('file_ref'); break; // Shows overview
+      case 'references': fetchSection('file_ref'); break;
     }
   }, [sidebarSection, fetchSection]);
 
@@ -270,7 +283,6 @@ export default function ProjectDetailView({
     if (action.type === 'upload') { fileInputRef.current?.click(); return; }
 
     if (action.type === 'link') {
-      // Links still use a mini flow (can't do inline)
       const name = prompt('Link name:') || '';
       if (!name) return;
       const url = prompt('URL:') || '';
@@ -286,12 +298,10 @@ export default function ProjectDetailView({
       return;
     }
 
-    // For folder, dataset, notebook → show inline editable row
     setInlineCreate({ type: action.type });
     setInlineName(action.type === 'folder' ? '' : '');
     setInlineError('');
     setShowNewDropdown(false);
-    // Auto-focus after render
     setTimeout(() => inlineInputRef.current?.focus(), 50);
   }, [userId, project.id, currentParentId, fetchFiles]);
 
@@ -299,7 +309,6 @@ export default function ProjectDetailView({
   const handleInlineConfirm = useCallback(async () => {
     if (!inlineCreate || !inlineName.trim()) return;
 
-    // Check for duplicate name
     const duplicate = files.some(f => f.name.toLowerCase() === inlineName.trim().toLowerCase());
     if (duplicate) {
       setInlineError(`A file or folder named "${inlineName.trim()}" already exists. Please enter a unique name.`);
@@ -345,7 +354,6 @@ export default function ProjectDetailView({
   const handleRenameConfirm = useCallback(async () => {
     if (!renamingFileId || !renameValue.trim()) return;
 
-    // Check duplicate
     const duplicate = files.some(f => f.id !== renamingFileId && f.name.toLowerCase() === renameValue.trim().toLowerCase());
     if (duplicate) {
       toast.error(`"${renameValue.trim()}" already exists`);
@@ -370,15 +378,13 @@ export default function ProjectDetailView({
     setRenameValue('');
   }, []);
 
-  // ── Navigation ──
+  // ── Navigation: open folder ──
   const handleOpenFolder = useCallback((file: ProjectFile) => {
     if (file.type === 'folder') {
       setFolderStack(prev => {
-        // Prevent duplicate entries (fixes duplicate key warning)
         if (prev.some(f => f.id === file.id)) return prev;
         return [...prev, { id: file.id, name: file.name }];
       });
-      // Track in recents AFTER state update (not inside updater)
       setTimeout(() => {
         setFolderStack(current => {
           const pathParts = ['Files', project.name, ...current.map(f => f.name)];
@@ -390,11 +396,82 @@ export default function ProjectDetailView({
             color: '#E8A838',
             nav: { viewType: 'files', viewLabel: 'Files', deepState: { projectId: project.id, folderId: file.id, folderStack: current } },
           });
-          return current; // Don't change state, just read it
+          return current;
         });
       }, 0);
     }
   }, [project.name, project.id, trackRecent]);
+
+  // ── Navigation: open non-folder file types ──
+  const handleOpenFile = useCallback((file: ProjectFile) => {
+    // ── Graph → Node tab editor ──
+    if (file.type === 'graph') {
+      // source_id is the primary reference; metadata.node_graph_id is secondary
+      const graphId = file.source_id || file.metadata?.node_graph_id;
+      if (!graphId) {
+        toast.error('Graph reference not found — no source_id or metadata.node_graph_id');
+        return;
+      }
+      ws.navigateTo({
+        type: 'graph',
+        label: 'Node',
+        deepState: { graphId, graphName: file.name },
+      });
+      return;
+    }
+
+    // ── Object type → Model Manager (ObjectTypeView) ──
+    if (file.type === 'object_type') {
+      // source_id is primary; metadata.object_type_id or .objectTypeId is secondary
+      const objectTypeId = file.source_id || file.metadata?.object_type_id || file.metadata?.objectTypeId;
+      if (!objectTypeId) {
+        toast.error('Object type reference not found — no source_id or metadata');
+        return;
+      }
+      ws.navigateTo({
+        type: 'model',
+        label: 'Model',
+        deepState: { objectTypeId },
+      });
+      return;
+    }
+
+    // ── Object → Model Manager (ObjectTypeView → specific object) ──
+    if (file.type === 'object') {
+      // For objects we need both the type ID and the object ID
+      // Support both snake_case (new) and camelCase (legacy) metadata keys
+      const objectTypeId = file.metadata?.object_type_id || file.metadata?.objectTypeId;
+      const objectId = file.source_id || file.metadata?.object_id || file.metadata?.objectId;
+      if (!objectTypeId || !objectId) {
+        // Fallback: if we only have source_id, try to navigate to model tab
+        // and let it figure out the type from the object
+        if (objectId && !objectTypeId) {
+          toast.error('Missing object type reference — cannot determine which type this object belongs to');
+          return;
+        }
+        toast.error('Object reference not found — no source_id or metadata');
+        return;
+      }
+      ws.navigateTo({
+        type: 'model',
+        label: 'Model',
+        deepState: {
+          objectTypeId,
+          objectId,
+          objectName: file.name,
+        },
+      });
+      return;
+    }
+
+    // ── Link → open URL in new tab ──
+    if (file.type === 'link' && file.url) {
+      window.open(file.url, '_blank', 'noopener');
+      return;
+    }
+
+    // Future: dataset → preview, page → editor, notebook → notebook view, etc.
+  }, [ws]);
 
   const handleBreadcrumbClick = useCallback((index: number) => {
     if (index < 0) setFolderStack([]);
@@ -425,7 +502,7 @@ export default function ProjectDetailView({
     } catch { toast.error('Failed'); }
   }, [userId, fetchFiles, fetchPinned, currentParentId]);
 
-  // ── Delete file (trash) — no browser confirm ──
+  // ── Delete file (trash) ──
   const handleDeleteFile = useCallback(async (fileId: string) => {
     try {
       await fetch(`/api/projects?userId=${userId}&id=${fileId}&type=file`, { method: 'DELETE' });
@@ -435,12 +512,15 @@ export default function ProjectDetailView({
     } catch { toast.error('Failed'); }
   }, [userId, fetchFiles, fetchPinned, currentParentId]);
 
-  // ── Context menu actions (after all dependencies are declared) ──
+  // ── Context menu actions ──
   const handleContextAction = useCallback(async (action: ContextAction, file: ContextMenuFile) => {
     switch (action) {
       case 'open': {
         const f = files.find(x => x.id === file.id);
-        if (f && f.type === 'folder') handleOpenFolder(f);
+        if (f) {
+          if (f.type === 'folder') handleOpenFolder(f);
+          else handleOpenFile(f);
+        }
         break;
       }
       case 'rename':
@@ -466,7 +546,7 @@ export default function ProjectDetailView({
         handleDeleteFile(file.id);
         break;
     }
-  }, [files, handleOpenFolder, project.id, handleTogglePin, handleDeleteFile]);
+  }, [files, handleOpenFolder, handleOpenFile, project.id, handleTogglePin, handleDeleteFile]);
 
   // ── Restore from trash ──
   const handleRestore = useCallback(async (fileId: string) => {
@@ -775,8 +855,13 @@ export default function ProjectDetailView({
                       {sortedFiles.map(file => (
                         <tr
                           key={file.id}
-                          onClick={() => file.type === 'folder' && !renamingFileId ? handleOpenFolder(file) : null}
+                          onClick={() => {
+                            if (renamingFileId) return;
+                            if (file.type === 'folder') handleOpenFolder(file);
+                            else handleOpenFile(file);
+                          }}
                           onContextMenu={(e) => handleContextMenu(e, file)}
+                          style={{ cursor: isClickableType(file.type) ? 'pointer' : undefined }}
                         >
                           <td>
                             <div className={styles.pdFileName}>

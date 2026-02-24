@@ -1,28 +1,13 @@
 // lib/workers/polling/polling-scheduler.ts
 /**
- * Polling Scheduler v4.1 — "Million Users" Edition + Direct Postgres
+ * Polling Scheduler v4.2 — +Excel, +Azure
  *
- * v4.1 CHANGES:
- * - REPLACED supabaseAdmin with workerDb for scheduler hot path:
- *   fetchDueCredentials(), enqueueAndScheduleNext(), initializeNextSyncTimestamps(),
- *   scheduleNextSync(). These run every tick and benefit from direct pg pool.
- * - KEPT supabaseAdmin for manual triggers (triggerDiscovery, triggerFullSync)
- *   because those are called from API routes, not the scheduler loop.
- *   At scale, manual triggers are rare (user clicks a button) vs scheduler
- *   queries that run every 5 minutes.
+ * v4.2 CHANGES:
+ * - Added excel + azure to DEFAULT_POLL_INTERVALS and SERVICE_QUEUE_MAP
+ * - Both are CREDENTIAL_SERVICE_TYPES (not OAuth polling)
  *
- * v4.0 CHANGES:
- * - Indexed cursor query: WHERE next_sync_at <= NOW() LIMIT 100
- * - Distributed lock via Redis (getSchedulerConnection)
- * - Jitter on next_sync_at to spread load
- * - Batch limit (anti-stampede)
- *
- * ARCHITECTURE:
- * ┌─────────────────────────────────────────────────────────────────┐
- * │ v3 (before): Full table scan every tick → O(n) → 💀 at scale  │
- * │ v4 (after):  Indexed cursor query → O(1) → ✅ at any scale    │
- * │ v4.1: Same architecture, direct pg instead of HTTP/PostgREST   │
- * └─────────────────────────────────────────────────────────────────┘
+ * v4.1: REPLACED supabaseAdmin with workerDb for scheduler hot path
+ * v4.0: Indexed cursor query, distributed lock, jitter, batch limit
  */
 
 import { Queue } from 'bullmq';
@@ -45,6 +30,9 @@ const DEFAULT_POLL_INTERVALS: Record<string, number> = {
   oracle: 30, mysql: 30, postgresql: 30, supabase: 30, sqlserver: 30,
   dynamodb: 30, box: 30, cloudflare: 30, hubspot: 30, figma: 60,
   notion: 45, drive: 30,
+  // 🆕 v4.2
+  excel: 30,
+  azure: 30,
 };
 
 const SERVICE_QUEUE_MAP: Record<string, string> = {
@@ -52,6 +40,9 @@ const SERVICE_QUEUE_MAP: Record<string, string> = {
   supabase: 'supabase-polling', sqlserver: 'sqlserver-polling', dynamodb: 'dynamodb-polling',
   box: 'box-polling', cloudflare: 'cloudflare-polling', hubspot: 'hubspot-polling',
   figma: 'figma-polling', notion: 'notion-polling', drive: 'drive-polling',
+  // 🆕 v4.2
+  excel: 'excel-polling',
+  azure: 'azure-polling',
 };
 
 const OAUTH_POLLING_SERVICES = new Set(['notion', 'drive']);
@@ -116,7 +107,7 @@ function computeNextSyncAt(intervalMinutes: number): Date {
 // ============================================================================
 
 interface DueItem {
-  id?: string;             // credential ID (for user_credentials)
+  id?: string;
   userId: string;
   serviceType: string;
   source: 'credential' | 'connection';
@@ -127,11 +118,9 @@ async function fetchDueCredentials(): Promise<DueItem[]> {
   const items: DueItem[] = [];
 
   try {
-    // 1. user_credentials with next_sync_at <= now
     const creds = await workerDb.getDueCredentials(BATCH_SIZE);
 
     for (const c of creds) {
-      // Get adaptive interval from metadata
       const meta = await workerDb.getCredentialMetadata(c.id);
       const interval = meta?.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
 
@@ -146,7 +135,6 @@ async function fetchDueCredentials(): Promise<DueItem[]> {
     workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Error fetching due credentials');
   }
 
-  // 2. api_connections (Notion, Drive)
   if (items.length < BATCH_SIZE) {
     try {
       const remaining = BATCH_SIZE - items.length;
@@ -154,7 +142,6 @@ async function fetchDueCredentials(): Promise<DueItem[]> {
 
       for (const c of conns) {
         if (OAUTH_POLLING_SERVICES.has(c.service_type)) {
-          // Get adaptive interval from connection data
           const connData = await workerDb.getApiConnection(c.user_id, c.service_type);
           const d = connData?.data ? (typeof connData.data === 'string' ? JSON.parse(connData.data) : connData.data) : {};
           const interval = d.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
@@ -191,13 +178,11 @@ async function enqueueAndScheduleNext(item: DueItem): Promise<boolean> {
       jobType: 'incremental_sync', triggeredAt: new Date().toISOString(),
     };
     if (item.source === 'credential') jobData.credentialId = item.id;
-    // Connections don't have an id — workers use userId to find the connection
 
     await queue.add(`${item.serviceType}-sync-${itemKey}`, jobData, {
       jobId, priority: 3, removeOnComplete: true,
     });
 
-    // Update next_sync_at
     const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
     if (item.source === 'credential') {
       await workerDb.setNextSyncAt('user_credentials', item.id!, nextSyncAt);
@@ -275,7 +260,6 @@ async function runSchedulerCycle(): Promise<{ checked: number; enqueued: number;
 export async function initializeNextSyncTimestamps(): Promise<number> {
   let initialized = 0;
 
-  // user_credentials without next_sync_at
   try {
     const { rows: creds } = await workerDb.query(
       `SELECT id, service_type, metadata
@@ -301,7 +285,6 @@ export async function initializeNextSyncTimestamps(): Promise<number> {
     workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Failed to init credential timestamps');
   }
 
-  // api_connections without next_sync_at
   try {
     const oauthServices = Array.from(OAUTH_POLLING_SERVICES);
     const { rows: conns } = await workerDb.query(
@@ -340,12 +323,6 @@ export async function initializeNextSyncTimestamps(): Promise<number> {
 // PUBLIC API: scheduleNextSync (v4.1: workerDb)
 // ============================================================================
 
-/**
- * Called by workers after completing a sync to set the next schedule.
- *
- * For credentials: pass the credential ID.
- * For connections: pass userId + serviceType (api_connections has no `id` column).
- */
 export async function scheduleNextSync(
   source: 'credential' | 'connection',
   idOrUserId: string,
@@ -381,7 +358,7 @@ export function startPollingScheduler(cronExpression: string = '*/5 * * * *'): v
   });
 
   schedulerTask = cron.schedule(cronExpression, () => { runSchedulerCycle(); }, { timezone: 'UTC' });
-  workerLogger.info({ cronExpression }, '⏰ Polling Scheduler started (v4.1 — indexed + direct pg)');
+  workerLogger.info({ cronExpression }, '⏰ Polling Scheduler started (v4.2 — +excel, +azure)');
 }
 
 export function stopPollingScheduler(): void {

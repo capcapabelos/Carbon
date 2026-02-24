@@ -9,7 +9,5 @@ export type {
   SourceSelection,
   ObjectMetadata,
   PropertyDef,
-  ActionDef,
-  ActionPermissions,
   SaveLocation,
 } from './newobjecttype';

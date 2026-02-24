@@ -269,7 +269,9 @@ async function handleBulkCreate(body: any) {
           type: 'object',
           source_id: obj.id,
           metadata: {
+            object_id: obj.id,
             objectId: obj.id,
+            object_type_id: objectTypeId,
             objectTypeId,
             objectTypeName: objectType?.name || '',
             color: objectType?.color || '#2d72d2',

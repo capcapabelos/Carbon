@@ -2,6 +2,9 @@
 /**
  * Worker Process Launcher - UNIFIED
  *
+ * v4.6: Added Excel + Azure polling workers (Microsoft Graph / CosmosDB)
+ * v4.5: Added Brain Fusion Worker (supreme neural entity — 1 per user)
+ * v4.4: Added Networker Worker (per-object-type neural net generation)
  * v4.3: Added Position Resolution Worker (real-time object tracking pipeline)
  * v4.2: Added Object Population Worker (extract object instances from datasets)
  * v4.1: Added Entity Extraction Worker (semantic model auto-detect)
@@ -31,6 +34,10 @@ import {
   createSupabasePollingWorker, createSQLServerPollingWorker, createDynamoDBPollingWorker,
 } from '../lib/workers/polling';
 import { createBoxPollingWorker } from '../lib/workers/polling/box-polling-worker';
+
+// 🆕 v4.6: Microsoft services
+import { createExcelPollingWorker } from '../lib/workers/polling/excel-polling-worker';
+import { createAzurePollingWorker } from '../lib/workers/polling/azure-polling-worker';
 
 // ============================================================================
 // CLOUD API WORKERS
@@ -85,6 +92,22 @@ import {
 } from '../lib/workers/position-resolution-worker';
 
 // ============================================================================
+// 🕸️ NETWORKER (v4.4) — Per-object-type neural net
+// ============================================================================
+import {
+  startNetworkerWorker,
+  stopNetworkerWorker,
+} from '../lib/workers/networker';
+
+// ============================================================================
+// 🧠 BRAIN FUSION (v4.5) — Supreme neural entity
+// ============================================================================
+import {
+  startBrainWorker,
+  stopBrainWorker,
+} from '../lib/workers/brainworker';
+
+// ============================================================================
 // 🔄 REACTIVE COMPUTATION ENGINE (v4.0)
 // ============================================================================
 import { startReactiveEngine, stopReactiveEngine } from '../lib/reactive/engine';
@@ -124,6 +147,10 @@ const CONFIG = {
   ENABLE_DYNAMODB_POLLING: process.env.ENABLE_DYNAMODB_POLLING === 'true',
   ENABLE_BOX_POLLING: process.env.ENABLE_BOX_POLLING === 'true',
 
+  // 🆕 v4.6: Microsoft polling workers
+  ENABLE_EXCEL_POLLING: process.env.ENABLE_EXCEL_POLLING === 'true',
+  ENABLE_AZURE_POLLING: process.env.ENABLE_AZURE_POLLING === 'true',
+
   // Cloud API workers (ON by default)
   ENABLE_CLOUDFLARE_WORKER: process.env.ENABLE_CLOUDFLARE_WORKER !== 'false',
   ENABLE_HUBSPOT_WORKER: process.env.ENABLE_HUBSPOT_WORKER !== 'false',
@@ -145,6 +172,12 @@ const CONFIG = {
   // 📡 Position Resolution (ON by default — real-time tracking pipeline)
   ENABLE_POSITION_RESOLUTION: process.env.ENABLE_POSITION_RESOLUTION !== 'false',
 
+  // 🕸️ Networker (ON by default — neural net per object type)
+  ENABLE_NETWORKER: process.env.ENABLE_NETWORKER !== 'false',
+
+  // 🧠 Brain Fusion (ON by default — supreme neural entity)
+  ENABLE_BRAIN: process.env.ENABLE_BRAIN !== 'false',
+
   // 🔄 Reactive Computation Engine (ON by default)
   ENABLE_REACTIVE: process.env.ENABLE_REACTIVE !== 'false',
 
@@ -164,6 +197,8 @@ const oauthContentWorkers: Worker[] = [];
 let pipelineWorkerInstance: Worker | null = null;
 let entityExtractionWorkerInstance: Worker | null = null;
 let objectPopulationWorkerInstance: Worker | null = null;
+let networkerWorkerInstance: Worker | null = null;
+let brainWorkerInstance: Worker | null = null;
 let positionResolutionRunning = false;
 let reactiveEngineRunning = false;
 let metricsCollectionCleanup: (() => void) | null = null;
@@ -208,6 +243,11 @@ async function startWorkers(): Promise<void> {
     if (CONFIG.ENABLE_SUPABASE_POLLING) { const w = createSupabasePollingWorker(); w.start(); pollingWorkers.push(w); }
     if (CONFIG.ENABLE_DYNAMODB_POLLING) { const w = createDynamoDBPollingWorker(); w.start(); pollingWorkers.push(w); }
     if (CONFIG.ENABLE_BOX_POLLING) { const w = createBoxPollingWorker(); w.start(); pollingWorkers.push(w); }
+
+    // 🆕 v4.6: Microsoft polling workers
+    if (CONFIG.ENABLE_EXCEL_POLLING) { const w = createExcelPollingWorker(); w.start(); pollingWorkers.push(w); }
+    if (CONFIG.ENABLE_AZURE_POLLING) { const w = createAzurePollingWorker(); w.start(); pollingWorkers.push(w); }
+
     if (pollingWorkers.length === 0) workerLogger.info('⏭️  No polling workers enabled');
 
     // ── CLOUD API WORKERS ──
@@ -282,6 +322,28 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── 🕸️ NETWORKER WORKER (v4.4) ──
+    if (CONFIG.ENABLE_NETWORKER) {
+      console.log('\n🕸️  Starting Networker Worker...');
+      try {
+        networkerWorkerInstance = startNetworkerWorker();
+        workerLogger.info('✅ Networker Worker started (per-object-type neural net, SQL pre-aggregation, GraphRAG Nivel 1)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, '❌ Failed to start Networker Worker');
+      }
+    }
+
+    // ── 🧠 BRAIN FUSION WORKER (v4.5) ──
+    if (CONFIG.ENABLE_BRAIN) {
+      console.log('\n🧠 Starting Brain Fusion Worker...');
+      try {
+        brainWorkerInstance = startBrainWorker();
+        workerLogger.info('✅ Brain Worker started (supreme neural entity, GraphRAG Nivel 2, digital twin)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, '❌ Failed to start Brain Worker');
+      }
+    }
+
     // ── 🔄 REACTIVE COMPUTATION ENGINE (v4.0) ──
     if (CONFIG.ENABLE_REACTIVE) {
       console.log('\n🔄 Starting Reactive Computation Engine...');
@@ -302,7 +364,8 @@ async function startWorkers(): Promise<void> {
     const totalWorkers = workers.length + pollingWorkers.length + cloudApiWorkers.length
       + oauthContentWorkers.length + (pipelineWorkerInstance ? 1 : 0)
       + (entityExtractionWorkerInstance ? 1 : 0) + (objectPopulationWorkerInstance ? 1 : 0)
-      + (positionResolutionRunning ? 1 : 0) + (reactiveEngineRunning ? 1 : 0);
+      + (positionResolutionRunning ? 1 : 0) + (networkerWorkerInstance ? 1 : 0)
+      + (brainWorkerInstance ? 1 : 0) + (reactiveEngineRunning ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
@@ -311,6 +374,8 @@ async function startWorkers(): Promise<void> {
       entityExtraction: entityExtractionWorkerInstance ? 1 : 0,
       objectPopulation: objectPopulationWorkerInstance ? 1 : 0,
       positionResolution: positionResolutionRunning ? 1 : 0,
+      networker: networkerWorkerInstance ? 1 : 0,
+      brain: brainWorkerInstance ? 1 : 0,
       reactiveEngine: reactiveEngineRunning ? 1 : 0,
       total: totalWorkers,
     }, '✅ All workers started successfully');
@@ -324,6 +389,8 @@ async function startWorkers(): Promise<void> {
           entityExtraction: entityExtractionWorkerInstance ? 'active' : 'disabled',
           objectPopulation: objectPopulationWorkerInstance ? 'active' : 'disabled',
           positionResolution: positionResolutionRunning ? 'active' : 'disabled',
+          networker: networkerWorkerInstance ? 'active' : 'disabled',
+          brain: brainWorkerInstance ? 'active' : 'disabled',
           reactive: reactiveEngineRunning ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, '💓 Workers heartbeat');
@@ -354,6 +421,22 @@ async function shutdown(): Promise<void> {
       await stopReactiveEngine();
       reactiveEngineRunning = false;
       workerLogger.info('✅ Reactive Engine stopped');
+    }
+
+    // 🧠 Brain Fusion Worker (v4.5)
+    if (brainWorkerInstance) {
+      workerLogger.info('Shutting down Brain Worker...');
+      await stopBrainWorker(brainWorkerInstance);
+      brainWorkerInstance = null;
+      workerLogger.info('✅ Brain Worker stopped');
+    }
+
+    // 🕸️ Networker Worker (v4.4)
+    if (networkerWorkerInstance) {
+      workerLogger.info('Shutting down Networker Worker...');
+      await stopNetworkerWorker(networkerWorkerInstance);
+      networkerWorkerInstance = null;
+      workerLogger.info('✅ Networker Worker stopped');
     }
 
     // 📡 Position Resolution Worker (v4.3)
@@ -440,7 +523,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v4.3');
+console.log('🚀 Starting StorelyAI Worker Cluster v4.6');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -452,6 +535,8 @@ console.log(`   - SQL Server: ${CONFIG.ENABLE_SQLSERVER_POLLING ? '✅' : '❌'}
 console.log(`   - Supabase:   ${CONFIG.ENABLE_SUPABASE_POLLING ? '✅' : '❌'}`);
 console.log(`   - DynamoDB:   ${CONFIG.ENABLE_DYNAMODB_POLLING ? '✅' : '❌'}`);
 console.log(`   - Box:        ${CONFIG.ENABLE_BOX_POLLING ? '✅' : '❌'}`);
+console.log(`   - Excel:      ${CONFIG.ENABLE_EXCEL_POLLING ? '✅' : '❌'}  🆕`);
+console.log(`   - Azure:      ${CONFIG.ENABLE_AZURE_POLLING ? '✅' : '❌'}  🆕`);
 console.log('\nCloud API Workers:');
 console.log(`   - Cloudflare: ${CONFIG.ENABLE_CLOUDFLARE_WORKER ? '✅' : '❌'}`);
 console.log(`   - HubSpot:    ${CONFIG.ENABLE_HUBSPOT_WORKER ? '✅' : '❌'}`);
@@ -468,6 +553,8 @@ console.log(`\n🧠 Cortex Pipeline:     ${CONFIG.ENABLE_PIPELINE ? '✅ (AI-dri
 console.log(`🔬 Entity Extraction:   ${CONFIG.ENABLE_ENTITY_EXTRACTION ? '✅ (semantic model auto-detect)' : '❌'}`);
 console.log(`🏭 Object Population:   ${CONFIG.ENABLE_OBJECT_POPULATION ? '✅ (instance extraction)' : '❌'}`);
 console.log(`📡 Position Resolution: ${CONFIG.ENABLE_POSITION_RESOLUTION ? '✅ (real-time tracking, alert detection)' : '❌'}`);
+console.log(`🕸️  Networker:           ${CONFIG.ENABLE_NETWORKER ? '✅ (per-type neural net, GraphRAG L1)' : '❌'}`);
+console.log(`🧠 Brain Fusion:        ${CONFIG.ENABLE_BRAIN ? '✅ (supreme neural entity, GraphRAG L2)' : '❌'}`);
 console.log(`🔄 Reactive Engine:     ${CONFIG.ENABLE_REACTIVE ? '✅ (computed properties, cascading)' : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');

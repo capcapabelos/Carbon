@@ -140,7 +140,41 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
     ws.navigateTo({ type: 'graph', label: `${objectName} ↔ ${pl.targetObjectName}`, deepState: { graphData: { name: `${objectName} ↔ ${pl.targetObjectName}`, nodes: [mn, gn], edges: [{ id: `pedge-${pl.id}`, sourceNodeId: pl.direction === 'outgoing' ? mn.id : gid, targetNodeId: pl.direction === 'outgoing' ? gid : mn.id, linkTypeName: pl.relationship, direction: pl.direction || 'outgoing', confidence: pl.confidence, isPending: true, pendingLinkId: pl.id }] } } });
   }, [objectId, objectName, objectTypeId, objectTypeName, objectTypeColor, rawProperties, ws]);
 
-  const handleCreateLink = useCallback(() => { toast.info('Create Link — coming soon'); }, []);
+  const handleCreateLink = useCallback(() => {
+  // Navigate to a temporary graph editor with this object as the only node
+  const ts = Date.now();
+  const mainNode = {
+    id: `node-${objectId}-${ts}`,
+    objectId,
+    objectTypeId,
+    objectTypeName,
+    color: objectTypeColor,
+    label: objectName,
+    properties: rawProperties,
+    x: 400,
+    y: 300,
+  };
+
+  ws.navigateTo({
+    type: 'graph',
+    label: `Link — ${objectName}`,
+    deepState: {
+      graphData: {
+        name: `Link builder — ${objectName}`,
+        nodes: [mainNode],
+        edges: [],
+      },
+      linkBuilderMode: true,
+      linkBuilderSourceNode: {
+        objectId,
+        objectName,
+        objectTypeId,
+        objectTypeName,
+        objectTypeColor,
+      },
+    },
+  });
+}, [objectId, objectName, objectTypeId, objectTypeName, objectTypeColor, rawProperties, ws]);
   const handleDeleteObject = useCallback(async () => { setDeleting(true); try { const res = await fetch('/api/model/objects', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: objectId, userId }) }); if (res.ok) { toast.success(`"${objectName}" deleted`); onBack(); } else { const err = await res.json().catch(() => ({})); toast.error(err.error || 'Failed to delete'); } } catch { toast.error('Failed to delete'); } finally { setDeleting(false); setShowDeleteConfirm(false); } }, [objectId, objectName, userId, onBack]);
 
   const allTabs = [{ id: 'overview' as TabId, label: 'Overview' }, { id: 'properties' as TabId, label: 'Properties' }, ...dynamicTabs];

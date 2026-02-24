@@ -1,5 +1,7 @@
 /**
  * BullMQ Queue Definitions
+ * v2.8 - Brain Fusion: Added BRAIN_FUSION queue (supreme neural entity)
+ * v2.7 - Networker: Added NETWORKER queue (per-object-type net generation)
  * v2.6 - Position Tracking: Added POSITION_INGESTION queue (real-time tracking pipeline)
  * v2.5 - Object Population: Added OBJECT_POPULATION queue (instance extraction)
  * v2.4 - Entity Extraction: Added ENTITY_EXTRACTION queue
@@ -47,6 +49,12 @@ export const QUEUE_NAMES = {
 
   // 📡 POSITION TRACKING (v2.6)
   POSITION_INGESTION: 'position-ingestion',
+
+  // 🕸️ NETWORKER (v2.7) — Per-object-type neural understanding
+  NETWORKER: 'networker',
+
+  // 🧠 BRAIN FUSION (v2.8) — Supreme neural entity (1 per user)
+  BRAIN_FUSION: 'brainworker',
 } as const;
 
 export enum JobPriority {
@@ -156,6 +164,32 @@ const positionIngestionQueueConfig: QueueOptions = {
   },
 };
 
+// 🕸️ Networker: AI-heavy analysis, longer retry, moderate retention
+const networkerQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.NETWORKER),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.NETWORKER).defaultJobOptions,
+    attempts: 2,
+    backoff: { type: 'exponential', delay: 20000 },
+    priority: JobPriority.NORMAL,
+    removeOnComplete: { age: 3600, count: 100 },
+    removeOnFail: { age: 86400, count: 200 },
+  },
+};
+
+// 🧠 Brain Fusion: heaviest job, single-user scope, generous retry
+const brainFusionQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.BRAIN_FUSION),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.BRAIN_FUSION).defaultJobOptions,
+    attempts: 2,
+    backoff: { type: 'exponential', delay: 30000 },
+    priority: JobPriority.LOW,
+    removeOnComplete: { age: 3600, count: 50 },
+    removeOnFail: { age: 86400, count: 100 },
+  },
+};
+
 // ============================================================================
 // QUEUE SINGLETONS
 // ============================================================================
@@ -180,6 +214,8 @@ let pipelineProcessingQueue: Queue | null = null;
 let entityExtractionQueue: Queue | null = null;
 let objectPopulationQueue: Queue | null = null;
 let positionIngestionQueue: Queue | null = null;
+let networkerQueue: Queue | null = null;
+let brainFusionQueue: Queue | null = null;
 
 // ============================================================================
 // QUEUE GETTERS
@@ -223,6 +259,16 @@ export const getPositionIngestionQueue = (): Queue => {
   return positionIngestionQueue;
 };
 
+export const getNetworkerQueue = (): Queue => {
+  if (!networkerQueue) { networkerQueue = new Queue(QUEUE_NAMES.NETWORKER, networkerQueueConfig); networkerQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.NETWORKER }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.NETWORKER }, 'Queue initialized (Networker — per-type neural net)'); }
+  return networkerQueue;
+};
+
+export const getBrainFusionQueue = (): Queue => {
+  if (!brainFusionQueue) { brainFusionQueue = new Queue(QUEUE_NAMES.BRAIN_FUSION, brainFusionQueueConfig); brainFusionQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.BRAIN_FUSION }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.BRAIN_FUSION }, 'Queue initialized (Brain — supreme neural fusion)'); }
+  return brainFusionQueue;
+};
+
 // ============================================================================
 // AGGREGATE
 // ============================================================================
@@ -234,7 +280,7 @@ export const getAllQueues = (): Queue[] => [
   getProfileSyncQueue(), getCloudflarePollingQueue(), getHubSpotPollingQueue(),
   getFigmaPollingQueue(), getNotionPollingQueue(), getDrivePollingQueue(),
   getPipelineProcessingQueue(), getEntityExtractionQueue(), getObjectPopulationQueue(),
-  getPositionIngestionQueue(),
+  getPositionIngestionQueue(), getNetworkerQueue(), getBrainFusionQueue(),
 ];
 
 export const closeAllQueues = async (): Promise<void> => {
@@ -245,7 +291,7 @@ export const closeAllQueues = async (): Promise<void> => {
     workflowExecutionQueue, profileSyncQueue, cloudflarePollingQueue,
     hubspotPollingQueue, figmaPollingQueue, notionPollingQueue, drivePollingQueue,
     pipelineProcessingQueue, entityExtractionQueue, objectPopulationQueue,
-    positionIngestionQueue,
+    positionIngestionQueue, networkerQueue, brainFusionQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -261,6 +307,7 @@ export const closeAllQueues = async (): Promise<void> => {
   hubspotPollingQueue = null; figmaPollingQueue = null; notionPollingQueue = null;
   drivePollingQueue = null; pipelineProcessingQueue = null; entityExtractionQueue = null;
   objectPopulationQueue = null; positionIngestionQueue = null;
+  networkerQueue = null; brainFusionQueue = null;
 };
 
 const getQueueMap = (): Record<string, () => Queue> => ({
@@ -284,6 +331,8 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.ENTITY_EXTRACTION]: getEntityExtractionQueue,
   [QUEUE_NAMES.OBJECT_POPULATION]: getObjectPopulationQueue,
   [QUEUE_NAMES.POSITION_INGESTION]: getPositionIngestionQueue,
+  [QUEUE_NAMES.NETWORKER]: getNetworkerQueue,
+  [QUEUE_NAMES.BRAIN_FUSION]: getBrainFusionQueue,
 });
 
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {

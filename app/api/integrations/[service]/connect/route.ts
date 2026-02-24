@@ -31,6 +31,10 @@ const CREDENTIAL_SERVICES: Record<string, ServiceConfig> = {
   cloudflare: { name: 'Cloudflare',       credentialType: 'cloudflareApi',   queueName: 'cloudflare-polling' },
   hubspot:    { name: 'HubSpot',          credentialType: 'hubspotAppToken', queueName: 'hubspot-polling' },
   figma:      { name: 'Figma',            credentialType: 'figmaApi',        queueName: 'figma-polling' },
+
+  // 🆕 v2.1: Microsoft Excel + Azure
+  excel:      { name: 'Microsoft Excel',  credentialType: 'microsoftExcelOAuth2Api',        queueName: 'excel-polling' },
+  azure:      { name: 'Microsoft Azure',  credentialType: 'microsoftAzureMonitorOAuth2Api', queueName: 'azure-polling' },
 };
 
 /**
@@ -47,6 +51,9 @@ const AUTO_DISCOVERY_SERVICES: Record<string, string> = {
   cloudflare: 'cloudflare-polling',
   hubspot: 'hubspot-polling',
   figma: 'figma-polling',
+  // 🆕 v2.1: Excel + Azure trigger discovery after connect
+  excel: 'excel-polling',
+  azure: 'azure-polling',
 };
 
 // ============================================================================
@@ -95,7 +102,7 @@ function sanitizeCredentials(service: string, credentials: Record<string, any>):
   }
 
   // API Token services — just trim whitespace
-  if (['cloudflare', 'hubspot', 'figma'].includes(service)) {
+  if (['cloudflare', 'hubspot', 'figma', 'excel', 'azure'].includes(service)) {
     for (const key of Object.keys(credentials)) {
       if (typeof credentials[key] === 'string') {
         credentials[key] = credentials[key].trim();
@@ -246,6 +253,158 @@ async function testConnection(
           }
           return { success: false, error: `Error de conexión: ${fetchErr.message}` };
         }
+      }
+
+      // ────────────────────────────────────────────────────────────────
+      // 🆕 MICROSOFT EXCEL (Graph API)
+      // ────────────────────────────────────────────────────────────────
+      case 'excel': {
+        // Excel credentials: clientId + clientSecret + tenantId (OAuth2 app)
+        // OR: accessToken (delegated token)
+        const accessToken = credentials.accessToken;
+        const clientId = credentials.clientId;
+        const clientSecret = credentials.clientSecret;
+        const tenantId = credentials.tenantId || 'common';
+
+        // If user provides a direct access token, test it
+        if (accessToken) {
+          try {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 10000);
+            const res = await fetch('https://graph.microsoft.com/v1.0/me/drive', {
+              method: 'GET',
+              headers: { 'Authorization': `Bearer ${accessToken}` },
+              signal: controller.signal,
+            });
+            clearTimeout(timeout);
+            if (!res.ok) {
+              if (res.status === 401 || res.status === 403) {
+                return { success: false, error: 'Access Token inválido o expirado. Obtén uno nuevo desde Azure Portal.' };
+              }
+              return { success: false, error: `Microsoft Graph respondió ${res.status}` };
+            }
+            const data = await res.json();
+            return { success: true, details: { driveId: data.id, driveType: data.driveType } };
+          } catch (fetchErr: any) {
+            if (fetchErr.name === 'AbortError') {
+              return { success: false, error: 'Tiempo de espera agotado conectando a Microsoft Graph.' };
+            }
+            return { success: false, error: `Error de conexión: ${fetchErr.message}` };
+          }
+        }
+
+        // Client credentials flow (app-only)
+        if (clientId && clientSecret) {
+          try {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 10000);
+            const tokenUrl = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`;
+            const body = new URLSearchParams({
+              client_id: clientId,
+              client_secret: clientSecret,
+              scope: 'https://graph.microsoft.com/.default',
+              grant_type: 'client_credentials',
+            });
+            const res = await fetch(tokenUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: body.toString(),
+              signal: controller.signal,
+            });
+            clearTimeout(timeout);
+            if (!res.ok) {
+              const errData = await res.json().catch(() => ({}));
+              return { success: false, error: `OAuth2 error: ${(errData as any).error_description || (errData as any).error || res.status}` };
+            }
+            const tokenData = await res.json();
+            return { success: true, details: { tokenType: tokenData.token_type, expiresIn: tokenData.expires_in } };
+          } catch (fetchErr: any) {
+            if (fetchErr.name === 'AbortError') {
+              return { success: false, error: 'Tiempo de espera agotado al obtener token de Microsoft.' };
+            }
+            return { success: false, error: `Error de conexión: ${fetchErr.message}` };
+          }
+        }
+
+        return { success: false, error: 'Se requiere accessToken o clientId + clientSecret.' };
+      }
+
+      // ────────────────────────────────────────────────────────────────
+      // 🆕 MICROSOFT AZURE (Monitor OAuth2 / CosmosDB SharedKey)
+      // ────────────────────────────────────────────────────────────────
+      case 'azure': {
+        const account = credentials.account;
+        const key = credentials.key;
+        const database = credentials.database;
+        const clientId = credentials.clientId;
+        const clientSecret = credentials.clientSecret;
+        const tenantId = credentials.tenantId || 'common';
+
+        // CosmosDB SharedKey test
+        if (account && key && database) {
+          try {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 10000);
+            // Simple REST call to list collections — requires proper auth header
+            // For test we just verify the account endpoint is reachable
+            const url = `https://${account}.documents.azure.com/`;
+            const res = await fetch(url, {
+              method: 'GET',
+              signal: controller.signal,
+            });
+            clearTimeout(timeout);
+            // CosmosDB returns 401 without auth headers — that means the endpoint exists
+            if (res.status === 401) {
+              return { success: true, details: { method: 'cosmosdb-shared-key', account, database } };
+            }
+            // Any other response means endpoint is reachable
+            return { success: true, details: { method: 'cosmosdb-shared-key', status: res.status } };
+          } catch (fetchErr: any) {
+            if (fetchErr.name === 'AbortError') {
+              return { success: false, error: `Tiempo de espera agotado conectando a ${account}.documents.azure.com` };
+            }
+            const msg = fetchErr.cause?.message || fetchErr.message || '';
+            if (msg.includes('ENOTFOUND') || msg.includes('getaddrinfo')) {
+              return { success: false, error: `No se encontró la cuenta "${account}". Verifica el nombre de la cuenta de Cosmos DB.` };
+            }
+            return { success: false, error: `Error de conexión: ${msg}` };
+          }
+        }
+
+        // Azure Monitor OAuth2 test (client credentials)
+        if (clientId && clientSecret) {
+          try {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 10000);
+            const tokenUrl = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`;
+            const body = new URLSearchParams({
+              client_id: clientId,
+              client_secret: clientSecret,
+              scope: 'https://management.azure.com/.default',
+              grant_type: 'client_credentials',
+            });
+            const res = await fetch(tokenUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: body.toString(),
+              signal: controller.signal,
+            });
+            clearTimeout(timeout);
+            if (!res.ok) {
+              const errData = await res.json().catch(() => ({}));
+              return { success: false, error: `Azure OAuth2 error: ${(errData as any).error_description || (errData as any).error || res.status}` };
+            }
+            const tokenData = await res.json();
+            return { success: true, details: { method: 'azure-monitor-oauth2', expiresIn: tokenData.expires_in } };
+          } catch (fetchErr: any) {
+            if (fetchErr.name === 'AbortError') {
+              return { success: false, error: 'Tiempo de espera agotado al obtener token de Azure.' };
+            }
+            return { success: false, error: `Error de conexión: ${fetchErr.message}` };
+          }
+        }
+
+        return { success: false, error: 'Se requiere account+key+database (CosmosDB) o clientId+clientSecret (Monitor).' };
       }
 
       // ────────────────────────────────────────────────────────────────
@@ -464,10 +623,6 @@ export async function POST(
     if (dbError) throw dbError;
 
     // ─── DISPATCH DISCOVERY JOB for API services ─────────────────────
-    // DB services: discovery happens inline when GET /tables is called.
-    // API services (Cloudflare, etc.): need a background worker to probe
-    // permissions and extract all accessible data immediately.
-    // ─────────────────────────────────────────────────────────────────
     const discoveryQueue = AUTO_DISCOVERY_SERVICES[service];
     let discoveryDispatched = false;
 
@@ -490,8 +645,6 @@ export async function POST(
         discoveryDispatched = true;
         console.log(`[API] ${service} connect — dispatched discovery job for credential ${credential.id}`);
       } catch (queueErr: any) {
-        // Don't fail the connect if queue dispatch fails —
-        // the scheduler will pick it up eventually
         console.error(`[API] ${service} connect — failed to dispatch discovery job:`, queueErr.message);
       }
     }
