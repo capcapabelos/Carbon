@@ -476,15 +476,13 @@ async function syncRelationships(
         `MATCH (source:ObjectType {id: $sourceId, userId: $userId})
          MATCH (target:ObjectType {id: $targetId, userId: $userId})
          MERGE (source)-[r:RELATES_TO {linkType: $linkType}]->(target)
-         SET r += {
-           displayName: $displayName,
-           cardinality: $cardinality,
-           linkCount: $linkCount,
-           coveragePct: $coveragePct,
-           avgLinksPerObject: $avgLinksPerObject,
-           meaning: $meaning,
-           lastSyncAt: datetime()
-         }`,
+         SET r.displayName = $displayName,
+             r.cardinality = $cardinality,
+             r.linkCount = $linkCount,
+             r.coveragePct = $coveragePct,
+             r.avgLinksPerObject = $avgLinksPerObject,
+             r.meaning = $meaning,
+             r.lastSyncAt = datetime()`,
         sanitizeParams({
           userId,
           sourceId: rel.sourceObjectTypeId,
@@ -512,39 +510,39 @@ async function syncRelationships(
  * Sync lightweight :Net metadata nodes linked to :ObjectType.
  */
 async function syncNetNodes(userId: string, netRows: NetRow[]): Promise<void> {
-  const session = getNeo4jSession('WRITE');
-  try {
-    const tx = session.beginTransaction();
+  for (const net of netRows) {
+    const session = getNeo4jSession('WRITE');
+    try {
+      const params = sanitizeParams({
+        netId: net.id,
+        userId,
+        objectTypeId: net.object_type_id,
+        generation: net.generation,
+        status: net.status,
+        lastAnalyzedAt: net.last_analyzed_at ? String(net.last_analyzed_at) : null,
+      });
 
-    for (const net of netRows) {
-      await tx.run(
+      await session.run(
         `MERGE (n:Net {id: $netId})
          ON CREATE SET n.createdAt = datetime()
-         SET n += {
-           userId: $userId,
-           objectTypeId: $objectTypeId,
-           generation: $generation,
-           status: $status,
-           lastAnalyzedAt: $lastAnalyzedAt,
-           lastSyncAt: datetime()
-         }
+         SET n.userId = $userId,
+             n.objectTypeId = $objectTypeId,
+             n.generation = $generation,
+             n.status = $status,
+             n.lastAnalyzedAt = $lastAnalyzedAt,
+             n.lastSyncAt = datetime()
+
          WITH n
          MATCH (ot:ObjectType {id: $objectTypeId, userId: $userId})
          MERGE (n)-[:REPRESENTS]->(ot)`,
-        {
-          netId: net.id,
-          userId,
-          objectTypeId: net.object_type_id,
-          generation: net.generation,
-          status: net.status,
-          lastAnalyzedAt: net.last_analyzed_at || null,
-        },
+        params,
       );
+    } catch (err: any) {
+      workerLogger.error({ userId, netId: net.id, err: err.message },
+        '❌ [Neo4jSync] Failed to sync Net node — skipping');
+    } finally {
+      await session.close();
     }
-
-    await tx.commit();
-  } finally {
-    await session.close();
   }
 }
 
