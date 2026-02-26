@@ -318,14 +318,14 @@ async function syncObjectTypeNodes(
   netRows: NetRow[],
   otMap: Map<string, any>,
 ): Promise<void> {
-  const session = getNeo4jSession('WRITE');
-  try {
-    const tx = session.beginTransaction();
+  let synced = 0;
 
-    for (const net of netRows) {
-      const ot = otMap.get(net.object_type_id);
-      if (!ot) continue;
+  for (const net of netRows) {
+    const ot = otMap.get(net.object_type_id);
+    if (!ot) continue;
 
+    const session = getNeo4jSession('WRITE');
+    try {
       // Flatten facets for Neo4j properties
       // Neo4j only accepts primitives — all complex data stored as JSON strings
       const params = sanitizeParams({
@@ -339,7 +339,6 @@ async function syncObjectTypeNodes(
         datasetName: ot.dataset_name || '',
         primaryKeyColumn: ot.primary_key_column || 'id',
         titleColumn: ot.title_column || 'name',
-        // Intelligence facets (stored as JSON strings for complex data)
         schemaAnalysis: safeJsonString(net.schema_analysis),
         relationshipTopology: safeJsonString(net.relationship_topology),
         populationAnalysis: safeJsonString(net.population_analysis),
@@ -347,11 +346,9 @@ async function syncObjectTypeNodes(
         dataLineage: safeJsonString(net.data_lineage),
         synthesis: net.synthesis || '',
         dataFingerprint: safeJsonString(net.data_fingerprint),
-        // Metadata
         generation: net.generation,
         status: net.status,
         lastAnalyzedAt: net.last_analyzed_at || null,
-        // Extracted key metrics for direct querying (safe primitive extraction)
         totalObjects: safeExtract(net.population_analysis, 'totalActive',
           safeExtract(net.data_fingerprint, 'objectCount', 0)),
         totalLinks: safeExtract(net.data_fingerprint, 'linkCount', 0),
@@ -362,54 +359,68 @@ async function syncObjectTypeNodes(
         workspaceRole: safeExtract(net.cross_type_context, 'workspaceRole', null),
       });
 
-      await tx.run(
+      // Debug: verify all params are primitives
+      for (const [k, v] of Object.entries(params)) {
+        if (v !== null && typeof v === 'object') {
+          workerLogger.error({ key: k, type: typeof v, constructor: v?.constructor?.name },
+            '🚨 [Neo4jSync] Non-primitive param detected after sanitize!');
+          params[k] = JSON.stringify(v);
+        }
+      }
+
+      await session.run(
         `MERGE (ot:ObjectType {id: $id})
          ON CREATE SET ot.createdAt = datetime()
-         SET ot += {
-           userId: $userId,
-           netId: $netId,
-           name: $name,
-           pluralName: $pluralName,
-           description: $description,
-           sourceService: $sourceService,
-           datasetName: $datasetName,
-           primaryKeyColumn: $primaryKeyColumn,
-           titleColumn: $titleColumn,
-           schemaAnalysis: $schemaAnalysis,
-           relationshipTopology: $relationshipTopology,
-           populationAnalysis: $populationAnalysis,
-           crossTypeContext: $crossTypeContext,
-           dataLineage: $dataLineage,
-           synthesis: $synthesis,
-           dataFingerprint: $dataFingerprint,
-           generation: $generation,
-           status: $status,
-           lastAnalyzedAt: $lastAnalyzedAt,
-           totalObjects: $totalObjects,
-           totalLinks: $totalLinks,
-           propertyCount: $propertyCount,
-           dataQualityScore: $dataQualityScore,
-           graphPosition: $graphPosition,
-           centralityScore: $centralityScore,
-           workspaceRole: $workspaceRole,
-           lastSyncAt: datetime()
-         }
+         SET ot.userId = $userId,
+             ot.netId = $netId,
+             ot.name = $name,
+             ot.pluralName = $pluralName,
+             ot.description = $description,
+             ot.sourceService = $sourceService,
+             ot.datasetName = $datasetName,
+             ot.primaryKeyColumn = $primaryKeyColumn,
+             ot.titleColumn = $titleColumn,
+             ot.schemaAnalysis = $schemaAnalysis,
+             ot.relationshipTopology = $relationshipTopology,
+             ot.populationAnalysis = $populationAnalysis,
+             ot.crossTypeContext = $crossTypeContext,
+             ot.dataLineage = $dataLineage,
+             ot.synthesis = $synthesis,
+             ot.dataFingerprint = $dataFingerprint,
+             ot.generation = $generation,
+             ot.status = $status,
+             ot.lastAnalyzedAt = $lastAnalyzedAt,
+             ot.totalObjects = $totalObjects,
+             ot.totalLinks = $totalLinks,
+             ot.propertyCount = $propertyCount,
+             ot.dataQualityScore = $dataQualityScore,
+             ot.graphPosition = $graphPosition,
+             ot.centralityScore = $centralityScore,
+             ot.workspaceRole = $workspaceRole,
+             ot.lastSyncAt = datetime()
 
          WITH ot
          MERGE (u:User {id: $userId})
          MERGE (u)-[:OWNS]->(ot)`,
         params,
       );
-    }
 
-    await tx.commit();
-    workerLogger.info({ userId, count: netRows.length }, '🔵 [Neo4jSync] ObjectType nodes synced');
-  } catch (err) {
-    workerLogger.error({ userId, err: (err as any).message }, '❌ [Neo4jSync] ObjectType sync failed');
-    throw err;
-  } finally {
-    await session.close();
+      synced++;
+    } catch (err: any) {
+      workerLogger.error({
+        userId,
+        objectTypeId: net.object_type_id,
+        otName: ot.name,
+        err: err.message,
+      }, '❌ [Neo4jSync] Failed to sync ObjectType — skipping');
+      // Continue with next net row instead of failing the whole batch
+    } finally {
+      await session.close();
+    }
   }
+
+  workerLogger.info({ userId, synced, total: netRows.length },
+    `🔵 [Neo4jSync] ObjectType nodes synced: ${synced}/${netRows.length}`);
 }
 
 /**
@@ -697,20 +708,47 @@ function safeExtract(obj: any, key: string, fallback: any = null): string | numb
  * Sanitize all params to ensure Neo4j compatibility.
  * Neo4j driver throws "Property values can only be of primitive types or arrays thereof"
  * if any value is an object/Map.
+ *
+ * NUCLEAR APPROACH: JSON roundtrip everything to break Map/Proxy/custom-object references
+ * that the pg driver may return for JSONB columns.
  */
 function sanitizeParams(params: Record<string, any>): Record<string, any> {
+  // First: JSON roundtrip the entire params to break any Map/Proxy references
+  let plain: Record<string, any>;
+  try {
+    plain = JSON.parse(JSON.stringify(params));
+  } catch {
+    // If even this fails, stringify each value individually
+    plain = {};
+    for (const [key, value] of Object.entries(params)) {
+      try {
+        plain[key] = JSON.parse(JSON.stringify(value));
+      } catch {
+        plain[key] = String(value);
+      }
+    }
+  }
+
+  // Second: ensure every value is a Neo4j-safe primitive
   const clean: Record<string, any> = {};
-  for (const [key, value] of Object.entries(params)) {
+  for (const [key, value] of Object.entries(plain)) {
     if (value === null || value === undefined) {
       clean[key] = null;
-    } else if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    } else if (typeof value === 'string') {
+      clean[key] = value;
+    } else if (typeof value === 'number') {
+      // Neo4j doesn't like NaN or Infinity
+      clean[key] = Number.isFinite(value) ? value : null;
+    } else if (typeof value === 'boolean') {
       clean[key] = value;
     } else if (Array.isArray(value)) {
-      // Neo4j accepts arrays of primitives
-      clean[key] = value.filter(v => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean');
-    } else if (value instanceof Map || typeof value === 'object') {
-      // Convert any object/Map to JSON string
-      clean[key] = safeJsonString(value);
+      // Neo4j accepts arrays of primitives only
+      clean[key] = value
+        .map(v => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') ? v : String(v))
+        .filter(v => v !== null && v !== undefined);
+    } else if (typeof value === 'object') {
+      // Any remaining object → JSON string
+      clean[key] = JSON.stringify(value);
     } else {
       clean[key] = String(value);
     }
