@@ -1,13 +1,13 @@
 // components/dashboard/canvas/body/CanvasBody.tsx
-// Canvas Principal - Diseño Apple/Mac/n8n Style
-// v4.3: 🔥 FIX - Trigger spawns al INICIO del workflow (izquierda)
+// Canvas Principal — Palantir Foundry / Windows 11 aesthetic
+// v4.5: Clean — context logic moved to WorkflowsTab, Foundry drop zone
 
 'use client';
 
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { 
-  X, Layers, Save, Play, Undo2, Redo2, Cloud, CloudOff, Loader2,
-  CheckCircle2, AlertCircle, ChevronLeft, Grid3X3
+  X, Layers, Save, Play, Undo2, Redo2, Cloud, Loader2,
+  CheckCircle2, ChevronLeft, Grid3X3
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '@clerk/nextjs';
@@ -48,7 +48,7 @@ import ContextMenu from '../ContextMenu';
 import CanvasControlButtons from '../CanvasControlButtons';
 import { NodePropertiesPanel } from '../NodePropertiesPanel';
 
-// 🔄 FidgetSpinner para loading
+// FidgetSpinner para loading
 import FidgetSpinner from '@/components/dashboard/canvas/FidgetSpinner';
 
 // Context para callbacks de validación
@@ -239,7 +239,7 @@ function getDefaultInputHandle(nodeType: string): string {
 }
 
 // ============================================================================
-// TOOLBAR COMPONENT - CON BOTÓN BACK INTEGRADO
+// TOOLBAR COMPONENT
 // ============================================================================
 
 interface ToolbarProps {
@@ -295,7 +295,6 @@ function Toolbar({
     <div className={styles.toolbar}>
       {/* Left Section */}
       <div className={styles.toolbarLeft}>
-        {/* 👈 BOTÓN BACK */}
         <button
           className={styles.backBtn}
           onClick={onBack}
@@ -307,7 +306,6 @@ function Toolbar({
 
         <div className={styles.toolbarDivider} />
 
-        {/* Nodes Panel Toggle */}
         <button
           className={`${styles.toolBtn} ${isPaletteOpen ? styles.active : ''}`}
           onClick={() => setIsPaletteOpen(!isPaletteOpen)}
@@ -319,13 +317,11 @@ function Toolbar({
 
         <div className={styles.toolbarDivider} />
 
-        {/* History Controls */}
         <div className={styles.historyGroup}>
           <button
             className={styles.historyBtn}
             onClick={onUndo}
             disabled={!canUndo}
-            data-tooltip={`Undo (${cmdKey}Z)`}
             title={`Undo (${cmdKey}Z)`}
           >
             <Undo2 size={16} />
@@ -334,7 +330,6 @@ function Toolbar({
             className={styles.historyBtn}
             onClick={onRedo}
             disabled={!canRedo}
-            data-tooltip={`Redo (${cmdKey}⇧Z)`}
             title={`Redo (${cmdKey}⇧Z)`}
           >
             <Redo2 size={16} />
@@ -342,7 +337,7 @@ function Toolbar({
         </div>
       </div>
 
-      {/* Center Section - Workflow Info */}
+      {/* Center Section */}
       <div className={styles.toolbarCenter}>
         <div className={styles.workflowTitle}>
           <span className={styles.workflowName}>
@@ -359,13 +354,11 @@ function Toolbar({
 
       {/* Right Section */}
       <div className={styles.toolbarRight}>
-        {/* Save Status */}
         <div className={`${styles.saveStatus} ${styles[saveStatus.status]}`}>
           {saveStatus.icon}
           <span>{saveStatus.text}</span>
         </div>
 
-        {/* Save Button */}
         <button
           className={styles.toolBtn}
           onClick={onSave}
@@ -378,7 +371,6 @@ function Toolbar({
 
         <div className={styles.toolbarDivider} />
 
-        {/* Execute Button */}
         <button
           className={`${styles.toolBtn} ${styles.toolBtnPrimary}`}
           onClick={onExecute}
@@ -393,7 +385,36 @@ function Toolbar({
 }
 
 // ============================================================================
-// LOADING STATE COMPONENT - CON FIDGET SPINNER
+// DROP ZONE INDICATOR — Foundry / Windows 11 aesthetic
+// ============================================================================
+
+function DropZoneOverlay({ darkMode }: { darkMode: boolean }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.15 }}
+      className={styles.dropOverlay}
+    >
+      <div className={styles.dropBorder}>
+        <div className={styles.dropContent}>
+          {/* Geometric Foundry-style icon */}
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" className={styles.dropIcon}>
+            <rect x="4" y="4" width="8" height="8" rx="2" strokeWidth="1.4" stroke="currentColor" opacity="0.5" />
+            <rect x="16" y="4" width="8" height="8" rx="2" strokeWidth="1.4" stroke="currentColor" opacity="0.5" />
+            <rect x="10" y="16" width="8" height="8" rx="2" strokeWidth="1.4" stroke="currentColor" />
+            <path d="M8 12v4M20 12v4M14 12v4" strokeWidth="1.2" stroke="currentColor" strokeLinecap="round" opacity="0.35" />
+          </svg>
+          <span className={styles.dropLabel}>Drop to place</span>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+// ============================================================================
+// LOADING STATE COMPONENT
 // ============================================================================
 
 function LoadingState({ message, darkMode }: { message: string; darkMode: boolean }) {
@@ -510,13 +531,8 @@ function CanvasBodyInner({
   const [nodesWithErrorsByWorkflow, setNodesWithErrorsByWorkflow] = useState<Map<string, Set<string>>>(new Map());
   const [isAutosavePaused, setIsAutosavePaused] = useState(false);
 
-  useEffect(() => {
-    nodesRef.current = nodes;
-  }, [nodes]);
-  
-  useEffect(() => {
-    edgesRef.current = edges;
-  }, [edges]);
+  useEffect(() => { nodesRef.current = nodes; }, [nodes]);
+  useEffect(() => { edgesRef.current = edges; }, [edges]);
 
   const reactFlowInstance = useReactFlow();
 
@@ -729,9 +745,7 @@ function CanvasBodyInner({
   // ============================================================================
   
   const saveCanvasDirectly = useCallback(async (nodesToSave: Node[], edgesToSave: Edge[]): Promise<boolean> => {
-    if (!currentWorkflowId || !userId) {
-      return false;
-    }
+    if (!currentWorkflowId || !userId) return false;
     
     try {
       const serializedNodes = serializeNodes(nodesToSave);
@@ -739,14 +753,8 @@ function CanvasBodyInner({
       
       const response = await fetch(`/api/canvas-workflows/${currentWorkflowId}`, {
         method: 'PATCH',
-        headers: { 
-          'Content-Type': 'application/json',
-          'X-User-Id': userId,
-        },
-        body: JSON.stringify({
-          nodes: serializedNodes,
-          connections,
-        }),
+        headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+        body: JSON.stringify({ nodes: serializedNodes, connections }),
       });
       
       return response.ok;
@@ -780,17 +788,13 @@ function CanvasBodyInner({
       const response = await fetch('/api/canvas-workflows/complete-configuration', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workflowId,
-          userId,
-          configuredSteps,
-        }),
+        body: JSON.stringify({ workflowId, userId, configuredSteps }),
       });
       
       const result = await response.json();
       
       if (!response.ok || !result.success) {
-        if (result.validationErrors && result.validationErrors.length > 0) {
+        if (result.validationErrors?.length > 0) {
           highlightNodeErrors(result.validationErrors, workflowId);
         }
         throw new Error(result.error || 'Error completing configuration');
@@ -798,28 +802,11 @@ function CanvasBodyInner({
       
       const updatedNodes = nodesRef.current.map(node => {
         if (node.type === 'workflowComplete' && node.data?.workflowId === workflowId) {
-          return {
-            ...node,
-            data: { 
-              ...node.data, 
-              isCompleted: true,
-              completedAt: new Date().toISOString(),
-            },
-          };
+          return { ...node, data: { ...node.data, isCompleted: true, completedAt: new Date().toISOString() } };
         }
-        
         if (node.data?.workflowOrigin?.workflowId === workflowId && node.type === 'n8nNode') {
-          return {
-            ...node,
-            data: {
-              ...node.data,
-              validationState: 'success',
-              validationErrors: [],
-              issues: { items: [], visible: false },
-            },
-          };
+          return { ...node, data: { ...node.data, validationState: 'success', validationErrors: [], issues: { items: [], visible: false } } };
         }
-        
         return node;
       });
       
@@ -828,9 +815,7 @@ function CanvasBodyInner({
       
       await saveCanvasDirectly(updatedNodes, edgesRef.current);
       
-      if (currentWorkflowId) {
-        await loadWorkflow(currentWorkflowId);
-      }
+      if (currentWorkflowId) await loadWorkflow(currentWorkflowId);
       
       setNodesWithErrorsByWorkflow(prev => {
         const next = new Map(prev);
@@ -838,10 +823,7 @@ function CanvasBodyInner({
         return next;
       });
       
-      toast.success('Workflow configured!', {
-        description: 'All steps have been validated and saved.',
-      });
-      
+      toast.success('Workflow configured!', { description: 'All steps have been validated and saved.' });
       return true;
       
     } catch (error: any) {
@@ -871,17 +853,10 @@ function CanvasBodyInner({
       });
     }
     
-    const isTrigger = nodeData.trigger || 
-                      (registryNode?.group?.includes('trigger')) || 
-                      false;
-    
-    const isAI = nodeData.isAI || 
-                 (registryNode && NodeRegistry.getNodeCategory(registryNode) === 'ai') ||
-                 false;
-    
+    const isTrigger = nodeData.trigger || (registryNode?.group?.includes('trigger')) || false;
+    const isAI = nodeData.isAI || (registryNode && NodeRegistry.getNodeCategory(registryNode) === 'ai') || false;
     const inputs = canvasData?.inputs || nodeData.inputs || [{ type: 'main', index: 0 }];
     const outputs = canvasData?.outputs || nodeData.outputs || [{ type: 'main', index: 0 }];
-    
     const nodeParams = nodeData.params || nodeData.parameters || {};
     
     return {
@@ -926,26 +901,19 @@ function CanvasBodyInner({
     stepCount: number,
     position: XYPosition
   ): Node => {
-    const nodeId = `workflow_complete_${workflowId}_${Date.now()}`;
-    
     return {
-      id: nodeId,
+      id: `workflow_complete_${workflowId}_${Date.now()}`,
       type: 'workflowComplete',
       position: {
         x: snapToGrid(position.x, GRID_SIZE),
         y: snapToGrid(position.y, GRID_SIZE),
       },
-      data: {
-        workflowId,
-        workflowName,
-        stepCount,
-        isCompleted: false,
-      },
+      data: { workflowId, workflowName, stepCount, isCompleted: false },
     };
   }, []);
 
   // ============================================================================
-  // 🔥 FIXED: createNodesFromWorkflow - TRIGGER AL INICIO
+  // createNodesFromWorkflow — TRIGGER AL INICIO
   // ============================================================================
   
   const createNodesFromWorkflow = useCallback((
@@ -955,28 +923,19 @@ function CanvasBodyInner({
     const nodes: Node[] = [];
     const edges: Edge<CustomEdgeData>[] = [];
     
-    if (!dragData.nodes || dragData.nodes.length === 0) {
-      return { nodes, edges };
-    }
+    if (!dragData.nodes || dragData.nodes.length === 0) return { nodes, edges };
 
-    const horizontalSpacing = GRID_SIZE * 12;  // 240px entre steps normales
-    const triggerWidth = GRID_SIZE * 14;       // 🔥 Ancho del trigger node (~280px)
+    const horizontalSpacing = GRID_SIZE * 12;
+    const triggerWidth = GRID_SIZE * 14;
     const wfId = dragData.workflowId || `temp_${Date.now()}`;
     const wfName = dragData.workflowName || 'Workflow';
 
-    // 🔥 1. CREAR EL TRIGGER PRIMERO (en la posición inicial - IZQUIERDA)
-    const triggerNode = createWorkflowCompleteNode(
-      wfId,
-      wfName,
-      dragData.nodes.length,
-      startPosition  // <-- El trigger va en la posición inicial (izquierda)
-    );
+    const triggerNode = createWorkflowCompleteNode(wfId, wfName, dragData.nodes.length, startPosition);
     nodes.push(triggerNode);
 
-    // 🔥 2. CREAR LOS STEPS DESPLAZADOS (empezando después del trigger con espacio extra)
     dragData.nodes.forEach((nodeData, index) => {
       const position = {
-        x: startPosition.x + triggerWidth + (index * horizontalSpacing),  // <-- Espacio para trigger + spacing normal
+        x: startPosition.x + triggerWidth + (index * horizontalSpacing),
         y: startPosition.y,
       };
       
@@ -998,35 +957,27 @@ function CanvasBodyInner({
           workflowId: wfId,
           workflowName: wfName,
           stepIndex: index,
-          originalStep: {
-            params: stepParams,
-            technical_action: nodeData.type || nodeData.name,
-          },
+          originalStep: { params: stepParams, technical_action: nodeData.type || nodeData.name },
         },
       };
       
       nodes.push(newNode);
     });
 
-    // 🔥 3. CREAR EDGE: TRIGGER → PRIMER STEP
     if (nodes.length >= 2) {
-      const firstStepNode = nodes[1];  // Índice 0 es el trigger, índice 1 es el primer step
-      
       edges.push({
-        id: `e-${triggerNode.id}-${firstStepNode.id}-${Date.now()}-trigger`,
-        source: triggerNode.id,           // <-- El TRIGGER es el source
-        target: firstStepNode.id,         // <-- El PRIMER STEP es el target
-        sourceHandle: 'outputs/main/0',   // <-- Output del trigger (a la derecha)
-        targetHandle: 'inputs/main/0',    // <-- Input del step (a la izquierda)
+        id: `e-${triggerNode.id}-${nodes[1].id}-${Date.now()}-trigger`,
+        source: triggerNode.id,
+        target: nodes[1].id,
+        sourceHandle: 'outputs/main/0',
+        targetHandle: 'inputs/main/0',
         type: 'custom',
         data: { connectionType: NodeConnectionTypes.Main, showDeleteButton: false },
       });
     }
 
-    // 🔥 4. CREAR EDGES ENTRE STEPS (ajustando índices +1 porque el trigger ocupa índice 0)
-    if (dragData.connections && dragData.connections.length > 0) {
+    if (dragData.connections?.length) {
       dragData.connections.forEach((conn, idx) => {
-        // +1 porque el índice 0 ahora es el trigger
         const sourceNode = nodes[conn.from + 1];
         const targetNode = nodes[conn.to + 1];
         
@@ -1051,36 +1002,6 @@ function CanvasBodyInner({
   // HISTORY ACTIONS
   // ============================================================================
   
-  const handleUndo = useCallback(() => {
-    if (!history.canUndo) return;
-    const result = history.undo();
-    if (!result) return;
-    
-    const command = result.command;
-    if (command instanceof BulkCommand) {
-      [...command.commands].reverse().forEach((cmd) => applyReverseCommand(cmd));
-    } else {
-      applyReverseCommand(command as any);
-    }
-    
-    toast.info('Undone', { duration: 1500 });
-  }, [history]);
-
-  const handleRedo = useCallback(() => {
-    if (!history.canRedo) return;
-    const result = history.redo();
-    if (!result) return;
-    
-    const command = result.command;
-    if (command instanceof BulkCommand) {
-      [...command.commands].reverse().forEach((cmd) => applyReverseCommand(cmd));
-    } else {
-      applyReverseCommand(command as any);
-    }
-    
-    toast.info('Redone', { duration: 1500 });
-  }, [history]);
-
   const applyReverseCommand = useCallback((command: any) => {
     if (command instanceof MoveNodeCommand) {
       setNodes((nds) => nds.map((n) => n.id === command.nodeId ? { ...n, position: command.oldPosition } : n));
@@ -1093,15 +1014,39 @@ function CanvasBodyInner({
       setNodes((nds) => nds.filter((n) => n.id !== command.node.id));
     } else if (command instanceof RemoveNodeCommand) {
       setNodes((nds) => [...nds, command.node]);
-      if (command.connectedEdges && command.connectedEdges.length > 0) {
-        setEdges((eds) => [...eds, ...command.connectedEdges]);
-      }
+      if (command.connectedEdges?.length) setEdges((eds) => [...eds, ...command.connectedEdges]);
     } else if (command instanceof AddEdgeCommand) {
       setEdges((eds) => eds.filter((e) => e.id !== command.edge.id));
     } else if (command instanceof RemoveEdgeCommand) {
       setEdges((eds) => [...eds, command.edge]);
     }
   }, [setNodes, setEdges]);
+
+  const handleUndo = useCallback(() => {
+    if (!history.canUndo) return;
+    const result = history.undo();
+    if (!result) return;
+    const command = result.command;
+    if (command instanceof BulkCommand) {
+      [...command.commands].reverse().forEach((cmd) => applyReverseCommand(cmd));
+    } else {
+      applyReverseCommand(command as any);
+    }
+    toast.info('Undone', { duration: 1500 });
+  }, [history, applyReverseCommand]);
+
+  const handleRedo = useCallback(() => {
+    if (!history.canRedo) return;
+    const result = history.redo();
+    if (!result) return;
+    const command = result.command;
+    if (command instanceof BulkCommand) {
+      [...command.commands].reverse().forEach((cmd) => applyReverseCommand(cmd));
+    } else {
+      applyReverseCommand(command as any);
+    }
+    toast.info('Redone', { duration: 1500 });
+  }, [history, applyReverseCommand]);
 
   // ============================================================================
   // NODE OPERATIONS
@@ -1115,17 +1060,10 @@ function CanvasBodyInner({
   const handleDelete = useCallback((ids: string[]) => {
     const nodesToDelete = nodesRef.current.filter(n => ids.includes(n.id));
     const edgesToDelete = edgesRef.current.filter(e => ids.includes(e.source) || ids.includes(e.target));
-    
-    if (nodesToDelete.length > 0) {
-      history.recordNodesRemove(nodesToDelete, edgesToDelete);
-    }
-    
+    if (nodesToDelete.length > 0) history.recordNodesRemove(nodesToDelete, edgesToDelete);
     setNodes(nds => nds.filter(n => !ids.includes(n.id)));
     setEdges(eds => eds.filter(e => !ids.includes(e.source) && !ids.includes(e.target)));
-    
-    if (selectedNode && ids.includes(selectedNode.id)) {
-      setSelectedNode(null);
-    }
+    if (selectedNode && ids.includes(selectedNode.id)) setSelectedNode(null);
   }, [setNodes, setEdges, history, selectedNode]);
 
   const handleDuplicate = useCallback((ids: string[]) => {
@@ -1140,14 +1078,12 @@ function CanvasBodyInner({
       selected: false,
       data: { ...n.data, isConnecting, isReadOnly: readOnly, onAddNode: handleAddNodeFromHandle },
     }));
-    
     if (newNodes.length > 0) history.recordNodesAdd(newNodes);
     setNodes(nds => [...nds, ...newNodes]);
   }, [setNodes, isConnecting, readOnly, handleAddNodeFromHandle, history]);
 
   const handleCopy = useCallback((ids: string[]) => {
-    const nodesToCopy = nodesRef.current.filter(n => ids.includes(n.id));
-    console.log('📋 Copying nodes:', nodesToCopy);
+    console.log('📋 Copying nodes:', nodesRef.current.filter(n => ids.includes(n.id)));
   }, []);
 
   const handleUpdateNode = useCallback((nodeId: string, newData: Partial<Node['data']>) => {
@@ -1155,7 +1091,7 @@ function CanvasBodyInner({
       node.id === nodeId ? { ...node, data: { ...node.data, ...newData } } : node
     ));
     
-    if (selectedNode && selectedNode.id === nodeId) {
+    if (selectedNode?.id === nodeId) {
       setSelectedNode((prev) => prev ? { ...prev, data: { ...prev.data, ...newData } } : null);
     }
     
@@ -1169,25 +1105,12 @@ function CanvasBodyInner({
           const next = new Map(prev);
           const nodeErrors = new Set(prev.get(wfId) || []);
           nodeErrors.delete(nodeId);
-          if (nodeErrors.size === 0) {
-            next.delete(wfId);
-          } else {
-            next.set(wfId, nodeErrors);
-          }
+          nodeErrors.size === 0 ? next.delete(wfId) : next.set(wfId, nodeErrors);
           return next;
         });
         
         setNodes((nds) => nds.map((n) =>
-          n.id === nodeId ? { 
-            ...n, 
-            data: { 
-              ...n.data, 
-              ...newData,
-              validationState: 'idle',
-              validationErrors: [],
-              issues: { items: [], visible: false },
-            } 
-          } : n
+          n.id === nodeId ? { ...n, data: { ...n.data, ...newData, validationState: 'idle', validationErrors: [], issues: { items: [], visible: false } } } : n
         ));
       }
     }
@@ -1200,7 +1123,6 @@ function CanvasBodyInner({
   const handleDeleteEdge = useCallback((edgeId: string) => {
     const edge = edgesRef.current.find((e) => e.id === edgeId);
     if (edge) history.recordEdgeRemove(edge);
-    
     setEdges((eds) => eds.filter((e) => e.id !== edgeId));
     setSelectedEdgeId(null);
   }, [setEdges, history]);
@@ -1224,14 +1146,12 @@ function CanvasBodyInner({
   const handleNodeDragStop: NodeDragHandler = useCallback((_, node, selectedNodes) => {
     const nodesToTrack = selectedNodes.length > 0 ? selectedNodes : [node];
     const changes: NodePositionChange[] = [];
-    
     nodesToTrack.forEach((n) => {
       const oldPosition = dragStartPositions.current.get(n.id);
       if (oldPosition && (oldPosition.x !== n.position.x || oldPosition.y !== n.position.y)) {
         changes.push({ nodeId: n.id, oldPosition, newPosition: { ...n.position } });
       }
     });
-    
     if (changes.length > 0) history.recordNodesMove(changes);
     dragStartPositions.current.clear();
   }, [history]);
@@ -1253,14 +1173,10 @@ function CanvasBodyInner({
           
           if (loadedWorkflow) {
             const deserializedNodes = deserializeNodes(loadedWorkflow.nodes || [], {
-              isConnecting: false,
-              isReadOnly: readOnly,
-              onAddNode: handleAddNodeFromHandle,
+              isConnecting: false, isReadOnly: readOnly, onAddNode: handleAddNodeFromHandle,
             });
-            const deserializedEdges = connectionsToEdges(loadedWorkflow.connections || {});
-            
             setNodes(deserializedNodes);
-            setEdges(deserializedEdges);
+            setEdges(connectionsToEdges(loadedWorkflow.connections || {}));
             setCurrentWorkflowId(loadedWorkflow.id);
             setWorkflowName(loadedWorkflow.name);
             lastSyncedState.current = JSON.stringify({ nodes: loadedWorkflow.nodes, connections: loadedWorkflow.connections });
@@ -1276,13 +1192,11 @@ function CanvasBodyInner({
           });
           const result = await response.json();
           
-          if (result.success && result.data && result.data.length > 0) {
+          if (result.success && result.data?.length > 0) {
             const loadedWorkflow = await loadWorkflow(result.data[0].id);
             if (loadedWorkflow) {
               const deserializedNodes = deserializeNodes(loadedWorkflow.nodes || [], {
-                isConnecting: false,
-                isReadOnly: readOnly,
-                onAddNode: handleAddNodeFromHandle,
+                isConnecting: false, isReadOnly: readOnly, onAddNode: handleAddNodeFromHandle,
               });
               setNodes(deserializedNodes);
               setEdges(connectionsToEdges(loadedWorkflow.connections || {}));
@@ -1352,28 +1266,19 @@ function CanvasBodyInner({
   
   const handleKeyDown = useCallback((event: KeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'z' && !event.shiftKey) {
-      event.preventDefault();
-      handleUndo();
-      return;
+      event.preventDefault(); handleUndo(); return;
     }
-    
     if ((event.metaKey || event.ctrlKey) && ((event.key === 'z' && event.shiftKey) || event.key === 'y')) {
-      event.preventDefault();
-      handleRedo();
-      return;
+      event.preventDefault(); handleRedo(); return;
     }
-    
     if ((event.metaKey || event.ctrlKey) && event.key === 's') {
       event.preventDefault();
       if (!readOnly && isDirty) handleSaveCanvas();
       return;
     }
-    
-    if (event.key === 'Delete' || event.key === 'Backspace') {
-      if (selectedEdgeId) {
-        event.preventDefault();
-        handleDeleteEdge(selectedEdgeId);
-      }
+    if ((event.key === 'Delete' || event.key === 'Backspace') && selectedEdgeId) {
+      event.preventDefault();
+      handleDeleteEdge(selectedEdgeId);
     }
   }, [selectedEdgeId, handleDeleteEdge, handleUndo, handleRedo, readOnly, isDirty, handleSaveCanvas]);
 
@@ -1388,33 +1293,23 @@ function CanvasBodyInner({
   
   const onConnect = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target) return;
-    
     const connectionType = getConnectionTypeFromHandle(connection.sourceHandle);
     const newEdge: Edge<CustomEdgeData> = {
       id: `e-${connection.source}-${connection.target}-${Date.now()}`,
-      source: connection.source,
-      target: connection.target,
-      sourceHandle: connection.sourceHandle,
-      targetHandle: connection.targetHandle,
+      source: connection.source, target: connection.target,
+      sourceHandle: connection.sourceHandle, targetHandle: connection.targetHandle,
       type: 'custom',
       data: { connectionType, showDeleteButton: true },
     };
-    
     history.recordEdgeAdd(newEdge);
     setEdges((eds) => addEdge(newEdge, eds));
   }, [setEdges, history]);
 
   const onConnectStart = useCallback((_: any, params: OnConnectStartParams) => {
-    setConnectingHandle({
-      nodeId: params.nodeId ?? '',
-      handleId: params.handleId,
-      handleType: params.handleType ?? 'source',
-    });
+    setConnectingHandle({ nodeId: params.nodeId ?? '', handleId: params.handleId, handleType: params.handleType ?? 'source' });
   }, []);
 
-  const onConnectEnd = useCallback(() => {
-    setConnectingHandle(undefined);
-  }, []);
+  const onConnectEnd = useCallback(() => { setConnectingHandle(undefined); }, []);
 
   // ============================================================================
   // DRAG & DROP
@@ -1438,51 +1333,33 @@ function CanvasBodyInner({
 
     let dragData: DragData | null = null;
     const dataString = event.dataTransfer.getData(DRAG_EVENT_DATA_KEY) || event.dataTransfer.getData('text/plain');
-    
-    if (dataString) {
-      try {
-        dragData = JSON.parse(dataString);
-      } catch (e) {
-        return;
-      }
-    }
-
+    if (dataString) { try { dragData = JSON.parse(dataString); } catch { return; } }
     if (!dragData) return;
 
     const position = reactFlowInstance.screenToFlowPosition({ x: event.clientX, y: event.clientY });
 
     if (dragData.type === 'workflow') {
       const { nodes: newNodes, edges: newEdges } = createNodesFromWorkflow(dragData, position);
-
       if (newNodes.length > 0) {
         history.recordNodesAdd(newNodes);
         newEdges.forEach(edge => history.recordEdgeAdd(edge));
-        
         setNodes((nds) => [...nds, ...newNodes]);
         setEdges((eds) => [...eds, ...newEdges]);
-
         setTimeout(() => {
           handleSelectNode(newNodes[0].id);
-          if (newNodes.length > 2) {
-            reactFlowInstance.fitView({ padding: 0.2, nodes: newNodes, duration: 300 });
-          }
+          if (newNodes.length > 2) reactFlowInstance.fitView({ padding: 0.2, nodes: newNodes, duration: 300 });
         }, 50);
-        
-        toast.info(`Workflow "${dragData.workflowName}" added`, {
-          description: 'Configure the steps and click Finish',
-        });
+        toast.info(`Workflow "${dragData.workflowName}" added`, { description: 'Configure the steps and click Finish' });
       }
       return;
     }
 
-    if (!dragData.nodes || dragData.nodes.length === 0) return;
+    if (!dragData.nodes?.length) return;
 
     const newNodes: Node[] = [];
     dragData.nodes.forEach((nodeData, index) => {
-      const offsetPosition = { x: position.x + (index * GRID_SIZE * 8), y: position.y };
-      newNodes.push(createNode(nodeData, offsetPosition));
+      newNodes.push(createNode(nodeData, { x: position.x + (index * GRID_SIZE * 8), y: position.y }));
     });
-
     if (newNodes.length > 0) history.recordNodesAdd(newNodes);
     setNodes((nds) => [...nds, ...newNodes]);
     if (newNodes.length > 0) setTimeout(() => handleSelectNode(newNodes[0].id), 50);
@@ -1500,11 +1377,7 @@ function CanvasBodyInner({
   }, [contextMenu, pendingConnection]);
 
   const handleNodeClick: NodeMouseHandler = useCallback((_, node) => {
-    if (node.type === 'workflowComplete') {
-      setSelectedEdgeId(null);
-      return;
-    }
-    
+    if (node.type === 'workflowComplete') { setSelectedEdgeId(null); return; }
     setSelectedNode(node);
     setSelectedEdgeId(null);
   }, []);
@@ -1527,76 +1400,55 @@ function CanvasBodyInner({
   
   const handlePaneContextMenu = useCallback((event: React.MouseEvent) => {
     event.preventDefault();
-    const selectedIds = nodesRef.current.filter(n => n.selected).map(n => n.id);
-    contextMenu.open(event, { source: 'canvas', nodeIds: selectedIds });
+    contextMenu.open(event, { source: 'canvas', nodeIds: nodesRef.current.filter(n => n.selected).map(n => n.id) });
   }, [contextMenu]);
 
   const handleNodeContextMenu: NodeMouseHandler = useCallback((event, node) => {
     event.preventDefault();
     if (node.type === 'workflowComplete') return;
-    
     contextMenu.open(event, { source: 'node-right-click', nodeId: node.id });
   }, [contextMenu]);
 
   const handleContextMenuAction = useCallback((action: ContextMenuAction) => {
     switch (action) {
       case 'delete':
-        if (contextMenu.targetNodeIds.length > 0) {
-          handleDelete(contextMenu.targetNodeIds);
-        }
+        if (contextMenu.targetNodeIds.length > 0) handleDelete(contextMenu.targetNodeIds);
         break;
-        
       case 'duplicate':
-        if (contextMenu.targetNodeIds.length > 0) {
-          handleDuplicate(contextMenu.targetNodeIds);
-        }
+        if (contextMenu.targetNodeIds.length > 0) handleDuplicate(contextMenu.targetNodeIds);
         break;
-        
       case 'copy':
-        if (contextMenu.targetNodeIds.length > 0) {
-          handleCopy(contextMenu.targetNodeIds);
-        }
+        if (contextMenu.targetNodeIds.length > 0) handleCopy(contextMenu.targetNodeIds);
         break;
-        
       case 'select_all':
         setNodes(nds => nds.map(n => ({ ...n, selected: true })));
         break;
-        
       case 'deselect_all':
         setNodes(nds => nds.map(n => ({ ...n, selected: false })));
         setSelectedNode(null);
         break;
-        
       case 'tidy_up':
         handleTidyUp();
         break;
-        
       case 'add_node':
         setIsPaletteOpen(true);
         break;
-        
       case 'open':
         if (contextMenu.targetNodeIds.length === 1) {
           const node = nodesRef.current.find(n => n.id === contextMenu.targetNodeIds[0]);
-          if (node && node.type !== 'workflowComplete') {
-            setSelectedNode(node);
-          }
+          if (node && node.type !== 'workflowComplete') setSelectedNode(node);
         }
         break;
-        
       default:
         console.log('[ContextMenu] Unhandled action:', action);
     }
-    
     contextMenu.close();
   }, [contextMenu, handleDelete, handleDuplicate, handleCopy, setNodes, handleTidyUp]);
 
   const handleAddNode = useCallback((nodeData: any) => {
-    const currentNodes = nodesRef.current;
-    let position = { x: 250 + Math.random() * 100, y: 100 + currentNodes.length * 80 };
-
+    let position = { x: 250 + Math.random() * 100, y: 100 + nodesRef.current.length * 80 };
     if (pendingConnection) {
-      const sourceNode = currentNodes.find(n => n.id === pendingConnection.sourceNodeId);
+      const sourceNode = nodesRef.current.find(n => n.id === pendingConnection.sourceNodeId);
       if (sourceNode) position = { x: sourceNode.position.x + 250, y: sourceNode.position.y };
     }
 
@@ -1607,7 +1459,6 @@ function CanvasBodyInner({
     if (pendingConnection) {
       const connectionType = getConnectionTypeFromHandle(pendingConnection.sourceHandleId);
       const targetHandle = getDefaultInputHandle(nodeData.type || nodeData.name);
-      
       const newEdge: Edge<CustomEdgeData> = {
         id: `e-${pendingConnection.sourceNodeId}-${newNode.id}-${Date.now()}`,
         source: pendingConnection.sourceNodeId,
@@ -1617,7 +1468,6 @@ function CanvasBodyInner({
         type: 'custom',
         data: { connectionType, showDeleteButton: true },
       };
-
       history.recordEdgeAdd(newEdge);
       setEdges((eds) => addEdge(newEdge, eds));
       setPendingConnection(null);
@@ -1625,50 +1475,38 @@ function CanvasBodyInner({
   }, [createNode, setNodes, setEdges, pendingConnection, history]);
 
   const handleAddWorkflow = useCallback((workflowData: DragData) => {
-    const currentNodes = nodesRef.current;
     let startPosition = { x: 250, y: 100 };
-    
-    if (currentNodes.length > 0) {
-      const rightmostNode = currentNodes.reduce((max, node) => 
-        node.position.x > max.position.x ? node : max, currentNodes[0]);
+    if (nodesRef.current.length > 0) {
+      const rightmostNode = nodesRef.current.reduce((max, node) => 
+        node.position.x > max.position.x ? node : max, nodesRef.current[0]);
       startPosition = { x: rightmostNode.position.x + GRID_SIZE * 15, y: rightmostNode.position.y };
     }
     
     const { nodes: newNodes, edges: newEdges } = createNodesFromWorkflow(workflowData, startPosition);
-
     if (newNodes.length > 0) {
       history.recordNodesAdd(newNodes);
       newEdges.forEach(edge => history.recordEdgeAdd(edge));
-      
       setNodes((nds) => [...nds, ...newNodes]);
       setEdges((eds) => [...eds, ...newEdges]);
-
       setTimeout(() => {
         handleSelectNode(newNodes[0].id);
-        if (newNodes.length > 1) {
-          reactFlowInstance.fitView({ padding: 0.2, nodes: newNodes, duration: 300 });
-        }
+        if (newNodes.length > 1) reactFlowInstance.fitView({ padding: 0.2, nodes: newNodes, duration: 300 });
       }, 50);
-      
       toast.info(`Workflow "${workflowData.workflowName}" added`);
     }
   }, [createNodesFromWorkflow, setNodes, setEdges, handleSelectNode, history, reactFlowInstance]);
 
   const handleExecuteCanvas = useCallback(() => {
-    const currentEdges = edgesRef.current;
-    
-    currentEdges.forEach((edge) => {
+    edgesRef.current.forEach((edge) => {
       updateEdgeState(edge.id, { isRunning: true, isSuccess: false, hasError: false });
     });
-    
     setTimeout(() => {
-      currentEdges.forEach((edge, index) => {
+      edgesRef.current.forEach((edge, index) => {
         setTimeout(() => {
           updateEdgeState(edge.id, { isRunning: false, isSuccess: true, itemCount: Math.floor(Math.random() * 10) + 1 });
         }, index * 500);
       });
     }, 1000);
-    
     toast.info('Executing workflow...', { duration: 2000 });
     onExecute?.();
   }, [onExecute, updateEdgeState]);
@@ -1704,7 +1542,6 @@ function CanvasBodyInner({
       onClearErrors={clearValidationStates}
     >
       <div className={`${styles.canvasBody} ${darkMode ? styles.darkMode : ''}`}>
-        {/* Toolbar con Back integrado */}
         <Toolbar
           onBack={handleBack}
           isPaletteOpen={isPaletteOpen}
@@ -1768,22 +1605,9 @@ function CanvasBodyInner({
             onDragLeave={handleDragLeave} 
             onDrop={handleDrop}
           >
-            {/* Drop Zone Indicator */}
+            {/* Drop Zone — Foundry style */}
             <AnimatePresence>
-              {isDragOver && (
-                <motion.div 
-                  initial={{ opacity: 0 }} 
-                  animate={{ opacity: 1 }} 
-                  exit={{ opacity: 0 }} 
-                  className={styles.dropZoneIndicator}
-                >
-                  <div className={styles.dropZoneContent}>
-                    <span className={styles.dropZoneIcon}>📥</span>
-                    <span className={styles.dropZoneText}>Drop to add</span>
-                    <span className={styles.dropZoneSubtext}>Release to add node or workflow</span>
-                  </div>
-                </motion.div>
-              )}
+              {isDragOver && <DropZoneOverlay darkMode={darkMode} />}
             </AnimatePresence>
 
             {/* ReactFlow */}
@@ -1845,7 +1669,6 @@ function CanvasBodyInner({
               />
             </ReactFlow>
 
-            {/* Keyboard Shortcuts Hint */}
             <KeyboardShortcutsHint />
           </div>
 

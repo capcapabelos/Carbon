@@ -1,9 +1,11 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/WorkflowsTab.tsx — v5.0
+// components/workspace/tabs/canvas/WorkflowsTab.tsx — v5.1
 //
 // Multi-instance canvas management with Palantir Foundry aesthetic.
 // Fully theme-aware (light/dark via ws- design tokens).
-// Home / Explore / Editor views with elevated toolbar.
+// Home / Explore / Editor / Context views with elevated toolbar.
+//
+// v5.1: Context onboarding modal + GraphView navigation
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
@@ -13,6 +15,8 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { toast } from 'sonner';
 import CanvasBody from '@/components/dashboard/canvas/body/CanvasBody';
+import ContextOnboardingModal from '@/components/workspace/tabs/canvas/context/onboarding/ContextOnboardingModal';
+import GraphView from '@/components/workspace/tabs/canvas/context/GraphView';
 import styles from './workflows.module.css';
 
 // ─────────────────────────────────────────────────────────────────
@@ -32,7 +36,7 @@ interface CanvasWorkflow {
 }
 
 type HomeTab = 'recents' | 'active' | 'all' | 'archived';
-type View = 'home' | 'explore' | 'editor';
+type View = 'home' | 'explore' | 'editor' | 'context';
 
 // ─────────────────────────────────────────────────────────────────
 // SESSION PERSISTENCE
@@ -115,6 +119,17 @@ const IconArchive = () => (
   </svg>
 );
 
+const IconContext = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+    <circle cx="8" cy="8" r="2" />
+    <circle cx="3.5" cy="4" r="1.5" />
+    <circle cx="12.5" cy="4" r="1.5" />
+    <circle cx="3.5" cy="12" r="1.5" />
+    <circle cx="12.5" cy="12" r="1.5" />
+    <path d="M5 5l1.5 1.5M10 6.5L11 5M5 11l1.5-1.5M10 9.5l1 1.5" />
+  </svg>
+);
+
 const IconEmpty = () => (
   <svg width="44" height="44" viewBox="0 0 48 48" fill="none" className={styles.emptyIcon}>
     <rect x="8" y="14" width="12" height="9" rx="2.5" className={styles.iconRect} />
@@ -151,9 +166,17 @@ export default function WorkflowsTab() {
   const deepConsumed = useRef<string | null>(null);
   const pendingDeep = useRef<Record<string, any> | null>(null);
 
+  // ── 🧠 Context State ──
+  const [showContextOnboarding, setShowContextOnboarding] = useState(false);
+  const [selectedDataNodeIds, setSelectedDataNodeIds] = useState<string[]>([]);
+  const [isContextFullscreen, setIsContextFullscreen] = useState(false);
+  const isNewlyCreated = useRef(false);
+
   // ── Persist ──
   useEffect(() => {
-    saveNav({ view, homeTab, activeWorkflowId: activeWorkflow?.id || null });
+    // Don't persist 'context' — restore to 'editor' instead
+    const persistView = view === 'context' ? 'editor' : view;
+    saveNav({ view: persistView, homeTab, activeWorkflowId: activeWorkflow?.id || null });
   }, [view, homeTab, activeWorkflow]);
 
   // ── Fetch ──
@@ -210,6 +233,17 @@ export default function WorkflowsTab() {
     })();
   }, [currentView, userId]);
 
+  // ── 🧠 Check context onboarding for active workflow ──
+  useEffect(() => {
+    if (!activeWorkflow || !userId || !isNewlyCreated.current) return;
+    // Only show onboarding for newly created workflows
+    const timer = setTimeout(() => {
+      setShowContextOnboarding(true);
+      isNewlyCreated.current = false;
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [activeWorkflow, userId]);
+
   // ── Handlers ──
   const handleNew = useCallback(async () => {
     if (!userId) return;
@@ -221,12 +255,20 @@ export default function WorkflowsTab() {
       });
       const r = await res.json(); if (!r.success) throw new Error(r.error);
       const w = r.data;
-      setActiveWorkflow({ id: w.id, name: w.name, description: w.description, isActive: false, isArchived: false, createdAt: w.createdAt, updatedAt: w.updatedAt, nodeCount: 0 });
-      setWorkflowName(w.name); setView('editor'); loadWorkflows();
+      const newWf: CanvasWorkflow = { id: w.id, name: w.name, description: w.description, isActive: false, isArchived: false, createdAt: w.createdAt, updatedAt: w.updatedAt, nodeCount: 0 };
+      setActiveWorkflow(newWf);
+      setWorkflowName(w.name);
+      setView('editor');
+      
+      // 🧠 Mark as newly created — triggers onboarding after 1.5s
+      isNewlyCreated.current = true;
+      
+      loadWorkflows();
     } catch (err: any) { toast.error(err.message); }
   }, [userId, loadWorkflows]);
 
   const handleOpen = useCallback((wf: CanvasWorkflow) => {
+    isNewlyCreated.current = false;
     setActiveWorkflow(wf); setWorkflowName(wf.name); setView('editor');
   }, []);
 
@@ -242,6 +284,28 @@ export default function WorkflowsTab() {
       toast.success('Workflow archived'); loadWorkflows();
     } catch { toast.error('Failed to archive'); }
   }, [userId, loadWorkflows]);
+
+  // ── 🧠 Context handlers ──
+  const handleOpenContext = useCallback(() => {
+    setView('context');
+  }, []);
+
+  const handleCloseContext = useCallback(() => {
+    setView('editor');
+  }, []);
+
+  const handleContextOnboardingSave = useCallback((ids: string[]) => {
+    setSelectedDataNodeIds(ids);
+    setShowContextOnboarding(false);
+    toast.success(`Canvas powered with ${ids.length} data node${ids.length !== 1 ? 's' : ''}`, {
+      description: 'Your AI will use this context',
+      duration: 3000,
+    });
+  }, []);
+
+  const handleContextOnboardingClose = useCallback(() => {
+    setShowContextOnboarding(false);
+  }, []);
 
   // ── CanvasBody callbacks ──
   const handleExecute = useCallback(() => { toast.info('Executing…', { icon: '🚀' }); }, []);
@@ -278,6 +342,68 @@ export default function WorkflowsTab() {
   };
 
   // ═══════════════════════════════════════════════════════════════
+  // CONTEXT VIEW (GraphView)
+  // ═══════════════════════════════════════════════════════════════
+
+  if (view === 'context' && activeWorkflow) {
+    return (
+      <div className={styles.root}>
+        {/* ── Navigation bar: Workflows > WorkflowName > Context Graph ── */}
+        <div className={styles.editorBar}>
+          <div className={styles.editorBarLeft}>
+            <button className={styles.editorBackBtn} onClick={handleCloseContext}>
+              <IconBack /> <span>{workflowName || activeWorkflow.name}</span>
+            </button>
+            <div className={styles.editorBarDivider} />
+            <span className={styles.editorTitle}>
+              <IconContext />
+              Context Graph
+            </span>
+            {selectedDataNodeIds.length > 0 && (
+              <span className={styles.contextCount}>
+                {selectedDataNodeIds.length} node{selectedDataNodeIds.length !== 1 ? 's' : ''} selected
+              </span>
+            )}
+          </div>
+          <div className={styles.editorBarRight}>
+            <button className={styles.editorBackBtn} onClick={handleCloseContext}>
+              <span>Back to Canvas</span>
+            </button>
+          </div>
+        </div>
+
+        {/* ── GraphView fills remaining space ── */}
+        <div className={styles.editorCanvas}>
+          <GraphView
+            userId={userId}
+            darkMode={darkMode}
+            selectedNodeIds={selectedDataNodeIds}
+            onSelectNodes={(ids) => {
+              setSelectedDataNodeIds(ids);
+              // Also persist to the workflow context API
+              if (activeWorkflow) {
+                fetch('/api/canvas-workflows/context', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    workflowId: activeWorkflow.id,
+                    userId,
+                    action: 'save',
+                    selectedDataNodeIds: ids,
+                  }),
+                }).catch(() => {});
+              }
+            }}
+            onClose={handleCloseContext}
+            isFullscreen={isContextFullscreen}
+            onToggleFullscreen={() => setIsContextFullscreen(!isContextFullscreen)}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════
   // EDITOR
   // ═══════════════════════════════════════════════════════════════
 
@@ -305,6 +431,15 @@ export default function WorkflowsTab() {
             <span className={styles.editorTitle}>{workflowName || activeWorkflow.name}</span>
           </div>
           <div className={styles.editorBarRight}>
+            {/* 🧠 Context button */}
+            <button className={styles.contextBtn} onClick={handleOpenContext}>
+              <IconContext />
+              <span>Context</span>
+              {selectedDataNodeIds.length > 0 && (
+                <span className={styles.contextBadge}>{selectedDataNodeIds.length}</span>
+              )}
+            </button>
+            <div className={styles.editorBarDivider} />
             <span className={styles.editorMeta}>Edited {timeAgo(activeWorkflow.updatedAt)}</span>
           </div>
         </div>
@@ -322,6 +457,18 @@ export default function WorkflowsTab() {
             onWorkflowCreated={handleCreated}
           />
         </div>
+
+        {/* 🧠 Context Onboarding Modal */}
+        {showContextOnboarding && activeWorkflow && userId && (
+          <ContextOnboardingModal
+            workflowId={activeWorkflow.id}
+            userId={userId}
+            isOpen={showContextOnboarding}
+            onClose={handleContextOnboardingClose}
+            onSave={handleContextOnboardingSave}
+            darkMode={darkMode}
+          />
+        )}
       </div>
     );
   }

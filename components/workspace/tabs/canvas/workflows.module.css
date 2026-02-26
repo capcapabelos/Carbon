@@ -585,3 +585,63 @@
   .tableHead { display: none; }
   .editorBar { padding: 0 10px; }
 }
+
+.contextBtn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 550;
+  border: none;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  background: var(--ws-surface-2, rgba(255, 255, 255, 0.04));
+  color: var(--ws-text-secondary, rgba(255, 255, 255, 0.5));
+}
+
+.contextBtn:hover {
+  background: var(--ws-surface-3, rgba(255, 255, 255, 0.07));
+  color: var(--ws-text-primary, rgba(255, 255, 255, 0.8));
+}
+
+.contextBtn svg {
+  flex-shrink: 0;
+}
+
+/* ── Badge on context button ── */
+.contextBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  background: rgba(34, 211, 238, 0.15);
+  color: #22d3ee;
+}
+
+/* ── Context count in nav bar ── */
+.contextCount {
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 5px;
+  margin-left: 6px;
+  background: rgba(34, 211, 238, 0.08);
+  color: rgba(34, 211, 238, 0.6);
+}
+
+/* ── Ensure editorTitle can hold icon + text inline ── */
+.editorTitle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}

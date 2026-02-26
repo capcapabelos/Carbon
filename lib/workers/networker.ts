@@ -1,27 +1,23 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/workers/networker.ts  v3.0 — Node Chain
+// lib/workers/networker.ts  v3.1 — Neo4j Graph Chain
 // ═══════════════════════════════════════════════════════════════════
 //
-// CHANGES v3.0 (from v2.1):
+// PIPELINE v3.1:
 //
-// - REMOVED: NetAI chain (enqueueNetAIJob, NET_TO_NETAI_TRIGGER)
-// - ADDED:   Node chain → triggerNodeWeave() after net becomes 'ready'
-// - The NetAI layer is DEPRECATED. The new pipeline is:
+//   Networker → net (ready in Supabase)
+//                      ↓
+//                Neo4jSyncWorker → Neo4j Aura (graph database)
 //
-//   Networker → net (ready) → BrainWorker → brain (ready)
-//                    ↓                           ↓
-//                    └──────────┬────────────────┘
-//                               ↓
-//                         NodeWorker (the weaver)
-//                               ↓
-//                         node (neural graph)
-//                               ↓
-//                         DataNodeWorker (the definer)
-//                               ↓
-//                         data_nodes (selectable fragments)
+// Each net row is the master representation of an object type.
+// Once ready, it chains to Neo4j for graph materialization.
 //
-// Everything else (SQL pre-aggregation, batched AI, fingerprint skip,
-// differential triggers, debounce) remains identical to v2.1.
+// Features:
+// - SQL pre-aggregation harvest
+// - Batched AI calls (structure + intelligence)
+// - Fingerprint skip (no-change detection)
+// - Differential facet triggers
+// - Debounce on non-manual triggers
+// - Neo4j sync chain (non-fatal, graceful degradation)
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -29,7 +25,7 @@ import { Worker, Job, Queue } from 'bullmq';
 import { getRedisConnection, createRedisConnection } from '@/lib/queues/redis';
 import { workerLogger } from '@/lib/logger';
 import { workerDb } from '@/lib/db/worker-pool';
-import { triggerNodeWeave } from '@/lib/workers/nodeworker';
+import { enqueueNeo4jSyncJob } from '@/lib/workers/neo4j-sync';
 import Anthropic from '@anthropic-ai/sdk';
 
 // ============================================================================
@@ -250,7 +246,7 @@ async function processJob(job: Job<NetworkerJobData>): Promise<void> {
 
     await job.updateProgress(85);
 
-    // ── Persist ──
+    // ── Persist to Supabase ──
     const sets: string[] = [];
     const vals: any[] = [];
     let p = 1;
@@ -287,22 +283,33 @@ async function processJob(job: Job<NetworkerJobData>): Promise<void> {
     );
 
     // ══════════════════════════════════════════════════════════════
-    // CHAIN: Net → NodeWorker
+    // CHAIN: Net → Neo4j Aura (graph materialization)
     //
-    // Net is now 'ready' with a new generation.
-    // Trigger the NodeWorker to re-weave the neural graph.
+    // Net is now 'ready' with a new generation in Supabase.
+    // Trigger the Neo4j Sync Worker to materialize all ready nets
+    // as a navigable graph in Neo4j Aura.
     //
-    // The SQL trigger (trg_node_stale_on_net) acts as safety net —
-    // it marks node as 'stale' if this enqueue fails.
+    // Non-fatal: if Neo4j env vars are missing or sync fails,
+    // the net is already persisted in Supabase. The sync can be
+    // retried manually via the API or on the next trigger.
     // ══════════════════════════════════════════════════════════════
     try {
-      await triggerNodeWeave(userId, 'net_updated');
-      workerLogger.info({ objectTypeId },
-        '🔗 [Networker] Chained → NodeWorker');
+      if (process.env.NEO4J_URI) {
+        await enqueueNeo4jSyncJob({
+          userId,
+          triggerType: 'net_updated',
+          objectTypeId,
+        });
+        workerLogger.info({ objectTypeId },
+          '🔵 [Networker] Chained → Neo4jSync');
+      } else {
+        workerLogger.debug({ objectTypeId },
+          '⏭️ [Networker] Neo4j not configured — skipping graph sync');
+      }
     } catch (chainErr: any) {
-      // Non-fatal: net is persisted, SQL trigger marks node as stale
+      // Non-fatal: net is persisted in Supabase
       workerLogger.warn({ objectTypeId, err: chainErr.message },
-        '⚠️ [Networker] NodeWorker chain failed — node marked stale via SQL trigger');
+        '⚠️ [Networker] Neo4j sync chain failed — will retry on next trigger');
     }
 
     await job.updateProgress(100);
@@ -479,7 +486,7 @@ ${facets.includes('cross_type_context') ? `
 }` : ''}
 
 ${facets.includes('synthesis') ? `
-"synthesis": "Dense 2-3 paragraph narrative capturing everything about this type. Reference specific properties, relationships, patterns. This feeds the Brain."` : ''}`,
+"synthesis": "Dense 2-3 paragraph narrative capturing the full intelligence picture of this type — its structure, relationships, population patterns, data quality, and role within the workspace. Reference specific properties, metrics, and cross-type connections. This feeds the graph materialization in Neo4j."` : ''}`,
   };
 }
 
@@ -618,7 +625,7 @@ async function harvestAggregated(userId: string, objectTypeId: string): Promise<
     [objectTypeId, userId],
   );
 
-   const seen = new Set<string>();
+  const seen = new Set<string>();
   const sampleObjects = sampleRows
     .filter((r: any) => { const key = r.name || ''; if (seen.has(key)) return false; seen.add(key); return true; })
     .slice(0, CFG.SAMPLE_SIZE)
@@ -780,7 +787,7 @@ function parseJson(text: string): any {
 
 export function startNetworkerWorker(): Worker {
   const worker = new Worker(QUEUE_NAME, processJob, {
-    connection: createRedisConnection(),  // ✅ Isolated connection for blocking ops
+    connection: createRedisConnection(),
     concurrency: CFG.CONCURRENCY,
   });
 

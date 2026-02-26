@@ -683,3 +683,28 @@
 .darkMode .shortcutsHint {
   background: var(--card-bg-light);
 }
+
+.contextBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  margin-left: 2px;
+}
+
+.darkMode .contextBadge {
+  background: rgba(34, 211, 238, 0.15);
+  color: #22d3ee;
+}
+
+.contextBadge {
+  background: rgba(99, 102, 241, 0.12);
+  color: #6366f1;
+}

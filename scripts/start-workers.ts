@@ -2,9 +2,8 @@
 /**
  * Worker Process Launcher - UNIFIED
  *
- * v4.7: Added NodeWorker (neural graph weaver) + DataNodeWorker (fragment definer)
+ * v5.0: Replaced Brain/NodeWorker/DataNodeWorker with Neo4j Sync Worker (graph materialization)
  * v4.6: Added Excel + Azure polling workers (Microsoft Graph / CosmosDB)
- * v4.5: Added Brain Fusion Worker (supreme neural entity — 1 per user)
  * v4.4: Added Networker Worker (per-object-type neural net generation)
  * v4.3: Added Position Resolution Worker (real-time object tracking pipeline)
  * v4.2: Added Object Population Worker (extract object instances from datasets)
@@ -101,28 +100,12 @@ import {
 } from '../lib/workers/networker';
 
 // ============================================================================
-// 🧠 BRAIN FUSION (v4.5) — Supreme neural entity
+// 🔵 NEO4J SYNC (v5.0) — Net → Neo4j Aura graph materialization
 // ============================================================================
 import {
-  startBrainWorker,
-  stopBrainWorker,
-} from '../lib/workers/brainworker';
-
-// ============================================================================
-// 🕸️ NODE WORKER (v4.7) — Neural graph weaver
-// ============================================================================
-import {
-  startNodeWorker,
-  stopNodeWorker,
-} from '../lib/workers/nodeworker';
-
-// ============================================================================
-// 📦 DATA NODE WORKER (v4.7) — Fragment definer
-// ============================================================================
-import {
-  startDataNodeWorker,
-  stopDataNodeWorker,
-} from '../lib/workers/datanodeworker';
+  startNeo4jSyncWorker,
+  stopNeo4jSyncWorker,
+} from '../lib/workers/neo4j-sync';
 
 // ============================================================================
 // 🔄 REACTIVE COMPUTATION ENGINE (v4.0)
@@ -140,6 +123,7 @@ import { startPollingScheduler, stopPollingScheduler } from '../lib/workers/poll
 import { closeAllQueues } from '../lib/queues/definitions';
 import { closeAllPollingQueues } from '../lib/queues/polling-definitions';
 import { closeRedisConnection, checkRedisHealth } from '../lib/queues/redis';
+import { closeNeo4jDriver } from '../lib/db/neo4j';
 import { workerDb } from '../lib/db/worker-pool';
 import { workerLogger } from '../lib/logger';
 import { initSentry } from '../lib/monitoring/sentry';
@@ -192,14 +176,8 @@ const CONFIG = {
   // 🕸️ Networker (ON by default — neural net per object type)
   ENABLE_NETWORKER: process.env.ENABLE_NETWORKER !== 'false',
 
-  // 🧠 Brain Fusion (ON by default — supreme neural entity)
-  ENABLE_BRAIN: process.env.ENABLE_BRAIN !== 'false',
-
-  // 🕸️ Node Worker (ON by default — neural graph weaver)
-  ENABLE_NODE_WORKER: process.env.ENABLE_NODE_WORKER !== 'false',
-
-  // 📦 Data Node Worker (ON by default — fragment definer)
-  ENABLE_DATANODE_WORKER: process.env.ENABLE_DATANODE_WORKER !== 'false',
+  // 🔵 Neo4j Sync (ON if NEO4J_URI is set — graph materialization)
+  ENABLE_NEO4J_SYNC: !!process.env.NEO4J_URI,
 
   // 🔄 Reactive Computation Engine (ON by default)
   ENABLE_REACTIVE: process.env.ENABLE_REACTIVE !== 'false',
@@ -221,9 +199,7 @@ let pipelineWorkerInstance: Worker | null = null;
 let entityExtractionWorkerInstance: Worker | null = null;
 let objectPopulationWorkerInstance: Worker | null = null;
 let networkerWorkerInstance: Worker | null = null;
-let brainWorkerInstance: Worker | null = null;
-let nodeWorkerInstance: Worker | null = null;
-let dataNodeWorkerInstance: Worker | null = null;
+let neo4jSyncWorkerInstance: Worker | null = null;
 let positionResolutionRunning = false;
 let reactiveEngineRunning = false;
 let metricsCollectionCleanup: (() => void) | null = null;
@@ -352,42 +328,20 @@ async function startWorkers(): Promise<void> {
       console.log('\n🕸️  Starting Networker Worker...');
       try {
         networkerWorkerInstance = startNetworkerWorker();
-        workerLogger.info('✅ Networker Worker started (per-object-type neural net, SQL pre-aggregation, GraphRAG Nivel 1)');
+        workerLogger.info('✅ Networker Worker started (per-object-type neural net → Supabase + Neo4j chain)');
       } catch (err: any) {
         workerLogger.error({ error: err.message }, '❌ Failed to start Networker Worker');
       }
     }
 
-    // ── 🧠 BRAIN FUSION WORKER (v4.5) ──
-    if (CONFIG.ENABLE_BRAIN) {
-      console.log('\n🧠 Starting Brain Fusion Worker...');
+    // ── 🔵 NEO4J SYNC WORKER (v5.0) ──
+    if (CONFIG.ENABLE_NEO4J_SYNC) {
+      console.log('\n🔵 Starting Neo4j Sync Worker...');
       try {
-        brainWorkerInstance = startBrainWorker();
-        workerLogger.info('✅ Brain Worker started (supreme neural entity, GraphRAG Nivel 2, digital twin)');
+        neo4jSyncWorkerInstance = startNeo4jSyncWorker();
+        workerLogger.info('✅ Neo4j Sync Worker started (net → Neo4j Aura graph materialization)');
       } catch (err: any) {
-        workerLogger.error({ error: err.message }, '❌ Failed to start Brain Worker');
-      }
-    }
-
-    // ── 🕸️ NODE WORKER (v4.7) — Neural graph weaver ──
-    if (CONFIG.ENABLE_NODE_WORKER) {
-      console.log('\n🕸️  Starting Node Worker...');
-      try {
-        nodeWorkerInstance = startNodeWorker();
-        workerLogger.info('✅ Node Worker started (neural graph weaver — brain + nets → structured graph)');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, '❌ Failed to start Node Worker');
-      }
-    }
-
-    // ── 📦 DATA NODE WORKER (v4.7) — Fragment definer ──
-    if (CONFIG.ENABLE_DATANODE_WORKER) {
-      console.log('\n📦 Starting Data Node Worker...');
-      try {
-        dataNodeWorkerInstance = startDataNodeWorker();
-        workerLogger.info('✅ Data Node Worker started (fragment definer — graph → selectable data nodes)');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, '❌ Failed to start Data Node Worker');
+        workerLogger.error({ error: err.message }, '❌ Failed to start Neo4j Sync Worker');
       }
     }
 
@@ -412,8 +366,7 @@ async function startWorkers(): Promise<void> {
       + oauthContentWorkers.length + (pipelineWorkerInstance ? 1 : 0)
       + (entityExtractionWorkerInstance ? 1 : 0) + (objectPopulationWorkerInstance ? 1 : 0)
       + (positionResolutionRunning ? 1 : 0) + (networkerWorkerInstance ? 1 : 0)
-      + (brainWorkerInstance ? 1 : 0) + (nodeWorkerInstance ? 1 : 0)
-      + (dataNodeWorkerInstance ? 1 : 0) + (reactiveEngineRunning ? 1 : 0);
+      + (neo4jSyncWorkerInstance ? 1 : 0) + (reactiveEngineRunning ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
@@ -423,9 +376,7 @@ async function startWorkers(): Promise<void> {
       objectPopulation: objectPopulationWorkerInstance ? 1 : 0,
       positionResolution: positionResolutionRunning ? 1 : 0,
       networker: networkerWorkerInstance ? 1 : 0,
-      brain: brainWorkerInstance ? 1 : 0,
-      nodeWorker: nodeWorkerInstance ? 1 : 0,
-      dataNodeWorker: dataNodeWorkerInstance ? 1 : 0,
+      neo4jSync: neo4jSyncWorkerInstance ? 1 : 0,
       reactiveEngine: reactiveEngineRunning ? 1 : 0,
       total: totalWorkers,
     }, '✅ All workers started successfully');
@@ -440,9 +391,7 @@ async function startWorkers(): Promise<void> {
           objectPopulation: objectPopulationWorkerInstance ? 'active' : 'disabled',
           positionResolution: positionResolutionRunning ? 'active' : 'disabled',
           networker: networkerWorkerInstance ? 'active' : 'disabled',
-          brain: brainWorkerInstance ? 'active' : 'disabled',
-          nodeWorker: nodeWorkerInstance ? 'active' : 'disabled',
-          dataNodeWorker: dataNodeWorkerInstance ? 'active' : 'disabled',
+          neo4jSync: neo4jSyncWorkerInstance ? 'active' : 'disabled',
           reactive: reactiveEngineRunning ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, '💓 Workers heartbeat');
@@ -475,28 +424,12 @@ async function shutdown(): Promise<void> {
       workerLogger.info('✅ Reactive Engine stopped');
     }
 
-    // 📦 Data Node Worker (v4.7) — shut down before Node Worker (consumer before producer)
-    if (dataNodeWorkerInstance) {
-      workerLogger.info('Shutting down Data Node Worker...');
-      await stopDataNodeWorker(dataNodeWorkerInstance);
-      dataNodeWorkerInstance = null;
-      workerLogger.info('✅ Data Node Worker stopped');
-    }
-
-    // 🕸️ Node Worker (v4.7)
-    if (nodeWorkerInstance) {
-      workerLogger.info('Shutting down Node Worker...');
-      await stopNodeWorker(nodeWorkerInstance);
-      nodeWorkerInstance = null;
-      workerLogger.info('✅ Node Worker stopped');
-    }
-
-    // 🧠 Brain Fusion Worker (v4.5)
-    if (brainWorkerInstance) {
-      workerLogger.info('Shutting down Brain Worker...');
-      await stopBrainWorker(brainWorkerInstance);
-      brainWorkerInstance = null;
-      workerLogger.info('✅ Brain Worker stopped');
+    // 🔵 Neo4j Sync Worker (v5.0)
+    if (neo4jSyncWorkerInstance) {
+      workerLogger.info('Shutting down Neo4j Sync Worker...');
+      await stopNeo4jSyncWorker(neo4jSyncWorkerInstance);
+      neo4jSyncWorkerInstance = null;
+      workerLogger.info('✅ Neo4j Sync Worker stopped');
     }
 
     // 🕸️ Networker Worker (v4.4)
@@ -572,6 +505,9 @@ async function shutdown(): Promise<void> {
     await workerDb.shutdown();
     workerLogger.info('✅ Worker DB pool drained');
 
+    // Close Neo4j driver
+    await closeNeo4jDriver();
+
     await closeRedisConnection();
     workerLogger.info('All workers shut down successfully');
   } catch (error) {
@@ -591,7 +527,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v4.7');
+console.log('🚀 Starting StorelyAI Worker Cluster v5.0');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -603,8 +539,8 @@ console.log(`   - SQL Server: ${CONFIG.ENABLE_SQLSERVER_POLLING ? '✅' : '❌'}
 console.log(`   - Supabase:   ${CONFIG.ENABLE_SUPABASE_POLLING ? '✅' : '❌'}`);
 console.log(`   - DynamoDB:   ${CONFIG.ENABLE_DYNAMODB_POLLING ? '✅' : '❌'}`);
 console.log(`   - Box:        ${CONFIG.ENABLE_BOX_POLLING ? '✅' : '❌'}`);
-console.log(`   - Excel:      ${CONFIG.ENABLE_EXCEL_POLLING ? '✅' : '❌'}  🆕`);
-console.log(`   - Azure:      ${CONFIG.ENABLE_AZURE_POLLING ? '✅' : '❌'}  🆕`);
+console.log(`   - Excel:      ${CONFIG.ENABLE_EXCEL_POLLING ? '✅' : '❌'}`);
+console.log(`   - Azure:      ${CONFIG.ENABLE_AZURE_POLLING ? '✅' : '❌'}`);
 console.log('\nCloud API Workers:');
 console.log(`   - Cloudflare: ${CONFIG.ENABLE_CLOUDFLARE_WORKER ? '✅' : '❌'}`);
 console.log(`   - HubSpot:    ${CONFIG.ENABLE_HUBSPOT_WORKER ? '✅' : '❌'}`);
@@ -621,10 +557,8 @@ console.log(`\n🧠 Cortex Pipeline:     ${CONFIG.ENABLE_PIPELINE ? '✅ (AI-dri
 console.log(`🔬 Entity Extraction:   ${CONFIG.ENABLE_ENTITY_EXTRACTION ? '✅ (semantic model auto-detect)' : '❌'}`);
 console.log(`🏭 Object Population:   ${CONFIG.ENABLE_OBJECT_POPULATION ? '✅ (instance extraction)' : '❌'}`);
 console.log(`📡 Position Resolution: ${CONFIG.ENABLE_POSITION_RESOLUTION ? '✅ (real-time tracking, alert detection)' : '❌'}`);
-console.log(`🕸️  Networker:           ${CONFIG.ENABLE_NETWORKER ? '✅ (per-type neural net, GraphRAG L1)' : '❌'}`);
-console.log(`🧠 Brain Fusion:        ${CONFIG.ENABLE_BRAIN ? '✅ (supreme neural entity, GraphRAG L2)' : '❌'}`);
-console.log(`🕸️  Node Worker:         ${CONFIG.ENABLE_NODE_WORKER ? '✅ (neural graph weaver)' : '❌'}  🆕`);
-console.log(`📦 Data Node Worker:    ${CONFIG.ENABLE_DATANODE_WORKER ? '✅ (fragment definer → canvas)' : '❌'}  🆕`);
+console.log(`🕸️  Networker:           ${CONFIG.ENABLE_NETWORKER ? '✅ (per-type neural net → Supabase + Neo4j)' : '❌'}`);
+console.log(`🔵 Neo4j Sync:          ${CONFIG.ENABLE_NEO4J_SYNC ? '✅ (graph materialization → Neo4j Aura)' : '❌ (NEO4J_URI not set)'}`);
 console.log(`🔄 Reactive Engine:     ${CONFIG.ENABLE_REACTIVE ? '✅ (computed properties, cascading)' : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');
