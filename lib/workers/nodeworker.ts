@@ -1,46 +1,16 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/workers/nodeworker.ts — The Weaver
+// lib/workers/nodeworker.ts — The Weaver (v2)
 // ═══════════════════════════════════════════════════════════════════
 //
-// THE NODE WORKER
+// RESPONSIBILITY: Weave the raw neural graph into the node table.
+// Does NOT define data_nodes — that's datanodeworker's job.
 //
-// This is the weaver. It reads the ENTIRE intelligence layer —
-// brain (global consciousness) + all nets (per-type intelligence) —
-// and weaves them into a neural graph: a structured network of
-// interconnected data nodes that the user can select, combine,
-// and operationalize in the canvas.
+// Reads:  brain (global) + all nets (per-type)
+// Writes: node table ONLY (1 row per user)
+// Chains: → datanodeworker after node becomes 'ready'
 //
-// It does NOT summarize. It does NOT reduce.
-// It STRUCTURES. It FRAGMENTS. It CONNECTS.
-//
-// The output is a graph:
-//   - Primary nodes (object types → structural backbone)
-//   - Semantic nodes (clusters, segments, patterns → operational fragments)
-//   - Cross-domain nodes (multi-type patterns → emergent intelligence)
-//   - Edges (relationships between all nodes → the neural pathways)
-//
-// Pipeline position:
-//   [Raw data] → net (Networker) → brain (BrainWorker)
-//                    ↓                    ↓
-//                    └──────┬─────────────┘
-//                           ↓
-//                     nodeworker (THIS)
-//                           ↓
-//                    node (master graph)
-//                    data_nodes (individual selectable fragments)
-//                           ↓
-//                     canvas (user operates)
-//
-// Trigger conditions:
-//   1. brain becomes 'ready' with new generation
-//   2. Any net becomes 'ready' with new generation
-//   3. Manual refresh from UI
-//   4. Scheduled periodic re-weave
-//
-// Token budget:
-//   Input:  ~12K tokens (brain synthesis + all net syntheses + key facets)
-//   Output: ~10K tokens (full graph structure)
-//   Total:  ~22K tokens/cycle — 1-2 AI calls max
+// Pipeline:
+//   net[] + brain → nodeworker (THIS) → node → datanodeworker → data_nodes
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -48,6 +18,7 @@ import { Worker, Job, Queue } from 'bullmq';
 import { getRedisConnection, createRedisConnection } from '@/lib/queues/redis';
 import { workerLogger } from '@/lib/logger';
 import { workerDb } from '@/lib/db/worker-pool';
+import { triggerDataNodeDefine } from '@/lib/workers/datanodeworker';
 import Anthropic from '@anthropic-ai/sdk';
 
 // ============================================================================
@@ -58,10 +29,10 @@ const QUEUE_NAME = 'nodeworker';
 
 const CFG = {
   AI_MODEL: 'claude-sonnet-4-20250514',
-  MAX_TOKENS: 16_000,     // larger budget — producing a full graph
-  CONCURRENCY: 1,          // 1 per user, no parallel weaving
-  DEBOUNCE_MS: 20_000,     // 20s debounce — wait for multiple nets to settle
-  MAX_NETS: 50,            // safety cap
+  MAX_TOKENS: 16_000,
+  CONCURRENCY: 1,
+  DEBOUNCE_MS: 20_000,
+  MAX_NETS: 50,
 };
 
 // ============================================================================
@@ -72,8 +43,6 @@ export interface NodeWorkerJobData {
   userId: string;
   triggerType: 'initial' | 'brain_updated' | 'net_updated' | 'manual' | 'scheduled';
 }
-
-// ── What we read (inputs) ──
 
 interface WeaverHarvest {
   brain: {
@@ -97,7 +66,6 @@ interface WeaverHarvest {
     synthesis: string;
   }>;
 
-  // SQL-computed global stats
   globalStats: {
     totalTypes: number;
     totalObjects: number;
@@ -110,71 +78,7 @@ interface WeaverHarvest {
     }>;
   };
 
-  // Fingerprint for skip detection
-  fingerprint: string;  // sorted hash: brain_gen + net_gens
-}
-
-// ── What we produce (outputs) ──
-
-export interface WovenGraph {
-  // The full graph structure
-  nodes: WovenDataNode[];
-  edges: WovenEdge[];
-
-  // Graph metadata
-  meta: {
-    totalNodes: number;
-    totalEdges: number;
-    primaryNodes: number;    // object-type-level nodes
-    semanticNodes: number;   // fragment-level nodes
-    crossDomainNodes: number; // multi-type pattern nodes
-    maxDepth: number;
-    clusters: Array<{
-      name: string;
-      nodeIds: string[];
-      description: string;
-    }>;
-    topologyDescription: string;
-  };
-}
-
-export interface WovenDataNode {
-  // Identity
-  id: string;                // stable ID: "primary::{objectTypeId}" or "semantic::{hash}" or "cross::{hash}"
-  label: string;             // human-readable name
-  description: string;       // what this node represents
-
-  // Classification
-  type: 'primary' | 'semantic' | 'cross_domain';
-  category: string;          // e.g., "object_type", "segment", "pattern", "risk", "process", "cluster"
-
-  // Source tracing
-  sourceTypes: string[];     // which object type(s) this derives from
-  sourceNetIds?: string[];   // which net(s) fed this node
-
-  // Content — the payload that feeds the canvas
-  content: {
-    summary: string;         // dense 1-2 sentence summary
-    properties?: string[];   // relevant properties from the type(s)
-    objectCount?: number;    // how many objects this covers
-    metrics?: Record<string, any>; // key numbers
-    insights?: string[];     // AI observations specific to this node
-  };
-
-  // Graph position
-  depth: number;             // 0 = root/primary, 1 = direct fragment, 2+ = derived
-  weight: number;            // 0-1 importance score
-  tags: string[];            // for filtering/search in canvas
-}
-
-export interface WovenEdge {
-  id: string;
-  source: string;            // node ID
-  target: string;            // node ID
-  label: string;             // relationship name
-  type: 'structural' | 'semantic' | 'causal' | 'temporal' | 'dependency';
-  strength: number;          // 0-1
-  description?: string;
+  fingerprint: string;
 }
 
 // ============================================================================
@@ -186,7 +90,7 @@ let queue: Queue | null = null;
 function getQueue(): Queue {
   if (!queue) {
     queue = new Queue(QUEUE_NAME, {
-      connection: getRedisConnection(),  // Queue uses shared singleton
+      connection: getRedisConnection(),
       defaultJobOptions: {
         removeOnComplete: { age: 3600, count: 50 },
         removeOnFail: { age: 86400, count: 100 },
@@ -200,7 +104,6 @@ function getQueue(): Queue {
 
 export async function enqueueNodeWorkerJob(data: NodeWorkerJobData): Promise<string> {
   const q = getQueue();
-  // Deduplicate per user — only 1 weave job at a time
   const jobId = `node:${data.userId}:${data.triggerType}`;
   const job = await q.add('weave', data, {
     jobId,
@@ -210,6 +113,16 @@ export async function enqueueNodeWorkerJob(data: NodeWorkerJobData): Promise<str
   workerLogger.info({ jobId: job.id, userId: data.userId, trigger: data.triggerType },
     '🕸️ [NodeWorker] Enqueued');
   return job.id || jobId;
+}
+
+/**
+ * Called from brainworker / networker after brain/net becomes 'ready'.
+ */
+export async function triggerNodeWeave(
+  userId: string,
+  reason: 'brain_updated' | 'net_updated',
+): Promise<string> {
+  return enqueueNodeWorkerJob({ userId, triggerType: reason });
 }
 
 // ============================================================================
@@ -224,7 +137,7 @@ async function processJob(job: Job<NodeWorkerJobData>): Promise<void> {
     '🕸️ [NodeWorker] Starting weave');
 
   try {
-    // ── Ensure node row (master graph) ──
+    // ── Ensure node row ──
     const { rows: nodeRows } = await workerDb.query(
       `INSERT INTO node (user_id, status)
        VALUES ($1, 'weaving')
@@ -274,11 +187,11 @@ async function processJob(job: Job<NodeWorkerJobData>): Promise<void> {
     await job.updateProgress(20);
 
     const anthropic = new Anthropic();
-    const graph = await weaveGraph(anthropic, harvest);
+    const graphResult = await weaveGraph(anthropic, harvest);
 
     await job.updateProgress(75);
 
-    // ── Persist: master graph ──
+    // ── Persist: ONLY the node table (no data_nodes) ──
     const newGen = prevGen + 1;
 
     await workerDb.query(
@@ -294,8 +207,8 @@ async function processJob(job: Job<NodeWorkerJobData>): Promise<void> {
          last_error = NULL
        WHERE id = $7`,
       [
-        JSON.stringify({ nodes: graph.nodes.map(n => n.id), edges: graph.edges.map(e => e.id) }),
-        JSON.stringify(graph.meta),
+        JSON.stringify(graphResult.graph),
+        JSON.stringify(graphResult.meta),
         harvest.fingerprint,
         harvest.brain?.generation || 0,
         JSON.stringify(harvest.nets.map(n => ({ typeId: n.objectTypeId, gen: n.generation }))),
@@ -304,80 +217,42 @@ async function processJob(job: Job<NodeWorkerJobData>): Promise<void> {
       ],
     );
 
-    // ── Persist: individual data nodes ──
-    await job.updateProgress(80);
-
-    // Delete previous generation's nodes (clean slate per weave)
-    await workerDb.query(
-      `DELETE FROM data_nodes WHERE node_id = $1`,
-      [nodeId],
-    );
-
-    // Batch insert all data nodes
-    if (graph.nodes.length > 0) {
-      const insertValues: string[] = [];
-      const insertParams: any[] = [];
-      let p = 1;
-
-      for (const dn of graph.nodes) {
-        insertValues.push(
-          `($${p++}, $${p++}, $${p++}, $${p++}, $${p++}, $${p++}, $${p++}, $${p++}::jsonb, $${p++}, $${p++}, $${p++}::text[], $${p++})`
-        );
-        insertParams.push(
-          nodeId,               // node_id
-          userId,               // user_id
-          dn.id,                // stable_id
-          dn.label,             // label
-          dn.description,       // description
-          dn.type,              // node_type
-          dn.category,          // category
-          JSON.stringify(dn.content), // content
-          dn.depth,             // depth
-          dn.weight,            // weight
-          dn.tags,              // tags
-          newGen,               // generation
-        );
-      }
-
-      await workerDb.query(
-        `INSERT INTO data_nodes (node_id, user_id, stable_id, label, description, node_type, category, content, depth, weight, tags, generation)
-         VALUES ${insertValues.join(', ')}`,
-        insertParams,
-      );
-    }
-
-    // ── Persist: edges (stored in node table as JSONB, but also queryable) ──
-    await workerDb.query(
-      `UPDATE node SET edges = $1::jsonb WHERE id = $2`,
-      [JSON.stringify(graph.edges), nodeId],
-    );
-
     // ── Log ──
-    await job.updateProgress(95);
+    await job.updateProgress(85);
     const durationMs = Date.now() - t0;
 
     await workerDb.query(
-      `INSERT INTO node_log (node_id, trigger_type, nodes_woven, edges_woven, delta, generation, duration_ms)
+      `INSERT INTO node_log (node_id, trigger_type, graph_nodes, graph_edges, delta, generation, duration_ms)
        VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)`,
       [
         nodeId, triggerType,
-        graph.nodes.length, graph.edges.length,
+        graphResult.meta.totalNodes || 0,
+        graphResult.meta.totalEdges || 0,
         JSON.stringify({
           fingerprint: harvest.fingerprint,
-          primaryNodes: graph.meta.primaryNodes,
-          semanticNodes: graph.meta.semanticNodes,
-          crossDomainNodes: graph.meta.crossDomainNodes,
+          netCount: harvest.nets.length,
         }),
         newGen, durationMs,
       ],
     );
 
+    // ══════════════════════════════════════════════════════════════
+    // CHAIN: Node → DataNodeWorker
+    // ══════════════════════════════════════════════════════════════
+    try {
+      await triggerDataNodeDefine(userId, nodeId, triggerType === 'initial' ? 'initial' : 'node_updated');
+      workerLogger.info({ userId },
+        '🔗 [NodeWorker] Chained → DataNodeWorker');
+    } catch (chainErr: any) {
+      workerLogger.warn({ userId, err: chainErr.message },
+        '⚠️ [NodeWorker] DataNodeWorker chain failed');
+    }
+
     await job.updateProgress(100);
     workerLogger.info({
       userId,
-      nodes: graph.nodes.length,
-      edges: graph.edges.length,
-      clusters: graph.meta.clusters.length,
+      graphNodes: graphResult.meta.totalNodes || 0,
+      graphEdges: graphResult.meta.totalEdges || 0,
       durationMs,
     }, '✅ [NodeWorker] Weave complete');
 
@@ -396,7 +271,6 @@ async function processJob(job: Job<NodeWorkerJobData>): Promise<void> {
 
 async function harvestAll(userId: string): Promise<WeaverHarvest> {
 
-  // ── Brain ──
   const { rows: brainRows } = await workerDb.query(
     `SELECT generation, global_topology, cross_domain_intelligence,
             system_health, operational_landscape, synthesis
@@ -414,7 +288,6 @@ async function harvestAll(userId: string): Promise<WeaverHarvest> {
     synthesis: brainRows[0].synthesis || '',
   } : null;
 
-  // ── All nets for this user ──
   const { rows: netRows } = await workerDb.query(
     `SELECT n.object_type_id, ot.name AS type_name, n.generation,
             n.schema_analysis, n.relationship_topology,
@@ -441,7 +314,6 @@ async function harvestAll(userId: string): Promise<WeaverHarvest> {
     synthesis: r.synthesis || '',
   }));
 
-  // ── Global link types ──
   const { rows: ltRows } = await workerDb.query(
     `SELECT src.name AS from_name, tgt.name AS to_name,
             lt.display_name AS via,
@@ -453,7 +325,6 @@ async function harvestAll(userId: string): Promise<WeaverHarvest> {
     [userId],
   );
 
-  // ── Total objects ──
   const { rows: objRows } = await workerDb.query(
     `SELECT COUNT(*)::int AS c FROM objects WHERE user_id = $1 AND status = 'active'`,
     [userId],
@@ -461,7 +332,6 @@ async function harvestAll(userId: string): Promise<WeaverHarvest> {
 
   const totalLinks = ltRows.reduce((s: number, l: any) => s + l.cnt, 0);
 
-  // ── Fingerprint ──
   const brainGen = brain?.generation || 0;
   const netGens = nets.map(n => `${n.objectTypeId}:${n.generation}`).sort().join(',');
   const fingerprint = `b${brainGen}|${netGens}`;
@@ -483,13 +353,13 @@ async function harvestAll(userId: string): Promise<WeaverHarvest> {
 }
 
 // ============================================================================
-// AI WEAVING — The core: produce a structured graph from intelligence
+// AI WEAVING
 // ============================================================================
 
 async function weaveGraph(
   anthropic: Anthropic,
   harvest: WeaverHarvest,
-): Promise<WovenGraph> {
+): Promise<{ graph: any; meta: any }> {
 
   const { system, user } = buildWeavePrompt(harvest);
 
@@ -510,7 +380,6 @@ async function weaveGraph(
 
 function buildWeavePrompt(h: WeaverHarvest): { system: string; user: string } {
 
-  // ── Brain context (global consciousness) ──
   const brainBlock = h.brain ? [
     `BRAIN SYNTHESIS:\n${truncate(h.brain.synthesis, 800)}`,
     !isEmpty(h.brain.globalTopology) ? `TOPOLOGY: ${trunc(h.brain.globalTopology, 500)}` : '',
@@ -518,14 +387,11 @@ function buildWeavePrompt(h: WeaverHarvest): { system: string; user: string } {
     !isEmpty(h.brain.operationalLandscape) ? `LANDSCAPE: ${trunc(h.brain.operationalLandscape, 400)}` : '',
   ].filter(Boolean).join('\n\n') : '(no brain yet)';
 
-  // ── Per-net intelligence ──
   const netsBlock = h.nets.map(n => {
     const parts = [
       `━━ ${n.typeName} (${n.objectCount} objects) ━━`,
       n.synthesis ? truncate(n.synthesis, 400) : '(pending)',
     ];
-
-    // Include key facets compactly
     if (!isEmpty(n.populationAnalysis)) {
       const pop = n.populationAnalysis;
       if (pop.segments) parts.push(`SEGMENTS: ${JSON.stringify(pop.segments).slice(0, 300)}`);
@@ -534,45 +400,57 @@ function buildWeavePrompt(h: WeaverHarvest): { system: string; user: string } {
     if (!isEmpty(n.relationshipTopology)) {
       parts.push(`RELATIONSHIPS: ${JSON.stringify(n.relationshipTopology).slice(0, 300)}`);
     }
-
     return parts.join('\n');
   }).join('\n\n');
 
-  // ── Global relationships ──
   const linksBlock = h.globalStats.linkTypes
     .map(l => `  ${l.fromType} →[${l.via}]→ ${l.toType} (${l.count})`)
     .join('\n');
 
   return {
-    system: `You are a neural graph architect. You receive the complete intelligence about a user's data operation — a brain (global view) and multiple nets (per-type intelligence) — and you WEAVE them into a structured graph of interconnected data nodes.
+    system: `You are a neural graph architect. You receive brain (global view) + multiple nets (per-type intelligence) and weave them into a structured graph.
 
-You do NOT summarize. You STRUCTURE and FRAGMENT the intelligence into a navigable graph.
-
-Each node is a selectable "data node" — a coherent fragment of intelligence that a user can pick and use to feed a workspace (canvas). Think of it like a knowledge map: nodes are pieces, edges are how they connect.
-
-NODE TYPES you must produce:
-- "primary": One per object type. The structural backbone. ID format: "primary::{typeName}"
-- "semantic": Fragments within or across types — segments, clusters, patterns, risks, processes. ID format: "semantic::{short-hash}"
-- "cross_domain": Patterns that span multiple types — only visible from the brain's perspective. ID format: "cross::{short-hash}"
-
-EDGE TYPES:
-- "structural": Type-to-type relationships (from link_types)
-- "semantic": A semantic node belongs-to or derives-from a primary node
-- "causal": One pattern causes or influences another
-- "temporal": Time-based sequence or dependency
-- "dependency": One node depends on another's data
-
-Respond with a SINGLE JSON object:
+Produce a SINGLE JSON object:
 {
-  "nodes": [...],
-  "edges": [...],
-  "meta": { "totalNodes", "totalEdges", "primaryNodes", "semanticNodes", "crossDomainNodes", "maxDepth", "clusters": [...], "topologyDescription" }
+  "nodes": [
+    {
+      "id": "primary::TypeName" or "cluster::short-id" or "pattern::short-id",
+      "label": "Human-readable name",
+      "type": "primary|cluster|relationship|pattern|metric",
+      "properties": {
+        "objectCount": 142,
+        "centrality": 0.87,
+        "description": "What this node represents",
+        "sourceTypes": ["TypeName"],
+        "insights": ["key insight"]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e::source::target",
+      "source": "node-id",
+      "target": "node-id",
+      "label": "relationship name",
+      "type": "structural|semantic|causal|temporal|dependency",
+      "weight": 0.8
+    }
+  ],
+  "meta": {
+    "totalNodes": 24,
+    "totalEdges": 47,
+    "topology": "Description of overall graph structure",
+    "hubs": ["most connected node ids"],
+    "clusters": [
+      { "name": "Cluster Name", "nodeIds": ["..."], "cohesion": 0.8 }
+    ]
+  }
 }
 
 No markdown backticks. No text outside the JSON.
 Match the language of the data.
-Generate 3-8 semantic nodes per primary node depending on richness.
-Every node MUST have at least 1 edge. No orphans.`,
+Create 1 primary node per object type + 3-8 derived nodes per type.
+Every node MUST have at least 1 edge.`,
 
     user: `WORKSPACE: ${h.globalStats.totalTypes} types, ${h.globalStats.totalObjects} objects, ${h.globalStats.totalLinks} links
 
@@ -585,112 +463,25 @@ ${netsBlock}
 ═══ RELATIONSHIPS ═══
 ${linksBlock || '(none)'}
 
-Weave the neural graph. Produce primary nodes for each type, semantic sub-nodes for meaningful fragments (segments, patterns, risks, processes), and cross-domain nodes for patterns only visible from the global view.
-
-For each node, provide:
-{
-  "id": "primary::TypeName" or "semantic::short-descriptive-id" or "cross::short-descriptive-id",
-  "label": "Human-readable name",
-  "description": "What this node represents — 1-2 sentences",
-  "type": "primary|semantic|cross_domain",
-  "category": "object_type|segment|pattern|risk|process|cluster|anomaly|opportunity",
-  "sourceTypes": ["TypeName", ...],
-  "content": {
-    "summary": "Dense 1-2 sentence summary — this is what feeds the canvas",
-    "properties": ["relevant", "property", "names"],
-    "objectCount": 142,
-    "metrics": { "key": "value" },
-    "insights": ["Specific insight about this fragment"]
-  },
-  "depth": 0,
-  "weight": 0.85,
-  "tags": ["supply-chain", "risk", ...]
-}
-
-For each edge:
-{
-  "id": "edge::{source}::{target}",
-  "source": "node-id",
-  "target": "node-id",
-  "label": "relationship name",
-  "type": "structural|semantic|causal|temporal|dependency",
-  "strength": 0.8,
-  "description": "What this relationship means"
-}`,
+Weave the neural graph.`,
   };
 }
 
-function parseWeaveResponse(text: string): WovenGraph {
+function parseWeaveResponse(text: string): { graph: any; meta: any } {
   const json = parseJson(text);
 
   if (json.parseError) {
     workerLogger.warn({ text: text.slice(0, 300) }, '⚠️ [NodeWorker] Failed to parse weave response');
-    return { nodes: [], edges: [], meta: emptyMeta() };
+    return { graph: { nodes: [], edges: [] }, meta: { totalNodes: 0, totalEdges: 0 } };
   }
 
-  const nodes: WovenDataNode[] = (json.nodes || []).map((n: any) => ({
-    id: n.id || `unknown::${Math.random().toString(36).slice(2, 8)}`,
-    label: n.label || 'Unnamed',
-    description: n.description || '',
-    type: n.type || 'semantic',
-    category: n.category || 'pattern',
-    sourceTypes: n.sourceTypes || [],
-    sourceNetIds: n.sourceNetIds,
-    content: {
-      summary: n.content?.summary || n.description || '',
-      properties: n.content?.properties,
-      objectCount: n.content?.objectCount,
-      metrics: n.content?.metrics,
-      insights: n.content?.insights,
-    },
-    depth: n.depth ?? 1,
-    weight: n.weight ?? 0.5,
-    tags: n.tags || [],
-  }));
-
-  const edges: WovenEdge[] = (json.edges || []).map((e: any) => ({
-    id: e.id || `edge::${e.source}::${e.target}`,
-    source: e.source,
-    target: e.target,
-    label: e.label || 'relates-to',
-    type: e.type || 'semantic',
-    strength: e.strength ?? 0.5,
-    description: e.description,
-  }));
-
-  const meta = json.meta || emptyMeta();
-  // Recompute counts from actual data
+  const nodes = json.nodes || [];
+  const edges = json.edges || [];
+  const meta = json.meta || {};
   meta.totalNodes = nodes.length;
   meta.totalEdges = edges.length;
-  meta.primaryNodes = nodes.filter(n => n.type === 'primary').length;
-  meta.semanticNodes = nodes.filter(n => n.type === 'semantic').length;
-  meta.crossDomainNodes = nodes.filter(n => n.type === 'cross_domain').length;
 
-  return { nodes, edges, meta };
-}
-
-function emptyMeta(): WovenGraph['meta'] {
-  return {
-    totalNodes: 0, totalEdges: 0,
-    primaryNodes: 0, semanticNodes: 0, crossDomainNodes: 0,
-    maxDepth: 0, clusters: [], topologyDescription: '',
-  };
-}
-
-// ============================================================================
-// CHAIN: Trigger from brainworker / networker
-// ============================================================================
-
-/**
- * Call this from brainworker after brain becomes 'ready',
- * and from networker after any net becomes 'ready'.
- * The nodeworker will debounce and deduplicate automatically.
- */
-export async function triggerNodeWeave(
-  userId: string,
-  reason: 'brain_updated' | 'net_updated',
-): Promise<string> {
-  return enqueueNodeWorkerJob({ userId, triggerType: reason });
+  return { graph: { nodes, edges }, meta };
 }
 
 // ============================================================================
@@ -727,7 +518,7 @@ function isEmpty(obj: any): boolean {
 
 export function startNodeWorker(): Worker {
   const worker = new Worker(QUEUE_NAME, processJob, {
-    connection: createRedisConnection(),  // ✅ Isolated connection for blocking ops
+    connection: createRedisConnection(),
     concurrency: CFG.CONCURRENCY,
   });
 
