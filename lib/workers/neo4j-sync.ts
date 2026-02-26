@@ -327,8 +327,8 @@ async function syncObjectTypeNodes(
       if (!ot) continue;
 
       // Flatten facets for Neo4j properties
-      // Neo4j Aura supports storing JSON as strings
-      const params = {
+      // Neo4j only accepts primitives — all complex data stored as JSON strings
+      const params = sanitizeParams({
         id: net.object_type_id,
         userId,
         netId: net.id,
@@ -351,16 +351,16 @@ async function syncObjectTypeNodes(
         generation: net.generation,
         status: net.status,
         lastAnalyzedAt: net.last_analyzed_at || null,
-        // Extracted key metrics for direct querying
-        totalObjects: net.population_analysis?.totalActive
-          ?? net.data_fingerprint?.objectCount ?? 0,
-        totalLinks: net.data_fingerprint?.linkCount ?? 0,
-        propertyCount: net.data_fingerprint?.propertyCount ?? 0,
-        dataQualityScore: net.population_analysis?.dataQualityScore ?? null,
-        graphPosition: net.relationship_topology?.graphPosition ?? null,
-        centralityScore: net.cross_type_context?.centralityScore ?? null,
-        workspaceRole: net.cross_type_context?.workspaceRole ?? null,
-      };
+        // Extracted key metrics for direct querying (safe primitive extraction)
+        totalObjects: safeExtract(net.population_analysis, 'totalActive',
+          safeExtract(net.data_fingerprint, 'objectCount', 0)),
+        totalLinks: safeExtract(net.data_fingerprint, 'linkCount', 0),
+        propertyCount: safeExtract(net.data_fingerprint, 'propertyCount', 0),
+        dataQualityScore: safeExtract(net.population_analysis, 'dataQualityScore', null),
+        graphPosition: safeExtract(net.relationship_topology, 'graphPosition', null),
+        centralityScore: safeExtract(net.cross_type_context, 'centralityScore', null),
+        workspaceRole: safeExtract(net.cross_type_context, 'workspaceRole', null),
+      });
 
       await tx.run(
         `MERGE (ot:ObjectType {id: $id})
@@ -473,7 +473,7 @@ async function syncRelationships(
            meaning: $meaning,
            lastSyncAt: datetime()
          }`,
-        {
+        sanitizeParams({
           userId,
           sourceId: rel.sourceObjectTypeId,
           targetId,
@@ -484,7 +484,7 @@ async function syncRelationships(
           coveragePct: rel.coveragePct,
           avgLinksPerObject: rel.avgLinksPerObject,
           meaning: rel.meaning,
-        },
+        }),
       );
     }
 
@@ -644,15 +644,78 @@ function deriveRelationships(
 // HELPERS
 // ============================================================================
 
+/**
+ * Convert any value to a JSON string safe for Neo4j.
+ * Neo4j only accepts primitives (string, number, boolean, null)
+ * and arrays of primitives as property values.
+ */
 function safeJsonString(value: any): string {
-  if (!value || (typeof value === 'object' && Object.keys(value).length === 0)) {
-    return '{}';
-  }
+  if (value === null || value === undefined) return '{}';
+  if (typeof value === 'string') return value;
   try {
-    return typeof value === 'string' ? value : JSON.stringify(value);
+    // Handle Map objects (pg driver can return these)
+    if (value instanceof Map) {
+      return JSON.stringify(Object.fromEntries(value));
+    }
+    if (typeof value === 'object' && Object.keys(value).length === 0) {
+      return '{}';
+    }
+    return JSON.stringify(value);
   } catch {
     return '{}';
   }
+}
+
+/**
+ * Safely extract a nested primitive from a JSONB field.
+ * Returns the value only if it's a Neo4j-compatible primitive.
+ * Handles cases where the field is a string (needs parsing), an object, or a Map.
+ */
+function safeExtract(obj: any, key: string, fallback: any = null): string | number | boolean | null {
+  if (obj === null || obj === undefined) return fallback;
+
+  // If it's a string, try to parse as JSON first
+  let source = obj;
+  if (typeof obj === 'string') {
+    try { source = JSON.parse(obj); } catch { return fallback; }
+  }
+
+  // Handle Map
+  if (source instanceof Map) {
+    source = Object.fromEntries(source);
+  }
+
+  if (typeof source !== 'object') return fallback;
+
+  const val = source[key];
+  if (val === null || val === undefined) return fallback;
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') return val;
+  return fallback;
+}
+
+/**
+ * Sanitize all params to ensure Neo4j compatibility.
+ * Neo4j driver throws "Property values can only be of primitive types or arrays thereof"
+ * if any value is an object/Map.
+ */
+function sanitizeParams(params: Record<string, any>): Record<string, any> {
+  const clean: Record<string, any> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (value === null || value === undefined) {
+      clean[key] = null;
+    } else if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+      clean[key] = value;
+    } else if (Array.isArray(value)) {
+      // Neo4j accepts arrays of primitives
+      clean[key] = value.filter(v => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean');
+    } else if (value instanceof Map || typeof value === 'object') {
+      // Convert any object/Map to JSON string
+      clean[key] = safeJsonString(value);
+    } else {
+      clean[key] = String(value);
+    }
+  }
+  return clean;
 }
 
 // ============================================================================
