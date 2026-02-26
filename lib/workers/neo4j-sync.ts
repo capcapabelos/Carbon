@@ -121,7 +121,8 @@ function getQueue(): Queue {
  */
 export async function enqueueNeo4jSyncJob(data: Neo4jSyncJobData): Promise<string> {
   const q = getQueue();
-  const jobId = `neo4j-sync:${data.userId}:${data.triggerType}`;
+  // Use timestamp in jobId to avoid BullMQ dedup blocking from stale completed/failed jobs
+  const jobId = `neo4j-sync:${data.userId}:${data.triggerType}:${Date.now()}`;
   const job = await q.add('sync', data, {
     jobId,
     priority: data.triggerType === 'manual' || data.triggerType === 'initial' ? 1 : 3,
