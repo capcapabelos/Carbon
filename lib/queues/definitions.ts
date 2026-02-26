@@ -1,5 +1,6 @@
 /**
  * BullMQ Queue Definitions
+ * v2.9 - Node Workers: Added NODE_WORKER + DATA_NODE_WORKER queues (neural graph + fragment definer)
  * v2.8 - Brain Fusion: Added BRAIN_FUSION queue (supreme neural entity)
  * v2.7 - Networker: Added NETWORKER queue (per-object-type net generation)
  * v2.6 - Position Tracking: Added POSITION_INGESTION queue (real-time tracking pipeline)
@@ -55,6 +56,12 @@ export const QUEUE_NAMES = {
 
   // 🧠 BRAIN FUSION (v2.8) — Supreme neural entity (1 per user)
   BRAIN_FUSION: 'brainworker',
+
+  // 🕸️ NODE WORKER (v2.9) — Neural graph weaver (brain + nets → graph)
+  NODE_WORKER: 'nodeworker',
+
+  // 📦 DATA NODE WORKER (v2.9) — Fragment definer (graph → selectable data nodes)
+  DATA_NODE_WORKER: 'datanodeworker',
 } as const;
 
 export enum JobPriority {
@@ -190,6 +197,32 @@ const brainFusionQueueConfig: QueueOptions = {
   },
 };
 
+// 🕸️ Node Worker: AI-heavy graph weaving, debounced, 1 per user
+const nodeWorkerQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.NODE_WORKER),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.NODE_WORKER).defaultJobOptions,
+    attempts: 2,
+    backoff: { type: 'exponential', delay: 30000 },
+    priority: JobPriority.NORMAL,
+    removeOnComplete: { age: 3600, count: 50 },
+    removeOnFail: { age: 86400, count: 100 },
+  },
+};
+
+// 📦 Data Node Worker: Lighter AI call, depends on node being ready
+const dataNodeWorkerQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.DATA_NODE_WORKER),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.DATA_NODE_WORKER).defaultJobOptions,
+    attempts: 2,
+    backoff: { type: 'exponential', delay: 20000 },
+    priority: JobPriority.NORMAL,
+    removeOnComplete: { age: 3600, count: 50 },
+    removeOnFail: { age: 86400, count: 100 },
+  },
+};
+
 // ============================================================================
 // QUEUE SINGLETONS
 // ============================================================================
@@ -216,6 +249,8 @@ let objectPopulationQueue: Queue | null = null;
 let positionIngestionQueue: Queue | null = null;
 let networkerQueue: Queue | null = null;
 let brainFusionQueue: Queue | null = null;
+let nodeWorkerQueue: Queue | null = null;
+let dataNodeWorkerQueue: Queue | null = null;
 
 // ============================================================================
 // QUEUE GETTERS
@@ -269,6 +304,16 @@ export const getBrainFusionQueue = (): Queue => {
   return brainFusionQueue;
 };
 
+export const getNodeWorkerQueue = (): Queue => {
+  if (!nodeWorkerQueue) { nodeWorkerQueue = new Queue(QUEUE_NAMES.NODE_WORKER, nodeWorkerQueueConfig); nodeWorkerQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.NODE_WORKER }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.NODE_WORKER }, 'Queue initialized (Node — neural graph weaver)'); }
+  return nodeWorkerQueue;
+};
+
+export const getDataNodeWorkerQueue = (): Queue => {
+  if (!dataNodeWorkerQueue) { dataNodeWorkerQueue = new Queue(QUEUE_NAMES.DATA_NODE_WORKER, dataNodeWorkerQueueConfig); dataNodeWorkerQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.DATA_NODE_WORKER }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.DATA_NODE_WORKER }, 'Queue initialized (DataNode — fragment definer)'); }
+  return dataNodeWorkerQueue;
+};
+
 // ============================================================================
 // AGGREGATE
 // ============================================================================
@@ -281,6 +326,7 @@ export const getAllQueues = (): Queue[] => [
   getFigmaPollingQueue(), getNotionPollingQueue(), getDrivePollingQueue(),
   getPipelineProcessingQueue(), getEntityExtractionQueue(), getObjectPopulationQueue(),
   getPositionIngestionQueue(), getNetworkerQueue(), getBrainFusionQueue(),
+  getNodeWorkerQueue(), getDataNodeWorkerQueue(),
 ];
 
 export const closeAllQueues = async (): Promise<void> => {
@@ -292,6 +338,7 @@ export const closeAllQueues = async (): Promise<void> => {
     hubspotPollingQueue, figmaPollingQueue, notionPollingQueue, drivePollingQueue,
     pipelineProcessingQueue, entityExtractionQueue, objectPopulationQueue,
     positionIngestionQueue, networkerQueue, brainFusionQueue,
+    nodeWorkerQueue, dataNodeWorkerQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -308,6 +355,7 @@ export const closeAllQueues = async (): Promise<void> => {
   drivePollingQueue = null; pipelineProcessingQueue = null; entityExtractionQueue = null;
   objectPopulationQueue = null; positionIngestionQueue = null;
   networkerQueue = null; brainFusionQueue = null;
+  nodeWorkerQueue = null; dataNodeWorkerQueue = null;
 };
 
 const getQueueMap = (): Record<string, () => Queue> => ({
@@ -333,6 +381,8 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.POSITION_INGESTION]: getPositionIngestionQueue,
   [QUEUE_NAMES.NETWORKER]: getNetworkerQueue,
   [QUEUE_NAMES.BRAIN_FUSION]: getBrainFusionQueue,
+  [QUEUE_NAMES.NODE_WORKER]: getNodeWorkerQueue,
+  [QUEUE_NAMES.DATA_NODE_WORKER]: getDataNodeWorkerQueue,
 });
 
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {

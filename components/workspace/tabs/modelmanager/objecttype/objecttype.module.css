@@ -721,3 +721,77 @@
   justify-content: center;
   animation: otScaleIn .3s ease;
 }
+
+.netBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--ws-border, rgba(255,255,255,0.08));
+  background: var(--ws-bg-elevated, rgba(255,255,255,0.04));
+  color: var(--ws-text-secondary, rgba(255,255,255,0.6));
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.netBtn:hover:not(:disabled) {
+  background: var(--ws-bg-hover, rgba(255,255,255,0.08));
+  color: var(--ws-text, rgba(255,255,255,0.9));
+  border-color: var(--ws-border-hover, rgba(255,255,255,0.15));
+}
+
+.netBtn:disabled {
+  cursor: not-allowed;
+}
+
+.netBtnReady {
+  color: var(--ws-success, #34d399);
+  border-color: color-mix(in srgb, var(--ws-success, #34d399) 20%, transparent);
+}
+
+.netBtnReady:hover:not(:disabled) {
+  color: var(--ws-success, #34d399);
+  border-color: color-mix(in srgb, var(--ws-success, #34d399) 35%, transparent);
+  background: color-mix(in srgb, var(--ws-success, #34d399) 6%, transparent);
+}
+
+.netBtnStale {
+  color: var(--ws-warning, #fbbf24);
+  border-color: color-mix(in srgb, var(--ws-warning, #fbbf24) 20%, transparent);
+}
+
+.netBtnStale:hover:not(:disabled) {
+  color: var(--ws-warning, #fbbf24);
+  border-color: color-mix(in srgb, var(--ws-warning, #fbbf24) 35%, transparent);
+  background: color-mix(in srgb, var(--ws-warning, #fbbf24) 6%, transparent);
+}
+
+.netBtnError {
+  color: var(--ws-danger, #f87171);
+  border-color: color-mix(in srgb, var(--ws-danger, #f87171) 20%, transparent);
+}
+
+.netBtnError:hover:not(:disabled) {
+  color: var(--ws-danger, #f87171);
+  border-color: color-mix(in srgb, var(--ws-danger, #f87171) 35%, transparent);
+  background: color-mix(in srgb, var(--ws-danger, #f87171) 6%, transparent);
+}
+
+.netGen {
+  font-size: 10px;
+  opacity: 0.5;
+  margin-left: 2px;
+}
+
+.netSpinner {
+  animation: netSpin 1s linear infinite;
+}
+
+@keyframes netSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

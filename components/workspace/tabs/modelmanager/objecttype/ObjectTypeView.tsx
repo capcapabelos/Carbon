@@ -96,6 +96,12 @@ interface ObjectTypeViewProps {
 type TabId = 'overview' | 'objects' | 'map';
 
 // ═══════════════════════════════════════════════════
+// NET STATUS TYPES
+// ═══════════════════════════════════════════════════
+
+type NetStatus = 'none' | 'pulling' | 'ready' | 'error' | 'stale';
+
+// ═══════════════════════════════════════════════════
 // COMPONENT
 // ═══════════════════════════════════════════════════
 
@@ -112,6 +118,11 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
     initialObjectId && initialObjectName ? { id: initialObjectId, name: initialObjectName } : null
   );
 
+  // ── Net pull state ──
+  const [netStatus, setNetStatus] = useState<NetStatus>('none');
+  const [netPulling, setNetPulling] = useState(false);
+  const [netGeneration, setNetGeneration] = useState(0);
+
   useEffect(() => {
     if (materializeData?.pendingLinkId) {
       setActiveTab('objects');
@@ -125,6 +136,76 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
       geoPatterns.some(pat => (p.column_name || '').toLowerCase().includes(pat))
     );
   }, [properties]);
+
+  // ── Check net status for this object type ──
+  const checkNetStatus = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/model/net/status?objectTypeId=${objectTypeId}&userId=${userId}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.exists) {
+          setNetStatus(data.status as NetStatus);
+          setNetGeneration(data.generation || 0);
+          // If still analyzing, poll again
+          if (data.status === 'analyzing') {
+            setNetStatus('pulling');
+            setTimeout(checkNetStatus, 3000);
+          }
+        } else {
+          setNetStatus('none');
+        }
+      }
+    } catch {
+      // silent — net status is non-critical
+    }
+  }, [objectTypeId, userId]);
+
+  // ── Pull to Net ──
+  const handlePullToNet = useCallback(async () => {
+    setNetPulling(true);
+    setNetStatus('pulling');
+    try {
+      const res = await fetch('/api/model/net/pull', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ objectTypeId, userId }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || 'Failed to pull');
+      }
+      // Start polling for completion
+      const pollInterval = setInterval(async () => {
+        try {
+          const statusRes = await fetch(`/api/model/net/status?objectTypeId=${objectTypeId}&userId=${userId}`);
+          if (statusRes.ok) {
+            const statusData = await statusRes.json();
+            if (statusData.status === 'ready') {
+              setNetStatus('ready');
+              setNetGeneration(statusData.generation || 0);
+              setNetPulling(false);
+              clearInterval(pollInterval);
+            } else if (statusData.status === 'error') {
+              setNetStatus('error');
+              setNetPulling(false);
+              clearInterval(pollInterval);
+            }
+          }
+        } catch {
+          // keep polling
+        }
+      }, 3000);
+      // Safety timeout — stop polling after 2 minutes
+      setTimeout(() => {
+        clearInterval(pollInterval);
+        setNetPulling(false);
+      }, 120_000);
+    } catch (err: any) {
+      console.error('[ObjectTypeView] Pull to net error:', err);
+      setNetStatus('error');
+      setNetPulling(false);
+    }
+  }, [objectTypeId, userId]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -158,6 +239,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   }, [objectTypeId, userId]);
 
   useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => { checkNetStatus(); }, [checkNetStatus]);
 
   const refreshObjectCount = useCallback(async () => {
     try {
@@ -168,6 +250,70 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
       }
     } catch {}
   }, [objectTypeId, userId]);
+
+  // ── Net button rendering ──
+  const renderNetButton = () => {
+    if (netPulling || netStatus === 'pulling') {
+      return (
+        <button className={styles.netBtn} disabled style={{ opacity: 0.7 }}>
+          <svg className={styles.netSpinner} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
+          </svg>
+          Pulling…
+        </button>
+      );
+    }
+
+    if (netStatus === 'ready') {
+      return (
+        <button className={`${styles.netBtn} ${styles.netBtnReady}`} onClick={handlePullToNet} title="Re-pull to update net">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+            <polyline points="22 4 12 14.01 9 11.01" />
+          </svg>
+          Net synced
+          {netGeneration > 0 && <span className={styles.netGen}>v{netGeneration}</span>}
+        </button>
+      );
+    }
+
+    if (netStatus === 'stale') {
+      return (
+        <button className={`${styles.netBtn} ${styles.netBtnStale}`} onClick={handlePullToNet} title="Net is stale — click to refresh">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <polyline points="23 4 23 10 17 10" />
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+          </svg>
+          Update net
+        </button>
+      );
+    }
+
+    if (netStatus === 'error') {
+      return (
+        <button className={`${styles.netBtn} ${styles.netBtnError}`} onClick={handlePullToNet} title="Pull failed — click to retry">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="15" y1="9" x2="9" y2="15" />
+            <line x1="9" y1="9" x2="15" y2="15" />
+          </svg>
+          Retry pull
+        </button>
+      );
+    }
+
+    // netStatus === 'none'
+    return (
+      <button className={styles.netBtn} onClick={handlePullToNet}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+        Pull to Net
+      </button>
+    );
+  };
 
   if (loading) {
     return (
@@ -236,6 +382,11 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
               Model
             </button>
             <span className={styles.breadcrumb}>/ {objectType.name}</span>
+
+            {/* ── Net Pull Button ── */}
+            <div style={{ marginLeft: 'auto' }}>
+              {renderNetButton()}
+            </div>
           </div>
 
           <div className={styles.tabs}>

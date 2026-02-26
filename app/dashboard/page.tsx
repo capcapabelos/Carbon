@@ -703,7 +703,6 @@ export default function WorkspaceHome() {
             <QuickAction icon={FolderOpen} label="Open Files" onClick={() => ws.openFiles()} color={COLORS.files} darkMode={darkMode} />
             <QuickAction icon={Cuboid} label="Model Manager" onClick={() => ws.openModel()} color={COLORS.model} darkMode={darkMode} />
             <QuickAction icon={Plus} label="Create Entity" onClick={() => ws.openGraph()} color={COLORS.success} darkMode={darkMode} />
-            <QuickAction icon={Sparkles} label="Ask AI" onClick={() => ws.togglePanel('ai')} color={COLORS.aiStudio} darkMode={darkMode} />
           </div>
         </section>
 

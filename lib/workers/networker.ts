@@ -1,48 +1,35 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/workers/networker.ts  v2 — Token-Optimized
+// lib/workers/networker.ts  v3.0 — Node Chain
 // ═══════════════════════════════════════════════════════════════════
 //
-// KEY OPTIMIZATIONS vs v1:
+// CHANGES v3.0 (from v2.1):
 //
-// 1. SQL PRE-AGGREGATION
-//    Don't send 200 raw objects to AI. Compute distributions, nulls,
-//    top values, date ranges IN SQL. AI receives a 500-token summary
-//    instead of a 15,000-token dump.
+// - REMOVED: NetAI chain (enqueueNetAIJob, NET_TO_NETAI_TRIGGER)
+// - ADDED:   Node chain → triggerNodeWeave() after net becomes 'ready'
+// - The NetAI layer is DEPRECATED. The new pipeline is:
 //
-// 2. BATCHED AI CALLS
-//    v1: 6 separate calls (1 per facet) = 6× overhead + 6× system prompt
-//    v2: 2 calls max — one for structure (schema + topology + lineage),
-//    one for intelligence (population + cross-type + synthesis).
-//    Same quality, 3× fewer calls.
+//   Networker → net (ready) → BrainWorker → brain (ready)
+//                    ↓                           ↓
+//                    └──────────┬────────────────┘
+//                               ↓
+//                         NodeWorker (the weaver)
+//                               ↓
+//                         node (neural graph)
+//                               ↓
+//                         DataNodeWorker (the definer)
+//                               ↓
+//                         data_nodes (selectable fragments)
 //
-// 3. DIFFERENTIAL UPDATES
-//    Track WHICH facets are stale via trigger_type, not "regenerate all".
-//    Objects changed? Only refresh population + synthesis.
-//    Links changed? Only refresh topology + cross-type + synthesis.
-//    Schema changed? Only refresh schema + synthesis.
-//
-// 4. FINGERPRINT SKIP
-//    Compare data fingerprint before and after harvest. If nothing
-//    meaningful changed (same counts, same timestamps), skip AI entirely.
-//
-// 5. SMART SAMPLING
-//    Stratified sample: recent objects + oldest objects + outliers.
-//    Not just "ORDER BY updated_at DESC LIMIT 200".
-//
-// 6. DEBOUNCE
-//    Jobs are deduplicated and delayed 10s to batch rapid changes.
-//
-// Token budget:
-//   v1: ~25,000 input + ~10,000 output per net = ~35K tokens/cycle
-//   v2: ~6,000 input + ~6,000 output per net = ~12K tokens/cycle
-//   → 65% reduction
+// Everything else (SQL pre-aggregation, batched AI, fingerprint skip,
+// differential triggers, debounce) remains identical to v2.1.
 //
 // ═══════════════════════════════════════════════════════════════════
 
 import { Worker, Job, Queue } from 'bullmq';
-import { getRedisConnection } from '@/lib/queues/redis';
+import { getRedisConnection, createRedisConnection } from '@/lib/queues/redis';
 import { workerLogger } from '@/lib/logger';
 import { workerDb } from '@/lib/db/worker-pool';
+import { triggerNodeWeave } from '@/lib/workers/nodeworker';
 import Anthropic from '@anthropic-ai/sdk';
 
 // ============================================================================
@@ -53,10 +40,10 @@ const QUEUE_NAME = 'networker';
 
 const CFG = {
   AI_MODEL: 'claude-sonnet-4-20250514',
-  MAX_TOKENS: 12_000,      // reduced from 16K — AI now gets less input, needs less output
+  MAX_TOKENS: 12_000,
   CONCURRENCY: 2,
-  SAMPLE_SIZE: 30,          // stratified sample, not raw dump
-  DEBOUNCE_MS: 10_000,      // batch rapid changes
+  SAMPLE_SIZE: 30,
+  DEBOUNCE_MS: 10_000,
 };
 
 // ============================================================================
@@ -70,7 +57,6 @@ export interface NetworkerJobData {
   facets: string[] | null;
 }
 
-// Pre-aggregated data — SQL does the heavy lifting, not AI
 interface AggregatedHarvest {
   type: {
     id: string; name: string; pluralName: string; description: string;
@@ -78,60 +64,50 @@ interface AggregatedHarvest {
     primaryKeyColumn: string; titleColumn: string;
   } | null;
 
-  // Schema: just column definitions, no raw data
   properties: Array<{
     column: string; display: string; type: string;
     role: string | null; enabled: boolean;
   }>;
 
-  // SQL-computed stats — NOT raw objects
   stats: {
     totalObjects: number;
     createdLast7d: number;
     updatedLast7d: number;
     oldestCreated: string | null;
     newestCreated: string | null;
-    // Per-property aggregates computed by SQL
     propertyStats: Array<{
       column: string;
-      nullPct: number;       // % null
-      distinctCount: number; // unique values
-      topValues: string[];   // top 5 most common (for categoricals)
-      numericRange?: { min: number; max: number; avg: number }; // for numerics
+      nullPct: number;
+      distinctCount: number;
+      topValues: string[];
+      numericRange?: { min: number; max: number; avg: number };
     }>;
   };
 
-  // Stratified sample: 10 recent + 10 oldest + 10 random
   sampleObjects: Array<{ title: string; properties: Record<string, any> }>;
 
-  // Link types with SQL-computed counts (no raw link instances)
   linkTypes: Array<{
     name: string; displayName: string;
     sourceType: string; targetType: string;
     cardinality: string; linkCount: number;
     avgLinksPerObject: number;
-    coveragePct: number; // % of objects with ≥1 link of this type
+    coveragePct: number;
   }>;
 
-  // Sample links: just 5 per link type, not 300
   linkSamples: Array<{
     linkType: string; source: string; target: string;
   }>;
 
-  // Cross-types: names + counts only, no raw objects
   crossTypes: Array<{
     name: string; description: string; objectCount: number;
   }>;
 
-  // Dataset: just metadata, not raw rows
   datasetMeta: {
     name: string; rowCount: number; service: string;
   } | null;
 
-  // Project refs: count + names only
   projectRefs: string[];
 
-  // Fingerprint for skip detection
   fingerprint: {
     objectCount: number;
     linkCount: number;
@@ -142,7 +118,7 @@ interface AggregatedHarvest {
 }
 
 // ============================================================================
-// FACET DEPENDENCY MAP — which trigger updates which facets
+// FACET DEPENDENCY MAP
 // ============================================================================
 
 const FACET_TRIGGERS: Record<string, string[]> = {
@@ -248,13 +224,6 @@ async function processJob(job: Job<NetworkerJobData>): Promise<void> {
     }, '📊 [Networker] Generating');
 
     // ── BATCHED AI CALLS ──
-    // Instead of 6 separate calls, we batch into max 2:
-    //
-    // BATCH 1 (Structure): schema_analysis + relationship_topology + data_lineage
-    // BATCH 2 (Intelligence): population_analysis + cross_type_context + synthesis
-    //
-    // If only 1-2 facets needed, single call suffices.
-
     const anthropic = new Anthropic();
     const results: Record<string, any> = {};
 
@@ -279,7 +248,7 @@ async function processJob(job: Job<NetworkerJobData>): Promise<void> {
       Object.assign(results, batchResult);
     }
 
-    await job.updateProgress(90);
+    await job.updateProgress(85);
 
     // ── Persist ──
     const sets: string[] = [];
@@ -316,6 +285,25 @@ async function processJob(job: Job<NetworkerJobData>): Promise<void> {
        VALUES ($1, $2, $3, $4::jsonb, $5, $6)`,
       [netId, triggerType, targets, JSON.stringify(harvest.fingerprint), prevGen + 1, durationMs],
     );
+
+    // ══════════════════════════════════════════════════════════════
+    // CHAIN: Net → NodeWorker
+    //
+    // Net is now 'ready' with a new generation.
+    // Trigger the NodeWorker to re-weave the neural graph.
+    //
+    // The SQL trigger (trg_node_stale_on_net) acts as safety net —
+    // it marks node as 'stale' if this enqueue fails.
+    // ══════════════════════════════════════════════════════════════
+    try {
+      await triggerNodeWeave(userId, 'net_updated');
+      workerLogger.info({ objectTypeId },
+        '🔗 [Networker] Chained → NodeWorker');
+    } catch (chainErr: any) {
+      // Non-fatal: net is persisted, SQL trigger marks node as stale
+      workerLogger.warn({ objectTypeId, err: chainErr.message },
+        '⚠️ [Networker] NodeWorker chain failed — node marked stale via SQL trigger');
+    }
 
     await job.updateProgress(100);
     workerLogger.info({
@@ -356,8 +344,6 @@ async function callBatchedAI(
   const text = res.content.find(b => b.type === 'text');
   if (!text || text.type !== 'text') return {};
 
-  // Parse response — AI returns a JSON with keys matching facet names
-  // For synthesis (text), it's embedded as a string value
   return parseBatchedResponse(text.text, facets);
 }
 
@@ -396,7 +382,6 @@ function buildBatchedPrompt(
     .map(ls => `  "${ls.source}" →[${ls.linkType}]→ "${ls.target}"`)
     .join('\n');
 
-  // Shared context header (compact — every token counts)
   const contextHeader = `TYPE: "${ot.name}" (${ot.pluralName}) — ${h.stats.totalObjects} objects
 SOURCE: ${ot.sourceService || '?'} / ${ot.datasetName || '?'}
 KEYS: PK=${ot.primaryKeyColumn}, title=${ot.titleColumn}
@@ -539,7 +524,6 @@ async function harvestAggregated(userId: string, objectTypeId: string): Promise<
   );
 
   // ── SQL-AGGREGATED STATS ──
-  // This is the big optimization: SQL computes what v1 asked AI to compute
   const { rows: countRows } = await workerDb.query(
     `SELECT
        COUNT(*)::int AS total,
@@ -555,7 +539,6 @@ async function harvestAggregated(userId: string, objectTypeId: string): Promise<
   const cnt = countRows[0];
 
   // ── Per-property SQL aggregation ──
-  // For each enabled property, compute null%, distinct count, top values
   const propertyStats: AggregatedHarvest['stats']['propertyStats'] = [];
 
   for (const prop of propRows.filter((p: any) => p.enabled)) {
@@ -635,16 +618,15 @@ async function harvestAggregated(userId: string, objectTypeId: string): Promise<
     [objectTypeId, userId],
   );
 
-  // Deduplicate by title
   const seen = new Set<string>();
   const sampleObjects = sampleRows
     .filter((r: any) => { if (seen.has(r.title)) return false; seen.add(r.title); return true; })
     .slice(0, CFG.SAMPLE_SIZE)
     .map((r: any) => ({ title: r.title, properties: r.properties || {} }));
 
-  // ── Link types with SQL-computed coverage ──
-  const { rows: ltRows } = await workerDb.query(
-    `SELECT lt.name, lt.display_name, lt.cardinality,
+  // ── Link types — single query with id, coverage, and counts ──
+  const { rows: ltRowsFull } = await workerDb.query(
+    `SELECT lt.id, lt.name, lt.display_name, lt.cardinality,
             src.name AS src_name, tgt.name AS tgt_name,
             (SELECT COUNT(*)::int FROM object_links ol WHERE ol.link_type_id = lt.id) AS link_count,
             ROUND(
@@ -662,37 +644,7 @@ async function harvestAggregated(userId: string, objectTypeId: string): Promise<
     [objectTypeId, userId, cnt.total || 1],
   );
 
-  // Link samples: max 5 per link type
-  const linkSamples: AggregatedHarvest['linkSamples'] = [];
-  for (const lt of ltRows.slice(0, 5)) {
-    const { rows } = await workerDb.query(
-      `SELECT s.title AS src, t.title AS tgt
-       FROM object_links ol
-       JOIN objects s ON ol.source_object_id = s.id
-       JOIN objects t ON ol.target_object_id = t.id
-       WHERE ol.link_type_id = $1 LIMIT 5`,
-      [lt.id || null],
-    );
-    // need lt.id — get it
-    linkSamples.push(...rows.map((r: any) => ({
-      linkType: lt.display_name || lt.name,
-      source: r.src, target: r.tgt,
-    })));
-  }
-
-  // Actually need lt.id in the query. Let me fix:
-  const { rows: ltRowsFull } = await workerDb.query(
-    `SELECT lt.id, lt.name, lt.display_name, lt.cardinality,
-            src.name AS src_name, tgt.name AS tgt_name,
-            (SELECT COUNT(*)::int FROM object_links ol WHERE ol.link_type_id = lt.id) AS link_count
-     FROM link_types lt
-     JOIN object_types src ON lt.source_type_id = src.id
-     JOIN object_types tgt ON lt.target_type_id = tgt.id
-     WHERE (lt.source_type_id = $1 OR lt.target_type_id = $1)
-       AND lt.user_id = $2 AND lt.status = 'active'`,
-    [objectTypeId, userId],
-  );
-
+  // Link samples: max 5 per link type (up to 5 link types)
   const linkSamplesClean: AggregatedHarvest['linkSamples'] = [];
   for (const lt of ltRowsFull.slice(0, 5)) {
     const { rows: lsRows } = await workerDb.query(
@@ -709,7 +661,7 @@ async function harvestAggregated(userId: string, objectTypeId: string): Promise<
     })));
   }
 
-  // ── Cross types (just names + counts) ──
+  // ── Cross types ──
   const { rows: crossRows } = await workerDb.query(
     `SELECT ot.name, ot.description,
             (SELECT COUNT(*)::int FROM objects o WHERE o.object_type_id = ot.id AND o.user_id = $2 AND o.status = 'active') AS obj_count
@@ -719,7 +671,7 @@ async function harvestAggregated(userId: string, objectTypeId: string): Promise<
     [objectTypeId, userId],
   );
 
-  // ── Dataset meta (no raw rows) ──
+  // ── Dataset meta ──
   let datasetMeta: AggregatedHarvest['datasetMeta'] = null;
   if (ot.dataset_id) {
     const { rows: dsRows } = await workerDb.query(
@@ -736,7 +688,7 @@ async function harvestAggregated(userId: string, objectTypeId: string): Promise<
     }
   }
 
-  // ── Project refs (just names) ──
+  // ── Project refs ──
   const { rows: pfRows } = await workerDb.query(
     `SELECT DISTINCT up.name
      FROM project_files pf
@@ -775,7 +727,7 @@ async function harvestAggregated(userId: string, objectTypeId: string): Promise<
       propertyStats,
     },
     sampleObjects,
-    linkTypes: ltRows.map((l: any) => ({
+    linkTypes: ltRowsFull.map((l: any) => ({
       name: l.name, displayName: l.display_name || l.name,
       sourceType: l.src_name, targetType: l.tgt_name,
       cardinality: l.cardinality, linkCount: l.link_count,
@@ -828,7 +780,7 @@ function parseJson(text: string): any {
 
 export function startNetworkerWorker(): Worker {
   const worker = new Worker(QUEUE_NAME, processJob, {
-    connection: getRedisConnection(),
+    connection: createRedisConnection(),  // ✅ Isolated connection for blocking ops
     concurrency: CFG.CONCURRENCY,
   });
 

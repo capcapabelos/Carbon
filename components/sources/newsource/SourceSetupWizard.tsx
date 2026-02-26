@@ -1,10 +1,11 @@
 // components/sources/newsource/SourceSetupWizard.tsx
 // Multi-step wizard for creating a new source — Palantir Foundry style
+// v3: Auto-connect credential services on "Explorar" click
+//     - For non-OAuth services: POSTs to /api/integrations/[service]/connect before completing
+//     - Step 3 validation respects displayOptions.show (conditional fields)
+//     - Shows connecting state on Explore button
+//
 // v2: Step validation — Continue button disabled when step is incomplete
-//     - Step 2 (name): sourceName required + project location required
-//     - Step 3 (connection): OAuth must be connected, or all required fields filled
-//     - Step 4 (output): outputFolder must be set
-//     - Steps 1 & 5: always valid (overview + summary)
 
 'use client';
 
@@ -46,6 +47,7 @@ export interface SourceConfig {
   outputFolder: string | null;
   projectLocation?: LocationSelection | null;
   outputFolderInfo?: OutputFolderInfo | null;
+  credentialId?: string | null; // 🆕 v3: returned from connect endpoint
 }
 
 // ============================================================================
@@ -62,10 +64,48 @@ const STEPS = [
 
 type StepId = typeof STEPS[number]['id'];
 
-// OAuth services
+// OAuth services — these save credentials via redirect flow, not via connect endpoint
 const OAUTH_SERVICES = new Set([
   'gmail', 'slack', 'microsoft', 'calendar', 'drive', 'meta', 'notion', 'box', 'shopify',
 ]);
+
+// ============================================================================
+// HELPERS
+// ============================================================================
+
+/**
+ * Get visible required fields, respecting displayOptions.show conditions.
+ * A field is "visible required" if:
+ * 1. It has required: true
+ * 2. It's not hidden/notice type
+ * 3. Its displayOptions.show conditions are met by current credentials
+ */
+function getVisibleRequiredFields(
+  integrationId: string,
+  credentials: Record<string, any>
+): { name: string; displayName: string }[] {
+  const allFields = IntegrationRegistry.getCredentialFields(integrationId);
+  const invisibleTypes = new Set(['hidden', 'notice']);
+
+  return allFields.filter(field => {
+    if (!field.required) return false;
+    if (invisibleTypes.has(field.type)) return false;
+
+    // Check displayOptions.show conditions
+    if (field.displayOptions?.show) {
+      for (const [parentField, allowedValues] of Object.entries(field.displayOptions.show)) {
+        const currentValue = credentials[parentField]
+          ?? allFields.find(f => f.name === parentField)?.default;
+
+        if (Array.isArray(allowedValues)) {
+          if (!allowedValues.includes(currentValue)) return false;
+        }
+      }
+    }
+
+    return true;
+  }).map(f => ({ name: f.name, displayName: f.displayName }));
+}
 
 // ============================================================================
 // COMPONENT
@@ -93,6 +133,9 @@ export default function SourceSetupWizard({
 
   const [projectLocation, setProjectLocation] = useState<LocationSelection | null>(null);
   const [outputFolderInfo, setOutputFolderInfo] = useState<OutputFolderInfo | null>(null);
+
+  // 🆕 v3: connecting state for the Explore button
+  const [isConnecting, setIsConnecting] = useState(false);
 
   const outputFolder = outputFolderInfo?.folderPath || null;
 
@@ -131,13 +174,13 @@ export default function SourceSetupWizard({
   const isFirst = currentIndex === 0;
   const isLast = currentIndex === STEPS.length - 1;
 
+  const isOAuth = OAUTH_SERVICES.has(integration.id);
+
   // ════════════════════════════════════════════════════
-  // STEP VALIDATION
+  // STEP VALIDATION — v3: respects displayOptions.show
   // ════════════════════════════════════════════════════
 
   const stepValidation = useMemo(() => {
-    const isOAuth = OAUTH_SERVICES.has(integration.id);
-
     // Step 2: Name + project
     const nameValid = !!sourceName.trim();
     const locationValid = !!projectLocation;
@@ -152,10 +195,9 @@ export default function SourceSetupWizard({
       step3Valid = !!oauthConnected;
       step3Reason = !oauthConnected ? `Conecta ${integration.name} via OAuth` : '';
     } else {
-      // Check required credential fields
-      const allFields = IntegrationRegistry.getCredentialFields(integration.id);
-      const requiredFields = allFields.filter(f => f.required);
-      const missingFields = requiredFields.filter(f => {
+      // 🆕 v3: Use getVisibleRequiredFields which respects displayOptions.show
+      const visibleRequired = getVisibleRequiredFields(integration.id, credentials);
+      const missingFields = visibleRequired.filter(f => {
         const val = credentials[f.name];
         return val === undefined || val === null || val === '';
       });
@@ -176,7 +218,7 @@ export default function SourceSetupWizard({
       output: { valid: step4Valid, reason: step4Reason },
       summary: { valid: true, reason: '' },
     };
-  }, [sourceName, projectLocation, oauthConnected, integration.id, integration.name, credentials, outputFolderInfo]);
+  }, [sourceName, projectLocation, oauthConnected, isOAuth, integration.id, integration.name, credentials, outputFolderInfo]);
 
   const currentStepValid = stepValidation[currentStep]?.valid ?? true;
   const currentStepReason = stepValidation[currentStep]?.reason ?? '';
@@ -203,16 +245,68 @@ export default function SourceSetupWizard({
     setCredentials(prev => ({ ...prev, [field]: value }));
   }, []);
 
-  const handleExplore = useCallback(() => {
-    onComplete({
-      integrationId: integration.id,
-      sourceName,
-      credentials,
-      outputFolder,
-      projectLocation,
-      outputFolderInfo,
-    });
-  }, [integration.id, sourceName, credentials, outputFolder, projectLocation, outputFolderInfo, onComplete]);
+  // ════════════════════════════════════════════════════
+  // 🆕 v3: EXPLORE HANDLER — auto-connect for credential services
+  // ════════════════════════════════════════════════════
+
+  const handleExplore = useCallback(async () => {
+    // For OAuth services, credentials are already saved via the redirect flow
+    if (isOAuth) {
+      onComplete({
+        integrationId: integration.id,
+        sourceName,
+        credentials,
+        outputFolder,
+        projectLocation,
+        outputFolderInfo,
+      });
+      return;
+    }
+
+    // For credential services: POST to connect endpoint to test + encrypt + save
+    setIsConnecting(true);
+    try {
+      const connectPath = integration.connectPath || `/api/integrations/${integration.id}/connect`;
+
+      const response = await fetch(connectPath, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, credentials }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || 'Failed to connect');
+      }
+
+      // Success — pass credentialId to parent
+      toast.success(`${integration.name} conectado`, {
+        description: data.discovery === 'dispatched'
+          ? 'Discovery job iniciado. Los datos se importarán automáticamente.'
+          : 'Credenciales guardadas correctamente.',
+        duration: 4000,
+      });
+
+      onComplete({
+        integrationId: integration.id,
+        sourceName,
+        credentials,
+        outputFolder,
+        projectLocation,
+        outputFolderInfo,
+        credentialId: data.credentialId || null,
+      });
+    } catch (err: any) {
+      console.error('[SourceSetupWizard] Connect error:', err);
+      toast.error(`Error al conectar ${integration.name}`, {
+        description: err.message || 'Verifica tus credenciales e intenta de nuevo.',
+        duration: 8000,
+      });
+    } finally {
+      setIsConnecting(false);
+    }
+  }, [isOAuth, integration, sourceName, credentials, outputFolder, projectLocation, outputFolderInfo, userId, onComplete]);
 
   const getContinueLabel = () => {
     switch (currentStep) {
@@ -264,7 +358,6 @@ export default function SourceSetupWizard({
               const isCurrent = step.id === currentStep;
               const isCompleted = idx < currentIndex;
               const validation = stepValidation[step.id as StepId];
-              // Show a checkmark for completed+valid, warning for completed+invalid
               const showCheck = isCompleted && validation?.valid;
               const showWarn = isCompleted && !validation?.valid;
 
@@ -330,6 +423,7 @@ export default function SourceSetupWizard({
                 serviceName={integration.name} serviceLogo={integration.logo}
                 sourceName={sourceName} outputFolder={outputFolder}
                 onExplore={handleExplore}
+                isConnecting={isConnecting}
               />
             )}
           </div>

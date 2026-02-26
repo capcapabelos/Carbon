@@ -1,39 +1,34 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/workers/brainworker.ts  v2 — Token-Optimized
+// lib/workers/brainworker.ts  v3.0 — Node Chain
 // ═══════════════════════════════════════════════════════════════════
 //
-// OPTIMIZATIONS vs v1:
+// CHANGES v3.0 (from v2):
 //
-// 1. SYNTHESIS-FIRST FUSION
-//    v1: Loaded ALL facets from ALL nets → massive token input
-//    v2: Loads net.synthesis (2-3 paragraphs each) + SQL-computed
-//    global metrics. Only loads full facets for specific sub-facets
-//    that need them (e.g., topology needs relationship data).
+// - ADDED: Node chain → triggerNodeWeave() after brain becomes 'ready'
+// - The new pipeline is:
 //
-// 2. SINGLE AI CALL
-//    v1: 5 separate calls (1 per facet)
-//    v2: 1 call that produces all facets in a single JSON response.
-//    For large workspaces (10+ types), max 2 calls.
+//   Networker → net (ready) ─┬→ BrainWorker → brain (ready) ─┐
+//                             │                                │
+//                             └────────────────────────────────┘
+//                                           ↓
+//                                     NodeWorker (the weaver)
+//                                           ↓
+//                                     node (neural graph)
+//                                           ↓
+//                                     DataNodeWorker (the definer)
+//                                           ↓
+//                                     data_nodes (selectable)
 //
-// 3. FINGERPRINT SKIP
-//    If no net generation changed since last fusion, skip AI entirely.
-//
-// 4. DIFFERENTIAL TRIGGERS
-//    net_updated → re-fuse cross_domain + system_health + synthesis
-//    net_created → re-fuse global_topology + operational_landscape + synthesis
-//    net_removed → re-fuse all
-//
-// Token budget:
-//   v1: ~40,000 input + ~12,000 output = ~52K tokens/cycle
-//   v2: ~8,000 input + ~8,000 output = ~16K tokens/cycle
-//   → 70% reduction
+// Everything else (synthesis-first fusion, single AI call,
+// fingerprint skip, differential triggers) remains identical to v2.
 //
 // ═══════════════════════════════════════════════════════════════════
 
 import { Worker, Job, Queue } from 'bullmq';
-import { getRedisConnection } from '@/lib/queues/redis';
+import { getRedisConnection, createRedisConnection } from '@/lib/queues/redis';
 import { workerLogger } from '@/lib/logger';
 import { workerDb } from '@/lib/db/worker-pool';
+import { triggerNodeWeave } from '@/lib/workers/nodeworker';
 import Anthropic from '@anthropic-ai/sdk';
 
 const QUEUE_NAME = 'brainworker';
@@ -56,28 +51,24 @@ export interface BrainJobData {
 }
 
 interface BrainHarvest {
-  // Net syntheses — compact, already AI-distilled
   nets: Array<{
     typeName: string;
     objectCount: number;
     propertyCount: number;
     generation: number;
     status: string;
-    synthesis: string;  // The key payload — already dense
+    synthesis: string;
   }>;
-  // Global link types — SQL-computed
   links: Array<{
     from: string; to: string; via: string;
     cardinality: string; count: number;
   }>;
-  // SQL-computed global stats
   totals: {
     types: number; objects: number;
     links: number; properties: number;
   };
-  // Fingerprint for skip detection
   fingerprint: {
-    netGenerations: string;  // sorted hash of all net IDs + generations
+    netGenerations: string;
     totalTypes: number;
     totalObjects: number;
     totalLinks: number;
@@ -251,6 +242,25 @@ async function processJob(job: Job<BrainJobData>): Promise<void> {
        JSON.stringify(harvest.fingerprint), prevGen + 1, durationMs],
     );
 
+    // ══════════════════════════════════════════════════════════════
+    // CHAIN: Brain → NodeWorker
+    //
+    // Brain is now 'ready' with a new generation.
+    // Trigger the NodeWorker to re-weave the neural graph.
+    //
+    // The SQL trigger (trg_node_stale_on_brain) acts as safety net —
+    // it marks node as 'stale' if this enqueue fails.
+    // ══════════════════════════════════════════════════════════════
+    try {
+      await triggerNodeWeave(userId, 'brain_updated');
+      workerLogger.info({ userId },
+        '🔗 [Brain] Chained → NodeWorker');
+    } catch (chainErr: any) {
+      // Non-fatal: brain is persisted, SQL trigger marks node as stale
+      workerLogger.warn({ userId, err: chainErr.message },
+        '⚠️ [Brain] NodeWorker chain failed — node marked stale via SQL trigger');
+    }
+
     await job.updateProgress(100);
     workerLogger.info({ nets: harvest.nets.length, durationMs, aiCalls: 1 }, '✅ [Brain] Done');
 
@@ -268,7 +278,6 @@ async function processJob(job: Job<BrainJobData>): Promise<void> {
 // ============================================================================
 
 async function harvestForBrain(userId: string): Promise<BrainHarvest> {
-  // Net syntheses + type metadata (the key payload)
   const { rows: netRows } = await workerDb.query(
     `SELECT n.synthesis, n.generation, n.status,
             ot.name AS type_name,
@@ -283,7 +292,6 @@ async function harvestForBrain(userId: string): Promise<BrainHarvest> {
     [userId],
   );
 
-  // Global link types (SQL-computed)
   const { rows: ltRows } = await workerDb.query(
     `SELECT src.name AS from_name, tgt.name AS to_name,
             lt.display_name AS via, lt.cardinality,
@@ -295,13 +303,11 @@ async function harvestForBrain(userId: string): Promise<BrainHarvest> {
     [userId],
   );
 
-  // Global totals
   const { rows: objCount } = await workerDb.query(
     `SELECT COUNT(*)::int AS c FROM objects WHERE user_id = $1 AND status = 'active'`, [userId]);
   const totalLinks = ltRows.reduce((s: number, l: any) => s + l.cnt, 0);
   const totalProps = netRows.reduce((s: number, r: any) => s + r.prop_count, 0);
 
-  // Fingerprint
   const netGens = netRows
     .map((r: any) => `${r.type_name}:${r.generation}`)
     .sort().join(',');
@@ -413,7 +419,7 @@ function parseJson(text: string): any {
 
 export function startBrainWorker(): Worker {
   const worker = new Worker(QUEUE_NAME, processJob, {
-    connection: getRedisConnection(),
+    connection: createRedisConnection(),  // ✅ Isolated connection
     concurrency: CFG.CONCURRENCY,
   });
 

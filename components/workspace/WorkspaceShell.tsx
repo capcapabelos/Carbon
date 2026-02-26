@@ -1,6 +1,13 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/WorkspaceShell.tsx — v6.3
+// components/workspace/WorkspaceShell.tsx — v6.4
 // ═══════════════════════════════════════════════════════════════════
+//
+//  v6.4 changes:
+//   - Data Connection added to sidebar with database icon
+//   - Settings replaced with "Ask Ciro" + placeholder icon
+//   - AI Assistant panel removed (Ask Ciro is now the AI entry point)
+//   - Node graph icon → custom SVG (concentric circles)
+//   - Model Manager icon → custom SVG (link/chain)
 //
 //  v6.3 changes:
 //   - Browser history integration: pushState on navigateTo, popstate listener
@@ -32,14 +39,14 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import {
   Home, Search, Brain, Bell, Moon, Sun, Settings, X,
   Network, Box, Layers, Plug, Command, Sparkles, Loader2,
-  FolderOpen, Cuboid, Clock,
+  FolderOpen, Cuboid, Clock, Database, MessageCircleQuestion,
   PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 
 const ObjectTab         = dynamic(() => import('./tabs/ObjectTab'),                  { loading: () => <ViewLoader />, ssr: false });
 const ExplorerTab       = dynamic(() => import('./tabs/ExplorerTab'),                { loading: () => <ViewLoader />, ssr: false });
-const WorkflowsTab      = dynamic(() => import('./tabs/WorkflowsTab'),              { loading: () => <ViewLoader />, ssr: false });
+const WorkflowsTab      = dynamic(() => import('./tabs/canvas/WorkflowsTab'),              { loading: () => <ViewLoader />, ssr: false });
 const IntegrationsTab   = dynamic(() => import('./tabs/IntegrationsTab'),            { loading: () => <ViewLoader />, ssr: false });
 const SettingsTab       = dynamic(() => import('./tabs/SettingsTab'),                { loading: () => <ViewLoader />, ssr: false });
 const FilesTab          = dynamic(() => import('./tabs/projects/FilesTab'),          { loading: () => <ViewLoader />, ssr: false });
@@ -101,7 +108,7 @@ export interface RecentItem {
   };
 }
 
-type PanelType = 'ai' | 'notifications' | null;
+type PanelType = 'notifications' | null;
 
 interface WorkspaceContextType {
   currentView: WorkspaceTab;
@@ -181,8 +188,8 @@ const C: Record<string, string> = {
   graph: '#06B6D4', analysis: '#f59e0b',
   workflows: '#BF5AF2', integrations: '#FF9500', 'ai-studio': '#FF2D92',
   settings: '#8E8E93', files: '#4FC3F7', model: '#FF6B6B',
-  ai: '#FF2D92', search: '#6366f1', notifications: '#f59e0b',
-  recents: '#78909C',
+  search: '#6366f1', notifications: '#f59e0b',
+  recents: '#78909C', ciro: '#10B981',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -197,6 +204,28 @@ const VIEW_LABELS: Record<TabType, string> = {
   integrations: 'Data Connection', 'ai-studio': 'AI Studio',
   settings: 'Settings', files: 'Files', model: 'Model Manager',
 };
+
+// ============================================================================
+// CUSTOM SIDEBAR ICONS
+// ============================================================================
+
+function NodeGraphIcon({ size = 18, style }: { size?: number; style?: React.CSSProperties }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" style={style}>
+      <circle cx="9" cy="9" r="6" />
+      <circle cx="9" cy="9" r="2" fill="rgba(45,114,210,0.15)" />
+    </svg>
+  );
+}
+
+function ModelManagerIcon({ size = 18, style }: { size?: number; style?: React.CSSProperties }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" style={style}>
+      <path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" />
+      <path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" />
+    </svg>
+  );
+}
 
 // ============================================================================
 // RECENTS FLYOUT
@@ -279,32 +308,37 @@ function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
 function ToolRail({
   darkMode, activePanel, expanded, currentView, showRecents,
   onToggleExpanded, onTogglePanel, onToggleDarkMode,
-  onOpenSettings, onOpenFiles, onOpenModel, onOpenHome,
+  onOpenFiles, onOpenModel, onOpenHome,
   onOpenGraph, onOpenWorkflows, onOpenIntegrations,
-  onToggleRecents, onOpenGlobalSearch,
+  onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
 }: {
   darkMode: boolean; activePanel: PanelType;
   expanded: boolean; currentView: WorkspaceTab; showRecents: boolean;
   onToggleExpanded: () => void;
   onTogglePanel: (p: NonNullable<PanelType>) => void;
-  onToggleDarkMode: () => void; onOpenSettings: () => void;
+  onToggleDarkMode: () => void;
   onOpenFiles: () => void; onOpenModel: () => void;
   onOpenHome: () => void; onOpenGraph: () => void;
   onOpenWorkflows: () => void;
   onOpenIntegrations: () => void; onToggleRecents: () => void;
   onOpenGlobalSearch: () => void;
+  onOpenAskCiro: () => void;
 }) {
   const { isLoaded, isSignedIn } = useUser();
   const railW = expanded ? RAIL_EXPANDED : RAIL_COLLAPSED;
 
-  const Btn = ({ icon: Icon, label, active, color, onClick, badge }: { icon: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; }) => {
+  const Btn = ({ icon: Icon, label, active, color, onClick, badge, customIcon }: { icon?: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; customIcon?: React.ReactNode }) => {
     const [h, setH] = useState(false);
     const ac = color || '#007AFF';
     return (
       <button onClick={onClick} onMouseEnter={() => setH(true)} onMouseLeave={() => setH(false)} aria-label={label} title={!expanded ? label : undefined}
         style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '11px', width: expanded ? 'calc(100% - 12px)' : '38px', height: '38px', borderRadius: '10px', border: 'none', cursor: 'pointer', padding: expanded ? '0 12px' : '0px', fontFamily: 'inherit', justifyContent: expanded ? 'flex-start' : 'center', background: active ? `${ac}20` : h ? 'rgba(255,255,255,0.07)' : 'transparent', transition: `all 0.2s ${EASE}`, margin: expanded ? '0 6px' : '0px' }}>
         {active && <div style={{ position: 'absolute', left: expanded ? '-6px' : '-8px', width: '3px', height: '18px', borderRadius: '0 3px 3px 0', background: ac, boxShadow: `0 0 10px ${ac}60` }} />}
-        <Icon size={18} style={{ color: active ? ac : h ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)', transition: `color 0.15s ${EASE}`, flexShrink: 0 }} />
+        {customIcon ? (
+          <div style={{ width: 18, height: 18, flexShrink: 0, color: active ? ac : h ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)', transition: `color 0.15s ${EASE}` }}>{customIcon}</div>
+        ) : Icon ? (
+          <Icon size={18} style={{ color: active ? ac : h ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)', transition: `color 0.15s ${EASE}`, flexShrink: 0 }} />
+        ) : null}
         {expanded && <span style={{ fontSize: 12.5, fontWeight: active ? 600 : 450, letterSpacing: '-0.01em', color: active ? '#fff' : h ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.45)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', transition: `color 0.15s ${EASE}` }}>{label}</span>}
         {!!badge && badge > 0 && <div style={{ position: expanded ? 'relative' : 'absolute', top: expanded ? undefined : '3px', right: expanded ? undefined : '3px', marginLeft: expanded ? 'auto' : undefined, minWidth: '15px', height: '15px', borderRadius: '8px', background: '#ef4444', color: '#fff', fontSize: '9px', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px' }}>{badge > 99 ? '99+' : badge}</div>}
       </button>
@@ -324,18 +358,18 @@ function ToolRail({
         <Btn icon={Home} label="Home" active={currentView.type === 'home'} color={C.home} onClick={onOpenHome} />
         <Div /><Label text="Workspace" />
         <Btn icon={FolderOpen} label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} />
-        <Btn icon={Cuboid} label="Model Manager" active={currentView.type === 'model'} color={C.model} onClick={onOpenModel} />
-        <Btn icon={Network} label="Node" active={currentView.type === 'graph'} color={C.graph} onClick={onOpenGraph} />
+        <Btn label="Model Manager" active={currentView.type === 'model'} color={C.model} onClick={onOpenModel} customIcon={<ModelManagerIcon size={18} />} />
+        <Btn label="Node" active={currentView.type === 'graph'} color={C.graph} onClick={onOpenGraph} customIcon={<NodeGraphIcon size={18} />} />
+        <Btn icon={Database} label="Data Connection" active={currentView.type === 'integrations'} color={C.integrations} onClick={onOpenIntegrations} />
         <Div /><Label text="Tools" />
         <Btn icon={Clock} label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} />
         <Btn icon={Search} label="Search" active={false} color={C.search} onClick={onOpenGlobalSearch} />
-        <Btn icon={Brain} label="AI Assistant" active={activePanel === 'ai'} color={C.ai} onClick={() => onTogglePanel('ai')} />
         <Btn icon={Bell} label="Notifications" active={activePanel === 'notifications'} color={C.notifications} onClick={() => onTogglePanel('notifications')} badge={0} />
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2 }}>
         <Div />
         <Btn icon={darkMode ? Sun : Moon} label={darkMode ? 'Light mode' : 'Dark mode'} onClick={onToggleDarkMode} />
-        <Btn icon={Settings} label="Settings" active={currentView.type === 'settings'} onClick={onOpenSettings} />
+        <Btn icon={MessageCircleQuestion} label="Ask Ciro" color={C.ciro} onClick={onOpenAskCiro} />
         {isLoaded && isSignedIn && (
           <div style={{ marginTop: 6, padding: expanded ? '4px 12px' : '4px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ borderRadius: '50%', padding: 2, background: 'rgba(255,255,255,0.06)', flexShrink: 0 }}><UserButton afterSignOutUrl="/sign-in" /></div>
@@ -365,10 +399,6 @@ function PanelHeader({ title, darkMode, onClose }: { title: string; darkMode: bo
       <button onClick={onClose} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 7, background: 'transparent', border: 'none', cursor: 'pointer', color: darkMode ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.28)' }}><X size={15} /></button>
     </div>
   );
-}
-
-function AIPanel({ darkMode }: { darkMode: boolean }) {
-  return (<div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 10, textAlign: 'center', padding: 20 }}><div style={{ width: 48, height: 48, borderRadius: 15, background: `${C.ai}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Sparkles size={24} style={{ color: C.ai }} /></div><div style={{ fontSize: 14.5, fontWeight: 600, color: darkMode ? '#ddd' : '#333' }}>AI Assistant</div><div style={{ fontSize: 12, color: darkMode ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.35)', lineHeight: 1.5, maxWidth: 240 }}>Your AI co-pilot with full Ontology access.</div></div>);
 }
 
 function NotificationsPanel({ darkMode }: { darkMode: boolean }) {
@@ -507,6 +537,12 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   }, []);
   const openSettings     = useCallback(() => navigateTo({ id: 'settings', type: 'settings', label: 'Settings' }), [navigateTo]);
 
+  // Ask Ciro — placeholder: for now just logs / can be wired to a modal or panel
+  const openAskCiro = useCallback(() => {
+    // TODO: Wire to Ciro chat modal / panel
+    console.log('[WorkspaceShell] Ask Ciro triggered');
+  }, []);
+
   const togglePanel = useCallback((p: NonNullable<PanelType>) => { setActivePanel(prev => prev === p ? null : p); setShowRecents(false); }, []);
   const toggleRecents = useCallback(() => { setShowRecents(prev => !prev); setActivePanel(null); }, []);
 
@@ -542,7 +578,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenSettings={openSettings} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} />
         <div style={{ marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? PANEL_W : 0 }}>
           <div style={{ flex: 1, overflow: currentView.type === 'graph' ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
@@ -565,8 +601,8 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
         </div>
         {hasPanel && (
           <div style={{ position: 'fixed', top: 0, right: 0, width: PANEL_W, height: '100vh', background: darkMode ? 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))' : 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))', backdropFilter: 'blur(40px) saturate(180%)', borderLeft: `1px solid ${darkMode ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.04)'}`, boxShadow: darkMode ? '-4px 0 20px rgba(0,0,0,0.25)' : '-4px 0 20px rgba(0,0,0,0.05)', zIndex: 150, display: 'flex', flexDirection: 'column', animation: `wsSlideIn 0.2s ${EASE}` }}>
-            <PanelHeader title={activePanel === 'ai' ? 'AI Assistant' : 'Notifications'} darkMode={darkMode} onClose={() => setActivePanel(null)} />
-            <div style={{ flex: 1, overflow: 'auto' }}>{activePanel === 'ai' && <AIPanel darkMode={darkMode} />}{activePanel === 'notifications' && <NotificationsPanel darkMode={darkMode} />}</div>
+            <PanelHeader title="Notifications" darkMode={darkMode} onClose={() => setActivePanel(null)} />
+            <div style={{ flex: 1, overflow: 'auto' }}><NotificationsPanel darkMode={darkMode} /></div>
           </div>
         )}
         <GlobalSearchModal open={showGlobalSearch} onClose={() => setShowGlobalSearch(false)} />

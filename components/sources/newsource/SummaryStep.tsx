@@ -1,5 +1,6 @@
 // components/sources/newsource/SummaryStep.tsx
 // Step 5: Summary — review configuration and CTA to explore/import data
+// v2: Accepts isConnecting prop to show loading state on Explore button
 
 'use client';
 
@@ -13,6 +14,7 @@ interface SummaryStepProps {
   sourceName: string;
   outputFolder: string | null;
   onExplore: () => void;
+  isConnecting?: boolean; // 🆕 v2
 }
 
 export default function SummaryStep({
@@ -21,6 +23,7 @@ export default function SummaryStep({
   sourceName,
   outputFolder,
   onExplore,
+  isConnecting = false,
 }: SummaryStepProps) {
   return (
     <div className={styles.wizStepContent}>
@@ -79,8 +82,13 @@ export default function SummaryStep({
               Podrás configurar syncs, transformaciones y pipelines desde la vista de exploración.
             </p>
           </div>
-          <button className={styles.wizExploreBtn} onClick={onExplore}>
-            Explorar
+          <button
+            className={styles.wizExploreBtn}
+            onClick={onExplore}
+            disabled={isConnecting}
+            style={isConnecting ? { opacity: 0.7, cursor: 'wait' } : undefined}
+          >
+            {isConnecting ? 'Conectando…' : 'Explorar'}
           </button>
         </div>
       </div>

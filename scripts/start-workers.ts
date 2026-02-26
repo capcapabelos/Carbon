@@ -2,6 +2,7 @@
 /**
  * Worker Process Launcher - UNIFIED
  *
+ * v4.7: Added NodeWorker (neural graph weaver) + DataNodeWorker (fragment definer)
  * v4.6: Added Excel + Azure polling workers (Microsoft Graph / CosmosDB)
  * v4.5: Added Brain Fusion Worker (supreme neural entity — 1 per user)
  * v4.4: Added Networker Worker (per-object-type neural net generation)
@@ -108,6 +109,22 @@ import {
 } from '../lib/workers/brainworker';
 
 // ============================================================================
+// 🕸️ NODE WORKER (v4.7) — Neural graph weaver
+// ============================================================================
+import {
+  startNodeWorker,
+  stopNodeWorker,
+} from '../lib/workers/nodeworker';
+
+// ============================================================================
+// 📦 DATA NODE WORKER (v4.7) — Fragment definer
+// ============================================================================
+import {
+  startDataNodeWorker,
+  stopDataNodeWorker,
+} from '../lib/workers/datanodeworker';
+
+// ============================================================================
 // 🔄 REACTIVE COMPUTATION ENGINE (v4.0)
 // ============================================================================
 import { startReactiveEngine, stopReactiveEngine } from '../lib/reactive/engine';
@@ -178,6 +195,12 @@ const CONFIG = {
   // 🧠 Brain Fusion (ON by default — supreme neural entity)
   ENABLE_BRAIN: process.env.ENABLE_BRAIN !== 'false',
 
+  // 🕸️ Node Worker (ON by default — neural graph weaver)
+  ENABLE_NODE_WORKER: process.env.ENABLE_NODE_WORKER !== 'false',
+
+  // 📦 Data Node Worker (ON by default — fragment definer)
+  ENABLE_DATANODE_WORKER: process.env.ENABLE_DATANODE_WORKER !== 'false',
+
   // 🔄 Reactive Computation Engine (ON by default)
   ENABLE_REACTIVE: process.env.ENABLE_REACTIVE !== 'false',
 
@@ -199,6 +222,8 @@ let entityExtractionWorkerInstance: Worker | null = null;
 let objectPopulationWorkerInstance: Worker | null = null;
 let networkerWorkerInstance: Worker | null = null;
 let brainWorkerInstance: Worker | null = null;
+let nodeWorkerInstance: Worker | null = null;
+let dataNodeWorkerInstance: Worker | null = null;
 let positionResolutionRunning = false;
 let reactiveEngineRunning = false;
 let metricsCollectionCleanup: (() => void) | null = null;
@@ -344,6 +369,28 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── 🕸️ NODE WORKER (v4.7) — Neural graph weaver ──
+    if (CONFIG.ENABLE_NODE_WORKER) {
+      console.log('\n🕸️  Starting Node Worker...');
+      try {
+        nodeWorkerInstance = startNodeWorker();
+        workerLogger.info('✅ Node Worker started (neural graph weaver — brain + nets → structured graph)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, '❌ Failed to start Node Worker');
+      }
+    }
+
+    // ── 📦 DATA NODE WORKER (v4.7) — Fragment definer ──
+    if (CONFIG.ENABLE_DATANODE_WORKER) {
+      console.log('\n📦 Starting Data Node Worker...');
+      try {
+        dataNodeWorkerInstance = startDataNodeWorker();
+        workerLogger.info('✅ Data Node Worker started (fragment definer — graph → selectable data nodes)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, '❌ Failed to start Data Node Worker');
+      }
+    }
+
     // ── 🔄 REACTIVE COMPUTATION ENGINE (v4.0) ──
     if (CONFIG.ENABLE_REACTIVE) {
       console.log('\n🔄 Starting Reactive Computation Engine...');
@@ -365,7 +412,8 @@ async function startWorkers(): Promise<void> {
       + oauthContentWorkers.length + (pipelineWorkerInstance ? 1 : 0)
       + (entityExtractionWorkerInstance ? 1 : 0) + (objectPopulationWorkerInstance ? 1 : 0)
       + (positionResolutionRunning ? 1 : 0) + (networkerWorkerInstance ? 1 : 0)
-      + (brainWorkerInstance ? 1 : 0) + (reactiveEngineRunning ? 1 : 0);
+      + (brainWorkerInstance ? 1 : 0) + (nodeWorkerInstance ? 1 : 0)
+      + (dataNodeWorkerInstance ? 1 : 0) + (reactiveEngineRunning ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
@@ -376,6 +424,8 @@ async function startWorkers(): Promise<void> {
       positionResolution: positionResolutionRunning ? 1 : 0,
       networker: networkerWorkerInstance ? 1 : 0,
       brain: brainWorkerInstance ? 1 : 0,
+      nodeWorker: nodeWorkerInstance ? 1 : 0,
+      dataNodeWorker: dataNodeWorkerInstance ? 1 : 0,
       reactiveEngine: reactiveEngineRunning ? 1 : 0,
       total: totalWorkers,
     }, '✅ All workers started successfully');
@@ -391,6 +441,8 @@ async function startWorkers(): Promise<void> {
           positionResolution: positionResolutionRunning ? 'active' : 'disabled',
           networker: networkerWorkerInstance ? 'active' : 'disabled',
           brain: brainWorkerInstance ? 'active' : 'disabled',
+          nodeWorker: nodeWorkerInstance ? 'active' : 'disabled',
+          dataNodeWorker: dataNodeWorkerInstance ? 'active' : 'disabled',
           reactive: reactiveEngineRunning ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, '💓 Workers heartbeat');
@@ -421,6 +473,22 @@ async function shutdown(): Promise<void> {
       await stopReactiveEngine();
       reactiveEngineRunning = false;
       workerLogger.info('✅ Reactive Engine stopped');
+    }
+
+    // 📦 Data Node Worker (v4.7) — shut down before Node Worker (consumer before producer)
+    if (dataNodeWorkerInstance) {
+      workerLogger.info('Shutting down Data Node Worker...');
+      await stopDataNodeWorker(dataNodeWorkerInstance);
+      dataNodeWorkerInstance = null;
+      workerLogger.info('✅ Data Node Worker stopped');
+    }
+
+    // 🕸️ Node Worker (v4.7)
+    if (nodeWorkerInstance) {
+      workerLogger.info('Shutting down Node Worker...');
+      await stopNodeWorker(nodeWorkerInstance);
+      nodeWorkerInstance = null;
+      workerLogger.info('✅ Node Worker stopped');
     }
 
     // 🧠 Brain Fusion Worker (v4.5)
@@ -523,7 +591,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v4.6');
+console.log('🚀 Starting StorelyAI Worker Cluster v4.7');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -555,6 +623,8 @@ console.log(`🏭 Object Population:   ${CONFIG.ENABLE_OBJECT_POPULATION ? '✅ 
 console.log(`📡 Position Resolution: ${CONFIG.ENABLE_POSITION_RESOLUTION ? '✅ (real-time tracking, alert detection)' : '❌'}`);
 console.log(`🕸️  Networker:           ${CONFIG.ENABLE_NETWORKER ? '✅ (per-type neural net, GraphRAG L1)' : '❌'}`);
 console.log(`🧠 Brain Fusion:        ${CONFIG.ENABLE_BRAIN ? '✅ (supreme neural entity, GraphRAG L2)' : '❌'}`);
+console.log(`🕸️  Node Worker:         ${CONFIG.ENABLE_NODE_WORKER ? '✅ (neural graph weaver)' : '❌'}  🆕`);
+console.log(`📦 Data Node Worker:    ${CONFIG.ENABLE_DATANODE_WORKER ? '✅ (fragment definer → canvas)' : '❌'}  🆕`);
 console.log(`🔄 Reactive Engine:     ${CONFIG.ENABLE_REACTIVE ? '✅ (computed properties, cascading)' : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');

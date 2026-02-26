@@ -1,0 +1,480 @@
+// ═══════════════════════════════════════════════════════════════════
+// components/workspace/tabs/WorkflowsTab.tsx — v5.0
+//
+// Multi-instance canvas management with Palantir Foundry aesthetic.
+// Fully theme-aware (light/dark via ws- design tokens).
+// Home / Explore / Editor views with elevated toolbar.
+// ═══════════════════════════════════════════════════════════════════
+'use client';
+
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useUser } from '@clerk/nextjs';
+import { useDarkMode } from '@/context/DarkModeContext';
+import { useWorkspace } from '@/components/workspace/WorkspaceShell';
+import { toast } from 'sonner';
+import CanvasBody from '@/components/dashboard/canvas/body/CanvasBody';
+import styles from './workflows.module.css';
+
+// ─────────────────────────────────────────────────────────────────
+// TYPES
+// ─────────────────────────────────────────────────────────────────
+
+interface CanvasWorkflow {
+  id: string;
+  name: string;
+  description: string | null;
+  isActive: boolean;
+  isArchived: boolean;
+  createdAt: string;
+  updatedAt: string;
+  nodeCount?: number;
+  tags?: string[];
+}
+
+type HomeTab = 'recents' | 'active' | 'all' | 'archived';
+type View = 'home' | 'explore' | 'editor';
+
+// ─────────────────────────────────────────────────────────────────
+// SESSION PERSISTENCE
+// ─────────────────────────────────────────────────────────────────
+
+const WF_KEY = 'workflows_tab_nav';
+
+interface WfNav { view: View; homeTab: HomeTab; activeWorkflowId: string | null }
+
+function saveNav(s: WfNav) { try { sessionStorage.setItem(WF_KEY, JSON.stringify(s)); } catch {} }
+function restoreNav(): WfNav | null {
+  try { const r = sessionStorage.getItem(WF_KEY); if (!r) return null; const p = JSON.parse(r); return p?.view ? p : null; } catch { return null; }
+}
+
+function timeAgo(iso: string): string {
+  const d = Date.now() - new Date(iso).getTime();
+  if (d < 60000) return 'Just now';
+  if (d < 3600000) return `${Math.floor(d / 60000)}m ago`;
+  if (d < 86400000) return `${Math.floor(d / 3600000)}h ago`;
+  return `${Math.floor(d / 86400000)}d ago`;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// ICONS (inline SVG — Foundry-style: thin strokes, geometric)
+// ─────────────────────────────────────────────────────────────────
+
+const IconWorkflow = () => (
+  <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+    <rect x="3" y="11" width="7" height="7" rx="1.5" className={styles.iconRect} />
+    <rect x="22" y="4" width="7" height="7" rx="1.5" className={styles.iconRect} />
+    <rect x="22" y="21" width="7" height="7" rx="1.5" className={styles.iconRect} />
+    <path d="M10 14.5h5l4-6.5h3M10 14.5h5l4 6.5h3" className={styles.iconPath} />
+  </svg>
+);
+
+const IconTemplate = () => (
+  <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+    <rect x="5" y="3" width="22" height="26" rx="2.5" className={styles.iconRect} />
+    <path d="M10 10h12M10 15h8M10 20h10" className={styles.iconPath} />
+    <circle cx="24" cy="24" r="5" className={styles.iconCircle} />
+    <path d="M24 22v4M22 24h4" className={styles.iconPath} />
+  </svg>
+);
+
+const IconSmallWf = () => (
+  <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+    <rect x="1.5" y="6" width="4.5" height="4.5" rx="1" className={styles.iconRect} />
+    <rect x="12" y="6" width="4.5" height="4.5" rx="1" className={styles.iconRect} />
+    <path d="M6 8.25h6" className={styles.iconPath} />
+  </svg>
+);
+
+const IconBack = () => (
+  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M10 12L6 8l4-4" />
+  </svg>
+);
+
+const IconSearch = () => (
+  <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6">
+    <circle cx="8" cy="8" r="5.5" /><path d="M12 12l4 4" />
+  </svg>
+);
+
+const IconPlus = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+    <path d="M8 3v10M3 8h10" />
+  </svg>
+);
+
+const IconChevron = () => (
+  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+    <path d="M6 4l4 4-4 4" />
+  </svg>
+);
+
+const IconArchive = () => (
+  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+    <rect x="2" y="3" width="12" height="3" rx="1" /><path d="M3 6v7a1 1 0 001 1h8a1 1 0 001-1V6" /><path d="M6.5 9.5h3" />
+  </svg>
+);
+
+const IconEmpty = () => (
+  <svg width="44" height="44" viewBox="0 0 48 48" fill="none" className={styles.emptyIcon}>
+    <rect x="8" y="14" width="12" height="9" rx="2.5" className={styles.iconRect} />
+    <rect x="28" y="14" width="12" height="9" rx="2.5" className={styles.iconRect} />
+    <rect x="18" y="29" width="12" height="9" rx="2.5" className={styles.iconRect} />
+    <path d="M20 19h8M24 23v6" className={styles.iconPath} />
+  </svg>
+);
+
+// ─────────────────────────────────────────────────────────────────
+// COMPONENT
+// ─────────────────────────────────────────────────────────────────
+
+export default function WorkflowsTab() {
+  const { user } = useUser();
+  const userId = user?.id || '';
+  const { darkMode } = useDarkMode();
+  const ws = useWorkspace();
+  const { currentView } = ws;
+
+  const savedNav = useRef(restoreNav());
+  const ds0 = (currentView as any)?.deepState;
+  const hasDeepState = !!(ds0?.workflowId);
+
+  const [view, setView] = useState<View>(hasDeepState ? 'home' : (savedNav.current?.view || 'home'));
+  const [workflows, setWorkflows] = useState<CanvasWorkflow[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [homeTab, setHomeTab] = useState<HomeTab>(savedNav.current?.homeTab || 'recents');
+  const [activeWorkflow, setActiveWorkflow] = useState<CanvasWorkflow | null>(null);
+  const [workflowName, setWorkflowName] = useState('');
+
+  const pendingId = useRef<string | null>(hasDeepState ? null : (savedNav.current?.activeWorkflowId || null));
+  const deepConsumed = useRef<string | null>(null);
+  const pendingDeep = useRef<Record<string, any> | null>(null);
+
+  // ── Persist ──
+  useEffect(() => {
+    saveNav({ view, homeTab, activeWorkflowId: activeWorkflow?.id || null });
+  }, [view, homeTab, activeWorkflow]);
+
+  // ── Fetch ──
+  const loadWorkflows = useCallback(async () => {
+    if (!userId) return;
+    setIsLoading(true);
+    try {
+      const res = await fetch('/api/canvas-workflows?limit=100&sortBy=updatedAt&sortOrder=desc', {
+        headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+      });
+      const result = await res.json();
+      if (result.success && result.data) {
+        setWorkflows(result.data.map((w: any) => ({
+          id: w.id, name: w.name || 'Untitled Workflow', description: w.description,
+          isActive: w.isActive, isArchived: w.isArchived,
+          createdAt: w.createdAt, updatedAt: w.updatedAt,
+          nodeCount: w.nodes?.length || 0, tags: w.tags || [],
+        })));
+      }
+    } catch (err) { console.error('[WorkflowsTab] Load failed:', err); }
+    finally { setIsLoading(false); }
+  }, [userId]);
+
+  useEffect(() => { loadWorkflows(); }, [loadWorkflows]);
+
+  // ── Restore from session ──
+  useEffect(() => {
+    if (!pendingId.current || isLoading) return;
+    const found = workflows.find(w => w.id === pendingId.current);
+    if (found) { setActiveWorkflow(found); setWorkflowName(found.name); setView('editor'); }
+    else { setView('home'); }
+    pendingId.current = null;
+  }, [isLoading, workflows]);
+
+  // ── Deep navigation ──
+  useEffect(() => {
+    const ds = (currentView as any)?.deepState; if (ds?.workflowId) pendingDeep.current = ds;
+  }, [currentView]);
+
+  useEffect(() => {
+    const ds = (currentView as any)?.deepState || pendingDeep.current;
+    if (!ds?.workflowId) return;
+    const key = `wf-${ds.workflowId}`;
+    if (deepConsumed.current === key || !userId) return;
+    deepConsumed.current = key; pendingDeep.current = null;
+    (async () => {
+      try {
+        const res = await fetch(`/api/canvas-workflows/${ds.workflowId}`, { headers: { 'X-User-Id': userId } });
+        const r = await res.json(); if (!r.success) throw new Error(r.error);
+        const w = r.data;
+        setActiveWorkflow({ id: w.id, name: w.name, description: w.description, isActive: w.isActive, isArchived: w.isArchived, createdAt: w.createdAt, updatedAt: w.updatedAt, nodeCount: w.nodes?.length || 0 });
+        setWorkflowName(w.name); setView('editor');
+      } catch (err: any) { toast.error(`Failed: ${err.message}`); setView('home'); }
+    })();
+  }, [currentView, userId]);
+
+  // ── Handlers ──
+  const handleNew = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const name = `Workflow – ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`;
+      const res = await fetch('/api/canvas-workflows', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+        body: JSON.stringify({ name, nodes: [], connections: {}, settings: {}, meta: {}, tags: [] }),
+      });
+      const r = await res.json(); if (!r.success) throw new Error(r.error);
+      const w = r.data;
+      setActiveWorkflow({ id: w.id, name: w.name, description: w.description, isActive: false, isArchived: false, createdAt: w.createdAt, updatedAt: w.updatedAt, nodeCount: 0 });
+      setWorkflowName(w.name); setView('editor'); loadWorkflows();
+    } catch (err: any) { toast.error(err.message); }
+  }, [userId, loadWorkflows]);
+
+  const handleOpen = useCallback((wf: CanvasWorkflow) => {
+    setActiveWorkflow(wf); setWorkflowName(wf.name); setView('editor');
+  }, []);
+
+  const handleBack = useCallback(() => {
+    setView('home'); setActiveWorkflow(null); setWorkflowName(''); loadWorkflows();
+  }, [loadWorkflows]);
+
+  const handleArchive = useCallback(async (wf: CanvasWorkflow, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!userId) return;
+    try {
+      await fetch(`/api/canvas-workflows/${wf.id}`, { method: 'DELETE', headers: { 'X-User-Id': userId } });
+      toast.success('Workflow archived'); loadWorkflows();
+    } catch { toast.error('Failed to archive'); }
+  }, [userId, loadWorkflows]);
+
+  // ── CanvasBody callbacks ──
+  const handleExecute = useCallback(() => { toast.info('Executing…', { icon: '🚀' }); }, []);
+  const handleSave = useCallback(() => { toast.success('Saved', { icon: '💾' }); }, []);
+  const handleLoaded = useCallback((_id: string, name: string) => { setWorkflowName(name); }, []);
+  const handleCreated = useCallback((id: string, name: string) => {
+    setWorkflowName(name);
+    if (activeWorkflow && id !== activeWorkflow.id) setActiveWorkflow(p => p ? { ...p, id, name } : null);
+  }, [activeWorkflow]);
+
+  // ── Derived data ──
+  const nonArchived = useMemo(() => workflows.filter(w => !w.isArchived), [workflows]);
+  const filtered = useMemo(() => {
+    if (!searchQuery) return nonArchived;
+    const q = searchQuery.toLowerCase();
+    return nonArchived.filter(w => w.name.toLowerCase().includes(q) || w.description?.toLowerCase().includes(q));
+  }, [nonArchived, searchQuery]);
+
+  const homeList = useMemo(() => {
+    switch (homeTab) {
+      case 'recents': return [...filtered].sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt)).slice(0, 12);
+      case 'active': return filtered.filter(w => w.isActive);
+      case 'all': return filtered;
+      case 'archived': return workflows.filter(w => w.isArchived);
+      default: return filtered;
+    }
+  }, [filtered, homeTab, workflows]);
+
+  const tabMeta: Record<HomeTab, { label: string; empty: string }> = {
+    recents: { label: 'Recents', empty: 'No recent workflows' },
+    active: { label: 'Active', empty: 'No active workflows' },
+    all: { label: 'All workflows', empty: 'No workflows created yet' },
+    archived: { label: 'Archived', empty: 'Nothing archived' },
+  };
+
+  // ═══════════════════════════════════════════════════════════════
+  // EDITOR
+  // ═══════════════════════════════════════════════════════════════
+
+  if (view === 'editor') {
+    if (!activeWorkflow) {
+      return (
+        <div className={styles.root}>
+          <div className={styles.center}>
+            <span className={styles.muted}>Workflow not found.</span>
+            <button className={styles.btnGhost} onClick={() => { setView('home'); setActiveWorkflow(null); }}>← Back</button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className={styles.root}>
+        {/* ── Elevated navigation bar ── */}
+        <div className={styles.editorBar}>
+          <div className={styles.editorBarLeft}>
+            <button className={styles.editorBackBtn} onClick={handleBack}>
+              <IconBack /> <span>Workflows</span>
+            </button>
+            <div className={styles.editorBarDivider} />
+            <span className={styles.editorTitle}>{workflowName || activeWorkflow.name}</span>
+          </div>
+          <div className={styles.editorBarRight}>
+            <span className={styles.editorMeta}>Edited {timeAgo(activeWorkflow.updatedAt)}</span>
+          </div>
+        </div>
+
+        {/* ── Canvas body fills remaining space ── */}
+        <div className={styles.editorCanvas}>
+          <CanvasBody
+            darkMode={darkMode}
+            workflowId={activeWorkflow.id}
+            autosaveEnabled={true}
+            autosaveDelay={2000}
+            onExecute={handleExecute}
+            onSave={handleSave}
+            onWorkflowLoaded={handleLoaded}
+            onWorkflowCreated={handleCreated}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // EXPLORE
+  // ═══════════════════════════════════════════════════════════════
+
+  if (view === 'explore') {
+    return (
+      <div className={styles.root}>
+        <div className={styles.pageWrap}>
+          <div className={styles.pageInner}>
+            <div className={styles.exploreHeader}>
+              <button className={styles.btnGhost} onClick={() => setView('home')}>
+                <IconBack /> Homepage
+              </button>
+              <div className={styles.searchBox}>
+                <IconSearch />
+                <input className={styles.searchInput} placeholder="Search workflows…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} autoFocus />
+              </div>
+            </div>
+
+            <p className={styles.exploreCount}>{filtered.length} workflow{filtered.length !== 1 ? 's' : ''}</p>
+
+            <div className={styles.listWrap}>
+              {isLoading ? <LoadingState /> : filtered.length === 0 ? <EmptyState text="No workflows found" hint="Create one to get started" /> : (
+                filtered.map(wf => <WorkflowRow key={wf.id} wf={wf} onOpen={handleOpen} onArchive={handleArchive} />)
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // HOME
+  // ═══════════════════════════════════════════════════════════════
+
+  return (
+    <div className={styles.root}>
+      <div className={styles.pageWrap}>
+        <div className={styles.pageInner}>
+
+          {/* Header */}
+          <div className={styles.homeHead}>
+            <div>
+              <h1 className={styles.homeTitle}>Workflows</h1>
+              <p className={styles.homeSub}>Build and manage your automation pipelines</p>
+            </div>
+          </div>
+
+          {/* Search + New */}
+          <div className={styles.homeActions}>
+            <div className={styles.searchBox}>
+              <IconSearch />
+              <input className={styles.searchInput} placeholder="Search workflows, templates…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} onFocus={() => setView('explore')} />
+            </div>
+            <div className={styles.actionsDivider} />
+            <button className={styles.btnPrimary} onClick={handleNew}><IconPlus /> New workflow</button>
+          </div>
+
+          {/* Cards */}
+          <div className={styles.cards}>
+            <div className={styles.card} onClick={() => setView('explore')}>
+              <div className={styles.cardHead}><IconWorkflow /><span className={styles.cardBadge}>{nonArchived.length}</span></div>
+              <h3 className={styles.cardTitle}>Workflows</h3>
+              <p className={styles.cardDesc}>Automation pipelines with a visual node editor and execution engine.</p>
+              <span className={styles.cardLink}>Explore <IconChevron /></span>
+            </div>
+            <div className={`${styles.card} ${styles.cardDisabled}`}>
+              <div className={styles.cardHead}><IconTemplate /><span className={styles.cardBadge}>Soon</span></div>
+              <h3 className={styles.cardTitle}>Templates</h3>
+              <p className={styles.cardDesc}>Pre-built workflow templates for common automation patterns.</p>
+              <span className={styles.cardLink}>Explore <IconChevron /></span>
+            </div>
+          </div>
+
+          {/* Tabs */}
+          <div className={styles.tabs}>
+            {(['recents', 'active', 'all', 'archived'] as HomeTab[]).map(tab => (
+              <button key={tab} className={`${styles.tab} ${homeTab === tab ? styles.tabActive : ''}`} onClick={() => setHomeTab(tab)}>
+                {tabMeta[tab].label}
+              </button>
+            ))}
+          </div>
+
+          {/* Table */}
+          <div className={styles.table}>
+            <div className={styles.tableHead}>
+              <span className={styles.tableCol}>Files</span>
+              <span className={styles.tableCol}>Creator</span>
+              <span className={styles.tableCol}>Last modified</span>
+            </div>
+
+            {isLoading ? <LoadingState /> : homeList.length === 0 ? <EmptyState text={tabMeta[homeTab].empty} /> : (
+              homeList.map(wf => <WorkflowRow key={wf.id} wf={wf} onOpen={handleOpen} onArchive={handleArchive} showCreator={user?.emailAddresses?.[0]?.emailAddress} />)
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────
+// SUB-COMPONENTS
+// ─────────────────────────────────────────────────────────────────
+
+function WorkflowRow({ wf, onOpen, onArchive, showCreator }: {
+  wf: CanvasWorkflow;
+  onOpen: (w: CanvasWorkflow) => void;
+  onArchive: (w: CanvasWorkflow, e: React.MouseEvent) => void;
+  showCreator?: string;
+}) {
+  return (
+    <div className={styles.row} onClick={() => onOpen(wf)}>
+      <div className={styles.rowIcon}><IconSmallWf /></div>
+      <div className={styles.rowInfo}>
+        <span className={styles.rowName}>{wf.name}</span>
+        <span className={styles.rowMeta}>
+          {showCreator || `${wf.nodeCount || 0} nodes`}
+          {wf.isActive && <span className={styles.badgeActive}>Active</span>}
+          {wf.isArchived && <span className={styles.badgeArchived}>Archived</span>}
+        </span>
+      </div>
+      <span className={styles.rowTime}>{timeAgo(wf.updatedAt)}</span>
+      {!wf.isArchived && (
+        <button className={styles.rowAction} onClick={e => onArchive(wf, e)} title="Archive">
+          <IconArchive />
+        </button>
+      )}
+      <span className={styles.rowChevron}><IconChevron /></span>
+    </div>
+  );
+}
+
+function LoadingState() {
+  return (
+    <div className={styles.center}>
+      <div className={styles.spinner} />
+      <span className={styles.muted}>Loading…</span>
+    </div>
+  );
+}
+
+function EmptyState({ text, hint }: { text: string; hint?: string }) {
+  return (
+    <div className={styles.empty}>
+      <IconEmpty />
+      <span className={styles.emptyText}>{text}</span>
+      {hint && <span className={styles.emptyHint}>{hint}</span>}
+    </div>
+  );
+}
