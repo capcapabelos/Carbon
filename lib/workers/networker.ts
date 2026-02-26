@@ -604,25 +604,25 @@ async function harvestAggregated(userId: string, objectTypeId: string): Promise<
 
   // ── Stratified sample: 10 recent + 10 oldest + 10 random ──
   const { rows: sampleRows } = await workerDb.query(
-    `(SELECT title, properties FROM objects
+    `(SELECT name, properties FROM objects
       WHERE object_type_id = $1 AND user_id = $2 AND status = 'active'
       ORDER BY updated_at DESC LIMIT 10)
      UNION ALL
-     (SELECT title, properties FROM objects
+     (SELECT name, properties FROM objects
       WHERE object_type_id = $1 AND user_id = $2 AND status = 'active'
       ORDER BY created_at ASC LIMIT 10)
      UNION ALL
-     (SELECT title, properties FROM objects
+     (SELECT name, properties FROM objects
       WHERE object_type_id = $1 AND user_id = $2 AND status = 'active'
       ORDER BY random() LIMIT 10)`,
     [objectTypeId, userId],
   );
 
-  const seen = new Set<string>();
+   const seen = new Set<string>();
   const sampleObjects = sampleRows
-    .filter((r: any) => { if (seen.has(r.title)) return false; seen.add(r.title); return true; })
+    .filter((r: any) => { const key = r.name || ''; if (seen.has(key)) return false; seen.add(key); return true; })
     .slice(0, CFG.SAMPLE_SIZE)
-    .map((r: any) => ({ title: r.title, properties: r.properties || {} }));
+    .map((r: any) => ({ title: r.name || '(unnamed)', properties: r.properties || {} }));
 
   // ── Link types — single query with id, coverage, and counts ──
   const { rows: ltRowsFull } = await workerDb.query(
@@ -648,7 +648,7 @@ async function harvestAggregated(userId: string, objectTypeId: string): Promise<
   const linkSamplesClean: AggregatedHarvest['linkSamples'] = [];
   for (const lt of ltRowsFull.slice(0, 5)) {
     const { rows: lsRows } = await workerDb.query(
-      `SELECT s.title AS src, t.title AS tgt
+      `SELECT s.name AS src, t.name AS tgt
        FROM object_links ol
        JOIN objects s ON ol.source_object_id = s.id
        JOIN objects t ON ol.target_object_id = t.id
