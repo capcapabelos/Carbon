@@ -148,6 +148,10 @@ export async function checkNeo4jHealth(): Promise<{
 //                     healthScore, riskScore, clusterDensity
 //     On :User:       graphVitals (total metrics)
 //
+//   LENS (projections for Canvas, managed by GraphLensEngine):
+//     :Lens           — live projection config (depth, purpose, filters)
+//     :Lens -[:LENS_FOCUS]-> :ObjectType (focal points of the projection)
+//
 // ============================================================================
 
 export async function ensureNeo4jSchema(): Promise<void> {
@@ -208,7 +212,16 @@ export async function ensureNeo4jSchema(): Promise<void> {
       'CREATE INDEX ot_hub_idx IF NOT EXISTS FOR (ot:ObjectType) ON (ot.hubScore)',
     );
 
-    logger.info('🔵 Neo4j schema v2.0 ensured (backbone + extracted + computed)');
+    // ── LENS INDEXES ──
+    // For canvas projections: fast lens lookup by user and by id
+    await session.run(
+      'CREATE INDEX lens_user_idx IF NOT EXISTS FOR (l:Lens) ON (l.userId)',
+    );
+    await session.run(
+      'CREATE CONSTRAINT lens_id_unique IF NOT EXISTS FOR (l:Lens) REQUIRE l.id IS UNIQUE',
+    );
+
+    logger.info('🔵 Neo4j schema v2.0 ensured (backbone + extracted + computed + lens)');
   } finally {
     await session.close();
   }
