@@ -43,6 +43,7 @@ import { getRedisConnection, createRedisConnection } from '@/lib/queues/redis';
 import { workerLogger } from '@/lib/logger';
 import { workerDb } from '@/lib/db/worker-pool';
 import { getNeo4jSession, ensureNeo4jSchema } from '@/lib/db/neo4j';
+import { enqueueDigitalTwinJob } from '@/lib/workers/digital-twin';
 
 // ============================================================================
 // CONFIG
@@ -256,6 +257,15 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
       totalNets: netRows.length,
       durationMs,
     }, '✅ [Neo4jSync] Done');
+
+    // ── Chain → Digital Twin Worker ──
+    try {
+      await enqueueDigitalTwinJob({ userId, triggerType: 'sync_complete' });
+      workerLogger.info({ userId }, '🔗 [Neo4jSync] Chained → DigitalTwin');
+    } catch (chainErr: any) {
+      workerLogger.warn({ userId, err: chainErr.message },
+        '⚠️ [Neo4jSync] DigitalTwin chain failed — twin will catch up on next trigger');
+    }
 
   } catch (err: any) {
     workerLogger.error({ userId, err: err.message }, '❌ [Neo4jSync] Failed');

@@ -108,6 +108,14 @@ import {
 } from '../lib/workers/neo4j-sync';
 
 // ============================================================================
+// 🧬 DIGITAL TWIN (v5.1) — Neural graph architect (Neo4j native)
+// ============================================================================
+import {
+  startDigitalTwinWorker,
+  stopDigitalTwinWorker,
+} from '../lib/workers/digital-twin';
+
+// ============================================================================
 // 🔄 REACTIVE COMPUTATION ENGINE (v4.0)
 // ============================================================================
 import { startReactiveEngine, stopReactiveEngine } from '../lib/reactive/engine';
@@ -179,6 +187,9 @@ const CONFIG = {
   // 🔵 Neo4j Sync (ON if NEO4J_URI is set — graph materialization)
   ENABLE_NEO4J_SYNC: !!process.env.NEO4J_URI,
 
+  // 🧬 Digital Twin (ON if NEO4J_URI is set — neural graph architect)
+  ENABLE_DIGITAL_TWIN: !!process.env.NEO4J_URI,
+
   // 🔄 Reactive Computation Engine (ON by default)
   ENABLE_REACTIVE: process.env.ENABLE_REACTIVE !== 'false',
 
@@ -200,6 +211,7 @@ let entityExtractionWorkerInstance: Worker | null = null;
 let objectPopulationWorkerInstance: Worker | null = null;
 let networkerWorkerInstance: Worker | null = null;
 let neo4jSyncWorkerInstance: Worker | null = null;
+let digitalTwinWorkerInstance: Worker | null = null;
 let positionResolutionRunning = false;
 let reactiveEngineRunning = false;
 let metricsCollectionCleanup: (() => void) | null = null;
@@ -345,6 +357,17 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── 🧬 DIGITAL TWIN WORKER (v5.1) ──
+    if (CONFIG.ENABLE_DIGITAL_TWIN) {
+      console.log('\n🧬 Starting Digital Twin Worker...');
+      try {
+        digitalTwinWorkerInstance = startDigitalTwinWorker();
+        workerLogger.info('✅ Digital Twin Worker started (neural graph architect → Neo4j native)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, '❌ Failed to start Digital Twin Worker');
+      }
+    }
+
     // ── 🔄 REACTIVE COMPUTATION ENGINE (v4.0) ──
     if (CONFIG.ENABLE_REACTIVE) {
       console.log('\n🔄 Starting Reactive Computation Engine...');
@@ -366,7 +389,8 @@ async function startWorkers(): Promise<void> {
       + oauthContentWorkers.length + (pipelineWorkerInstance ? 1 : 0)
       + (entityExtractionWorkerInstance ? 1 : 0) + (objectPopulationWorkerInstance ? 1 : 0)
       + (positionResolutionRunning ? 1 : 0) + (networkerWorkerInstance ? 1 : 0)
-      + (neo4jSyncWorkerInstance ? 1 : 0) + (reactiveEngineRunning ? 1 : 0);
+      + (neo4jSyncWorkerInstance ? 1 : 0) + (digitalTwinWorkerInstance ? 1 : 0)
+      + (reactiveEngineRunning ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
@@ -377,6 +401,7 @@ async function startWorkers(): Promise<void> {
       positionResolution: positionResolutionRunning ? 1 : 0,
       networker: networkerWorkerInstance ? 1 : 0,
       neo4jSync: neo4jSyncWorkerInstance ? 1 : 0,
+      digitalTwin: digitalTwinWorkerInstance ? 1 : 0,
       reactiveEngine: reactiveEngineRunning ? 1 : 0,
       total: totalWorkers,
     }, '✅ All workers started successfully');
@@ -392,6 +417,7 @@ async function startWorkers(): Promise<void> {
           positionResolution: positionResolutionRunning ? 'active' : 'disabled',
           networker: networkerWorkerInstance ? 'active' : 'disabled',
           neo4jSync: neo4jSyncWorkerInstance ? 'active' : 'disabled',
+          digitalTwin: digitalTwinWorkerInstance ? 'active' : 'disabled',
           reactive: reactiveEngineRunning ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, '💓 Workers heartbeat');
@@ -422,6 +448,14 @@ async function shutdown(): Promise<void> {
       await stopReactiveEngine();
       reactiveEngineRunning = false;
       workerLogger.info('✅ Reactive Engine stopped');
+    }
+
+    // 🧬 Digital Twin Worker (v5.1)
+    if (digitalTwinWorkerInstance) {
+      workerLogger.info('Shutting down Digital Twin Worker...');
+      await stopDigitalTwinWorker(digitalTwinWorkerInstance);
+      digitalTwinWorkerInstance = null;
+      workerLogger.info('✅ Digital Twin Worker stopped');
     }
 
     // 🔵 Neo4j Sync Worker (v5.0)
@@ -527,7 +561,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v5.0');
+console.log('🚀 Starting StorelyAI Worker Cluster v5.1');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -559,6 +593,7 @@ console.log(`🏭 Object Population:   ${CONFIG.ENABLE_OBJECT_POPULATION ? '✅ 
 console.log(`📡 Position Resolution: ${CONFIG.ENABLE_POSITION_RESOLUTION ? '✅ (real-time tracking, alert detection)' : '❌'}`);
 console.log(`🕸️  Networker:           ${CONFIG.ENABLE_NETWORKER ? '✅ (per-type neural net → Supabase + Neo4j)' : '❌'}`);
 console.log(`🔵 Neo4j Sync:          ${CONFIG.ENABLE_NEO4J_SYNC ? '✅ (graph materialization → Neo4j Aura)' : '❌ (NEO4J_URI not set)'}`);
+console.log(`🧬 Digital Twin:        ${CONFIG.ENABLE_DIGITAL_TWIN ? '✅ (neural graph architect → Neo4j native)' : '❌ (NEO4J_URI not set)'}`);
 console.log(`🔄 Reactive Engine:     ${CONFIG.ENABLE_REACTIVE ? '✅ (computed properties, cascading)' : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');

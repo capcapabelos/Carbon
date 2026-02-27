@@ -55,6 +55,9 @@ export const QUEUE_NAMES = {
 
   // 🔵 NEO4J SYNC (v3.0) — Net → Neo4j Aura graph materialization
   NEO4J_SYNC: 'neo4j-sync',
+
+  // 🧬 DIGITAL TWIN (v3.1) — Neural graph architect (Neo4j native)
+  DIGITAL_TWIN: 'digital-twin',
 } as const;
 
 export enum JobPriority {
@@ -190,6 +193,19 @@ const neo4jSyncQueueConfig: QueueOptions = {
   },
 };
 
+// 🧬 Digital Twin: AI-heavy, debounced, generous retry
+const digitalTwinQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.DIGITAL_TWIN),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.DIGITAL_TWIN).defaultJobOptions,
+    attempts: 2,
+    backoff: { type: 'exponential', delay: 30000 },
+    priority: JobPriority.LOW,
+    removeOnComplete: { age: 3600, count: 50 },
+    removeOnFail: { age: 86400, count: 100 },
+  },
+};
+
 // ============================================================================
 // QUEUE SINGLETONS
 // ============================================================================
@@ -216,6 +232,7 @@ let objectPopulationQueue: Queue | null = null;
 let positionIngestionQueue: Queue | null = null;
 let networkerQueue: Queue | null = null;
 let neo4jSyncQueue: Queue | null = null;
+let digitalTwinQueue: Queue | null = null;
 
 // ============================================================================
 // QUEUE GETTERS
@@ -269,6 +286,11 @@ export const getNeo4jSyncQueue = (): Queue => {
   return neo4jSyncQueue;
 };
 
+export const getDigitalTwinQueue = (): Queue => {
+  if (!digitalTwinQueue) { digitalTwinQueue = new Queue(QUEUE_NAMES.DIGITAL_TWIN, digitalTwinQueueConfig); digitalTwinQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.DIGITAL_TWIN }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.DIGITAL_TWIN }, 'Queue initialized (Digital Twin — neural graph architect)'); }
+  return digitalTwinQueue;
+};
+
 // ============================================================================
 // AGGREGATE
 // ============================================================================
@@ -281,6 +303,7 @@ export const getAllQueues = (): Queue[] => [
   getFigmaPollingQueue(), getNotionPollingQueue(), getDrivePollingQueue(),
   getPipelineProcessingQueue(), getEntityExtractionQueue(), getObjectPopulationQueue(),
   getPositionIngestionQueue(), getNetworkerQueue(), getNeo4jSyncQueue(),
+  getDigitalTwinQueue(),
 ];
 
 export const closeAllQueues = async (): Promise<void> => {
@@ -291,7 +314,7 @@ export const closeAllQueues = async (): Promise<void> => {
     workflowExecutionQueue, profileSyncQueue, cloudflarePollingQueue,
     hubspotPollingQueue, figmaPollingQueue, notionPollingQueue, drivePollingQueue,
     pipelineProcessingQueue, entityExtractionQueue, objectPopulationQueue,
-    positionIngestionQueue, networkerQueue, neo4jSyncQueue,
+    positionIngestionQueue, networkerQueue, neo4jSyncQueue, digitalTwinQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -307,7 +330,7 @@ export const closeAllQueues = async (): Promise<void> => {
   hubspotPollingQueue = null; figmaPollingQueue = null; notionPollingQueue = null;
   drivePollingQueue = null; pipelineProcessingQueue = null; entityExtractionQueue = null;
   objectPopulationQueue = null; positionIngestionQueue = null;
-  networkerQueue = null; neo4jSyncQueue = null;
+  networkerQueue = null; neo4jSyncQueue = null; digitalTwinQueue = null;
 };
 
 const getQueueMap = (): Record<string, () => Queue> => ({
@@ -333,6 +356,7 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.POSITION_INGESTION]: getPositionIngestionQueue,
   [QUEUE_NAMES.NETWORKER]: getNetworkerQueue,
   [QUEUE_NAMES.NEO4J_SYNC]: getNeo4jSyncQueue,
+  [QUEUE_NAMES.DIGITAL_TWIN]: getDigitalTwinQueue,
 });
 
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {

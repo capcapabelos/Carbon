@@ -1,18 +1,14 @@
 // lib/db/neo4j.ts
 /**
- * Neo4j Aura Driver — Singleton Connection Manager
+ * Neo4j Aura Driver v2.0 — Singleton + Schema for Graph Engineering
  *
- * Mirrors the redis.ts pattern:
- * - Lazy singleton initialization
- * - Graceful shutdown
- * - Health check
- * - Session factory for transactions
+ * v2.0: Extended schema for Digital Twin graph engineering paradigm.
+ * Backbone layer: User, ObjectType, Net
+ * Extracted layer: Segment, Property, LinkPattern, Anomaly, CrossBridge, DataSource
+ * Computed properties live directly on nodes (hubScore, communityId, etc.)
  *
  * ENVIRONMENT VARIABLES:
- *   NEO4J_URI          — bolt+s:// or neo4j+s:// URI
- *   NEO4J_USERNAME      — typically "neo4j"
- *   NEO4J_PASSWORD      — instance password
- *   NEO4J_DATABASE      — typically "neo4j"
+ *   NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD, NEO4J_DATABASE
  */
 
 import neo4j, { Driver, Session, SessionMode } from 'neo4j-driver';
@@ -59,10 +55,6 @@ function getDriver(): Driver {
 
 const NEO4J_DATABASE = process.env.NEO4J_DATABASE || 'neo4j';
 
-/**
- * Get a Neo4j session for read/write operations.
- * ALWAYS close the session after use (try/finally).
- */
 export function getNeo4jSession(mode: 'READ' | 'WRITE' = 'WRITE'): Session {
   return getDriver().session({
     database: NEO4J_DATABASE,
@@ -70,10 +62,6 @@ export function getNeo4jSession(mode: 'READ' | 'WRITE' = 'WRITE'): Session {
   });
 }
 
-/**
- * Execute a single Cypher query with automatic session management.
- * For simple one-shot queries — avoids manual session open/close.
- */
 export async function neo4jQuery<T = any>(
   cypher: string,
   params: Record<string, any> = {},
@@ -88,10 +76,6 @@ export async function neo4jQuery<T = any>(
   }
 }
 
-/**
- * Execute multiple Cypher statements in a single transaction.
- * Rolls back on any failure.
- */
 export async function neo4jTransaction(
   operations: Array<{ cypher: string; params?: Record<string, any> }>,
 ): Promise<void> {
@@ -141,36 +125,90 @@ export async function checkNeo4jHealth(): Promise<{
 }
 
 // ============================================================================
-// SCHEMA SETUP — Run once on first deploy
+// SCHEMA v2.0 — Backbone + Extracted Layer + Computed Properties
+// ============================================================================
+//
+// GRAPH LAYERS:
+//
+//   BACKBONE (synced by Neo4jSyncWorker):
+//     :User, :ObjectType, :Net
+//     :ObjectType -[:RELATES_TO]-> :ObjectType
+//     :User -[:OWNS]-> :ObjectType
+//
+//   EXTRACTED (materialized by GraphExtractionEngine from real facet data):
+//     :Segment     — real population segments from populationAnalysis.segments
+//     :Property    — key schema properties from schemaAnalysis.columns/properties
+//     :LinkPattern — real link patterns from relationshipTopology.linkTypes
+//     :Anomaly     — detected anomalies from populationAnalysis.anomalies
+//     :CrossBridge — cross-domain connections from crossTypeContext.relatedTypes
+//     :DataSource  — data lineage from dataLineage
+//
+//   COMPUTED (calculated by GraphComputeEngine, pure Cypher, 0 AI):
+//     On :ObjectType: hubScore, bridgeScore, communityId, influenceScore,
+//                     healthScore, riskScore, clusterDensity
+//     On :User:       graphVitals (total metrics)
+//
 // ============================================================================
 
-/**
- * Create constraints and indexes for optimal query performance.
- * Idempotent — safe to call multiple times.
- */
 export async function ensureNeo4jSchema(): Promise<void> {
   const session = getNeo4jSession('WRITE');
   try {
-    // Unique constraints
+    // ── BACKBONE CONSTRAINTS ──
     await session.run(
       'CREATE CONSTRAINT user_id_unique IF NOT EXISTS FOR (u:User) REQUIRE u.id IS UNIQUE',
     );
     await session.run(
-      'CREATE CONSTRAINT object_type_id_unique IF NOT EXISTS FOR (ot:ObjectType) REQUIRE ot.id IS UNIQUE',
+      'CREATE CONSTRAINT ot_id_unique IF NOT EXISTS FOR (ot:ObjectType) REQUIRE ot.id IS UNIQUE',
     );
     await session.run(
       'CREATE CONSTRAINT net_id_unique IF NOT EXISTS FOR (n:Net) REQUIRE n.id IS UNIQUE',
     );
 
-    // Indexes for tenant queries
+    // ── BACKBONE INDEXES ──
     await session.run(
-      'CREATE INDEX object_type_user_idx IF NOT EXISTS FOR (ot:ObjectType) ON (ot.userId)',
+      'CREATE INDEX ot_user_idx IF NOT EXISTS FOR (ot:ObjectType) ON (ot.userId)',
     );
     await session.run(
       'CREATE INDEX net_user_idx IF NOT EXISTS FOR (n:Net) ON (n.userId)',
     );
 
-    logger.info('🔵 Neo4j schema constraints ensured');
+    // ── EXTRACTED LAYER INDEXES ──
+    // userId for tenant isolation, parentTypeId for fast traversal to parent ObjectType
+    await session.run(
+      'CREATE INDEX seg_user_idx IF NOT EXISTS FOR (s:Segment) ON (s.userId)',
+    );
+    await session.run(
+      'CREATE INDEX seg_parent_idx IF NOT EXISTS FOR (s:Segment) ON (s.parentTypeId)',
+    );
+    await session.run(
+      'CREATE INDEX prop_user_idx IF NOT EXISTS FOR (p:Property) ON (p.userId)',
+    );
+    await session.run(
+      'CREATE INDEX prop_parent_idx IF NOT EXISTS FOR (p:Property) ON (p.parentTypeId)',
+    );
+    await session.run(
+      'CREATE INDEX lp_user_idx IF NOT EXISTS FOR (lp:LinkPattern) ON (lp.userId)',
+    );
+    await session.run(
+      'CREATE INDEX anom_user_idx IF NOT EXISTS FOR (a:Anomaly) ON (a.userId)',
+    );
+    await session.run(
+      'CREATE INDEX cb_user_idx IF NOT EXISTS FOR (cb:CrossBridge) ON (cb.userId)',
+    );
+    await session.run(
+      'CREATE INDEX ds_user_idx IF NOT EXISTS FOR (ds:DataSource) ON (ds.userId)',
+    );
+
+    // ── COMPUTED PROPERTY INDEXES ──
+    // For graph queries: "find hubs", "find my community", "sort by health"
+    await session.run(
+      'CREATE INDEX ot_community_idx IF NOT EXISTS FOR (ot:ObjectType) ON (ot.communityId)',
+    );
+    await session.run(
+      'CREATE INDEX ot_hub_idx IF NOT EXISTS FOR (ot:ObjectType) ON (ot.hubScore)',
+    );
+
+    logger.info('🔵 Neo4j schema v2.0 ensured (backbone + extracted + computed)');
   } finally {
     await session.close();
   }
