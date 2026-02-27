@@ -22,34 +22,18 @@
 //   :ActionSignature { sigId, solves[], requires[], produces[] }
 //
 // USAGE:
-//   import { indexCapabilities } from '@/lib/neo4j/capability-indexer';
+//   import { indexCapabilities } from '@/lib/canvas/capability-indexer';
 //   await indexCapabilities();  // Call once on deploy or schema change
 //
 // ═══════════════════════════════════════════════════════════════════════════════
 
 import { neo4jTransaction, neo4jQuery } from '@/lib/db/neo4j';
 import { logger } from '@/lib/logger';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // ============================================================================
 // TYPES
 // ============================================================================
-
-interface INodeTypeDescription {
-  name: string;
-  displayName: string;
-  description: string;
-  group?: string[];
-  version: number | number[];
-  icon?: string;
-  properties?: any[];
-  credentials?: Array<{ name: string; required?: boolean }>;
-  codex?: {
-    categories?: string[];
-    subcategories?: Record<string, string[]>;
-    alias?: string[];
-  };
-  [key: string]: any;
-}
 
 interface ParsedAction {
   actionId: string;          // unique: nodeName__resource__operation
@@ -568,12 +552,12 @@ function buildMaterializationOps(
           MATCH (nc:NodeCapability { name: $nodeName })
           MERGE (nc)-[:HAS_ACTION]->(na)
           WITH na
-          MERGE (as:ActionSignature { sigId: $sigId })
-          SET as.solves = $solves,
+          MERGE (asig:ActionSignature { sigId: $sigId })
+          SET asig.solves = $solves,
               as.requires = $requires,
               as.produces = $produces,
               as.updatedAt = datetime()
-          MERGE (na)-[:HAS_SIGNATURE]->(as)
+          MERGE (na)-[:HAS_SIGNATURE]->(asig)
         `,
         params: {
           actionId: action.actionId, name: action.name,
@@ -612,11 +596,11 @@ export async function indexCapabilities(): Promise<{
   // 1. Load all node definitions
   let allNodes: INodeTypeDescription[] = [];
   try {
-    const mod = require('@/lib/nodes');
-    allNodes = mod.allNodes || [];
-  } catch (e) {
-    logger.error('Failed to load node definitions for capability indexing');
-    throw e;
+    const mod = await import('@/lib/nodes');
+    allNodes = mod.allNodes || mod.appNodes || [];
+  } catch (e: any) {
+    logger.error({ err: e.message }, 'Failed to load node definitions for capability indexing');
+    throw new Error(`Node definitions import failed: ${e.message}`);
   }
 
   logger.info({ nodeCount: allNodes.length }, '🧬 Capability Indexer: parsing node definitions...');
