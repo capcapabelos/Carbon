@@ -195,6 +195,46 @@ select:focus {
   --mask-color-fade: rgba(255, 255, 255, 0.0);
   --mask-wave-start: 0%; /* Valores por defecto para animación de máscara */
   --mask-wave-end: 5%;
+
+  /* ═══════════════════════════════════════════════════════════════════
+     LENS COMMAND CENTER — Digital Twin Observatory tokens
+     ═══════════════════════════════════════════════════════════════════ */
+  --lens-bg-deep: #0c0e14;
+  --lens-bg-surface: #13161f;
+  --lens-bg-card: #191d28;
+  --lens-bg-card-hover: #1e2230;
+  --lens-bg-elevated: #222738;
+  --lens-border: rgba(255, 255, 255, 0.06);
+  --lens-border-hover: rgba(255, 255, 255, 0.12);
+  --lens-border-focus: rgba(232, 178, 70, 0.4);
+  --lens-text-primary: #e8eaf0;
+  --lens-text-secondary: #8b90a0;
+  --lens-text-muted: #555a6b;
+  --lens-text-dim: #3d4150;
+  --lens-accent: #e8b246;
+  --lens-accent-soft: rgba(232, 178, 70, 0.12);
+  --lens-accent-glow: rgba(232, 178, 70, 0.25);
+  --lens-health: #34d399;
+  --lens-health-soft: rgba(52, 211, 153, 0.12);
+  --lens-risk: #f87171;
+  --lens-risk-soft: rgba(248, 113, 113, 0.1);
+  --lens-warning: #fbbf24;
+  --lens-warning-soft: rgba(251, 191, 36, 0.1);
+  --lens-teal: #5eead4;
+  --lens-teal-soft: rgba(94, 234, 212, 0.08);
+  --lens-purple: #a78bfa;
+  --lens-purple-soft: rgba(167, 139, 250, 0.1);
+  --lens-blue: #60a5fa;
+  --lens-blue-soft: rgba(96, 165, 250, 0.08);
+  --lens-radius-sm: 6px;
+  --lens-radius-md: 10px;
+  --lens-radius-lg: 16px;
+  --lens-radius-xl: 22px;
+  --lens-font-ui: 'DM Sans', -apple-system, sans-serif;
+  --lens-font-data: 'JetBrains Mono', monospace;
+  --lens-shadow-card: 0 2px 8px rgba(0, 0, 0, 0.3), 0 0 1px rgba(255, 255, 255, 0.05);
+  --lens-shadow-elevated: 0 8px 32px rgba(0, 0, 0, 0.5), 0 0 1px rgba(255, 255, 255, 0.08);
+  --lens-transition: 200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 /* Estilos de Modo Oscuro */
@@ -264,6 +304,40 @@ body[data-theme='dark'] {
   /* Variables para el efecto de máscara de streaming (Dark Mode) */
   --mask-color-reveal: white;
   --mask-color-fade: rgba(255, 255, 255, 0.0);
+
+  /* ═══════════════════════════════════════════════════════════════════
+     LENS COMMAND CENTER — Dark mode overrides (same values, modal is
+     always dark-themed but kept here for completeness / future tweaks)
+     ═══════════════════════════════════════════════════════════════════ */
+  --lens-bg-deep: #0c0e14;
+  --lens-bg-surface: #13161f;
+  --lens-bg-card: #191d28;
+  --lens-bg-card-hover: #1e2230;
+  --lens-bg-elevated: #222738;
+  --lens-border: rgba(255, 255, 255, 0.06);
+  --lens-border-hover: rgba(255, 255, 255, 0.12);
+  --lens-border-focus: rgba(232, 178, 70, 0.4);
+  --lens-text-primary: #e8eaf0;
+  --lens-text-secondary: #8b90a0;
+  --lens-text-muted: #555a6b;
+  --lens-text-dim: #3d4150;
+  --lens-accent: #e8b246;
+  --lens-accent-soft: rgba(232, 178, 70, 0.12);
+  --lens-accent-glow: rgba(232, 178, 70, 0.25);
+  --lens-health: #34d399;
+  --lens-health-soft: rgba(52, 211, 153, 0.12);
+  --lens-risk: #f87171;
+  --lens-risk-soft: rgba(248, 113, 113, 0.1);
+  --lens-warning: #fbbf24;
+  --lens-warning-soft: rgba(251, 191, 36, 0.1);
+  --lens-teal: #5eead4;
+  --lens-teal-soft: rgba(94, 234, 212, 0.08);
+  --lens-purple: #a78bfa;
+  --lens-purple-soft: rgba(167, 139, 250, 0.1);
+  --lens-blue: #60a5fa;
+  --lens-blue-soft: rgba(96, 165, 250, 0.08);
+  --lens-shadow-card: 0 2px 8px rgba(0, 0, 0, 0.3), 0 0 1px rgba(255, 255, 255, 0.05);
+  --lens-shadow-elevated: 0 8px 32px rgba(0, 0, 0, 0.5), 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 /* === 6. Accesibilidad: Modo de Alto Contraste (Opcional, pero recomendado) === */

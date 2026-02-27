@@ -27,7 +27,13 @@ import {
   listLenses,
   quickLens,
   suggestLenses,
+  patchLens,
+  diffLens,
+  saveLensSnapshot,
+  suggestExpansion,
+  getLensScope,
   type LensDepth,
+  type LensPatchOp,
 } from '@/lib/neo4j/graph-lens';
 
 // ── GET: List lenses or project one ──
@@ -196,13 +202,71 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
+      // PATCH — Granular operations (Dock primary call)
+      // ════════════════════════════════════════════════════════════
+
+      case 'patch': {
+        const { lensId, patches } = body;
+        if (!lensId || !patches?.length) {
+          return NextResponse.json(
+            { error: 'lensId and patches[] are required' },
+            { status: 400 },
+          );
+        }
+        const projection = await patchLens(userId, lensId, patches as LensPatchOp[]);
+        // Save snapshot after patching for future diffs
+        await saveLensSnapshot(userId, lensId).catch(() => {});
+        return NextResponse.json(projection);
+      }
+
+      // ════════════════════════════════════════════════════════════
+      // DIFF — What changed since last projection?
+      // ════════════════════════════════════════════════════════════
+
+      case 'diff': {
+        const { lensId } = body;
+        if (!lensId) {
+          return NextResponse.json({ error: 'lensId is required' }, { status: 400 });
+        }
+        const diff = await diffLens(userId, lensId);
+        return NextResponse.json(diff);
+      }
+
+      // ════════════════════════════════════════════════════════════
+      // EXPAND — Suggest types to add to this lens
+      // ════════════════════════════════════════════════════════════
+
+      case 'expand': {
+        const { lensId } = body;
+        if (!lensId) {
+          return NextResponse.json({ error: 'lensId is required' }, { status: 400 });
+        }
+        const suggestions = await suggestExpansion(userId, lensId);
+        return NextResponse.json({ suggestions, count: suggestions.length });
+      }
+
+      // ════════════════════════════════════════════════════════════
+      // SCOPE — Lightweight: just the types in this lens
+      // ════════════════════════════════════════════════════════════
+
+      case 'scope': {
+        const { lensId } = body;
+        if (!lensId) {
+          return NextResponse.json({ error: 'lensId is required' }, { status: 400 });
+        }
+        const scope = await getLensScope(userId, lensId);
+        return NextResponse.json(scope);
+      }
+
+      // ════════════════════════════════════════════════════════════
 
       default:
         return NextResponse.json({
           error: `Unknown action: ${action}`,
           validActions: [
-            'create', 'project', 'quick', 'update',
-            'evolve', 'delete', 'suggest', 'refresh',
+            'create', 'project', 'quick', 'update', 'evolve',
+            'delete', 'suggest', 'refresh', 'patch', 'diff',
+            'expand', 'scope',
           ],
         }, { status: 400 });
     }

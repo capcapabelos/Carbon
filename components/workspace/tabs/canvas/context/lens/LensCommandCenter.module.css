@@ -1,0 +1,1025 @@
+/* ═══════════════════════════════════════════════════════════════════
+   LensCommandCenter.module.css — Digital Twin Observatory
+   ═══════════════════════════════════════════════════════════════════
+   Aesthetic: Data Observatory × Palantir × Living Organism
+   Font: JetBrains Mono (data), DM Sans (UI)
+   Palette: Deep charcoal base, warm amber lens, cool teal health
+   NOTE: --lens-* design tokens are defined in globals.css (:root)
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* ── IMPORTS ── */
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,300&family=JetBrains+Mono:wght@300;400;500&display=swap');
+
+/* ═══════════════════════════════════════════════════════════════════
+   BACKDROP + MODAL SHELL
+   ═══════════════════════════════════════════════════════════════════ */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 5, 10, 0.82);
+  backdrop-filter: blur(12px) saturate(120%);
+  -webkit-backdrop-filter: blur(12px) saturate(120%);
+}
+
+.modal {
+  position: relative;
+  width: 94vw;
+  max-width: 1080px;
+  height: 88vh;
+  max-height: 760px;
+  display: flex;
+  flex-direction: column;
+  background: var(--lens-bg-deep);
+  border: 1px solid var(--lens-border);
+  border-radius: var(--lens-radius-xl);
+  overflow: hidden;
+  box-shadow: var(--lens-shadow-elevated), 0 0 120px rgba(232, 178, 70, 0.04);
+  font-family: var(--lens-font-ui);
+  color: var(--lens-text-primary);
+}
+
+/* Grain overlay */
+.modal::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0.025;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
+  pointer-events: none;
+}
+
+.modal > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   HEADER
+   ═══════════════════════════════════════════════════════════════════ */
+
+.header {
+  flex-shrink: 0;
+  padding: 24px 28px 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.headerLeft {
+  flex: 1;
+  min-width: 0;
+}
+
+.headerTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--lens-font-data);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--lens-accent);
+  background: var(--lens-accent-soft);
+  padding: 4px 10px;
+  border-radius: 100px;
+  margin-bottom: 12px;
+}
+
+.headerTagDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--lens-accent);
+  animation: pulse 2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(0.8); }
+}
+
+.headerTitle {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--lens-text-primary);
+  margin: 0 0 6px;
+}
+
+.headerSub {
+  font-size: 13.5px;
+  color: var(--lens-text-secondary);
+  line-height: 1.45;
+  margin: 0;
+  max-width: 520px;
+}
+
+.closeBtn {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--lens-radius-sm);
+  border: 1px solid var(--lens-border);
+  background: transparent;
+  color: var(--lens-text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--lens-transition);
+}
+.closeBtn:hover {
+  background: var(--lens-bg-card);
+  color: var(--lens-text-secondary);
+  border-color: var(--lens-border-hover);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   VITALS BAR — Graph health strip
+   ═══════════════════════════════════════════════════════════════════ */
+
+.vitals {
+  flex-shrink: 0;
+  display: flex;
+  gap: 1px;
+  margin: 16px 28px 0;
+  background: var(--lens-border);
+  border-radius: var(--lens-radius-md);
+  overflow: hidden;
+}
+
+.vital {
+  flex: 1;
+  padding: 10px 14px;
+  background: var(--lens-bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.vital:first-child { border-radius: var(--lens-radius-md) 0 0 var(--lens-radius-md); }
+.vital:last-child { border-radius: 0 var(--lens-radius-md) var(--lens-radius-md) 0; }
+
+.vitalValue {
+  font-family: var(--lens-font-data);
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--lens-text-primary);
+}
+
+.vitalLabel {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--lens-text-muted);
+}
+
+.vitalGood { color: var(--lens-health); }
+.vitalWarn { color: var(--lens-warning); }
+.vitalBad { color: var(--lens-risk); }
+
+/* ═══════════════════════════════════════════════════════════════════
+   STEP INDICATOR
+   ═══════════════════════════════════════════════════════════════════ */
+
+.steps {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 18px 28px 0;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--lens-text-dim);
+  transition: color var(--lens-transition);
+  cursor: default;
+}
+
+.stepActive {
+  color: var(--lens-text-primary);
+}
+
+.stepDone {
+  color: var(--lens-accent);
+  cursor: pointer;
+}
+
+.stepNum {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--lens-text-dim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--lens-font-data);
+  font-size: 10.5px;
+  font-weight: 500;
+  transition: all var(--lens-transition);
+}
+
+.stepActive .stepNum {
+  border-color: var(--lens-accent);
+  background: var(--lens-accent-soft);
+  color: var(--lens-accent);
+}
+
+.stepDone .stepNum {
+  border-color: var(--lens-accent);
+  background: var(--lens-accent);
+  color: var(--lens-bg-deep);
+}
+
+.stepDivider {
+  width: 32px;
+  height: 1px;
+  background: var(--lens-text-dim);
+  margin: 0 10px;
+  transition: background var(--lens-transition);
+}
+
+.stepDividerActive {
+  background: var(--lens-accent);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   BODY — Main scrollable content area
+   ═══════════════════════════════════════════════════════════════════ */
+
+.body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 20px 28px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lens-text-dim) transparent;
+}
+.body::-webkit-scrollbar { width: 5px; }
+.body::-webkit-scrollbar-thumb { background: var(--lens-text-dim); border-radius: 10px; }
+.body::-webkit-scrollbar-track { background: transparent; }
+
+/* ═══════════════════════════════════════════════════════════════════
+   STEP 1: SUGGESTIONS
+   ═══════════════════════════════════════════════════════════════════ */
+
+.suggestionsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin-bottom: 28px;
+}
+
+.suggestionCard {
+  position: relative;
+  padding: 16px 18px;
+  background: var(--lens-bg-card);
+  border: 1px solid var(--lens-border);
+  border-radius: var(--lens-radius-md);
+  cursor: pointer;
+  transition: all var(--lens-transition);
+  overflow: hidden;
+}
+.suggestionCard::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: linear-gradient(135deg, var(--lens-accent-soft), transparent 60%);
+  transition: opacity var(--lens-transition);
+}
+.suggestionCard:hover {
+  border-color: var(--lens-border-focus);
+  transform: translateY(-1px);
+  box-shadow: var(--lens-shadow-card), 0 0 20px var(--lens-accent-glow);
+}
+.suggestionCard:hover::before { opacity: 1; }
+
+.suggestionCard > * { position: relative; z-index: 1; }
+
+.suggestionIcon {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--lens-radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  margin-bottom: 12px;
+}
+
+.suggestionTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--lens-text-primary);
+  margin-bottom: 4px;
+}
+
+.suggestionType {
+  font-family: var(--lens-font-data);
+  font-size: 11px;
+  color: var(--lens-accent);
+  margin-bottom: 8px;
+}
+
+.suggestionReason {
+  font-size: 12px;
+  color: var(--lens-text-secondary);
+  line-height: 1.45;
+}
+
+.suggestionDepth {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--lens-font-data);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lens-text-muted);
+  margin-top: 10px;
+  padding: 3px 8px;
+  background: var(--lens-bg-elevated);
+  border-radius: 100px;
+}
+
+/* ── Section divider ── */
+.sectionLabel {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lens-text-muted);
+  margin-bottom: 14px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   STEP 1: TYPE PICKER GRID
+   ═══════════════════════════════════════════════════════════════════ */
+
+.typeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.typeCard {
+  padding: 14px 16px;
+  background: var(--lens-bg-card);
+  border: 1.5px solid var(--lens-border);
+  border-radius: var(--lens-radius-md);
+  cursor: pointer;
+  transition: all var(--lens-transition);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.typeCard:hover {
+  border-color: var(--lens-border-hover);
+  background: var(--lens-bg-card-hover);
+}
+.typeCardSelected {
+  border-color: var(--lens-accent) !important;
+  background: var(--lens-accent-soft) !important;
+  box-shadow: 0 0 0 1px var(--lens-accent), 0 0 16px var(--lens-accent-glow);
+}
+
+.typeHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.typeName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--lens-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.typeRisk {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 100px;
+  font-family: var(--lens-font-data);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.typeRiskHealthy { background: var(--lens-health-soft); color: var(--lens-health); }
+.typeRiskWarning { background: var(--lens-warning-soft); color: var(--lens-warning); }
+.typeRiskCritical { background: var(--lens-risk-soft); color: var(--lens-risk); }
+
+.typeMetrics {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.typeMetric {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--lens-font-data);
+  font-size: 11px;
+  color: var(--lens-text-secondary);
+}
+
+.typeMetricIcon {
+  width: 10px;
+  height: 10px;
+  opacity: 0.6;
+}
+
+/* Hub score bar */
+.typeHubBar {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--lens-bg-elevated);
+  overflow: hidden;
+}
+.typeHubFill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--lens-accent);
+  transition: width 400ms ease-out;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   STEP 2: DEPTH SELECTOR — The Heart of the Lens
+   ═══════════════════════════════════════════════════════════════════ */
+
+.depthLayout {
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  gap: 24px;
+  min-height: 380px;
+}
+
+.depthViz {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+/* ── Concentric Rings ── */
+.rings {
+  position: relative;
+  width: 320px;
+  height: 320px;
+}
+
+.ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px dashed var(--lens-text-dim);
+  transition: all 600ms cubic-bezier(0.4, 0, 0.2, 1);
+  opacity: 0.2;
+}
+.ringActive {
+  border-color: var(--lens-accent);
+  border-style: solid;
+  opacity: 0.5;
+  animation: ringPulse 3s ease-in-out infinite;
+}
+
+@keyframes ringPulse {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 0.3; }
+}
+
+.ring1 {
+  width: 160px; height: 160px;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+}
+.ring2 {
+  width: 240px; height: 240px;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+}
+.ring3 {
+  width: 310px; height: 310px;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+/* ── Focus node (center) ── */
+.focusNode {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 64px; height: 64px;
+  border-radius: 50%;
+  background: var(--lens-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--lens-bg-deep);
+  text-align: center;
+  line-height: 1.1;
+  padding: 6px;
+  box-shadow: 0 0 24px var(--lens-accent-glow), 0 0 48px rgba(232, 178, 70, 0.1);
+  z-index: 10;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Satellite nodes ── */
+.satellite {
+  position: absolute;
+  width: 42px; height: 42px;
+  border-radius: 50%;
+  background: var(--lens-bg-card);
+  border: 1.5px solid var(--lens-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--lens-text-secondary);
+  text-align: center;
+  line-height: 1.1;
+  padding: 4px;
+  overflow: hidden;
+  z-index: 5;
+  transition: all 500ms cubic-bezier(0.4, 0, 0.2, 1);
+  opacity: 0;
+  transform: scale(0.6);
+}
+.satelliteVisible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.satelliteDep { border-color: var(--lens-teal); background: var(--lens-teal-soft); color: var(--lens-teal); }
+.satelliteSibling { border-color: var(--lens-purple); background: var(--lens-purple-soft); color: var(--lens-purple); }
+.satelliteCommunity { border-color: var(--lens-blue); background: var(--lens-blue-soft); color: var(--lens-blue); }
+
+/* ── Connection lines ── */
+.connLine {
+  position: absolute;
+  top: 50%; left: 50%;
+  height: 1px;
+  background: var(--lens-accent);
+  opacity: 0.15;
+  transform-origin: left center;
+  z-index: 2;
+  transition: opacity 400ms ease;
+}
+.connLineActive { opacity: 0.35; }
+
+/* ── Depth picker cards ── */
+.depthOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.depthCard {
+  padding: 16px;
+  background: var(--lens-bg-card);
+  border: 1.5px solid var(--lens-border);
+  border-radius: var(--lens-radius-md);
+  cursor: pointer;
+  transition: all var(--lens-transition);
+}
+.depthCard:hover {
+  border-color: var(--lens-border-hover);
+  background: var(--lens-bg-card-hover);
+}
+.depthCardActive {
+  border-color: var(--lens-accent) !important;
+  background: var(--lens-accent-soft) !important;
+}
+
+.depthCardHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.depthDot {
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--lens-text-dim);
+  transition: all var(--lens-transition);
+}
+.depthCardActive .depthDot {
+  border-color: var(--lens-accent);
+  background: var(--lens-accent);
+}
+
+.depthName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--lens-text-primary);
+}
+
+.depthDesc {
+  font-size: 12px;
+  color: var(--lens-text-secondary);
+  line-height: 1.45;
+  margin-bottom: 8px;
+}
+
+.depthStats {
+  display: flex;
+  gap: 12px;
+  font-family: var(--lens-font-data);
+  font-size: 10.5px;
+  color: var(--lens-text-muted);
+}
+
+.depthStat b {
+  color: var(--lens-text-primary);
+  font-weight: 500;
+}
+
+/* ── Purpose input ── */
+.purposeWrap {
+  margin-top: 16px;
+}
+
+.purposeLabel {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--lens-text-muted);
+  margin-bottom: 8px;
+}
+
+.purposeInput {
+  width: 100%;
+  padding: 10px 14px;
+  background: var(--lens-bg-surface);
+  border: 1px solid var(--lens-border);
+  border-radius: var(--lens-radius-sm);
+  color: var(--lens-text-primary);
+  font-family: var(--lens-font-ui);
+  font-size: 13px;
+  outline: none;
+  transition: border-color var(--lens-transition);
+}
+.purposeInput::placeholder { color: var(--lens-text-dim); }
+.purposeInput:focus { border-color: var(--lens-border-focus); }
+
+/* ═══════════════════════════════════════════════════════════════════
+   STEP 3: PROJECTION PREVIEW
+   ═══════════════════════════════════════════════════════════════════ */
+
+.projectionLayout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+.projSection {
+  margin-bottom: 20px;
+}
+
+.projSectionTitle {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lens-text-muted);
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.projSectionCount {
+  font-family: var(--lens-font-data);
+  font-size: 10px;
+  color: var(--lens-text-dim);
+  background: var(--lens-bg-elevated);
+  padding: 1px 6px;
+  border-radius: 100px;
+}
+
+/* ── Type pills in projection ── */
+.projTypeList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.projType {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--lens-bg-card);
+  border: 1px solid var(--lens-border);
+  border-radius: var(--lens-radius-sm);
+}
+
+.projTypeDot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.projTypeDotFocus { background: var(--lens-accent); box-shadow: 0 0 6px var(--lens-accent-glow); }
+.projTypeDotDep { background: var(--lens-teal); }
+.projTypeDotSibling { background: var(--lens-purple); }
+.projTypeDotCommunity { background: var(--lens-blue); }
+
+.projTypeName {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--lens-text-primary);
+  flex: 1;
+}
+
+.projTypeRole {
+  font-family: var(--lens-font-data);
+  font-size: 10px;
+  color: var(--lens-text-muted);
+}
+
+.projTypeHealth {
+  font-family: var(--lens-font-data);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+/* ── Segment/Anomaly chips ── */
+.chipGrid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  padding: 4px 10px;
+  background: var(--lens-bg-card);
+  border: 1px solid var(--lens-border);
+  border-radius: 100px;
+  font-size: 11px;
+  color: var(--lens-text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.chipAnomaly { border-color: var(--lens-risk-soft); }
+.chipSegment { border-color: var(--lens-teal-soft); }
+
+/* ── Narrative ── */
+.narrative {
+  padding: 14px 16px;
+  background: var(--lens-bg-surface);
+  border: 1px solid var(--lens-border);
+  border-radius: var(--lens-radius-md);
+  font-size: 12.5px;
+  color: var(--lens-text-secondary);
+  line-height: 1.55;
+  max-height: 140px;
+  overflow-y: auto;
+  font-style: italic;
+}
+
+/* ── Aggregate metrics row ── */
+.projMetrics {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.projMetric {
+  padding: 12px 14px;
+  background: var(--lens-bg-card);
+  border: 1px solid var(--lens-border);
+  border-radius: var(--lens-radius-sm);
+  text-align: center;
+}
+
+.projMetricValue {
+  font-family: var(--lens-font-data);
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--lens-text-primary);
+  display: block;
+}
+
+.projMetricLabel {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--lens-text-muted);
+  margin-top: 2px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   FOOTER
+   ═══════════════════════════════════════════════════════════════════ */
+
+.footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 28px;
+  border-top: 1px solid var(--lens-border);
+  background: var(--lens-bg-surface);
+}
+
+.footerHint {
+  font-size: 12px;
+  color: var(--lens-text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.footerActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btnSecondary {
+  padding: 8px 18px;
+  border-radius: var(--lens-radius-sm);
+  border: 1px solid var(--lens-border);
+  background: transparent;
+  color: var(--lens-text-secondary);
+  font-family: var(--lens-font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--lens-transition);
+}
+.btnSecondary:hover {
+  background: var(--lens-bg-card);
+  border-color: var(--lens-border-hover);
+  color: var(--lens-text-primary);
+}
+
+.btnPrimary {
+  padding: 8px 22px;
+  border-radius: var(--lens-radius-sm);
+  border: 1px solid var(--lens-accent);
+  background: var(--lens-accent);
+  color: var(--lens-bg-deep);
+  font-family: var(--lens-font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: all var(--lens-transition);
+}
+.btnPrimary:hover {
+  background: #d9a33e;
+  box-shadow: 0 0 20px var(--lens-accent-glow);
+}
+.btnPrimary:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.btnPrimaryCount {
+  background: rgba(0,0,0,0.2);
+  padding: 1px 7px;
+  border-radius: 100px;
+  font-size: 11px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   LOADING / ERROR / EMPTY STATES
+   ═══════════════════════════════════════════════════════════════════ */
+
+.loadingState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 0;
+  gap: 16px;
+}
+
+.spinner {
+  width: 28px; height: 28px;
+  border: 2.5px solid var(--lens-text-dim);
+  border-top-color: var(--lens-accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.loadingText {
+  font-size: 13px;
+  color: var(--lens-text-muted);
+}
+
+.errorState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40px 0;
+  gap: 12px;
+  color: var(--lens-risk);
+  font-size: 13px;
+}
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 48px 0;
+  gap: 10px;
+  text-align: center;
+}
+.emptyStateTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--lens-text-secondary);
+}
+.emptyStateDesc {
+  font-size: 12.5px;
+  color: var(--lens-text-muted);
+  max-width: 360px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   SEARCH
+   ═══════════════════════════════════════════════════════════════════ */
+
+.searchWrap {
+  position: relative;
+  margin-bottom: 16px;
+}
+
+.searchIcon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--lens-text-dim);
+  pointer-events: none;
+}
+
+.searchInput {
+  width: 100%;
+  padding: 9px 12px 9px 36px;
+  background: var(--lens-bg-surface);
+  border: 1px solid var(--lens-border);
+  border-radius: var(--lens-radius-sm);
+  color: var(--lens-text-primary);
+  font-family: var(--lens-font-ui);
+  font-size: 13px;
+  outline: none;
+  transition: border-color var(--lens-transition);
+}
+.searchInput::placeholder { color: var(--lens-text-dim); }
+.searchInput:focus { border-color: var(--lens-border-focus); }
+
+/* ═══════════════════════════════════════════════════════════════════
+   RESPONSIVE
+   ═══════════════════════════════════════════════════════════════════ */
+
+@media (max-width: 768px) {
+  .modal { width: 98vw; height: 95vh; max-height: none; border-radius: var(--lens-radius-lg); }
+  .depthLayout { grid-template-columns: 1fr; }
+  .projectionLayout { grid-template-columns: 1fr; }
+  .suggestionsGrid { grid-template-columns: 1fr; }
+  .typeGrid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+  .projMetrics { grid-template-columns: repeat(2, 1fr); }
+  .rings { width: 220px; height: 220px; }
+  .ring1 { width: 100px; height: 100px; }
+  .ring2 { width: 160px; height: 160px; }
+  .ring3 { width: 210px; height: 210px; }
+  .focusNode { width: 48px; height: 48px; font-size: 9px; }
+  .satellite { width: 32px; height: 32px; font-size: 7.5px; }
+}

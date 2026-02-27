@@ -1,16 +1,21 @@
 // app/api/canvas-workflows/context/route.ts
+// ═══════════════════════════════════════════════════════════════════
+// Canvas Context API v2.0 — Lens-Powered
 //
-// Canvas Context API — Manages data node selection per canvas instance.
+// Each canvas instance is powered by a Lens projection from the
+// digital twin (Neo4j). This API persists the lens binding and
+// provides context for AI operations within the canvas.
 //
 // GET  ?workflowId=xxx&userId=xxx
-//   → Returns available data nodes + current selection for this workflow
+//   → Returns the active lens context for this canvas instance
 //
-// POST { workflowId, userId, selectedDataNodeIds, action }
-//   → action: 'save' — saves selected data nodes for this workflow
-//   → action: 'dismiss' — marks onboarding as consumed (no nodes selected)
-//   → action: 'get_context' — returns combined synthesis for selected nodes
+// POST { workflowId, userId, action, ... }
+//   → action: 'save'      — bind a lens to this canvas
+//   → action: 'clear'     — remove lens binding
+//   → action: 'get_context' — returns AI-ready context from the lens
 //
-// The context_data_nodes field is stored in canvas_workflows.meta.context
+// Stored in: canvas_workflows.meta.lens
+// ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -21,7 +26,7 @@ const supabaseAdmin = createClient(
   { auth: { persistSession: false, autoRefreshToken: false } },
 );
 
-// ── GET: Load available data nodes + current selection ──
+// ── GET: Load active lens context for this canvas ──
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -35,7 +40,6 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // 1. Get workflow meta (current context selection)
     const { data: workflow, error: wfErr } = await supabaseAdmin
       .from('canvas_workflows')
       .select('id, meta')
@@ -51,103 +55,24 @@ export async function GET(request: NextRequest) {
     }
 
     const meta = (workflow.meta || {}) as Record<string, any>;
-    const contextMeta = meta.context || {};
-    const selectedStableIds: string[] = contextMeta.selectedDataNodeIds || [];
-    const onboardingConsumed: boolean = contextMeta.onboardingConsumed || false;
-
-    // 2. Get all active data nodes for this user
-    const { data: allNodes, error: nodesErr } = await supabaseAdmin
-      .from('data_nodes')
-      .select(
-        'id, stable_id, label, description, scope, category, synthesis, ' +
-        'composition, insights, suggested_actions, key_metrics, ' +
-        'member_count, type_count, coherence, context_density, weight, ' +
-        'tags, source, pinned, status',
-      )
-      .eq('user_id', userId)
-      .eq('status', 'active')
-      .order('weight', { ascending: false });
-
-    if (nodesErr) {
-      return NextResponse.json(
-        { success: false, error: nodesErr.message },
-        { status: 500 },
-      );
-    }
-
-    const dataNodes = allNodes || [];
-
-    // 3. Get edges between data nodes (for graph display)
-    // We need the node_id first
-    const { data: nodeRow } = await supabaseAdmin
-      .from('node')
-      .select('id')
-      .eq('user_id', userId)
-      .single();
-
-    let edges: any[] = [];
-    if (nodeRow) {
-      const { data: edgeRows } = await supabaseAdmin
-        .from('data_node_edges')
-        .select(`
-          id, relationship, weight, overlap_pct, description,
-          source:data_nodes!data_node_edges_source_id_fkey(stable_id, label),
-          target:data_nodes!data_node_edges_target_id_fkey(stable_id, label)
-        `)
-        .eq('node_id', nodeRow.id)
-        .order('weight', { ascending: false })
-        .limit(200);
-
-      edges = (edgeRows || []).map((e: any) => ({
-        id: e.id,
-        source_stable_id: e.source?.stable_id || '',
-        target_stable_id: e.target?.stable_id || '',
-        source_label: e.source?.label || '',
-        target_label: e.target?.label || '',
-        relationship: e.relationship,
-        weight: e.weight,
-        description: e.description,
-      }));
-    }
-
-    // 4. Mark which nodes are selected
-    const selectedSet = new Set(selectedStableIds);
-    const enrichedNodes = dataNodes.map((dn: any) => ({
-      ...dn,
-      isSelected: selectedSet.has(dn.stable_id),
-    }));
-
-    // 5. Group by scope for easier UI rendering
-    const byScope: Record<string, any[]> = {
-      constellation: [],
-      composite: [],
-      focused: [],
-      atomic: [],
-    };
-    for (const dn of enrichedNodes) {
-      if (byScope[dn.scope]) byScope[dn.scope].push(dn);
-      else byScope.focused.push(dn);
-    }
+    const lens = meta.lens || null;
 
     return NextResponse.json({
       success: true,
       workflowId,
-      onboardingConsumed,
-      selectedDataNodeIds: selectedStableIds,
-      dataNodes: enrichedNodes,
-      edges,
-      byScope,
-      stats: {
-        total: dataNodes.length,
-        selected: selectedStableIds.length,
-        byScope: Object.fromEntries(
-          Object.entries(byScope).map(([k, v]) => [k, v.length]),
-        ),
-        byCategory: dataNodes.reduce((acc: Record<string, number>, dn: any) => {
-          acc[dn.category] = (acc[dn.category] || 0) + 1;
-          return acc;
-        }, {}),
-      },
+      hasLens: !!lens?.lensId,
+      lens: lens
+        ? {
+            lensId: lens.lensId,
+            name: lens.name,
+            depth: lens.depth,
+            purpose: lens.purpose,
+            metrics: lens.metrics || null,
+            narrative: lens.narrative || null,
+            focusTypes: lens.focusTypes || [],
+            boundAt: lens.boundAt,
+          }
+        : null,
     });
   } catch (err: any) {
     console.error('[GET /api/canvas-workflows/context] Error:', err);
@@ -158,7 +83,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// ── POST: Save context selection / dismiss onboarding / get context ──
+// ── POST: Save / clear / get context ──
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
@@ -190,89 +115,50 @@ export async function POST(request: NextRequest) {
 
     switch (action) {
       // ────────────────────────────────────────────────
-      // Save selected data nodes
+      // Save lens binding to this canvas
       // ────────────────────────────────────────────────
       case 'save': {
-        const { selectedDataNodeIds } = body;
+        const { lensId, lensProjection } = body;
 
-        if (!Array.isArray(selectedDataNodeIds)) {
+        if (!lensId) {
           return NextResponse.json(
-            { success: false, error: 'selectedDataNodeIds must be an array' },
+            { success: false, error: 'lensId is required' },
             { status: 400 },
           );
         }
 
-        const updatedMeta = {
-          ...currentMeta,
-          context: {
-            ...currentMeta.context,
-            selectedDataNodeIds,
-            onboardingConsumed: true,
-            lastUpdated: new Date().toISOString(),
-          },
+        // Extract a lightweight snapshot from the projection
+        const projection = lensProjection || {};
+        const focusTypes = (projection.focus || []).map((t: any) => ({
+          id: t.id,
+          name: t.name,
+          healthScore: t.healthScore,
+          role: t.role,
+        }));
+        const contextTypes = (projection.context || []).map((t: any) => ({
+          id: t.id,
+          name: t.name,
+          healthScore: t.healthScore,
+          role: t.role,
+        }));
+
+        const lensData = {
+          lensId,
+          name: projection.name || 'Lens',
+          depth: projection.depth || 'connected',
+          purpose: projection.purpose || '',
+          metrics: projection.metrics || null,
+          narrative: projection.narrative || null,
+          focusTypes,
+          contextTypes,
+          boundAt: new Date().toISOString(),
         };
 
-        const { error: updateErr } = await supabaseAdmin
-          .from('canvas_workflows')
-          .update({ meta: updatedMeta })
-          .eq('id', workflowId)
-          .eq('user_id', userId);
-
-        if (updateErr) throw updateErr;
-
-        // Fetch the syntheses for the selected nodes (to cache in meta)
-        if (selectedDataNodeIds.length > 0) {
-          const { data: selectedNodes } = await supabaseAdmin
-            .from('data_nodes')
-            .select('stable_id, label, scope, category, synthesis, key_metrics')
-            .eq('user_id', userId)
-            .eq('status', 'active')
-            .in('stable_id', selectedDataNodeIds);
-
-          // Also store a snapshot of the combined synthesis in meta
-          const combinedSynthesis = (selectedNodes || [])
-            .map((n: any) => `[${n.label} (${n.scope}/${n.category})]\n${n.synthesis}`)
-            .join('\n\n---\n\n');
-
-          const metaWithSynthesis = {
-            ...updatedMeta,
-            context: {
-              ...updatedMeta.context,
-              combinedSynthesis,
-              selectedNodeSnapshots: (selectedNodes || []).map((n: any) => ({
-                stable_id: n.stable_id,
-                label: n.label,
-                scope: n.scope,
-                category: n.category,
-              })),
-            },
-          };
-
-          await supabaseAdmin
-            .from('canvas_workflows')
-            .update({ meta: metaWithSynthesis })
-            .eq('id', workflowId)
-            .eq('user_id', userId);
-        }
-
-        return NextResponse.json({
-          success: true,
-          selectedCount: selectedDataNodeIds.length,
-          message: `Context updated with ${selectedDataNodeIds.length} data node(s)`,
-        });
-      }
-
-      // ────────────────────────────────────────────────
-      // Dismiss onboarding without selecting
-      // ────────────────────────────────────────────────
-      case 'dismiss': {
         const updatedMeta = {
           ...currentMeta,
-          context: {
-            ...currentMeta.context,
-            onboardingConsumed: true,
-            dismissedAt: new Date().toISOString(),
-          },
+          lens: lensData,
+          // Remove old data_nodes context if it exists
+          context: undefined,
         };
 
         const { error: updateErr } = await supabaseAdmin
@@ -285,51 +171,100 @@ export async function POST(request: NextRequest) {
 
         return NextResponse.json({
           success: true,
-          message: 'Onboarding dismissed',
+          lensId,
+          typeCount: focusTypes.length + contextTypes.length,
+          message: `Canvas bound to lens "${lensData.name}"`,
         });
       }
 
       // ────────────────────────────────────────────────
-      // Get combined synthesis for AI canvas context
+      // Clear lens binding
+      // ────────────────────────────────────────────────
+      case 'clear': {
+        const updatedMeta = {
+          ...currentMeta,
+          lens: null,
+        };
+
+        const { error: updateErr } = await supabaseAdmin
+          .from('canvas_workflows')
+          .update({ meta: updatedMeta })
+          .eq('id', workflowId)
+          .eq('user_id', userId);
+
+        if (updateErr) throw updateErr;
+
+        return NextResponse.json({
+          success: true,
+          message: 'Lens binding cleared',
+        });
+      }
+
+      // ────────────────────────────────────────────────
+      // Get AI-ready context from the bound lens
       // ────────────────────────────────────────────────
       case 'get_context': {
-        const contextMeta = currentMeta.context || {};
-        const selectedIds: string[] = contextMeta.selectedDataNodeIds || [];
+        const lens = currentMeta.lens;
 
-        if (selectedIds.length === 0) {
+        if (!lens?.lensId) {
           return NextResponse.json({
             success: true,
-            context: [],
-            combinedSynthesis: '',
-            message: 'No data nodes selected for this canvas',
+            hasLens: false,
+            context: null,
+            message: 'No lens bound to this canvas',
           });
         }
 
-        const { data: selectedNodes, error: selErr } = await supabaseAdmin
-          .from('data_nodes')
-          .select('stable_id, label, scope, category, synthesis, composition, key_metrics, insights, suggested_actions, weight')
-          .eq('user_id', userId)
-          .eq('status', 'active')
-          .in('stable_id', selectedIds)
-          .order('weight', { ascending: false });
+        // Build AI-consumable context from the stored snapshot
+        const focusNames = (lens.focusTypes || []).map((t: any) => t.name);
+        const contextNames = (lens.contextTypes || []).map((t: any) => `${t.name} (${t.role})`);
+        const metrics = lens.metrics || {};
 
-        if (selErr) throw selErr;
+        const aiContext = {
+          lensId: lens.lensId,
+          lensName: lens.name,
+          depth: lens.depth,
+          purpose: lens.purpose,
+          focusTypes: focusNames,
+          contextTypes: contextNames,
+          metrics: {
+            totalTypes: metrics.totalTypes || 0,
+            totalObjects: metrics.totalObjects || 0,
+            avgHealth: metrics.avgHealth || 0,
+            totalSegments: metrics.totalSegments || 0,
+            totalAnomalies: metrics.totalAnomalies || 0,
+          },
+          narrative: lens.narrative || '',
+        };
 
-        const combinedSynthesis = (selectedNodes || [])
-          .map((n: any) => `[${n.label} (${n.scope}/${n.category})]\n${n.synthesis}`)
-          .join('\n\n---\n\n');
+        // Build a combined prompt-ready synthesis
+        const synthesis = [
+          `[Lens: ${lens.name} — ${lens.depth} depth]`,
+          lens.purpose ? `Purpose: ${lens.purpose}` : '',
+          `Focus: ${focusNames.join(', ')}`,
+          contextNames.length > 0 ? `Context: ${contextNames.join(', ')}` : '',
+          `Scope: ${metrics.totalTypes || 0} types, ${(metrics.totalObjects || 0).toLocaleString()} objects, ${(metrics.avgHealth * 100).toFixed(0)}% avg health`,
+          '',
+          lens.narrative || '',
+        ]
+          .filter(Boolean)
+          .join('\n');
 
         return NextResponse.json({
           success: true,
-          context: selectedNodes || [],
-          combinedSynthesis,
-          nodeCount: (selectedNodes || []).length,
+          hasLens: true,
+          context: aiContext,
+          synthesis,
+          boundAt: lens.boundAt,
         });
       }
 
       default:
         return NextResponse.json(
-          { success: false, error: `Unknown action: ${action}. Valid: save, dismiss, get_context` },
+          {
+            success: false,
+            error: `Unknown action: ${action}. Valid: save, clear, get_context`,
+          },
           { status: 400 },
         );
     }

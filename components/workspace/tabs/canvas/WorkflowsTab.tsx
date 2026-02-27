@@ -1,11 +1,13 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/canvas/WorkflowsTab.tsx — v5.1
+// components/workspace/tabs/canvas/WorkflowsTab.tsx — v7.0
 //
 // Multi-instance canvas management with Palantir Foundry aesthetic.
 // Fully theme-aware (light/dark via ws- design tokens).
-// Home / Explore / Editor / Context views with elevated toolbar.
+// Home / Explore / Editor views with elevated toolbar.
 //
-// v5.1: Context onboarding modal + GraphView navigation
+// v7.0: Full Lens integration — LensCommandCenter (wizard),
+//        LensHeartbeat (always-visible pulse in editor bar),
+//        LensDock (persistent companion panel with Scope/Expand/Changes).
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
@@ -15,8 +17,8 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { toast } from 'sonner';
 import CanvasBody from '@/components/dashboard/canvas/body/CanvasBody';
-import ContextOnboardingModal from '@/components/workspace/tabs/canvas/context/onboarding/ContextOnboardingModal';
-import GraphView from '@/components/workspace/tabs/canvas/context/GraphView';
+import { LensCommandCenter, LensHeartbeat, LensDock } from '@/components/workspace/tabs/canvas/context/lens';
+import { AnimatePresence } from 'framer-motion';
 import styles from './workflows.module.css';
 
 // ─────────────────────────────────────────────────────────────────
@@ -36,7 +38,7 @@ interface CanvasWorkflow {
 }
 
 type HomeTab = 'recents' | 'active' | 'all' | 'archived';
-type View = 'home' | 'explore' | 'editor' | 'context';
+type View = 'home' | 'explore' | 'editor';
 
 // ─────────────────────────────────────────────────────────────────
 // SESSION PERSISTENCE
@@ -119,7 +121,7 @@ const IconArchive = () => (
   </svg>
 );
 
-const IconContext = () => (
+const IconLens = () => (
   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
     <circle cx="8" cy="8" r="2" />
     <circle cx="3.5" cy="4" r="1.5" />
@@ -166,17 +168,22 @@ export default function WorkflowsTab() {
   const deepConsumed = useRef<string | null>(null);
   const pendingDeep = useRef<Record<string, any> | null>(null);
 
-  // ── 🧠 Context State ──
-  const [showContextOnboarding, setShowContextOnboarding] = useState(false);
-  const [selectedDataNodeIds, setSelectedDataNodeIds] = useState<string[]>([]);
-  const [isContextFullscreen, setIsContextFullscreen] = useState(false);
+  // ── 🔎 Lens State ──
+  const [showLensCenter, setShowLensCenter] = useState(false);
+  const [activeLensId, setActiveLensId] = useState<string | null>(null);
+  const [activeLensName, setActiveLensName] = useState<string | null>(null);
+  const [activeLensMetrics, setActiveLensMetrics] = useState<{
+    totalTypes: number;
+    totalObjects: number;
+    avgHealth: number;
+  } | null>(null);
+  const [isDockOpen, setIsDockOpen] = useState(false);
+  const [hasLensChanges, setHasLensChanges] = useState(false);
   const isNewlyCreated = useRef(false);
 
   // ── Persist ──
   useEffect(() => {
-    // Don't persist 'context' — restore to 'editor' instead
-    const persistView = view === 'context' ? 'editor' : view;
-    saveNav({ view: persistView, homeTab, activeWorkflowId: activeWorkflow?.id || null });
+    saveNav({ view, homeTab, activeWorkflowId: activeWorkflow?.id || null });
   }, [view, homeTab, activeWorkflow]);
 
   // ── Fetch ──
@@ -233,12 +240,11 @@ export default function WorkflowsTab() {
     })();
   }, [currentView, userId]);
 
-  // ── 🧠 Check context onboarding for active workflow ──
+  // ── 🔎 Lens onboarding for newly created workflows ──
   useEffect(() => {
     if (!activeWorkflow || !userId || !isNewlyCreated.current) return;
-    // Only show onboarding for newly created workflows
     const timer = setTimeout(() => {
-      setShowContextOnboarding(true);
+      setShowLensCenter(true);
       isNewlyCreated.current = false;
     }, 1500);
     return () => clearTimeout(timer);
@@ -259,10 +265,10 @@ export default function WorkflowsTab() {
       setActiveWorkflow(newWf);
       setWorkflowName(w.name);
       setView('editor');
-      
-      // 🧠 Mark as newly created — triggers onboarding after 1.5s
+
+      // Mark as newly created — triggers lens onboarding after 1.5s
       isNewlyCreated.current = true;
-      
+
       loadWorkflows();
     } catch (err: any) { toast.error(err.message); }
   }, [userId, loadWorkflows]);
@@ -273,7 +279,15 @@ export default function WorkflowsTab() {
   }, []);
 
   const handleBack = useCallback(() => {
-    setView('home'); setActiveWorkflow(null); setWorkflowName(''); loadWorkflows();
+    setView('home');
+    setActiveWorkflow(null);
+    setWorkflowName('');
+    setActiveLensId(null);
+    setActiveLensName(null);
+    setActiveLensMetrics(null);
+    setIsDockOpen(false);
+    setHasLensChanges(false);
+    loadWorkflows();
   }, [loadWorkflows]);
 
   const handleArchive = useCallback(async (wf: CanvasWorkflow, e: React.MouseEvent) => {
@@ -285,27 +299,86 @@ export default function WorkflowsTab() {
     } catch { toast.error('Failed to archive'); }
   }, [userId, loadWorkflows]);
 
-  // ── 🧠 Context handlers ──
-  const handleOpenContext = useCallback(() => {
-    setView('context');
+  // ── 🔎 Lens handlers ──
+  const handleOpenLens = useCallback(() => {
+    setShowLensCenter(true);
   }, []);
 
-  const handleCloseContext = useCallback(() => {
-    setView('editor');
+  const handleLensClose = useCallback(() => {
+    setShowLensCenter(false);
   }, []);
 
-  const handleContextOnboardingSave = useCallback((ids: string[]) => {
-    setSelectedDataNodeIds(ids);
-    setShowContextOnboarding(false);
-    toast.success(`Canvas powered with ${ids.length} data node${ids.length !== 1 ? 's' : ''}`, {
-      description: 'Your AI will use this context',
-      duration: 3000,
+  const handleLensActivate = useCallback((lensId: string, projection: any) => {
+    setActiveLensId(lensId);
+    setActiveLensName(projection.name);
+    setActiveLensMetrics({
+      totalTypes: projection.metrics?.totalTypes || 0,
+      totalObjects: projection.metrics?.totalObjects || 0,
+      avgHealth: projection.metrics?.avgHealth || 0,
     });
+    setShowLensCenter(false);
+    setHasLensChanges(false);
+
+    // Persist lens to workflow context
+    if (activeWorkflow) {
+      fetch('/api/canvas-workflows/context', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workflowId: activeWorkflow.id,
+          userId,
+          action: 'save',
+          lensId,
+          lensProjection: projection,
+        }),
+      }).catch(() => {});
+    }
+
+    toast.success(`Lens activated: ${projection.name}`, {
+      description: `${projection.metrics?.totalTypes || 0} types · ${projection.metrics?.totalSegments || 0} segments`,
+      duration: 4000,
+    });
+  }, [activeWorkflow, userId]);
+
+  // ── 🔎 Dock handlers ──
+  const handleToggleDock = useCallback(() => {
+    setIsDockOpen(prev => !prev);
   }, []);
 
-  const handleContextOnboardingClose = useCallback(() => {
-    setShowContextOnboarding(false);
+  const handleDockClose = useCallback(() => {
+    setIsDockOpen(false);
   }, []);
+
+  const handleDockProjectionUpdate = useCallback((projection: any) => {
+    if (projection.metrics) {
+      setActiveLensMetrics({
+        totalTypes: projection.metrics.totalTypes || 0,
+        totalObjects: projection.metrics.totalObjects || 0,
+        avgHealth: projection.metrics.avgHealth || 0,
+      });
+    }
+    if (projection.name) setActiveLensName(projection.name);
+  }, []);
+
+  // ── 🔎 Periodic diff check (every 60s when lens is active) ──
+  useEffect(() => {
+    if (!activeLensId || !userId) return;
+    const checkDiff = async () => {
+      try {
+        const res = await fetch('/api/model/lens', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, action: 'diff', lensId: activeLensId }),
+        });
+        const data = await res.json();
+        setHasLensChanges(data.hasChanges || false);
+      } catch {}
+    };
+    // Check once on mount, then every 60s
+    checkDiff();
+    const interval = setInterval(checkDiff, 60000);
+    return () => clearInterval(interval);
+  }, [activeLensId, userId]);
 
   // ── CanvasBody callbacks ──
   const handleExecute = useCallback(() => { toast.info('Executing…', { icon: '🚀' }); }, []);
@@ -342,68 +415,6 @@ export default function WorkflowsTab() {
   };
 
   // ═══════════════════════════════════════════════════════════════
-  // CONTEXT VIEW (GraphView)
-  // ═══════════════════════════════════════════════════════════════
-
-  if (view === 'context' && activeWorkflow) {
-    return (
-      <div className={styles.root}>
-        {/* ── Navigation bar: Workflows > WorkflowName > Context Graph ── */}
-        <div className={styles.editorBar}>
-          <div className={styles.editorBarLeft}>
-            <button className={styles.editorBackBtn} onClick={handleCloseContext}>
-              <IconBack /> <span>{workflowName || activeWorkflow.name}</span>
-            </button>
-            <div className={styles.editorBarDivider} />
-            <span className={styles.editorTitle}>
-              <IconContext />
-              Context Graph
-            </span>
-            {selectedDataNodeIds.length > 0 && (
-              <span className={styles.contextCount}>
-                {selectedDataNodeIds.length} node{selectedDataNodeIds.length !== 1 ? 's' : ''} selected
-              </span>
-            )}
-          </div>
-          <div className={styles.editorBarRight}>
-            <button className={styles.editorBackBtn} onClick={handleCloseContext}>
-              <span>Back to Canvas</span>
-            </button>
-          </div>
-        </div>
-
-        {/* ── GraphView fills remaining space ── */}
-        <div className={styles.editorCanvas}>
-          <GraphView
-            userId={userId}
-            darkMode={darkMode}
-            selectedNodeIds={selectedDataNodeIds}
-            onSelectNodes={(ids) => {
-              setSelectedDataNodeIds(ids);
-              // Also persist to the workflow context API
-              if (activeWorkflow) {
-                fetch('/api/canvas-workflows/context', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    workflowId: activeWorkflow.id,
-                    userId,
-                    action: 'save',
-                    selectedDataNodeIds: ids,
-                  }),
-                }).catch(() => {});
-              }
-            }}
-            onClose={handleCloseContext}
-            isFullscreen={isContextFullscreen}
-            onToggleFullscreen={() => setIsContextFullscreen(!isContextFullscreen)}
-          />
-        </div>
-      </div>
-    );
-  }
-
-  // ═══════════════════════════════════════════════════════════════
   // EDITOR
   // ═══════════════════════════════════════════════════════════════
 
@@ -431,42 +442,70 @@ export default function WorkflowsTab() {
             <span className={styles.editorTitle}>{workflowName || activeWorkflow.name}</span>
           </div>
           <div className={styles.editorBarRight}>
-            {/* 🧠 Context button */}
-            <button className={styles.contextBtn} onClick={handleOpenContext}>
-              <IconContext />
-              <span>Context</span>
-              {selectedDataNodeIds.length > 0 && (
-                <span className={styles.contextBadge}>{selectedDataNodeIds.length}</span>
-              )}
-            </button>
+            {/* 🔎 Lens: Heartbeat or Add button */}
+            {activeLensId && activeLensMetrics ? (
+              <LensHeartbeat
+                userId={userId}
+                lensId={activeLensId}
+                lensName={activeLensName || 'Lens'}
+                totalTypes={activeLensMetrics.totalTypes}
+                avgHealth={activeLensMetrics.avgHealth}
+                isDockOpen={isDockOpen}
+                hasChanges={hasLensChanges}
+                onToggleDock={handleToggleDock}
+              />
+            ) : (
+              <button className={styles.contextBtn} onClick={handleOpenLens}>
+                <IconLens />
+                <span>Add Lens</span>
+              </button>
+            )}
             <div className={styles.editorBarDivider} />
             <span className={styles.editorMeta}>Edited {timeAgo(activeWorkflow.updatedAt)}</span>
           </div>
         </div>
 
-        {/* ── Canvas body fills remaining space ── */}
+        {/* ── Canvas + Dock layout ── */}
         <div className={styles.editorCanvas}>
-          <CanvasBody
-            darkMode={darkMode}
-            workflowId={activeWorkflow.id}
-            autosaveEnabled={true}
-            autosaveDelay={2000}
-            onExecute={handleExecute}
-            onSave={handleSave}
-            onWorkflowLoaded={handleLoaded}
-            onWorkflowCreated={handleCreated}
-          />
+          {/* Canvas body — shrinks when dock is open */}
+          <div className={styles.editorCanvasInner} style={{
+            marginRight: isDockOpen ? 320 : 0,
+            transition: 'margin-right 300ms cubic-bezier(0.4, 0, 0.2, 1)',
+          }}>
+            <CanvasBody
+              darkMode={darkMode}
+              workflowId={activeWorkflow.id}
+              autosaveEnabled={true}
+              autosaveDelay={2000}
+              onExecute={handleExecute}
+              onSave={handleSave}
+              onWorkflowLoaded={handleLoaded}
+              onWorkflowCreated={handleCreated}
+            />
+          </div>
+
+          {/* 🔎 Lens Dock — slides in from the right */}
+          <AnimatePresence>
+            {isDockOpen && activeLensId && (
+              <LensDock
+                userId={userId}
+                lensId={activeLensId}
+                isOpen={isDockOpen}
+                onClose={handleDockClose}
+                onProjectionUpdate={handleDockProjectionUpdate}
+              />
+            )}
+          </AnimatePresence>
         </div>
 
-        {/* 🧠 Context Onboarding Modal */}
-        {showContextOnboarding && activeWorkflow && userId && (
-          <ContextOnboardingModal
-            workflowId={activeWorkflow.id}
+        {/* 🔎 Lens Command Center (wizard modal) */}
+        {showLensCenter && userId && (
+          <LensCommandCenter
             userId={userId}
-            isOpen={showContextOnboarding}
-            onClose={handleContextOnboardingClose}
-            onSave={handleContextOnboardingSave}
-            darkMode={darkMode}
+            isOpen={showLensCenter}
+            onClose={handleLensClose}
+            onActivate={handleLensActivate}
+            canvasId={activeWorkflow.id}
           />
         )}
       </div>

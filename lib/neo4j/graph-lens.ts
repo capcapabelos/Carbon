@@ -1072,6 +1072,500 @@ export async function suggestLenses(userId: string): Promise<Array<{
 }
 
 // ============================================================================
+// PATCH LENS — Granular operations without full re-projection
+// ============================================================================
+
+export type LensPatchOp =
+  | { op: 'addFocus'; typeId: string }
+  | { op: 'removeFocus'; typeId: string }
+  | { op: 'setDepth'; depth: LensDepth }
+  | { op: 'setPurpose'; purpose: string }
+  | { op: 'pinType'; typeId: string }
+  | { op: 'unpinType'; typeId: string };
+
+/**
+ * Apply one or more granular patches to a lens and return a fresh projection.
+ * This is the Dock's primary backend call — lightweight, atomic, responsive.
+ */
+export async function patchLens(
+  userId: string,
+  lensId: string,
+  patches: LensPatchOp[],
+): Promise<LensProjection> {
+  const session = getNeo4jSession('WRITE');
+  try {
+    for (const patch of patches) {
+      switch (patch.op) {
+        case 'addFocus':
+          await session.run(
+            `MATCH (l:Lens {id: $lensId, userId: $userId})
+             MATCH (ot:ObjectType {id: $typeId, userId: $userId})
+             WHERE NOT (l)-[:LENS_FOCUS]->(ot)
+             CREATE (l)-[:LENS_FOCUS {addedAt: datetime(), isPrimary: false, pinned: false}]->(ot)
+             SET l.updatedAt = datetime()`,
+            { lensId, userId, typeId: patch.typeId },
+          );
+          break;
+
+        case 'removeFocus':
+          await session.run(
+            `MATCH (l:Lens {id: $lensId, userId: $userId})-[r:LENS_FOCUS]->(ot:ObjectType {id: $typeId})
+             DELETE r
+             WITH l SET l.updatedAt = datetime()`,
+            { lensId, userId, typeId: patch.typeId },
+          );
+          break;
+
+        case 'setDepth':
+          await session.run(
+            `MATCH (l:Lens {id: $lensId, userId: $userId})
+             SET l.depth = $depth, l.updatedAt = datetime()`,
+            { lensId, userId, depth: patch.depth },
+          );
+          break;
+
+        case 'setPurpose':
+          await session.run(
+            `MATCH (l:Lens {id: $lensId, userId: $userId})
+             SET l.purpose = $purpose, l.updatedAt = datetime()`,
+            { lensId, userId, purpose: patch.purpose },
+          );
+          break;
+
+        case 'pinType':
+          await session.run(
+            `MATCH (l:Lens {id: $lensId, userId: $userId})-[r:LENS_FOCUS]->(ot:ObjectType {id: $typeId})
+             SET r.pinned = true`,
+            { lensId, userId, typeId: patch.typeId },
+          );
+          break;
+
+        case 'unpinType':
+          await session.run(
+            `MATCH (l:Lens {id: $lensId, userId: $userId})-[r:LENS_FOCUS]->(ot:ObjectType {id: $typeId})
+             SET r.pinned = false`,
+            { lensId, userId, typeId: patch.typeId },
+          );
+          break;
+      }
+    }
+  } finally {
+    await session.close();
+  }
+
+  // Return fresh projection after patches
+  return projectLens(userId, lensId);
+}
+
+// ============================================================================
+// DIFF LENS — Detect changes since last projection
+// ============================================================================
+
+export interface LensDiff {
+  lensId: string;
+  hasChanges: boolean;
+  changes: Array<{
+    type: 'health_change' | 'new_anomaly' | 'resolved_anomaly' |
+          'segment_shift' | 'new_connection' | 'risk_change' | 'objects_change';
+    typeName: string;
+    typeId: string;
+    description: string;
+    severity: 'info' | 'warning' | 'critical';
+    before?: number | string;
+    after?: number | string;
+  }>;
+  twinLastUpdated: string | null;
+  lensLastProjected: string | null;
+}
+
+/**
+ * Compare a lens's last-known state with the live twin.
+ * Detects health changes, new anomalies, segment shifts, etc.
+ * The "What changed?" feature for the Dock.
+ */
+export async function diffLens(
+  userId: string,
+  lensId: string,
+): Promise<LensDiff> {
+  const diff: LensDiff = {
+    lensId,
+    hasChanges: false,
+    changes: [],
+    twinLastUpdated: null,
+    lensLastProjected: null,
+  };
+
+  // Get lens + twin timestamps
+  const timestamps = await neo4jQuery<{ twinAt: string; lensAt: string }>(
+    `MATCH (u:User {id: $userId})
+     OPTIONAL MATCH (l:Lens {id: $lensId, userId: $userId})
+     RETURN toString(u.lastTwinAt) AS twinAt,
+            toString(l.lastProjectedAt) AS lensAt`,
+    { userId, lensId },
+    'READ',
+  );
+  diff.twinLastUpdated = timestamps[0]?.twinAt || null;
+  diff.lensLastProjected = timestamps[0]?.lensAt || null;
+
+  // Get all focus type IDs for this lens
+  const focusTypes = await neo4jQuery<{ id: string; name: string }>(
+    `MATCH (l:Lens {id: $lensId, userId: $userId})-[:LENS_FOCUS]->(ot:ObjectType)
+     RETURN ot.id AS id, ot.name AS name`,
+    { lensId, userId },
+    'READ',
+  );
+  if (focusTypes.length === 0) return diff;
+  const typeIds = focusTypes.map(t => t.id);
+
+  // ── Health changes: compare stored snapshot vs live ──
+  const healthChanges = await neo4jQuery<any>(
+    `MATCH (ot:ObjectType {userId: $userId})
+     WHERE ot.id IN $ids
+     RETURN ot.id AS id, ot.name AS name,
+            ot.healthScore AS health,
+            ot.riskCategory AS risk,
+            ot.totalObjects AS objects`,
+    { userId, ids: typeIds },
+    'READ',
+  );
+
+  // Check for stored projection snapshots on LENS_FOCUS edges
+  const snapshots = await neo4jQuery<any>(
+    `MATCH (l:Lens {id: $lensId, userId: $userId})-[r:LENS_FOCUS]->(ot:ObjectType)
+     WHERE ot.id IN $ids
+     RETURN ot.id AS id,
+            r.snapshotHealth AS prevHealth,
+            r.snapshotRisk AS prevRisk,
+            r.snapshotObjects AS prevObjects`,
+    { lensId, userId, ids: typeIds },
+    'READ',
+  );
+  const snapMap = new Map(snapshots.map((s: any) => [s.id, s]));
+
+  for (const t of healthChanges) {
+    const snap = snapMap.get(t.id);
+    if (!snap || snap.prevHealth === null) continue;
+
+    const prevH = toNum(snap.prevHealth);
+    const nowH = toNum(t.health);
+    const delta = nowH - prevH;
+
+    if (Math.abs(delta) >= 0.05) {
+      diff.changes.push({
+        type: 'health_change',
+        typeName: t.name,
+        typeId: t.id,
+        description: `Health ${delta > 0 ? 'improved' : 'dropped'} from ${(prevH * 100).toFixed(0)}% to ${(nowH * 100).toFixed(0)}%`,
+        severity: nowH < 0.4 ? 'critical' : delta < -0.1 ? 'warning' : 'info',
+        before: prevH,
+        after: nowH,
+      });
+    }
+
+    if (snap.prevRisk && snap.prevRisk !== t.risk) {
+      diff.changes.push({
+        type: 'risk_change',
+        typeName: t.name,
+        typeId: t.id,
+        description: `Risk category changed from ${snap.prevRisk} to ${t.risk}`,
+        severity: t.risk === 'critical' ? 'critical' : 'warning',
+        before: snap.prevRisk,
+        after: t.risk,
+      });
+    }
+
+    const prevO = toNum(snap.prevObjects);
+    const nowO = toNum(t.objects);
+    if (prevO > 0 && Math.abs(nowO - prevO) / prevO > 0.1) {
+      diff.changes.push({
+        type: 'objects_change',
+        typeName: t.name,
+        typeId: t.id,
+        description: `Object count changed from ${prevO.toLocaleString()} to ${nowO.toLocaleString()}`,
+        severity: 'info',
+        before: prevO,
+        after: nowO,
+      });
+    }
+  }
+
+  // ── New anomalies since last projection ──
+  const newAnomalies = await neo4jQuery<any>(
+    `MATCH (a:Anomaly {userId: $userId})
+     WHERE a.parentTypeId IN $ids
+       AND (a.detectedAt > datetime($lensAt) OR $lensAt IS NULL)
+     RETURN a.parentTypeName AS typeName, a.parentTypeId AS typeId,
+            a.anomalyType AS aType, a.severity AS sev`,
+    { userId, ids: typeIds, lensAt: diff.lensLastProjected || '2000-01-01' },
+    'READ',
+  );
+  for (const a of newAnomalies) {
+    diff.changes.push({
+      type: 'new_anomaly',
+      typeName: a.typeName,
+      typeId: a.typeId,
+      description: `New ${a.sev} anomaly: ${a.aType}`,
+      severity: a.sev === 'critical' ? 'critical' : 'warning',
+    });
+  }
+
+  diff.hasChanges = diff.changes.length > 0;
+  return diff;
+}
+
+/**
+ * Save a snapshot of the current state on LENS_FOCUS edges.
+ * Called after each projection so diffLens can compare.
+ */
+export async function saveLensSnapshot(
+  userId: string,
+  lensId: string,
+): Promise<void> {
+  await neo4jQuery(
+    `MATCH (l:Lens {id: $lensId, userId: $userId})-[r:LENS_FOCUS]->(ot:ObjectType)
+     SET r.snapshotHealth = ot.healthScore,
+         r.snapshotRisk = ot.riskCategory,
+         r.snapshotObjects = ot.totalObjects,
+         r.snapshotAt = datetime()`,
+    { lensId, userId },
+  );
+}
+
+// ============================================================================
+// SUGGEST EXPANSION — What's missing from this lens?
+// ============================================================================
+
+export interface ExpansionSuggestion {
+  typeId: string;
+  typeName: string;
+  reason: string;
+  strength: number;            // 0-1 confidence
+  relationType: string;        // How it connects to the lens
+  sourceTypeName: string;      // Which in-scope type it connects from
+  metrics: {
+    objects: number;
+    healthScore: number;
+    hubScore: number;
+    riskCategory: string;
+  };
+}
+
+/**
+ * Given an existing lens, find types NOT in the lens that should be.
+ * Pure graph topology — no AI. The "What's missing?" feature.
+ */
+export async function suggestExpansion(
+  userId: string,
+  lensId: string,
+): Promise<ExpansionSuggestion[]> {
+  const suggestions: ExpansionSuggestion[] = [];
+  const seen = new Set<string>();
+
+  // Get current lens scope
+  const focusTypes = await neo4jQuery<{ id: string }>(
+    `MATCH (l:Lens {id: $lensId, userId: $userId})-[:LENS_FOCUS]->(ot:ObjectType)
+     RETURN ot.id AS id`,
+    { lensId, userId },
+    'READ',
+  );
+  const inScope = new Set(focusTypes.map(t => t.id));
+
+  // ── 1. Direct dependencies not in lens ──
+  const deps = await neo4jQuery<any>(
+    `MATCH (inScope:ObjectType {userId: $userId})-[r:DEPENDS_ON]->(dep:ObjectType {userId: $userId})
+     WHERE inScope.id IN $ids AND NOT dep.id IN $ids
+     RETURN dep.id AS id, dep.name AS name, inScope.name AS source,
+            dep.totalObjects AS objects, dep.healthScore AS health,
+            dep.hubScore AS hub, dep.riskCategory AS risk,
+            r.weight AS w, r.reason AS reason`,
+    { userId, ids: [...inScope] },
+    'READ',
+  );
+  for (const d of deps) {
+    if (seen.has(d.id)) continue;
+    seen.add(d.id);
+    suggestions.push({
+      typeId: d.id,
+      typeName: d.name,
+      reason: `${d.source} depends on this type (${d.reason || 'dependency'})`,
+      strength: Math.min(1, toNum(d.w) + 0.3),
+      relationType: 'DEPENDS_ON',
+      sourceTypeName: d.source,
+      metrics: {
+        objects: toNum(d.objects),
+        healthScore: toNum(d.health),
+        hubScore: toNum(d.hub),
+        riskCategory: d.risk || 'healthy',
+      },
+    });
+  }
+
+  // ── 2. FK-inferred connections not in lens ──
+  const fks = await neo4jQuery<any>(
+    `MATCH (inScope:ObjectType {userId: $userId})-[r:INFERRED_FK]-(other:ObjectType {userId: $userId})
+     WHERE inScope.id IN $ids AND NOT other.id IN $ids
+     RETURN other.id AS id, other.name AS name, inScope.name AS source,
+            other.totalObjects AS objects, other.healthScore AS health,
+            other.hubScore AS hub, other.riskCategory AS risk,
+            r.fkProperty AS fk, r.confidence AS conf`,
+    { userId, ids: [...inScope] },
+    'READ',
+  );
+  for (const f of fks) {
+    if (seen.has(f.id)) continue;
+    seen.add(f.id);
+    suggestions.push({
+      typeId: f.id,
+      typeName: f.name,
+      reason: `Connected via foreign key: ${f.fk || 'inferred FK'} from ${f.source}`,
+      strength: toNum(f.conf) || 0.7,
+      relationType: 'INFERRED_FK',
+      sourceTypeName: f.source,
+      metrics: {
+        objects: toNum(f.objects),
+        healthScore: toNum(f.health),
+        hubScore: toNum(f.hub),
+        riskCategory: f.risk || 'healthy',
+      },
+    });
+  }
+
+  // ── 3. Same-community types not in lens ──
+  const community = await neo4jQuery<any>(
+    `MATCH (inScope:ObjectType {userId: $userId})
+     WHERE inScope.id IN $ids
+     WITH collect(DISTINCT inScope.communityId) AS comms
+     UNWIND comms AS comm
+     MATCH (other:ObjectType {userId: $userId, communityId: comm})
+     WHERE NOT other.id IN $ids
+     RETURN DISTINCT other.id AS id, other.name AS name,
+            other.totalObjects AS objects, other.healthScore AS health,
+            other.hubScore AS hub, other.riskCategory AS risk,
+            comm AS community`,
+    { userId, ids: [...inScope] },
+    'READ',
+  );
+  for (const c of community) {
+    if (seen.has(c.id)) continue;
+    seen.add(c.id);
+    suggestions.push({
+      typeId: c.id,
+      typeName: c.name,
+      reason: `Same community (${c.community}) — likely related operationally`,
+      strength: 0.5,
+      relationType: 'community',
+      sourceTypeName: 'community',
+      metrics: {
+        objects: toNum(c.objects),
+        healthScore: toNum(c.health),
+        hubScore: toNum(c.hub),
+        riskCategory: c.risk || 'healthy',
+      },
+    });
+  }
+
+  // ── 4. High-bridge types connected to scope ──
+  const bridges = await neo4jQuery<any>(
+    `MATCH (bridge:ObjectType {userId: $userId})
+     WHERE bridge.bridgeScore > 0.25 AND NOT bridge.id IN $ids
+     MATCH (bridge)-[:RELATES_TO|DEPENDS_ON|INFERRED_FK]-(inScope:ObjectType {userId: $userId})
+     WHERE inScope.id IN $ids
+     RETURN DISTINCT bridge.id AS id, bridge.name AS name,
+            bridge.totalObjects AS objects, bridge.healthScore AS health,
+            bridge.hubScore AS hub, bridge.riskCategory AS risk,
+            bridge.bridgeScore AS bs, inScope.name AS source`,
+    { userId, ids: [...inScope] },
+    'READ',
+  );
+  for (const b of bridges) {
+    if (seen.has(b.id)) continue;
+    seen.add(b.id);
+    suggestions.push({
+      typeId: b.id,
+      typeName: b.name,
+      reason: `Bridge node (score: ${(toNum(b.bs) * 100).toFixed(0)}%) — connects ${b.source} to other communities`,
+      strength: toNum(b.bs),
+      relationType: 'bridge',
+      sourceTypeName: b.source,
+      metrics: {
+        objects: toNum(b.objects),
+        healthScore: toNum(b.health),
+        hubScore: toNum(b.hub),
+        riskCategory: b.risk || 'healthy',
+      },
+    });
+  }
+
+  // Sort by strength descending
+  suggestions.sort((a, b) => b.strength - a.strength);
+
+  return suggestions;
+}
+
+// ============================================================================
+// GET LENS SCOPE — Lightweight: just the types in the current lens
+// ============================================================================
+
+/**
+ * Returns just the types currently in the lens focus (no full projection).
+ * Fast call for the Dock to know what's in scope.
+ */
+export async function getLensScope(
+  userId: string,
+  lensId: string,
+): Promise<{
+  lensId: string;
+  name: string;
+  depth: string;
+  purpose: string;
+  types: Array<{
+    id: string;
+    name: string;
+    isPrimary: boolean;
+    pinned: boolean;
+    healthScore: number;
+    riskCategory: string;
+    objectCount: number;
+    hubScore: number;
+    flowRole: string;
+  }>;
+}> {
+  const result = await neo4jQuery<any>(
+    `MATCH (l:Lens {id: $lensId, userId: $userId})-[r:LENS_FOCUS]->(ot:ObjectType)
+     RETURN l.name AS lensName, l.depth AS depth, l.purpose AS purpose,
+            ot.id AS id, ot.name AS name,
+            r.isPrimary AS isPrimary, COALESCE(r.pinned, false) AS pinned,
+            ot.healthScore AS health, ot.riskCategory AS risk,
+            ot.totalObjects AS objects, ot.hubScore AS hub,
+            ot.flowRole AS flowRole`,
+    { lensId, userId },
+    'READ',
+  );
+
+  if (result.length === 0) {
+    return { lensId, name: '', depth: '', purpose: '', types: [] };
+  }
+
+  return {
+    lensId,
+    name: result[0].lensName || '',
+    depth: result[0].depth || 'connected',
+    purpose: result[0].purpose || '',
+    types: result.map((r: any) => ({
+      id: r.id,
+      name: r.name,
+      isPrimary: r.isPrimary === true,
+      pinned: r.pinned === true,
+      healthScore: toNum(r.health),
+      riskCategory: r.risk || 'healthy',
+      objectCount: toNum(r.objects),
+      hubScore: toNum(r.hub),
+      flowRole: r.flowRole || 'isolated',
+    })),
+  };
+}
+
+// ============================================================================
 // HELPERS
 // ============================================================================
 
