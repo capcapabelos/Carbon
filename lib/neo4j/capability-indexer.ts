@@ -554,9 +554,9 @@ function buildMaterializationOps(
           WITH na
           MERGE (asig:ActionSignature { sigId: $sigId })
           SET asig.solves = $solves,
-              as.requires = $requires,
-              as.produces = $produces,
-              as.updatedAt = datetime()
+              asig.requires = $requires,
+              asig.produces = $produces,
+              asig.updatedAt = datetime()
           MERGE (na)-[:HAS_SIGNATURE]->(asig)
         `,
         params: {
