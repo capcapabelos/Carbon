@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/context/lens/LensCommandCenter.tsx
+// components/workspace/tabs/canvas/context/lens/LensCommandCenter.tsx
 //
 // THE LENS COMMAND CENTER — Digital Twin Observatory
 //
@@ -552,7 +552,7 @@ export default function LensCommandCenter({
 
                         {/* Focus node */}
                         <div className={styles.focusNode}>
-                          {selectedType.name.slice(0, 8)}
+                          {selectedType.name}
                         </div>
 
                         {/* Satellite nodes for connected depth */}
@@ -574,7 +574,7 @@ export default function LensCommandCenter({
                                   animate={{ opacity: 1, scale: 1 }}
                                   transition={{ delay: i * 0.08, duration: 0.3 }}
                                 >
-                                  {t.name.slice(0, 6)}
+                                  {t.name}
                                 </motion.div>
                               );
                             })
@@ -599,7 +599,7 @@ export default function LensCommandCenter({
                                   animate={{ opacity: 1, scale: 1 }}
                                   transition={{ delay: 0.3 + i * 0.06, duration: 0.3 }}
                                 >
-                                  {t.name.slice(0, 6)}
+                                  {t.name}
                                 </motion.div>
                               );
                             })
@@ -777,10 +777,15 @@ export default function LensCommandCenter({
                         {/* Narrative */}
                         {projection.narrative && (
                           <div className={styles.projSection}>
-                            <div className={styles.projSectionTitle}>Twin narrative</div>
+                            <div className={styles.projSectionTitle}>Lens intelligence</div>
                             <div className={styles.narrative}>
-                              {projection.narrative.slice(0, 500)}
-                              {projection.narrative.length > 500 ? '...' : ''}
+                              {projection.narrative.split('\n\n').map((paragraph, i) => (
+                                <p key={i} style={{ marginBottom: paragraph.startsWith('[Global') ? '12px' : '8px', opacity: paragraph.startsWith('[Global') ? 0.7 : 1 }}>
+                                  {paragraph.startsWith('[Global twin context]') ? (
+                                    <><span style={{ fontSize: '9px', textTransform: 'uppercase', letterSpacing: '0.05em', opacity: 0.6 }}>Global context</span><br />{paragraph.replace('[Global twin context] ', '')}</>
+                                  ) : paragraph}
+                                </p>
+                              ))}
                             </div>
                           </div>
                         )}

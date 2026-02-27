@@ -1,11 +1,16 @@
 /* ═══════════════════════════════════════════════════════════════════
-   LensHeartbeat.module.css — Pulse Strip
+   LensHeartbeat.module.css v2.0 — Canvas Organism Pulse Strip
+   
+   Pulse-driven heartbeat that reflects the live state of the canvas
+   organism. Health dot pulses, momentum arrows animate, drift badges
+   glow when something has changed in the twin.
    ═══════════════════════════════════════════════════════════════════ */
 
+/* ── Container ── */
 .heartbeat {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   height: 28px;
   padding: 0 10px 0 8px;
   background: var(--input-bg-color, #1a1d26);
@@ -28,18 +33,18 @@
   border-color: rgba(232, 178, 70, 0.25);
 }
 
-/* Shimmer animation for changes */
-.heartbeatChanges::after {
+/* ── Drift shimmer — glows when canvas has detected changes ── */
+.heartbeatDrift::after {
   content: '';
   position: absolute;
   inset: 0;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(232, 178, 70, 0.08) 50%,
+    rgba(232, 178, 70, 0.1) 50%,
     transparent 100%
   );
-  animation: shimmer 2.5s ease-in-out infinite;
+  animation: shimmer 3s ease-in-out infinite;
   pointer-events: none;
 }
 
@@ -48,38 +53,40 @@
   100% { transform: translateX(100%); }
 }
 
-/* ── Health dot ── */
+/* ── Health dot — the organism's vital sign ── */
 .dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   flex-shrink: 0;
+  animation: livePulse 2.5s ease-in-out infinite;
 }
-.dot.good {
+
+.good {
   background: #34d399;
-  box-shadow: 0 0 4px rgba(52, 211, 153, 0.5);
+  box-shadow: 0 0 5px rgba(52, 211, 153, 0.5);
 }
-.dot.warn {
+.warn {
   background: #fbbf24;
-  box-shadow: 0 0 4px rgba(251, 191, 36, 0.5);
+  box-shadow: 0 0 5px rgba(251, 191, 36, 0.5);
 }
-.dot.bad {
+.bad {
   background: #f87171;
-  box-shadow: 0 0 4px rgba(248, 113, 113, 0.5);
-  animation: dotPulse 1.5s ease-in-out infinite;
+  box-shadow: 0 0 5px rgba(248, 113, 113, 0.5);
+  animation: livePulse 1.2s ease-in-out infinite;
 }
 
-@keyframes dotPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+@keyframes livePulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.7; transform: scale(0.85); }
 }
 
-/* ── Name ── */
+/* ── Lens name ── */
 .name {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--text-color-primary, #e8eaf0);
-  max-width: 120px;
+  max-width: 110px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -88,34 +95,90 @@
 .sep {
   font-size: 10px;
   color: var(--text-color-secondary, #555a6b);
-  opacity: 0.5;
+  opacity: 0.4;
 }
 
-/* ── Stats ── */
+/* ── Stats (type count, object count) ── */
 .stat {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   color: var(--text-color-secondary, #8b90a0);
+  display: flex;
+  align-items: baseline;
+  gap: 1px;
 }
 
+.unit {
+  font-size: 8px;
+  opacity: 0.6;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+/* ── Health percentage ── */
 .health {
   font-family: 'JetBrains Mono', monospace;
   font-size: 10.5px;
   font-weight: 600;
 }
-.health.good { color: #34d399; }
-.health.warn { color: #fbbf24; }
-.health.bad { color: #f87171; }
 
-/* ── Changes badge ── */
-.changesBadge {
+/* ── Momentum arrow ── */
+.momentum {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.momentum_improving {
+  color: #34d399;
+}
+.momentum_declining {
+  color: #f87171;
+  animation: declinePulse 1.5s ease-in-out infinite;
+}
+.momentum_stable {
+  color: var(--text-color-secondary, #8b90a0);
+  opacity: 0.5;
+}
+
+@keyframes declinePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+/* ── Anomaly badge ── */
+.anomalyBadge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: rgba(248, 113, 113, 0.15);
+  border: 1px solid rgba(248, 113, 113, 0.3);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  color: #f87171;
+  flex-shrink: 0;
+}
+
+/* ── Drift indicator dot ── */
+.driftDot {
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: #e8b246;
   flex-shrink: 0;
-  animation: dotPulse 1.5s ease-in-out infinite;
+  animation: driftGlow 2s ease-in-out infinite;
+}
+
+@keyframes driftGlow {
+  0%, 100% { opacity: 1; box-shadow: 0 0 3px rgba(232, 178, 70, 0.6); }
+  50% { opacity: 0.5; box-shadow: 0 0 6px rgba(232, 178, 70, 0.3); }
 }
 
 /* ── Chevron ── */
@@ -123,6 +186,7 @@
   flex-shrink: 0;
   transition: transform 200ms ease;
   opacity: 0.5;
+  margin-left: 1px;
 }
 .chevronOpen {
   transform: rotate(180deg);

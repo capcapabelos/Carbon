@@ -1,24 +1,34 @@
 // app/api/canvas-workflows/context/route.ts
 // ═══════════════════════════════════════════════════════════════════
-// Canvas Context API v2.0 — Lens-Powered
+// Canvas Context API v3.0 — Organism-Powered Intelligence
+// ═══════════════════════════════════════════════════════════════════
 //
-// Each canvas instance is powered by a Lens projection from the
-// digital twin (Neo4j). This API persists the lens binding and
-// provides context for AI operations within the canvas.
+// v3.0: The AI no longer reads a static document. It receives a LIVE
+// intelligence field computed from the canvas organism's graph.
 //
-// GET  ?workflowId=xxx&userId=xxx
-//   → Returns the active lens context for this canvas instance
+// buildLiveContext() traverses :CANVAS_SCOPE edges and assembles
+// a CanvasIntelligence object — 5 layers of structured awareness
+// computed on every call, never cached.
 //
-// POST { workflowId, userId, action, ... }
-//   → action: 'save'      — bind a lens to this canvas
-//   → action: 'clear'     — remove lens binding
-//   → action: 'get_context' — returns AI-ready context from the lens
+// ACTIONS:
 //
-// Stored in: canvas_workflows.meta.lens
+//   GET  ?workflowId=xxx&userId=xxx
+//     → Quick check: does this canvas have a live organism?
+//
+//   POST { userId, action, ... }
+//     → save          — bind a lens to this canvas (persists to Supabase)
+//     → clear         — remove lens binding
+//     → get_context   — LIVE intelligence from canvas organism graph
+//     → get_rendered  — AI prompt-ready text format
+//
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { buildLiveContext, renderForAI } from '@/lib/neo4j/canvas-intelligence';
+import { findCanvasByWorkflow } from '@/lib/neo4j/canvas-graph';
+
+export const dynamic = 'force-dynamic';
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -26,7 +36,7 @@ const supabaseAdmin = createClient(
   { auth: { persistSession: false, autoRefreshToken: false } },
 );
 
-// ── GET: Load active lens context for this canvas ──
+// ── GET: Quick status check ──
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -40,106 +50,94 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { data: workflow, error: wfErr } = await supabaseAdmin
+    // Check for live canvas organism
+    const canvas = await findCanvasByWorkflow(userId, workflowId);
+
+    // Also check Supabase for lens binding (backward compat)
+    const { data: workflow } = await supabaseAdmin
       .from('canvas_workflows')
       .select('id, meta')
       .eq('id', workflowId)
       .eq('user_id', userId)
       .single();
 
-    if (wfErr || !workflow) {
-      return NextResponse.json(
-        { success: false, error: 'Workflow not found' },
-        { status: 404 },
-      );
-    }
-
-    const meta = (workflow.meta || {}) as Record<string, any>;
+    const meta = (workflow?.meta || {}) as Record<string, any>;
     const lens = meta.lens || null;
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       workflowId,
-      hasLens: !!lens?.lensId,
-      lens: lens
-        ? {
-            lensId: lens.lensId,
-            name: lens.name,
-            depth: lens.depth,
-            purpose: lens.purpose,
-            metrics: lens.metrics || null,
-            narrative: lens.narrative || null,
-            focusTypes: lens.focusTypes || [],
-            boundAt: lens.boundAt,
-          }
-        : null,
+      // Organism status
+      hasOrganism: !!canvas,
+      canvasId: canvas?.canvasId || null,
+      canvasStatus: canvas?.status || null,
+      // Legacy lens binding
+      hasLens: !!lens?.lensId || !!canvas,
+      lens: lens ? {
+        lensId: lens.lensId,
+        name: lens.name,
+        depth: lens.depth,
+        purpose: lens.purpose,
+        boundAt: lens.boundAt,
+      } : null,
     });
+
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
   } catch (err: any) {
     console.error('[GET /api/canvas-workflows/context] Error:', err);
-    return NextResponse.json(
-      { success: false, error: err.message },
-      { status: 500 },
-    );
+    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }
 }
 
-// ── POST: Save / clear / get context ──
+// ── POST: Context operations ──
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { workflowId, userId, action } = body;
+    const { userId, action } = body;
 
-    if (!workflowId || !userId) {
+    if (!userId) {
       return NextResponse.json(
-        { success: false, error: 'workflowId and userId are required' },
+        { success: false, error: 'userId is required' },
         { status: 400 },
       );
     }
 
-    // Fetch current workflow
-    const { data: workflow, error: wfErr } = await supabaseAdmin
-      .from('canvas_workflows')
-      .select('id, meta')
-      .eq('id', workflowId)
-      .eq('user_id', userId)
-      .single();
-
-    if (wfErr || !workflow) {
-      return NextResponse.json(
-        { success: false, error: 'Workflow not found' },
-        { status: 404 },
-      );
-    }
-
-    const currentMeta = (workflow.meta || {}) as Record<string, any>;
-
     switch (action) {
-      // ────────────────────────────────────────────────
-      // Save lens binding to this canvas
-      // ────────────────────────────────────────────────
+      // ══════════════════════════════════════════════════════════
+      // SAVE — Bind lens to canvas (Supabase persistence)
+      // ══════════════════════════════════════════════════════════
       case 'save': {
-        const { lensId, lensProjection } = body;
+        const { workflowId, lensId, lensProjection } = body;
 
-        if (!lensId) {
+        if (!workflowId || !lensId) {
           return NextResponse.json(
-            { success: false, error: 'lensId is required' },
+            { success: false, error: 'workflowId and lensId are required' },
             { status: 400 },
           );
         }
 
-        // Extract a lightweight snapshot from the projection
+        const { data: workflow, error: wfErr } = await supabaseAdmin
+          .from('canvas_workflows')
+          .select('id, meta')
+          .eq('id', workflowId)
+          .eq('user_id', userId)
+          .single();
+
+        if (wfErr || !workflow) {
+          return NextResponse.json(
+            { success: false, error: 'Workflow not found' },
+            { status: 404 },
+          );
+        }
+
+        const currentMeta = (workflow.meta || {}) as Record<string, any>;
         const projection = lensProjection || {};
         const focusTypes = (projection.focus || []).map((t: any) => ({
-          id: t.id,
-          name: t.name,
-          healthScore: t.healthScore,
-          role: t.role,
+          id: t.id, name: t.name, healthScore: t.healthScore, role: t.role,
         }));
         const contextTypes = (projection.context || []).map((t: any) => ({
-          id: t.id,
-          name: t.name,
-          healthScore: t.healthScore,
-          role: t.role,
+          id: t.id, name: t.name, healthScore: t.healthScore, role: t.role,
         }));
 
         const lensData = {
@@ -148,18 +146,12 @@ export async function POST(request: NextRequest) {
           depth: projection.depth || 'connected',
           purpose: projection.purpose || '',
           metrics: projection.metrics || null,
-          narrative: projection.narrative || null,
           focusTypes,
           contextTypes,
           boundAt: new Date().toISOString(),
         };
 
-        const updatedMeta = {
-          ...currentMeta,
-          lens: lensData,
-          // Remove old data_nodes context if it exists
-          context: undefined,
-        };
+        const updatedMeta = { ...currentMeta, lens: lensData, context: undefined };
 
         const { error: updateErr } = await supabaseAdmin
           .from('canvas_workflows')
@@ -170,101 +162,156 @@ export async function POST(request: NextRequest) {
         if (updateErr) throw updateErr;
 
         return NextResponse.json({
-          success: true,
-          lensId,
+          success: true, lensId,
           typeCount: focusTypes.length + contextTypes.length,
           message: `Canvas bound to lens "${lensData.name}"`,
         });
       }
 
-      // ────────────────────────────────────────────────
-      // Clear lens binding
-      // ────────────────────────────────────────────────
+      // ══════════════════════════════════════════════════════════
+      // CLEAR — Remove lens binding
+      // ══════════════════════════════════════════════════════════
       case 'clear': {
-        const updatedMeta = {
-          ...currentMeta,
-          lens: null,
-        };
+        const { workflowId } = body;
+        if (!workflowId) {
+          return NextResponse.json(
+            { success: false, error: 'workflowId is required' },
+            { status: 400 },
+          );
+        }
 
+        const { data: workflow } = await supabaseAdmin
+          .from('canvas_workflows')
+          .select('id, meta')
+          .eq('id', workflowId)
+          .eq('user_id', userId)
+          .single();
+
+        if (!workflow) {
+          return NextResponse.json(
+            { success: false, error: 'Workflow not found' },
+            { status: 404 },
+          );
+        }
+
+        const currentMeta = (workflow.meta || {}) as Record<string, any>;
         const { error: updateErr } = await supabaseAdmin
           .from('canvas_workflows')
-          .update({ meta: updatedMeta })
+          .update({ meta: { ...currentMeta, lens: null } })
           .eq('id', workflowId)
           .eq('user_id', userId);
 
         if (updateErr) throw updateErr;
 
-        return NextResponse.json({
-          success: true,
-          message: 'Lens binding cleared',
-        });
+        return NextResponse.json({ success: true, message: 'Lens binding cleared' });
       }
 
-      // ────────────────────────────────────────────────
-      // Get AI-ready context from the bound lens
-      // ────────────────────────────────────────────────
+      // ══════════════════════════════════════════════════════════
+      // GET_CONTEXT — LIVE intelligence from canvas organism
+      // ══════════════════════════════════════════════════════════
+      //
+      // This is the core API that the AI consumes.
+      // It does NOT read a cached document — it traverses the
+      // live graph via :CANVAS_SCOPE edges and builds a fresh
+      // CanvasIntelligence object on every call.
+      //
       case 'get_context': {
-        const lens = currentMeta.lens;
+        const { workflowId, canvasId: providedCanvasId } = body;
 
-        if (!lens?.lensId) {
+        // Resolve canvasId
+        let canvasId = providedCanvasId;
+        if (!canvasId && workflowId) {
+          const found = await findCanvasByWorkflow(userId, workflowId);
+          canvasId = found?.canvasId;
+        }
+
+        if (!canvasId) {
           return NextResponse.json({
             success: true,
-            hasLens: false,
+            hasOrganism: false,
             context: null,
-            message: 'No lens bound to this canvas',
+            rendered: null,
+            message: 'No canvas organism found. Activate a lens to create one.',
           });
         }
 
-        // Build AI-consumable context from the stored snapshot
-        const focusNames = (lens.focusTypes || []).map((t: any) => t.name);
-        const contextNames = (lens.contextTypes || []).map((t: any) => `${t.name} (${t.role})`);
-        const metrics = lens.metrics || {};
+        // Build LIVE intelligence
+        const intelligence = await buildLiveContext(userId, canvasId);
 
-        const aiContext = {
-          lensId: lens.lensId,
-          lensName: lens.name,
-          depth: lens.depth,
-          purpose: lens.purpose,
-          focusTypes: focusNames,
-          contextTypes: contextNames,
-          metrics: {
-            totalTypes: metrics.totalTypes || 0,
-            totalObjects: metrics.totalObjects || 0,
-            avgHealth: metrics.avgHealth || 0,
-            totalSegments: metrics.totalSegments || 0,
-            totalAnomalies: metrics.totalAnomalies || 0,
-          },
-          narrative: lens.narrative || '',
-        };
-
-        // Build a combined prompt-ready synthesis
-        const synthesis = [
-          `[Lens: ${lens.name} — ${lens.depth} depth]`,
-          lens.purpose ? `Purpose: ${lens.purpose}` : '',
-          `Focus: ${focusNames.join(', ')}`,
-          contextNames.length > 0 ? `Context: ${contextNames.join(', ')}` : '',
-          `Scope: ${metrics.totalTypes || 0} types, ${(metrics.totalObjects || 0).toLocaleString()} objects, ${(metrics.avgHealth * 100).toFixed(0)}% avg health`,
-          '',
-          lens.narrative || '',
-        ]
-          .filter(Boolean)
-          .join('\n');
+        if (!intelligence) {
+          return NextResponse.json({
+            success: true,
+            hasOrganism: false,
+            context: null,
+            rendered: null,
+            message: `Canvas ${canvasId} not found in graph.`,
+          });
+        }
 
         return NextResponse.json({
           success: true,
-          hasLens: true,
-          context: aiContext,
-          synthesis,
-          boundAt: lens.boundAt,
+          hasOrganism: true,
+          canvasId,
+          context: intelligence,
+          computeMs: intelligence.computeMs,
+        });
+      }
+
+      // ══════════════════════════════════════════════════════════
+      // GET_RENDERED — AI prompt-ready text format
+      // ══════════════════════════════════════════════════════════
+      //
+      // Same live query, but returns a structured text block
+      // optimized for injection into the AI system prompt.
+      //
+      case 'get_rendered': {
+        const { workflowId, canvasId: providedCanvasId } = body;
+
+        let canvasId = providedCanvasId;
+        if (!canvasId && workflowId) {
+          const found = await findCanvasByWorkflow(userId, workflowId);
+          canvasId = found?.canvasId;
+        }
+
+        if (!canvasId) {
+          return NextResponse.json({
+            success: true,
+            hasOrganism: false,
+            rendered: null,
+          });
+        }
+
+        const intelligence = await buildLiveContext(userId, canvasId);
+        if (!intelligence) {
+          return NextResponse.json({
+            success: true,
+            hasOrganism: false,
+            rendered: null,
+          });
+        }
+
+        const rendered = renderForAI(intelligence);
+
+        return NextResponse.json({
+          success: true,
+          hasOrganism: true,
+          canvasId,
+          rendered,
+          computeMs: intelligence.computeMs,
+          // Also include the narrative sections separately
+          narrative: intelligence.narrative,
+          pulse: {
+            health: intelligence.pulse.health,
+            momentum: intelligence.pulse.momentum,
+            driftScore: intelligence.pulse.driftScore,
+            driftEvents: intelligence.pulse.driftEvents,
+          },
         });
       }
 
       default:
         return NextResponse.json(
-          {
-            success: false,
-            error: `Unknown action: ${action}. Valid: save, clear, get_context`,
-          },
+          { success: false, error: `Unknown action: ${action}. Valid: save, clear, get_context, get_rendered` },
           { status: 400 },
         );
     }

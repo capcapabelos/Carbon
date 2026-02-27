@@ -1,12 +1,9 @@
 // lib/nodes/index.ts
-// Sistema de definición y registro de nodos
-// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
+// v16.0: Unified registry — 81 external + 8 in-suite = 89 nodes
 
 import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
-// ============================================================================
-// TYPES (re-export para compatibilidad)
-// ============================================================================
+// ── Types ──
 export type {
   INodeTypeDescription,
   INodeProperties as INodeProperty,
@@ -21,204 +18,81 @@ export type {
   NodeConnectionType as ConnectionType,
 } from '@/lib/canvas/types/index';
 
-// ============================================================================
-// TYPE GUARDS (re-export)
-// ============================================================================
-export {
-  isTriggerNode,
-  isExpressionString,
-  getCurrentNodeVersion,
-} from '@/lib/canvas/types/index';
-
-// ============================================================================
-// REGISTRY (re-export)
-// ============================================================================
+export { isTriggerNode, isExpressionString, getCurrentNodeVersion } from '@/lib/canvas/types/index';
 export { NodeRegistry, NodeRegistry as NodeDefinitionRegistry } from '@/lib/canvas/registry';
 
-// ============================================================================
-// APP NODES - NODOS REALES DE APLICACIONES
-// ============================================================================
-
-// Discord
+// ── External node exports (unchanged) ──
 export { discordNode } from './discord';
-
-// Git
 export { gitNode } from './git/Git.node';
-
-// GitHub
 export { githubNode } from './github/Github.node';
-
-// GitLab
 export { gitlabNode } from './gitlab/Gitlab.node';
-
-// Google Calendar
 export { googleCalendarNode } from './googleCalendar/GoogleCalendar.node';
-
-// Dropbox
 export { dropboxNode } from './dropbox/Dropbox.node';
-
-// Facebook
 export { facebookGraphApiNode, facebookTriggerNode } from './facebook';
-
-// Google Sheets
 export { googleSheetsNode, googleSheetsTriggerNode } from './googlesheets';
-
-// Telegram
 export { telegramNode, telegramTriggerNode } from './telegram';
-
-// WhatsApp
 export { whatsappNode, whatsappTriggerNode } from './whatsapp';
-
-// Supabase
 export { supabaseNode } from './supabase';
-
-// YouTube
 export { youtubeNode } from './youtube';
-
-// Notion
 export { notionNode, notionTriggerNode } from './notion';
-
-// Workflow Trigger
 export { workflowTriggerNode } from './workflowTrigger';
-
-// Airtable
 export { airtableNode, airtableTriggerNode } from './airtable';
-
-// Gmail
 export { gmailNode, gmailTriggerNode } from './gmail';
-
-// Shopify
 export { shopifyNode, shopifyTriggerNode } from './shopify';
-
-// Kafka
 export { kafkaNode, kafkaTriggerNode } from './kafka';
-
-// Oracle
 export { oracleSqlNode } from './oracle';
-
-// Redis
 export { redisNode, redisTriggerNode } from './redis';
-
-// Slack
 export { slackNode, slackTriggerNode } from './slack';
-
-// Manual Trigger
 export { manualTriggerNode } from './manualTrigger';
-
-// Postgres
 export { postgresNode, postgresTriggerNode } from './postgres';
-
-// Jira
 export { jiraNode, jiraTriggerNode } from './jira';
-
-// Schedule Trigger
 export { scheduleTriggerNode } from './scheduleTrigger';
-
-// Linear
 export { linearNode, linearTriggerNode } from './linear';
-
-// Mailchimp
 export { mailchimpNode, mailchimpTriggerNode } from './mailchimp';
-
-// Cron
 export { cronNode } from './cron';
-
-// WooCommerce
 export { wooCommerceNode, wooCommerceTriggerNode } from './woocommerce';
-
-// Google BigQuery
 export { googleBigQueryNode } from './googlebigquery';
-
-// Webhook
 export { webhookNode } from './webhook';
-
-// Set (Edit Fields)
 export { setNode } from './set';
-
-// NPM
 export { npmNode } from './npm';
-
-// Function (legacy)
 export { functionNode } from './function';
-
-// Function Item (legacy)
 export { functionItemNode } from './functionItem';
-
-// n8n
 export { n8nNode } from './n8n';
-
-// Microsoft Azure
 export { azureStorageNode } from './azure';
-
-// Microsoft Dynamics CRM
 export { microsoftDynamicsCrmNode } from './dynamics';
-
-// Microsoft Entra ID (Azure AD)
 export { microsoftEntraNode } from './entra';
-
-// Microsoft Excel 365
 export { microsoftExcelNode } from './excel';
-
-// Microsoft Graph Security
 export { microsoftGraphSecurityNode } from './graphSecurity';
-
-// Microsoft OneDrive
 export { microsoftOneDriveNode, microsoftOneDriveTriggerNode } from './onedrive';
-
-// Microsoft Outlook
 export { microsoftOutlookNode, microsoftOutlookTriggerNode } from './outlook';
-
-// Microsoft SharePoint
 export { microsoftSharePointNode } from './microsoft-sharepoint';
-
-// Microsoft SQL
 export { microsoftSqlNode } from './microsoft-sql';
-
-// Microsoft Teams
 export { microsoftTeamsNode, microsoftTeamsTriggerNode } from './microsoft-teams';
-
-// Microsoft To Do
 export { microsoftToDoNode } from './microsoft-todo';
-
-// 🆕 Code (JavaScript/Python)
 export { codeNode } from './code';
-
-// 🆕 LangChain Code
 export { langChainCodeNode } from './langchain-code';
-
-// 🆕 MySQL
 export { mySqlNode } from './mysql';
-
-// 🆕 AWS DynamoDB
 export { awsDynamoDbNode } from './dynamodb';
-
-// 🆕 Box
 export { boxNode, boxTriggerNode } from './box';
-
-// 🆕 Cloudflare
 export { cloudflareNode } from './cloudflare';
-
-// 🆕 HubSpot
 export { hubspotNode, hubspotTriggerNode } from './hubspot';
-
-// 🆕 Salesforce
 export { salesforceNode, salesforceTriggerNode } from './salesforce';
-
-// 🆕 QuickBooks
 export { quickBooksNode } from './quickbooks';
-
-// 🆕 Figma
 export { figmaTriggerNode } from './figma';
 
-// ============================================================================
-// CREDENTIALS
-// ============================================================================
+// ── In-Suite node exports ──
+export {
+  twinQueryNode, twinWriteNode,
+  canvasTriggerNode, decisionGateNode,
+  dataTableNode,
+  alertNode, eventLogNode, reportNode,
+  inSuiteNodes, IN_SUITE_NODE_NAMES, inSuiteNodesByName,
+} from './insuite';
+
+// ── Credentials ──
 export * from './credentials';
 
-// ============================================================================
-// APP NODES ARRAY (para importar en NodeRegistry)
-// ============================================================================
-
+// ── App nodes array (imports for construction) ──
 import { discordNode } from './discord';
 import { gitNode } from './git/Git.node';
 import { githubNode } from './github/Github.node';
@@ -255,7 +129,6 @@ import { npmNode } from './npm';
 import { functionNode } from './function';
 import { functionItemNode } from './functionItem';
 import { n8nNode } from './n8n';
-// Microsoft imports
 import { azureStorageNode } from './azure';
 import { microsoftDynamicsCrmNode } from './dynamics';
 import { microsoftEntraNode } from './entra';
@@ -267,148 +140,78 @@ import { microsoftSharePointNode } from './microsoft-sharepoint';
 import { microsoftSqlNode } from './microsoft-sql';
 import { microsoftTeamsNode, microsoftTeamsTriggerNode } from './microsoft-teams';
 import { microsoftToDoNode } from './microsoft-todo';
-// 🆕 Code nodes imports v13
 import { codeNode } from './code';
 import { langChainCodeNode } from './langchain-code';
-// 🆕 MySQL & AWS DynamoDB imports v14
 import { mySqlNode } from './mysql';
 import { awsDynamoDbNode } from './dynamodb';
-// 🆕 Box, Cloudflare, HubSpot, Salesforce, QuickBooks, Figma imports v15
 import { boxNode, boxTriggerNode } from './box';
 import { cloudflareNode } from './cloudflare';
 import { hubspotNode, hubspotTriggerNode } from './hubspot';
 import { salesforceNode, salesforceTriggerNode } from './salesforce';
 import { quickBooksNode } from './quickbooks';
 import { figmaTriggerNode } from './figma';
+import { inSuiteNodes } from './insuite';
 
-/**
- * Array con todos los nodos de aplicaciones reales
- * Total: 81 nodos (+9 Box, Cloudflare, HubSpot, Salesforce, QuickBooks, Figma v15)
- */
+/** External app nodes (81) */
 export const appNodes: INodeTypeDescription[] = [
-  // Communication (12)
   discordNode,
-  telegramNode,
-  telegramTriggerNode,
-  whatsappNode,
-  whatsappTriggerNode,
-  gmailNode,
-  gmailTriggerNode,
-  slackNode,
-  slackTriggerNode,
-  microsoftTeamsNode,
-  microsoftTeamsTriggerNode,
-  
-  // Development (15) - 🆕 +2 Code nodes
-  gitNode,
-  githubNode,
-  gitlabNode,
-  kafkaNode,
-  kafkaTriggerNode,
-  postgresNode,
-  postgresTriggerNode,
-  jiraNode,
-  jiraTriggerNode,
-  npmNode,
-  functionNode,
-  functionItemNode,
-  n8nNode,
-  codeNode,
-  langChainCodeNode,
-  
-  // Productivity (14) - 🆕 +1 Figma
+  telegramNode, telegramTriggerNode,
+  whatsappNode, whatsappTriggerNode,
+  gmailNode, gmailTriggerNode,
+  slackNode, slackTriggerNode,
+  microsoftTeamsNode, microsoftTeamsTriggerNode,
+  gitNode, githubNode, gitlabNode,
+  kafkaNode, kafkaTriggerNode,
+  postgresNode, postgresTriggerNode,
+  jiraNode, jiraTriggerNode,
+  npmNode, functionNode, functionItemNode, n8nNode,
+  codeNode, langChainCodeNode,
   googleCalendarNode,
-  notionNode,
-  notionTriggerNode,
-  linearNode,
-  linearTriggerNode,
+  notionNode, notionTriggerNode,
+  linearNode, linearTriggerNode,
   microsoftExcelNode,
-  microsoftOutlookNode,
-  microsoftOutlookTriggerNode,
-  microsoftEntraNode,
-  microsoftDynamicsCrmNode,
-  microsoftGraphSecurityNode,
-  microsoftToDoNode,
-  figmaTriggerNode,            // 🆕 NUEVO
-  
-  // Data & Storage (20) - 🆕 +2 Box, Cloudflare
+  microsoftOutlookNode, microsoftOutlookTriggerNode,
+  microsoftEntraNode, microsoftDynamicsCrmNode,
+  microsoftGraphSecurityNode, microsoftToDoNode,
+  figmaTriggerNode,
   dropboxNode,
-  googleSheetsNode,
-  googleSheetsTriggerNode,
+  googleSheetsNode, googleSheetsTriggerNode,
   supabaseNode,
-  airtableNode,
-  airtableTriggerNode,
+  airtableNode, airtableTriggerNode,
   oracleSqlNode,
-  redisNode,
-  redisTriggerNode,
+  redisNode, redisTriggerNode,
   googleBigQueryNode,
   azureStorageNode,
-  microsoftOneDriveNode,
-  microsoftOneDriveTriggerNode,
-  microsoftSharePointNode,
-  microsoftSqlNode,
-  mySqlNode,
-  awsDynamoDbNode,
-  boxNode,                     // 🆕 NUEVO
-  boxTriggerNode,              // 🆕 NUEVO
-  cloudflareNode,              // 🆕 NUEVO
-  
-  // Marketing & Content (5)
-  facebookGraphApiNode,
-  facebookTriggerNode,
+  microsoftOneDriveNode, microsoftOneDriveTriggerNode,
+  microsoftSharePointNode, microsoftSqlNode,
+  mySqlNode, awsDynamoDbNode,
+  boxNode, boxTriggerNode,
+  cloudflareNode,
+  facebookGraphApiNode, facebookTriggerNode,
   youtubeNode,
-  mailchimpNode,
-  mailchimpTriggerNode,
-  
-  // Sales & CRM (10) - 🆕 +6 HubSpot, Salesforce, QuickBooks
-  shopifyNode,
-  shopifyTriggerNode,
-  wooCommerceNode,
-  wooCommerceTriggerNode,
-  hubspotNode,                 // 🆕 NUEVO
-  hubspotTriggerNode,          // 🆕 NUEVO
-  salesforceNode,              // 🆕 NUEVO
-  salesforceTriggerNode,       // 🆕 NUEVO
-  quickBooksNode,              // 🆕 NUEVO
-  
-  // Core Nodes (6)
-  workflowTriggerNode,
-  manualTriggerNode,
-  scheduleTriggerNode,
-  cronNode,
-  webhookNode,
-  setNode,
+  mailchimpNode, mailchimpTriggerNode,
+  shopifyNode, shopifyTriggerNode,
+  wooCommerceNode, wooCommerceTriggerNode,
+  hubspotNode, hubspotTriggerNode,
+  salesforceNode, salesforceTriggerNode,
+  quickBooksNode,
+  workflowTriggerNode, manualTriggerNode,
+  scheduleTriggerNode, cronNode,
+  webhookNode, setNode,
 ];
 
-/**
- * Mapa de nodos por nombre
- */
-export const appNodesByName: Record<string, INodeTypeDescription> = Object.fromEntries(
-  appNodes.map(node => [node.name, node])
-);
+/** ALL nodes — external + in-suite (89) */
+export const allNodes: INodeTypeDescription[] = [...appNodes, ...inSuiteNodes];
 
-/**
- * Lista de nombres de nodos de apps
- */
-export const appNodeNames = appNodes.map(node => node.name);
+/** Lookup maps */
+export const appNodesByName: Record<string, INodeTypeDescription> = Object.fromEntries(appNodes.map(n => [n.name, n]));
+export const allNodesByName: Record<string, INodeTypeDescription> = Object.fromEntries(allNodes.map(n => [n.name, n]));
+export const appNodeNames = appNodes.map(n => n.name);
+export const allNodeNames = allNodes.map(n => n.name);
 
-/**
- * Verificar si un nodo es de una app real
- */
-export function isAppNode(nodeName: string): boolean {
-  return appNodeNames.includes(nodeName);
-}
-
-/**
- * Obtener un nodo de app por nombre
- */
-export function getAppNode(nodeName: string): INodeTypeDescription | undefined {
-  return appNodesByName[nodeName];
-}
-
-// ============================================================================
-// ESTADÍSTICAS
-// ============================================================================
+export function isAppNode(name: string): boolean { return appNodeNames.includes(name); }
+export function getAppNode(name: string): INodeTypeDescription | undefined { return appNodesByName[name]; }
+export function getNode(name: string): INodeTypeDescription | undefined { return allNodesByName[name]; }
 
 export const appNodesStats = {
   total: appNodes.length,

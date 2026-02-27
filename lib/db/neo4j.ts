@@ -1,11 +1,18 @@
 // lib/db/neo4j.ts
 /**
- * Neo4j Aura Driver v2.0 — Singleton + Schema for Graph Engineering
+ * Neo4j Aura Driver v2.2 — Singleton + Schema for Graph Engineering
  *
- * v2.0: Extended schema for Digital Twin graph engineering paradigm.
- * Backbone layer: User, ObjectType, Net
- * Extracted layer: Segment, Property, LinkPattern, Anomaly, CrossBridge, DataSource
- * Computed properties live directly on nodes (hubScore, communityId, etc.)
+ * GRAPH LAYERS:
+ *
+ *   BACKBONE:    :User, :ObjectType, :Net
+ *   EXTRACTED:   :Segment, :Property, :LinkPattern, :Anomaly, :CrossBridge, :DataSource
+ *   COMPUTED:    hubScore, bridgeScore, communityId, healthScore, etc.
+ *   LENS:        :Lens -[:LENS_FOCUS]-> :ObjectType
+ *   CANVAS (v2.2):
+ *     :Canvas          — living sub-organism per workflow
+ *     :CanvasPulse     — periodic heartbeat snapshot
+ *     :CANVAS_SCOPE    — observation edges (not copies — pointers to twin)
+ *     :PULSE_PREV      — linked list for pulse history
  *
  * ENVIRONMENT VARIABLES:
  *   NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD, NEO4J_DATABASE
@@ -125,103 +132,91 @@ export async function checkNeo4jHealth(): Promise<{
 }
 
 // ============================================================================
-// SCHEMA v2.0 — Backbone + Extracted Layer + Computed Properties
+// SCHEMA v2.4 — Full Graph Engineering + Canvas Organism + Capability Organism
 // ============================================================================
 //
-// GRAPH LAYERS:
+// CAPABILITY ORGANISM (v2.4):
+//   The AI's knowledge of WHAT IT CAN DO, stored as a navigable graph.
+//   Indexed automatically from INodeTypeDescription definitions.
 //
-//   BACKBONE (synced by Neo4jSyncWorker):
-//     :User, :ObjectType, :Net
-//     :ObjectType -[:RELATES_TO]-> :ObjectType
-//     :User -[:OWNS]-> :ObjectType
+//   :CapabilityDomain { name, intent, description, patterns[] }
+//      ↓ :HAS_NODE
+//   :NodeCapability { name, displayName, version, category, isInSuite, patterns[], credentialType }
+//      ↓ :HAS_ACTION
+//   :NodeAction { name, displayName, type, intent, resource, sideEffect, complexity }
+//      ↓ :HAS_SIGNATURE
+//   :ActionSignature { solves[], requires[], produces[], composableWith[] }
 //
-//   EXTRACTED (materialized by GraphExtractionEngine from real facet data):
-//     :Segment     — real population segments from populationAnalysis.segments
-//     :Property    — key schema properties from schemaAnalysis.columns/properties
-//     :LinkPattern — real link patterns from relationshipTopology.linkTypes
-//     :Anomaly     — detected anomalies from populationAnalysis.anomalies
-//     :CrossBridge — cross-domain connections from crossTypeContext.relatedTypes
-//     :DataSource  — data lineage from dataLineage
-//
-//   COMPUTED (calculated by GraphComputeEngine, pure Cypher, 0 AI):
-//     On :ObjectType: hubScore, bridgeScore, communityId, influenceScore,
-//                     healthScore, riskScore, clusterDensity
-//     On :User:       graphVitals (total metrics)
-//
-//   LENS (projections for Canvas, managed by GraphLensEngine):
-//     :Lens           — live projection config (depth, purpose, filters)
-//     :Lens -[:LENS_FOCUS]-> :ObjectType (focal points of the projection)
+//   Cross-edges:
+//     (:NodeAction)-[:COMPOSES_WITH]->(:NodeAction)   — learned composition patterns
+//     (:NodeCapability)-[:POWERED_BY]->(:Canvas)       — in-suite nodes powered by organism
 //
 // ============================================================================
 
 export async function ensureNeo4jSchema(): Promise<void> {
   const session = getNeo4jSession('WRITE');
   try {
-    // ── BACKBONE CONSTRAINTS ──
-    await session.run(
-      'CREATE CONSTRAINT user_id_unique IF NOT EXISTS FOR (u:User) REQUIRE u.id IS UNIQUE',
-    );
-    await session.run(
-      'CREATE CONSTRAINT ot_id_unique IF NOT EXISTS FOR (ot:ObjectType) REQUIRE ot.id IS UNIQUE',
-    );
-    await session.run(
-      'CREATE CONSTRAINT net_id_unique IF NOT EXISTS FOR (n:Net) REQUIRE n.id IS UNIQUE',
-    );
+    // ── BACKBONE ──
+    await session.run('CREATE CONSTRAINT user_id_unique IF NOT EXISTS FOR (u:User) REQUIRE u.id IS UNIQUE');
+    await session.run('CREATE CONSTRAINT ot_id_unique IF NOT EXISTS FOR (ot:ObjectType) REQUIRE ot.id IS UNIQUE');
+    await session.run('CREATE CONSTRAINT net_id_unique IF NOT EXISTS FOR (n:Net) REQUIRE n.id IS UNIQUE');
+    await session.run('CREATE INDEX ot_user_idx IF NOT EXISTS FOR (ot:ObjectType) ON (ot.userId)');
+    await session.run('CREATE INDEX net_user_idx IF NOT EXISTS FOR (n:Net) ON (n.userId)');
 
-    // ── BACKBONE INDEXES ──
-    await session.run(
-      'CREATE INDEX ot_user_idx IF NOT EXISTS FOR (ot:ObjectType) ON (ot.userId)',
-    );
-    await session.run(
-      'CREATE INDEX net_user_idx IF NOT EXISTS FOR (n:Net) ON (n.userId)',
-    );
+    // ── EXTRACTED ──
+    await session.run('CREATE INDEX seg_user_idx IF NOT EXISTS FOR (s:Segment) ON (s.userId)');
+    await session.run('CREATE INDEX seg_parent_idx IF NOT EXISTS FOR (s:Segment) ON (s.parentTypeId)');
+    await session.run('CREATE INDEX prop_user_idx IF NOT EXISTS FOR (p:Property) ON (p.userId)');
+    await session.run('CREATE INDEX prop_parent_idx IF NOT EXISTS FOR (p:Property) ON (p.parentTypeId)');
+    await session.run('CREATE INDEX lp_user_idx IF NOT EXISTS FOR (lp:LinkPattern) ON (lp.userId)');
+    await session.run('CREATE INDEX anom_user_idx IF NOT EXISTS FOR (a:Anomaly) ON (a.userId)');
+    await session.run('CREATE INDEX cb_user_idx IF NOT EXISTS FOR (cb:CrossBridge) ON (cb.userId)');
+    await session.run('CREATE INDEX ds_user_idx IF NOT EXISTS FOR (ds:DataSource) ON (ds.userId)');
 
-    // ── EXTRACTED LAYER INDEXES ──
-    // userId for tenant isolation, parentTypeId for fast traversal to parent ObjectType
-    await session.run(
-      'CREATE INDEX seg_user_idx IF NOT EXISTS FOR (s:Segment) ON (s.userId)',
-    );
-    await session.run(
-      'CREATE INDEX seg_parent_idx IF NOT EXISTS FOR (s:Segment) ON (s.parentTypeId)',
-    );
-    await session.run(
-      'CREATE INDEX prop_user_idx IF NOT EXISTS FOR (p:Property) ON (p.userId)',
-    );
-    await session.run(
-      'CREATE INDEX prop_parent_idx IF NOT EXISTS FOR (p:Property) ON (p.parentTypeId)',
-    );
-    await session.run(
-      'CREATE INDEX lp_user_idx IF NOT EXISTS FOR (lp:LinkPattern) ON (lp.userId)',
-    );
-    await session.run(
-      'CREATE INDEX anom_user_idx IF NOT EXISTS FOR (a:Anomaly) ON (a.userId)',
-    );
-    await session.run(
-      'CREATE INDEX cb_user_idx IF NOT EXISTS FOR (cb:CrossBridge) ON (cb.userId)',
-    );
-    await session.run(
-      'CREATE INDEX ds_user_idx IF NOT EXISTS FOR (ds:DataSource) ON (ds.userId)',
-    );
+    // ── COMPUTED ──
+    await session.run('CREATE INDEX ot_community_idx IF NOT EXISTS FOR (ot:ObjectType) ON (ot.communityId)');
+    await session.run('CREATE INDEX ot_hub_idx IF NOT EXISTS FOR (ot:ObjectType) ON (ot.hubScore)');
 
-    // ── COMPUTED PROPERTY INDEXES ──
-    // For graph queries: "find hubs", "find my community", "sort by health"
-    await session.run(
-      'CREATE INDEX ot_community_idx IF NOT EXISTS FOR (ot:ObjectType) ON (ot.communityId)',
-    );
-    await session.run(
-      'CREATE INDEX ot_hub_idx IF NOT EXISTS FOR (ot:ObjectType) ON (ot.hubScore)',
-    );
+    // ── LENS ──
+    await session.run('CREATE INDEX lens_user_idx IF NOT EXISTS FOR (l:Lens) ON (l.userId)');
+    await session.run('CREATE CONSTRAINT lens_id_unique IF NOT EXISTS FOR (l:Lens) REQUIRE l.id IS UNIQUE');
 
-    // ── LENS INDEXES ──
-    // For canvas projections: fast lens lookup by user and by id
-    await session.run(
-      'CREATE INDEX lens_user_idx IF NOT EXISTS FOR (l:Lens) ON (l.userId)',
-    );
-    await session.run(
-      'CREATE CONSTRAINT lens_id_unique IF NOT EXISTS FOR (l:Lens) REQUIRE l.id IS UNIQUE',
-    );
+    // ── CANVAS ORGANISM (v2.2) ──
+    await session.run('CREATE CONSTRAINT canvas_id_unique IF NOT EXISTS FOR (c:Canvas) REQUIRE c.id IS UNIQUE');
+    await session.run('CREATE INDEX canvas_user_idx IF NOT EXISTS FOR (c:Canvas) ON (c.userId)');
+    await session.run('CREATE INDEX canvas_wf_idx IF NOT EXISTS FOR (c:Canvas) ON (c.workflowId)');
+    await session.run('CREATE CONSTRAINT pulse_id_unique IF NOT EXISTS FOR (cp:CanvasPulse) REQUIRE cp.id IS UNIQUE');
+    await session.run('CREATE INDEX pulse_canvas_idx IF NOT EXISTS FOR (cp:CanvasPulse) ON (cp.canvasId)');
 
-    logger.info('🔵 Neo4j schema v2.0 ensured (backbone + extracted + computed + lens)');
+    // ── CAPABILITY ORGANISM (v2.4) ──
+    // Domains: ~8 high-level capability clusters
+    await session.run('CREATE CONSTRAINT capdomain_name_unique IF NOT EXISTS FOR (cd:CapabilityDomain) REQUIRE cd.name IS UNIQUE');
+
+    // NodeCapability: one per INodeTypeDescription (89 nodes)
+    await session.run('CREATE CONSTRAINT nodecap_name_unique IF NOT EXISTS FOR (nc:NodeCapability) REQUIRE nc.name IS UNIQUE');
+    await session.run('CREATE INDEX nodecap_domain_idx IF NOT EXISTS FOR (nc:NodeCapability) ON (nc.domain)');
+    await session.run('CREATE INDEX nodecap_category_idx IF NOT EXISTS FOR (nc:NodeCapability) ON (nc.category)');
+
+    // NodeAction: one per resource×operation combo (hundreds)
+    await session.run('CREATE CONSTRAINT nodeaction_id_unique IF NOT EXISTS FOR (na:NodeAction) REQUIRE na.actionId IS UNIQUE');
+    await session.run('CREATE INDEX nodeaction_type_idx IF NOT EXISTS FOR (na:NodeAction) ON (na.type)');
+    await session.run('CREATE INDEX nodeaction_sideeffect_idx IF NOT EXISTS FOR (na:NodeAction) ON (na.sideEffect)');
+
+    // ActionSignature: capability metadata for AI traversal
+    await session.run('CREATE CONSTRAINT actsig_id_unique IF NOT EXISTS FOR (as:ActionSignature) REQUIRE as.sigId IS UNIQUE');
+
+    // Full-text index for AI semantic search across capabilities
+    // This lets AI search "send notification" and find relevant actions across all domains
+    try {
+      await session.run(`
+        CREATE FULLTEXT INDEX capability_search IF NOT EXISTS
+        FOR (na:NodeAction) ON EACH [na.displayName, na.intent, na.resource]
+      `);
+    } catch (e) {
+      // Fulltext index may already exist with different config — safe to skip
+    }
+
+    logger.info('🔵 Neo4j schema v2.4 ensured (backbone + extracted + computed + lens + canvas + capability)');
   } finally {
     await session.close();
   }

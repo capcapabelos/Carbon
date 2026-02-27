@@ -1,0 +1,56 @@
+// lib/nodes/insuite/dataTable/DataTable.node.ts
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
+
+export const dataTableNode: INodeTypeDescription = {
+  displayName: 'Data Table',
+  name: 'dataTable',
+  icon: 'file:dataTable.svg',
+  group: ['transform'],
+  version: [1],
+  subtitle: '={{$parameter["operation"]}}',
+  description: 'Native in-app data storage — insert, query, update, delete without external databases',
+  defaults: { name: 'Data Table' },
+  inputs: ['main'],
+  outputs: ['main'],
+  usableAsTool: true,
+  credentials: [],
+  properties: [
+    {
+      displayName: 'Operation',
+      name: 'operation',
+      type: 'options',
+      noDataExpression: true,
+      options: [
+        { name: 'Insert Rows', value: 'insert', description: 'Add rows to a table', action: 'Insert rows' },
+        { name: 'Get Row', value: 'get', description: 'Retrieve a row by ID', action: 'Get a row' },
+        { name: 'Get Many', value: 'getAll', description: 'Retrieve rows with filters', action: 'Get many rows' },
+        { name: 'Update Row', value: 'update', description: 'Update an existing row', action: 'Update a row' },
+        { name: 'Upsert Row', value: 'upsert', description: 'Insert or update based on key', action: 'Upsert a row' },
+        { name: 'Delete Row', value: 'delete', description: 'Delete a row by ID or condition', action: 'Delete a row' },
+        { name: 'Create Table', value: 'createTable', description: 'Create a new data table', action: 'Create a table' },
+        { name: 'List Tables', value: 'listTables', description: 'List all data tables', action: 'List tables' },
+      ],
+      default: 'insert',
+    },
+    { displayName: 'Table Name', name: 'tableName', type: 'string', default: '', required: true,
+      displayOptions: { show: { operation: ['insert', 'get', 'getAll', 'update', 'upsert', 'delete'] } } },
+    { displayName: 'Data', name: 'data', type: 'json', default: '{}',
+      displayOptions: { show: { operation: ['insert', 'update', 'upsert'] } } },
+    { displayName: 'Row ID', name: 'rowId', type: 'string', default: '',
+      displayOptions: { show: { operation: ['get', 'update', 'delete'] } } },
+    { displayName: 'Filters', name: 'filters', type: 'collection', placeholder: 'Add Filter', default: {},
+      displayOptions: { show: { operation: ['getAll', 'delete'] } },
+      options: [
+        { displayName: 'Where', name: 'where', type: 'string', default: '', placeholder: 'field = value' },
+        { displayName: 'Order By', name: 'orderBy', type: 'string', default: '' },
+        { displayName: 'Limit', name: 'limit', type: 'number', default: 100 },
+      ] },
+    { displayName: 'Schema', name: 'schema', type: 'json', default: '{}',
+      displayOptions: { show: { operation: ['createTable'] } } },
+  ],
+  codex: {
+    categories: ['Core Nodes'],
+    subcategories: { 'Core Nodes': ['Data & Storage'] },
+    alias: ['table', 'database', 'store', 'crud', 'native', 'internal'],
+  },
+};

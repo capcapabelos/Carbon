@@ -1,0 +1,61 @@
+// lib/nodes/insuite/decisionGate/DecisionGate.node.ts
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
+
+export const decisionGateNode: INodeTypeDescription = {
+  displayName: 'Decision Gate',
+  name: 'decisionGate',
+  icon: 'file:decisionGate.svg',
+  group: ['transform'],
+  version: [1],
+  subtitle: '={{$parameter["gateType"]}}',
+  description: 'Route workflow based on live twin state — health thresholds, risk levels, anomalies, or human approval',
+  defaults: { name: 'Decision Gate' },
+  inputs: ['main'],
+  outputs: ['main', 'main'],
+  outputNames: ['Pass', 'Block'],
+  credentials: [],
+  properties: [
+    {
+      displayName: 'Gate Type',
+      name: 'gateType',
+      type: 'options',
+      noDataExpression: true,
+      options: [
+        { name: 'Health Threshold', value: 'healthThreshold', description: 'Route based on health score of a type or scope', action: 'Gate by health threshold' },
+        { name: 'Risk Gate', value: 'riskGate', description: 'Block if risk exceeds threshold', action: 'Gate by risk level' },
+        { name: 'Anomaly Gate', value: 'anomalyGate', description: 'Route based on anomaly presence/severity', action: 'Gate by anomalies' },
+        { name: 'Drift Gate', value: 'driftGate', description: 'Route based on drift score', action: 'Gate by drift' },
+        { name: 'Human Approval', value: 'humanApproval', description: 'Pause and wait for human approval', action: 'Wait for human approval' },
+        { name: 'Custom Expression', value: 'custom', description: 'Custom condition on twin data', action: 'Custom condition gate' },
+      ],
+      default: 'healthThreshold',
+    },
+    { displayName: 'Threshold', name: 'threshold', type: 'number', default: 50,
+      displayOptions: { show: { gateType: ['healthThreshold', 'riskGate', 'driftGate'] } },
+      description: 'Percentage threshold. Above = Pass, Below = Block' },
+    { displayName: 'Target Type', name: 'targetType', type: 'string', default: '',
+      displayOptions: { show: { gateType: ['healthThreshold', 'riskGate', 'anomalyGate'] } },
+      placeholder: 'e.g. Individual_Bird (empty = full scope)' },
+    { displayName: 'Min Severity', name: 'minSeverity', type: 'options',
+      displayOptions: { show: { gateType: ['anomalyGate'] } },
+      options: [
+        { name: 'Any', value: 'low' }, { name: 'Medium+', value: 'medium' },
+        { name: 'High+', value: 'high' }, { name: 'Critical', value: 'critical' },
+      ], default: 'medium' },
+    { displayName: 'Timeout (minutes)', name: 'timeout', type: 'number', default: 0,
+      displayOptions: { show: { gateType: ['humanApproval'] } } },
+    { displayName: 'Expression', name: 'expression', type: 'string', typeOptions: { rows: 3 }, default: '',
+      displayOptions: { show: { gateType: ['custom'] } },
+      placeholder: 'e.g. $twin.health > 0.5 && $twin.anomalyCount === 0' },
+    { displayName: 'Options', name: 'options', type: 'collection', placeholder: 'Add Option', default: {},
+      options: [
+        { displayName: 'Log Decision', name: 'logDecision', type: 'boolean', default: true },
+        { displayName: 'Notify on Block', name: 'notifyOnBlock', type: 'boolean', default: false },
+      ] },
+  ],
+  codex: {
+    categories: ['Core Nodes'],
+    subcategories: { 'Core Nodes': ['Flow'] },
+    alias: ['gate', 'approval', 'threshold', 'health-check', 'risk-check', 'guard'],
+  },
+};

@@ -1,13 +1,13 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/canvas/WorkflowsTab.tsx — v7.0
+// components/workspace/tabs/canvas/WorkflowsTab.tsx — v8.0
 //
 // Multi-instance canvas management with Palantir Foundry aesthetic.
 // Fully theme-aware (light/dark via ws- design tokens).
 // Home / Explore / Editor views with elevated toolbar.
 //
-// v7.0: Full Lens integration — LensCommandCenter (wizard),
-//        LensHeartbeat (always-visible pulse in editor bar),
-//        LensDock (persistent companion panel with Scope/Expand/Changes).
+// v8.0: Canvas Organism integration. Each canvas instance is a living
+//        sub-organism in Neo4j. Lens defines what it observes.
+//        Pulse-driven heartbeat with drift detection.
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
@@ -181,6 +181,19 @@ export default function WorkflowsTab() {
   const [hasLensChanges, setHasLensChanges] = useState(false);
   const isNewlyCreated = useRef(false);
 
+  // ── 🧬 Canvas Organism State ──
+  const [canvasId, setCanvasId] = useState<string | null>(null);
+  const [canvasPulse, setCanvasPulse] = useState<{
+    health: number;
+    risk: number;
+    objectCount: number;
+    anomalyCount: number;
+    typeCount: number;
+    momentum: 'improving' | 'stable' | 'declining';
+    driftScore: number;
+    driftEvents: any[];
+  } | null>(null);
+
   // ── Persist ──
   useEffect(() => {
     saveNav({ view, homeTab, activeWorkflowId: activeWorkflow?.id || null });
@@ -279,6 +292,15 @@ export default function WorkflowsTab() {
   }, []);
 
   const handleBack = useCallback(() => {
+    // Deactivate canvas organism (non-blocking)
+    if (canvasId && userId) {
+      fetch('/api/model/canvas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, action: 'deactivate', canvasId }),
+      }).catch(() => {});
+    }
+
     setView('home');
     setActiveWorkflow(null);
     setWorkflowName('');
@@ -287,8 +309,10 @@ export default function WorkflowsTab() {
     setActiveLensMetrics(null);
     setIsDockOpen(false);
     setHasLensChanges(false);
+    setCanvasId(null);
+    setCanvasPulse(null);
     loadWorkflows();
-  }, [loadWorkflows]);
+  }, [loadWorkflows, canvasId, userId]);
 
   const handleArchive = useCallback(async (wf: CanvasWorkflow, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -308,7 +332,7 @@ export default function WorkflowsTab() {
     setShowLensCenter(false);
   }, []);
 
-  const handleLensActivate = useCallback((lensId: string, projection: any) => {
+  const handleLensActivate = useCallback(async (lensId: string, projection: any) => {
     setActiveLensId(lensId);
     setActiveLensName(projection.name);
     setActiveLensMetrics({
@@ -319,8 +343,43 @@ export default function WorkflowsTab() {
     setShowLensCenter(false);
     setHasLensChanges(false);
 
-    // Persist lens to workflow context
-    if (activeWorkflow) {
+    // ── 🧬 Materialize Canvas Organism ──
+    if (activeWorkflow && userId) {
+      try {
+        const res = await fetch('/api/model/canvas', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId,
+            action: 'materialize',
+            workflowId: activeWorkflow.id,
+            lensId,
+            name: projection.name || activeWorkflow.name,
+          }),
+        });
+        const data = await res.json();
+        if (data.success && data.canvasId) {
+          setCanvasId(data.canvasId);
+          // Set initial pulse from organism
+          if (data.organism?.pulse) {
+            setCanvasPulse({
+              health: data.organism.pulse.health,
+              risk: data.organism.pulse.risk,
+              objectCount: data.organism.pulse.objectCount,
+              anomalyCount: data.organism.pulse.anomalyCount,
+              typeCount: data.organism.pulse.typeCount,
+              momentum: data.organism.pulse.momentum,
+              driftScore: data.organism.pulse.driftScore,
+              driftEvents: data.organism.pulse.driftEvents || [],
+            });
+          }
+          console.log('[WorkflowsTab] Canvas organism materialized:', data.canvasId);
+        }
+      } catch (err) {
+        console.error('[WorkflowsTab] Canvas materialize failed:', err);
+      }
+
+      // Also persist lens to workflow context
       fetch('/api/canvas-workflows/context', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -358,27 +417,138 @@ export default function WorkflowsTab() {
       });
     }
     if (projection.name) setActiveLensName(projection.name);
-  }, []);
 
-  // ── 🔎 Periodic diff check (every 60s when lens is active) ──
+    // Sync canvas scope after lens dock changes
+    if (canvasId && userId) {
+      fetch('/api/model/canvas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, action: 'sync_scope', canvasId }),
+      }).then(res => res.json()).then(data => {
+        if (data.hasChanges) {
+          // Refresh pulse after scope change
+          return fetch('/api/model/canvas', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId, action: 'pulse', canvasId }),
+          });
+        }
+      }).then(res => res?.json()).then(data => {
+        if (data?.pulse) {
+          setCanvasPulse({
+            health: data.pulse.health,
+            risk: data.pulse.risk,
+            objectCount: data.pulse.objectCount,
+            anomalyCount: data.pulse.anomalyCount,
+            typeCount: data.pulse.typeCount,
+            momentum: data.pulse.momentum,
+            driftScore: data.pulse.driftScore,
+            driftEvents: data.pulse.driftEvents || [],
+          });
+        }
+      }).catch(() => {});
+    }
+  }, [canvasId, userId]);
+
+  // ── 🧬 Canvas activation: when entering editor with existing canvas ──
   useEffect(() => {
-    if (!activeLensId || !userId) return;
-    const checkDiff = async () => {
+    if (view !== 'editor' || !activeWorkflow || !userId || canvasId) return;
+    let cancelled = false;
+
+    const tryActivate = async () => {
       try {
-        const res = await fetch('/api/model/lens', {
+        // Check if a canvas organism exists for this workflow
+        const res = await fetch('/api/model/canvas', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, action: 'diff', lensId: activeLensId }),
+          body: JSON.stringify({ userId, action: 'find', workflowId: activeWorkflow.id }),
         });
         const data = await res.json();
-        setHasLensChanges(data.hasChanges || false);
+        if (cancelled) return;
+
+        if (data.exists && data.canvasId) {
+          // Activate existing canvas
+          const actRes = await fetch('/api/model/canvas', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId, action: 'activate', canvasId: data.canvasId }),
+          });
+          const actData = await actRes.json();
+          if (cancelled) return;
+
+          if (actData.success && actData.organism) {
+            const org = actData.organism;
+            setCanvasId(org.id);
+            setActiveLensId(org.lensId);
+            setActiveLensName(org.name);
+            if (org.pulse) {
+              setCanvasPulse({
+                health: org.pulse.health,
+                risk: org.pulse.risk,
+                objectCount: org.pulse.objectCount,
+                anomalyCount: org.pulse.anomalyCount,
+                typeCount: org.pulse.typeCount,
+                momentum: org.pulse.momentum,
+                driftScore: org.pulse.driftScore,
+                driftEvents: org.pulse.driftEvents || [],
+              });
+              setActiveLensMetrics({
+                totalTypes: org.pulse.typeCount,
+                totalObjects: org.pulse.objectCount,
+                avgHealth: org.pulse.health,
+              });
+            }
+            console.log('[WorkflowsTab] Canvas organism reactivated:', org.id,
+              org.pulse?.driftEvents?.length > 0 ? `(${org.pulse.driftEvents.length} drift events)` : '');
+          }
+        }
+      } catch (err) {
+        console.error('[WorkflowsTab] Canvas activation failed:', err);
+      }
+    };
+
+    tryActivate();
+    return () => { cancelled = true; };
+  }, [view, activeWorkflow, userId, canvasId]);
+
+  // ── 🧬 Periodic pulse refresh (every 90s when canvas is alive) ──
+  useEffect(() => {
+    if (!canvasId || !userId) return;
+
+    const refreshPulse = async () => {
+      try {
+        const res = await fetch('/api/model/canvas', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, action: 'pulse', canvasId }),
+        });
+        const data = await res.json();
+        if (data.pulse) {
+          setCanvasPulse({
+            health: data.pulse.health,
+            risk: data.pulse.risk,
+            objectCount: data.pulse.objectCount,
+            anomalyCount: data.pulse.anomalyCount,
+            typeCount: data.pulse.typeCount,
+            momentum: data.pulse.momentum,
+            driftScore: data.pulse.driftScore,
+            driftEvents: data.pulse.driftEvents || [],
+          });
+          // Update lens metrics to stay in sync
+          setActiveLensMetrics({
+            totalTypes: data.pulse.typeCount,
+            totalObjects: data.pulse.objectCount,
+            avgHealth: data.pulse.health,
+          });
+          setHasLensChanges(data.pulse.driftScore > 0.1);
+        }
       } catch {}
     };
-    // Check once on mount, then every 60s
-    checkDiff();
-    const interval = setInterval(checkDiff, 60000);
+
+    // Refresh every 90 seconds
+    const interval = setInterval(refreshPulse, 90_000);
     return () => clearInterval(interval);
-  }, [activeLensId, userId]);
+  }, [canvasId, userId]);
 
   // ── CanvasBody callbacks ──
   const handleExecute = useCallback(() => { toast.info('Executing…', { icon: '🚀' }); }, []);
@@ -442,14 +612,18 @@ export default function WorkflowsTab() {
             <span className={styles.editorTitle}>{workflowName || activeWorkflow.name}</span>
           </div>
           <div className={styles.editorBarRight}>
-            {/* 🔎 Lens: Heartbeat or Add button */}
-            {activeLensId && activeLensMetrics ? (
+            {/* 🧬 Canvas: Pulse-driven heartbeat or Add button */}
+            {activeLensId && (canvasPulse || activeLensMetrics) ? (
               <LensHeartbeat
                 userId={userId}
                 lensId={activeLensId}
                 lensName={activeLensName || 'Lens'}
-                totalTypes={activeLensMetrics.totalTypes}
-                avgHealth={activeLensMetrics.avgHealth}
+                totalTypes={canvasPulse?.typeCount ?? activeLensMetrics?.totalTypes ?? 0}
+                totalObjects={canvasPulse?.objectCount ?? activeLensMetrics?.totalObjects ?? 0}
+                avgHealth={canvasPulse?.health ?? activeLensMetrics?.avgHealth ?? 0}
+                momentum={canvasPulse?.momentum ?? 'stable'}
+                driftScore={canvasPulse?.driftScore ?? 0}
+                anomalyCount={canvasPulse?.anomalyCount ?? 0}
                 isDockOpen={isDockOpen}
                 hasChanges={hasLensChanges}
                 onToggleDock={handleToggleDock}

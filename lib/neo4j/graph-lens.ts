@@ -729,23 +729,218 @@ function computeAggregateMetrics(
 }
 
 // ============================================================================
-// SCOPED NARRATIVE — Extract relevant portion of twin synthesis
+// SCOPED NARRATIVE — Build a depth-proportional intelligence briefing
 // ============================================================================
+//
+// This is NOT the global twin synthesis. This is a LENS-SCOPED narrative
+// built from the actual graph data in scope. The depth determines richness:
+//
+//   FOCUSED    → Type profile: identity, health, segments, anomalies
+//   CONNECTED  → + Relationship map, dependency analysis, data flow role
+//   ECOSYSTEM  → + Community position, cross-type patterns, strategic view
+//
 
 async function getScopedNarrative(
   userId: string,
   config: { focusTypeIds: string[]; name: string; depth: LensDepth; purpose: string },
   types: LensTypeProjection[],
 ): Promise<string | null> {
-  // For now, return the full twin synthesis
-  // In the future, this could use AI to scope the narrative to the lens
-  const result = await neo4jQuery<{ s: string }>(
+  if (types.length === 0) return null;
+
+  const focusTypes = types.filter(t => config.focusTypeIds.includes(t.id));
+  const contextTypes = types.filter(t => !config.focusTypeIds.includes(t.id));
+  const depth = config.depth;
+
+  // ── Gather enrichment data from Neo4j ──
+  const enrichment = await neo4jQuery<any>(
+    `MATCH (ot:ObjectType {userId: $userId})
+     WHERE ot.id IN $typeIds
+     OPTIONAL MATCH (ot)-[dep:DEPENDS_ON]->(target:ObjectType {userId: $userId})
+     OPTIONAL MATCH (ot)<-[depBy:DEPENDS_ON]-(source:ObjectType {userId: $userId})
+     OPTIONAL MATCH (seg:Segment {userId: $userId, parentTypeId: ot.id})
+     OPTIONAL MATCH (ano:Anomaly {userId: $userId, parentTypeId: ot.id})
+     RETURN ot.id AS id, ot.name AS name,
+            ot.totalObjects AS objects,
+            ot.healthScore AS health,
+            ot.riskCategory AS risk,
+            ot.hubScore AS hub,
+            ot.influenceScore AS influence,
+            ot.pageRank AS pageRank,
+            ot.bridgeScore AS bridge,
+            ot.flowRole AS flowRole,
+            ot.flowDepth AS flowDepth,
+            ot.communityId AS communityId,
+            ot.communityLabel AS communityLabel,
+            ot.cascadeImpact AS cascade,
+            ot.contagionRisk AS contagion,
+            collect(DISTINCT {name: seg.name, pct: seg.percentage, count: seg.memberCount}) AS segments,
+            collect(DISTINCT {type: ano.anomalyType, sev: ano.severity, desc: ano.description}) AS anomalies,
+            collect(DISTINCT target.name) AS dependsOn,
+            collect(DISTINCT source.name) AS dependedBy`,
+    { userId, typeIds: types.map(t => t.id) },
+    'READ',
+  );
+
+  const typeMap = new Map(enrichment.map((e: any) => [e.id, e]));
+
+  // ── Build narrative sections ──
+  const sections: string[] = [];
+
+  // ── FOCUSED: Type profiles ──
+  for (const ft of focusTypes) {
+    const e = typeMap.get(ft.id);
+    if (!e) continue;
+
+    const healthPct = (toNum(e.health) * 100).toFixed(0);
+    const objCount = toNum(e.objects);
+    const risk = e.risk || 'healthy';
+
+    let profile = `${e.name} contains ${objCount.toLocaleString()} objects with ${healthPct}% health (${risk}).`;
+
+    // Hub / influence
+    const hub = toNum(e.hub);
+    const influence = toNum(e.influence);
+    if (hub > 0.7) {
+      profile += ` It is a central hub (hubScore ${hub.toFixed(2)}, influence ${influence.toFixed(1)}) in the data ecosystem.`;
+    } else if (hub > 0.3) {
+      profile += ` It has moderate connectivity (hubScore ${hub.toFixed(2)}).`;
+    } else {
+      profile += ` It operates relatively independently (hubScore ${hub.toFixed(2)}).`;
+    }
+
+    // Flow role
+    if (e.flowRole && e.flowRole !== 'isolated') {
+      profile += ` Its role in data flow is "${e.flowRole}" at depth ${toNum(e.flowDepth)}.`;
+    }
+
+    // Segments
+    const segs = (e.segments || []).filter((s: any) => s.name);
+    if (segs.length > 0) {
+      const segList = segs.map((s: any) =>
+        `"${s.name}" (${s.count ? s.count + ' members' : (toNum(s.pct) * 100).toFixed(0) + '%'})`
+      ).join(', ');
+      profile += ` Population segments: ${segList}.`;
+    }
+
+    // Anomalies
+    const anos = (e.anomalies || []).filter((a: any) => a.type);
+    if (anos.length > 0) {
+      const critical = anos.filter((a: any) => a.sev === 'critical' || a.sev === 'high');
+      if (critical.length > 0) {
+        profile += ` ⚠ ${critical.length} critical anomal${critical.length === 1 ? 'y' : 'ies'}: ${critical.map((a: any) => a.desc || a.type).join('; ')}.`;
+      }
+      const others = anos.filter((a: any) => a.sev !== 'critical' && a.sev !== 'high');
+      if (others.length > 0) {
+        profile += ` ${others.length} additional anomal${others.length === 1 ? 'y' : 'ies'} detected.`;
+      }
+    }
+
+    sections.push(profile);
+  }
+
+  // ── CONNECTED: Relationship context ──
+  if (depth === 'connected' || depth === 'ecosystem') {
+    const relSections: string[] = [];
+
+    for (const ft of focusTypes) {
+      const e = typeMap.get(ft.id);
+      if (!e) continue;
+
+      const depsOn = (e.dependsOn || []).filter(Boolean);
+      const depsBy = (e.dependedBy || []).filter(Boolean);
+
+      if (depsOn.length > 0) {
+        relSections.push(`${e.name} depends on: ${depsOn.join(', ')}.`);
+      }
+      if (depsBy.length > 0) {
+        relSections.push(`${depsBy.join(', ')} depend${depsBy.length === 1 ? 's' : ''} on ${e.name}.`);
+      }
+
+      // Cascade / contagion
+      const cascade = toNum(e.cascade);
+      const contagion = toNum(e.contagion);
+      if (cascade > 0.5 || contagion > 0.5) {
+        relSections.push(`${e.name} has ${cascade > 0.5 ? 'high cascade impact (' + (cascade * 100).toFixed(0) + '%)' : ''}${cascade > 0.5 && contagion > 0.5 ? ' and ' : ''}${contagion > 0.5 ? 'elevated contagion risk (' + (contagion * 100).toFixed(0) + '%)' : ''} — changes here propagate through the graph.`);
+      }
+    }
+
+    // Context types summary
+    if (contextTypes.length > 0) {
+      const ctxSummary = contextTypes.map(ct => {
+        const e = typeMap.get(ct.id);
+        if (!e) return `${ct.name}`;
+        return `${ct.name} (${(toNum(e.health) * 100).toFixed(0)}% health, ${toNum(e.objects)} objects)`;
+      }).join(', ');
+      relSections.push(`Connected context includes: ${ctxSummary}.`);
+    }
+
+    if (relSections.length > 0) {
+      sections.push(relSections.join(' '));
+    }
+  }
+
+  // ── ECOSYSTEM: Strategic view ──
+  if (depth === 'ecosystem') {
+    const ecoSections: string[] = [];
+
+    // Community analysis
+    const communities = new Map<number, string[]>();
+    for (const t of types) {
+      const e = typeMap.get(t.id);
+      if (!e || !e.communityId) continue;
+      const cid = toNum(e.communityId);
+      if (!communities.has(cid)) communities.set(cid, []);
+      communities.get(cid)!.push(e.name);
+    }
+    if (communities.size > 1) {
+      ecoSections.push(`The scope spans ${communities.size} communities: ${[...communities.entries()].map(([id, names]) => `community ${id} (${names.join(', ')})`).join('; ')}.`);
+    }
+
+    // Bridge nodes
+    const bridges = types.filter(t => {
+      const e = typeMap.get(t.id);
+      return e && toNum(e.bridge) > 0.3;
+    });
+    if (bridges.length > 0) {
+      const bridgeNames = bridges.map(b => {
+        const e = typeMap.get(b.id);
+        return `${b.name} (bridge score: ${(toNum(e?.bridge) * 100).toFixed(0)}%)`;
+      }).join(', ');
+      ecoSections.push(`Structural bridges: ${bridgeNames}. These types connect otherwise separate communities.`);
+    }
+
+    // Overall health assessment
+    const healths = types.map(t => toNum(typeMap.get(t.id)?.health));
+    const avgH = healths.reduce((s, h) => s + h, 0) / (healths.length || 1);
+    const minH = Math.min(...healths);
+    const weakest = types.find(t => toNum(typeMap.get(t.id)?.health) === minH);
+    if (avgH < 0.6) {
+      ecoSections.push(`Ecosystem health is concerning at ${(avgH * 100).toFixed(0)}% average. ${weakest ? `Weakest point: ${weakest.name} at ${(minH * 100).toFixed(0)}%.` : ''}`);
+    }
+
+    // Purpose tie-in
+    if (config.purpose) {
+      ecoSections.push(`This lens was configured for: "${config.purpose}". The scope captures ${types.length} types and the full dependency chain relevant to this objective.`);
+    }
+
+    if (ecoSections.length > 0) {
+      sections.push(ecoSections.join(' '));
+    }
+  }
+
+  // ── Also include the global twin synthesis as background context ──
+  const globalResult = await neo4jQuery<{ s: string }>(
     `MATCH (u:User {id: $userId})
      RETURN u.twinSynthesis AS s`,
     { userId },
     'READ',
   );
-  return result[0]?.s || null;
+  const globalSynthesis = globalResult[0]?.s;
+  if (globalSynthesis) {
+    sections.push(`[Global twin context] ${globalSynthesis}`);
+  }
+
+  return sections.join('\n\n') || null;
 }
 
 // ============================================================================

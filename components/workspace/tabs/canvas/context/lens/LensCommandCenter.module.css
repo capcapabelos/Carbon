@@ -4,11 +4,10 @@
    Aesthetic: Data Observatory × Palantir × Living Organism
    Font: JetBrains Mono (data), DM Sans (UI)
    Palette: Deep charcoal base, warm amber lens, cool teal health
-   NOTE: --lens-* design tokens are defined in globals.css (:root)
-   ═══════════════════════════════════════════════════════════════════ */
 
-/* ── IMPORTS ── */
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,300&family=JetBrains+Mono:wght@300;400;500&display=swap');
+   NOTE: All --lens-* design tokens are defined in globals.css.
+         The @import for Google Fonts should be in globals.css or _document/layout.
+   ═══════════════════════════════════════════════════════════════════ */
 
 /* ═══════════════════════════════════════════════════════════════════
    BACKDROP + MODAL SHELL
@@ -529,8 +528,8 @@
   position: absolute;
   top: 50%; left: 50%;
   transform: translate(-50%, -50%);
-  width: 64px; height: 64px;
-  border-radius: 50%;
+  min-width: 64px; height: 64px;
+  border-radius: 32px;
   background: var(--lens-accent);
   display: flex;
   align-items: center;
@@ -540,18 +539,17 @@
   color: var(--lens-bg-deep);
   text-align: center;
   line-height: 1.1;
-  padding: 6px;
+  padding: 6px 16px;
+  white-space: nowrap;
   box-shadow: 0 0 24px var(--lens-accent-glow), 0 0 48px rgba(232, 178, 70, 0.1);
   z-index: 10;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* ── Satellite nodes ── */
 .satellite {
   position: absolute;
-  width: 42px; height: 42px;
-  border-radius: 50%;
+  height: 28px;
+  border-radius: 14px;
   background: var(--lens-bg-card);
   border: 1.5px solid var(--lens-border);
   display: flex;
@@ -561,13 +559,13 @@
   font-weight: 600;
   color: var(--lens-text-secondary);
   text-align: center;
-  line-height: 1.1;
-  padding: 4px;
-  overflow: hidden;
+  line-height: 1;
+  padding: 0 10px;
+  white-space: nowrap;
   z-index: 5;
   transition: all 500ms cubic-bezier(0.4, 0, 0.2, 1);
   opacity: 0;
-  transform: scale(0.6);
+  transform: scale(0.6) translate(-50%, -50%);
 }
 .satelliteVisible {
   opacity: 1;
@@ -800,9 +798,11 @@
   font-size: 12.5px;
   color: var(--lens-text-secondary);
   line-height: 1.55;
-  max-height: 140px;
+  max-height: 320px;
   overflow-y: auto;
-  font-style: italic;
+}
+.narrative p {
+  margin: 0;
 }
 
 /* ── Aggregate metrics row ── */
@@ -1020,6 +1020,6 @@
   .ring1 { width: 100px; height: 100px; }
   .ring2 { width: 160px; height: 160px; }
   .ring3 { width: 210px; height: 210px; }
-  .focusNode { width: 48px; height: 48px; font-size: 9px; }
-  .satellite { width: 32px; height: 32px; font-size: 7.5px; }
+  .focusNode { min-width: 48px; height: 48px; font-size: 9px; padding: 4px 10px; border-radius: 24px; }
+  .satellite { height: 24px; font-size: 7.5px; padding: 0 6px; border-radius: 12px; }
 }
