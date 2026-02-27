@@ -234,8 +234,9 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
     await job.updateProgress(75);
 
     // ── Sync: Relationships ──
-    // First clear stale relationships for this user, then rebuild
-    await clearUserRelationships(userId);
+    // Scope clear to only the types being synced (avoids wiping other types' edges)
+    const syncedOtIds = targetNets.map((n: NetRow) => n.object_type_id);
+    await clearUserRelationships(userId, objectTypeId ? syncedOtIds : undefined);
     await syncRelationships(userId, targetNets, otMap);
 
     await job.updateProgress(90);
@@ -438,14 +439,25 @@ async function syncObjectTypeNodes(
  * Clear all RELATES_TO relationships for a user before rebuilding.
  * This ensures stale relationships are removed.
  */
-async function clearUserRelationships(userId: string): Promise<void> {
+async function clearUserRelationships(userId: string, scopedOtIds?: string[]): Promise<void> {
   const session = getNeo4jSession('WRITE');
   try {
-    await session.run(
-      `MATCH (a:ObjectType {userId: $userId})-[r:RELATES_TO]->(b:ObjectType {userId: $userId})
-       DELETE r`,
-      { userId },
-    );
+    if (scopedOtIds && scopedOtIds.length > 0) {
+      // Scoped clear: only delete relationships involving the synced types
+      await session.run(
+        `MATCH (a:ObjectType {userId: $userId})-[r:RELATES_TO]-(b:ObjectType {userId: $userId})
+         WHERE a.id IN $ids OR b.id IN $ids
+         DELETE r`,
+        { userId, ids: scopedOtIds },
+      );
+    } else {
+      // Full clear: delete all
+      await session.run(
+        `MATCH (a:ObjectType {userId: $userId})-[r:RELATES_TO]->(b:ObjectType {userId: $userId})
+         DELETE r`,
+        { userId },
+      );
+    }
   } finally {
     await session.close();
   }
@@ -559,9 +571,22 @@ async function syncNetNodes(userId: string, netRows: NetRow[]): Promise<void> {
 /**
  * Remove ObjectType and Net nodes that no longer exist in Supabase.
  */
-async function pruneOrphanedNodes(userId: string, currentNetRows: NetRow[]): Promise<void> {
-  const currentOtIds = currentNetRows.map((r: NetRow) => r.object_type_id);
-  const currentNetIds = currentNetRows.map((r: NetRow) => r.id);
+async function pruneOrphanedNodes(userId: string, _currentNetRows: NetRow[]): Promise<void> {
+  // ── CRITICAL: Always fetch ALL ready net IDs for this user ──
+  // The sync job may be scoped to a single objectTypeId, but prune
+  // must compare against the FULL set of ready nets to avoid deleting
+  // valid ObjectType nodes that aren't in the current batch.
+  const { rows: allReadyNets } = await workerDb.query(
+    `SELECT id, object_type_id FROM net WHERE user_id = $1 AND status = 'ready'`,
+    [userId],
+  );
+  const allOtIds = allReadyNets.map((r: any) => r.object_type_id);
+  const allNetIds = allReadyNets.map((r: any) => r.id);
+
+  if (allOtIds.length === 0) {
+    workerLogger.debug({ userId }, '🧹 [Neo4jSync] No ready nets — skipping prune');
+    return;
+  }
 
   const session = getNeo4jSession('WRITE');
   try {
@@ -571,7 +596,7 @@ async function pruneOrphanedNodes(userId: string, currentNetRows: NetRow[]): Pro
        WHERE NOT ot.id IN $currentIds
        DETACH DELETE ot
        RETURN count(ot) AS pruned`,
-      { userId, currentIds: currentOtIds },
+      { userId, currentIds: allOtIds },
     );
     const prunedOt = pruneResult.records[0]?.get('pruned')?.toNumber?.() ?? 0;
 
@@ -581,12 +606,13 @@ async function pruneOrphanedNodes(userId: string, currentNetRows: NetRow[]): Pro
        WHERE NOT n.id IN $currentIds
        DETACH DELETE n
        RETURN count(n) AS pruned`,
-      { userId, currentIds: currentNetIds },
+      { userId, currentIds: allNetIds },
     );
     const prunedNet = pruneNetResult.records[0]?.get('pruned')?.toNumber?.() ?? 0;
 
     if (prunedOt > 0 || prunedNet > 0) {
-      workerLogger.info({ userId, prunedObjectTypes: prunedOt, prunedNets: prunedNet },
+      workerLogger.info({ userId, prunedObjectTypes: prunedOt, prunedNets: prunedNet,
+        keptObjectTypes: allOtIds.length },
         '🧹 [Neo4jSync] Pruned orphaned nodes');
     }
   } finally {

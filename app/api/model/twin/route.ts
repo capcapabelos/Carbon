@@ -30,6 +30,10 @@ import { simulateCascadeImpact, findShortestPath, getCommunityReport } from '@/l
 import { clearAllExtracted } from '@/lib/neo4j/graph-extraction';
 import { discoverConnections } from '@/lib/neo4j/graph-connections';
 
+// Force dynamic — twin data is live, never cache
+export const dynamic = 'force-dynamic';
+export const fetchCache = 'force-no-store';
+
 // ── GET: Full twin overview ──
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -73,7 +77,6 @@ export async function GET(req: NextRequest) {
     );
 
     const u = userResult[0] || {};
-    const alive = u.status === 'alive';
 
     // ── Type summary (lightweight) ──
     const types = await neo4jQuery<any>(
@@ -90,7 +93,34 @@ export async function GET(req: NextRequest) {
       'READ',
     );
 
-    return NextResponse.json({
+    // Live types override stale twinStatus
+    const alive = u.status === 'alive' || types.length > 0;
+
+    // ── Diagnostic: check for ObjectTypes with ANY userId ──
+    const allTypes = await neo4jQuery<any>(
+      `MATCH (ot:ObjectType)
+       WHERE ot.userId IS NOT NULL
+       RETURN ot.id AS id, ot.name AS name, ot.userId AS uid`,
+      {},
+      'READ',
+    );
+    console.log('[twin] GET diagnostic:', {
+      requestedUserId: userId,
+      matchedTypes: types.length,
+      matchedNames: types.map((t: any) => t.name),
+      allObjectTypes: allTypes.map((t: any) => ({
+        id: t.id,
+        name: t.name,
+        userId: t.uid,
+        matches: t.uid === userId,
+      })),
+    });
+
+    // ── Build response with live-corrected vitals ──
+    const liveTypeCount = types.length;
+    const liveTotalObjects = types.reduce((s: number, t: any) => s + toNum(t.objects), 0);
+
+    const response = NextResponse.json({
       alive,
       status: u.status || 'pending',
       lastTwinAt: u.lastTwinAt || null,
@@ -100,8 +130,8 @@ export async function GET(req: NextRequest) {
       synthesisAt: u.synthesisAt || null,
 
       vitals: {
-        typeCount: toNum(u.typeCount),
-        totalObjects: toNum(u.totalObjects),
+        typeCount: liveTypeCount, // LIVE — not cached
+        totalObjects: liveTotalObjects > 0 ? liveTotalObjects : toNum(u.totalObjects),
         totalLinks: toNum(u.totalLinks),
         totalNodes: toNum(u.totalNodes),
         backboneEdges: toNum(u.backboneEdges),
@@ -129,6 +159,11 @@ export async function GET(req: NextRequest) {
         flowRole: t.flowRole || 'isolated',
       })),
     });
+
+    // Prevent any caching — twin data is live
+    response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    response.headers.set('Pragma', 'no-cache');
+    return response;
   } catch (err: any) {
     console.error('[twin] GET error:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });

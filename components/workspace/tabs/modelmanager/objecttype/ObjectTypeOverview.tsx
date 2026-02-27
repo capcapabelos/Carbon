@@ -1,10 +1,4 @@
 // components/workspace/tabs/modelmanager/objecttype/ObjectTypeOverview.tsx
-// v6 — Action Types as conversational interface
-//
-// v6 changes:
-//   - Replaced old static actions section with ActionTypesChat component
-//   - ActionTypesChat renders below Link Types as the core directive config
-//   - All v5 features preserved (delete, edit, link type modal)
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
@@ -12,7 +6,6 @@ import { toast } from 'sonner';
 import styles from './objecttype.module.css';
 import type { ObjectTypeData, PropertyData, LinkTypeData } from './ObjectTypeView';
 import LinkTypeModal from '../LinkTypeModal';
-import ActionTypesChat from './actiontypes/ActionTypesChat';
 
 interface Props {
   objectType: ObjectTypeData;
@@ -261,18 +254,6 @@ export default function ObjectTypeOverview({ objectType, properties, linkTypes, 
             </div>
           </div>
         )}
-
-        {/* ═══ ACTION TYPES — Conversational Interface ═══ */}
-        <ActionTypesChat
-          objectTypeId={objectType.id}
-          objectTypeName={objectType.name}
-          objectTypeDescription={objectType.description || ''}
-          objectCount={objectCount}
-          propertyCount={properties.length}
-          linkTypeCount={linkTypes.length}
-          userId={userId}
-          color={objectType.color || '#2d72d2'}
-        />
       </div>
 
       {/* ── Sidebar ── */}
@@ -356,7 +337,6 @@ export default function ObjectTypeOverview({ objectType, properties, linkTypes, 
                 <li><strong>{objectCount}</strong> object{objectCount !== 1 ? 's' : ''}</li>
                 <li><strong>{properties.length}</strong> propert{properties.length !== 1 ? 'ies' : 'y'}</li>
                 <li><strong>{linkTypes.length}</strong> link type{linkTypes.length !== 1 ? 's' : ''} and relationships</li>
-                <li>All action type directives and project file references</li>
               </ul>
               <div style={{
                 padding: '10px 12px', borderRadius: 6,

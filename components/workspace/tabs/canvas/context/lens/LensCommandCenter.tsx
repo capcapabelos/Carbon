@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/canvas/context/lens/LensCommandCenter.tsx
+// components/workspace/tabs/context/lens/LensCommandCenter.tsx
 //
 // THE LENS COMMAND CENTER — Digital Twin Observatory
 //
@@ -187,9 +187,12 @@ export default function LensCommandCenter({
       setIsLoading(true);
       setError(null);
       try {
-        // Parallel fetch
+        // Parallel fetch — cache-busted
+        const cacheBust = Date.now();
         const [twinRes, suggestRes] = await Promise.all([
-          fetch(`/api/model/twin?userId=${userId}`),
+          fetch(`/api/model/twin?userId=${userId}&_t=${cacheBust}`, {
+            cache: 'no-store',
+          }),
           fetch('/api/model/lens', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -202,6 +205,23 @@ export default function LensCommandCenter({
 
         if (cancelled) return;
 
+        // Reconcile: live types[] is always authoritative over cached vitals
+        if (twinData.types && twinData.vitals) {
+          twinData.vitals.typeCount = twinData.types.length;
+          // Recompute totalObjects from live types if vitals seem stale
+          const liveTotal = twinData.types.reduce((s: number, t: any) => s + (t.objects || 0), 0);
+          if (liveTotal > 0 && twinData.vitals.totalObjects === 0) {
+            twinData.vitals.totalObjects = liveTotal;
+          }
+        }
+        console.log('[LensCommandCenter] Twin API response:', JSON.stringify({
+          alive: twinData.alive,
+          status: twinData.status,
+          vitals_typeCount: twinData.vitals?.typeCount,
+          types_length: twinData.types?.length,
+          types: twinData.types,
+          suggestions: suggestData.suggestions?.length,
+        }, null, 2));
         setTwin(twinData);
         setSuggestions(suggestData.suggestions || []);
       } catch (err: any) {
@@ -410,7 +430,7 @@ export default function LensCommandCenter({
               <div className={styles.errorState}>
                 <p>⚠️ {error}</p>
               </div>
-            ) : !twin?.alive ? (
+            ) : !twin || (!twin.alive && (!twin.types || twin.types.length === 0)) ? (
               <div className={styles.emptyState}>
                 <p className={styles.emptyStateTitle}>Digital twin not ready</p>
                 <p className={styles.emptyStateDesc}>
@@ -605,7 +625,7 @@ export default function LensCommandCenter({
                           <div className={styles.depthDesc}>{DEPTH_META[d].desc}</div>
                           <div className={styles.depthStats}>
                             <span className={styles.depthStat}>
-                              <b>{d === 'focused' ? 1 : d === 'connected' ? '~' + Math.min(5, twin?.vitals.typeCount || 0) : '~' + Math.min(12, twin?.vitals.typeCount || 0)}</b> types
+                              <b>{d === 'focused' ? 1 : d === 'connected' ? '~' + Math.min(5, twin?.types?.length || 0) : '~' + Math.min(12, twin?.types?.length || 0)}</b> types
                             </span>
                             <span className={styles.depthStat}>
                               <b>{DEPTH_META[d].rings}</b> hop{DEPTH_META[d].rings !== 1 ? 's' : ''}

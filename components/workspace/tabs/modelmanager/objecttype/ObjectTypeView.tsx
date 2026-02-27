@@ -5,7 +5,6 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import styles from './objecttype.module.css';
 import ObjectTypeOverview from './ObjectTypeOverview';
 import ObjectTypeProperties from './ObjectTypeProperties';
-import ObjectTypeActions from './ObjectTypeActions';
 import ObjectTypeDatasources from './ObjectTypeDatasources';
 import ObjectsList from './ObjectsList';
 import ObjectTypeMapView from '../objects/ObjectTypeMapView';
@@ -45,13 +44,6 @@ export interface PropertyData {
   enabled: boolean;
   searchable: boolean;
   sort_order: number;
-}
-
-export interface ActionData {
-  id: string;
-  action_type: string;
-  enabled: boolean;
-  permissions?: Record<string, any>;
 }
 
 export interface LinkTypeData {
@@ -108,7 +100,6 @@ type NetStatus = 'none' | 'pulling' | 'ready' | 'error' | 'stale';
 export default function ObjectTypeView({ objectTypeId, userId, onBack, initialObjectId, initialObjectName, materializeData, onMaterializeHandled }: ObjectTypeViewProps) {
   const [objectType, setObjectType] = useState<ObjectTypeData | null>(null);
   const [properties, setProperties] = useState<PropertyData[]>([]);
-  const [actions, setActions] = useState<ActionData[]>([]);
   const [linkTypes, setLinkTypes] = useState<LinkTypeData[]>([]);
   const [objectCount, setObjectCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -146,7 +137,6 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
         if (data.exists) {
           setNetStatus(data.status as NetStatus);
           setNetGeneration(data.generation || 0);
-          // If still analyzing, poll again
           if (data.status === 'analyzing') {
             setNetStatus('pulling');
             setTimeout(checkNetStatus, 3000);
@@ -174,7 +164,6 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
         const data = await res.json();
         throw new Error(data.error || 'Failed to pull');
       }
-      // Start polling for completion
       const pollInterval = setInterval(async () => {
         try {
           const statusRes = await fetch(`/api/model/net/status?objectTypeId=${objectTypeId}&userId=${userId}`);
@@ -195,7 +184,6 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
           // keep polling
         }
       }, 3000);
-      // Safety timeout — stop polling after 2 minutes
       setTimeout(() => {
         clearInterval(pollInterval);
         setNetPulling(false);
@@ -219,7 +207,6 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
       const otData = await otRes.json();
       setObjectType(otData.objectType || otData);
       setProperties(otData.properties || []);
-      setActions(otData.actions || []);
       const rawLinks = otData.links || otData.linkTypes || [];
       setLinkTypes(rawLinks.map((l: any) => ({
         ...l,
@@ -302,7 +289,6 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
       );
     }
 
-    // netStatus === 'none'
     return (
       <button className={styles.netBtn} onClick={handlePullToNet}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -383,7 +369,6 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
             </button>
             <span className={styles.breadcrumb}>/ {objectType.name}</span>
 
-            {/* ── Net Pull Button ── */}
             <div style={{ marginLeft: 'auto' }}>
               {renderNetButton()}
             </div>
@@ -416,7 +401,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                     userId={userId}
                     onDeleted={onBack}
                     onEdit={() => {
-                      // TODO: open edit mode for properties/links/actions
+                      // TODO: open edit mode for properties/links
                     }}
                   />
 
@@ -434,10 +419,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
 
                   <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
                     <ObjectTypeProperties properties={properties} />
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
-                      <ObjectTypeActions actions={actions} />
-                      <ObjectTypeDatasources objectType={objectType} userId={userId} />
-                    </div>
+                    <ObjectTypeDatasources objectType={objectType} userId={userId} />
                   </div>
                 </>
               )}
