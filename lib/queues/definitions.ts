@@ -47,8 +47,8 @@ export const QUEUE_NAMES = {
   // 🏭 OBJECT POPULATION (v2.5)
   OBJECT_POPULATION: 'object-population',
 
-  // 📡 POSITION TRACKING (v2.6)
-  POSITION_INGESTION: 'position-ingestion',
+  // 📡 POSITION TRACKING (v2.6) // no borrar
+  // POSITION_INGESTION: 'position-ingestion', // no borrar
 
   // 🕸️ NETWORKER (v2.7) — Per-object-type neural understanding
   NETWORKER: 'networker',
@@ -154,18 +154,18 @@ const objectPopulationQueueConfig: QueueOptions = {
   defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.OBJECT_POPULATION).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 15000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 7200, count: 200 }, removeOnFail: { age: 86400, count: 500 } },
 };
 
-// 📡 Position ingestion: HIGH throughput, fast retry, aggressive cleanup
-const positionIngestionQueueConfig: QueueOptions = {
-  ...getBaseQueueConfig(QUEUE_NAMES.POSITION_INGESTION),
-  defaultJobOptions: {
-    ...getBaseQueueConfig(QUEUE_NAMES.POSITION_INGESTION).defaultJobOptions,
-    attempts: 2,
-    backoff: { type: 'exponential', delay: 500 },
-    priority: JobPriority.HIGH,
-    removeOnComplete: { age: 1800, count: 10000 },
-    removeOnFail: { age: 3600, count: 2000 },
-  },
-};
+// 📡 Position ingestion: HIGH throughput, fast retry, aggressive cleanup // no borrar
+// const positionIngestionQueueConfig: QueueOptions = { // no borrar
+//   ...getBaseQueueConfig(QUEUE_NAMES.POSITION_INGESTION), // no borrar
+//   defaultJobOptions: { // no borrar
+//     ...getBaseQueueConfig(QUEUE_NAMES.POSITION_INGESTION).defaultJobOptions, // no borrar
+//     attempts: 2, // no borrar
+//     backoff: { type: 'exponential', delay: 500 }, // no borrar
+//     priority: JobPriority.HIGH, // no borrar
+//     removeOnComplete: { age: 1800, count: 10000 }, // no borrar
+//     removeOnFail: { age: 3600, count: 2000 }, // no borrar
+//   }, // no borrar
+// }; // no borrar
 
 // 🕸️ Networker: AI-heavy analysis, longer retry, moderate retention
 const networkerQueueConfig: QueueOptions = {
@@ -229,7 +229,7 @@ let drivePollingQueue: Queue | null = null;
 let pipelineProcessingQueue: Queue | null = null;
 let entityExtractionQueue: Queue | null = null;
 let objectPopulationQueue: Queue | null = null;
-let positionIngestionQueue: Queue | null = null;
+// let positionIngestionQueue: Queue | null = null; // no borrar
 let networkerQueue: Queue | null = null;
 let neo4jSyncQueue: Queue | null = null;
 let digitalTwinQueue: Queue | null = null;
@@ -271,10 +271,10 @@ export const getObjectPopulationQueue = (): Queue => {
   return objectPopulationQueue;
 };
 
-export const getPositionIngestionQueue = (): Queue => {
-  if (!positionIngestionQueue) { positionIngestionQueue = new Queue(QUEUE_NAMES.POSITION_INGESTION, positionIngestionQueueConfig); positionIngestionQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.POSITION_INGESTION }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.POSITION_INGESTION }, 'Queue initialized (Position Tracking)'); }
-  return positionIngestionQueue;
-};
+// export const getPositionIngestionQueue = (): Queue => { // no borrar
+//   if (!positionIngestionQueue) { positionIngestionQueue = new Queue(QUEUE_NAMES.POSITION_INGESTION, positionIngestionQueueConfig); positionIngestionQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.POSITION_INGESTION }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.POSITION_INGESTION }, 'Queue initialized (Position Tracking)'); } // no borrar
+//   return positionIngestionQueue; // no borrar
+// }; // no borrar
 
 export const getNetworkerQueue = (): Queue => {
   if (!networkerQueue) { networkerQueue = new Queue(QUEUE_NAMES.NETWORKER, networkerQueueConfig); networkerQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.NETWORKER }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.NETWORKER }, 'Queue initialized (Networker — per-type neural net)'); }
@@ -302,7 +302,8 @@ export const getAllQueues = (): Queue[] => [
   getProfileSyncQueue(), getCloudflarePollingQueue(), getHubSpotPollingQueue(),
   getFigmaPollingQueue(), getNotionPollingQueue(), getDrivePollingQueue(),
   getPipelineProcessingQueue(), getEntityExtractionQueue(), getObjectPopulationQueue(),
-  getPositionIngestionQueue(), getNetworkerQueue(), getNeo4jSyncQueue(),
+  // getPositionIngestionQueue(), // no borrar
+  getNetworkerQueue(), getNeo4jSyncQueue(),
   getDigitalTwinQueue(),
 ];
 
@@ -314,7 +315,8 @@ export const closeAllQueues = async (): Promise<void> => {
     workflowExecutionQueue, profileSyncQueue, cloudflarePollingQueue,
     hubspotPollingQueue, figmaPollingQueue, notionPollingQueue, drivePollingQueue,
     pipelineProcessingQueue, entityExtractionQueue, objectPopulationQueue,
-    positionIngestionQueue, networkerQueue, neo4jSyncQueue, digitalTwinQueue,
+    // positionIngestionQueue, // no borrar
+    networkerQueue, neo4jSyncQueue, digitalTwinQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -329,7 +331,8 @@ export const closeAllQueues = async (): Promise<void> => {
   workflowExecutionQueue = null; profileSyncQueue = null; cloudflarePollingQueue = null;
   hubspotPollingQueue = null; figmaPollingQueue = null; notionPollingQueue = null;
   drivePollingQueue = null; pipelineProcessingQueue = null; entityExtractionQueue = null;
-  objectPopulationQueue = null; positionIngestionQueue = null;
+  objectPopulationQueue = null;
+  // positionIngestionQueue = null; // no borrar
   networkerQueue = null; neo4jSyncQueue = null; digitalTwinQueue = null;
 };
 
@@ -353,7 +356,7 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.PIPELINE_PROCESSING]: getPipelineProcessingQueue,
   [QUEUE_NAMES.ENTITY_EXTRACTION]: getEntityExtractionQueue,
   [QUEUE_NAMES.OBJECT_POPULATION]: getObjectPopulationQueue,
-  [QUEUE_NAMES.POSITION_INGESTION]: getPositionIngestionQueue,
+  // [QUEUE_NAMES.POSITION_INGESTION]: getPositionIngestionQueue, // no borrar
   [QUEUE_NAMES.NETWORKER]: getNetworkerQueue,
   [QUEUE_NAMES.NEO4J_SYNC]: getNeo4jSyncQueue,
   [QUEUE_NAMES.DIGITAL_TWIN]: getDigitalTwinQueue,

@@ -11,10 +11,13 @@
 //                                                ↓
 //                                  ┌─────────────┼─────────────┐
 //                                  ↓             ↓             ↓
-//                            Extraction     Compute      Analytics
-//                          (real facets    (Cypher       (Cypher
-//                           → nodes)       algorithms)   advanced)
+//                            Extraction    Connections    Compute
+//                          (real facets   (cross-type    (Cypher
+//                           → nodes)       discovery)     algorithms)
 //                                  └─────────────┼─────────────┘
+//                                                ↓
+//                                           Analytics
+//                                        (Cypher advanced)
 //                                                ↓
 //                                           Synthesis
 //                                        (1 AI call, ~4K,
@@ -24,12 +27,13 @@
 //                                          in Neo4j Aura
 //
 // This worker is a LIGHTWEIGHT ORCHESTRATOR. It owns no algorithms.
-// It delegates to four engines:
+// It delegates to five engines:
 //
-//   1. graph-extraction.ts — Parse facet JSONs → native Neo4j nodes
-//   2. graph-compute.ts    — Core metrics (centrality, community, health...)
-//   3. graph-analytics.ts  — Advanced algorithms (PageRank, cascade, flow...)
-//   4. graph-synthesis.ts  — ONE AI call for human narrative
+//   1. graph-extraction.ts   — Parse facet JSONs → native Neo4j nodes
+//   2. graph-connections.ts  — Discover cross-type relationships (FK, deps, gravity)
+//   3. graph-compute.ts      — Core metrics (centrality, community, health...)
+//   4. graph-analytics.ts    — Advanced algorithms (PageRank, cascade, flow...)
+//   5. graph-synthesis.ts    — ONE AI call for human narrative
 //
 // Cost: ~0 tokens if nothing changed, ~4K tokens when synthesis fires.
 // Contrast: v1.0 burned ~38K tokens EVERY time.
@@ -43,6 +47,7 @@ import { neo4jQuery, getNeo4jSession } from '@/lib/db/neo4j';
 
 // Graph Engineering Engines
 import { extractGraphStructure, clearAllExtracted } from '@/lib/neo4j/graph-extraction';
+import { discoverConnections } from '@/lib/neo4j/graph-connections';
 import { computeAllMetrics } from '@/lib/neo4j/graph-compute';
 import { computeAllAnalytics } from '@/lib/neo4j/graph-analytics';
 import { synthesizeNarrative } from '@/lib/neo4j/graph-synthesis';
@@ -160,12 +165,27 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
       totalExtracted: extraction.segments + extraction.properties +
         extraction.linkPatterns + extraction.anomalies +
         extraction.crossBridges + extraction.dataSources,
-    }, '🧬 [Twin] Step 1/4 — Extraction complete');
+    }, '🧬 [Twin] Step 1/5 — Extraction complete');
 
-    await job.updateProgress(30);
+    await job.updateProgress(20);
 
     // ══════════════════════════════════════════════════════════════
-    // STEP 2: COMPUTE — Core metrics via pure Cypher
+    // STEP 2: CONNECTIONS — Discover cross-type relationships
+    // ══════════════════════════════════════════════════════════════
+
+    const connections = await discoverConnections(userId);
+
+    workerLogger.info({
+      userId,
+      totalEdges: connections.totalEdgesCreated,
+      fks: connections.inferredFKs,
+      dependencies: connections.dependencies,
+    }, '🧬 [Twin] Step 2/5 — Cross-type connections discovered');
+
+    await job.updateProgress(35);
+
+    // ══════════════════════════════════════════════════════════════
+    // STEP 3: COMPUTE — Core metrics via pure Cypher
     // ══════════════════════════════════════════════════════════════
 
     const compute = await computeAllMetrics(userId);
@@ -174,12 +194,12 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
       userId,
       communities: compute.communities,
       bridges: compute.bridges,
-    }, '🧬 [Twin] Step 2/4 — Core metrics computed');
+    }, '🧬 [Twin] Step 3/5 — Core metrics computed');
 
-    await job.updateProgress(55);
+    await job.updateProgress(50);
 
     // ══════════════════════════════════════════════════════════════
-    // STEP 3: ANALYTICS — Advanced algorithms via pure Cypher
+    // STEP 4: ANALYTICS — Advanced algorithms via pure Cypher
     // ══════════════════════════════════════════════════════════════
 
     const analytics = await computeAllAnalytics(userId);
@@ -189,12 +209,12 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
       userId,
       algorithms: analytics.length,
       durationMs: totalAnalyticsMs,
-    }, '🧬 [Twin] Step 3/4 — Advanced analytics computed');
+    }, '🧬 [Twin] Step 4/5 — Advanced analytics computed');
 
-    await job.updateProgress(80);
+    await job.updateProgress(75);
 
     // ══════════════════════════════════════════════════════════════
-    // STEP 4: SYNTHESIS — AI narrative (conditional)
+    // STEP 5: SYNTHESIS — AI narrative (conditional)
     // ══════════════════════════════════════════════════════════════
     //
     // Only synthesize if:
@@ -209,10 +229,10 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
     if (shouldSynthesize) {
       synthesized = await synthesizeNarrative(userId);
       workerLogger.info({ userId, synthesized },
-        '🧬 [Twin] Step 4/4 — Synthesis complete');
+        '🧬 [Twin] Step 5/5 — Synthesis complete');
     } else {
       workerLogger.info({ userId },
-        '⏭️ [Twin] Step 4/4 — Synthesis skipped (no material changes)');
+        '⏭️ [Twin] Step 5/5 — Synthesis skipped (no material changes)');
     }
 
     await job.updateProgress(95);
@@ -228,6 +248,7 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
       totalExtractedNodes: extraction.segments + extraction.properties +
         extraction.linkPatterns + extraction.anomalies +
         extraction.crossBridges + extraction.dataSources,
+      connectionsDiscovered: connections.totalEdgesCreated,
       communities: compute.communities,
       analyticsRun: analytics.length,
       synthesized,
@@ -244,6 +265,7 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
       extractedNodes: extraction.segments + extraction.properties +
         extraction.linkPatterns + extraction.anomalies +
         extraction.crossBridges + extraction.dataSources,
+      connectionsDiscovered: connections.totalEdgesCreated,
       communities: compute.communities,
       analyticsRun: analytics.length,
       synthesized,
@@ -303,6 +325,7 @@ async function persistTwinState(userId: string, state: {
   extractionProcessed: number;
   extractionSkipped: number;
   totalExtractedNodes: number;
+  connectionsDiscovered: number;
   communities: number;
   analyticsRun: number;
   synthesized: boolean;
@@ -318,6 +341,7 @@ async function persistTwinState(userId: string, state: {
            u.twinExtractionProcessed = $extractionProcessed,
            u.twinExtractionSkipped = $extractionSkipped,
            u.twinExtractedNodes = $totalExtractedNodes,
+           u.twinConnectionsDiscovered = $connectionsDiscovered,
            u.twinCommunities = $communities,
            u.twinAnalyticsRun = $analyticsRun,
            u.twinSynthesized = $synthesized,
@@ -330,6 +354,7 @@ async function persistTwinState(userId: string, state: {
         extractionProcessed: state.extractionProcessed,
         extractionSkipped: state.extractionSkipped,
         totalExtractedNodes: state.totalExtractedNodes,
+        connectionsDiscovered: state.connectionsDiscovered,
         communities: state.communities,
         analyticsRun: state.analyticsRun,
         synthesized: state.synthesized,

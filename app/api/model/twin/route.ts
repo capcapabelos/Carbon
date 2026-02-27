@@ -14,6 +14,7 @@
 //   health       → Health map: scores, anomalies, contagion risk
 //   flow         → Data flow analysis: sources, transforms, sinks, depth
 //   risks        → Risk analysis: scored types, anomalies, critical path
+//   connections  → All inferred cross-type relationships (FKs, deps, gravity, cohorts)
 //   cascade      → Cascade impact simulation (requires sourceTypeId)
 //   path         → Shortest path between two types (requires fromId, toId)
 //   community    → Detailed community report (requires communityId)
@@ -27,6 +28,7 @@ import { neo4jQuery } from '@/lib/db/neo4j';
 import { enqueueDigitalTwinJob } from '@/lib/workers/digital-twin';
 import { simulateCascadeImpact, findShortestPath, getCommunityReport } from '@/lib/neo4j/graph-analytics';
 import { clearAllExtracted } from '@/lib/neo4j/graph-extraction';
+import { discoverConnections } from '@/lib/neo4j/graph-connections';
 
 // ── GET: Full twin overview ──
 export async function GET(req: NextRequest) {
@@ -50,6 +52,7 @@ export async function GET(req: NextRequest) {
               u.twinExtractedNodes AS extractedNodes,
               u.twinCommunities AS communities,
               u.twinAnalyticsRun AS analyticsRun,
+              u.twinConnectionsDiscovered AS connectionsDiscovered,
               u.twinTrigger AS lastTrigger,
               u.vitalTypeCount AS typeCount,
               u.vitalTotalObjects AS totalObjects,
@@ -103,6 +106,7 @@ export async function GET(req: NextRequest) {
         totalNodes: toNum(u.totalNodes),
         backboneEdges: toNum(u.backboneEdges),
         extractedNodes: toNum(u.extractedNodes),
+        connectionsDiscovered: toNum(u.connectionsDiscovered),
         segmentCount: toNum(u.segmentCount),
         anomalyCount: toNum(u.anomalyCount),
         communityCount: toNum(u.communityCount),
@@ -228,7 +232,10 @@ export async function POST(req: NextRequest) {
            WHERE type(r) IN [
              'OWNS', 'RELATES_TO', 'SEGMENT_OF', 'PROPERTY_OF',
              'LINKS', 'ANOMALY_IN', 'BRIDGES', 'FEEDS',
-             'SIMILAR_TO', 'CRITICAL_PATH'
+             'SIMILAR_TO', 'CRITICAL_PATH',
+             'INFERRED_FK', 'SHARED_KEY', 'SEGMENT_CORRELATION',
+             'ANOMALY_RESONANCE', 'GRAVITATIONAL_PULL', 'TEMPORAL_COHORT',
+             'DEPENDS_ON', 'STRUCTURALLY_SIMILAR'
            ]
            RETURN type(r) AS relType,
                   r.weight AS weight,
@@ -542,6 +549,79 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
+      // CONNECTIONS (inferred cross-type relationships)
+      // ════════════════════════════════════════════════════════════
+
+      case 'connections': {
+        const inferred = await neo4jQuery<any>(
+          `MATCH (a:ObjectType {userId: $userId})-[r]->(b:ObjectType {userId: $userId})
+           WHERE type(r) IN [
+             'INFERRED_FK', 'SHARED_KEY', 'GRAVITATIONAL_PULL',
+             'TEMPORAL_COHORT', 'DEPENDS_ON', 'STRUCTURALLY_SIMILAR'
+           ]
+           RETURN type(r) AS relType,
+                  a.name AS from, a.id AS fromId,
+                  b.name AS to, b.id AS toId,
+                  r.weight AS weight,
+                  r.confidence AS confidence,
+                  r.fkProperty AS fkProperty,
+                  r.matchType AS matchType,
+                  r.reason AS reason,
+                  r.gravity AS gravity,
+                  r.similarity AS similarity,
+                  r.meaning AS meaning,
+                  r.sharedProperties AS sharedProperties
+           ORDER BY r.weight DESC`,
+          { userId },
+          'READ',
+        );
+
+        // Anomaly resonances (cross different node types)
+        const resonances = await neo4jQuery<any>(
+          `MATCH (a:Anomaly {userId: $userId})-[r:ANOMALY_RESONANCE]->(target {userId: $userId})
+           RETURN a.parentTypeName AS sourceType,
+                  a.anomalyType AS anomalyType,
+                  a.severity AS severity,
+                  r.resonanceType AS resonanceType,
+                  r.meaning AS meaning,
+                  r.impact AS impact,
+                  CASE WHEN target:ObjectType THEN target.name
+                       WHEN target:Anomaly THEN target.parentTypeName + ':' + target.anomalyType
+                       ELSE 'unknown' END AS target`,
+          { userId },
+          'READ',
+        );
+
+        // Segment correlations
+        const segCorrelations = await neo4jQuery<any>(
+          `MATCH (s1:Segment {userId: $userId})-[r:SEGMENT_CORRELATION]->(s2:Segment {userId: $userId})
+           RETURN s1.parentTypeName + ':' + s1.name AS from,
+                  s2.parentTypeName + ':' + s2.name AS to,
+                  r.correlationType AS correlationType,
+                  r.correlation AS correlation,
+                  r.weight AS weight`,
+          { userId },
+          'READ',
+        );
+
+        // Summary by type
+        const summary: Record<string, number> = {};
+        for (const r of inferred) {
+          summary[r.relType] = (summary[r.relType] || 0) + 1;
+        }
+        summary['ANOMALY_RESONANCE'] = resonances.length;
+        summary['SEGMENT_CORRELATION'] = segCorrelations.length;
+
+        return NextResponse.json({
+          connections: inferred,
+          anomalyResonances: resonances,
+          segmentCorrelations: segCorrelations,
+          summary,
+          totalConnections: inferred.length + resonances.length + segCorrelations.length,
+        });
+      }
+
+      // ════════════════════════════════════════════════════════════
       // SIMILARITY
       // ════════════════════════════════════════════════════════════
 
@@ -611,6 +691,7 @@ export async function POST(req: NextRequest) {
            SET u.twinStatus = 'cleared'
            REMOVE u.twinFingerprint, u.twinSynthesis, u.synthesisGeneratedAt,
                   u.twinExtractedNodes, u.twinCommunities, u.twinAnalyticsRun,
+                  u.twinConnectionsDiscovered,
                   u.vitalTypeCount, u.vitalTotalObjects, u.vitalTotalLinks,
                   u.vitalSegmentCount, u.vitalAnomalyCount, u.vitalCommunityCount,
                   u.vitalAvgHealth, u.vitalAvgRisk, u.vitalGraphDensity,
@@ -619,10 +700,15 @@ export async function POST(req: NextRequest) {
           { userId },
         );
 
-        // Clear SIMILAR_TO and CRITICAL_PATH edges
+        // Clear SIMILAR_TO, CRITICAL_PATH, and all INFERRED edges
         await neo4jQuery(
-          `MATCH (a:ObjectType {userId: $userId})-[r]-(b:ObjectType {userId: $userId})
-           WHERE type(r) IN ['SIMILAR_TO', 'CRITICAL_PATH']
+          `MATCH (a {userId: $userId})-[r]-(b {userId: $userId})
+           WHERE type(r) IN [
+             'SIMILAR_TO', 'CRITICAL_PATH',
+             'INFERRED_FK', 'SHARED_KEY', 'SEGMENT_CORRELATION',
+             'ANOMALY_RESONANCE', 'GRAVITATIONAL_PULL', 'TEMPORAL_COHORT',
+             'DEPENDS_ON', 'STRUCTURALLY_SIMILAR'
+           ]
            DELETE r`,
           { userId },
         );
@@ -639,8 +725,8 @@ export async function POST(req: NextRequest) {
           error: `Unknown action: ${action}`,
           validActions: [
             'weave', 'rebuild', 'graph', 'metrics', 'communities',
-            'health', 'flow', 'risks', 'cascade', 'path', 'community',
-            'similarity', 'query', 'clear',
+            'health', 'flow', 'risks', 'connections', 'cascade',
+            'path', 'community', 'similarity', 'query', 'clear',
           ],
         }, { status: 400 });
     }

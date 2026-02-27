@@ -287,7 +287,7 @@ export default function NewHero() {
           >
             New
           </span>
-          <span>Storely 2.0 is here</span>
+          <span>Node v2 is here</span>
         </div>
 
         {/* Title */}
@@ -305,9 +305,9 @@ export default function NewHero() {
             margin: '0 0 1.5rem 0',
           } as React.CSSProperties}
         >
-          Business automation <br />
+          Iterate over your data <br />
           <span style={{ display: 'block', fontWeight: 400, color: 'rgba(255,255,255,0.95)' }}>
-            is{' '}
+            smarter than{' '}
             <span
               style={{
                 fontWeight: 600,
@@ -321,7 +321,7 @@ export default function NewHero() {
                 filter: 'drop-shadow(0 0 25px rgba(255,215,0,0.2))',
               } as React.CSSProperties}
             >
-              here.
+              ever.
             </span>
           </span>
         </h1>
@@ -340,7 +340,7 @@ export default function NewHero() {
             opacity: 0, animation: `heroFadeInUp 1s ${EASE} 0.2s forwards`,
           }}
         >
-          Desbloquea el verdadero potencial de tu negocio con agentes autónomos que trabajan mientras tú descansas.
+         
         </p>
 
         {/* Actions */}

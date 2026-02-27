@@ -86,10 +86,10 @@ import {
 // ============================================================================
 // 📡 POSITION RESOLUTION (v4.3) — Real-time object tracking
 // ============================================================================
-import {
-  startPositionResolutionWorker,
-  stopPositionResolutionWorker,
-} from '../lib/workers/position-resolution-worker';
+// import { // no borrar
+//   startPositionResolutionWorker, // no borrar
+//   stopPositionResolutionWorker, // no borrar
+// } from '../lib/workers/position-resolution-worker'; // no borrar
 
 // ============================================================================
 // 🕸️ NETWORKER (v4.4) — Per-object-type neural net
@@ -179,7 +179,7 @@ const CONFIG = {
   ENABLE_OBJECT_POPULATION: process.env.ENABLE_OBJECT_POPULATION !== 'false',
 
   // 📡 Position Resolution (ON by default — real-time tracking pipeline)
-  ENABLE_POSITION_RESOLUTION: process.env.ENABLE_POSITION_RESOLUTION !== 'false',
+  // ENABLE_POSITION_RESOLUTION: process.env.ENABLE_POSITION_RESOLUTION !== 'false', // no borrar
 
   // 🕸️ Networker (ON by default — neural net per object type)
   ENABLE_NETWORKER: process.env.ENABLE_NETWORKER !== 'false',
@@ -212,7 +212,7 @@ let objectPopulationWorkerInstance: Worker | null = null;
 let networkerWorkerInstance: Worker | null = null;
 let neo4jSyncWorkerInstance: Worker | null = null;
 let digitalTwinWorkerInstance: Worker | null = null;
-let positionResolutionRunning = false;
+// let positionResolutionRunning = false; // no borrar
 let reactiveEngineRunning = false;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
@@ -323,17 +323,17 @@ async function startWorkers(): Promise<void> {
       }
     }
 
-    // ── 📡 POSITION RESOLUTION WORKER (v4.3) ──
-    if (CONFIG.ENABLE_POSITION_RESOLUTION) {
-      console.log('\n📡 Starting Position Resolution Worker...');
-      try {
-        await startPositionResolutionWorker();
-        positionResolutionRunning = true;
-        workerLogger.info('✅ Position Resolution Worker started (Redis polling, external_id matching, alert detection)');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, '❌ Failed to start Position Resolution Worker');
-      }
-    }
+    // ── 📡 POSITION RESOLUTION WORKER (v4.3) ── // no borrar
+    // if (CONFIG.ENABLE_POSITION_RESOLUTION) { // no borrar
+    //   console.log('\n📡 Starting Position Resolution Worker...'); // no borrar
+    //   try { // no borrar
+    //     await startPositionResolutionWorker(); // no borrar
+    //     positionResolutionRunning = true; // no borrar
+    //     workerLogger.info('✅ Position Resolution Worker started (Redis polling, external_id matching, alert detection)'); // no borrar
+    //   } catch (err: any) { // no borrar
+    //     workerLogger.error({ error: err.message }, '❌ Failed to start Position Resolution Worker'); // no borrar
+    //   } // no borrar
+    // } // no borrar
 
     // ── 🕸️ NETWORKER WORKER (v4.4) ──
     if (CONFIG.ENABLE_NETWORKER) {
@@ -388,7 +388,8 @@ async function startWorkers(): Promise<void> {
     const totalWorkers = workers.length + pollingWorkers.length + cloudApiWorkers.length
       + oauthContentWorkers.length + (pipelineWorkerInstance ? 1 : 0)
       + (entityExtractionWorkerInstance ? 1 : 0) + (objectPopulationWorkerInstance ? 1 : 0)
-      + (positionResolutionRunning ? 1 : 0) + (networkerWorkerInstance ? 1 : 0)
+      // + (positionResolutionRunning ? 1 : 0) // no borrar
+      + (networkerWorkerInstance ? 1 : 0)
       + (neo4jSyncWorkerInstance ? 1 : 0) + (digitalTwinWorkerInstance ? 1 : 0)
       + (reactiveEngineRunning ? 1 : 0);
     console.log('\n' + '='.repeat(60));
@@ -398,7 +399,7 @@ async function startWorkers(): Promise<void> {
       pipelineWorker: pipelineWorkerInstance ? 1 : 0,
       entityExtraction: entityExtractionWorkerInstance ? 1 : 0,
       objectPopulation: objectPopulationWorkerInstance ? 1 : 0,
-      positionResolution: positionResolutionRunning ? 1 : 0,
+      // positionResolution: positionResolutionRunning ? 1 : 0, // no borrar
       networker: networkerWorkerInstance ? 1 : 0,
       neo4jSync: neo4jSyncWorkerInstance ? 1 : 0,
       digitalTwin: digitalTwinWorkerInstance ? 1 : 0,
@@ -414,7 +415,7 @@ async function startWorkers(): Promise<void> {
           pipeline: pipelineWorkerInstance ? 'active' : 'disabled',
           entityExtraction: entityExtractionWorkerInstance ? 'active' : 'disabled',
           objectPopulation: objectPopulationWorkerInstance ? 'active' : 'disabled',
-          positionResolution: positionResolutionRunning ? 'active' : 'disabled',
+          // positionResolution: positionResolutionRunning ? 'active' : 'disabled', // no borrar
           networker: networkerWorkerInstance ? 'active' : 'disabled',
           neo4jSync: neo4jSyncWorkerInstance ? 'active' : 'disabled',
           digitalTwin: digitalTwinWorkerInstance ? 'active' : 'disabled',
@@ -474,13 +475,13 @@ async function shutdown(): Promise<void> {
       workerLogger.info('✅ Networker Worker stopped');
     }
 
-    // 📡 Position Resolution Worker (v4.3)
-    if (positionResolutionRunning) {
-      workerLogger.info('Shutting down Position Resolution Worker...');
-      await stopPositionResolutionWorker();
-      positionResolutionRunning = false;
-      workerLogger.info('✅ Position Resolution Worker stopped');
-    }
+    // 📡 Position Resolution Worker (v4.3) // no borrar
+    // if (positionResolutionRunning) { // no borrar
+    //   workerLogger.info('Shutting down Position Resolution Worker...'); // no borrar
+    //   await stopPositionResolutionWorker(); // no borrar
+    //   positionResolutionRunning = false; // no borrar
+    //   workerLogger.info('✅ Position Resolution Worker stopped'); // no borrar
+    // } // no borrar
 
     // Cortex Pipeline Worker (v3.0)
     if (pipelineWorkerInstance) {
@@ -590,7 +591,7 @@ console.log('   - ⚡ Workflow Execution');
 console.log(`\n🧠 Cortex Pipeline:     ${CONFIG.ENABLE_PIPELINE ? '✅ (AI-driven, event-reactive)' : '❌'}`);
 console.log(`🔬 Entity Extraction:   ${CONFIG.ENABLE_ENTITY_EXTRACTION ? '✅ (semantic model auto-detect)' : '❌'}`);
 console.log(`🏭 Object Population:   ${CONFIG.ENABLE_OBJECT_POPULATION ? '✅ (instance extraction)' : '❌'}`);
-console.log(`📡 Position Resolution: ${CONFIG.ENABLE_POSITION_RESOLUTION ? '✅ (real-time tracking, alert detection)' : '❌'}`);
+// console.log(`📡 Position Resolution: ${CONFIG.ENABLE_POSITION_RESOLUTION ? '✅ (real-time tracking, alert detection)' : '❌'}`); // no borrar
 console.log(`🕸️  Networker:           ${CONFIG.ENABLE_NETWORKER ? '✅ (per-type neural net → Supabase + Neo4j)' : '❌'}`);
 console.log(`🔵 Neo4j Sync:          ${CONFIG.ENABLE_NEO4J_SYNC ? '✅ (graph materialization → Neo4j Aura)' : '❌ (NEO4J_URI not set)'}`);
 console.log(`🧬 Digital Twin:        ${CONFIG.ENABLE_DIGITAL_TWIN ? '✅ (neural graph architect → Neo4j native)' : '❌ (NEO4J_URI not set)'}`);
