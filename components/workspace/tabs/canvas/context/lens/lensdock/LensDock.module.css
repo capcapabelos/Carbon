@@ -267,6 +267,7 @@
 
 .typeCard {
   display: flex; align-items: center; gap: 10px;
+  flex-wrap: wrap;
   padding: 12px 14px;
   background: var(--dk-card);
   border: 1px solid var(--dk-border);
@@ -758,6 +759,77 @@
 .pickerCardAdding {
   font-size: 10.5px; font-weight: 500;
   color: var(--dk-text-4); font-style: italic;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   SCOPE: Per-type depth badge + inline editor
+   ══════════════════════════════════════════════════════════════════ */
+
+.focusDepthBadge {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 8px; border-radius: 5px;
+  border: 1px solid var(--dk-border);
+  background: transparent;
+  color: var(--dk-text-4);
+  font-size: 9.5px; font-weight: 600;
+  font-family: inherit;
+  cursor: pointer; white-space: nowrap;
+  transition: all 150ms var(--dk-ease);
+}
+.focusDepthBadge:hover {
+  border-color: var(--dk-border-hover);
+  color: var(--dk-text-3);
+  background: rgba(255, 255, 255, 0.03);
+}
+.focusDepthOverride {
+  border-color: rgba(232, 178, 70, 0.25);
+  color: var(--dk-accent);
+  background: rgba(232, 178, 70, 0.04);
+}
+.focusDepthOverride:hover {
+  border-color: rgba(232, 178, 70, 0.4);
+  background: rgba(232, 178, 70, 0.08);
+}
+
+.inlineDepthPicker {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  grid-column: 1 / -1;
+  padding: 8px 0 4px;
+  border-top: 1px solid var(--dk-border);
+  margin-top: 4px;
+}
+
+.inlineDepthBtn {
+  padding: 4px 10px; border-radius: 5px;
+  border: 1px solid var(--dk-border);
+  background: transparent; color: var(--dk-text-3);
+  font-size: 10px; font-weight: 600;
+  font-family: inherit; cursor: pointer;
+  transition: all 150ms var(--dk-ease);
+}
+.inlineDepthBtn:hover {
+  border-color: var(--dk-border-hover);
+  background: rgba(255, 255, 255, 0.04);
+}
+.inlineDepthBtnActive {
+  border-color: var(--dk-accent) !important;
+  background: var(--dk-accent-soft) !important;
+  color: var(--dk-accent) !important;
+}
+
+.inlineDepthReset {
+  padding: 4px 10px; border-radius: 5px;
+  border: 1px dashed var(--dk-border);
+  background: transparent;
+  color: var(--dk-text-4);
+  font-size: 10px; font-weight: 500;
+  font-family: inherit; cursor: pointer;
+  font-style: italic;
+  transition: all 150ms var(--dk-ease);
+}
+.inlineDepthReset:hover {
+  border-color: var(--dk-border-hover);
+  color: var(--dk-text-3);
 }
 
 /* ══════════════════════════════════════════════════════════════════

@@ -1271,9 +1271,10 @@ export async function suggestLenses(userId: string): Promise<Array<{
 // ============================================================================
 
 export type LensPatchOp =
-  | { op: 'addFocus'; typeId: string }
+  | { op: 'addFocus'; typeId: string; depth?: LensDepth }
   | { op: 'removeFocus'; typeId: string }
   | { op: 'setDepth'; depth: LensDepth }
+  | { op: 'setFocusDepth'; typeId: string; depth: LensDepth | null }
   | { op: 'setPurpose'; purpose: string }
   | { op: 'pinType'; typeId: string }
   | { op: 'unpinType'; typeId: string };
@@ -1296,9 +1297,9 @@ export async function patchLens(
             `MATCH (l:Lens {id: $lensId, userId: $userId})
              MATCH (ot:ObjectType {id: $typeId, userId: $userId})
              WHERE NOT (l)-[:LENS_FOCUS]->(ot)
-             CREATE (l)-[:LENS_FOCUS {addedAt: datetime(), isPrimary: false, pinned: false}]->(ot)
+             CREATE (l)-[:LENS_FOCUS {addedAt: datetime(), isPrimary: false, pinned: false, depth: $depth}]->(ot)
              SET l.updatedAt = datetime()`,
-            { lensId, userId, typeId: patch.typeId },
+            { lensId, userId, typeId: patch.typeId, depth: patch.depth || null },
           );
           break;
 
@@ -1316,6 +1317,14 @@ export async function patchLens(
             `MATCH (l:Lens {id: $lensId, userId: $userId})
              SET l.depth = $depth, l.updatedAt = datetime()`,
             { lensId, userId, depth: patch.depth },
+          );
+          break;
+
+        case 'setFocusDepth':
+          await session.run(
+            `MATCH (l:Lens {id: $lensId, userId: $userId})-[r:LENS_FOCUS]->(ot:ObjectType {id: $typeId})
+             SET r.depth = $depth`,
+            { lensId, userId, typeId: patch.typeId, depth: patch.depth },
           );
           break;
 
@@ -1718,6 +1727,7 @@ export async function getLensScope(
     name: string;
     isPrimary: boolean;
     pinned: boolean;
+    depth: string | null;
     healthScore: number;
     riskCategory: string;
     objectCount: number;
@@ -1730,6 +1740,7 @@ export async function getLensScope(
      RETURN l.name AS lensName, l.depth AS depth, l.purpose AS purpose,
             ot.id AS id, ot.name AS name,
             r.isPrimary AS isPrimary, COALESCE(r.pinned, false) AS pinned,
+            r.depth AS focusDepth,
             ot.healthScore AS health, ot.riskCategory AS risk,
             ot.totalObjects AS objects, ot.hubScore AS hub,
             ot.flowRole AS flowRole`,
@@ -1751,6 +1762,7 @@ export async function getLensScope(
       name: r.name,
       isPrimary: r.isPrimary === true,
       pinned: r.pinned === true,
+      depth: r.focusDepth || null,
       healthScore: toNum(r.health),
       riskCategory: r.risk || 'healthy',
       objectCount: toNum(r.objects),

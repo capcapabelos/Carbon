@@ -1,12 +1,16 @@
 // ═══════════════════════════════════════════════════════════════════
-// lensdock/ScopeSection.tsx v2 — Types in the lens + Add focus types
+// lensdock/ScopeSection.tsx v3 — Types in lens + depth-aware add
 //
-// Two modes:
-//   DEFAULT: Depth control, scoped types grid with pin/remove
-//   ADD MODE: Inline picker showing ALL twin types not yet in scope
-//             Search + filter + click-to-add via patchLens(addFocus)
+// Features:
+//   DEFAULT: Depth control (global), scoped types grid with
+//            per-type depth badge, pin/remove
+//   ADD:     Inline picker → AddTypeModal with orbital depth config
+//   EDIT:    Click depth badge on any type → inline depth switcher
 //
-// Replicates LensCommandCenter step 1 aesthetic inline.
+// Hybrid depth model:
+//   - Lens has a global depth (default for all types)
+//   - Each LENS_FOCUS edge can override with its own depth
+//   - depth=null on the edge means "use lens default"
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
@@ -15,6 +19,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import type { ScopeData } from './types';
 import { formatNum } from './types';
 import styles from './LensDock.module.css';
+import AddTypeModal, { type LensDepth } from './type/AddTypeModal';
 
 // ── Twin type shape (from /api/model/twin) ──
 interface TwinType {
@@ -36,6 +41,12 @@ interface ScopeSectionProps {
   onScopeLoaded?: (scope: ScopeData | null) => void;
 }
 
+const DEPTH_ICONS: Record<string, string> = {
+  focused: '◎',
+  connected: '◉',
+  ecosystem: '✦',
+};
+
 export default function ScopeSection({
   userId,
   lensId,
@@ -47,12 +58,17 @@ export default function ScopeSection({
   const [loading, setLoading] = useState(false);
   const [patchingId, setPatchingId] = useState<string | null>(null);
 
-  // ── Add-type picker state ──
+  // ── Picker state ──
   const [showPicker, setShowPicker] = useState(false);
   const [twinTypes, setTwinTypes] = useState<TwinType[]>([]);
   const [loadingTwin, setLoadingTwin] = useState(false);
   const [search, setSearch] = useState('');
-  const [addingId, setAddingId] = useState<string | null>(null);
+
+  // ── AddTypeModal state ──
+  const [modalType, setModalType] = useState<TwinType | null>(null);
+
+  // ── Inline depth edit state ──
+  const [editingDepthId, setEditingDepthId] = useState<string | null>(null);
 
   // ── Load scope ──
   const loadScope = useCallback(async () => {
@@ -114,7 +130,6 @@ export default function ScopeSection({
         t.riskCategory.toLowerCase().includes(q)
       );
     }
-    // Sort: hubs first, then by objects
     return available.sort((a, b) => (b.hubScore || 0) - (a.hubScore || 0) || b.objects - a.objects);
   }, [twinTypes, scope, search]);
 
@@ -149,13 +164,25 @@ export default function ScopeSection({
     setPatchingId(null);
   }, [sendPatch]);
 
-  // ── Add focus type from picker ──
-  const handleAddFocusType = useCallback(async (typeId: string) => {
-    setAddingId(typeId);
-    await sendPatch([{ op: 'addFocus', typeId }]);
-    setAddingId(null);
-    // Don't close picker — user might want to add more
+  // ── Add type with depth (from AddTypeModal) ──
+  const handleAddTypeConfirm = useCallback(async (typeId: string, depth: LensDepth | null) => {
+    await sendPatch([{ op: 'addFocus', typeId, depth: depth || undefined }]);
+    setModalType(null);
+    // Don't close picker — user might add more
   }, [sendPatch]);
+
+  // ── Change per-type depth (inline) ──
+  const handleSetFocusDepth = useCallback(async (typeId: string, depth: string | null) => {
+    setPatchingId(typeId);
+    await sendPatch([{ op: 'setFocusDepth', typeId, depth }]);
+    setEditingDepthId(null);
+    setPatchingId(null);
+  }, [sendPatch]);
+
+  // ── Open modal when picking a type from the grid ──
+  const handlePickType = useCallback((t: TwinType) => {
+    setModalType(t);
+  }, []);
 
   if (!isActive) return null;
 
@@ -179,9 +206,9 @@ export default function ScopeSection({
 
   return (
     <>
-      {/* Depth control */}
+      {/* Global depth control */}
       <div className={styles.depthRow}>
-        <span className={styles.depthLabel}>Depth</span>
+        <span className={styles.depthLabel}>Global depth</span>
         <div className={styles.depthBtns}>
           {(['focused', 'connected', 'ecosystem'] as const).map(d => (
             <button
@@ -189,7 +216,7 @@ export default function ScopeSection({
               className={`${styles.depthBtn} ${scope.depth === d ? styles.depthBtnActive : ''}`}
               onClick={() => handleSetDepth(d)}
             >
-              {d === 'focused' ? '◎' : d === 'connected' ? '◉' : '✦'} {d}
+              {DEPTH_ICONS[d]} {d}
             </button>
           ))}
         </div>
@@ -224,7 +251,7 @@ export default function ScopeSection({
         </button>
       </div>
 
-      {/* ══════════ ADD TYPE PICKER (inline, below header) ══════════ */}
+      {/* ══════════ ADD TYPE PICKER ══════════ */}
       {showPicker && (
         <div className={styles.pickerWrap}>
           {/* Search */}
@@ -241,7 +268,6 @@ export default function ScopeSection({
             />
           </div>
 
-          {/* Loading twin */}
           {loadingTwin && (
             <div className={styles.pickerLoading}>
               <div className={styles.spinner} style={{ width: 16, height: 16, borderWidth: 1.5 }} />
@@ -249,65 +275,53 @@ export default function ScopeSection({
             </div>
           )}
 
-          {/* No results */}
           {!loadingTwin && availableTypes.length === 0 && (
             <div className={styles.pickerEmpty}>
-              {search
-                ? `No types matching "${search}"`
-                : 'All types are already in scope'}
+              {search ? `No types matching "${search}"` : 'All types are already in scope'}
             </div>
           )}
 
-          {/* Available types grid */}
           {!loadingTwin && availableTypes.length > 0 && (
             <div className={styles.pickerGrid}>
-              {availableTypes.map(t => {
-                const isAdding = addingId === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    className={styles.pickerCard}
-                    onClick={() => handleAddFocusType(t.id)}
-                    disabled={isAdding}
-                  >
-                    <div className={styles.pickerCardTop}>
-                      <span className={styles.pickerCardName}>{t.name}</span>
-                      <span className={`${styles.pickerCardRisk} ${
-                        t.riskCategory === 'critical' ? styles.riskCritical :
-                        t.riskCategory === 'warning' ? styles.riskWarning :
-                        styles.riskHealthy
-                      }`}>
-                        {t.riskCategory}
-                      </span>
-                    </div>
-                    <div className={styles.pickerCardMeta}>
-                      <span>{formatNum(t.objects)} obj</span>
-                      <span className={styles.pickerCardDot}>·</span>
-                      <span>{t.flowRole}</span>
-                      <span className={styles.pickerCardDot}>·</span>
-                      <span style={{
-                        color: t.healthScore > 0.7 ? '#34d399' :
-                               t.healthScore > 0.4 ? '#fbbf24' : '#f87171',
-                      }}>
-                        {(t.healthScore * 100).toFixed(0)}%
-                      </span>
-                    </div>
-                    <div className={styles.pickerCardHub}>
-                      <div
-                        className={styles.pickerCardHubFill}
-                        style={{ width: `${Math.max(4, (t.hubScore || 0) * 100)}%` }}
-                      />
-                    </div>
-                    <div className={styles.pickerCardCta}>
-                      {isAdding ? (
-                        <span className={styles.pickerCardAdding}>Adding...</span>
-                      ) : (
-                        <span className={styles.pickerCardAdd}>+ Add to lens</span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
+              {availableTypes.map(t => (
+                <button
+                  key={t.id}
+                  className={styles.pickerCard}
+                  onClick={() => handlePickType(t)}
+                >
+                  <div className={styles.pickerCardTop}>
+                    <span className={styles.pickerCardName}>{t.name}</span>
+                    <span className={`${styles.pickerCardRisk} ${
+                      t.riskCategory === 'critical' ? styles.riskCritical :
+                      t.riskCategory === 'warning' ? styles.riskWarning :
+                      styles.riskHealthy
+                    }`}>
+                      {t.riskCategory}
+                    </span>
+                  </div>
+                  <div className={styles.pickerCardMeta}>
+                    <span>{formatNum(t.objects)} obj</span>
+                    <span className={styles.pickerCardDot}>·</span>
+                    <span>{t.flowRole}</span>
+                    <span className={styles.pickerCardDot}>·</span>
+                    <span style={{
+                      color: t.healthScore > 0.7 ? '#34d399' :
+                             t.healthScore > 0.4 ? '#fbbf24' : '#f87171',
+                    }}>
+                      {(t.healthScore * 100).toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className={styles.pickerCardHub}>
+                    <div
+                      className={styles.pickerCardHubFill}
+                      style={{ width: `${Math.max(4, (t.hubScore || 0) * 100)}%` }}
+                    />
+                  </div>
+                  <div className={styles.pickerCardCta}>
+                    <span className={styles.pickerCardAdd}>Configure &amp; add</span>
+                  </div>
+                </button>
+              ))}
             </div>
           )}
         </div>
@@ -320,6 +334,8 @@ export default function ScopeSection({
             t.healthScore > 0.7 ? styles.typeDotGood :
             t.healthScore > 0.4 ? styles.typeDotWarn : styles.typeDotBad;
           const isPatching = patchingId === t.id;
+          const isEditingDepth = editingDepthId === t.id;
+          const effectiveDepth = t.depth || scope.depth;
 
           return (
             <div
@@ -334,6 +350,46 @@ export default function ScopeSection({
                   {formatNum(t.objectCount)} obj · {t.flowRole}
                 </span>
               </div>
+
+              {/* Per-type depth badge (clickable) */}
+              <button
+                className={`${styles.focusDepthBadge} ${
+                  t.depth ? styles.focusDepthOverride : ''
+                }`}
+                onClick={() => setEditingDepthId(isEditingDepth ? null : t.id)}
+                title={t.depth
+                  ? `Override: ${t.depth} (click to change)`
+                  : `Using lens default: ${scope.depth} (click to override)`
+                }
+              >
+                {DEPTH_ICONS[effectiveDepth] || '◎'} {effectiveDepth}
+              </button>
+
+              {/* Inline depth switcher */}
+              {isEditingDepth && (
+                <div className={styles.inlineDepthPicker}>
+                  {(['focused', 'connected', 'ecosystem'] as const).map(d => (
+                    <button
+                      key={d}
+                      className={`${styles.inlineDepthBtn} ${
+                        effectiveDepth === d ? styles.inlineDepthBtnActive : ''
+                      }`}
+                      onClick={() => handleSetFocusDepth(t.id, d === scope.depth ? null : d)}
+                    >
+                      {DEPTH_ICONS[d]} {d}
+                    </button>
+                  ))}
+                  {t.depth && (
+                    <button
+                      className={styles.inlineDepthReset}
+                      onClick={() => handleSetFocusDepth(t.id, null)}
+                    >
+                      Reset to default
+                    </button>
+                  )}
+                </div>
+              )}
+
               <span className={styles.typeHealth} style={{
                 color: t.healthScore > 0.7 ? '#34d399' :
                        t.healthScore > 0.4 ? '#fbbf24' : '#f87171',
@@ -363,6 +419,18 @@ export default function ScopeSection({
           );
         })}
       </div>
+
+      {/* ══════════ ADD TYPE MODAL ══════════ */}
+      {modalType && (
+        <AddTypeModal
+          isOpen={!!modalType}
+          type={modalType}
+          lensDefaultDepth={scope.depth}
+          allTypes={twinTypes}
+          onConfirm={handleAddTypeConfirm}
+          onClose={() => setModalType(null)}
+        />
+      )}
     </>
   );
 }

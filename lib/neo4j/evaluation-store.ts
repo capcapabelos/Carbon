@@ -208,7 +208,7 @@ export async function materializeEvaluations(
   }, 'WRITE');
 
   // ── Build materialization operations ──
-  const ops: Array<{ query: string; params: Record<string, any> }> = [];
+  const ops: Array<{ cypher: string; params: Record<string, any> }> = [];
   const surfacedIds: string[] = [];
   const patternMap = new Map(patterns.map(p => [p.patternId, p]));
 
@@ -233,7 +233,7 @@ export async function materializeEvaluations(
 
     // ── Create :Evaluation node ──
     ops.push({
-      query: `
+      cypher: `
         MATCH (c:Canvas {id: $canvasId})
         MATCH (s:EvalSession {id: $sessionId})
         CREATE (c)-[:HAS_EVALUATION]->(ev:Evaluation {
@@ -289,7 +289,7 @@ export async function materializeEvaluations(
     // ── Link to capability actions (if any) ──
     for (const action of eval_.suggestedActions) {
       ops.push({
-        query: `
+        cypher: `
           MATCH (ev:Evaluation {id: $evalId})
           OPTIONAL MATCH (na:NodeAction {actionId: $actionId})
           WITH ev, na WHERE na IS NOT NULL
@@ -302,7 +302,7 @@ export async function materializeEvaluations(
     // ── Link to previous evaluation (recurrence chain) ──
     if (previousEvalId) {
       ops.push({
-        query: `
+        cypher: `
           MATCH (ev:Evaluation {id: $evalId})
           MATCH (prev:Evaluation {id: $previousEvalId})
           MERGE (ev)-[:RECURRENCE_OF]->(prev)
