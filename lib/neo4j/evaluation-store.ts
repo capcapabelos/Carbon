@@ -208,7 +208,7 @@ export async function materializeEvaluations(
   }, 'WRITE');
 
   // ── Build materialization operations ──
-  const ops: Array<{ cypher: string; params: Record<string, any> }> = [];
+  const ops: Array<{ query: string; params: Record<string, any> }> = [];
   const surfacedIds: string[] = [];
   const patternMap = new Map(patterns.map(p => [p.patternId, p]));
 
@@ -233,7 +233,7 @@ export async function materializeEvaluations(
 
     // ── Create :Evaluation node ──
     ops.push({
-      cypher: `
+      query: `
         MATCH (c:Canvas {id: $canvasId})
         MATCH (s:EvalSession {id: $sessionId})
         CREATE (c)-[:HAS_EVALUATION]->(ev:Evaluation {
@@ -289,7 +289,7 @@ export async function materializeEvaluations(
     // ── Link to capability actions (if any) ──
     for (const action of eval_.suggestedActions) {
       ops.push({
-        cypher: `
+        query: `
           MATCH (ev:Evaluation {id: $evalId})
           OPTIONAL MATCH (na:NodeAction {actionId: $actionId})
           WITH ev, na WHERE na IS NOT NULL
@@ -302,7 +302,7 @@ export async function materializeEvaluations(
     // ── Link to previous evaluation (recurrence chain) ──
     if (previousEvalId) {
       ops.push({
-        cypher: `
+        query: `
           MATCH (ev:Evaluation {id: $evalId})
           MATCH (prev:Evaluation {id: $previousEvalId})
           MERGE (ev)-[:RECURRENCE_OF]->(prev)
@@ -649,18 +649,21 @@ export async function getSessionHistory(
     LIMIT ${limit}
   `, { canvasId }, 'READ');
 
-  return results.map((r: any) => ({
-    id: r.s.id,
-    canvasId: r.s.canvasId,
-    userId: r.s.userId,
-    startedAt: r.s.startedAt?.toString() || '',
-    endedAt: r.s.endedAt?.toString() || null,
-    patternsDetected: toNum(r.s.patternsDetected),
-    evaluationsProduced: toNum(r.s.evaluationsProduced),
-    evaluationsSurfaced: toNum(r.s.evaluationsSurfaced),
-    evaluationsActed: toNum(r.s.evaluationsActed),
-    triggerEvent: r.s.triggerEvent || 'manual',
-  }));
+  return results.map((r: any) => {
+    const s = r.s.properties || r.s;
+    return {
+      id: s.id,
+      canvasId: s.canvasId,
+      userId: s.userId,
+      startedAt: s.startedAt?.toString() || '',
+      endedAt: s.endedAt?.toString() || null,
+      patternsDetected: toNum(s.patternsDetected),
+      evaluationsProduced: toNum(s.evaluationsProduced),
+      evaluationsSurfaced: toNum(s.evaluationsSurfaced),
+      evaluationsActed: toNum(s.evaluationsActed),
+      triggerEvent: s.triggerEvent || 'manual',
+    };
+  });
 }
 
 // ============================================================================
@@ -841,8 +844,9 @@ async function loadOrCreateMemory(
       RETURN m
     `, { canvasId, userId }, 'READ');
 
-    const raw = result[0]?.m;
-    if (raw) {
+    const rawNode = result[0]?.m;
+    if (rawNode) {
+      const raw = rawNode.properties || rawNode;
       return {
         canvasId,
         userId,
@@ -941,33 +945,36 @@ async function findPreviousEvaluation(
 // ============================================================================
 
 function hydrateEvaluation(raw: any): MaterializedEvaluation {
+  // Neo4j driver returns Node objects with data under .properties
+  // When query does RETURN ev, r.ev = { identity, labels, properties: {...} }
+  const p = raw.properties || raw;
   return {
-    id: raw.id,
-    canvasId: raw.canvasId,
-    userId: raw.userId,
-    sessionId: raw.sessionId,
-    patternId: raw.patternId,
-    patternName: raw.patternName,
-    level: raw.level,
-    title: raw.title,
-    insight: raw.insight,
-    reasoning: raw.reasoning,
-    suggestedActions: safeParse(raw.suggestedActionsJson, []),
-    score: toNum(raw.score),
-    confidence: toNum(raw.confidence),
-    impact: toNum(raw.impact),
-    urgency: toNum(raw.urgency),
-    decision: raw.decision,
-    automatable: Boolean(raw.automatable),
-    displayRank: toNum(raw.displayRank),
-    status: raw.status || 'pending',
-    createdAt: raw.createdAt?.toString() || '',
-    surfacedAt: raw.surfacedAt?.toString() || null,
-    seenAt: raw.seenAt?.toString() || null,
-    resolvedAt: raw.resolvedAt?.toString() || null,
-    resolvedAction: raw.resolvedAction || null,
-    previousEvalId: raw.previousEvalId || null,
-    recurrenceCount: toNum(raw.recurrenceCount),
+    id: p.id,
+    canvasId: p.canvasId,
+    userId: p.userId,
+    sessionId: p.sessionId,
+    patternId: p.patternId,
+    patternName: p.patternName,
+    level: p.level,
+    title: p.title,
+    insight: p.insight,
+    reasoning: p.reasoning,
+    suggestedActions: safeParse(p.suggestedActionsJson, []),
+    score: toNum(p.score),
+    confidence: toNum(p.confidence),
+    impact: toNum(p.impact),
+    urgency: toNum(p.urgency),
+    decision: p.decision,
+    automatable: Boolean(p.automatable),
+    displayRank: toNum(p.displayRank),
+    status: p.status || 'pending',
+    createdAt: p.createdAt?.toString() || '',
+    surfacedAt: p.surfacedAt?.toString() || null,
+    seenAt: p.seenAt?.toString() || null,
+    resolvedAt: p.resolvedAt?.toString() || null,
+    resolvedAction: p.resolvedAction || null,
+    previousEvalId: p.previousEvalId || null,
+    recurrenceCount: toNum(p.recurrenceCount),
   };
 }
 

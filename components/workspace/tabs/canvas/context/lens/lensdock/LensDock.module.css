@@ -618,9 +618,153 @@
 .footerBtnPrimary:hover { background: var(--dk-accent); color: var(--dk-bg); }
 
 /* ══════════════════════════════════════════════════════════════════
+   SCOPE: Add Focus Type Picker
+   ══════════════════════════════════════════════════════════════════ */
+
+.scopeHeader {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 10px;
+}
+.scopeHeader .sectionLabel { margin-bottom: 0; }
+
+.addFocusBtn {
+  display: flex; align-items: center; gap: 5px;
+  padding: 5px 12px; border-radius: 6px;
+  border: 1px solid rgba(232, 178, 70, 0.25);
+  background: var(--dk-accent-soft);
+  color: var(--dk-accent);
+  font-size: 11px; font-weight: 600;
+  cursor: pointer; transition: all 150ms var(--dk-ease);
+  font-family: inherit; white-space: nowrap;
+}
+.addFocusBtn:hover {
+  background: var(--dk-accent); color: var(--dk-bg);
+  border-color: var(--dk-accent);
+}
+
+/* ── Picker wrapper ── */
+.pickerWrap {
+  margin-bottom: 14px; padding: 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(232, 178, 70, 0.12);
+  background: rgba(232, 178, 70, 0.03);
+}
+
+.pickerSearch {
+  position: relative; margin-bottom: 10px;
+}
+.pickerSearchIcon {
+  position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
+  color: var(--dk-text-4); pointer-events: none;
+}
+.pickerSearchInput {
+  width: 100%; padding: 8px 10px 8px 32px;
+  border-radius: 7px; border: 1px solid var(--dk-border);
+  background: var(--dk-bg); color: var(--dk-text);
+  font-size: 12px; font-family: inherit; outline: none;
+  box-sizing: border-box;
+  transition: border-color 150ms var(--dk-ease);
+}
+.pickerSearchInput:focus { border-color: var(--dk-accent); }
+.pickerSearchInput::placeholder { color: var(--dk-text-4); }
+
+.pickerLoading {
+  display: flex; align-items: center; gap: 8px;
+  padding: 16px 0; justify-content: center;
+  font-size: 11px; color: var(--dk-text-4);
+}
+
+.pickerEmpty {
+  padding: 20px 8px; text-align: center;
+  font-size: 11.5px; color: var(--dk-text-4);
+  font-style: italic;
+}
+
+/* ── Picker grid — compact type cards ── */
+.pickerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  max-height: 300px; overflow-y: auto;
+  padding-right: 4px;
+}
+.pickerGrid::-webkit-scrollbar { width: 4px; }
+.pickerGrid::-webkit-scrollbar-track { background: transparent; }
+.pickerGrid::-webkit-scrollbar-thumb { background: var(--dk-border); border-radius: 4px; }
+
+.pickerCard {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--dk-border);
+  background: var(--dk-card);
+  cursor: pointer; font-family: inherit;
+  text-align: left; color: var(--dk-text);
+  transition: all 150ms var(--dk-ease);
+}
+.pickerCard:hover {
+  border-color: var(--dk-accent);
+  background: rgba(232, 178, 70, 0.04);
+  transform: translateY(-1px);
+}
+.pickerCard:disabled {
+  opacity: 0.4; pointer-events: none;
+}
+
+.pickerCardTop {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px;
+}
+.pickerCardName {
+  font-size: 12.5px; font-weight: 600;
+  color: var(--dk-text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pickerCardRisk {
+  font-size: 9px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.04em;
+  padding: 2px 6px; border-radius: 4px;
+  white-space: nowrap; flex-shrink: 0;
+}
+.riskCritical { background: rgba(248, 113, 113, 0.12); color: #f87171; }
+.riskWarning  { background: rgba(251, 191, 36, 0.12); color: #fbbf24; }
+.riskHealthy  { background: rgba(52, 211, 153, 0.1); color: #34d399; }
+
+.pickerCardMeta {
+  display: flex; align-items: center; gap: 4px;
+  font-size: 10.5px; color: var(--dk-text-3);
+}
+.pickerCardDot { opacity: 0.3; }
+
+.pickerCardHub {
+  height: 3px; border-radius: 2px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+.pickerCardHubFill {
+  height: 100%; border-radius: 2px;
+  background: linear-gradient(90deg, var(--dk-accent), rgba(232, 178, 70, 0.4));
+  transition: width 300ms ease;
+}
+
+.pickerCardCta {
+  text-align: center; padding-top: 2px;
+}
+.pickerCardAdd {
+  font-size: 10.5px; font-weight: 600;
+  color: var(--dk-accent); opacity: 0.7;
+  transition: opacity 150ms ease;
+}
+.pickerCard:hover .pickerCardAdd { opacity: 1; }
+.pickerCardAdding {
+  font-size: 10.5px; font-weight: 500;
+  color: var(--dk-text-4); font-style: italic;
+}
+
+/* ══════════════════════════════════════════════════════════════════
    RESPONSIVE
    ══════════════════════════════════════════════════════════════════ */
 @media (max-width: 900px) {
   .panel { width: calc(100vw - 24px); height: calc(100vh - 32px); }
   .typesGrid, .suggestGrid, .changesGrid { grid-template-columns: 1fr; }
+  .pickerGrid { grid-template-columns: 1fr; }
 }

@@ -1,24 +1,38 @@
 // ═══════════════════════════════════════════════════════════════════
-// lensdock/ScopeSection.tsx — Types in the lens
+// lensdock/ScopeSection.tsx v2 — Types in the lens + Add focus types
 //
-// Depth control (focused/connected/ecosystem).
-// Type grid with health indicators, pin/remove actions.
-// All operations go through the Lens PATCH API.
+// Two modes:
+//   DEFAULT: Depth control, scoped types grid with pin/remove
+//   ADD MODE: Inline picker showing ALL twin types not yet in scope
+//             Search + filter + click-to-add via patchLens(addFocus)
+//
+// Replicates LensCommandCenter step 1 aesthetic inline.
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import type { ScopeData } from './types';
 import { formatNum } from './types';
 import styles from './LensDock.module.css';
+
+// ── Twin type shape (from /api/model/twin) ──
+interface TwinType {
+  id: string;
+  name: string;
+  objects: number;
+  healthScore: number;
+  riskCategory: string;
+  hubScore: number;
+  flowRole: string;
+  community: number;
+}
 
 interface ScopeSectionProps {
   userId: string;
   lensId: string;
   isActive: boolean;
   onProjectionUpdate: (projection: any) => void;
-  /** Expose scope data to parent (for header display) */
   onScopeLoaded?: (scope: ScopeData | null) => void;
 }
 
@@ -32,6 +46,13 @@ export default function ScopeSection({
   const [scope, setScope] = useState<ScopeData | null>(null);
   const [loading, setLoading] = useState(false);
   const [patchingId, setPatchingId] = useState<string | null>(null);
+
+  // ── Add-type picker state ──
+  const [showPicker, setShowPicker] = useState(false);
+  const [twinTypes, setTwinTypes] = useState<TwinType[]>([]);
+  const [loadingTwin, setLoadingTwin] = useState(false);
+  const [search, setSearch] = useState('');
+  const [addingId, setAddingId] = useState<string | null>(null);
 
   // ── Load scope ──
   const loadScope = useCallback(async () => {
@@ -58,6 +79,44 @@ export default function ScopeSection({
   useEffect(() => {
     if (isActive) loadScope();
   }, [isActive, loadScope]);
+
+  // ── Fetch ALL twin types when picker opens ──
+  const loadTwinTypes = useCallback(async () => {
+    if (twinTypes.length > 0) return;
+    setLoadingTwin(true);
+    try {
+      const res = await fetch(`/api/model/twin?userId=${userId}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (data.types) setTwinTypes(data.types);
+    } catch (err) {
+      console.error('[ScopeSection] twin load error:', err);
+    } finally {
+      setLoadingTwin(false);
+    }
+  }, [userId, twinTypes.length]);
+
+  const handleOpenPicker = useCallback(() => {
+    setShowPicker(true);
+    setSearch('');
+    loadTwinTypes();
+  }, [loadTwinTypes]);
+
+  // ── Filter: twin types NOT already in scope ──
+  const availableTypes = useMemo(() => {
+    if (!twinTypes.length) return [];
+    const scopeIds = new Set((scope?.types || []).map(t => t.id));
+    let available = twinTypes.filter(t => !scopeIds.has(t.id));
+    if (search) {
+      const q = search.toLowerCase();
+      available = available.filter(t =>
+        t.name.toLowerCase().includes(q) ||
+        t.flowRole.toLowerCase().includes(q) ||
+        t.riskCategory.toLowerCase().includes(q)
+      );
+    }
+    // Sort: hubs first, then by objects
+    return available.sort((a, b) => (b.hubScore || 0) - (a.hubScore || 0) || b.objects - a.objects);
+  }, [twinTypes, scope, search]);
 
   // ── Patch helper ──
   const sendPatch = useCallback(async (patches: any[]) => {
@@ -88,6 +147,14 @@ export default function ScopeSection({
     setPatchingId(typeId);
     await sendPatch([{ op: 'removeFocus', typeId }]);
     setPatchingId(null);
+  }, [sendPatch]);
+
+  // ── Add focus type from picker ──
+  const handleAddFocusType = useCallback(async (typeId: string) => {
+    setAddingId(typeId);
+    await sendPatch([{ op: 'addFocus', typeId }]);
+    setAddingId(null);
+    // Don't close picker — user might want to add more
   }, [sendPatch]);
 
   if (!isActive) return null;
@@ -128,12 +195,125 @@ export default function ScopeSection({
         </div>
       </div>
 
-      {/* Types grid */}
-      <div className={styles.sectionLabel}>
-        Types in scope
-        <span className={styles.sectionCount}>{scope.types.length}</span>
+      {/* Types in scope header + Add button */}
+      <div className={styles.scopeHeader}>
+        <div className={styles.sectionLabel}>
+          Types in scope
+          <span className={styles.sectionCount}>{scope.types.length}</span>
+        </div>
+        <button
+          className={styles.addFocusBtn}
+          onClick={() => showPicker ? setShowPicker(false) : handleOpenPicker()}
+        >
+          {showPicker ? (
+            <>
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
+              Close
+            </>
+          ) : (
+            <>
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <circle cx="8" cy="8" r="6" />
+                <path d="M8 5.5v5M5.5 8h5" />
+              </svg>
+              Add type
+            </>
+          )}
+        </button>
       </div>
 
+      {/* ══════════ ADD TYPE PICKER (inline, below header) ══════════ */}
+      {showPicker && (
+        <div className={styles.pickerWrap}>
+          {/* Search */}
+          <div className={styles.pickerSearch}>
+            <svg className={styles.pickerSearchIcon} width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6">
+              <circle cx="8" cy="8" r="5.5" /><path d="M12 12l4 4" />
+            </svg>
+            <input
+              className={styles.pickerSearchInput}
+              placeholder="Search types in your digital twin..."
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              autoFocus
+            />
+          </div>
+
+          {/* Loading twin */}
+          {loadingTwin && (
+            <div className={styles.pickerLoading}>
+              <div className={styles.spinner} style={{ width: 16, height: 16, borderWidth: 1.5 }} />
+              <span>Loading types from twin...</span>
+            </div>
+          )}
+
+          {/* No results */}
+          {!loadingTwin && availableTypes.length === 0 && (
+            <div className={styles.pickerEmpty}>
+              {search
+                ? `No types matching "${search}"`
+                : 'All types are already in scope'}
+            </div>
+          )}
+
+          {/* Available types grid */}
+          {!loadingTwin && availableTypes.length > 0 && (
+            <div className={styles.pickerGrid}>
+              {availableTypes.map(t => {
+                const isAdding = addingId === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    className={styles.pickerCard}
+                    onClick={() => handleAddFocusType(t.id)}
+                    disabled={isAdding}
+                  >
+                    <div className={styles.pickerCardTop}>
+                      <span className={styles.pickerCardName}>{t.name}</span>
+                      <span className={`${styles.pickerCardRisk} ${
+                        t.riskCategory === 'critical' ? styles.riskCritical :
+                        t.riskCategory === 'warning' ? styles.riskWarning :
+                        styles.riskHealthy
+                      }`}>
+                        {t.riskCategory}
+                      </span>
+                    </div>
+                    <div className={styles.pickerCardMeta}>
+                      <span>{formatNum(t.objects)} obj</span>
+                      <span className={styles.pickerCardDot}>·</span>
+                      <span>{t.flowRole}</span>
+                      <span className={styles.pickerCardDot}>·</span>
+                      <span style={{
+                        color: t.healthScore > 0.7 ? '#34d399' :
+                               t.healthScore > 0.4 ? '#fbbf24' : '#f87171',
+                      }}>
+                        {(t.healthScore * 100).toFixed(0)}%
+                      </span>
+                    </div>
+                    <div className={styles.pickerCardHub}>
+                      <div
+                        className={styles.pickerCardHubFill}
+                        style={{ width: `${Math.max(4, (t.hubScore || 0) * 100)}%` }}
+                      />
+                    </div>
+                    <div className={styles.pickerCardCta}>
+                      {isAdding ? (
+                        <span className={styles.pickerCardAdding}>Adding...</span>
+                      ) : (
+                        <span className={styles.pickerCardAdd}>+ Add to lens</span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ══════════ SCOPED TYPES GRID ══════════ */}
       <div className={styles.typesGrid}>
         {scope.types.map(t => {
           const dotClass =

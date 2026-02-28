@@ -209,7 +209,7 @@ export default function IntelligenceSection({
       {/* Evaluation cards */}
       {sortedEvals.length > 0 && !loading && (
         <div className={styles.evalList}>
-          {sortedEvals.map(ev => {
+          {sortedEvals.map((ev, idx) => {
             const levelClass =
               ev.level === 'proposal' ? styles.evalCardProposal :
               ev.level === 'recommendation' ? styles.evalCardRecommendation :
@@ -221,26 +221,33 @@ export default function IntelligenceSection({
             const isExpanded = expandedReasoning.has(ev.id);
 
             return (
-              <div key={ev.id} className={`${styles.evalCard} ${levelClass}`}>
+              <div key={ev.id || `eval-${idx}`} className={`${styles.evalCard} ${levelClass}`}>
                 {/* Top row */}
                 <div className={styles.evalTop}>
                   <div className={styles.evalTopLeft}>
-                    <span className={`${styles.evalLevel} ${levelBadge}`}>{ev.level}</span>
+                    <span className={`${styles.evalLevel} ${levelBadge}`}>{ev.level || 'observation'}</span>
                     {ev.automatable && <span className={styles.autoTag}>Automatable</span>}
                     {(ev.recurrenceCount ?? 0) > 1 && (
                       <span className={styles.evalRecurrence}>×{ev.recurrenceCount} recurrence</span>
                     )}
                   </div>
                   <div className={styles.evalScores}>
-                    <span>score <span className={styles.evalScoreVal}>{ev.score.toFixed(2)}</span></span>
-                    <span>conf <span className={styles.evalScoreVal}>{(ev.confidence * 100).toFixed(0)}%</span></span>
-                    <span>impact <span className={styles.evalScoreVal}>{(ev.impact * 100).toFixed(0)}%</span></span>
+                    <span>score <span className={styles.evalScoreVal}>{(ev.score || 0).toFixed(2)}</span></span>
+                    <span>conf <span className={styles.evalScoreVal}>{((ev.confidence || 0) * 100).toFixed(0)}%</span></span>
+                    <span>impact <span className={styles.evalScoreVal}>{((ev.impact || 0) * 100).toFixed(0)}%</span></span>
                   </div>
                 </div>
 
                 {/* Content */}
-                <div className={styles.evalTitle}>{ev.title}</div>
-                <div className={styles.evalInsight}>{ev.insight}</div>
+                {ev.title && <div className={styles.evalTitle}>{ev.title}</div>}
+                {ev.insight && <div className={styles.evalInsight}>{ev.insight}</div>}
+
+                {/* Empty fallback — should not happen after backend fix */}
+                {!ev.title && !ev.insight && (
+                  <div className={styles.evalInsight} style={{ opacity: 0.4, fontStyle: 'italic' }}>
+                    Evaluation data unavailable — try refreshing
+                  </div>
+                )}
 
                 {/* Reasoning (toggle) */}
                 {ev.reasoning && (
