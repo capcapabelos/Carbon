@@ -149,7 +149,7 @@ function getQueue(): Queue {
 
 export async function enqueueNetworkerJob(data: NetworkerJobData): Promise<string> {
   const q = getQueue();
-  const jobId = `net:${data.objectTypeId}:${data.triggerType}:${Date.now()}`;
+  const jobId = `net-${data.objectTypeId}-${data.triggerType}-${Date.now()}`;
   const job = await q.add('generate', data, {
     jobId,
     priority: data.triggerType === 'manual' || data.triggerType === 'initial' ? 1 : 3,
