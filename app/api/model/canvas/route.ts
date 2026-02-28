@@ -27,6 +27,7 @@ import {
   archiveCanvas,
   syncCanvasScope,
   getCanvasScope,
+  getCanvasGraph,
   computePulse,
   getPulseHistory,
   getCanvasOrganism,
@@ -37,7 +38,7 @@ export const dynamic = 'force-dynamic';
 
 const validActions = [
   'materialize', 'activate', 'deactivate', 'sync_scope',
-  'scope', 'pulse', 'pulse_history', 'organism', 'find', 'archive',
+  'scope', 'graph', 'pulse', 'pulse_history', 'organism', 'find', 'archive',
 ] as const;
 
 export async function POST(req: NextRequest) {
@@ -187,6 +188,17 @@ export async function POST(req: NextRequest) {
           exists: !!found,
           ...found,
         });
+      }
+
+      // ── GRAPH ──────────────────────────────────────────────────
+      case 'graph': {
+        const { canvasId } = body;
+        if (!canvasId) {
+          return NextResponse.json({ error: 'canvasId is required' }, { status: 400 });
+        }
+
+        const graph = await getCanvasGraph(userId, canvasId);
+        return NextResponse.json({ success: true, nodes: graph.nodes, edges: graph.edges });
       }
 
       default:

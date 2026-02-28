@@ -1017,6 +1017,250 @@ function toNum(val: any): number {
   return isNaN(n) ? 0 : n;
 }
 
+// ============================================================================
+// GRAPH: Full topology for visualization
+// ============================================================================
+
+/**
+ * Returns nodes + edges for the Graph tab in the command center.
+ * Queries all scoped ObjectTypes, Segments, Anomalies AND their
+ * inter-relationships (RELATES_TO, DEPENDS_ON, INFERRED_FK, etc).
+ */
+export async function getCanvasGraph(
+  userId: string,
+  canvasId: string,
+): Promise<{ nodes: any[]; edges: any[] }> {
+  // ── ObjectType nodes ──
+  const types = await neo4jQuery<any>(
+    `MATCH (c:Canvas {id: $canvasId})-[sc:CANVAS_SCOPE]->(ot:ObjectType)
+     RETURN ot.id AS id, ot.name AS name, 'ObjectType' AS type,
+            sc.role AS role,
+            COALESCE(ot.totalObjects, 0) AS objectCount,
+            COALESCE(ot.healthScore, 0) AS healthScore,
+            COALESCE(ot.riskCategory, 'healthy') AS riskCategory,
+            COALESCE(ot.hubScore, 0) AS hubScore,
+            COALESCE(ot.flowRole, 'isolated') AS flowRole`,
+    { canvasId },
+    'READ',
+  );
+
+  // ── Segment nodes ──
+  const segments = await neo4jQuery<any>(
+    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE {role: 'segment'}]->(seg:Segment)
+     RETURN seg.id AS id, seg.name AS name, 'Segment' AS type,
+            seg.parentTypeId AS parentTypeId,
+            COALESCE(seg.memberCount, 0) AS objectCount,
+            COALESCE(seg.healthScore, 0) AS healthScore`,
+    { canvasId },
+    'READ',
+  );
+
+  // ── Anomaly nodes ──
+  const anomalies = await neo4jQuery<any>(
+    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE {role: 'anomaly'}]->(ano:Anomaly)
+     RETURN ano.id AS id,
+            COALESCE(ano.anomalyType, 'unknown') AS name,
+            'Anomaly' AS type,
+            ano.parentTypeId AS parentTypeId,
+            COALESCE(ano.severity, 'low') AS riskCategory,
+            0.2 AS healthScore`,
+    { canvasId },
+    'READ',
+  );
+
+  // ── Edges between ObjectTypes ──
+  const typeEdges = await neo4jQuery<any>(
+    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(a:ObjectType)
+     MATCH (c)-[:CANVAS_SCOPE]->(b:ObjectType)
+     WHERE a.id < b.id
+     MATCH (a)-[r:RELATES_TO|DEPENDS_ON|INFERRED_FK|LINKED_VIA]-(b)
+     RETURN DISTINCT a.id AS source, b.id AS target,
+            type(r) AS type,
+            COALESCE(r.weight, 1) AS weight`,
+    { canvasId },
+    'READ',
+  );
+
+  // ── LinkPattern nodes (if present) ──
+  const linkPatterns = await neo4jQuery<any>(
+    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(ot:ObjectType)
+     MATCH (lp:LinkPattern {userId: $userId})
+     WHERE lp.sourceTypeId = ot.id OR lp.targetTypeId = ot.id
+     MATCH (srcOt:ObjectType {id: lp.sourceTypeId})
+     MATCH (tgtOt:ObjectType {id: lp.targetTypeId})
+     WHERE (c)-[:CANVAS_SCOPE]->(srcOt) AND (c)-[:CANVAS_SCOPE]->(tgtOt)
+     RETURN DISTINCT lp.id AS id, lp.name AS name, 'LinkPattern' AS type,
+            lp.sourceTypeId AS sourceTypeId,
+            lp.targetTypeId AS targetTypeId,
+            COALESCE(lp.matchedCount, 0) AS objectCount`,
+    { canvasId, userId },
+    'READ',
+  );
+
+  // ── DataSource nodes connected to scoped types ──
+  const dataSources = await neo4jQuery<any>(
+    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(ot:ObjectType)
+     MATCH (ds:DataSource {userId: $userId})-[:PROVIDES]->(ot)
+     RETURN DISTINCT ds.id AS id, ds.name AS name, 'DataSource' AS type,
+            ot.id AS connectedTypeId`,
+    { canvasId, userId },
+    'READ',
+  );
+
+  // ── Build nodes list ──
+  const nodes: any[] = [];
+  const nodeIds = new Set<string>();
+
+  for (const t of types) {
+    if (nodeIds.has(t.id)) continue;
+    nodeIds.add(t.id);
+    nodes.push({
+      id: t.id,
+      label: t.name,
+      type: t.type,
+      isPrimary: t.role === 'focus',
+      objectCount: toNum(t.objectCount),
+      healthScore: toNum(t.healthScore),
+      riskCategory: t.riskCategory,
+      hubScore: toNum(t.hubScore),
+      flowRole: t.flowRole,
+    });
+  }
+
+  for (const s of segments) {
+    if (nodeIds.has(s.id)) continue;
+    nodeIds.add(s.id);
+    nodes.push({
+      id: s.id,
+      label: s.name || 'Segment',
+      type: 'Segment',
+      objectCount: toNum(s.objectCount),
+      healthScore: toNum(s.healthScore),
+    });
+  }
+
+  for (const a of anomalies) {
+    if (nodeIds.has(a.id)) continue;
+    nodeIds.add(a.id);
+    nodes.push({
+      id: a.id,
+      label: a.name,
+      type: 'Anomaly',
+      healthScore: toNum(a.healthScore),
+      riskCategory: a.riskCategory,
+    });
+  }
+
+  for (const lp of linkPatterns) {
+    if (nodeIds.has(lp.id)) continue;
+    nodeIds.add(lp.id);
+    nodes.push({
+      id: lp.id,
+      label: lp.name || 'LinkPattern',
+      type: 'LinkPattern',
+      objectCount: toNum(lp.objectCount),
+    });
+  }
+
+  for (const ds of dataSources) {
+    if (nodeIds.has(ds.id)) continue;
+    nodeIds.add(ds.id);
+    nodes.push({
+      id: ds.id,
+      label: ds.name || 'DataSource',
+      type: 'DataSource',
+    });
+  }
+
+  // ── Build edges list ──
+  const edges: any[] = [];
+  const edgeSet = new Set<string>();
+
+  // Type-to-Type edges
+  for (const e of typeEdges) {
+    const key = `${e.source}-${e.type}-${e.target}`;
+    if (edgeSet.has(key)) continue;
+    edgeSet.add(key);
+    edges.push({
+      id: key,
+      source: e.source,
+      target: e.target,
+      type: e.type,
+      label: e.type.replace(/_/g, ' ').toLowerCase(),
+      weight: toNum(e.weight),
+    });
+  }
+
+  // Segment → parent type edges
+  for (const s of segments) {
+    if (s.parentTypeId && nodeIds.has(s.parentTypeId)) {
+      const key = `${s.parentTypeId}-HAS_SEGMENT-${s.id}`;
+      if (!edgeSet.has(key)) {
+        edgeSet.add(key);
+        edges.push({
+          id: key,
+          source: s.parentTypeId,
+          target: s.id,
+          type: 'HAS_SEGMENT',
+          label: 'segment',
+        });
+      }
+    }
+  }
+
+  // Anomaly → parent type edges
+  for (const a of anomalies) {
+    if (a.parentTypeId && nodeIds.has(a.parentTypeId)) {
+      const key = `${a.parentTypeId}-HAS_ANOMALY-${a.id}`;
+      if (!edgeSet.has(key)) {
+        edgeSet.add(key);
+        edges.push({
+          id: key,
+          source: a.parentTypeId,
+          target: a.id,
+          type: 'HAS_ANOMALY',
+          label: 'anomaly',
+        });
+      }
+    }
+  }
+
+  // LinkPattern → source/target type edges
+  for (const lp of linkPatterns) {
+    if (lp.sourceTypeId && nodeIds.has(lp.sourceTypeId)) {
+      const key = `${lp.sourceTypeId}-LINK_SRC-${lp.id}`;
+      if (!edgeSet.has(key)) {
+        edgeSet.add(key);
+        edges.push({ id: key, source: lp.sourceTypeId, target: lp.id, type: 'LINK_SOURCE', label: 'source' });
+      }
+    }
+    if (lp.targetTypeId && nodeIds.has(lp.targetTypeId)) {
+      const key = `${lp.id}-LINK_TGT-${lp.targetTypeId}`;
+      if (!edgeSet.has(key)) {
+        edgeSet.add(key);
+        edges.push({ id: key, source: lp.id, target: lp.targetTypeId, type: 'LINK_TARGET', label: 'target' });
+      }
+    }
+  }
+
+  // DataSource → type edges
+  for (const ds of dataSources) {
+    if (ds.connectedTypeId && nodeIds.has(ds.connectedTypeId)) {
+      const key = `${ds.id}-PROVIDES-${ds.connectedTypeId}`;
+      if (!edgeSet.has(key)) {
+        edgeSet.add(key);
+        edges.push({ id: key, source: ds.id, target: ds.connectedTypeId, type: 'PROVIDES', label: 'provides' });
+      }
+    }
+  }
+
+  return { nodes, edges };
+}
+
+// ============================================================================
+// HELPERS (internal)
+// ============================================================================
+
 function safeParse(json: string | null | undefined, fallback: any): any {
   if (!json) return fallback;
   try { return JSON.parse(json); } catch { return fallback; }

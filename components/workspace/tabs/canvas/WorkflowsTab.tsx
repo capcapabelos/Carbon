@@ -1,13 +1,20 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/canvas/WorkflowsTab.tsx — v8.0
+// components/workspace/tabs/canvas/WorkflowsTab.tsx — v9.0
 //
 // Multi-instance canvas management with Palantir Foundry aesthetic.
 // Fully theme-aware (light/dark via ws- design tokens).
 // Home / Explore / Editor views with elevated toolbar.
 //
-// v8.0: Canvas Organism integration. Each canvas instance is a living
-//        sub-organism in Neo4j. Lens defines what it observes.
-//        Pulse-driven heartbeat with drift detection.
+// v9.0: Evaluation Loop integration. The AI brain wakes up when
+//        the canvas organism is born. LensDock promoted from sidebar
+//        to full-screen Unified Command Center modal with Intelligence
+//        tab showing AI evaluations, recommendations, and proposals.
+//
+// FLOW ON LENS ACTIVATE:
+//   1. materializeCanvas()     → Organism born, first pulse
+//   2. onSessionStart()        → Evaluation loop runs (~1-3s)
+//   3. LensDock opens          → Intelligence tab with AI insights
+//   4. User interacts          → Feedback → calibration → learning
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
@@ -18,7 +25,6 @@ import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { toast } from 'sonner';
 import CanvasBody from '@/components/dashboard/canvas/body/CanvasBody';
 import { LensCommandCenter, LensHeartbeat, LensDock } from '@/components/workspace/tabs/canvas/context/lens';
-import { AnimatePresence } from 'framer-motion';
 import styles from './workflows.module.css';
 
 // ─────────────────────────────────────────────────────────────────
@@ -37,8 +43,28 @@ interface CanvasWorkflow {
   tags?: string[];
 }
 
+interface AIEvaluation {
+  id: string;
+  patternName: string;
+  level: 'observation' | 'recommendation' | 'proposal';
+  title: string;
+  insight: string;
+  reasoning?: string;
+  suggestedActions?: any[];
+  score: number;
+  confidence: number;
+  impact: number;
+  urgency: number;
+  automatable: boolean;
+  displayRank: number;
+  status: string;
+  recurrenceCount?: number;
+  createdAt: string;
+}
+
 type HomeTab = 'recents' | 'active' | 'all' | 'archived';
 type View = 'home' | 'explore' | 'editor';
+type DockTab = 'scope' | 'expand' | 'changes' | 'intelligence';
 
 // ─────────────────────────────────────────────────────────────────
 // SESSION PERSISTENCE
@@ -62,7 +88,7 @@ function timeAgo(iso: string): string {
 }
 
 // ─────────────────────────────────────────────────────────────────
-// ICONS (inline SVG — Foundry-style: thin strokes, geometric)
+// ICONS (inline SVG — Foundry-style)
 // ─────────────────────────────────────────────────────────────────
 
 const IconWorkflow = () => (
@@ -178,6 +204,7 @@ export default function WorkflowsTab() {
     avgHealth: number;
   } | null>(null);
   const [isDockOpen, setIsDockOpen] = useState(false);
+  const [dockInitialTab, setDockInitialTab] = useState<DockTab>('scope');
   const [hasLensChanges, setHasLensChanges] = useState(false);
   const isNewlyCreated = useRef(false);
 
@@ -193,6 +220,10 @@ export default function WorkflowsTab() {
     driftScore: number;
     driftEvents: any[];
   } | null>(null);
+
+  // ── 🧠 AI Intelligence State ──
+  const [aiEvaluations, setAiEvaluations] = useState<AIEvaluation[]>([]);
+  const [evalLoopRunning, setEvalLoopRunning] = useState(false);
 
   // ── Persist ──
   useEffect(() => {
@@ -263,6 +294,62 @@ export default function WorkflowsTab() {
     return () => clearTimeout(timer);
   }, [activeWorkflow, userId]);
 
+  // ════════════════════════════════════════════════════════════════
+  // 🧠 EVALUATION LOOP — The brain awakens
+  // ════════════════════════════════════════════════════════════════
+
+  /**
+   * Run the evaluation loop session_start trigger.
+   * Called after canvas organism is materialized or reactivated.
+   * This is THE moment the AI inhabits the user's data space.
+   */
+  const runEvaluationLoop = useCallback(async (evalCanvasId: string) => {
+    if (!userId || !evalCanvasId) return;
+    setEvalLoopRunning(true);
+    try {
+      console.log('[WorkflowsTab] 🧠 Evaluation loop starting for canvas:', evalCanvasId);
+
+      const res = await fetch('/api/canvas-workflows/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          canvasId: evalCanvasId,
+          action: 'session_start',
+        }),
+      });
+      const data = await res.json();
+
+      if (data.success && data.data?.active?.length > 0) {
+        const evals = data.data.active as AIEvaluation[];
+        setAiEvaluations(evals);
+
+        console.log('[WorkflowsTab] 🧠 AI insights ready:',
+          evals.length, 'evaluations',
+          `(${data.data.timing?.totalMs || '?'}ms)`,
+          '— proposals:', evals.filter((e: any) => e.level === 'proposal').length,
+          'recommendations:', evals.filter((e: any) => e.level === 'recommendation').length,
+        );
+
+        // Auto-open dock to Intelligence tab — the AI has something to say
+        setDockInitialTab('intelligence');
+        setIsDockOpen(true);
+
+        toast.success('AI analysis complete', {
+          description: `${evals.length} insight${evals.length !== 1 ? 's' : ''} detected`,
+          duration: 5000,
+        });
+      } else {
+        console.log('[WorkflowsTab] 🧠 Evaluation loop: no insights surfaced');
+        setAiEvaluations([]);
+      }
+    } catch (err) {
+      console.error('[WorkflowsTab] 🧠 Evaluation loop failed:', err);
+    } finally {
+      setEvalLoopRunning(false);
+    }
+  }, [userId]);
+
   // ── Handlers ──
   const handleNew = useCallback(async () => {
     if (!userId) return;
@@ -278,10 +365,7 @@ export default function WorkflowsTab() {
       setActiveWorkflow(newWf);
       setWorkflowName(w.name);
       setView('editor');
-
-      // Mark as newly created — triggers lens onboarding after 1.5s
       isNewlyCreated.current = true;
-
       loadWorkflows();
     } catch (err: any) { toast.error(err.message); }
   }, [userId, loadWorkflows]);
@@ -311,6 +395,7 @@ export default function WorkflowsTab() {
     setHasLensChanges(false);
     setCanvasId(null);
     setCanvasPulse(null);
+    setAiEvaluations([]);
     loadWorkflows();
   }, [loadWorkflows, canvasId, userId]);
 
@@ -324,13 +409,8 @@ export default function WorkflowsTab() {
   }, [userId, loadWorkflows]);
 
   // ── 🔎 Lens handlers ──
-  const handleOpenLens = useCallback(() => {
-    setShowLensCenter(true);
-  }, []);
-
-  const handleLensClose = useCallback(() => {
-    setShowLensCenter(false);
-  }, []);
+  const handleOpenLens = useCallback(() => { setShowLensCenter(true); }, []);
+  const handleLensClose = useCallback(() => { setShowLensCenter(false); }, []);
 
   const handleLensActivate = useCallback(async (lensId: string, projection: any) => {
     setActiveLensId(lensId);
@@ -343,8 +423,10 @@ export default function WorkflowsTab() {
     setShowLensCenter(false);
     setHasLensChanges(false);
 
-    // ── 🧬 Materialize Canvas Organism ──
+    // ── 🧬 STEP 1: Materialize Canvas Organism ──
     if (activeWorkflow && userId) {
+      let newCanvasId: string | null = null;
+
       try {
         const res = await fetch('/api/model/canvas', {
           method: 'POST',
@@ -359,8 +441,9 @@ export default function WorkflowsTab() {
         });
         const data = await res.json();
         if (data.success && data.canvasId) {
-          setCanvasId(data.canvasId);
-          // Set initial pulse from organism
+          newCanvasId = data.canvasId;
+          setCanvasId(newCanvasId);
+
           if (data.organism?.pulse) {
             setCanvasPulse({
               health: data.organism.pulse.health,
@@ -373,13 +456,13 @@ export default function WorkflowsTab() {
               driftEvents: data.organism.pulse.driftEvents || [],
             });
           }
-          console.log('[WorkflowsTab] Canvas organism materialized:', data.canvasId);
+          console.log('[WorkflowsTab] 🧬 Canvas organism materialized:', newCanvasId);
         }
       } catch (err) {
         console.error('[WorkflowsTab] Canvas materialize failed:', err);
       }
 
-      // Also persist lens to workflow context
+      // Persist lens context (non-blocking)
       fetch('/api/canvas-workflows/context', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -391,22 +474,28 @@ export default function WorkflowsTab() {
           lensProjection: projection,
         }),
       }).catch(() => {});
+
+      // ── 🧠 STEP 2: Wake the brain — run evaluation loop ──
+      if (newCanvasId) {
+        runEvaluationLoop(newCanvasId);
+      }
     }
 
     toast.success(`Lens activated: ${projection.name}`, {
       description: `${projection.metrics?.totalTypes || 0} types · ${projection.metrics?.totalSegments || 0} segments`,
       duration: 4000,
     });
-  }, [activeWorkflow, userId]);
+  }, [activeWorkflow, userId, runEvaluationLoop]);
 
-  // ── 🔎 Dock handlers ──
+  // ── 🔎 Dock handlers (now a modal, not sidebar) ──
   const handleToggleDock = useCallback(() => {
-    setIsDockOpen(prev => !prev);
+    setIsDockOpen(prev => {
+      if (!prev) setDockInitialTab('scope'); // Default to scope when manually opening
+      return !prev;
+    });
   }, []);
 
-  const handleDockClose = useCallback(() => {
-    setIsDockOpen(false);
-  }, []);
+  const handleDockClose = useCallback(() => { setIsDockOpen(false); }, []);
 
   const handleDockProjectionUpdate = useCallback((projection: any) => {
     if (projection.metrics) {
@@ -426,7 +515,6 @@ export default function WorkflowsTab() {
         body: JSON.stringify({ userId, action: 'sync_scope', canvasId }),
       }).then(res => res.json()).then(data => {
         if (data.hasChanges) {
-          // Refresh pulse after scope change
           return fetch('/api/model/canvas', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -457,7 +545,6 @@ export default function WorkflowsTab() {
 
     const tryActivate = async () => {
       try {
-        // Check if a canvas organism exists for this workflow
         const res = await fetch('/api/model/canvas', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -467,7 +554,6 @@ export default function WorkflowsTab() {
         if (cancelled) return;
 
         if (data.exists && data.canvasId) {
-          // Activate existing canvas
           const actRes = await fetch('/api/model/canvas', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -498,8 +584,10 @@ export default function WorkflowsTab() {
                 avgHealth: org.pulse.health,
               });
             }
-            console.log('[WorkflowsTab] Canvas organism reactivated:', org.id,
-              org.pulse?.driftEvents?.length > 0 ? `(${org.pulse.driftEvents.length} drift events)` : '');
+            console.log('[WorkflowsTab] 🧬 Canvas organism reactivated:', org.id);
+
+            // 🧠 Run evaluation loop on reactivation too
+            runEvaluationLoop(org.id);
           }
         }
       } catch (err) {
@@ -509,9 +597,9 @@ export default function WorkflowsTab() {
 
     tryActivate();
     return () => { cancelled = true; };
-  }, [view, activeWorkflow, userId, canvasId]);
+  }, [view, activeWorkflow, userId, canvasId, runEvaluationLoop]);
 
-  // ── 🧬 Periodic pulse refresh (every 90s when canvas is alive) ──
+  // ── 🧬 Periodic pulse refresh (every 90s) ──
   useEffect(() => {
     if (!canvasId || !userId) return;
 
@@ -534,18 +622,33 @@ export default function WorkflowsTab() {
             driftScore: data.pulse.driftScore,
             driftEvents: data.pulse.driftEvents || [],
           });
-          // Update lens metrics to stay in sync
           setActiveLensMetrics({
             totalTypes: data.pulse.typeCount,
             totalObjects: data.pulse.objectCount,
             avgHealth: data.pulse.health,
           });
           setHasLensChanges(data.pulse.driftScore > 0.1);
+
+          // 🧠 Auto-trigger evaluation on significant drift
+          if (data.pulse.driftScore > 0.15) {
+            fetch('/api/canvas-workflows/evaluate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                userId, canvasId,
+                action: 'pulse_drift',
+                driftScore: data.pulse.driftScore,
+              }),
+            }).then(r => r.json()).then(d => {
+              if (d.success && d.data?.active?.length > 0) {
+                setAiEvaluations(d.data.active);
+              }
+            }).catch(() => {});
+          }
         }
       } catch {}
     };
 
-    // Refresh every 90 seconds
     const interval = setInterval(refreshPulse, 90_000);
     return () => clearInterval(interval);
   }, [canvasId, userId]);
@@ -625,7 +728,7 @@ export default function WorkflowsTab() {
                 driftScore={canvasPulse?.driftScore ?? 0}
                 anomalyCount={canvasPulse?.anomalyCount ?? 0}
                 isDockOpen={isDockOpen}
-                hasChanges={hasLensChanges}
+                hasChanges={hasLensChanges || aiEvaluations.length > 0}
                 onToggleDock={handleToggleDock}
               />
             ) : (
@@ -639,13 +742,9 @@ export default function WorkflowsTab() {
           </div>
         </div>
 
-        {/* ── Canvas + Dock layout ── */}
+        {/* ── Canvas body — FULL WIDTH (no sidebar margin) ── */}
         <div className={styles.editorCanvas}>
-          {/* Canvas body — shrinks when dock is open */}
-          <div className={styles.editorCanvasInner} style={{
-            marginRight: isDockOpen ? 320 : 0,
-            transition: 'margin-right 300ms cubic-bezier(0.4, 0, 0.2, 1)',
-          }}>
+          <div className={styles.editorCanvasInner}>
             <CanvasBody
               darkMode={darkMode}
               workflowId={activeWorkflow.id}
@@ -657,19 +756,6 @@ export default function WorkflowsTab() {
               onWorkflowCreated={handleCreated}
             />
           </div>
-
-          {/* 🔎 Lens Dock — slides in from the right */}
-          <AnimatePresence>
-            {isDockOpen && activeLensId && (
-              <LensDock
-                userId={userId}
-                lensId={activeLensId}
-                isOpen={isDockOpen}
-                onClose={handleDockClose}
-                onProjectionUpdate={handleDockProjectionUpdate}
-              />
-            )}
-          </AnimatePresence>
         </div>
 
         {/* 🔎 Lens Command Center (wizard modal) */}
@@ -680,6 +766,20 @@ export default function WorkflowsTab() {
             onClose={handleLensClose}
             onActivate={handleLensActivate}
             canvasId={activeWorkflow.id}
+          />
+        )}
+
+        {/* 🔎 Lens Dock — NOW A FULL-SCREEN MODAL COMMAND CENTER */}
+        {isDockOpen && activeLensId && (
+          <LensDock
+            userId={userId}
+            lensId={activeLensId}
+            canvasId={canvasId}
+            isOpen={isDockOpen}
+            onClose={handleDockClose}
+            onProjectionUpdate={handleDockProjectionUpdate}
+            initialTab={dockInitialTab}
+            initialEvaluations={aiEvaluations}
           />
         )}
       </div>
@@ -727,7 +827,6 @@ export default function WorkflowsTab() {
       <div className={styles.pageWrap}>
         <div className={styles.pageInner}>
 
-          {/* Header */}
           <div className={styles.homeHead}>
             <div>
               <h1 className={styles.homeTitle}>Workflows</h1>
@@ -735,7 +834,6 @@ export default function WorkflowsTab() {
             </div>
           </div>
 
-          {/* Search + New */}
           <div className={styles.homeActions}>
             <div className={styles.searchBox}>
               <IconSearch />
@@ -745,7 +843,6 @@ export default function WorkflowsTab() {
             <button className={styles.btnPrimary} onClick={handleNew}><IconPlus /> New workflow</button>
           </div>
 
-          {/* Cards */}
           <div className={styles.cards}>
             <div className={styles.card} onClick={() => setView('explore')}>
               <div className={styles.cardHead}><IconWorkflow /><span className={styles.cardBadge}>{nonArchived.length}</span></div>
@@ -761,7 +858,6 @@ export default function WorkflowsTab() {
             </div>
           </div>
 
-          {/* Tabs */}
           <div className={styles.tabs}>
             {(['recents', 'active', 'all', 'archived'] as HomeTab[]).map(tab => (
               <button key={tab} className={`${styles.tab} ${homeTab === tab ? styles.tabActive : ''}`} onClick={() => setHomeTab(tab)}>
@@ -770,7 +866,6 @@ export default function WorkflowsTab() {
             ))}
           </div>
 
-          {/* Table */}
           <div className={styles.table}>
             <div className={styles.tableHead}>
               <span className={styles.tableCol}>Files</span>
