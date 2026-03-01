@@ -91,7 +91,7 @@ function getIndex(): IndexedNode[] {
 
   // Dynamic import to avoid circular deps at module load
   const { allNodes } = require('@/lib/nodes/index');
-  const { parseNode } = require('@/lib/canvas/capability-indexer');
+  const { parseNode } = require('@/lib/neo4j/capability-indexer');
 
   _index = [];
 
