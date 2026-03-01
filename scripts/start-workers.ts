@@ -2,6 +2,7 @@
 /**
  * Worker Process Launcher - UNIFIED
  *
+ * v6.0: Ciro Intelligence Workers — consciousness loop, action executor, intent evolution
  * v5.0: Replaced Brain/NodeWorker/DataNodeWorker with Neo4j Sync Worker (graph materialization)
  * v4.6: Added Excel + Azure polling workers (Microsoft Graph / CosmosDB)
  * v4.4: Added Networker Worker (per-object-type neural net generation)
@@ -116,6 +117,24 @@ import {
 } from '../lib/workers/digital-twin';
 
 // ============================================================================
+// 🤖 CIRO INTELLIGENCE (v6.0) — Consciousness, Actions, Intent Evolution
+// ============================================================================
+import {
+  startConsciousnessWorker,
+  stopConsciousnessWorker,
+} from '../lib/workers/consciousness-loop';
+
+import {
+  startActionExecutorWorker,
+  stopActionExecutorWorker,
+} from '../lib/workers/action-executor';
+
+import {
+  startIntentEvolutionWorker,
+  stopIntentEvolutionWorker,
+} from '../lib/workers/intent-evolution';
+
+// ============================================================================
 // 🔄 REACTIVE COMPUTATION ENGINE (v4.0)
 // ============================================================================
 import { startReactiveEngine, stopReactiveEngine } from '../lib/reactive/engine';
@@ -193,6 +212,11 @@ const CONFIG = {
   // 🔄 Reactive Computation Engine (ON by default)
   ENABLE_REACTIVE: process.env.ENABLE_REACTIVE !== 'false',
 
+  // 🤖 Ciro Intelligence Workers (ON by default — consciousness, actions, intent)
+  ENABLE_CIRO_CONSCIOUSNESS: process.env.ENABLE_CIRO_CONSCIOUSNESS !== 'false',
+  ENABLE_CIRO_ACTIONS: process.env.ENABLE_CIRO_ACTIONS !== 'false',
+  ENABLE_CIRO_INTENT: process.env.ENABLE_CIRO_INTENT !== 'false',
+
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
   POLLING_SCHEDULER_CRON: process.env.POLLING_SCHEDULER_CRON || '* * * * *',
@@ -212,6 +236,9 @@ let objectPopulationWorkerInstance: Worker | null = null;
 let networkerWorkerInstance: Worker | null = null;
 let neo4jSyncWorkerInstance: Worker | null = null;
 let digitalTwinWorkerInstance: Worker | null = null;
+let consciousnessWorkerInstance: Worker | null = null;
+let actionExecutorWorkerInstance: Worker | null = null;
+let intentEvolutionWorkerInstance: Worker | null = null;
 // let positionResolutionRunning = false; // no borrar
 let reactiveEngineRunning = false;
 let metricsCollectionCleanup: (() => void) | null = null;
@@ -368,6 +395,36 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── 🤖 CIRO INTELLIGENCE WORKERS (v6.0) ──
+    console.log('\n🤖 Starting Ciro Intelligence Workers...');
+
+    if (CONFIG.ENABLE_CIRO_CONSCIOUSNESS) {
+      try {
+        consciousnessWorkerInstance = startConsciousnessWorker();
+        workerLogger.info('✅ Ciro Consciousness Worker started (heartbeat, proactive observations, monitor rules)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, '❌ Failed to start Ciro Consciousness Worker');
+      }
+    }
+
+    if (CONFIG.ENABLE_CIRO_ACTIONS) {
+      try {
+        actionExecutorWorkerInstance = startActionExecutorWorker();
+        workerLogger.info('✅ Ciro Action Executor Worker started (workspace actions, LLM-powered, priority queue)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, '❌ Failed to start Ciro Action Executor Worker');
+      }
+    }
+
+    if (CONFIG.ENABLE_CIRO_INTENT) {
+      try {
+        intentEvolutionWorkerInstance = startIntentEvolutionWorker();
+        workerLogger.info('✅ Ciro Intent Evolution Worker started (signal processing, FIFO per canvas, confidence)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, '❌ Failed to start Ciro Intent Evolution Worker');
+      }
+    }
+
     // ── 🔄 REACTIVE COMPUTATION ENGINE (v4.0) ──
     if (CONFIG.ENABLE_REACTIVE) {
       console.log('\n🔄 Starting Reactive Computation Engine...');
@@ -391,6 +448,8 @@ async function startWorkers(): Promise<void> {
       // + (positionResolutionRunning ? 1 : 0) // no borrar
       + (networkerWorkerInstance ? 1 : 0)
       + (neo4jSyncWorkerInstance ? 1 : 0) + (digitalTwinWorkerInstance ? 1 : 0)
+      + (consciousnessWorkerInstance ? 1 : 0) + (actionExecutorWorkerInstance ? 1 : 0)
+      + (intentEvolutionWorkerInstance ? 1 : 0)
       + (reactiveEngineRunning ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
@@ -403,6 +462,9 @@ async function startWorkers(): Promise<void> {
       networker: networkerWorkerInstance ? 1 : 0,
       neo4jSync: neo4jSyncWorkerInstance ? 1 : 0,
       digitalTwin: digitalTwinWorkerInstance ? 1 : 0,
+      ciroConsciousness: consciousnessWorkerInstance ? 1 : 0,
+      ciroActions: actionExecutorWorkerInstance ? 1 : 0,
+      ciroIntent: intentEvolutionWorkerInstance ? 1 : 0,
       reactiveEngine: reactiveEngineRunning ? 1 : 0,
       total: totalWorkers,
     }, '✅ All workers started successfully');
@@ -419,6 +481,9 @@ async function startWorkers(): Promise<void> {
           networker: networkerWorkerInstance ? 'active' : 'disabled',
           neo4jSync: neo4jSyncWorkerInstance ? 'active' : 'disabled',
           digitalTwin: digitalTwinWorkerInstance ? 'active' : 'disabled',
+          ciroConsciousness: consciousnessWorkerInstance ? 'active' : 'disabled',
+          ciroActions: actionExecutorWorkerInstance ? 'active' : 'disabled',
+          ciroIntent: intentEvolutionWorkerInstance ? 'active' : 'disabled',
           reactive: reactiveEngineRunning ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, '💓 Workers heartbeat');
@@ -449,6 +514,28 @@ async function shutdown(): Promise<void> {
       await stopReactiveEngine();
       reactiveEngineRunning = false;
       workerLogger.info('✅ Reactive Engine stopped');
+    }
+
+    // 🤖 Ciro Intelligence Workers (v6.0)
+    if (intentEvolutionWorkerInstance) {
+      workerLogger.info('Shutting down Ciro Intent Evolution Worker...');
+      await stopIntentEvolutionWorker(intentEvolutionWorkerInstance);
+      intentEvolutionWorkerInstance = null;
+      workerLogger.info('✅ Ciro Intent Evolution Worker stopped');
+    }
+
+    if (actionExecutorWorkerInstance) {
+      workerLogger.info('Shutting down Ciro Action Executor Worker...');
+      await stopActionExecutorWorker(actionExecutorWorkerInstance);
+      actionExecutorWorkerInstance = null;
+      workerLogger.info('✅ Ciro Action Executor Worker stopped');
+    }
+
+    if (consciousnessWorkerInstance) {
+      workerLogger.info('Shutting down Ciro Consciousness Worker...');
+      await stopConsciousnessWorker(consciousnessWorkerInstance);
+      consciousnessWorkerInstance = null;
+      workerLogger.info('✅ Ciro Consciousness Worker stopped');
     }
 
     // 🧬 Digital Twin Worker (v5.1)
@@ -562,7 +649,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v5.1');
+console.log('🚀 Starting StorelyAI Worker Cluster v6.0');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -596,6 +683,10 @@ console.log(`🕸️  Networker:           ${CONFIG.ENABLE_NETWORKER ? '✅ (per
 console.log(`🔵 Neo4j Sync:          ${CONFIG.ENABLE_NEO4J_SYNC ? '✅ (graph materialization → Neo4j Aura)' : '❌ (NEO4J_URI not set)'}`);
 console.log(`🧬 Digital Twin:        ${CONFIG.ENABLE_DIGITAL_TWIN ? '✅ (neural graph architect → Neo4j native)' : '❌ (NEO4J_URI not set)'}`);
 console.log(`🔄 Reactive Engine:     ${CONFIG.ENABLE_REACTIVE ? '✅ (computed properties, cascading)' : '❌'}`);
+console.log('\n🤖 Ciro Intelligence:');
+console.log(`   - Consciousness:  ${CONFIG.ENABLE_CIRO_CONSCIOUSNESS ? '✅ (heartbeat, proactive, monitor rules)' : '❌'}`);
+console.log(`   - Action Executor: ${CONFIG.ENABLE_CIRO_ACTIONS ? '✅ (workspace actions, priority queue)' : '❌'}`);
+console.log(`   - Intent Evolution: ${CONFIG.ENABLE_CIRO_INTENT ? '✅ (signal processing, FIFO per canvas)' : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');
 console.log(`\n⏰ Polling Scheduler: ${CONFIG.ENABLE_POLLING_SCHEDULER ? '✅' : '❌'}`);

@@ -25,6 +25,7 @@ import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { toast } from 'sonner';
 import CanvasBody from '@/components/dashboard/canvas/body/CanvasBody';
 import { LensCommandCenter, LensHeartbeat, LensDock } from '@/components/workspace/tabs/canvas/context/lens';
+import CiroPanel from '@/components/workspace/tabs/canvas/ciro/CiroPanel';
 import styles from './workflows.module.css';
 
 // ─────────────────────────────────────────────────────────────────
@@ -167,6 +168,14 @@ const IconEmpty = () => (
   </svg>
 );
 
+const IconCiro = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+    <rect x="2" y="3" width="12" height="10" rx="2" />
+    <path d="M5 8h1M10 8h1" />
+    <path d="M6.5 10.5c.5.5 2.5.5 3 0" />
+  </svg>
+);
+
 // ─────────────────────────────────────────────────────────────────
 // COMPONENT
 // ─────────────────────────────────────────────────────────────────
@@ -224,6 +233,10 @@ export default function WorkflowsTab() {
   // ── 🧠 AI Intelligence State ──
   const [aiEvaluations, setAiEvaluations] = useState<AIEvaluation[]>([]);
   const [evalLoopRunning, setEvalLoopRunning] = useState(false);
+  const evalLoopRanForRef = useRef<string | null>(null); // dedup: track which canvasId we evaluated
+
+  // ── 🤖 Ciro Panel State ──
+  const [isCiroPanelOpen, setIsCiroPanelOpen] = useState(false);
 
   // ── Persist ──
   useEffect(() => {
@@ -305,9 +318,33 @@ export default function WorkflowsTab() {
    */
   const runEvaluationLoop = useCallback(async (evalCanvasId: string) => {
     if (!userId || !evalCanvasId) return;
+
+    // ── Dedup guard: skip if we already evaluated this canvas this session ──
+    if (evalLoopRanForRef.current === evalCanvasId) {
+      console.log('[WorkflowsTab] 🧠 Evaluation already ran for', evalCanvasId, '— skipping');
+      return;
+    }
+    evalLoopRanForRef.current = evalCanvasId;
+
     setEvalLoopRunning(true);
     try {
-      console.log('[WorkflowsTab] 🧠 Evaluation loop starting for canvas:', evalCanvasId);
+      // ── STEP 1: Try loading existing evaluations (instant, no AI cycle) ──
+      console.log('[WorkflowsTab] 🧠 Checking for existing evaluations...');
+      const getRes = await fetch(
+        `/api/canvas-workflows/evaluate?userId=${userId}&canvasId=${evalCanvasId}`,
+      );
+      const getData = await getRes.json();
+
+      if (getData.success && getData.data?.evaluations?.length > 0) {
+        const evals = getData.data.evaluations as AIEvaluation[];
+        setAiEvaluations(evals);
+        console.log('[WorkflowsTab] 🧠 Loaded', evals.length, 'cached evaluations — skipping AI cycle');
+        // Don't auto-open dock on reload — user already saw these
+        return;
+      }
+
+      // ── STEP 2: No cached evaluations — run full AI cycle ──
+      console.log('[WorkflowsTab] 🧠 No cached evaluations. Starting AI cycle for canvas:', evalCanvasId);
 
       const res = await fetch('/api/canvas-workflows/evaluate', {
         method: 'POST',
@@ -331,7 +368,7 @@ export default function WorkflowsTab() {
           'recommendations:', evals.filter((e: any) => e.level === 'recommendation').length,
         );
 
-        // Auto-open dock to Intelligence tab — the AI has something to say
+        // Auto-open dock to Intelligence tab — the AI has something NEW to say
         setDockInitialTab('intelligence');
         setIsDockOpen(true);
 
@@ -392,6 +429,7 @@ export default function WorkflowsTab() {
     setActiveLensName(null);
     setActiveLensMetrics(null);
     setIsDockOpen(false);
+    setIsCiroPanelOpen(false);
     setHasLensChanges(false);
     setCanvasId(null);
     setCanvasPulse(null);
@@ -523,6 +561,38 @@ export default function WorkflowsTab() {
         }
       }).then(res => res?.json()).then(data => {
         if (data?.pulse) {
+          setCanvasPulse({
+            health: data.pulse.health,
+            risk: data.pulse.risk,
+            objectCount: data.pulse.objectCount,
+            anomalyCount: data.pulse.anomalyCount,
+            typeCount: data.pulse.typeCount,
+            momentum: data.pulse.momentum,
+            driftScore: data.pulse.driftScore,
+            driftEvents: data.pulse.driftEvents || [],
+          });
+        }
+      }).catch(() => {});
+    }
+  }, [canvasId, userId]);
+
+  // ── 🤖 Ciro handlers ──
+  const handleToggleCiro = useCallback(() => {
+    setIsCiroPanelOpen(prev => !prev);
+  }, []);
+
+  const handleCiroClose = useCallback(() => {
+    setIsCiroPanelOpen(false);
+  }, []);
+
+  const handleCiroDataChange = useCallback(() => {
+    if (canvasId && userId) {
+      fetch('/api/model/canvas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, action: 'pulse', canvasId }),
+      }).then(r => r.json()).then(data => {
+        if (data.pulse) {
           setCanvasPulse({
             health: data.pulse.health,
             risk: data.pulse.risk,
@@ -737,25 +807,58 @@ export default function WorkflowsTab() {
                 <span>Add Lens</span>
               </button>
             )}
+            {/* 🤖 Ciro — Canvas AI Assistant */}
+            {canvasId && (
+              <>
+                <div className={styles.editorBarDivider} />
+                <button
+                  className={styles.contextBtn}
+                  onClick={handleToggleCiro}
+                  title={isCiroPanelOpen ? 'Close Ciro' : 'Open Ciro'}
+                  style={isCiroPanelOpen ? {
+                    background: 'rgba(59, 130, 246, 0.1)',
+                    borderColor: 'rgba(59, 130, 246, 0.3)',
+                    color: '#3b82f6',
+                  } : undefined}
+                >
+                  <IconCiro />
+                  <span>Ciro</span>
+                </button>
+              </>
+            )}
             <div className={styles.editorBarDivider} />
             <span className={styles.editorMeta}>Edited {timeAgo(activeWorkflow.updatedAt)}</span>
           </div>
         </div>
 
-        {/* ── Canvas body — FULL WIDTH (no sidebar margin) ── */}
-        <div className={styles.editorCanvas}>
-          <div className={styles.editorCanvasInner}>
-            <CanvasBody
-              darkMode={darkMode}
-              workflowId={activeWorkflow.id}
-              autosaveEnabled={true}
-              autosaveDelay={2000}
-              onExecute={handleExecute}
-              onSave={handleSave}
-              onWorkflowLoaded={handleLoaded}
-              onWorkflowCreated={handleCreated}
-            />
+        {/* ── Canvas body + Ciro sidebar ── */}
+        <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+          <div className={styles.editorCanvas} style={{ flex: 1, overflow: 'hidden' }}>
+            <div className={styles.editorCanvasInner}>
+              <CanvasBody
+                darkMode={darkMode}
+                workflowId={activeWorkflow.id}
+                autosaveEnabled={true}
+                autosaveDelay={2000}
+                onExecute={handleExecute}
+                onSave={handleSave}
+                onWorkflowLoaded={handleLoaded}
+                onWorkflowCreated={handleCreated}
+              />
+            </div>
           </div>
+
+          {/* 🤖 Ciro Panel — canvas-scoped AI assistant */}
+          {isCiroPanelOpen && canvasId && (
+            <CiroPanel
+              userId={userId}
+              canvasId={canvasId}
+              activeTypeName={activeLensName}
+              canvasName={activeLensName || workflowName || undefined}
+              onDataChange={handleCiroDataChange}
+              onClose={handleCiroClose}
+            />
+          )}
         </div>
 
         {/* 🔎 Lens Command Center (wizard modal) */}

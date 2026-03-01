@@ -45,6 +45,9 @@ export interface ResolvedCapability {
   displayName: string;
   intent: string;
   nodeName: string;
+  nodeDisplayName: string;
+  nodeDescription: string;
+  isInSuite: boolean;
   domain: string;
   type: string;           // 'action' | 'trigger'
   sideEffect: string;     // 'read' | 'write' | 'delete' | 'notify' | 'trigger'
@@ -266,6 +269,9 @@ async function resolveCapabilities(
           displayName: action.displayName,
           intent: action.intent,
           nodeName: action.nodeName,
+          nodeDisplayName: action.nodeDisplayName || action.nodeName,
+          nodeDescription: action.nodeDescription || '',
+          isInSuite: action.isInSuite === true,
           domain,
           type: action.type,
           sideEffect: action.sideEffect,
@@ -301,13 +307,19 @@ async function callAIEvaluator(
 }
 
 /**
- * Build the evaluation prompt with maximum context compression.
+ * Build the evaluation prompt with FULL domain context.
  *
- * Structure:
- *   <context>     — Compressed canvas state (~100 tokens)
- *   <patterns>    — Detected patterns with evidence (~200 tokens)
- *   <capabilities> — Resolved actions from graph (~150 tokens)
- *   <instructions> — What to produce (~150 tokens)
+ * The previous version stripped all domain context — the AI only saw
+ * abstract metrics like "health 9%" with no idea what the data was about.
+ *
+ * Now includes:
+ *   <narrative>      — Identity + state + topology (domain context)
+ *   <types>          — Per-type: description, properties, synthesis, schema
+ *   <anomalies>      — Full anomaly descriptions with evidence
+ *   <segments>       — User segments with criteria
+ *   <patterns>       — Detected patterns with evidence
+ *   <capabilities>   — Resolved actions from capability graph
+ *   <instructions>   — What to produce (domain-first language)
  */
 function buildEvaluationPrompt(
   patterns: DetectedPattern[],
@@ -316,25 +328,111 @@ function buildEvaluationPrompt(
 ): string {
   const sections: string[] = [];
 
-  // ── CONTEXT: Compressed canvas state ──
-  sections.push('<context>');
-  sections.push(`Canvas: "${intel.canvas.name}" | Status: ${intel.canvas.status} | Session #${intel.canvas.sessionCount}`);
-  sections.push(`Lens: "${intel.lens.name}" | Depth: ${intel.lens.depth} | Purpose: ${intel.lens.purpose || 'general'}`);
-  sections.push(`Health: ${(intel.pulse.health * 100).toFixed(0)}% | Risk: ${(intel.pulse.risk * 100).toFixed(0)}% | Momentum: ${intel.pulse.momentum} | Drift: ${(intel.pulse.driftScore * 100).toFixed(0)}%`);
-  sections.push(`Scope: ${intel.scope.totals.types} types, ${intel.scope.totals.objects} objects, ${intel.scope.totals.anomalies} anomalies, ${intel.scope.totals.connections} connections`);
+  // ── NARRATIVE: Rich domain context ──
+  sections.push('<narrative>');
+  sections.push(intel.narrative.identity);
+  sections.push(intel.narrative.state);
+  if (intel.narrative.topology) sections.push(intel.narrative.topology);
+  if (intel.narrative.intelligence) sections.push(intel.narrative.intelligence);
+  sections.push('</narrative>');
 
-  // Per-type summary (compressed)
+  // ── TYPES: Full profiles with domain detail ──
+  sections.push('<types>');
   for (const t of intel.scope.types) {
-    const role = t.role === 'focus' ? '★' : '·';
-    sections.push(`  ${role} ${t.name}: ${(t.healthScore * 100).toFixed(0)}%hp ${t.totalObjects}obj hub=${t.hubScore.toFixed(1)} risk=${t.riskCategory} flow=${t.flowRole}`);
+    const role = t.role === 'focus' ? 'FOCUS' : 'context';
+    sections.push(`[${role}] "${t.name}": ${t.totalObjects} objects, flow=${t.flowRole}`);
+
+    // Synthesis — the AI-generated understanding of what this type IS
+    if (t.synthesis) {
+      sections.push(`  synthesis: ${t.synthesis}`);
+    }
+
+    // Schema — actual column names so the AI knows the data structure
+    if (t.schemaDigest) {
+      const sd = t.schemaDigest;
+      if (sd.primaryKey) sections.push(`  primaryKey: ${sd.primaryKey}`);
+      if (sd.foreignKeys.length > 0) sections.push(`  foreignKeys: ${sd.foreignKeys.join(', ')}`);
+      if (sd.keyColumns.length > 0) {
+        sections.push(`  columns: ${sd.keyColumns.map(c =>
+          `${c.name}(${c.type}, ${c.role}, ${(c.completeness * 100).toFixed(0)}% complete)`
+        ).join(', ')}`);
+      }
+    }
+
+    // Population insight
+    if (t.populationDigest) {
+      const pd = t.populationDigest;
+      if (pd.topSegments.length > 0) {
+        sections.push(`  segments: ${pd.topSegments.map(s => `${s.name}(${s.count})`).join(', ')}`);
+      }
+      if (pd.recentTrend) sections.push(`  trend: ${pd.recentTrend}`);
+    }
+
+    // Relationship context
+    if (t.relationshipDigest) {
+      const rd = t.relationshipDigest;
+      if (rd.outgoing.length > 0) {
+        sections.push(`  outgoing: ${rd.outgoing.map(r => `→${r.target} via ${r.type} (${(r.coverage * 100).toFixed(0)}%)`).join(', ')}`);
+      }
+      if (rd.incoming.length > 0) {
+        sections.push(`  incoming: ${rd.incoming.map(r => `←${r.source} via ${r.type} (${(r.coverage * 100).toFixed(0)}%)`).join(', ')}`);
+      }
+    }
   }
-  sections.push('</context>');
+  sections.push('</types>');
+
+  // ── ANOMALIES: What's actually wrong with the data ──
+  if (intel.scope.anomalies.length > 0) {
+    sections.push('<anomalies>');
+    for (const a of intel.scope.anomalies) {
+      sections.push(`  [${a.severity}] ${a.parentTypeName} / ${a.anomalyType}: ${a.description}`);
+      if (a.metric && a.expected && a.actual) {
+        sections.push(`    metric="${a.metric}" expected="${a.expected}" actual="${a.actual}"`);
+      }
+    }
+    sections.push('</anomalies>');
+  }
+
+  // ── SEGMENTS: Business-level groupings ──
+  if (intel.scope.segments.length > 0) {
+    sections.push('<segments>');
+    for (const s of intel.scope.segments) {
+      sections.push(`  ${s.parentTypeName} / "${s.name}": ${s.memberCount} records (${s.percentage.toFixed(1)}%)${s.criteria ? ` criteria: ${s.criteria}` : ''}`);
+    }
+    sections.push('</segments>');
+  }
+
+  // ── PROPERTIES: Actual data columns for context ──
+  if (intel.scope.properties.length > 0) {
+    sections.push('<properties>');
+    // Group by type
+    const byType = new Map<string, typeof intel.scope.properties>();
+    for (const p of intel.scope.properties) {
+      if (!byType.has(p.parentTypeName)) byType.set(p.parentTypeName, []);
+      byType.get(p.parentTypeName)!.push(p);
+    }
+    for (const [typeName, props] of byType) {
+      sections.push(`  ${typeName}: ${props.map(p =>
+        `${p.name}(${p.dataType}${p.role ? ',' + p.role : ''}, ${(p.completeness * 100).toFixed(0)}%)`
+      ).join(', ')}`);
+    }
+    sections.push('</properties>');
+  }
+
+  // ── LINK PATTERNS: Inferred relationships ──
+  if (intel.scope.linkPatterns.length > 0) {
+    sections.push('<relationships>');
+    for (const lp of intel.scope.linkPatterns) {
+      sections.push(`  ${lp.sourceName} → ${lp.targetName}: ${lp.linkType} (${(lp.coverage * 100).toFixed(0)}% coverage${lp.inferredFK ? `, FK=${lp.inferredFK}` : ''})`);
+    }
+    sections.push('</relationships>');
+  }
 
   // ── PATTERNS: What was detected ──
   sections.push('<patterns>');
   for (let i = 0; i < patterns.length; i++) {
     const p = patterns[i];
-    sections.push(`[${i + 1}] id="${p.patternId}" severity=${p.severity} confidence=${p.confidence.toFixed(2)} impact=${p.impact.toFixed(2)} urgency=${p.urgency.toFixed(2)}`);
+    sections.push(`[${i + 1}] id="${p.patternId}" severity=${p.severity}`);
     sections.push(`    title: ${p.title}`);
     sections.push(`    desc: ${p.description}`);
     sections.push(`    evidence: ${p.evidence.slice(0, 3).join(' | ')}`);
@@ -342,48 +440,67 @@ function buildEvaluationPrompt(
   }
   sections.push('</patterns>');
 
-  // ── CAPABILITIES: What we can do ──
+  // ── CAPABILITIES: What the platform can actually do ──
   sections.push('<capabilities>');
-  // Group by domain for readability
+  sections.push('These are the EXACT tools available. Use their actionId when suggesting actions.');
   const byDomain = new Map<string, ResolvedCapability[]>();
   for (const c of capabilities) {
     if (!byDomain.has(c.domain)) byDomain.set(c.domain, []);
     byDomain.get(c.domain)!.push(c);
   }
   for (const [domain, caps] of byDomain) {
-    sections.push(`  ${domain}:`);
+    sections.push(`  [${domain}]`);
     for (const c of caps) {
-      sections.push(`    ${c.actionId} [${c.sideEffect}] "${c.displayName}" node=${c.nodeName} complexity=${c.complexity}`);
+      const source = c.isInSuite ? 'IN-SUITE (native)' : c.nodeName;
+      sections.push(`    actionId: ${c.actionId}`);
+      sections.push(`    tool: ${source} → "${c.displayName}" (${c.sideEffect})`);
+      if (c.nodeDescription) {
+        sections.push(`    what it does: ${c.nodeDescription}`);
+      }
+      if (c.intent) {
+        sections.push(`    use for: ${c.intent}`);
+      }
+      sections.push('');
     }
   }
   sections.push('</capabilities>');
 
   // ── INSTRUCTIONS ──
   sections.push('<instructions>');
-  sections.push('You are an expert data strategist analyzing a user\'s digital twin.');
+  sections.push('You are analyzing a user\'s actual data. The user cares about their DOMAIN (the business entities, records, and relationships in their data), NOT about platform metrics.');
+  sections.push('');
+  sections.push('CRITICAL RULES:');
+  sections.push('1. NEVER mention "health score", "hub score", "contagion risk", "risk category", "flow role", or any internal platform metric in titles, insights, or reasoning. These are internal signals for YOU — translate them into what they MEAN for the user\'s data.');
+  sections.push('2. Reference ACTUAL data: column names, record counts, anomaly specifics, segment names. Be concrete.');
+  sections.push('3. When proposing actions, use EXACT actionId values from <capabilities>. Describe what each action DOES in the user\'s context (e.g., "Query the technology table to find records with null IDs" not "Resolve the anomaly").');
+  sections.push('4. If a pattern relates to data quality, explain WHAT is wrong with WHICH records, WHY it matters for the user\'s use case, and HOW the suggested workflow fixes it step by step.');
+  sections.push('5. Speak in the language of the user\'s domain. If the data is about birds, say "migration routes" not "data entities". If about sales, say "revenue pipeline" not "object types".');
+  sections.push('');
   sections.push('For each pattern, produce an evaluation. Decide the level:');
-  sections.push('  - "observation": Low-impact insight. Just note it.');
-  sections.push('  - "recommendation": Actionable insight with specific steps using available capabilities.');
-  sections.push('  - "proposal": High-impact, automatable workflow. Specify exact actions to chain.');
+  sections.push('  - "observation": Minor insight. Note something interesting about the data.');
+  sections.push('  - "recommendation": Actionable — specific steps using available capabilities.');
+  sections.push('  - "proposal": High-impact workflow — chain multiple actions into an automated pipeline.');
   sections.push('');
-  sections.push('Criteria for level selection:');
-  sections.push('  - severity=info + impact<0.4 → observation');
-  sections.push('  - severity=warning OR impact>=0.4 with matching capabilities → recommendation');
-  sections.push('  - severity=critical OR (impact>=0.7 AND automatable actions exist) → proposal');
+  sections.push('Level criteria:');
+  sections.push('  - severity=info + low impact → observation');
+  sections.push('  - severity=warning OR medium impact with matching capabilities → recommendation');
+  sections.push('  - severity=critical OR high impact AND automatable actions exist → proposal');
   sections.push('');
-  sections.push('For each evaluation, suggest 0-3 actions from <capabilities> using exact actionId.');
-  sections.push('Set automatable=true if the suggested actions could form an automated workflow.');
-  sections.push('Assign priority 1 (highest) to N (lowest) based on impact × urgency.');
+  sections.push('For proposals, describe the complete workflow:');
+  sections.push('  - What data to read first (which table/type, which query)');
+  sections.push('  - What transformation or cleanup to apply');
+  sections.push('  - What to write back or notify about');
+  sections.push('  - Use exact actionId from capabilities for each step');
   sections.push('');
   sections.push('Respond with ONLY a JSON array. No markdown, no backticks, no explanation.');
-  sections.push('Schema for each item:');
+  sections.push('Schema per item:');
   sections.push('{');
   sections.push('  "patternId": string,');
   sections.push('  "level": "observation" | "recommendation" | "proposal",');
-  sections.push('  "title": string (concise, actionable),');
-  sections.push('  "insight": string (what you see in this data),');
-  sections.push('  "reasoning": string (why this matters for the user),');
-  sections.push('  "suggestedActions": [{ "actionId": string, "description": string, "automatable": boolean }],');
+  sections.push('  "title": string (concise, domain-specific, NO platform jargon),');
+  sections.push('  "insight": string (what you observe in the ACTUAL DATA),');
+  sections.push('  "reasoning": string (why this matters for the user\'s use case),');
+  sections.push('  "suggestedActions": [{ "actionId": string, "description": string (concrete: what this step does with which data), "automatable": boolean }],');
   sections.push('  "confidence": number (0-1),');
   sections.push('  "impact": number (0-1),');
   sections.push('  "urgency": number (0-1),');
@@ -427,7 +544,18 @@ async function invokeLLM(prompt: string): Promise<string> {
       model,
       max_tokens: 4096,
       temperature: 0.2,  // Low temperature for structured output
-      system: 'You are a precise data analysis engine. You output ONLY valid JSON arrays. Never include markdown formatting, backticks, or explanatory text. Your entire response must be parseable by JSON.parse().',
+      system: `You are the user's data analyst — sharp, specific, and direct. You live inside their data and you understand what it means for their work.
+
+VOICE: Speak like a smart colleague who just found something important. Be specific. Be concrete. Say exactly what you see, what it means, and what to do about it — using the user's own data language (column names, record types, business terms). Never sound like a log or a system alert.
+
+ABSOLUTE RULES:
+- NEVER use: "health score", "hub score", "contagion risk", "risk category", "flow role", "cascade impact", "ecosystem health", "bridge score", "drift", "momentum". These are internal signals for YOUR analysis — translate them into what they MEAN for the user's records.
+- ALWAYS reference specific data: column names, record counts, anomaly specifics, segment names, actual values.
+- ALWAYS use exact actionId values from <capabilities> in suggestedActions. Describe what each step DOES with the user's data (e.g., "Query the technology table to find the 34 records with null device_id" not "Resolve the anomaly").
+- For proposals: describe a concrete step-by-step workflow. What to read, what to transform, what to write back. Use real table/column names.
+- Speak in the user's domain language. If the data is about birds, say "tracking devices" and "migration routes". If about sales, say "deals" and "revenue". NEVER say "data entities" or "object types".
+
+OUTPUT: Valid JSON array only. No markdown, no backticks, no explanation.`,
       messages: [
         { role: 'user', content: prompt },
       ],
@@ -570,13 +698,10 @@ function generateFallbackEvaluations(
   capabilities: ResolvedCapability[],
 ): AIEvaluation[] {
   return patterns.map((p, i) => {
-    // Find capabilities that could help this pattern
     const relevantCaps = capabilities.filter(c => c.forPatterns.includes(p.patternId));
-
-    // Determine level from pattern severity + impact
     const level = inferLevelFromPattern(p);
 
-    // Build suggested actions from relevant capabilities
+    // Build concrete suggested actions (not generic)
     const suggestedActions: SuggestedAction[] = relevantCaps
       .slice(0, 3)
       .map(c => ({
@@ -588,11 +713,19 @@ function generateFallbackEvaluations(
         complexity: c.complexity,
       }));
 
+    // Build a title that focuses on WHAT is wrong, not metrics
+    const title = buildFallbackTitle(p);
+
+    // Build insight from evidence — use the actual data, not pattern description
+    const insight = p.evidence.length > 0
+      ? p.evidence.slice(0, 3).join('. ')
+      : p.description;
+
     return {
       patternId: p.patternId,
       level,
-      title: p.title,
-      insight: p.description,
+      title,
+      insight,
       reasoning: buildFallbackReasoning(p),
       suggestedActions,
       confidence: p.confidence,
@@ -602,6 +735,53 @@ function generateFallbackEvaluations(
       priority: i + 1,
     };
   });
+}
+
+/** Build a human-friendly title from a pattern — strips platform jargon */
+function buildFallbackTitle(p: DetectedPattern): string {
+  // Use the pattern's evidence and affected entities to build a meaningful title
+  const entityNames = p.affectedEntities
+    .filter(e => e.type === 'ObjectType')
+    .map(e => e.name);
+  const typeName = entityNames[0] || 'Data';
+
+  switch (p.name) {
+    case 'health_declining':
+      return `Data quality is dropping across your types`;
+    case 'health_critical':
+      return `${typeName} has significant data quality issues`;
+    case 'anomaly_cluster':
+      return `${typeName} has multiple data issues to resolve`;
+    case 'anomaly_unresolved': {
+      const anomalyEntity = p.affectedEntities.find(e => e.type === 'Anomaly');
+      const desc = anomalyEntity?.name || 'data issue';
+      return `${typeName}: ${desc}`;
+    }
+    case 'drift_accelerating':
+      return `Your data is changing rapidly — review recent changes`;
+    case 'stale_data':
+      return `${typeName} has inactive or outdated records`;
+    case 'orphan_type':
+      return `${typeName} has no links to other data`;
+    case 'single_point_of_failure':
+      return `${typeName} is a critical dependency — all other data connects through it`;
+    case 'unbalanced_population':
+      return p.title; // Already reasonable
+    case 'weak_link':
+      return p.title; // Already reasonable
+    case 'sparse_properties':
+      return `${typeName} has columns with significant missing data`;
+    case 'dominant_segment':
+      return p.title; // Already reasonable
+    case 'risk_concentration':
+      return `Several data types need attention`;
+    case 'cascade_risk':
+      return `Issues in ${typeName} may affect connected data`;
+    case 'schema_anomaly':
+      return `${typeName} has structural data issues to address`;
+    default:
+      return p.title;
+  }
 }
 
 function inferLevelFromPattern(p: DetectedPattern): 'observation' | 'recommendation' | 'proposal' {
@@ -615,23 +795,16 @@ function buildFallbackReasoning(p: DetectedPattern): string {
   const parts: string[] = [];
 
   if (p.severity === 'critical') {
-    parts.push('This is a critical issue requiring immediate attention.');
+    parts.push('This needs immediate attention — it directly affects data usability.');
   } else if (p.severity === 'warning') {
-    parts.push('This pattern indicates a developing problem.');
+    parts.push('This is developing into a problem that should be addressed soon.');
   } else {
-    parts.push('This is an informational observation about your data ecosystem.');
+    parts.push('Worth reviewing when you have time.');
   }
 
-  if (p.impact >= 0.7) {
-    parts.push(`High impact (${(p.impact * 100).toFixed(0)}%) — addressing this would significantly improve your ecosystem.`);
-  }
-
-  if (p.urgency >= 0.7) {
-    parts.push('This is time-sensitive and should be addressed soon.');
-  }
-
-  if (p.affectedEntities.length > 1) {
-    parts.push(`Affects ${p.affectedEntities.length} entities: ${p.affectedEntities.slice(0, 3).map(e => e.name).join(', ')}.`);
+  // Add context from evidence
+  if (p.evidence.length > 0) {
+    parts.push(p.evidence[0]);
   }
 
   return parts.join(' ');
@@ -641,19 +814,21 @@ function buildFallbackActionDescription(
   cap: ResolvedCapability,
   pattern: DetectedPattern,
 ): string {
-  const actionVerb = sideEffectToVerb(cap.sideEffect);
-  return `Use ${cap.nodeName} to ${actionVerb} — ${cap.displayName}. Addresses: ${pattern.name}.`;
+  const entity = pattern.affectedEntities.find(e => e.type === 'ObjectType')?.name || 'your data';
+  const verb = sideEffectToVerb(cap.sideEffect);
+  const tool = cap.isInSuite ? cap.nodeDisplayName : cap.nodeName;
+  return `${verb} ${entity} using ${tool} → ${cap.displayName}`;
 }
 
 function sideEffectToVerb(sideEffect: string): string {
   switch (sideEffect) {
-    case 'read': return 'query and analyze data';
-    case 'write': return 'update or create records';
-    case 'delete': return 'clean up stale data';
-    case 'notify': return 'send notifications';
-    case 'trigger': return 'set up automated triggers';
-    case 'mixed': return 'perform data operations';
-    default: return 'execute actions';
+    case 'read': return 'Query';
+    case 'write': return 'Update';
+    case 'delete': return 'Clean up';
+    case 'notify': return 'Send alert about';
+    case 'trigger': return 'Set up automation for';
+    case 'mixed': return 'Process';
+    default: return 'Act on';
   }
 }
 
@@ -665,9 +840,9 @@ function buildMinimalEvaluation(p: DetectedPattern): AIEvaluation {
   return {
     patternId: p.patternId,
     level: p.severity === 'critical' ? 'recommendation' : 'observation',
-    title: p.title,
-    insight: p.description,
-    reasoning: `Detected with ${(p.confidence * 100).toFixed(0)}% confidence. ${p.evidence[0] || ''}`,
+    title: buildFallbackTitle(p),
+    insight: p.evidence.length > 0 ? p.evidence.slice(0, 2).join('. ') : p.description,
+    reasoning: p.evidence.length > 1 ? p.evidence[1] : (p.evidence[0] || ''),
     suggestedActions: [],
     confidence: p.confidence,
     impact: p.impact,

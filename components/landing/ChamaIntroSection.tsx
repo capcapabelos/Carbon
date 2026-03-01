@@ -74,7 +74,7 @@ export default function ChamaIntroSection() {
             WebkitTextFillColor: 'transparent',
           }}
         >
-          Everything you need. <br/> Nothing you don't.
+          From Node AI, we want to give meaning to your data. <br/> 
         </h2>
 
         <p

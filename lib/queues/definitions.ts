@@ -1,5 +1,6 @@
 /**
  * BullMQ Queue Definitions
+ * v4.0 - Ciro Workers: Added CIRO_CONSCIOUSNESS, CIRO_ACTIONS, CIRO_INTENT queues
  * v3.0 - Neo4j Sync: Replaced Brain/NodeWorker/DataNodeWorker with NEO4J_SYNC queue
  * v2.7 - Networker: Added NETWORKER queue (per-object-type net generation)
  * v2.6 - Position Tracking: Added POSITION_INGESTION queue (real-time tracking pipeline)
@@ -58,6 +59,15 @@ export const QUEUE_NAMES = {
 
   // 🧬 DIGITAL TWIN (v3.1) — Neural graph architect (Neo4j native)
   DIGITAL_TWIN: 'digital-twin',
+
+  // 🧠 CIRO CONSCIOUSNESS (v4.0) — Ciro's thinking heartbeat
+  CIRO_CONSCIOUSNESS: 'ciro-consciousness',
+
+  // ⚡ CIRO ACTIONS (v4.0) — Background workspace action execution
+  CIRO_ACTIONS: 'ciro-actions',
+
+  // 🧬 CIRO INTENT (v4.0) — Intent signal processing and evolution
+  CIRO_INTENT: 'ciro-intent',
 } as const;
 
 export enum JobPriority {
@@ -167,7 +177,6 @@ const objectPopulationQueueConfig: QueueOptions = {
 //   }, // no borrar
 // }; // no borrar
 
-// 🕸️ Networker: AI-heavy analysis, longer retry, moderate retention
 const networkerQueueConfig: QueueOptions = {
   ...getBaseQueueConfig(QUEUE_NAMES.NETWORKER),
   defaultJobOptions: {
@@ -180,7 +189,6 @@ const networkerQueueConfig: QueueOptions = {
   },
 };
 
-// 🔵 Neo4j Sync: Lightweight sync, gentle on Aura, moderate retention
 const neo4jSyncQueueConfig: QueueOptions = {
   ...getBaseQueueConfig(QUEUE_NAMES.NEO4J_SYNC),
   defaultJobOptions: {
@@ -193,7 +201,6 @@ const neo4jSyncQueueConfig: QueueOptions = {
   },
 };
 
-// 🧬 Digital Twin: AI-heavy, debounced, generous retry
 const digitalTwinQueueConfig: QueueOptions = {
   ...getBaseQueueConfig(QUEUE_NAMES.DIGITAL_TWIN),
   defaultJobOptions: {
@@ -203,6 +210,44 @@ const digitalTwinQueueConfig: QueueOptions = {
     priority: JobPriority.LOW,
     removeOnComplete: { age: 3600, count: 50 },
     removeOnFail: { age: 86400, count: 100 },
+  },
+};
+
+// 🧠 Ciro Consciousness: best-effort, no retries, fast cleanup
+const ciroConsciousnessQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.CIRO_CONSCIOUSNESS),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.CIRO_CONSCIOUSNESS).defaultJobOptions,
+    attempts: 1,
+    priority: JobPriority.LOW,
+    removeOnComplete: { age: 1800, count: 50 },
+    removeOnFail: { age: 86400, count: 100 },
+  },
+};
+
+// ⚡ Ciro Actions: user-facing, fast retry, moderate retention
+const ciroActionsQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.CIRO_ACTIONS),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.CIRO_ACTIONS).defaultJobOptions,
+    attempts: 2,
+    backoff: { type: 'exponential', delay: 5000 },
+    priority: JobPriority.HIGH,
+    removeOnComplete: { age: 3600, count: 200 },
+    removeOnFail: { age: 86400, count: 500 },
+  },
+};
+
+// 🧬 Ciro Intent: ordered processing, gentle retry
+const ciroIntentQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.CIRO_INTENT),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.CIRO_INTENT).defaultJobOptions,
+    attempts: 2,
+    backoff: { type: 'fixed', delay: 2000 },
+    priority: JobPriority.LOW,
+    removeOnComplete: { age: 1800, count: 100 },
+    removeOnFail: { age: 86400, count: 200 },
   },
 };
 
@@ -233,6 +278,9 @@ let objectPopulationQueue: Queue | null = null;
 let networkerQueue: Queue | null = null;
 let neo4jSyncQueue: Queue | null = null;
 let digitalTwinQueue: Queue | null = null;
+let ciroConsciousnessQueue: Queue | null = null;
+let ciroActionsQueue: Queue | null = null;
+let ciroIntentQueue: Queue | null = null;
 
 // ============================================================================
 // QUEUE GETTERS
@@ -291,6 +339,21 @@ export const getDigitalTwinQueue = (): Queue => {
   return digitalTwinQueue;
 };
 
+export const getCiroConsciousnessQueue = (): Queue => {
+  if (!ciroConsciousnessQueue) { ciroConsciousnessQueue = new Queue(QUEUE_NAMES.CIRO_CONSCIOUSNESS, ciroConsciousnessQueueConfig); ciroConsciousnessQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.CIRO_CONSCIOUSNESS }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.CIRO_CONSCIOUSNESS }, 'Queue initialized (Ciro Consciousness)'); }
+  return ciroConsciousnessQueue;
+};
+
+export const getCiroActionsQueue = (): Queue => {
+  if (!ciroActionsQueue) { ciroActionsQueue = new Queue(QUEUE_NAMES.CIRO_ACTIONS, ciroActionsQueueConfig); ciroActionsQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.CIRO_ACTIONS }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.CIRO_ACTIONS }, 'Queue initialized (Ciro Actions)'); }
+  return ciroActionsQueue;
+};
+
+export const getCiroIntentQueue = (): Queue => {
+  if (!ciroIntentQueue) { ciroIntentQueue = new Queue(QUEUE_NAMES.CIRO_INTENT, ciroIntentQueueConfig); ciroIntentQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.CIRO_INTENT }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.CIRO_INTENT }, 'Queue initialized (Ciro Intent)'); }
+  return ciroIntentQueue;
+};
+
 // ============================================================================
 // AGGREGATE
 // ============================================================================
@@ -303,8 +366,8 @@ export const getAllQueues = (): Queue[] => [
   getFigmaPollingQueue(), getNotionPollingQueue(), getDrivePollingQueue(),
   getPipelineProcessingQueue(), getEntityExtractionQueue(), getObjectPopulationQueue(),
   // getPositionIngestionQueue(), // no borrar
-  getNetworkerQueue(), getNeo4jSyncQueue(),
-  getDigitalTwinQueue(),
+  getNetworkerQueue(), getNeo4jSyncQueue(), getDigitalTwinQueue(),
+  getCiroConsciousnessQueue(), getCiroActionsQueue(), getCiroIntentQueue(),
 ];
 
 export const closeAllQueues = async (): Promise<void> => {
@@ -317,6 +380,7 @@ export const closeAllQueues = async (): Promise<void> => {
     pipelineProcessingQueue, entityExtractionQueue, objectPopulationQueue,
     // positionIngestionQueue, // no borrar
     networkerQueue, neo4jSyncQueue, digitalTwinQueue,
+    ciroConsciousnessQueue, ciroActionsQueue, ciroIntentQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -334,6 +398,7 @@ export const closeAllQueues = async (): Promise<void> => {
   objectPopulationQueue = null;
   // positionIngestionQueue = null; // no borrar
   networkerQueue = null; neo4jSyncQueue = null; digitalTwinQueue = null;
+  ciroConsciousnessQueue = null; ciroActionsQueue = null; ciroIntentQueue = null;
 };
 
 const getQueueMap = (): Record<string, () => Queue> => ({
@@ -360,6 +425,9 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.NETWORKER]: getNetworkerQueue,
   [QUEUE_NAMES.NEO4J_SYNC]: getNeo4jSyncQueue,
   [QUEUE_NAMES.DIGITAL_TWIN]: getDigitalTwinQueue,
+  [QUEUE_NAMES.CIRO_CONSCIOUSNESS]: getCiroConsciousnessQueue,
+  [QUEUE_NAMES.CIRO_ACTIONS]: getCiroActionsQueue,
+  [QUEUE_NAMES.CIRO_INTENT]: getCiroIntentQueue,
 });
 
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {

@@ -7,6 +7,7 @@ export interface ScopeType {
   name: string;
   isPrimary: boolean;
   pinned: boolean;
+  depth: string | null;       // per-type override (null = use lens default)
   healthScore: number;
   riskCategory: string;
   objectCount: number;

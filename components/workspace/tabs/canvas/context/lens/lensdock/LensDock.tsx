@@ -26,6 +26,7 @@ import ExpandSection from './ExpandSection';
 import ChangesSection from './ChangesSection';
 import IntelligenceSection from './IntelligenceSection';
 import GraphSection from './graph/GraphSection';
+import { EvalDetailView } from './details';
 import styles from './LensDock.module.css';
 
 // ============================================================================
@@ -61,26 +62,38 @@ export default function LensDock({
 }: LensDockProps) {
   const [tab, setTab] = useState<DockTab>(initialTab);
 
+  // ── Detail view state — when set, overlays the body ──
+  const [detailEval, setDetailEval] = useState<AIEvaluation | null>(null);
+
   // ── State bubbled from sections for header/badges ──
   const [scopeData, setScopeData] = useState<ScopeData | null>(null);
   const [suggestCount, setSuggestCount] = useState(0);
   const [hasChanges, setHasChanges] = useState(false);
   const [evalCount, setEvalCount] = useState(initialEvaluations?.length || 0);
 
-  // ── Reset tab on open ──
+  // ── Reset tab and close detail on open ──
   useEffect(() => {
-    if (isOpen && initialTab) setTab(initialTab);
+    if (isOpen) {
+      if (initialTab) setTab(initialTab);
+      setDetailEval(null);
+    }
   }, [isOpen, initialTab]);
 
-  // ── ESC key handler ──
+  // ── ESC key handler — back from detail first, then close ──
   useEffect(() => {
     if (!isOpen) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (detailEval) {
+          setDetailEval(null);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, detailEval]);
 
   // ── Refresh scope ──
   const handleRefresh = useCallback(async () => {
@@ -146,94 +159,119 @@ export default function LensDock({
             </div>
           </div>
 
-          {/* ── Tabs ── */}
-          <div className={styles.tabs}>
-            <TabButton
-              label="Scope"
-              tab="scope"
-              active={tab}
-              onSelect={setTab}
-              count={scopeData?.types.length}
-            />
-            <TabButton
-              label="Expand"
-              tab="expand"
-              active={tab}
-              onSelect={setTab}
-              badge={suggestCount > 0 && tab !== 'expand'}
-            />
-            <TabButton
-              label="Changes"
-              tab="changes"
-              active={tab}
-              onSelect={setTab}
-              badge={hasChanges && tab !== 'changes'}
-            />
-            <TabButton
-              label="Intelligence"
-              tab="intelligence"
-              active={tab}
-              onSelect={setTab}
-              count={evalCount > 0 ? evalCount : undefined}
-            />
-            <TabButton
-              label="Graph"
-              tab="graph"
-              active={tab}
-              onSelect={setTab}
-            />
-          </div>
+          {/* ── Tabs (hidden when detail view is open) ── */}
+          {!detailEval && (
+            <div className={styles.tabs}>
+              <TabButton
+                label="Scope"
+                tab="scope"
+                active={tab}
+                onSelect={setTab}
+                count={scopeData?.types.length}
+              />
+              <TabButton
+                label="Expand"
+                tab="expand"
+                active={tab}
+                onSelect={setTab}
+                badge={suggestCount > 0 && tab !== 'expand'}
+              />
+              <TabButton
+                label="Changes"
+                tab="changes"
+                active={tab}
+                onSelect={setTab}
+                badge={hasChanges && tab !== 'changes'}
+              />
+              <TabButton
+                label="Intelligence"
+                tab="intelligence"
+                active={tab}
+                onSelect={setTab}
+                count={evalCount > 0 ? evalCount : undefined}
+              />
+              <TabButton
+                label="Graph"
+                tab="graph"
+                active={tab}
+                onSelect={setTab}
+              />
+            </div>
+          )}
 
           {/* ── Body ── */}
-          <div className={styles.body} style={tab === 'graph' ? { padding: 0, overflow: 'hidden' } : undefined}>
-            <ScopeSection
-              userId={userId}
-              lensId={lensId}
-              isActive={tab === 'scope'}
-              onProjectionUpdate={onProjectionUpdate}
-              onScopeLoaded={setScopeData}
-            />
-            <ExpandSection
-              userId={userId}
-              lensId={lensId}
-              isActive={tab === 'expand'}
-              onProjectionUpdate={onProjectionUpdate}
-              onSuggestionsLoaded={setSuggestCount}
-            />
-            <ChangesSection
-              userId={userId}
-              lensId={lensId}
-              isActive={tab === 'changes'}
-              onChangesLoaded={setHasChanges}
-            />
-            <IntelligenceSection
-              userId={userId}
-              canvasId={canvasId}
-              isActive={tab === 'intelligence'}
-              initialEvaluations={initialEvaluations}
-              onEvaluationsLoaded={setEvalCount}
-            />
-            <GraphSection
-              userId={userId}
-              canvasId={canvasId}
-              lensId={lensId}
-              isActive={tab === 'graph'}
-            />
+          <div
+            className={styles.body}
+            style={
+              detailEval
+                ? { padding: '16px 24px', overflow: 'hidden' }
+                : tab === 'graph' ? { padding: 0, overflow: 'hidden' } : undefined
+            }
+          >
+            {detailEval ? (
+              /* ── Detail view overlays body ── */
+              <EvalDetailView
+                evaluation={detailEval}
+                userId={userId}
+                canvasId={canvasId!}
+                onBack={() => setDetailEval(null)}
+              />
+            ) : (
+              /* ── Normal tab content ── */
+              <>
+                <ScopeSection
+                  userId={userId}
+                  lensId={lensId}
+                  isActive={tab === 'scope'}
+                  onProjectionUpdate={onProjectionUpdate}
+                  onScopeLoaded={setScopeData}
+                />
+                <ExpandSection
+                  userId={userId}
+                  lensId={lensId}
+                  isActive={tab === 'expand'}
+                  onProjectionUpdate={onProjectionUpdate}
+                  onSuggestionsLoaded={setSuggestCount}
+                />
+                <ChangesSection
+                  userId={userId}
+                  lensId={lensId}
+                  isActive={tab === 'changes'}
+                  onChangesLoaded={setHasChanges}
+                />
+                <IntelligenceSection
+                  userId={userId}
+                  canvasId={canvasId}
+                  isActive={tab === 'intelligence'}
+                  initialEvaluations={initialEvaluations}
+                  onEvaluationsLoaded={setEvalCount}
+                  onOpenDetail={setDetailEval}
+                />
+                <GraphSection
+                  userId={userId}
+                  canvasId={canvasId}
+                  lensId={lensId}
+                  isActive={tab === 'graph'}
+                />
+              </>
+            )}
           </div>
 
-          {/* ── Footer ── */}
-          <div className={styles.footer}>
-            <div className={styles.footerLeft}>
-              {scopeData && <span>{scopeData.types.length} types · {scopeData.depth} depth</span>}
-              {canvasId && <span>· organism active</span>}
+          {/* ── Footer (hidden in detail view) ── */}
+          {!detailEval && (
+            <div className={styles.footer}>
+              <div className={styles.footerLeft}>
+                {scopeData && <span>{scopeData.types.length} types · {scopeData.depth} depth</span>}
+                {canvasId && <span>· organism active</span>}
+              </div>
+              <div className={styles.footerRight}>
+                <button className={styles.footerBtn} onClick={handleRefresh}>↻ Refresh</button>
+                <button className={`${styles.footerBtn} ${styles.footerBtnPrimary}`} onClick={onClose}>
+                  Done
+                </button>
+              </div>
             </div>
-            <div className={styles.footerRight}>
-              <button className={styles.footerBtn} onClick={handleRefresh}>↻ Refresh</button>
-              <button className={`${styles.footerBtn} ${styles.footerBtnPrimary}`} onClick={onClose}>
-                Done
-              </button>
-            </div>
-          </div>
+          )}
         </motion.div>
       </motion.div>
     </AnimatePresence>

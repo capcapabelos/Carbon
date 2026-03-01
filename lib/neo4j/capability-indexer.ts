@@ -22,7 +22,7 @@
 //   :ActionSignature { sigId, solves[], requires[], produces[] }
 //
 // USAGE:
-//   import { indexCapabilities } from '@/lib/canvas/capability-indexer';
+//   import { indexCapabilities } from '@/lib/neo4j/capability-indexer';
 //   await indexCapabilities();  // Call once on deploy or schema change
 //
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -730,6 +730,9 @@ export async function getActionsByDomain(domainName: string, options?: {
   displayName: string;
   intent: string;
   nodeName: string;
+  nodeDisplayName: string;
+  nodeDescription: string;
+  isInSuite: boolean;
   type: string;
   sideEffect: string;
   complexity: number;
@@ -753,6 +756,9 @@ export async function getActionsByDomain(domainName: string, options?: {
     WHERE true ${whereClause}
     RETURN na.actionId AS actionId, na.displayName AS displayName,
            na.intent AS intent, nc.name AS nodeName,
+           nc.displayName AS nodeDisplayName,
+           nc.description AS nodeDescription,
+           nc.isInSuite AS isInSuite,
            na.type AS type, na.sideEffect AS sideEffect,
            na.complexity AS complexity
     ORDER BY na.complexity ASC
