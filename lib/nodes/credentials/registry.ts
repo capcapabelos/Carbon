@@ -1,6 +1,6 @@
 // lib/nodes/credentials/registry.ts
 // Registry que carga credenciales automáticamente
-// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
+// 🔥 v16.0: +HTTP Request credentials (Bearer, Basic, Header, Query, Digest)
 
 import { credentialLoader, type CredentialField } from './loader';
 import type { ICredentialType } from './types';
@@ -178,6 +178,16 @@ import { QuickBooksOAuth2Api } from './quickbooks/QuickBooksOAuth2Api.credential
 // 🆕 Figma
 import { FigmaApi } from './figma/FigmaApi.credentials';
 
+// 🔥 HTTP Request credentials
+import { HttpBearerAuth } from './http/HttpBearerAuth.credentials';
+import { HttpBasicAuth as HttpRequestBasicAuth } from './http/HttpBasicAuth.credentials';
+import { HttpHeaderAuth as HttpRequestHeaderAuth } from './http/HttpHeaderAuth.credentials';
+import { HttpQueryAuth } from './http/HttpQueryAuth.credentials';
+import { HttpDigestAuth } from './http/HttpDigestAuth.credentials';
+
+// 🔥 S3 credentials
+import { S3 } from './s3/S3.credentials';
+
 // ============================================================================
 // REGISTRO AUTOMÁTICO
 // ============================================================================
@@ -354,6 +364,16 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   
   // 🆕 Figma (1 tipo - Access Token)
   new FigmaApi(),
+  
+  // 🔥 HTTP Request (5 tipos - Bearer, Basic, Header, Query, Digest)
+  new HttpBearerAuth(),
+  new HttpRequestBasicAuth(),
+  new HttpRequestHeaderAuth(),
+  new HttpQueryAuth(),
+  new HttpDigestAuth(),
+  
+  // 🔥 S3 (1 tipo - S3 compatible endpoints)
+  new S3(),
 ];
 
 credentialLoader.registerMany(ALL_CREDENTIALS);

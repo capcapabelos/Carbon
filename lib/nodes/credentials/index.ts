@@ -1,6 +1,6 @@
 // lib/nodes/credentials/index.ts
 // Punto de entrada del sistema de credenciales
-// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
+// 🔥 v16.0: +HTTP Request credentials (Bearer, Basic, Header, Query, Digest)
 
 // ============================================================================
 // TYPES
@@ -727,3 +727,41 @@ export {
   figmaAuthValueMap,
   type FigmaCredentialType 
 } from './figma';
+
+// ============================================================================
+// 🔥 HTTP REQUEST CREDENTIALS
+// ============================================================================
+export { 
+  HttpBearerAuth, 
+  httpBearerAuthCredentials 
+} from './http/HttpBearerAuth.credentials';
+export { 
+  HttpBasicAuth as HttpRequestBasicAuth, 
+  httpBasicAuthCredentials as httpRequestBasicAuthCredentials 
+} from './http/HttpBasicAuth.credentials';
+export { 
+  HttpHeaderAuth as HttpRequestHeaderAuth, 
+  httpHeaderAuthCredentials as httpRequestHeaderAuthCredentials 
+} from './http/HttpHeaderAuth.credentials';
+export { 
+  HttpQueryAuth, 
+  httpQueryAuthCredentials 
+} from './http/HttpQueryAuth.credentials';
+export { 
+  HttpDigestAuth, 
+  httpDigestAuthCredentials 
+} from './http/HttpDigestAuth.credentials';
+
+// ============================================================================
+// 🔥 S3 CREDENTIALS
+// ============================================================================
+export { 
+  S3, 
+  s3Credentials, 
+  s3CredentialsProperties 
+} from './s3/S3.credentials';
+export { 
+  s3AllCredentials, 
+  s3AuthValueMap,
+  type S3CredentialType 
+} from './s3';

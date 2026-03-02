@@ -1,6 +1,6 @@
 // lib/nodes/credentials/loader.ts
 // Carga dinámica de credenciales
-// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
+// 🔥 v16.0: +S3 credentials, +HTTP Request credentials, AWS aliases completos
 
 import type { 
   ICredentialType, 
@@ -53,11 +53,35 @@ const SERVICE_ALIASES: Record<string, string> = {
   'bigquery': 'googlebigquery',
   'googlecalendar': 'googlecalendar',
   'calendar': 'googlecalendar',
-  // AWS
+  // AWS — todos los nodos AWS usan las credenciales 'aws' / 'awsAssumeRole'
   'awsdynamodb': 'aws',
   'dynamodb': 'aws',
+  'awslambda': 'aws',
+  'awssns': 'aws',
+  'awscertificatemanager': 'aws',
+  'awscognito': 'aws',
+  'awscomprehend': 'aws',
+  'awselb': 'aws',
+  'awsiam': 'aws',
+  'awsrekognition': 'aws',
+  'awsses': 'aws',
+  'awssqs': 'aws',
+  'awss3': 'aws',
+  'lambda': 'aws',
+  'sns': 'aws',
+  'cognito': 'aws',
+  'comprehend': 'aws',
+  'elb': 'aws',
+  'rekognition': 'aws',
+  'ses': 'aws',
+  'sqs': 'aws',
+  // S3 — tiene sus propias credenciales además de las de AWS
+  's3': 's3',
   // MySQL
   'mysql': 'mysql',
+  // HTTP Request
+  'httprequest': 'http',
+  'http': 'http',
   // 🆕 v15.0: Nuevos servicios
   'box': 'box',
   'boxapi': 'box',
@@ -242,6 +266,13 @@ export class CredentialLoader {
       if (authLower === 'jwt' && cred.authValue === 'jwt') return cred.name;
       if (authLower === 'apptoken' && cred.authValue === 'appToken') return cred.name;
       if (authLower === 'developertoken' && cred.authValue === 'developerToken') return cred.name;
+      // 🔥 v16.0
+      if (authLower === 's3' && cred.authValue === 's3') return cred.name;
+      if (authLower === 'bearer' && cred.authValue === 'bearer') return cred.name;
+      if (authLower === 'basic' && cred.authValue === 'basic') return cred.name;
+      if (authLower === 'header' && cred.authValue === 'header') return cred.name;
+      if (authLower === 'query' && cred.authValue === 'query') return cred.name;
+      if (authLower === 'digest' && cred.authValue === 'digest') return cred.name;
     }
     
     return credentials[0]?.name || '';

@@ -1,6 +1,6 @@
 // lib/nodes/credentials/types.ts
 // Tipos e interfaces para el sistema de credenciales
-// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
+// 🔥 v16.0: +S3, +HTTP Request, fix IAuthenticateGeneric.auth.type
 
 import type { INodeProperties, Icon, ThemeIconColor, Themed } from '@/lib/canvas/types/index';
 
@@ -18,6 +18,8 @@ export interface IAuthenticateGeneric {
             username?: string;
             password?: string;
             sendImmediately?: boolean;
+            /** Auth type: 'digest', 'basic', 'bearer', etc. */
+            type?: string;
         };
         headers?: Record<string, any>;
         qs?: Record<string, any>;
@@ -137,7 +139,7 @@ const SERVICE_PREFIXES: Record<string, string> = {
     'linear': 'linear',
     'n8n': 'n8n',
     'npm': 'npm',
-    'http': 'webhook',
+    'http': 'http',
     'jwt': 'webhook',
     // 🆕 v15.0: Nuevos servicios
     'hubspot': 'hubspot',
@@ -146,6 +148,8 @@ const SERVICE_PREFIXES: Record<string, string> = {
     'box': 'box',
     'cloudflare': 'cloudflare',
     'figma': 'figma',
+    // 🔥 v16.0: S3
+    's3': 's3',
 };
 
 const CREDENTIAL_SUFFIXES = [
@@ -194,6 +198,17 @@ export function inferAuthType(credentialName: string): string {
     if (name.includes('hubspotdeveloper')) return 'apiKey';
     if (name.includes('cloudflareapikey')) return 'apiKey';
     if (name.includes('developertoken')) return 'developerToken';
+    // 🔥 v16.0: HTTP Request auth types
+    if (name === 'httpbearerauth') return 'bearer';
+    if (name === 'httpbasicauth') return 'basic';
+    if (name === 'httpheaderauth') return 'header';
+    if (name === 'httpqueryauth') return 'query';
+    if (name === 'httpdigestauth') return 'digest';
+    // 🔥 v16.0: S3
+    if (name === 's3') return 's3';
+    // 🔥 v16.0: AWS
+    if (name === 'aws') return 'iam';
+    if (name === 'awsassumerole') return 'assumeRole';
     // Genéricos
     if (name.includes('bot')) return 'botToken';
     if (name.includes('webhook')) return 'webhook';

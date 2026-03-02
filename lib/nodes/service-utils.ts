@@ -3,6 +3,7 @@
 // - SERVICE_ICON_MAP centralizado
 // - Funciones de normalización de servicios
 // - Usado por: NodePalette, N8nNodeRenderer, CredentialSelector, loader
+// 🔧 v2.0: Fix AWS icon matching — keys con prefijo completo para match exacto
 
 // ============================================================================
 // SERVICE ICON MAP - FUENTE ÚNICA DE VERDAD
@@ -83,6 +84,33 @@ export const SERVICE_ICON_MAP: Record<string, string> = {
   'elasticsearch': '/logos/elasticsearch.svg',
   'mysql': '/logos/mysql.svg',
   'dynamodb': '/logos/aws-dynamodb.svg',
+
+  // AWS Services (keys con prefijo 'aws' completo para match exacto por longitud)
+  'awscertificatemanager': '/logos/acm.svg',
+  'acm': '/logos/acm.svg',
+  'awscognito': '/logos/cognito.svg',
+  'cognito': '/logos/cognito.svg',
+  'awscomprehend': '/logos/comprehend.svg',
+  'comprehend': '/logos/comprehend.svg',
+  'awselb': '/logos/elb.svg',
+  'elb': '/logos/elb.svg',
+  'awsiam': '/logos/iam.svg',
+  'iam': '/logos/iam.svg',
+  'awslambda': '/logos/lambda.svg',
+  'lambda': '/logos/lambda.svg',
+  'awsrekognition': '/logos/rekognition.svg',
+  'rekognition': '/logos/rekognition.svg',
+  'awss3': '/logos/s3.svg',
+  's3': '/logos/s3.svg',
+  'awsses': '/logos/ses.svg',
+  'ses': '/logos/ses.svg',
+  'awssns': '/logos/sns.svg',
+  'sns': '/logos/sns.svg',
+  'awssqs': '/logos/sqs.svg',
+  'sqs': '/logos/sqs.svg',
+  'httprequest': '/logos/httprequest.dark.svg',
+  'http': '/logos/httprequest.dark.svg',
+
   
   // E-Commerce
   'woocommerce': '/logos/woocommerce.svg',
@@ -140,7 +168,6 @@ export const SERVICE_ICON_MAP: Record<string, string> = {
   
   // Integration & Automation
   'webhook': '/logos/webhook.png',
-  'http': '/logos/http.png',
   'api': '/logos/api.png',
   'n8n': '/logos/n8n.svg',
   
@@ -197,19 +224,12 @@ export const SERVICE_ICON_MAP: Record<string, string> = {
   
   // Cloud Providers
   'aws': '/logos/aws.svg',
-  'awss3': '/logos/aws-s3.svg',
-  's3': '/logos/aws-s3.svg',
-  'awslambda': '/logos/aws-lambda.svg',
-  'lambda': '/logos/aws-lambda.svg',
-  'awssns': '/logos/aws-sns.svg',
-  'awsses': '/logos/aws-ses.svg',
   'awsdynamodb': '/logos/aws-dynamodb.svg',
   'cloudflare': '/logos/cloudflare.svg',
   'digitalocean': '/logos/digitalocean.svg',
   
   // ============ Helper/Utility Nodes ============
   // Data Transformation
-  'set': '/logos/n8n-set.svg',
   'editfields': '/logos/n8n-set.svg',
   'function': '/logos/javascript.png',
   'functionitem': '/logos/javascript.png',
@@ -248,8 +268,6 @@ export const SERVICE_ICON_MAP: Record<string, string> = {
   'crypto': '/logos/crypto.svg',
   'datetime': '/logos/clock.png',
   
-  // HTTP
-  'httprequest': '/logos/http.png',
   
   // Debug
   'stickynote': '/logos/n8n-note.svg',

@@ -55,6 +55,7 @@ export interface CiroContext {
     state: string;
     topology: string;
     intelligence: string;
+    drift?: string;
   };
 }
 
@@ -188,6 +189,7 @@ export async function buildCiroContext(
       state: intel.narrative.state,
       topology: intel.narrative.topology,
       intelligence: intel.narrative.intelligence,
+      drift: (intel.narrative as any).drift || undefined,
     },
   };
 }
@@ -246,6 +248,7 @@ export async function buildCanvasLevelContext(
       state: intel?.narrative?.state || '',
       topology: intel?.narrative?.topology || '',
       intelligence: intel?.narrative?.intelligence || '',
+      drift: intel?.narrative?.drift || undefined,
     },
   };
 }
@@ -257,78 +260,85 @@ export async function buildCanvasLevelContext(
 /**
  * Render the CiroContext into a structured prompt string.
  *
- * KEY DESIGN DECISION: We present data in DOMAIN terms, not schema terms.
- * The LLM receives the synthesis (natural language) as the primary description,
- * with raw schema available only as hidden reference for precision.
- * This way Ciro talks about "migration routes" not "ObjectType MigrationRoute".
+ * THREE SECTIONS — each answers a different question:
+ *   <world>     — What entities exist, how they relate, what's their domain meaning
+ *   <situation> — What's happening right now, risks, opportunities, events
+ *   <actions>   — What Ciro can DO about it — tools, transformations, generators
+ *
+ * NO schema language leaks through here. Everything is in domain terms.
  */
 export function renderContextForAI(ctx: CiroContext): string {
   const sections: string[] = [];
 
-  // ── Domain understanding — the most important section ──
-  sections.push('<data_context>');
+  // ── WORLD — What are we looking at? ──
+  sections.push('<world>');
   sections.push(ctx.narrative.identity);
-  if (ctx.narrative.state) sections.push(ctx.narrative.state);
-  if (ctx.narrative.intelligence) sections.push(ctx.narrative.intelligence);
-  sections.push('</data_context>');
+  if (ctx.narrative.topology) sections.push(ctx.narrative.topology);
 
-  // ── What's happening now (evaluation) ──
-  sections.push('<current_situation>');
-  sections.push(ctx.evaluation.title);
-  sections.push(ctx.evaluation.insight);
-  if (ctx.evaluation.reasoning) sections.push(ctx.evaluation.reasoning);
-  sections.push('</current_situation>');
-
-  // ── Data entities — described in domain language, not schema ──
+  // Entity descriptions — synthesis is AI-generated domain language (the gold)
   for (const tp of ctx.typeProfiles) {
-    sections.push(`<data name="${tp.name}" count="${tp.totalObjects.toLocaleString()}">`);
-
-    // Synthesis is the DOMAIN description — prioritize this
     if (tp.synthesis) {
-      sections.push(tp.synthesis);
+      sections.push(`${tp.name} (${tp.totalObjects.toLocaleString()} records): ${tp.synthesis}`);
+    } else {
+      sections.push(`${tp.name}: ${tp.totalObjects.toLocaleString()} records.`);
     }
 
-    // Issues in domain terms — these are already human-readable from the evaluator
-    if (tp.anomalies.length > 0) {
-      sections.push('Known issues:');
-      for (const a of tp.anomalies) {
-        sections.push(`- ${a.description}`);
-      }
-    }
-
-    // Segments — meaningful groups the user cares about
-    if (tp.segments.length > 0) {
-      const segParts = tp.segments.map(s =>
-        `${s.name} (${s.count.toLocaleString()}${s.criteria ? `, ${s.criteria}` : ''})`
+    // Segments as meaningful real-world groups (skip empty ones)
+    const nonEmptySegs = tp.segments.filter(s => s.count > 0);
+    if (nonEmptySegs.length > 0) {
+      const segParts = nonEmptySegs.map(s =>
+        `${s.name} (${s.count.toLocaleString()}${s.criteria ? ` — ${s.criteria}` : ''})`
       );
-      sections.push(`Groups: ${segParts.join(', ')}`);
+      sections.push(`Groups within ${tp.name}: ${segParts.join(', ')}.`);
     }
 
-    // Connections — how this data relates to other data
+    // Connections as real-world relationships
     const rels: string[] = [];
-    for (const r of tp.relationships.outgoing) rels.push(`connects to ${r.target}`);
-    for (const r of tp.relationships.incoming) rels.push(`receives from ${r.source}`);
-    if (rels.length > 0) sections.push(`Links: ${rels.join(', ')}`);
-
-    // Hidden schema reference — LLM can use for precision but should NOT expose to user
-    if (tp.schema.columns.length > 0) {
-      sections.push(`[internal fields: ${tp.schema.columns.map(c => c.name).join(', ')}]`);
-    }
-
-    sections.push('</data>');
+    for (const r of tp.relationships.outgoing) rels.push(`relates to ${r.target}`);
+    for (const r of tp.relationships.incoming) rels.push(`connected from ${r.source}`);
+    if (rels.length > 0) sections.push(`${tp.name} ${rels.join(', ')}.`);
   }
+  sections.push('</world>');
+
+  // ── SITUATION — What's happening right now? ──
+  // narrative.state has translated risks via translateAnomaly()
+  // narrative.intelligence has population dynamics + improvement opportunities (no synthesis)
+  sections.push('<situation>');
+  sections.push(ctx.narrative.state);
+  if (ctx.narrative.drift && !ctx.narrative.drift.includes('stable')) {
+    sections.push(ctx.narrative.drift);
+  }
+  if (ctx.narrative.intelligence) {
+    sections.push(ctx.narrative.intelligence);
+  }
+
+  // Current evaluation context (if any — adds fresh per-request insight)
+  if (ctx.evaluation.insight && ctx.evaluation.insight !== 'Data loaded and ready for analysis.') {
+    sections.push(ctx.evaluation.insight);
+  }
+  sections.push('</situation>');
+
+  // ── ACTIONS — What can Ciro DO about all this? ──
+  sections.push('<available_actions>');
+  sections.push(`You have workspace tools to act on this data directly:`);
+  sections.push(`ANALYZE: distributions, trends, correlations, audits, relationship maps — understand what the data is telling you.`);
+  sections.push(`TRANSFORM: deduplicate, normalize, derive new information, merge entities, fill gaps — improve the data.`);
+  sections.push(`REASON: explain patterns with AI, predict outcomes, classify records — extract meaning.`);
+  sections.push(`CREATE: reports (Word/PDF), summaries, communications, monitoring alerts — produce deliverables.`);
+  sections.push(`AUTOMATE: build workflows connecting databases, APIs, Slack, email — make it run on its own.`);
+  if (ctx.capabilities.totalNodes > 0) {
+    sections.push(`Plus ${ctx.capabilities.totalNodes} integration connectors available.`);
+  }
+  sections.push('</available_actions>');
 
   // ── Current workflow (only if exists) ──
   if (ctx.workflow.steps.length > 0) {
     sections.push('<current_workflow>');
     for (const step of ctx.workflow.steps) {
-      sections.push(`  Step ${step.index + 1}: ${step.description}`);
+      sections.push(`Step ${step.index + 1}: ${step.description}`);
     }
     sections.push('</current_workflow>');
   }
-
-  // ── Capabilities summary ──
-  sections.push(`<platform>${ctx.capabilities.totalNodes} integration connectors + workspace analysis/transformation/reasoning tools available.</platform>`);
 
   return sections.join('\n');
 }

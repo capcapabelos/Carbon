@@ -1,5 +1,8 @@
 // hooks/useNodeExecution.ts
+// ============================================================================
 // Hook para ejecutar/testear nodos individuales
+// v2.0: Simplified — all routing logic moved to server-side executor registry
+// ============================================================================
 
 import { useState, useCallback } from 'react';
 import { useAuth } from '@clerk/nextjs';
@@ -15,6 +18,7 @@ export interface ExecutionResult {
   error?: string;
   executionTime?: number;
   timestamp?: string;
+  meta?: Record<string, any>;
 }
 
 export interface NodeExecutionState {
@@ -32,180 +36,20 @@ export interface UseNodeExecutionReturn {
 }
 
 // ============================================================================
-// HELPER: Normalizar nombre del nodo
-// n8n-nodes-base.discord → discord
+// HELPER: Extract node type name
 // ============================================================================
 
-function normalizeNodeName(rawName: string): string {
-  if (!rawName) return '';
-  
-  // Si viene como n8n-nodes-base.xxx, extraer xxx
-  if (rawName.includes('.')) {
-    const parts = rawName.split('.');
-    return parts[parts.length - 1].toLowerCase();
-  }
-  
-  return rawName.toLowerCase();
+function extractNodeType(node: Node): string {
+  // Try multiple sources — canvas nodes store this differently depending
+  // on how they were created (drag from palette, loaded from saved workflow, etc.)
+  return (
+    node.data?.nodeName ||
+    node.data?.type ||
+    node.data?.name ||
+    node.type ||
+    ''
+  );
 }
-
-// ============================================================================
-// ENDPOINT MAPPING
-// ============================================================================
-
-/**
- * Mapeo de nodos a sus endpoints de API
- * Esto permite que cada tipo de nodo sepa qué endpoint llamar
- */
-const NODE_ENDPOINTS: Record<string, {
-  baseUrl: string;
-  operations: Record<string, { method: string; path: string }>;
-}> = {
-  discord: {
-    baseUrl: '/api/integrations/orquestador/discord',
-    operations: {
-      // Messages
-      send: { method: 'POST', path: '/sendMessage' },
-      get: { method: 'GET', path: '/messages' },
-      getAll: { method: 'GET', path: '/messages' },
-      delete: { method: 'DELETE', path: '/messages' },
-      // Message resource explicit
-      'message:send': { method: 'POST', path: '/sendMessage' },
-      'message:get': { method: 'GET', path: '/messages' },
-      'message:getAll': { method: 'GET', path: '/messages' },
-      'message:delete': { method: 'DELETE', path: '/messages' },
-      // Channels
-      'channel:get': { method: 'GET', path: '/getChannels' },
-      'channel:getAll': { method: 'GET', path: '/getChannels' },
-      'channel:create': { method: 'POST', path: '/getChannels' },
-      // Guilds / Servers
-      'guild:getAll': { method: 'GET', path: '/guilds' },
-      'member:getAll': { method: 'GET', path: '/members' },
-      // Webhook operations
-      sendWebhook: { method: 'POST', path: '/webhook' },
-      sendMessage: { method: 'POST', path: '/sendMessage' },
-    },
-  },
-  
-  // ============================================================================
-  // GITHUB
-  // ============================================================================
-  github: {
-    baseUrl: '/api/integrations/orquestador/github',
-    operations: {
-      // Issues
-      'issue:create': { method: 'POST', path: '/issues' },
-      'issue:get': { method: 'GET', path: '/issues' },
-      'issue:edit': { method: 'PATCH', path: '/issues' },
-      'issue:lock': { method: 'PUT', path: '/issues/lock' },
-      'issue:createComment': { method: 'POST', path: '/issues/comments' },
-      // Files
-      'file:create': { method: 'PUT', path: '/files' },
-      'file:get': { method: 'GET', path: '/files' },
-      'file:edit': { method: 'PUT', path: '/files' },
-      'file:delete': { method: 'DELETE', path: '/files' },
-      'file:list': { method: 'GET', path: '/files/list' },
-      // Repository
-      'repository:get': { method: 'GET', path: '/repos' },
-      'repository:getIssues': { method: 'GET', path: '/repos/issues' },
-      'repository:getPullRequests': { method: 'GET', path: '/repos/pulls' },
-      // Releases
-      'release:create': { method: 'POST', path: '/releases' },
-      'release:get': { method: 'GET', path: '/releases' },
-      'release:getAll': { method: 'GET', path: '/releases' },
-      'release:delete': { method: 'DELETE', path: '/releases' },
-      // User
-      'user:getRepositories': { method: 'GET', path: '/user/repos' },
-      'user:getUserIssues': { method: 'GET', path: '/user/issues' },
-    },
-  },
-
-  // ============================================================================
-  // GITLAB
-  // ============================================================================
-  gitlab: {
-    baseUrl: '/api/integrations/orquestador/gitlab',
-    operations: {
-      // Issues
-      'issue:create': { method: 'POST', path: '/issues' },
-      'issue:get': { method: 'GET', path: '/issues' },
-      'issue:edit': { method: 'PUT', path: '/issues' },
-      'issue:lock': { method: 'PUT', path: '/issues/lock' },
-      'issue:createComment': { method: 'POST', path: '/issues/notes' },
-      // Files
-      'file:create': { method: 'POST', path: '/files' },
-      'file:get': { method: 'GET', path: '/files' },
-      'file:edit': { method: 'PUT', path: '/files' },
-      'file:delete': { method: 'DELETE', path: '/files' },
-      'file:list': { method: 'GET', path: '/files/list' },
-      // Repository
-      'repository:get': { method: 'GET', path: '/projects' },
-      'repository:getIssues': { method: 'GET', path: '/projects/issues' },
-      // Releases
-      'release:create': { method: 'POST', path: '/releases' },
-      'release:get': { method: 'GET', path: '/releases' },
-      'release:getAll': { method: 'GET', path: '/releases' },
-      'release:delete': { method: 'DELETE', path: '/releases' },
-      'release:update': { method: 'PUT', path: '/releases' },
-      // User
-      'user:getRepositories': { method: 'GET', path: '/users/projects' },
-    },
-  },
-
-  // ============================================================================
-  // GIT (Local operations - mostly placeholder)
-  // ============================================================================
-  git: {
-    baseUrl: '/api/integrations/orquestador/git',
-    operations: {
-      log: { method: 'GET', path: '/log' },
-      status: { method: 'GET', path: '/status' },
-      add: { method: 'POST', path: '/add' },
-      commit: { method: 'POST', path: '/commit' },
-      push: { method: 'POST', path: '/push' },
-      pull: { method: 'POST', path: '/pull' },
-      fetch: { method: 'POST', path: '/fetch' },
-      clone: { method: 'POST', path: '/clone' },
-      switchBranch: { method: 'POST', path: '/checkout' },
-      tag: { method: 'POST', path: '/tag' },
-    },
-  },
-
-  slack: {
-    baseUrl: '/api/integrations/orquestador/slack',
-    operations: {
-      send: { method: 'POST', path: '/sendMessage' },
-      'message:send': { method: 'POST', path: '/sendMessage' },
-      getChannels: { method: 'GET', path: '/channels' },
-      'channel:getAll': { method: 'GET', path: '/channels' },
-    },
-  },
-
-  // ============================================================================
-  // 🔥 GOOGLE CALENDAR
-  // ============================================================================
-  googlecalendar: {
-    baseUrl: '/api/integrations/orquestador/googlecalendar',
-    operations: {
-      // Calendar operations
-      'calendar:availability': { method: 'POST', path: '/freeBusy' },
-      availability: { method: 'POST', path: '/freeBusy' },
-      
-      // Event operations
-      'event:create': { method: 'POST', path: '/events' },
-      'event:delete': { method: 'DELETE', path: '/events' },
-      'event:get': { method: 'GET', path: '/events' },
-      'event:getAll': { method: 'GET', path: '/events' },
-      'event:update': { method: 'PATCH', path: '/events' },
-      
-      // Default operations (sin resource prefix)
-      create: { method: 'POST', path: '/events' },
-      delete: { method: 'DELETE', path: '/events' },
-      get: { method: 'GET', path: '/events' },
-      getAll: { method: 'GET', path: '/events' },
-      update: { method: 'PATCH', path: '/events' },
-    },
-  },
-};
 
 // ============================================================================
 // HOOK
@@ -213,7 +57,7 @@ const NODE_ENDPOINTS: Record<string, {
 
 export function useNodeExecution(): UseNodeExecutionReturn {
   const { userId } = useAuth();
-  
+
   const [state, setState] = useState<NodeExecutionState>({
     status: 'idle',
     result: null,
@@ -221,10 +65,6 @@ export function useNodeExecution(): UseNodeExecutionReturn {
     outputData: [],
   });
 
-  // ============================================================================
-  // RESET
-  // ============================================================================
-  
   const reset = useCallback(() => {
     setState({
       status: 'idle',
@@ -234,23 +74,18 @@ export function useNodeExecution(): UseNodeExecutionReturn {
     });
   }, []);
 
-  // ============================================================================
-  // EXECUTE
-  // ============================================================================
-  
   const execute = useCallback(async (
-    node: Node, 
+    node: Node,
     inputData: any[] = []
   ): Promise<ExecutionResult> => {
+    // ── Auth check ──
     if (!userId) {
-      const result: ExecutionResult = {
-        success: false,
-        error: 'User not authenticated',
-      };
+      const result: ExecutionResult = { success: false, error: 'User not authenticated' };
       setState(prev => ({ ...prev, status: 'error', result }));
       return result;
     }
 
+    // ── Set running state ──
     setState(prev => ({
       ...prev,
       status: 'running',
@@ -262,109 +97,67 @@ export function useNodeExecution(): UseNodeExecutionReturn {
     const startTime = Date.now();
 
     try {
-      // Extraer info del nodo
-      const rawNodeName = node.data?.nodeName || node.data?.name || node.type || '';
-      const nodeName = normalizeNodeName(rawNodeName);
+      // ── Extract node info ──
+      const nodeType = extractNodeType(node);
       const parameters = node.data?.parameters || node.data?.params || {};
-      const resource = parameters.resource || 'event'; // 🔥 Default 'event' para calendar
-      const operation = parameters.operation || 'getAll';
+      const resource = parameters.resource || '';
+      const operation = parameters.operation || '';
 
-      console.log('[useNodeExecution] Node info:', { rawNodeName, nodeName, resource, operation, parameters });
-
-      // Buscar endpoint
-      const serviceConfig = NODE_ENDPOINTS[nodeName];
-      
-      if (!serviceConfig) {
-        const availableNodes = Object.keys(NODE_ENDPOINTS).join(', ');
-        throw new Error(`No endpoint configured for node: "${nodeName}" (raw: "${rawNodeName}"). Available: ${availableNodes}`);
+      if (!nodeType) {
+        throw new Error('Cannot determine node type');
       }
 
-      // Determinar operación específica
-      // 🔥 Para Google Calendar, usamos resource:operation
-      const operationKey = `${resource}:${operation}`;
-      
-      const endpointConfig = serviceConfig.operations[operationKey] 
-        || serviceConfig.operations[operation];
-      
-      if (!endpointConfig) {
-        const availableOps = Object.keys(serviceConfig.operations).join(', ');
-        throw new Error(`No endpoint for operation: "${operationKey}" on "${nodeName}". Available: ${availableOps}`);
+      if (!operation) {
+        throw new Error('No operation selected — choose an operation in the node settings');
       }
 
-      // Construir URL y payload
-      const url = `${serviceConfig.baseUrl}${endpointConfig.path}`;
-      const method = endpointConfig.method;
-
-      console.log('[useNodeExecution] Endpoint:', { url, method, operationKey });
-
-      // Preparar payload según el método
-      let requestUrl = url;
-      let requestBody: string | undefined;
-
-      // 🔥 Filtrar y serializar parámetros correctamente
+      // ── Clean parameters (remove control fields) ──
       const cleanParams: Record<string, any> = {};
-      Object.entries(parameters).forEach(([key, value]) => {
-        // Ignorar valores vacíos
-        if (value === undefined || value === null || value === '') return;
-        
-        // Ignorar campos de control que no van al API
-        if (['authentication', 'resource', 'operation'].includes(key)) return;
-        
-        // Serializar objetos a JSON string
-        if (typeof value === 'object') {
-          // Si el objeto está vacío, ignorarlo
-          if (Object.keys(value).length === 0) return;
-          cleanParams[key] = JSON.stringify(value);
-        } else {
-          cleanParams[key] = value;
-        }
-      });
-
-      console.log('[useNodeExecution] Clean params:', cleanParams);
-
-      if (method === 'GET' || method === 'DELETE') {
-        // Añadir parámetros a la URL
-        const params = new URLSearchParams();
-        Object.entries(cleanParams).forEach(([key, value]) => {
-          params.set(key, String(value));
-        });
-        const queryString = params.toString();
-        requestUrl = queryString ? `${url}?${queryString}` : url;
-      } else {
-        // POST/PUT/PATCH - body JSON
-        requestBody = JSON.stringify(cleanParams);
+      for (const [key, value] of Object.entries(parameters)) {
+        // Skip empty values
+        if (value === undefined || value === null || value === '') continue;
+        // Skip control fields that the server doesn't need
+        if (['authentication', 'resource', 'operation'].includes(key)) continue;
+        // Skip empty objects
+        if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) continue;
+        cleanParams[key] = value;
       }
 
-      console.log('[useNodeExecution] Request:', { requestUrl, body: requestBody });
+      console.log('[useNodeExecution] Executing:', { nodeType, resource, operation, paramKeys: Object.keys(cleanParams) });
 
-      // Hacer la llamada
-      const response = await fetch(requestUrl, {
-        method,
+      // ── Single API call — server handles everything ──
+      const response = await fetch('/api/integrations/execute', {
+        method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-User-Id': userId,
         },
-        ...(requestBody && { body: requestBody }),
+        body: JSON.stringify({
+          nodeType,
+          resource,
+          operation,
+          parameters: cleanParams,
+        }),
       });
 
       const responseData = await response.json();
-      const executionTime = Date.now() - startTime;
+      const executionTime = responseData.meta?.executionTime || (Date.now() - startTime);
 
       if (!responseData.success) {
         throw new Error(responseData.error || 'Execution failed');
       }
 
-      // Éxito
+      // ── Success ──
       const result: ExecutionResult = {
         success: true,
         data: responseData.data,
         executionTime,
         timestamp: new Date().toISOString(),
+        meta: responseData.meta,
       };
 
-      // Formatear output data para el panel
-      const outputData = Array.isArray(responseData.data) 
-        ? responseData.data 
+      const outputData = Array.isArray(responseData.data)
+        ? responseData.data
         : [responseData.data];
 
       setState({
@@ -378,7 +171,7 @@ export function useNodeExecution(): UseNodeExecutionReturn {
 
     } catch (error: any) {
       const executionTime = Date.now() - startTime;
-      
+
       const result: ExecutionResult = {
         success: false,
         error: error.message,

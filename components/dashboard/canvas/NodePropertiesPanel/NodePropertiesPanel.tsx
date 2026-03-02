@@ -1,10 +1,7 @@
 // components/dashboard/canvas/NodePropertiesPanel/NodePropertiesPanel.tsx
 // Panel de propiedades modular estilo n8n
-// v3.0: Con ejecución real de nodos y gestión de credenciales
-
-// components/dashboard/canvas/NodePropertiesPanel/NodePropertiesPanel.tsx
-// Panel de propiedades modular estilo n8n
-// v3.0: Con ejecución real de nodos y gestión de credenciales
+// v4.0: Resuelve serviceType vía credential-map (fuente de verdad única)
+//   Eliminado getServiceType() hardcodeado — ahora todo pasa por el credential-map
 
 'use client';
 
@@ -25,6 +22,11 @@ import type {
 // Inline type to avoid mismatch between NodeRegistry's inline INodeTypeDescription
 // and the full type from lib/canvas/types/node.types
 type INodeTypeDescription = any;
+
+// 🔥 Credential resolution — lightweight client-safe module
+// Imports from normalize.ts (NOT registry.ts) to avoid pulling
+// Node.js-only executor deps (ioredis, mssql, pg, etc.) into the bundle
+import { resolveServiceType } from '@/lib/executors/normalize';
 
 // 🔥 Hooks de ejecución y credenciales
 import { useNodeExecution } from '@/hooks/useNodeExecution';
@@ -54,24 +56,6 @@ export interface NodePropertiesPanelProps {
 }
 
 type ActiveTab = 'input' | 'settings' | 'output';
-
-// ============================================================================
-// HELPER: Extraer service type del nombre del nodo
-// ============================================================================
-
-function getServiceType(nodeName: string): string {
-  const mapping: Record<string, string> = {
-    'discord': 'discord',
-    'slack': 'slack',
-    'gmail': 'gmail',
-    'notion': 'notion',
-    'telegram': 'telegram',
-    'stripe': 'stripe',
-  };
-
-  const lowerName = nodeName?.toLowerCase() || '';
-  return mapping[lowerName] || mapping[nodeName] || lowerName;
-}
 
 // ============================================================================
 // MAIN COMPONENT
@@ -118,9 +102,17 @@ export function NodePropertiesPanel({
     return null;
   }, [node.data?.nodeName, node.data?.type, node.type, node.data?.name]);
 
-  // ============ Service Type ============
+  // ============ Service Type (via credential-map) ============
+  //
+  // resolveServiceType handles the full chain:
+  //   'n8n-nodes-base.microsoftOutlook' → normalize → credential-map → 'outlook'
+  //
+  // Imported from normalize.ts (lightweight, no executor deps)
+  // instead of registry.ts (which imports all executors with Node.js libs)
+  //
   const serviceType = useMemo(() => {
-    return nodeDefinition?.name ? getServiceType(nodeDefinition.name) : '';
+    if (!nodeDefinition?.name) return '';
+    return resolveServiceType(nodeDefinition.name);
   }, [nodeDefinition]);
 
   // ============ Hooks de Ejecución y Credenciales ============
@@ -187,8 +179,6 @@ export function NodePropertiesPanel({
   const visibleProperties = useMemo((): INodeProperties[] => {
     if (!nodeDefinition || !nodeDefinition.properties) return [];
 
-    console.log('[visibleProperties] effectiveParameters:', effectiveParameters);
-
     return nodeDefinition.properties.filter((prop: any) => {
       const displayOptions = prop.displayOptions;
       if (!displayOptions) return true;
@@ -201,12 +191,10 @@ export function NodePropertiesPanel({
           const conditionsArray = conditions as any[];
 
           if (currentValue === undefined && conditionsArray?.length > 0) {
-            console.log(`[visibleProperties] ${prop.name}: HIDE (no value for ${key})`);
             return false;
           }
 
           if (!conditionsArray?.some((c: any) => currentValue === c)) {
-            console.log(`[visibleProperties] ${prop.name}: HIDE (${key}=${currentValue} not in [${conditionsArray}])`);
             return false;
           }
         }
@@ -218,13 +206,11 @@ export function NodePropertiesPanel({
           const conditionsArray = conditions as any[];
 
           if (conditionsArray?.some((c: any) => currentValue === c)) {
-            console.log(`[visibleProperties] ${prop.name}: HIDE (${key}=${currentValue} matches hide)`);
             return false;
           }
         }
       }
 
-      console.log(`[visibleProperties] ${prop.name}: SHOW`);
       return true;
     });
   }, [nodeDefinition, effectiveParameters]);

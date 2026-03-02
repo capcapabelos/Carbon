@@ -1,5 +1,7 @@
 // lib/nodes/index.ts
-// v16.0: Unified registry — 81 external + 8 in-suite = 89 nodes
+// v17.0: Unified registry — 94 external + 8 in-suite = 102 nodes
+// 🔥 +HTTP Request, +AWS Lambda, +AWS SNS, +AWS SNS Trigger, +AWS Certificate Manager,
+//    +AWS Cognito, +AWS Comprehend, +AWS ELB, +AWS IAM, +AWS Rekognition, +AWS S3, +AWS SES, +AWS SQS
 
 import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
@@ -80,6 +82,23 @@ export { salesforceNode, salesforceTriggerNode } from './salesforce';
 export { quickBooksNode } from './quickbooks';
 export { figmaTriggerNode } from './figma';
 
+// 🔥 NEW: HTTP Request
+export { httpRequestNode } from './http/HttpRequest.node';
+
+// 🔥 NEW: AWS nodes
+export { awsLambdaNode } from './aws/lambda/AwsLambda.node';
+export { awsSnsNode } from './aws/sns/AwsSns.node';
+export { awsSnsTriggerNode } from './aws/sns/AwsSnsTrigger.node';
+export { awsCertificateManagerNode } from './aws/certificateManager/AwsCertificateManager.node';
+export { awsCognitoNode } from './aws/cognito/AwsCognito.node';
+export { awsComprehendNode } from './aws/comprehend/AwsComprehend.node';
+export { awsElbNode } from './aws/elb/AwsElb.node';
+export { awsIamNode } from './aws/iam/AwsIam.node';
+export { awsRekognitionNode } from './aws/rekognition/AwsRekognition.node';
+export { awsS3Node } from './aws/s3/AwsS3.node';
+export { awsSesNode } from './aws/ses/AwsSes.node';
+export { awsSqsNode } from './aws/sqs/AwsSqs.node';
+
 // ── In-Suite node exports ──
 export {
   twinQueryNode, twinWriteNode,
@@ -152,7 +171,22 @@ import { quickBooksNode } from './quickbooks';
 import { figmaTriggerNode } from './figma';
 import { inSuiteNodes } from './insuite';
 
-/** External app nodes (81) */
+// 🔥 NEW imports
+import { httpRequestNode } from './http/HttpRequest.node';
+import { awsLambdaNode } from './aws/lambda/AwsLambda.node';
+import { awsSnsNode } from './aws/sns/AwsSns.node';
+import { awsSnsTriggerNode } from './aws/sns/AwsSnsTrigger.node';
+import { awsCertificateManagerNode } from './aws/certificateManager/AwsCertificateManager.node';
+import { awsCognitoNode } from './aws/cognito/AwsCognito.node';
+import { awsComprehendNode } from './aws/comprehend/AwsComprehend.node';
+import { awsElbNode } from './aws/elb/AwsElb.node';
+import { awsIamNode } from './aws/iam/AwsIam.node';
+import { awsRekognitionNode } from './aws/rekognition/AwsRekognition.node';
+import { awsS3Node } from './aws/s3/AwsS3.node';
+import { awsSesNode } from './aws/ses/AwsSes.node';
+import { awsSqsNode } from './aws/sqs/AwsSqs.node';
+
+/** External app nodes (94) */
 export const appNodes: INodeTypeDescription[] = [
   discordNode,
   telegramNode, telegramTriggerNode,
@@ -198,9 +232,23 @@ export const appNodes: INodeTypeDescription[] = [
   workflowTriggerNode, manualTriggerNode,
   scheduleTriggerNode, cronNode,
   webhookNode, setNode,
+  // 🔥 NEW: HTTP Request (1)
+  httpRequestNode,
+  // 🔥 NEW: AWS nodes (12)
+  awsLambdaNode,
+  awsSnsNode, awsSnsTriggerNode,
+  awsCertificateManagerNode,
+  awsCognitoNode,
+  awsComprehendNode,
+  awsElbNode,
+  awsIamNode,
+  awsRekognitionNode,
+  awsS3Node,
+  awsSesNode,
+  awsSqsNode,
 ];
 
-/** ALL nodes — external + in-suite (89) */
+/** ALL nodes — external + in-suite (102) */
 export const allNodes: INodeTypeDescription[] = [...appNodes, ...inSuiteNodes];
 
 /** Lookup maps */

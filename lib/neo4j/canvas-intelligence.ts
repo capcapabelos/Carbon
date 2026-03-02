@@ -548,155 +548,205 @@ function synthesizeNarrative(
   driftEvents: any[],
 ): { identity: string; state: string; drift: string; topology: string; intelligence: string } {
 
-  // ── IDENTITY ──
   const focusTypes = types.filter(t => t.role === 'focus');
   const contextTypes = types.filter(t => t.role === 'context');
   const totalObj = types.reduce((s, t) => s + t.totalObjects, 0);
 
-  let identity = `Canvas "${canvas.name}" (session #${canvas.sessionCount}) observes `;
-  identity += `${types.length} type${types.length !== 1 ? 's' : ''} through a ${lens.depth}-depth lens`;
-  if (lens.name) identity += ` ("${lens.name}")`;
-  identity += `. Focus: ${focusTypes.map(t => t.name).join(', ') || 'none'}.`;
-  if (contextTypes.length > 0) {
-    identity += ` Context: ${contextTypes.map(t => t.name).join(', ')}.`;
+  // ── IDENTITY — What world are we in? ──
+  const typeNames = types.map(t => t.name);
+  let identity = `This workspace tracks ${typeNames.join(', ')}`;
+  identity += ` — ${totalObj.toLocaleString()} records total.`;
+  if (focusTypes.length > 0) {
+    identity += ` Primary focus: ${focusTypes.map(t => `${t.name} (${t.totalObjects.toLocaleString()})`).join(', ')}.`;
   }
-  identity += ` Total scope: ${totalObj.toLocaleString()} objects, ${rels.length} connections, ${segments.length} segments, ${anomalies.length} anomalies.`;
   if (lens.purpose) {
-    identity += ` User purpose: "${lens.purpose}".`;
+    identity += ` Purpose: ${lens.purpose}.`;
   }
 
-  // ── STATE ──
-  const healthPct = (pulse.health * 100).toFixed(0);
-  const riskPct = (pulse.risk * 100).toFixed(0);
-  let state = `Ecosystem health: ${healthPct}% (momentum: ${pulse.momentum}). Risk: ${riskPct}%.`;
+  // ── STATE — What's the situation? ──
+  const qualitative = pulse.health >= 0.8 ? 'strong'
+    : pulse.health >= 0.6 ? 'reasonable'
+    : pulse.health >= 0.4 ? 'incomplete'
+    : pulse.health >= 0.2 ? 'concerning'
+    : 'critical';
 
-  // Per-type health breakdown
+  const momentumText = pulse.momentum === 'improving' ? 'and improving'
+    : pulse.momentum === 'declining' ? 'and getting worse'
+    : '';
+
+  let state = `Overall data readiness is ${qualitative} ${momentumText}.`.replace(/\s+/g, ' ').trim();
+
+  // Per-type situation
   for (const t of types) {
-    const hPct = (t.healthScore * 100).toFixed(0);
-    const label = t.role === 'focus' ? '★' : '·';
-    state += ` ${label} ${t.name}: ${hPct}% health, ${t.totalObjects} objects, ${t.riskCategory}`;
-    if (t.hubScore > 0.7) state += ` [HUB hub=${t.hubScore.toFixed(2)}]`;
-    if (t.bridgeScore > 0.3) state += ` [BRIDGE bridge=${t.bridgeScore.toFixed(2)}]`;
-    if (t.cascadeImpact > 0.5) state += ` [CASCADE impact=${(t.cascadeImpact * 100).toFixed(0)}%]`;
+    const tQual = t.healthScore >= 0.8 ? 'well-documented'
+      : t.healthScore >= 0.6 ? 'partially documented'
+      : t.healthScore >= 0.3 ? 'has significant gaps'
+      : 'largely undocumented';
+
+    state += ` ${t.name} (${t.totalObjects.toLocaleString()} records): ${tQual}`;
+
+    if (t.cascadeImpact > 0.5) state += ` — central to the ecosystem, problems here ripple outward`;
+    if (t.hubScore > 0.7) state += ` — many other records depend on this`;
     state += '.';
   }
 
-  // Critical anomalies
+  // Risks and blind spots — framed as what information is MISSING and why it matters
   const criticalAnomalies = anomalies.filter(a => a.severity === 'critical' || a.severity === 'high');
   if (criticalAnomalies.length > 0) {
-    state += ` ⚠ ${criticalAnomalies.length} critical/high anomalies: `;
-    state += criticalAnomalies.map(a => `${a.parentTypeName}/${a.anomalyType} (${a.severity}): ${a.description}`).join('; ');
-    state += '.';
-  }
-
-  // ── DRIFT ──
-  let drift: string;
-  if (driftEvents.length === 0) {
-    drift = 'No drift detected since last pulse. Environment is stable.';
-  } else {
-    drift = `${driftEvents.length} change${driftEvents.length !== 1 ? 's' : ''} detected (drift score: ${(pulse.driftScore * 100).toFixed(0)}%):`;
-    for (const event of driftEvents) {
-      const icon = event.severity === 'critical' ? '🔴' : event.severity === 'warning' ? '🟡' : '🔵';
-      drift += ` ${icon} ${event.description}.`;
+    state += ` Key risks:`;
+    for (const a of criticalAnomalies) {
+      state += ` ${translateAnomaly(a)}.`;
     }
   }
 
-  // ── TOPOLOGY ──
-  let topology = '';
-  if (rels.length === 0) {
-    topology = `No direct connections between scoped types. Types operate independently.`;
+  // ── DRIFT — What changed recently? ──
+  let drift: string;
+  if (driftEvents.length === 0) {
+    drift = 'No recent changes detected. The environment is stable.';
   } else {
-    topology = `Connection topology (${rels.length} edges): `;
-    topology += rels.map(r =>
-      `${r.sourceName} ─[${r.type}${r.weight !== 0.5 ? ` w=${r.weight.toFixed(2)}` : ''}]→ ${r.targetName}`
-    ).join(', ') + '.';
+    drift = `${driftEvents.length} recent change${driftEvents.length !== 1 ? 's' : ''}:`;
+    for (const event of driftEvents) {
+      drift += ` ${event.description || 'data shift detected'}.`;
+    }
   }
 
-  // Flow roles
-  const flowTypes = types.filter(t => t.flowRole !== 'isolated');
-  if (flowTypes.length > 0) {
-    topology += ` Data flow: ${flowTypes.map(t => `${t.name}=${t.flowRole}(d=${t.flowDepth})`).join(', ')}.`;
+  // ── TOPOLOGY — How do these entities relate in the real world? ──
+  let topology = '';
+  if (rels.length === 0 && linkPatterns.length === 0) {
+    topology = `These data entities appear to operate independently — no connections detected yet.`;
+  } else {
+    const connections: string[] = [];
+    for (const r of rels) {
+      connections.push(`${r.sourceName} connects to ${r.targetName}`);
+    }
+    for (const l of linkPatterns.slice(0, 5)) {
+      if (!connections.some(c => c.includes(l.sourceName) && c.includes(l.targetName))) {
+        const coverage = l.coverage >= 0.8 ? 'strong' : l.coverage >= 0.5 ? 'partial' : 'weak';
+        connections.push(`${l.sourceName} links to ${l.targetName} (${coverage} connection)`);
+      }
+    }
+    topology = `Connections: ${connections.join('; ')}.`;
   }
 
-  // Link patterns
-  if (linkPatterns.length > 0) {
-    topology += ` Inferred links: ${linkPatterns.slice(0, 5).map(l =>
-      `${l.sourceName}→${l.targetName} via ${l.inferredFK || l.linkType} (${(l.coverage * 100).toFixed(0)}% coverage)`
-    ).join(', ')}.`;
+  // Flow roles in domain language
+  const sources = types.filter(t => t.flowRole === 'source');
+  const sinks = types.filter(t => t.flowRole === 'sink');
+  if (sources.length > 0 || sinks.length > 0) {
+    const parts: string[] = [];
+    if (sources.length > 0) parts.push(`${sources.map(t => t.name).join(', ')} ${sources.length > 1 ? 'are' : 'is'} where data originates`);
+    if (sinks.length > 0) parts.push(`${sinks.map(t => t.name).join(', ')} ${sinks.length > 1 ? 'are' : 'is'} where data flows to`);
+    topology += ` Data flow: ${parts.join(', and ')}.`;
   }
 
-  // Communities
-  const communities = new Map<number, string[]>();
-  for (const t of types) {
-    if (!communities.has(t.communityId)) communities.set(t.communityId, []);
-    communities.get(t.communityId)!.push(t.name);
-  }
-  if (communities.size > 1) {
-    topology += ` Communities: ${[...communities.entries()].map(([id, names]) =>
-      `C${id}[${names.join(',')}]`
-    ).join(', ')}.`;
-  }
-
-  // ── INTELLIGENCE ──
+  // ── INTELLIGENCE — What we know from the data itself ──
+  // NOTE: Synthesis is NOT included here — it goes in <world> via typeProfiles
   let intelligence = '';
 
-  // Schema intelligence
-  const schemaInsights: string[] = [];
-  for (const t of types) {
-    if (!t.schemaDigest) continue;
-    const d = t.schemaDigest;
-    let insight = `${t.name} schema: ${d.columnCount} columns`;
-    if (d.primaryKey) insight += `, PK=${d.primaryKey}`;
-    if (d.foreignKeys.length > 0) insight += `, FKs=[${d.foreignKeys.join(',')}]`;
-    if (d.identifiers.length > 0) insight += `, identifiers=[${d.identifiers.join(',')}]`;
-    schemaInsights.push(insight);
-  }
-  if (schemaInsights.length > 0) {
-    intelligence += `Schema: ${schemaInsights.join('. ')}.`;
-  }
-
-  // Population intelligence
-  const popInsights: string[] = [];
+  // Population dynamics
   for (const t of types) {
     if (!t.populationDigest) continue;
     const d = t.populationDigest;
-    let insight = `${t.name}: ${d.totalActive} active`;
-    if (d.totalInactive > 0) insight += `, ${d.totalInactive} inactive`;
-    if (d.growthRate !== 0) insight += `, growth=${d.growthRate > 0 ? '+' : ''}${(d.growthRate * 100).toFixed(1)}%`;
+    if (d.totalInactive > 0) {
+      intelligence += ` ${t.name} has ${d.totalActive.toLocaleString()} active and ${d.totalInactive.toLocaleString()} inactive records.`;
+    }
+    if (d.growthRate > 0.05) intelligence += ` ${t.name} is growing.`;
+    if (d.growthRate < -0.05) intelligence += ` ${t.name} is shrinking.`;
     if (d.topSegments.length > 0) {
-      insight += `, segments=[${d.topSegments.slice(0, 3).map(s => `"${s.name}"(${s.count})`).join(',')}]`;
+      const nonEmpty = d.topSegments.filter(s => s.count > 0).slice(0, 3);
+      if (nonEmpty.length > 0) {
+        intelligence += ` Notable groups in ${t.name}: ${nonEmpty.map(s => `${s.name} (${s.count.toLocaleString()})`).join(', ')}.`;
+      }
     }
-    popInsights.push(insight);
-  }
-  if (popInsights.length > 0) {
-    intelligence += ` Population: ${popInsights.join('. ')}.`;
   }
 
-  // Relationship intelligence
-  const relInsights: string[] = [];
-  for (const t of types) {
-    if (!t.relationshipDigest) continue;
-    const d = t.relationshipDigest;
-    if (d.outgoing.length > 0) {
-      relInsights.push(`${t.name} → ${d.outgoing.map(r => `${r.target}(${r.type}, ${(r.coverage * 100).toFixed(0)}%)`).join(', ')}`);
+  // Medium anomalies as opportunities
+  const mediumAnomalies = anomalies.filter(a => a.severity === 'medium');
+  if (mediumAnomalies.length > 0) {
+    intelligence += ` Improvement opportunities:`;
+    for (const a of mediumAnomalies.slice(0, 3)) {
+      intelligence += ` ${translateAnomaly(a)}.`;
     }
-    if (d.incoming.length > 0) {
-      relInsights.push(`${d.incoming.map(r => r.source).join(',')} → ${t.name}`);
-    }
-  }
-  if (relInsights.length > 0) {
-    intelligence += ` Relationships: ${relInsights.join('. ')}.`;
   }
 
-  // Per-type synthesis (from AI-generated net synthesis)
-  const syntheses = types.filter(t => t.synthesis).map(t =>
-    `[${t.name}] ${t.synthesis.slice(0, 300)}${t.synthesis.length > 300 ? '…' : ''}`
-  );
-  if (syntheses.length > 0) {
-    intelligence += ` Type syntheses: ${syntheses.join(' ')}`;
+  // Segments as meaningful groups (only non-empty ones)
+  const nonEmptySegments = segments.filter(s => s.memberCount > 0);
+  if (nonEmptySegments.length > 0) {
+    intelligence += ` Meaningful groups: ${nonEmptySegments.slice(0, 5).map(s =>
+      `${s.name} (${s.memberCount.toLocaleString()} ${s.parentTypeName}${s.criteria ? `, ${s.criteria}` : ''})`
+    ).join(', ')}.`;
   }
 
   return { identity, state, drift, topology, intelligence };
+}
+
+/**
+ * Translate a raw anomaly into domain-meaningful language.
+ * Handles both English anomalyTypes AND Spanish descriptions from Neo4j.
+ */
+function translateAnomaly(a: AnomalyProfile): string {
+  const entity = a.parentTypeName;
+  const type = (a.anomalyType || '').toLowerCase();
+  const desc = (a.description || '').toLowerCase();
+
+  // High null rate / missing data — check both type and description
+  if (type.includes('null') || type.includes('missing') || type.includes('completeness')
+    || desc.includes('nulo') || desc.includes('nulos') || desc.includes('missing')
+    || desc.includes('vacío') || desc.includes('faltante')) {
+    if (desc.includes('id') || desc.includes('identif') || desc.includes('primary') || desc.includes('key') || desc.includes('clave')) {
+      return `Most ${entity} records lack identification — they can't be uniquely traced or referenced`;
+    }
+    if (desc.includes('nombre') || desc.includes('name')) {
+      return `Many ${entity} records have no name — making them hard to distinguish`;
+    }
+    return `Significant information gaps in ${entity} — some records are incomplete and may need enrichment`;
+  }
+
+  // Data contamination — wrong data in the dataset
+  if (type.includes('contamination') || type.includes('outlier') || type.includes('mismatch')
+    || desc.includes('no relacionad') || desc.includes('unrelated') || desc.includes('contaminat')
+    || desc.includes('transaccion') || desc.includes('transaction')) {
+    return `Some ${entity} records appear to contain unrelated data that doesn't belong in this dataset`;
+  }
+
+  // Missing info (generic coverage issues)
+  if (desc.includes('sin nombre') || desc.includes('sin propósito') || desc.includes('sin especific')
+    || desc.includes('without') || desc.includes('lacking')) {
+    return `Many ${entity} records are missing key details like name, purpose, or specifications`;
+  }
+
+  // Duplicates
+  if (type.includes('duplicate') || type.includes('redundan')
+    || desc.includes('duplic') || desc.includes('repetid')) {
+    return `${entity} contains duplicate records that may cause inconsistencies`;
+  }
+
+  // Schema / format issues
+  if (type.includes('schema') || type.includes('type_mismatch') || type.includes('format')
+    || desc.includes('formato') || desc.includes('inconsisten')) {
+    return `${entity} has inconsistent record formats that could affect analysis`;
+  }
+
+  // Orphan / disconnected
+  if (type.includes('orphan') || type.includes('disconnected')
+    || desc.includes('huérfan') || desc.includes('desconectad')) {
+    return `Some ${entity} records are disconnected from the rest of the ecosystem`;
+  }
+
+  // Stale / outdated
+  if (type.includes('stale') || type.includes('outdated')
+    || desc.includes('obsolet') || desc.includes('desactualiz') || desc.includes('antiguo')) {
+    return `Some ${entity} data hasn't been updated recently and may be outdated`;
+  }
+
+  // Generic fallback — clean up the raw description
+  return `${entity}: ${(a.description || 'data issue detected')
+    .replace(/\bnull\b/gi, 'missing')
+    .replace(/\bnulo[s]?\b/gi, 'missing')
+    .replace(/\bcompleteness\b/gi, 'coverage')
+    .replace(/\bfield\b/gi, 'information')
+    .replace(/\bcolumn\b/gi, 'information')
+    .replace(/\bcampo\b/gi, 'information')
+    .trim()}`;
 }
 
 // ============================================================================

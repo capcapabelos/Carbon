@@ -135,6 +135,233 @@
   color: var(--ws-text);
 }
 
+.headerRight {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.menuBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  transition: all 0.15s;
+  flex-shrink: 0;
+}
+.menuBtn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.newChatBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.newChatBtn:hover {
+  background: rgba(59, 130, 246, 0.1);
+  color: #3b82f6;
+}
+
+/* ── SESSION SIDEBAR OVERLAY ── */
+
+.sidebarOverlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.2);
+  z-index: 10;
+  animation: fadeIn 0.15s ease-out;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.sessionPanel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 260px;
+  background: var(--ws-bg-elevated);
+  border-right: 1px solid var(--ws-border);
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  animation: slideInLeft 0.2s ease-out;
+  box-shadow: 4px 0 16px var(--ws-shadow, rgba(0, 0, 0, 0.08));
+}
+
+@keyframes slideInLeft {
+  from { transform: translateX(-260px); }
+  to { transform: translateX(0); }
+}
+
+.sessionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 14px 10px;
+  border-bottom: 1px solid var(--ws-border);
+  flex-shrink: 0;
+}
+
+.sessionTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-text);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.sessionNewBtn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-bg);
+  color: var(--ws-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.sessionNewBtn:hover {
+  background: rgba(59, 130, 246, 0.08);
+  border-color: rgba(59, 130, 246, 0.25);
+  color: #3b82f6;
+}
+
+.sessionList {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.sessionList::-webkit-scrollbar { width: 3px; }
+.sessionList::-webkit-scrollbar-thumb { background: var(--ws-border); border-radius: 2px; }
+
+.sessionEmpty {
+  padding: 24px 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+}
+
+.sessionItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.12s;
+  gap: 6px;
+}
+.sessionItem:hover {
+  background: var(--ws-bg-hover);
+}
+.sessionItemActive {
+  background: rgba(59, 130, 246, 0.08);
+  border: 1px solid rgba(59, 130, 246, 0.15);
+}
+
+.sessionItemContent {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sessionItemTitle {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sessionItemMeta {
+  font-size: 10px;
+  color: var(--ws-text-tertiary);
+}
+
+.sessionActions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+  flex-shrink: 0;
+}
+.sessionItem:hover .sessionActions {
+  opacity: 1;
+}
+
+.sessionActionBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.sessionActionBtn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.sessionDeleteBtn:hover {
+  background: rgba(239, 68, 68, 0.1);
+  color: #ef4444;
+}
+
+.sessionRenameWrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.sessionRenameInput {
+  flex: 1;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  background: var(--ws-input-bg);
+  color: var(--ws-text);
+  font-size: 12px;
+  outline: none;
+  font-family: inherit;
+}
+.sessionRenameInput:focus {
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.1);
+}
+
 /* ── PROACTIVE BANNER ── */
 
 .proactiveBanner {
@@ -388,6 +615,114 @@
 .welcomeBtnIcon {
   flex-shrink: 0;
   opacity: 0.5;
+}
+
+/* ── WORKFLOW ARTIFACT CARD ── */
+
+.artifactCard {
+  margin-top: 8px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(59, 130, 246, 0.2);
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.04) 0%, rgba(99, 102, 241, 0.04) 100%);
+  cursor: grab;
+  transition: all 0.15s;
+  overflow: hidden;
+}
+.artifactCard:hover {
+  border-color: rgba(59, 130, 246, 0.35);
+  box-shadow: 0 2px 12px rgba(59, 130, 246, 0.1);
+  transform: translateY(-1px);
+}
+.artifactCard:active {
+  cursor: grabbing;
+  transform: scale(0.98);
+  box-shadow: 0 1px 4px rgba(59, 130, 246, 0.15);
+}
+
+.artifactHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px;
+}
+
+.artifactIcon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, #3b82f6, #6366f1);
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.artifactInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.artifactName {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artifactMeta {
+  font-size: 10px;
+  color: var(--ws-text-tertiary);
+}
+
+.artifactGrip {
+  color: var(--ws-text-tertiary);
+  opacity: 0.4;
+  transition: opacity 0.15s;
+  flex-shrink: 0;
+}
+.artifactCard:hover .artifactGrip {
+  opacity: 0.8;
+}
+
+.artifactSteps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px 10px;
+}
+
+.artifactStep {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.artifactStepDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.artifactStepName {
+  font-size: 10.5px;
+  color: var(--ws-text-secondary);
+  white-space: nowrap;
+}
+
+.artifactStepArrow {
+  color: var(--ws-text-quaternary);
+  display: flex;
+  align-items: center;
+  margin: 0 1px;
 }
 
 /* ── INPUT AREA ── */

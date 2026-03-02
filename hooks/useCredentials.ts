@@ -1,8 +1,13 @@
 // hooks/useCredentials.ts
 // Hook para gestionar credenciales del usuario
+//
+// 🔥 v2.0: Resuelve serviceType vía credential-map.ts (fuente de verdad única)
+//   El hook acepta tanto nodeNames ('microsoftOutlook') como serviceTypes ('outlook')
+//   y los normaliza automáticamente a través del credential-map.
 
 import { useState, useCallback, useEffect } from 'react';
 import { useAuth } from '@clerk/nextjs';
+import { resolveServiceType } from '@/lib/executors/normalize';
 
 // ============================================================================
 // TYPES
@@ -45,29 +50,12 @@ export interface UseCredentialsReturn {
 }
 
 // ============================================================================
-// HELPER: Normalizar serviceType
-// n8n-nodes-base.discord → discord
-// ============================================================================
-
-function normalizeServiceType(rawServiceType: string): string {
-  if (!rawServiceType) return '';
-  
-  // Si viene como n8n-nodes-base.xxx, extraer xxx
-  if (rawServiceType.includes('.')) {
-    const parts = rawServiceType.split('.');
-    return parts[parts.length - 1].toLowerCase();
-  }
-  
-  return rawServiceType.toLowerCase();
-}
-
-// ============================================================================
 // HOOK
 // ============================================================================
 
 export function useCredentials(options: UseCredentialsOptions = {}): UseCredentialsReturn {
   const { serviceType: rawServiceType, autoFetch = true } = options;
-  const serviceType = normalizeServiceType(rawServiceType || '');
+  const serviceType = resolveServiceType(rawServiceType || '');
   const { userId } = useAuth();
   
   const [credentials, setCredentials] = useState<Credential[]>([]);
@@ -89,7 +77,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
 
     try {
       const params = new URLSearchParams();
-      const svc = normalizeServiceType(forService || serviceType);
+      const svc = resolveServiceType(forService || '') || serviceType;
       if (svc) {
         params.set('serviceType', svc);
       }
@@ -131,7 +119,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
       return false;
     }
 
-    const normalizedSvc = normalizeServiceType(svcType);
+    const resolvedSvc = resolveServiceType(svcType);
     setIsLoading(true);
     setError(null);
 
@@ -143,7 +131,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
           'X-User-Id': userId,
         },
         body: JSON.stringify({
-          serviceType: normalizedSvc,
+          serviceType: resolvedSvc,
           credentialType: credType,
           credentials: creds,
         }),
@@ -158,7 +146,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
       // Actualizar estado local
       setCredentials(prev => {
         const existingIndex = prev.findIndex(
-          c => c.service_type === normalizedSvc && c.credential_type === credType
+          c => c.service_type === resolvedSvc && c.credential_type === credType
         );
         
         if (existingIndex >= 0) {
@@ -189,7 +177,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
     credType: string,
     creds: Record<string, any>
   ): Promise<CredentialTestResult> => {
-    const normalizedSvc = normalizeServiceType(svcType);
+    const resolvedSvc = resolveServiceType(svcType);
     setIsLoading(true);
     setError(null);
 
@@ -200,7 +188,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          serviceType: normalizedSvc,
+          serviceType: resolvedSvc,
           credentialType: credType,
           credentials: creds,
         }),
@@ -229,13 +217,13 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
       return false;
     }
 
-    const normalizedSvc = normalizeServiceType(svcType);
+    const resolvedSvc = resolveServiceType(svcType);
     setIsLoading(true);
     setError(null);
 
     try {
       const params = new URLSearchParams({
-        serviceType: normalizedSvc,
+        serviceType: resolvedSvc,
         credentialType: credType,
       });
 
@@ -254,7 +242,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
 
       // Actualizar estado local
       setCredentials(prev => 
-        prev.filter(c => !(c.service_type === normalizedSvc && c.credential_type === credType))
+        prev.filter(c => !(c.service_type === resolvedSvc && c.credential_type === credType))
       );
 
       return true;
@@ -272,18 +260,18 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
   // ============================================================================
   
   const hasCredentialsFor = useCallback((svcType: string, credType?: string): boolean => {
-    const normalizedSvc = normalizeServiceType(svcType);
+    const resolvedSvc = resolveServiceType(svcType);
     return credentials.some(c => 
-      c.service_type === normalizedSvc && 
+      c.service_type === resolvedSvc && 
       (credType ? c.credential_type === credType : true) &&
       c.hasCredentials
     );
   }, [credentials]);
 
   const getCredential = useCallback((svcType: string, credType?: string): Credential | undefined => {
-    const normalizedSvc = normalizeServiceType(svcType);
+    const resolvedSvc = resolveServiceType(svcType);
     return credentials.find(c => 
-      c.service_type === normalizedSvc && 
+      c.service_type === resolvedSvc && 
       (credType ? c.credential_type === credType : true)
     );
   }, [credentials]);

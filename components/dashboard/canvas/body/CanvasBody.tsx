@@ -43,7 +43,6 @@ import styles from './Canvasbody.module.css';
 // Componentes
 import NodePalette from '../NodePalette';
 import N8nNodeRenderer from '../N8nNodeRenderer';
-import WorkflowCompleteNode from '../nodes/WorkflowCompleteNode';
 import ContextMenu from '../ContextMenu';
 import CanvasControlButtons from '../CanvasControlButtons';
 import { NodePropertiesPanel } from '../NodePropertiesPanel';
@@ -120,7 +119,6 @@ import type {
 
 const nodeTypes = {
   n8nNode: N8nNodeRenderer,
-  workflowComplete: WorkflowCompleteNode,
 };
 
 const edgeTypes = {
@@ -801,11 +799,19 @@ function CanvasBodyInner({
       }
       
       const updatedNodes = nodesRef.current.map(node => {
-        if (node.type === 'workflowComplete' && node.data?.workflowId === workflowId) {
-          return { ...node, data: { ...node.data, isCompleted: true, completedAt: new Date().toISOString() } };
-        }
-        if (node.data?.workflowOrigin?.workflowId === workflowId && node.type === 'n8nNode') {
-          return { ...node, data: { ...node.data, validationState: 'success', validationErrors: [], issues: { items: [], visible: false } } };
+        if (node.data?.workflowOrigin?.workflowId === workflowId) {
+          // Mark all workflow nodes as validated
+          const isOrchestrator = node.data?.isWorkflowOrchestrator;
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              validationState: 'success',
+              validationErrors: [],
+              issues: { items: [], visible: false },
+              ...(isOrchestrator ? { isCompleted: true, completedAt: new Date().toISOString() } : {}),
+            },
+          };
         }
         return node;
       });
@@ -895,22 +901,7 @@ function CanvasBodyInner({
     };
   }, [isConnecting, readOnly, handleAddNodeFromHandle]);
 
-  const createWorkflowCompleteNode = useCallback((
-    workflowId: string,
-    workflowName: string,
-    stepCount: number,
-    position: XYPosition
-  ): Node => {
-    return {
-      id: `workflow_complete_${workflowId}_${Date.now()}`,
-      type: 'workflowComplete',
-      position: {
-        x: snapToGrid(position.x, GRID_SIZE),
-        y: snapToGrid(position.y, GRID_SIZE),
-      },
-      data: { workflowId, workflowName, stepCount, isCompleted: false },
-    };
-  }, []);
+
 
   // ============================================================================
   // createNodesFromWorkflow — TRIGGER AL INICIO
@@ -926,16 +917,13 @@ function CanvasBodyInner({
     if (!dragData.nodes || dragData.nodes.length === 0) return { nodes, edges };
 
     const horizontalSpacing = GRID_SIZE * 12;
-    const triggerWidth = GRID_SIZE * 14;
     const wfId = dragData.workflowId || `temp_${Date.now()}`;
     const wfName = dragData.workflowName || 'Workflow';
 
-    const triggerNode = createWorkflowCompleteNode(wfId, wfName, dragData.nodes.length, startPosition);
-    nodes.push(triggerNode);
-
+    // Create all nodes — first trigger becomes the orchestrator
     dragData.nodes.forEach((nodeData, index) => {
       const position = {
-        x: startPosition.x + triggerWidth + (index * horizontalSpacing),
+        x: startPosition.x + (index * horizontalSpacing),
         y: startPosition.y,
       };
       
@@ -960,26 +948,20 @@ function CanvasBodyInner({
           originalStep: { params: stepParams, technical_action: nodeData.type || nodeData.name },
         },
       };
+
+      // First trigger node becomes the workflow orchestrator
+      if (index === 0 && (nodeData.trigger || newNode.data.render?.options?.trigger)) {
+        newNode.data.isWorkflowOrchestrator = true;
+      }
       
       nodes.push(newNode);
     });
 
-    if (nodes.length >= 2) {
-      edges.push({
-        id: `e-${triggerNode.id}-${nodes[1].id}-${Date.now()}-trigger`,
-        source: triggerNode.id,
-        target: nodes[1].id,
-        sourceHandle: 'outputs/main/0',
-        targetHandle: 'inputs/main/0',
-        type: 'custom',
-        data: { connectionType: NodeConnectionTypes.Main, showDeleteButton: false },
-      });
-    }
-
+    // Connect nodes using provided connections
     if (dragData.connections?.length) {
       dragData.connections.forEach((conn, idx) => {
-        const sourceNode = nodes[conn.from + 1];
-        const targetNode = nodes[conn.to + 1];
+        const sourceNode = nodes[conn.from];
+        const targetNode = nodes[conn.to];
         
         if (sourceNode && targetNode) {
           edges.push({
@@ -993,10 +975,23 @@ function CanvasBodyInner({
           });
         }
       });
+    } else {
+      // Default: linear chain
+      for (let i = 0; i < nodes.length - 1; i++) {
+        edges.push({
+          id: `e-${nodes[i].id}-${nodes[i + 1].id}-${Date.now()}-${i}`,
+          source: nodes[i].id,
+          target: nodes[i + 1].id,
+          sourceHandle: 'outputs/main/0',
+          targetHandle: 'inputs/main/0',
+          type: 'custom',
+          data: { connectionType: NodeConnectionTypes.Main, showDeleteButton: true },
+        });
+      }
     }
 
     return { nodes, edges };
-  }, [createNode, createWorkflowCompleteNode]);
+  }, [createNode]);
 
   // ============================================================================
   // HISTORY ACTIONS
@@ -1377,7 +1372,6 @@ function CanvasBodyInner({
   }, [contextMenu, pendingConnection]);
 
   const handleNodeClick: NodeMouseHandler = useCallback((_, node) => {
-    if (node.type === 'workflowComplete') { setSelectedEdgeId(null); return; }
     setSelectedNode(node);
     setSelectedEdgeId(null);
   }, []);
@@ -1405,7 +1399,6 @@ function CanvasBodyInner({
 
   const handleNodeContextMenu: NodeMouseHandler = useCallback((event, node) => {
     event.preventDefault();
-    if (node.type === 'workflowComplete') return;
     contextMenu.open(event, { source: 'node-right-click', nodeId: node.id });
   }, [contextMenu]);
 
@@ -1673,7 +1666,7 @@ function CanvasBodyInner({
           </div>
 
           {/* Properties Panel */}
-          {selectedNode && selectedNode.type !== 'workflowComplete' && (
+          {selectedNode && (
   <NodePropertiesPanel
     node={selectedNode}
     onClose={() => setSelectedNode(null)}

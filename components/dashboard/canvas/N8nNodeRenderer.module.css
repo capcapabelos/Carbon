@@ -558,3 +558,266 @@ body[data-theme='dark'] .settingsButton:hover {
 :global(.dark-flow) .validationBadge {
   border-color: #1f2937;
 }
+
+/* ── Orchestrator base modifier ── */
+.orchestrator {
+  position: relative;
+}
+.orchestrator::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 16px;
+  border: 1.5px dashed rgba(99, 102, 241, 0.25);
+  pointer-events: none;
+  transition: border-color 0.2s;
+}
+.orchestrator:hover::after {
+  border-color: rgba(99, 102, 241, 0.45);
+}
+
+/* ── Launch button — bottom-right of trigger node ── */
+.orchestratorLaunch {
+  position: absolute;
+  bottom: -8px;
+  right: -8px;
+  z-index: 10;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(99, 102, 241, 0.3);
+  background: linear-gradient(135deg, #6366f1, #818cf8);
+  color: white;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.3);
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  animation: orchestratorPulse 2.5s ease-in-out infinite;
+}
+.orchestratorLaunch:hover {
+  transform: scale(1.15);
+  box-shadow: 0 3px 14px rgba(99, 102, 241, 0.45);
+  animation: none;
+}
+.orchestratorLaunch:active {
+  transform: scale(0.95);
+}
+
+@keyframes orchestratorPulse {
+  0%, 100% { box-shadow: 0 2px 8px rgba(99, 102, 241, 0.3); }
+  50% { box-shadow: 0 2px 16px rgba(99, 102, 241, 0.5); }
+}
+
+/* ── Processing state ── */
+.orchestratorProcessing {
+  animation: none;
+  cursor: wait;
+  opacity: 0.8;
+}
+
+.orchestratorSpinner {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  border-top-color: white;
+  border-radius: 50%;
+  animation: orchestratorSpin 0.6s linear infinite;
+}
+
+@keyframes orchestratorSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Processing ring — animated border around node ── */
+.orchestratorRing {
+  position: absolute;
+  inset: -5px;
+  border-radius: 18px;
+  border: 2px solid transparent;
+  border-top-color: rgba(99, 102, 241, 0.6);
+  border-right-color: rgba(99, 102, 241, 0.3);
+  animation: orchestratorSpin 1.2s linear infinite;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ── Completed badge — replaces launch button ── */
+.orchestratorComplete {
+  position: absolute;
+  bottom: -6px;
+  right: -6px;
+  z-index: 10;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #22c55e, #4ade80);
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(34, 197, 94, 0.35);
+  pointer-events: none;
+}
+
+/* ── Completed ring ── */
+.orchestratorCompleteRing {
+  position: absolute;
+  inset: -3px;
+  border-radius: 16px;
+  border: 1.5px solid rgba(34, 197, 94, 0.25);
+  pointer-events: none;
+}
+
+/* ── Error overlay — appears below the trigger node ── */
+.orchestratorErrors {
+  position: absolute;
+  top: calc(100% + 20px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  min-width: 240px;
+  max-width: 320px;
+  background: #fff;
+  border: 1.5px solid #fca5a5;
+  border-radius: 12px;
+  box-shadow:
+    0 4px 24px rgba(239, 68, 68, 0.12),
+    0 1px 4px rgba(0, 0, 0, 0.06);
+  overflow: hidden;
+  animation: orchestratorErrorSlide 0.2s ease-out;
+}
+
+@keyframes orchestratorErrorSlide {
+  from { opacity: 0; transform: translateX(-50%) translateY(-8px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+/* Connector line from node to error box */
+.orchestratorErrors::before {
+  content: '';
+  position: absolute;
+  top: -12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 1.5px;
+  height: 12px;
+  background: #fca5a5;
+}
+
+/* Error dot on the connector */
+.orchestratorErrors::after {
+  content: '';
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ef4444;
+}
+
+.orchestratorErrorHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(239, 68, 68, 0.05);
+  border-bottom: 1px solid rgba(252, 165, 165, 0.3);
+  color: #dc2626;
+}
+
+.orchestratorErrorTitle {
+  font-size: 12.5px;
+  font-weight: 650;
+  flex: 1;
+}
+
+.orchestratorErrorCount {
+  font-size: 10.5px;
+  color: #ef4444;
+  opacity: 0.7;
+}
+
+.orchestratorRetryBtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid rgba(239, 68, 68, 0.2);
+  background: transparent;
+  color: #ef4444;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+  flex-shrink: 0;
+}
+.orchestratorRetryBtn:hover {
+  background: rgba(239, 68, 68, 0.08);
+  transform: rotate(180deg);
+}
+
+.orchestratorErrorList {
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.orchestratorErrorItem {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.orchestratorErrorStep {
+  font-size: 11px;
+  font-weight: 650;
+  color: #dc2626;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.orchestratorErrorParams {
+  font-size: 11.5px;
+  color: #6b7280;
+  line-height: 1.35;
+}
+
+.orchestratorErrorMore {
+  font-size: 10.5px;
+  color: #9ca3af;
+  padding-top: 2px;
+  font-style: italic;
+}
+
+/* ── Dark mode overrides ── */
+:global(.dark-flow) .orchestratorErrors {
+  background: #1f2937;
+  border-color: rgba(239, 68, 68, 0.3);
+  box-shadow:
+    0 4px 24px rgba(0, 0, 0, 0.3),
+    0 1px 4px rgba(0, 0, 0, 0.2);
+}
+
+:global(.dark-flow) .orchestratorErrors::before {
+  background: rgba(239, 68, 68, 0.4);
+}
+
+:global(.dark-flow) .orchestratorErrorHeader {
+  background: rgba(239, 68, 68, 0.08);
+  border-bottom-color: rgba(239, 68, 68, 0.15);
+}
+
+:global(.dark-flow) .orchestratorErrorParams {
+  color: #9ca3af;
+}
+
+:global(.dark-flow) .orchestratorErrorMore {
+  color: #6b7280;
+}
