@@ -361,8 +361,14 @@ function buildBatchedPrompt(
 ): { system: string; user: string } {
   const ot = h.type!;
 
+   const systemCols = new Set(['id', 'name', 'created_at', 'updated_at', 'status',
+    h.type?.primaryKeyColumn || 'id']);
+
   const propsBlock = h.properties
-    .map(p => `  ${p.column} (${p.type})${p.role ? ` [${p.role}]` : ''}: "${p.display}"`)
+    .map(p => {
+      const sys = systemCols.has(p.column) ? ' [system-managed]' : '';
+      return `  ${p.column} (${p.type})${p.role ? ` [${p.role}]` : ''}${sys}: "${p.display}"`;
+    })
     .join('\n');
 
   const statsBlock = h.stats.propertyStats
@@ -548,8 +554,29 @@ async function harvestAggregated(userId: string, objectTypeId: string): Promise<
   // ── Per-property SQL aggregation ──
   const propertyStats: AggregatedHarvest['stats']['propertyStats'] = [];
 
+  const systemColumns = new Set([
+    ot.primary_key_column || 'id',
+    'id', 'name', 'created_at', 'updated_at', 'status',
+  ]);
+
   for (const prop of propRows.filter((p: any) => p.enabled)) {
     const col = prop.column_name;
+
+    // If this column is a system-level field (exists on the row, not in JSONB),
+    // compute stats from the actual column instead of properties->>col
+    if (systemColumns.has(col)) {
+      const isIdCol = col === 'id' || col === (ot.primary_key_column || 'id');
+      // System PKs are always 100% complete (they're the row UUID)
+      propertyStats.push({
+        column: col,
+        nullPct: isIdCol ? 0 : 0,
+        distinctCount: isIdCol ? (cnt.total || 0) : (cnt.total || 0),
+        topValues: isIdCol ? ['(system-generated UUIDs)'] : [],
+        numericRange: undefined,
+      });
+      continue;
+    }
+
     const { rows: pStats } = await workerDb.query(
       `SELECT
          COUNT(*) FILTER (WHERE properties->>$2 IS NULL OR properties->>$2 = '')::float
