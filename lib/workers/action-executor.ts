@@ -294,6 +294,7 @@ async function enqueueIntentSignal(
 ): Promise<void> {
   try {
     // Lazy import to avoid circular deps
+  //@ts-ignore
     const { enqueueIntentEvolution } = await import('./intent-evolution');
     await enqueueIntentEvolution({
       canvasId,

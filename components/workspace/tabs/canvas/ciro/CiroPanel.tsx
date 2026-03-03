@@ -1,21 +1,25 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/canvas/ciro/CiroPanel.tsx
+// components/workspace/tabs/canvas/ciro/CiroPanel.tsx — v2.0
 //
-// CIRO PANEL — Canvas-scoped AI assistant sidebar
+// CIRO PANEL — Cognitive Interface
 //
-// Features:
-//   - Multi-session chat (create, switch, delete, rename)
-//   - Session sidebar with elegant slide-in overlay
-//   - Streaming conversation with progressive token rendering
-//   - Action execution with JSON response handling
-//   - Persistent history per session (Supabase)
-//   - Proactive messages from consciousness worker
-//   - Focus awareness (knows which type user is viewing)
+// v2.0: Phase 5 — From chatbot sidebar to cognitive interface.
+//   - useCiroMind: polls mind + proactive every 15-30s
+//   - CiroMindBar: ambient sentiment/attention/cognition header
+//   - CiroProactiveStack: proactive cards between chat and input
+//   - CiroInlineCards: hypothesis/investigation cards in messages
+//   - Mind-aware welcome state
+//   - Wider panel (520px) for cognitive density
 //
+// Capabilities (actions) left as-is — future paradigm shift.
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useCiroMind } from './hooks/useCiroMind';
+import CiroMindBar from './CiroMindBar';
+import CiroProactiveStack from './CiroProactiveStack';
+import CiroInlineCards from './CiroInlineCards';
 import styles from './CiroPanel.module.css';
 
 // ── TYPES ──
@@ -32,15 +36,9 @@ interface Message {
     workflowId: string;
     workflowName: string;
     nodes: Array<{
-      type: string;
-      name: string;
-      displayName: string;
-      description?: string;
-      trigger?: boolean;
-      params?: Record<string, any>;
-      parameters?: Record<string, any>;
-      stepData?: any;
-      workflowOrigin?: any;
+      type: string; name: string; displayName: string;
+      description?: string; trigger?: boolean; params?: Record<string, any>;
+      parameters?: Record<string, any>; stepData?: any; workflowOrigin?: any;
     }>;
     connections: Array<{ from: number; to: number }>;
   };
@@ -61,17 +59,16 @@ interface CiroPanelProps {
   canvasName?: string;
   onDataChange?: () => void;
   onClose: () => void;
+  onUnreadChange?: (count: number) => void;
 }
 
 // ── ICONS ──
 
-const IconClose = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>;
 const IconSend = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>;
 const IconChart = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>;
 const IconSparkle = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>;
 const IconAlert = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>;
 const IconFile = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>;
-const IconMenu = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>;
 const IconPlus = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>;
 const IconTrash = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>;
 const IconEdit = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>;
@@ -85,12 +82,12 @@ const IconArrowRight = () => <svg width="10" height="10" viewBox="0 0 24 24" fil
 // ═══════════════════════════════════════════════════════════════
 
 export default function CiroPanel({
-  userId, canvasId, activeTypeName, canvasName, onDataChange, onClose,
+  userId, canvasId, activeTypeName, canvasName,
+  onDataChange, onClose, onUnreadChange,
 }: CiroPanelProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isTyping, setIsTyping] = useState(false);
-  const [ciroStatus, setCiroStatus] = useState<string>('learning');
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -111,6 +108,20 @@ export default function CiroPanel({
       body: JSON.stringify({ userId, canvasId, ...payload }),
     }).then(r => r.json()).catch(() => ({ success: false })),
   [userId, canvasId]);
+
+  // ════════════════════════════════════════════════════════════
+  // 🧠 CIRO MIND — The cognitive hook
+  // ════════════════════════════════════════════════════════════
+
+  const {
+    mind, proactives, unreadCount,
+    dismissProactive, actOnProactive, expandScope, refreshMind,
+  } = useCiroMind(userId, canvasId, ciroApi);
+
+  // Expose unread count to parent (for badge on Ciro button)
+  useEffect(() => {
+    onUnreadChange?.(unreadCount);
+  }, [unreadCount, onUnreadChange]);
 
   // ── Persist message (fire-and-forget) ──
   const persistMessage = useCallback((
@@ -137,9 +148,9 @@ export default function CiroPanel({
     if (renamingId) renameInputRef.current?.focus();
   }, [renamingId]);
 
-  // ═══════════════════════════════════════════════════════════════
+  // ════════════════════════════════════════════════════════════
   // INITIAL LOAD
-  // ═══════════════════════════════════════════════════════════════
+  // ════════════════════════════════════════════════════════════
 
   useEffect(() => {
     if (hasLoadedRef.current || !userId || !canvasId) return;
@@ -154,15 +165,11 @@ export default function CiroPanel({
         if (hist.success && hist.messages?.length > 0) setMessages(hist.messages);
       }
     });
-
-    ciroApi({ action: 'awareness' }).then(d => {
-      if (d.success && d.awareness) setCiroStatus(d.awareness.status || 'learning');
-    });
   }, [userId, canvasId, ciroApi]);
 
-  // ═══════════════════════════════════════════════════════════════
+  // ════════════════════════════════════════════════════════════
   // SESSION MANAGEMENT
-  // ═══════════════════════════════════════════════════════════════
+  // ════════════════════════════════════════════════════════════
 
   const createSession = useCallback(async () => {
     const d = await ciroApi({ action: 'create_session' });
@@ -188,7 +195,6 @@ export default function CiroPanel({
     const remaining = sessions.filter(s => s.id !== sessionId);
     await ciroApi({ action: 'delete_session', sessionId });
     setSessions(remaining);
-
     if (sessionId === activeSessionId) {
       if (remaining.length > 0) {
         setActiveSessionId(remaining[0].id);
@@ -202,27 +208,23 @@ export default function CiroPanel({
   }, [activeSessionId, sessions, ciroApi]);
 
   const startRename = useCallback((s: ChatSession) => {
-    setRenamingId(s.id);
-    setRenameValue(s.title);
+    setRenamingId(s.id); setRenameValue(s.title);
   }, []);
 
   const confirmRename = useCallback(async () => {
     if (!renamingId || !renameValue.trim()) { setRenamingId(null); return; }
     await ciroApi({ action: 'rename_session', sessionId: renamingId, title: renameValue.trim() });
-    setSessions(prev => prev.map(s =>
-      s.id === renamingId ? { ...s, title: renameValue.trim() } : s
-    ));
+    setSessions(prev => prev.map(s => s.id === renamingId ? { ...s, title: renameValue.trim() } : s));
     setRenamingId(null);
   }, [renamingId, renameValue, ciroApi]);
 
-  // ═══════════════════════════════════════════════════════════════
+  // ════════════════════════════════════════════════════════════
   // SEND MESSAGE
-  // ═══════════════════════════════════════════════════════════════
+  // ════════════════════════════════════════════════════════════
 
   const sendMessage = useCallback(async (text: string) => {
     if (!text.trim() || isTyping) return;
 
-    // Auto-create session if none
     let sid = activeSessionId;
     if (!sid) {
       const d = await ciroApi({ action: 'create_session' });
@@ -261,6 +263,7 @@ export default function CiroPanel({
       const ct = res.headers.get('content-type') || '';
 
       if (ct.includes('text/plain') && res.body) {
+        // ── Streaming response ──
         setMessages(prev => [...prev, {
           id: ciroMsgId, role: 'ciro', content: '', timestamp: new Date().toISOString(),
         }]);
@@ -278,17 +281,19 @@ export default function CiroPanel({
         }
         if (acc.trim()) {
           persistMessage('ciro', acc.trim());
-          // Update session title hint in local state
           if (sessions.length > 0 && sid) {
             setSessions(prev => prev.map(s =>
               s.id === sid ? { ...s, messageCount: s.messageCount + 2 } : s
             ));
           }
+          // Refresh mind after Ciro responds (non-blocking)
+          refreshMind().catch(() => {});
         } else {
           setMessages(prev => prev.map(m => m.id === ciroMsgId
             ? { ...m, content: 'No pude generar una respuesta.' } : m));
         }
       } else {
+        // ── JSON response (action result) ──
         const data = await res.json();
         if (data.success && data.response) {
           setMessages(prev => [...prev, {
@@ -301,11 +306,14 @@ export default function CiroPanel({
             ...(data.actionExecuted ? { actionExecuted: data.actionExecuted } : {}),
             ...(data.workflowArtifact ? { workflowArtifact: data.workflowArtifact } : {}),
           });
-          if (data.actionExecuted?.success) onDataChange?.();
+          if (data.actionExecuted?.success) {
+            onDataChange?.();
+            refreshMind().catch(() => {});
+          }
         } else {
           setMessages(prev => [...prev, {
             id: `err-${Date.now()}`, role: 'ciro',
-            content: data.error || 'Error. Intenta de nuevo.', timestamp: new Date().toISOString(),
+            content: data.error || 'Error. Try again.', timestamp: new Date().toISOString(),
           }]);
         }
       }
@@ -317,54 +325,119 @@ export default function CiroPanel({
     } finally {
       setIsTyping(false);
     }
-  }, [messages, isTyping, userId, canvasId, activeTypeName, onDataChange, activeSessionId, persistMessage, ciroApi, sessions]);
+  }, [messages, isTyping, userId, canvasId, activeTypeName, onDataChange,
+      activeSessionId, persistMessage, ciroApi, sessions, refreshMind]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(inputValue); }
   }, [inputValue, sendMessage]);
 
-  // ── Derived ──
-  const isLearning = ciroStatus === 'learning';
-  const headerSubtitle = useMemo(() => {
-    if (!activeTypeName) {
-      return { learning: 'Learning…', assisting: 'Ready', driving: 'Active', autonomous: 'Auto' }[ciroStatus] || 'Online';
+  // ── Proactive action handler (sends choice as message) ──
+  const handleProactiveAct = useCallback((id: string, choice?: string) => {
+    actOnProactive(id, choice, sendMessage);
+  }, [actOnProactive, sendMessage]);
+
+  // ── Check if message is "recent" (last 3 ciro messages) ──
+  const recentCiroIds = useMemo(() => {
+    return messages
+      .filter(m => m.role === 'ciro')
+      .slice(-3)
+      .map(m => m.id);
+  }, [messages]);
+
+  // ── Active investigation for input context ──
+  const activeInvestigation = useMemo(() =>
+    mind.investigations.find(i => i.status === 'in_progress'),
+  [mind.investigations]);
+
+  // ════════════════════════════════════════════════════════════
+  // MIND-AWARE WELCOME
+  // ════════════════════════════════════════════════════════════
+
+  const welcomeContent = useMemo(() => {
+    if (!mind.loaded) return null;
+
+    // Priority 1: Active investigation
+    const activeInv = mind.investigations.find(i =>
+      i.status === 'planned' || i.status === 'in_progress',
+    );
+    if (activeInv) {
+      return {
+        title: activeInv.status === 'in_progress'
+          ? `Step ${activeInv.stepsDone} of ${activeInv.stepsTotal}`
+          : 'Investigation ready',
+        description: activeInv.question,
+        actions: [
+          { label: 'Continue investigation ▶', message: activeInv.nextStep
+            ? `Continue investigation: ${activeInv.nextStep.description}`
+            : 'Continue the investigation' },
+          { label: 'Start fresh', message: '' },
+        ],
+      };
     }
-    const p = [`Observando ${activeTypeName}`, `En el pulso de ${activeTypeName}`, `Analizando ${activeTypeName}`, `Conectado a ${activeTypeName}`];
-    return p[Math.floor(Math.random() * p.length)];
-  }, [activeTypeName, ciroStatus]);
 
-  const welcomeGreeting = useMemo(() => {
-    const g = ['¿Qué tienes en mente?', '¿En qué puedo ayudarte?', '¿Qué quieres descubrir?', 'Cuéntame, ¿qué necesitas?'];
-    return g[Math.floor(Math.random() * g.length)];
-  }, []);
+    // Priority 2: Active hypothesis
+    const activeHyp = mind.hypotheses.find(h => h.status === 'active');
+    if (activeHyp) {
+      return {
+        title: 'I have a theory',
+        description: activeHyp.statement,
+        actions: [
+          { label: 'Explore hypothesis ▶', message: `Explore the hypothesis: ${activeHyp.statement}` },
+          { label: 'Ask something else', message: '' },
+        ],
+      };
+    }
 
-  // ═══════════════════════════════════════════════════════════════
+    // Priority 3: Urgent concerns
+    if (mind.concerns.length > 0) {
+      return {
+        title: `${mind.concerns.length} situation${mind.concerns.length !== 1 ? 's' : ''} worth reviewing`,
+        description: mind.concerns[0],
+        actions: [
+          { label: 'Review concerns', message: 'What are the current concerns in my data?' },
+          { label: 'Ask something else', message: '' },
+        ],
+      };
+    }
+
+    // Priority 4: Opportunities
+    if (mind.opportunities.length > 0) {
+      return {
+        title: 'Opportunities detected',
+        description: mind.opportunities[0],
+        actions: [
+          { label: 'Show opportunities', message: 'What opportunities have you detected?' },
+          { label: 'Ask something else', message: '' },
+        ],
+      };
+    }
+
+    return null; // Fall back to default welcome
+  }, [mind]);
+
+  // ════════════════════════════════════════════════════════════
   // RENDER
-  // ═══════════════════════════════════════════════════════════════
+  // ════════════════════════════════════════════════════════════
 
   return (
     <div className={styles.sidebar}>
-      {/* Header */}
-      <div className={styles.header}>
-        <div className={styles.headerLeft}>
-          <button className={styles.menuBtn} onClick={() => setShowSidebar(!showSidebar)} title="Chats">
-            <IconMenu />
-          </button>
-          <div className={styles.headerInfo}>
-            <span className={styles.headerName}>{activeTypeName ? `Ciro · ${activeTypeName}` : 'Ciro'}</span>
-            <span className={styles.headerStatus}>
-              <span className={`${styles.statusDot} ${isLearning ? styles.statusDotLearning : ''}`} />
-              {headerSubtitle}
-            </span>
-          </div>
-        </div>
-        <div className={styles.headerRight}>
-          <button className={styles.newChatBtn} onClick={createSession} title="New chat"><IconPlus /></button>
-          <button className={styles.closeBtn} onClick={onClose} title="Close"><IconClose /></button>
-        </div>
-      </div>
+      {/* ── CiroMindBar: ambient cognitive header ── */}
+      <CiroMindBar
+        mind={mind}
+        activeTypeName={activeTypeName}
+        showSidebar={showSidebar}
+        onToggleSidebar={() => setShowSidebar(!showSidebar)}
+        onCreateSession={createSession}
+        onClose={onClose}
+        onEntityClick={(name) => {
+          setInputValue(`Tell me about ${name}`);
+          inputRef.current?.focus();
+        }}
+        onNextStep={(desc) => sendMessage(`Continue: ${desc}`)}
+      />
 
-      {/* Session Sidebar */}
+      {/* ── Session Sidebar ── */}
       {showSidebar && (
         <>
           <div className={styles.sidebarOverlay} onClick={() => setShowSidebar(false)} />
@@ -421,28 +494,54 @@ export default function CiroPanel({
         </>
       )}
 
-      {/* Messages or Welcome */}
+      {/* ── Messages or Mind-Aware Welcome ── */}
       {messages.length === 0 ? (
         <div className={styles.welcome}>
           <div className={styles.welcomeAvatar}>C</div>
           <div className={styles.welcomeTitle}>
-            {activeTypeName ? `Ciro en el universo de ${activeTypeName}` : canvasName ? `Ciro — ${canvasName}` : 'Ciro'}
+            {activeTypeName ? `Ciro · ${activeTypeName}` : canvasName ? `Ciro — ${canvasName}` : 'Ciro'}
           </div>
-          <div className={styles.welcomeDesc}>{welcomeGreeting}</div>
-          <div className={styles.welcomeActions}>
-            <button className={styles.welcomeBtn} onClick={() => sendMessage('¿Cómo están mis datos?')}>
-              <span className={styles.welcomeBtnIcon}><IconChart /></span>How is my data doing?
-            </button>
-            <button className={styles.welcomeBtn} onClick={() => sendMessage('¿Qué debería hacer ahora?')}>
-              <span className={styles.welcomeBtnIcon}><IconSparkle /></span>What should I do next?
-            </button>
-            <button className={styles.welcomeBtn} onClick={() => sendMessage('¿Hay algún problema que deba atender?')}>
-              <span className={styles.welcomeBtnIcon}><IconAlert /></span>Any issues I should address?
-            </button>
-            <button className={styles.welcomeBtn} onClick={() => sendMessage('Genera un informe de mis datos')}>
-              <span className={styles.welcomeBtnIcon}><IconFile /></span>Generate a data report
-            </button>
-          </div>
+
+          {/* Mind-aware welcome */}
+          {welcomeContent ? (
+            <div className={styles.welcomeMindSection}>
+              <div className={styles.welcomeMindTitle}>{welcomeContent.title}</div>
+              <div className={styles.welcomeMindDesc}>{welcomeContent.description}</div>
+              <div className={styles.welcomeMindActions}>
+                {welcomeContent.actions.map((a, i) => (
+                  <button
+                    key={i}
+                    className={`${styles.welcomeBtn} ${i === 0 ? styles.welcomeBtnPrimary : ''}`}
+                    onClick={() => a.message ? sendMessage(a.message) : createSession()}
+                  >
+                    {a.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className={styles.welcomeDesc}>
+                {mind.loaded && mind.understanding.domainModel
+                  ? mind.understanding.domainModel
+                  : '¿Qué tienes en mente?'}
+              </div>
+              <div className={styles.welcomeActions}>
+                <button className={styles.welcomeBtn} onClick={() => sendMessage('¿Cómo están mis datos?')}>
+                  <span className={styles.welcomeBtnIcon}><IconChart /></span>How is my data?
+                </button>
+                <button className={styles.welcomeBtn} onClick={() => sendMessage('¿Qué debería hacer ahora?')}>
+                  <span className={styles.welcomeBtnIcon}><IconSparkle /></span>What should I do next?
+                </button>
+                <button className={styles.welcomeBtn} onClick={() => sendMessage('¿Hay algún problema que deba atender?')}>
+                  <span className={styles.welcomeBtnIcon}><IconAlert /></span>Any issues to address?
+                </button>
+                <button className={styles.welcomeBtn} onClick={() => sendMessage('Genera un informe de mis datos')}>
+                  <span className={styles.welcomeBtnIcon}><IconFile /></span>Generate a data report
+                </button>
+              </div>
+            </>
+          )}
         </div>
       ) : (
         <div className={styles.messages}>
@@ -455,6 +554,17 @@ export default function CiroPanel({
                 <div className={`${styles.msgBubble} ${msg.role === 'ciro' ? styles.msgBubbleCiro : styles.msgBubbleUser}`}>
                   {msg.content}
                 </div>
+
+                {/* 🧠 Inline cognitive cards — only on recent Ciro messages */}
+                {msg.role === 'ciro' && recentCiroIds.includes(msg.id) && (
+                  <CiroInlineCards
+                    messageContent={msg.content}
+                    mind={mind}
+                    onSendMessage={sendMessage}
+                    onExpandScope={expandScope}
+                  />
+                )}
+
                 {msg.choices && msg.choices.length > 0 && (
                   <div className={styles.choices}>
                     {msg.choices.map(c => (
@@ -475,7 +585,6 @@ export default function CiroPanel({
                       e.dataTransfer.setData('application/n8n-node-data', dragData);
                       e.dataTransfer.setData('text/plain', dragData);
                       e.dataTransfer.effectAllowed = 'copy';
-                      e.dataTransfer.dropEffect = 'copy';
                     }}
                   >
                     <div className={styles.artifactHeader}>
@@ -507,15 +616,46 @@ export default function CiroPanel({
           {isTyping && (
             <div className={styles.typing}>
               <div className={`${styles.msgAvatar} ${styles.msgAvatarCiro}`}>C</div>
-              <div className={styles.typingDots}><span className={styles.typingDot}/><span className={styles.typingDot}/><span className={styles.typingDot}/></div>
+              <div className={styles.typingDots}>
+                <span className={styles.typingDot}/>
+                <span className={styles.typingDot}/>
+                <span className={styles.typingDot}/>
+              </div>
             </div>
           )}
           <div ref={messagesEndRef} />
         </div>
       )}
 
-      {/* Input */}
+      {/* ── Proactive Stack (between messages and input) ── */}
+      {proactives.length > 0 && (
+        <CiroProactiveStack
+          proactives={proactives}
+          onDismiss={dismissProactive}
+          onAct={handleProactiveAct}
+          onSendMessage={sendMessage}
+        />
+      )}
+
+      {/* ── Input Area ── */}
       <div className={styles.inputArea}>
+        {/* Investigation context strip */}
+        {activeInvestigation && (
+          <div className={styles.inputContext}>
+            <span className={styles.inputContextIcon}>🔍</span>
+            <span className={styles.inputContextText}>{activeInvestigation.question}</span>
+            {activeInvestigation.nextStep && (
+              <button
+                className={styles.inputContextBtn}
+                onClick={() => sendMessage(
+                  `Continue investigation: ${activeInvestigation.nextStep!.description}`
+                )}
+              >
+                Next step ▶
+              </button>
+            )}
+          </div>
+        )}
         <div className={styles.inputWrap}>
           <textarea
             ref={inputRef}

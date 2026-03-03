@@ -41,7 +41,7 @@ import { draftCommunication } from './draft-communication';
 import { evaluateDataQuality } from './evaluate-data-quality';
 import { proposeNextAction } from './propose-next-action';
 import { gapAnalysis } from './gap-analysis';
-import { updateIntent } from './update-intent';
+
 
 // ════════════════════════════════════════════════════════════════
 // REGISTER EXECUTORS
@@ -85,8 +85,7 @@ WorkspaceRegistry.registerExecutor('workspace.meta.evaluate_data_quality', evalu
 WorkspaceRegistry.registerExecutor('workspace.meta.propose_next_action', proposeNextAction);
 WorkspaceRegistry.registerExecutor('workspace.meta.gap_analysis', gapAnalysis);
 
-// Meta → Intent
-WorkspaceRegistry.registerExecutor('workspace.meta.update_intent', updateIntent);
+
 
 // ════════════════════════════════════════════════════════════════
 // STATUS

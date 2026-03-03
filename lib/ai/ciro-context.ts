@@ -1,25 +1,30 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/ai/ciro-context.ts — Ciro's Eyes
+// lib/ai/ciro-context.ts — Ciro's Eyes v5.0
+// ═══════════════════════════════════════════════════════════════════
 //
-// Builds the complete context that Ciro needs to understand:
-//   1. What evaluation are we discussing?
-//   2. What types/data are affected? (full schema, anomalies, etc.)
-//   3. What capabilities does the platform have?
-//   4. What is the current workflow draft?
+// v5.0: Intent absorbed into CiroMind.
 //
-// This is NOT a prompt — it's structured context that the agent
-// layer formats differently for Gemini (conversation) vs Claude
-// (workflow editing).
+// REMOVED:
+//   - `intent` parameter from buildCanvasLevelContext()
+//   - All references to the separate intent model
+//
+// The mind IS the intent now. Title and domain reasoning come from
+// mind.understanding.domainModel instead of intent.primaryGoal.
+//
+// This module builds the structured context that Ciro's cognitive
+// core uses to reason. It answers three questions:
+//
+//   1. What entities exist and how do they relate? → <world>
+//   2. What's happening right now? → <situation>
+//   3. What can Ciro do about it? → <available_actions>
+//
+// CiroMind is rendered separately (renderMindForPrompt in
+// ciro-mind.ts) and prepended by route.ts — this module
+// handles the world/situation/actions layers.
+//
 // ═══════════════════════════════════════════════════════════════════
 
-import type {
-  CanvasIntelligence,
-  TypeIntelligence,
-  AnomalyProfile,
-  PropertyProfile,
-  SegmentProfile,
-  LinkPatternProfile,
-} from '@/lib/neo4j/canvas-intelligence';
+import type { CiroMind } from '@/lib/ai/ciro-mind';
 
 // ============================================================================
 // TYPES
@@ -40,16 +45,13 @@ export interface CiroContext {
   /** Deep data about affected types */
   typeProfiles: TypeProfile[];
 
-  /** ALL available capabilities — organized by domain */
+  /** What Ciro CAN DO */
   capabilities: CapabilityManifest;
 
-  /** Current workflow draft */
-  workflow: {
-    steps: WorkflowStepContext[];
-    fullyAutomatable: boolean;
-  };
+  /** Active workflow (if any) */
+  workflow: { steps: WorkflowStepContext[]; fullyAutomatable: boolean };
 
-  /** Canvas narrative — domain understanding */
+  /** AI-generated narratives */
   narrative: {
     identity: string;
     state: string;
@@ -95,12 +97,9 @@ export interface TypeProfile {
 }
 
 export interface CapabilityManifest {
-  /** Total counts */
   totalDomains: number;
   totalNodes: number;
   totalActions: number;
-
-  /** All domains with their tools */
   domains: DomainCapability[];
 }
 
@@ -137,105 +136,169 @@ export interface WorkflowStepContext {
 }
 
 // ============================================================================
-// BUILD CONTEXT
+// BUILD CONTEXT — Evaluation-level (for eval chat)
 // ============================================================================
 
-/**
- * Build the complete context Ciro needs.
- *
- * @param evaluation — The evaluation from Neo4j
- * @param intel — Live canvas intelligence
- * @param currentWorkflow — The workflow draft from the frontend
- */
 export async function buildCiroContext(
-  evaluation: {
-    id: string;
-    level: string;
-    title: string;
-    insight: string;
-    reasoning: string;
-    patternName: string;
-    suggestedActions: any[];
-  },
-  intel: CanvasIntelligence,
-  currentWorkflow: { steps: WorkflowStepContext[]; fullyAutomatable: boolean },
+  evalId: string,
+  userId: string,
 ): Promise<CiroContext> {
-  // 1. Identify affected types from evaluation
-  const affectedTypes = extractAffectedTypes(evaluation, intel);
+  const { neo4jQuery } = await import('@/lib/db/neo4j');
+  const { buildLiveContext } = await import('@/lib/neo4j/canvas-intelligence');
 
-  // 2. Build deep profiles for affected types
-  const typeProfiles = affectedTypes.map(typeName =>
-    buildTypeProfile(typeName, intel)
+  const evalResult = await neo4jQuery<any>(
+    `MATCH (e:Evaluation {id: $evalId, userId: $userId})
+     OPTIONAL MATCH (e)-[:GENERATED_BY]->(l:Lens)-[:LENS_FOCUS]->(ot:ObjectType)
+     RETURN e.title AS title, e.insight AS insight, e.reasoning AS reasoning,
+            e.patternName AS patternName, e.level AS level,
+            collect(DISTINCT ot.name) AS focusTypes`,
+    { evalId, userId },
+    'READ',
   );
 
-  // 3. Resolve ALL capabilities
+  if (evalResult.length === 0) {
+    return {
+      evaluation: { id: evalId, level: 'unknown', title: '', insight: '', reasoning: '', patternName: '', affectedTypes: [] },
+      typeProfiles: [],
+      capabilities: { totalDomains: 0, totalNodes: 0, totalActions: 0, domains: [] },
+      workflow: { steps: [], fullyAutomatable: false },
+      narrative: { identity: '', state: '', topology: '', intelligence: '' },
+    };
+  }
+
+  const row = evalResult[0];
+  const lensResult = await neo4jQuery<any>(
+    `MATCH (e:Evaluation {id: $evalId})-[:GENERATED_BY]->(l:Lens)
+     RETURN l.canvasId AS canvasId`,
+    { evalId },
+    'READ',
+  );
+
+  const canvasId = lensResult[0]?.canvasId;
+  let intel: any = null;
+  if (canvasId) {
+    try {
+      intel = await buildLiveContext(userId, canvasId);
+    } catch {}
+  }
+
+  const evaluation = {
+    id: evalId,
+    level: row.level || 'type',
+    title: row.title || '',
+    insight: row.insight || '',
+    reasoning: row.reasoning || '',
+    patternName: row.patternName || '',
+    affectedTypes: intel ? extractAffectedTypes(
+      { ...row, suggestedActions: [] }, intel,
+    ) : row.focusTypes || [],
+  };
+
+  const typeProfiles = evaluation.affectedTypes.map((name: string) =>
+    intel ? buildTypeProfile(name, intel) : emptyTypeProfile(name),
+  );
+
   const capabilities = await resolveAllCapabilities();
 
   return {
-    evaluation: {
-      id: evaluation.id,
-      level: evaluation.level,
-      title: evaluation.title,
-      insight: evaluation.insight,
-      reasoning: evaluation.reasoning || '',
-      patternName: evaluation.patternName,
-      affectedTypes,
-    },
+    evaluation,
     typeProfiles,
     capabilities,
-    workflow: currentWorkflow,
-    narrative: {
-      identity: intel.narrative.identity,
-      state: intel.narrative.state,
-      topology: intel.narrative.topology,
-      intelligence: intel.narrative.intelligence,
-      drift: (intel.narrative as any).drift || undefined,
-    },
+    workflow: { steps: [], fullyAutomatable: false },
+    narrative: intel?.narrative || { identity: '', state: '', topology: '', intelligence: '' },
   };
 }
 
 // ============================================================================
-// CANVAS-LEVEL CONTEXT — For the main Ciro chat (no evaluation needed)
+// BUILD CONTEXT — Canvas-level (mind-aware)
 // ============================================================================
 
 /**
- * Build a CiroContext for the canvas-level chat.
- * Unlike buildCiroContext, this doesn't require an evaluation.
- * It uses the full organism state + intent to create a rich context.
+ * Build CiroContext for canvas-level chat.
+ *
+ * v5.0: Intent parameter removed. The synthetic evaluation's title and
+ * reasoning are now derived from CiroMind.understanding.domainModel.
+ *
+ * If mind has a domainModel → that's the workspace title/goal.
+ * If no mind → generic "Canvas data workspace".
+ *
+ * This function builds the world/situation/actions layers.
  */
 export async function buildCanvasLevelContext(
   canvasId: string,
   userId: string,
   intel: any | null,
-  intent: any | null,
+  _intent: any | null,  // DEPRECATED — kept for signature compat, ignored
   activeTypeName?: string | null,
+  ciroMind?: CiroMind | null,
 ): Promise<CiroContext> {
-  // Build type profiles from ALL types (or focused type)
   const typeProfiles: TypeProfile[] = [];
-  if (intel?.types) {
-    for (const t of intel.types) {
-      if (activeTypeName && t.name !== activeTypeName && intel.types.length > 3) {
-        // If focused and many types, only include the focused one + summaries
-        continue;
+
+  if (intel?.types || intel?.scope?.types) {
+    // ── Determine which types get deep vs shallow profiles ──
+    const deepFocusSet = new Set<string>();
+    const types = intel.types || intel.scope?.types || [];
+    const allTypeNames = types.map((t: any) => t.name);
+
+    // 1. UI focus always gets deep profile
+    if (activeTypeName) {
+      deepFocusSet.add(activeTypeName);
+    }
+
+    // 2. Mind-driven focus: types with high attention weight
+    if (ciroMind) {
+      const weights = ciroMind.attention.attentionWeights;
+      for (const [name, weight] of Object.entries(weights)) {
+        if (weight >= 0.4 && allTypeNames.includes(name)) {
+          deepFocusSet.add(name);
+        }
       }
-      typeProfiles.push(buildTypeProfile(t.name, intel));
+      // Mind's primary entity always gets deep profile
+      if (ciroMind.attention.primaryEntity &&
+          allTypeNames.includes(ciroMind.attention.primaryEntity)) {
+        deepFocusSet.add(ciroMind.attention.primaryEntity);
+      }
+    }
+
+    // 3. If no mind and no focus, and few types: all get deep profiles
+    if (deepFocusSet.size === 0 && allTypeNames.length <= 4) {
+      for (const name of allTypeNames) deepFocusSet.add(name);
+    }
+
+    // 4. If still no deep focus, at least include focus-role types
+    if (deepFocusSet.size === 0 && intel.scope?.types) {
+      for (const t of intel.scope.types) {
+        if (t.role === 'focus') deepFocusSet.add(t.name);
+      }
+    }
+
+    // ── Build profiles ──
+    for (const t of types) {
+      if (deepFocusSet.has(t.name)) {
+        typeProfiles.push(buildTypeProfile(t.name, intel));
+      } else {
+        typeProfiles.push(buildLightTypeProfile(t.name, intel));
+      }
     }
   }
 
-  // Resolve capabilities
   const capabilities = await resolveAllCapabilities();
 
-  // Build a synthetic evaluation from the canvas state
+  // ── Derive title and reasoning from CiroMind, not intent ──
+  const domainModel = ciroMind?.understanding?.domainModel || '';
+  const entityCount = Object.keys(ciroMind?.understanding?.entitySemantics || {}).length;
+  const patternCount = ciroMind?.understanding?.knownPatterns?.length || 0;
+
   const syntheticEvaluation = {
     id: `canvas-${canvasId}`,
     level: 'canvas',
-    title: intent?.primaryGoal || 'Canvas data workspace',
+    title: domainModel || 'Canvas data workspace',
     insight: intel?.narrative?.intelligence || 'Data loaded and ready for analysis.',
-    reasoning: intent
-      ? `User's goal: ${intent.primaryGoal}. Domain: ${intent.domainContext || 'not specified'}. Confidence: ${Math.round((intent.confidenceLevel || 0) * 100)}%.`
+    reasoning: domainModel
+      ? `Domain: ${domainModel}. ${entityCount} entities understood. ${patternCount} patterns detected.`
       : '',
     patternName: 'canvas_overview',
-    affectedTypes: intel?.types?.map((t: any) => t.name) || [],
+    affectedTypes: (intel?.types || intel?.scope?.types || []).map((t: any) => t.name),
   };
 
   return {
@@ -260,12 +323,14 @@ export async function buildCanvasLevelContext(
 /**
  * Render the CiroContext into a structured prompt string.
  *
- * THREE SECTIONS — each answers a different question:
- *   <world>     — What entities exist, how they relate, what's their domain meaning
- *   <situation> — What's happening right now, risks, opportunities, events
- *   <actions>   — What Ciro can DO about it — tools, transformations, generators
+ * THREE SECTIONS:
+ *   <world>     — What entities exist, relationships, domain meaning
+ *   <situation> — What's happening right now, risks, opportunities
+ *   <available_actions> — What Ciro can DO
  *
- * NO schema language leaks through here. Everything is in domain terms.
+ * Note: <ciro_mind> is NOT rendered here — it's prepended by route.ts
+ * from renderMindForPrompt(). This keeps the rendering pipeline clean:
+ *   route.ts: <ciro_mind> + renderContextForAI() → full prompt context
  */
 export function renderContextForAI(ctx: CiroContext): string {
   const sections: string[] = [];
@@ -275,7 +340,6 @@ export function renderContextForAI(ctx: CiroContext): string {
   sections.push(ctx.narrative.identity);
   if (ctx.narrative.topology) sections.push(ctx.narrative.topology);
 
-  // Entity descriptions — synthesis is AI-generated domain language (the gold)
   for (const tp of ctx.typeProfiles) {
     if (tp.synthesis) {
       sections.push(`${tp.name} (${tp.totalObjects.toLocaleString()} records): ${tp.synthesis}`);
@@ -283,7 +347,7 @@ export function renderContextForAI(ctx: CiroContext): string {
       sections.push(`${tp.name}: ${tp.totalObjects.toLocaleString()} records.`);
     }
 
-    // Segments as meaningful real-world groups (skip empty ones)
+    // Segments as meaningful real-world groups
     const nonEmptySegs = tp.segments.filter(s => s.count > 0);
     if (nonEmptySegs.length > 0) {
       const segParts = nonEmptySegs.map(s =>
@@ -292,7 +356,18 @@ export function renderContextForAI(ctx: CiroContext): string {
       sections.push(`Groups within ${tp.name}: ${segParts.join(', ')}.`);
     }
 
-    // Connections as real-world relationships
+    // Schema detail — only for deep profiles (those with columns)
+    if (tp.schema.columns.length > 0) {
+      const lowCompleteness = tp.schema.columns
+        .filter(c => c.completeness < 0.7)
+        .map(c => `${c.name} (${(c.completeness * 100).toFixed(0)}%)`)
+        .slice(0, 5);
+      if (lowCompleteness.length > 0) {
+        sections.push(`${tp.name} fields with gaps: ${lowCompleteness.join(', ')}.`);
+      }
+    }
+
+    // Connections
     const rels: string[] = [];
     for (const r of tp.relationships.outgoing) rels.push(`relates to ${r.target}`);
     for (const r of tp.relationships.incoming) rels.push(`connected from ${r.source}`);
@@ -301,8 +376,6 @@ export function renderContextForAI(ctx: CiroContext): string {
   sections.push('</world>');
 
   // ── SITUATION — What's happening right now? ──
-  // narrative.state has translated risks via translateAnomaly()
-  // narrative.intelligence has population dynamics + improvement opportunities (no synthesis)
   sections.push('<situation>');
   sections.push(ctx.narrative.state);
   if (ctx.narrative.drift && !ctx.narrative.drift.includes('stable')) {
@@ -312,13 +385,24 @@ export function renderContextForAI(ctx: CiroContext): string {
     sections.push(ctx.narrative.intelligence);
   }
 
-  // Current evaluation context (if any — adds fresh per-request insight)
+  // Per-type anomalies — concrete, actionable
+  for (const tp of ctx.typeProfiles) {
+    if (tp.anomalies.length > 0) {
+      const anomSummary = tp.anomalies
+        .slice(0, 4)
+        .map(a => `${a.description || a.type} (${a.severity})`)
+        .join('; ');
+      sections.push(`${tp.name} issues: ${anomSummary}.`);
+    }
+  }
+
+  // Current evaluation context (if fresh insight exists)
   if (ctx.evaluation.insight && ctx.evaluation.insight !== 'Data loaded and ready for analysis.') {
     sections.push(ctx.evaluation.insight);
   }
   sections.push('</situation>');
 
-  // ── ACTIONS — What can Ciro DO about all this? ──
+  // ── ACTIONS — What can Ciro DO? ──
   sections.push('<available_actions>');
   sections.push(`You have workspace tools to act on this data directly:`);
   sections.push(`ANALYZE: distributions, trends, correlations, audits, relationship maps — understand what the data is telling you.`);
@@ -344,73 +428,46 @@ export function renderContextForAI(ctx: CiroContext): string {
 }
 
 // ============================================================================
-// INTERNAL HELPERS
+// INTERNAL: Type Profile Builders
 // ============================================================================
 
-/** Extract type names affected by this evaluation */
-function extractAffectedTypes(
-  evaluation: { patternName: string; title: string; insight: string; suggestedActions: any[] },
-  intel: CanvasIntelligence,
-): string[] {
-  const names = new Set<string>();
-
-  // Parse from pattern name: "health_critical__Technology" → "Technology"
-  const parts = evaluation.patternName.split('__');
-  if (parts.length > 1 && parts[1] !== 'global') {
-    names.add(parts[1]);
-  }
-
-  // Also check if type names appear in title/insight
-  for (const t of intel.scope.types) {
-    if (
-      evaluation.title.includes(t.name) ||
-      evaluation.insight.includes(t.name)
-    ) {
-      names.add(t.name);
-    }
-  }
-
-  // If still empty, include all types
-  if (names.size === 0) {
-    for (const t of intel.scope.types) {
-      names.add(t.name);
-    }
-  }
-
-  return Array.from(names);
-}
-
-/** Build a deep profile for a single type */
+/**
+ * Build a DEEP profile for a type: full schema, anomalies, segments, rels.
+ * Used for types Ciro is focused on (high attention weight or UI focus).
+ *
+ * NOTE: `intel` is typed as `any` because CanvasIntelligence may nest data
+ * under `scope` or at the top level depending on the version. The defensive
+ * fallback pattern (`intel.X || intel.scope?.X`) handles both shapes.
+ */
 function buildTypeProfile(
   typeName: string,
-  intel: CanvasIntelligence,
+  intel: any,
 ): TypeProfile {
-  const type = intel.scope.types.find(t => t.name === typeName);
+  const types = intel.types || intel.scope?.types || [];
+  const type = types.find((t: any) => t.name === typeName);
+  const properties = (intel.properties || intel.scope?.properties || [])
+    .filter((p: any) => p.parentTypeName === typeName);
+  const anomalies = (intel.anomalies || intel.scope?.anomalies || [])
+    .filter((a: any) => a.parentTypeName === typeName);
+  const segments = (intel.segments || intel.scope?.segments || [])
+    .filter((s: any) => s.parentTypeName === typeName);
 
-  // Properties for this type
-  const properties = intel.scope.properties.filter(p => p.parentTypeName === typeName);
+  const linkPatterns = intel.linkPatterns || intel.scope?.linkPatterns || [];
+  const relationships = intel.relationships || intel.scope?.relationships || [];
 
-  // Anomalies for this type
-  const anomalies = intel.scope.anomalies.filter(a => a.parentTypeName === typeName);
+  const outgoing = linkPatterns
+    .filter((lp: any) => lp.sourceName === typeName)
+    .map((lp: any) => ({ target: lp.targetName, type: lp.linkType, coverage: lp.coverage }));
 
-  // Segments for this type
-  const segments = intel.scope.segments.filter(s => s.parentTypeName === typeName);
+  const incoming = linkPatterns
+    .filter((lp: any) => lp.targetName === typeName)
+    .map((lp: any) => ({ source: lp.sourceName, type: lp.linkType, coverage: lp.coverage }));
 
-  // Link patterns for this type
-  const outgoing = intel.scope.linkPatterns
-    .filter(lp => lp.sourceName === typeName)
-    .map(lp => ({ target: lp.targetName, type: lp.linkType, coverage: lp.coverage }));
-
-  const incoming = intel.scope.linkPatterns
-    .filter(lp => lp.targetName === typeName)
-    .map(lp => ({ source: lp.sourceName, type: lp.linkType, coverage: lp.coverage }));
-
-  // Also add relationship edges
-  for (const r of intel.scope.relationships) {
-    if (r.sourceName === typeName && !outgoing.find(o => o.target === r.targetName && o.type === r.type)) {
+  for (const r of relationships) {
+    if (r.sourceName === typeName && !outgoing.find((o: any) => o.target === r.targetName && o.type === r.type)) {
       outgoing.push({ target: r.targetName, type: r.type, coverage: 1 });
     }
-    if (r.targetName === typeName && !incoming.find(i => i.source === r.sourceName && i.type === r.type)) {
+    if (r.targetName === typeName && !incoming.find((i: any) => i.source === r.sourceName && i.type === r.type)) {
       incoming.push({ source: r.sourceName, type: r.type, coverage: 1 });
     }
   }
@@ -423,14 +480,14 @@ function buildTypeProfile(
     schema: {
       primaryKey: type?.schemaDigest?.primaryKey || null,
       foreignKeys: type?.schemaDigest?.foreignKeys || [],
-      columns: properties.map(p => ({
+      columns: properties.map((p: any) => ({
         name: p.name,
         type: p.dataType,
         role: p.role,
         completeness: p.completeness,
       })),
     },
-    anomalies: anomalies.map(a => ({
+    anomalies: anomalies.map((a: any) => ({
       type: a.anomalyType,
       severity: a.severity,
       description: a.description,
@@ -438,7 +495,7 @@ function buildTypeProfile(
       expected: a.expected,
       actual: a.actual,
     })),
-    segments: segments.map(s => ({
+    segments: segments.map((s: any) => ({
       name: s.name,
       count: s.memberCount,
       percentage: s.percentage,
@@ -448,7 +505,108 @@ function buildTypeProfile(
   };
 }
 
-/** Resolve ALL capabilities from Neo4j — the full manifest */
+/**
+ * Build a LIGHT profile for a type: totals, synthesis, anomaly count, rels.
+ * NO columns, NO full anomaly details, NO segment details.
+ * Used for types Ciro is peripherally aware of (low attention weight).
+ *
+ * NOTE: `intel` is typed as `any` — see buildTypeProfile note.
+ */
+function buildLightTypeProfile(
+  typeName: string,
+  intel: any,
+): TypeProfile {
+  const types = intel.types || intel.scope?.types || [];
+  const type = types.find((t: any) => t.name === typeName);
+  const allAnomalies = intel.anomalies || intel.scope?.anomalies || [];
+  const allSegments = intel.segments || intel.scope?.segments || [];
+
+  const anomalyCount = allAnomalies.filter((a: any) => a.parentTypeName === typeName).length;
+  const segmentCount = allSegments.filter((s: any) => s.parentTypeName === typeName).length;
+
+  // Only high-severity anomalies for light profiles
+  const criticalAnomalies = allAnomalies
+    .filter((a: any) => a.parentTypeName === typeName && (a.severity === 'critical' || a.severity === 'high'))
+    .slice(0, 2);
+
+  const linkPatterns = intel.linkPatterns || intel.scope?.linkPatterns || [];
+  const relationships = intel.relationships || intel.scope?.relationships || [];
+
+  const outgoing = linkPatterns
+    .filter((lp: any) => lp.sourceName === typeName)
+    .map((lp: any) => ({ target: lp.targetName, type: lp.linkType, coverage: lp.coverage }));
+
+  const incoming = linkPatterns
+    .filter((lp: any) => lp.targetName === typeName)
+    .map((lp: any) => ({ source: lp.sourceName, type: lp.linkType, coverage: lp.coverage }));
+
+  for (const r of relationships) {
+    if (r.sourceName === typeName && !outgoing.find((o: any) => o.target === r.targetName)) {
+      outgoing.push({ target: r.targetName, type: r.type, coverage: 1 });
+    }
+    if (r.targetName === typeName && !incoming.find((i: any) => i.source === r.sourceName)) {
+      incoming.push({ source: r.sourceName, type: r.type, coverage: 1 });
+    }
+  }
+
+  return {
+    name: typeName,
+    role: type?.role || 'context',
+    totalObjects: type?.totalObjects || 0,
+    synthesis: type?.synthesis
+      ? `${type.synthesis} (${anomalyCount} anomalies, ${segmentCount} segments)`
+      : `${anomalyCount} anomalies, ${segmentCount} segments.`,
+    schema: {
+      primaryKey: type?.schemaDigest?.primaryKey || null,
+      foreignKeys: [],
+      columns: [], // No columns for light profiles
+    },
+    anomalies: criticalAnomalies.map((a: any) => ({
+      type: a.anomalyType,
+      severity: a.severity,
+      description: a.description,
+      metric: a.metric,
+      expected: a.expected,
+      actual: a.actual,
+    })),
+    segments: [], // No segment details for light profiles
+    relationships: { outgoing, incoming },
+  };
+}
+
+// ============================================================================
+// INTERNAL: Affected Type Extraction
+// ============================================================================
+
+function extractAffectedTypes(
+  evaluation: { patternName: string; title: string; insight: string; suggestedActions: any[] },
+  intel: any,
+): string[] {
+  const names = new Set<string>();
+
+  const parts = evaluation.patternName.split('__');
+  if (parts.length > 1 && parts[1] !== 'global') {
+    names.add(parts[1]);
+  }
+
+  const types = intel.types || intel.scope?.types || [];
+  for (const t of types) {
+    if (evaluation.title.includes(t.name) || evaluation.insight.includes(t.name)) {
+      names.add(t.name);
+    }
+  }
+
+  if (names.size === 0) {
+    for (const t of types) names.add(t.name);
+  }
+
+  return Array.from(names);
+}
+
+// ============================================================================
+// INTERNAL: Capability Resolution
+// ============================================================================
+
 async function resolveAllCapabilities(): Promise<CapabilityManifest> {
   const { neo4jQuery } = await import('@/lib/db/neo4j');
 
@@ -471,13 +629,11 @@ async function resolveAllCapabilities(): Promise<CapabilityManifest> {
     ORDER BY cd.name, nc.name, na.complexity
   `, {}, 'READ');
 
-  // Organize into domain → node → action tree
   const domainMap = new Map<string, DomainCapability>();
 
   for (const row of results) {
     if (!row.domainName) continue;
 
-    // Ensure domain exists
     if (!domainMap.has(row.domainName)) {
       domainMap.set(row.domainName, {
         name: row.domainName,
@@ -489,7 +645,6 @@ async function resolveAllCapabilities(): Promise<CapabilityManifest> {
 
     if (!row.nodeName) continue;
 
-    // Ensure node exists in domain
     let node = domain.nodes.find(n => n.name === row.nodeName);
     if (!node) {
       node = {
@@ -503,8 +658,6 @@ async function resolveAllCapabilities(): Promise<CapabilityManifest> {
     }
 
     if (!row.actionId) continue;
-
-    // Add action if not duplicate
     if (!node.actions.find(a => a.actionId === row.actionId)) {
       node.actions.push({
         actionId: row.actionId,
@@ -524,10 +677,22 @@ async function resolveAllCapabilities(): Promise<CapabilityManifest> {
     for (const n of d.nodes) totalActions += n.actions.length;
   }
 
+  return { totalDomains: domains.length, totalNodes, totalActions, domains };
+}
+
+// ============================================================================
+// HELPERS
+// ============================================================================
+
+function emptyTypeProfile(name: string): TypeProfile {
   return {
-    totalDomains: domains.length,
-    totalNodes,
-    totalActions,
-    domains,
+    name,
+    role: 'context',
+    totalObjects: 0,
+    synthesis: '',
+    schema: { primaryKey: null, foreignKeys: [], columns: [] },
+    anomalies: [],
+    segments: [],
+    relationships: { outgoing: [], incoming: [] },
   };
 }

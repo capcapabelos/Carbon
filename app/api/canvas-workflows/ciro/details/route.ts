@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { action, userId, canvasId, evalId, message, currentWorkflow, conversationHistory } = body;
+    const { action, userId, canvasId, evalId, message, conversationHistory } = body;
 
     if (!userId || !canvasId || !action) {
       return NextResponse.json(
@@ -49,11 +49,10 @@ export async function POST(req: NextRequest) {
 
         // Dynamic imports — only load when needed
         const { getEvaluationById } = await import('@/lib/neo4j/evaluation-store');
-        const { buildLiveContext } = await import('@/lib/neo4j/canvas-intelligence');
         const { buildCiroContext } = await import('@/lib/ai/ciro-context');
         const { processCiroMessage } = await import('@/lib/ai/ciro-agent');
 
-        // 1. Load the evaluation
+        // 1. Load the evaluation (validate it exists)
         const evaluation = await getEvaluationById(evalId);
         if (!evaluation) {
           return NextResponse.json(
@@ -62,55 +61,10 @@ export async function POST(req: NextRequest) {
           );
         }
 
-        // 2. Load live canvas intelligence
-        let intel;
-        try {
-          intel = await buildLiveContext(userId, canvasId);
-        } catch (err) {
-          console.error('[Ciro API] Failed to load canvas intelligence:', err);
-          return NextResponse.json({
-            success: false,
-            error: 'Failed to load canvas intelligence. Is the canvas organism active?',
-          }, { status: 500 });
-        }
+        // 2. Build full context (handles intel + capabilities internally)
+        const context = await buildCiroContext(evalId, userId);
 
-        if (!intel) {
-          return NextResponse.json({
-            success: false,
-            error: 'No intelligence available for this canvas. Activate a lens first.',
-          }, { status: 404 });
-        }
-
-        // 3. Build the workflow from frontend state (or from evaluation)
-        const workflow = currentWorkflow || {
-          steps: (evaluation.suggestedActions || []).map((a: any, i: number) => ({
-            id: `step_${i}`,
-            index: i,
-            actionId: a.actionId || '',
-            nodeName: a.nodeName || '',
-            description: a.description || '',
-            automatable: a.automatable ?? true,
-            domain: a.domain || '',
-          })),
-          fullyAutomatable: evaluation.automatable ?? false,
-        };
-
-        // 4. Build full context
-        const context = await buildCiroContext(
-          {
-            id: evaluation.id,
-            level: evaluation.level,
-            title: evaluation.title,
-            insight: evaluation.insight,
-            reasoning: evaluation.reasoning || '',
-            patternName: evaluation.patternName,
-            suggestedActions: evaluation.suggestedActions || [],
-          },
-          intel,
-          workflow,
-        );
-
-        // 5. Process message through Ciro's brain
+        // 3. Process message through Ciro's brain
         const ciroResponse = await processCiroMessage({
           message,
           context,

@@ -1,44 +1,40 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/neo4j/canvas-graph.ts — Canvas Organism Engine v1.0
+// lib/neo4j/canvas-graph.ts — Canvas Organism Engine v3.0
 // ═══════════════════════════════════════════════════════════════════
+//
+// v3.0: Unified Cognition paradigm.
 //
 // Each canvas instance is a living sub-organism in the graph.
 // It does NOT own data — it OBSERVES the digital twin through
 // :CANVAS_SCOPE edges that point to real twin nodes.
 //
-// When the twin evolves (health changes, anomalies appear, segments
-// shift), the canvas sees it immediately because scope edges are
-// pointers, not copies.
-//
-// The canvas accumulates its own intelligence:
-//   :CanvasPulse — periodic heartbeat with drift detection
+// COGNITIVE LIFECYCLE:
+//   materialize → initializeMind() + startCognitionLoop()
+//   activate    → loadOrInitMind() (backfill)
+//   deactivate  → mind persists, heartbeat continues at reduced cadence
+//   archive     → deleteMind() + stopCognitionLoop()
 //
 // ARCHITECTURE:
 //
 //   (:User)-[:OWNS_CANVAS]->(:Canvas)-[:POWERED_BY]->(:Lens)
 //                                  |
-//                          [:CANVAS_SCOPE]
-//                       /       |        \
-//               :ObjectType  :Segment  :Anomaly
+//                          [:CANVAS_SCOPE]        [:HAS_MIND]
+//                       /       |        \              |
+//               :ObjectType  :Segment  :Anomaly    :CiroMind
 //                (twin)       (twin)    (twin)
 //                                  |
 //                          [:HAS_PULSE]
 //                                  |
 //                          :CanvasPulse --[:PULSE_PREV]--> :CanvasPulse
 //
-// SCOPE ROLES on :CANVAS_SCOPE edges:
-//   'focus'    — primary ObjectType selected by user
-//   'context'  — related ObjectType pulled by lens depth
-//   'segment'  — Segment node under a scoped ObjectType
-//   'anomaly'  — Anomaly node under a scoped ObjectType
-//
 // ═══════════════════════════════════════════════════════════════════
 
 import { getNeo4jSession, neo4jQuery } from '@/lib/db/neo4j';
 import { logger } from '@/lib/logger';
+import { initializeMind, loadOrInitMind, deleteMind } from '@/lib/ai/ciro-mind';
 
 // ============================================================================
-// TYPES
+// TYPES (unchanged)
 // ============================================================================
 
 export type CanvasStatus = 'alive' | 'dormant' | 'archived';
@@ -130,10 +126,6 @@ export interface ScopeDelta {
 // LIFECYCLE: MATERIALIZE
 // ============================================================================
 
-/**
- * Birth a canvas organism. Creates :Canvas node, wires :CANVAS_SCOPE
- * edges to all twin nodes in the lens projection, computes first pulse.
- */
 export async function materializeCanvas(
   userId: string,
   workflowId: string,
@@ -182,7 +174,6 @@ export async function materializeCanvas(
     );
 
     // ── Wire scope from lens ──
-    // Focus types
     await session.run(
       `MATCH (c:Canvas {id: $canvasId})
        MATCH (l:Lens {id: $lensId, userId: $userId})-[:LENS_FOCUS]->(ot:ObjectType {userId: $userId})
@@ -190,8 +181,6 @@ export async function materializeCanvas(
       { canvasId, lensId, userId },
     );
 
-    // Context types: depth-dependent expansion
-    // Read lens depth to determine context
     const lensResult = await session.run(
       `MATCH (l:Lens {id: $lensId, userId: $userId})
        RETURN l.depth AS depth`,
@@ -200,7 +189,6 @@ export async function materializeCanvas(
     const depth = lensResult.records[0]?.get('depth') || 'connected';
 
     if (depth === 'connected' || depth === 'ecosystem') {
-      // Add types connected via RELATES_TO / DEPENDS_ON / INFERRED_FK (1 hop)
       await session.run(
         `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(focus:ObjectType)
          MATCH (focus)-[:RELATES_TO|DEPENDS_ON|INFERRED_FK]-(related:ObjectType {userId: $userId})
@@ -211,7 +199,6 @@ export async function materializeCanvas(
     }
 
     if (depth === 'ecosystem') {
-      // Add same-community types (2 hops)
       await session.run(
         `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE {role: 'focus'}]->(focus:ObjectType)
          MATCH (eco:ObjectType {userId: $userId})
@@ -222,7 +209,7 @@ export async function materializeCanvas(
       );
     }
 
-    // Expand scope to Segments and Anomalies under scoped ObjectTypes
+    // Expand scope to Segments and Anomalies
     await session.run(
       `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(ot:ObjectType)
        OPTIONAL MATCH (seg:Segment {userId: $userId, parentTypeId: ot.id})
@@ -253,8 +240,27 @@ export async function materializeCanvas(
   // ── Compute first pulse ──
   const pulse = await computePulse(userId, canvasId);
 
-  // ── Build and return organism ──
+  // ── Build scope snapshot ──
   const scope = await getCanvasScope(userId, canvasId);
+
+  // ── Initialize Ciro's mind ──
+  try {
+    const seedEntities = [
+      ...scope.focusTypes.map(t => ({ name: t.name, role: 'focus' as const })),
+      ...scope.contextTypes.map(t => ({ name: t.name, role: 'context' as const })),
+    ];
+    await initializeMind(canvasId, userId, seedEntities);
+  } catch (err) {
+    logger.warn({ canvasId, err }, '🧠 [Mind] Init failed — canvas still operational');
+  }
+
+  // ── Start cognition heartbeat ──
+  try {
+    const { startCognitionLoop } = await import('@/lib/workers/ciro-cognition');
+    await startCognitionLoop(canvasId, userId);
+  } catch (err) {
+    logger.warn({ canvasId, err }, '🧠 [Cognition] Failed to start heartbeat');
+  }
 
   return {
     id: canvasId,
@@ -272,13 +278,9 @@ export async function materializeCanvas(
 }
 
 // ============================================================================
-// LIFECYCLE: ACTIVATE (user opens an existing canvas)
+// LIFECYCLE: ACTIVATE
 // ============================================================================
 
-/**
- * Reactivate a dormant canvas. Increments session count, syncs scope
- * with lens (which may have changed), computes fresh pulse with drift.
- */
 export async function activateCanvas(
   userId: string,
   canvasId: string,
@@ -302,20 +304,29 @@ export async function activateCanvas(
     if (result.records.length === 0) {
       throw new Error(`Canvas ${canvasId} not found for user ${userId}`);
     }
-
-    const r = result.records[0];
   } finally {
     await session.close();
   }
 
-  // Sync scope with lens (lens may have changed via Dock)
   await syncCanvasScope(userId, canvasId);
-
-  // Compute fresh pulse with drift detection
   const pulse = await computePulse(userId, canvasId);
   const scope = await getCanvasScope(userId, canvasId);
 
-  // Read canvas metadata
+  // ── Ensure mind exists (backfill for pre-mind canvases) ──
+  try {
+    await loadOrInitMind(canvasId, userId);
+  } catch (err) {
+    logger.warn({ canvasId, err }, '🧠 [Mind] Load/init on activate failed');
+  }
+
+  // ── Ensure cognition heartbeat is running at active cadence ──
+  try {
+    const { startCognitionLoop } = await import('@/lib/workers/ciro-cognition');
+    await startCognitionLoop(canvasId, userId);
+  } catch (err) {
+    logger.warn({ canvasId, err }, '🧠 [Cognition] Failed to restart heartbeat');
+  }
+
   const meta = await neo4jQuery<any>(
     `MATCH (c:Canvas {id: $canvasId, userId: $userId})
      RETURN c.workflowId AS workflowId,
@@ -346,17 +357,13 @@ export async function activateCanvas(
 }
 
 // ============================================================================
-// LIFECYCLE: DEACTIVATE (user leaves canvas)
+// LIFECYCLE: DEACTIVATE
 // ============================================================================
 
-/**
- * Put canvas to sleep. Saves a final pulse snapshot.
- */
 export async function deactivateCanvas(
   userId: string,
   canvasId: string,
 ): Promise<void> {
-  // Compute final pulse for this session
   await computePulse(userId, canvasId);
 
   await neo4jQuery(
@@ -366,37 +373,46 @@ export async function deactivateCanvas(
     { canvasId, userId },
   );
 
-  logger.info({ canvasId }, '💤 [Canvas] Deactivated');
+  // Reduce heartbeat cadence for dormant canvas
+  try {
+    const { startCognitionLoop } = await import('@/lib/workers/ciro-cognition');
+    const DORMANT_CADENCE = 30 * 60 * 1000; // 30 min
+    await startCognitionLoop(canvasId, userId, DORMANT_CADENCE);
+  } catch {}
+
+  logger.info({ canvasId }, '💤 [Canvas] Deactivated (mind persists, heartbeat slowed)');
 }
 
 // ============================================================================
 // LIFECYCLE: ARCHIVE
 // ============================================================================
 
-/**
- * Archive canvas. Prune old pulse history (keep last 10).
- */
 export async function archiveCanvas(
   userId: string,
   canvasId: string,
 ): Promise<void> {
+  // ── Stop cognition heartbeat ──
+  try {
+    const { stopCognitionLoop } = await import('@/lib/workers/ciro-cognition');
+    await stopCognitionLoop(canvasId);
+  } catch (err) {
+    logger.warn({ canvasId, err }, '🧠 [Cognition] Failed to stop heartbeat');
+  }
+
   const session = getNeo4jSession('WRITE');
   try {
-    // Mark archived
     await session.run(
       `MATCH (c:Canvas {id: $canvasId, userId: $userId})
        SET c.status = 'archived', c.archivedAt = datetime()`,
       { canvasId, userId },
     );
 
-    // Remove CANVAS_SCOPE edges (free the observation pointers)
     await session.run(
       `MATCH (c:Canvas {id: $canvasId})-[r:CANVAS_SCOPE]->()
        DELETE r`,
       { canvasId },
     );
 
-    // Prune pulse history beyond last 5
     await session.run(
       `MATCH (c:Canvas {id: $canvasId})-[:HAS_PULSE]->(head:CanvasPulse)
        MATCH path = (head)-[:PULSE_PREV*5..]->(old:CanvasPulse)
@@ -404,21 +420,22 @@ export async function archiveCanvas(
       { canvasId },
     );
 
-    logger.info({ canvasId }, '📦 [Canvas] Archived');
+    await session.run(
+      `MATCH (c:Canvas {id: $canvasId})-[:HAS_MIND]->(m:CiroMind)
+       DETACH DELETE m`,
+      { canvasId },
+    );
+
+    logger.info({ canvasId }, '📦 [Canvas] Archived (mind deleted, heartbeat stopped)');
   } finally {
     await session.close();
   }
 }
 
 // ============================================================================
-// SCOPE: SYNC WITH LENS
+// SCOPE: SYNC WITH LENS (unchanged)
 // ============================================================================
 
-/**
- * Re-sync :CANVAS_SCOPE edges with the current lens projection.
- * The lens may have changed (types added/removed via LensDock).
- * Returns what changed.
- */
 export async function syncCanvasScope(
   userId: string,
   canvasId: string,
@@ -427,7 +444,6 @@ export async function syncCanvasScope(
   const delta: ScopeDelta = { added: [], removed: [] };
 
   try {
-    // ── Get current canvas scope (ObjectTypes only) ──
     const currentScope = await session.run(
       `MATCH (c:Canvas {id: $canvasId})-[r:CANVAS_SCOPE]->(ot:ObjectType)
        RETURN ot.id AS id, ot.name AS name, r.role AS role`,
@@ -435,7 +451,6 @@ export async function syncCanvasScope(
     );
     const currentIds = new Set(currentScope.records.map(r => r.get('id')));
 
-    // ── Get lens scope ──
     const lensScope = await session.run(
       `MATCH (c:Canvas {id: $canvasId})-[:POWERED_BY]->(l:Lens)
        MATCH (l)-[:LENS_FOCUS]->(focus:ObjectType {userId: $userId})
@@ -454,28 +469,23 @@ export async function syncCanvasScope(
       lensIds.set(rec.get('id'), { name: rec.get('name'), role: rec.get('role') });
     }
 
-    // ── Remove types no longer in lens ──
     for (const rec of currentScope.records) {
       const id = rec.get('id');
       if (!lensIds.has(id)) {
         await session.run(
           `MATCH (c:Canvas {id: $canvasId})-[r:CANVAS_SCOPE]->(n)
-           WHERE n.id = $nodeId
-           DELETE r`,
+           WHERE n.id = $nodeId DELETE r`,
           { canvasId, nodeId: id },
         );
-        // Also remove child segments/anomalies
         await session.run(
           `MATCH (c:Canvas {id: $canvasId})-[r:CANVAS_SCOPE]->(n)
-           WHERE n.parentTypeId = $typeId
-           DELETE r`,
+           WHERE n.parentTypeId = $typeId DELETE r`,
           { canvasId, typeId: id },
         );
         delta.removed.push({ id, name: rec.get('name'), label: 'ObjectType' });
       }
     }
 
-    // ── Add types newly in lens ──
     for (const [id, info] of lensIds) {
       if (!currentIds.has(id)) {
         await session.run(
@@ -484,8 +494,6 @@ export async function syncCanvasScope(
            CREATE (c)-[:CANVAS_SCOPE {role: $role, addedAt: datetime()}]->(ot)`,
           { canvasId, typeId: id, userId, role: info.role },
         );
-
-        // Expand to segments + anomalies
         await session.run(
           `MATCH (c:Canvas {id: $canvasId})
            MATCH (seg:Segment {userId: $userId, parentTypeId: $typeId})
@@ -500,13 +508,10 @@ export async function syncCanvasScope(
            CREATE (c)-[:CANVAS_SCOPE {role: 'anomaly', addedAt: datetime()}]->(ano)`,
           { canvasId, userId, typeId: id },
         );
-
         delta.added.push({ id, name: info.name, label: 'ObjectType', role: info.role });
       }
     }
 
-    // ── Refresh segment/anomaly scope for existing types ──
-    // New segments or anomalies may have appeared since last sync
     await session.run(
       `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(ot:ObjectType)
        MATCH (seg:Segment {userId: $userId, parentTypeId: ot.id})
@@ -525,6 +530,12 @@ export async function syncCanvasScope(
     if (delta.added.length > 0 || delta.removed.length > 0) {
       logger.info({ canvasId, added: delta.added.length, removed: delta.removed.length },
         '🔄 [Canvas] Scope synced');
+
+      // Trigger cognition to synthesize understanding of new entities
+      try {
+        const { enqueueCognitionCheck } = await import('@/lib/workers/ciro-cognition');
+        await enqueueCognitionCheck({ canvasId, userId, trigger: 'data_change' });
+      } catch {}
     }
   } finally {
     await session.close();
@@ -534,18 +545,66 @@ export async function syncCanvasScope(
 }
 
 // ============================================================================
-// SCOPE: READ (live, not snapshot)
+// SCOPE EXPANSION — Ciro suggests, user accepts, Lens mutates
 // ============================================================================
 
 /**
- * Traverse :CANVAS_SCOPE edges and return LIVE data from the twin.
- * This is never stale — it reads the actual twin node properties.
+ * Expand a canvas's Lens to include a new ObjectType.
+ * Called when the user accepts a scope expansion suggestion from Ciro.
+ *
+ * Flow: patchLens(addFocus) → syncCanvasScope() → enqueueCognitionCheck()
+ * The sync and cognition trigger happen automatically.
  */
+export async function expandScopeFromCiro(
+  userId: string,
+  canvasId: string,
+  typeId: string,
+): Promise<{ success: boolean; typeName: string }> {
+  // Resolve the canvas's lens
+  const lensResult = await neo4jQuery<{ lensId: string }>(
+    `MATCH (c:Canvas {id: $canvasId, userId: $userId})-[:POWERED_BY]->(l:Lens)
+     RETURN l.id AS lensId`,
+    { canvasId, userId }, 'READ',
+  );
+  if (lensResult.length === 0) {
+    logger.warn({ canvasId }, '🔎 [Scope] No lens found for canvas');
+    return { success: false, typeName: '' };
+  }
+
+  const lensId = lensResult[0].lensId;
+
+  // Get type name
+  const typeResult = await neo4jQuery<{ name: string }>(
+    `MATCH (ot:ObjectType {id: $typeId, userId: $userId})
+     RETURN ot.name AS name`,
+    { typeId, userId }, 'READ',
+  );
+  const typeName = typeResult[0]?.name || typeId;
+
+  // Patch the Lens — persistent mutation
+  const { patchLens } = await import('@/lib/neo4j/graph-lens');
+  await patchLens(userId, lensId, [{ op: 'addFocus', typeId }]);
+
+  // Sync canvas scope from the mutated lens
+  await syncCanvasScope(userId, canvasId);
+
+  logger.info({ canvasId, lensId, typeId, typeName },
+    '🔎 [Scope] Expanded from Ciro suggestion');
+
+  return { success: true, typeName };
+}
+
+// ============================================================================
+// Everything below this line is UNCHANGED from v2.0:
+// - getCanvasScope, computePulse, getPulseHistory
+// - findCanvasByWorkflow, getCanvasOrganism, getCanvasGraph
+// - helpers (toNum, safeParse, mapType)
+// ============================================================================
+
 export async function getCanvasScope(
   userId: string,
   canvasId: string,
 ): Promise<CanvasScopeSnapshot> {
-  // ── ObjectTypes with live metrics ──
   const types = await neo4jQuery<any>(
     `MATCH (c:Canvas {id: $canvasId})-[r:CANVAS_SCOPE]->(ot:ObjectType)
      RETURN ot.id AS id, ot.name AS name, r.role AS role,
@@ -556,11 +615,9 @@ export async function getCanvasScope(
             COALESCE(ot.flowRole, 'isolated') AS flowRole,
             COALESCE(ot.communityId, 0) AS communityId
      ORDER BY r.role ASC, ot.hubScore DESC`,
-    { canvasId },
-    'READ',
+    { canvasId }, 'READ',
   );
 
-  // ── Segments ──
   const segments = await neo4jQuery<any>(
     `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE {role: 'segment'}]->(seg:Segment)
      MATCH (ot:ObjectType {id: seg.parentTypeId})
@@ -568,11 +625,9 @@ export async function getCanvasScope(
             COALESCE(seg.percentage, 0) AS percentage,
             COALESCE(seg.memberCount, 0) AS memberCount
      ORDER BY seg.memberCount DESC`,
-    { canvasId },
-    'READ',
+    { canvasId }, 'READ',
   );
 
-  // ── Anomalies ──
   const anomalies = await neo4jQuery<any>(
     `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE {role: 'anomaly'}]->(ano:Anomaly)
      MATCH (ot:ObjectType {id: ano.parentTypeId})
@@ -581,19 +636,16 @@ export async function getCanvasScope(
             ot.name AS parentTypeName
      ORDER BY CASE ano.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1
               WHEN 'medium' THEN 2 ELSE 3 END`,
-    { canvasId },
-    'READ',
+    { canvasId }, 'READ',
   );
 
-  // ── Connection count between scoped types ──
   const connResult = await neo4jQuery<any>(
     `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(a:ObjectType)
      MATCH (c)-[:CANVAS_SCOPE]->(b:ObjectType)
      WHERE a <> b
      MATCH (a)-[r:RELATES_TO|DEPENDS_ON|INFERRED_FK]-(b)
      RETURN count(DISTINCT r) AS cnt`,
-    { canvasId },
-    'READ',
+    { canvasId }, 'READ',
   );
 
   const focusTypes = types.filter((t: any) => t.role === 'focus').map(mapType);
@@ -601,20 +653,14 @@ export async function getCanvasScope(
   const totalObjects = types.reduce((s: number, t: any) => s + toNum(t.objects), 0);
 
   return {
-    focusTypes,
-    contextTypes,
+    focusTypes, contextTypes,
     segments: segments.map((s: any) => ({
-      id: s.id,
-      name: s.name,
-      parentTypeName: s.parentTypeName,
-      percentage: toNum(s.percentage),
-      memberCount: toNum(s.memberCount),
+      id: s.id, name: s.name, parentTypeName: s.parentTypeName,
+      percentage: toNum(s.percentage), memberCount: toNum(s.memberCount),
     })),
     anomalies: anomalies.map((a: any) => ({
-      id: a.id,
-      anomalyType: a.anomalyType || 'unknown',
-      severity: a.severity || 'low',
-      description: a.description || '',
+      id: a.id, anomalyType: a.anomalyType || 'unknown',
+      severity: a.severity || 'low', description: a.description || '',
       parentTypeName: a.parentTypeName,
     })),
     totalObjects,
@@ -622,22 +668,12 @@ export async function getCanvasScope(
   };
 }
 
-// ============================================================================
-// PULSE: COMPUTE
-// ============================================================================
-
-/**
- * Compute a fresh pulse for the canvas. Aggregates health/risk/counts
- * from all nodes in :CANVAS_SCOPE, compares with previous pulse for
- * momentum + drift, chains via :PULSE_PREV.
- */
 export async function computePulse(
   userId: string,
   canvasId: string,
 ): Promise<CanvasPulse> {
   const pulseId = `pulse-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-  // ── Aggregate metrics from scoped twin nodes ──
   const metrics = await neo4jQuery<any>(
     `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(ot:ObjectType)
      WITH c,
@@ -658,8 +694,7 @@ export async function computePulse(
      RETURN avgHealth, avgRisk, totalObjects, typeCount,
             anomalyCount, segmentCount,
             count(DISTINCT r) AS connectionCount`,
-    { canvasId },
-    'READ',
+    { canvasId }, 'READ',
   );
 
   const m = metrics[0] || {};
@@ -671,16 +706,13 @@ export async function computePulse(
   const typeCount = toNum(m.typeCount);
   const connectionCount = toNum(m.connectionCount);
 
-  // ── Get previous pulse for drift detection ──
   const prevResult = await neo4jQuery<any>(
     `MATCH (c:Canvas {id: $canvasId})-[:HAS_PULSE]->(prev:CanvasPulse)
-     RETURN prev.id AS id,
-            prev.health AS health, prev.risk AS risk,
+     RETURN prev.id AS id, prev.health AS health, prev.risk AS risk,
             prev.objectCount AS objectCount, prev.anomalyCount AS anomalyCount,
             prev.segmentCount AS segmentCount, prev.typeCount AS typeCount,
             toString(prev.computedAt) AS computedAt`,
-    { canvasId },
-    'READ',
+    { canvasId }, 'READ',
   );
 
   const prev = prevResult[0];
@@ -694,125 +726,89 @@ export async function computePulse(
     const prevAnomalies = toNum(prev.anomalyCount);
     const prevTypes = toNum(prev.typeCount);
 
-    // Health drift
     const healthDelta = health - prevHealth;
     if (Math.abs(healthDelta) > 0.05) {
       driftEvents.push({
-        type: 'health_change',
-        entity: 'scope',
+        type: 'health_change', entity: 'scope',
         description: `Avg health ${healthDelta > 0 ? 'improved' : 'declined'}: ${(prevHealth * 100).toFixed(0)}% → ${(health * 100).toFixed(0)}%`,
         severity: healthDelta < -0.15 ? 'critical' : healthDelta < -0.05 ? 'warning' : 'info',
-        before: prevHealth,
-        after: health,
+        before: prevHealth, after: health,
       });
     }
 
-    // Risk drift
     const riskDelta = risk - prevRisk;
     if (Math.abs(riskDelta) > 0.05) {
       driftEvents.push({
-        type: 'risk_change',
-        entity: 'scope',
+        type: 'risk_change', entity: 'scope',
         description: `Risk ${riskDelta > 0 ? 'increased' : 'decreased'}: ${(prevRisk * 100).toFixed(0)}% → ${(risk * 100).toFixed(0)}%`,
         severity: riskDelta > 0.15 ? 'critical' : riskDelta > 0.05 ? 'warning' : 'info',
-        before: prevRisk,
-        after: risk,
+        before: prevRisk, after: risk,
       });
     }
 
-    // New anomalies
     if (anomalyCount > prevAnomalies) {
       driftEvents.push({
-        type: 'new_anomaly',
-        entity: 'scope',
+        type: 'new_anomaly', entity: 'scope',
         description: `${anomalyCount - prevAnomalies} new anomal${anomalyCount - prevAnomalies === 1 ? 'y' : 'ies'} detected`,
-        severity: 'warning',
-        before: prevAnomalies,
-        after: anomalyCount,
+        severity: 'warning', before: prevAnomalies, after: anomalyCount,
       });
     } else if (anomalyCount < prevAnomalies) {
       driftEvents.push({
-        type: 'resolved_anomaly',
-        entity: 'scope',
+        type: 'resolved_anomaly', entity: 'scope',
         description: `${prevAnomalies - anomalyCount} anomal${prevAnomalies - anomalyCount === 1 ? 'y' : 'ies'} resolved`,
-        severity: 'info',
-        before: prevAnomalies,
-        after: anomalyCount,
+        severity: 'info', before: prevAnomalies, after: anomalyCount,
       });
     }
 
-    // Object count drift
     if (Math.abs(objectCount - prevObjects) > 0) {
       const pctChange = prevObjects > 0 ? ((objectCount - prevObjects) / prevObjects) * 100 : 0;
       if (Math.abs(pctChange) > 5 || Math.abs(objectCount - prevObjects) >= 1) {
         driftEvents.push({
-          type: 'objects_change',
-          entity: 'scope',
+          type: 'objects_change', entity: 'scope',
           description: `Object count: ${prevObjects} → ${objectCount} (${pctChange > 0 ? '+' : ''}${pctChange.toFixed(1)}%)`,
           severity: Math.abs(pctChange) > 20 ? 'warning' : 'info',
-          before: prevObjects,
-          after: objectCount,
+          before: prevObjects, after: objectCount,
         });
       }
     }
 
-    // Scope change (type count)
     if (typeCount !== prevTypes) {
       driftEvents.push({
-        type: 'scope_change',
-        entity: 'scope',
+        type: 'scope_change', entity: 'scope',
         description: `Scope changed: ${prevTypes} → ${typeCount} types`,
-        severity: 'info',
-        before: prevTypes,
-        after: typeCount,
+        severity: 'info', before: prevTypes, after: typeCount,
       });
     }
 
-    // Momentum: based on health trend
     if (healthDelta > 0.03) momentum = 'improving';
     else if (healthDelta < -0.03) momentum = 'declining';
   }
 
-  // Drift score: 0-1 based on severity of events
   const driftScore = Math.min(1, driftEvents.reduce((s, e) => {
     if (e.severity === 'critical') return s + 0.4;
     if (e.severity === 'warning') return s + 0.2;
     return s + 0.05;
   }, 0));
 
-  // ── Write pulse node ──
-  const session = getNeo4jSession('WRITE');
+  const writeSession = getNeo4jSession('WRITE');
   try {
-    // Create new pulse
-    await session.run(
+    await writeSession.run(
       `CREATE (p:CanvasPulse {
-         id: $pulseId,
-         canvasId: $canvasId,
-         userId: $userId,
-         health: $health,
-         risk: $risk,
-         objectCount: $objectCount,
-         anomalyCount: $anomalyCount,
-         segmentCount: $segmentCount,
-         typeCount: $typeCount,
+         id: $pulseId, canvasId: $canvasId, userId: $userId,
+         health: $health, risk: $risk,
+         objectCount: $objectCount, anomalyCount: $anomalyCount,
+         segmentCount: $segmentCount, typeCount: $typeCount,
          connectionCount: $connectionCount,
-         momentum: $momentum,
-         driftScore: $driftScore,
-         driftEvents: $driftEventsJson,
-         computedAt: datetime()
+         momentum: $momentum, driftScore: $driftScore,
+         driftEvents: $driftEventsJson, computedAt: datetime()
        })`,
-      {
-        pulseId, canvasId, userId,
-        health, risk, objectCount, anomalyCount,
-        segmentCount, typeCount, connectionCount,
-        momentum, driftScore,
-        driftEventsJson: JSON.stringify(driftEvents),
-      },
+      { pulseId, canvasId, userId, health, risk, objectCount, anomalyCount,
+        segmentCount, typeCount, connectionCount, momentum, driftScore,
+        driftEventsJson: JSON.stringify(driftEvents) },
     );
 
-    // Wire HAS_PULSE → new pulse, chain old pulse via PULSE_PREV
     if (prev) {
-      await session.run(
+      await writeSession.run(
         `MATCH (c:Canvas {id: $canvasId})-[oldRel:HAS_PULSE]->(oldPulse:CanvasPulse)
          MATCH (newPulse:CanvasPulse {id: $pulseId})
          DELETE oldRel
@@ -821,7 +817,7 @@ export async function computePulse(
         { canvasId, pulseId },
       );
     } else {
-      await session.run(
+      await writeSession.run(
         `MATCH (c:Canvas {id: $canvasId})
          MATCH (p:CanvasPulse {id: $pulseId})
          CREATE (c)-[:HAS_PULSE]->(p)`,
@@ -829,37 +825,25 @@ export async function computePulse(
       );
     }
   } finally {
-    await session.close();
+    await writeSession.close();
   }
 
   const pulse: CanvasPulse = {
-    id: pulseId,
-    canvasId,
-    health, risk, objectCount, anomalyCount,
-    segmentCount, typeCount, connectionCount,
-    momentum, driftScore, driftEvents,
-    computedAt: new Date().toISOString(),
+    id: pulseId, canvasId, health, risk, objectCount, anomalyCount,
+    segmentCount, typeCount, connectionCount, momentum, driftScore,
+    driftEvents, computedAt: new Date().toISOString(),
   };
 
   if (driftEvents.length > 0) {
     logger.info({ canvasId, driftScore, events: driftEvents.length, momentum },
-      '💓 [Canvas] Pulse computed with drift');
+      '💓 [Canvas] Pulse with drift');
   }
 
   return pulse;
 }
 
-// ============================================================================
-// PULSE: HISTORY
-// ============================================================================
-
-/**
- * Traverse :PULSE_PREV linked list to get pulse history.
- */
 export async function getPulseHistory(
-  userId: string,
-  canvasId: string,
-  limit: number = 10,
+  userId: string, canvasId: string, limit: number = 10,
 ): Promise<CanvasPulse[]> {
   const result = await neo4jQuery<any>(
     `MATCH (c:Canvas {id: $canvasId, userId: $userId})-[:HAS_PULSE]->(head:CanvasPulse)
@@ -874,86 +858,51 @@ export async function getPulseHistory(
             p.driftEvents AS driftEventsJson,
             toString(p.computedAt) AS computedAt
      LIMIT $limit`,
-    { canvasId, userId, limit },
-    'READ',
+    { canvasId, userId, limit }, 'READ',
   );
 
   return result.map((r: any) => ({
-    id: r.id,
-    canvasId: r.canvasId,
-    health: toNum(r.health),
-    risk: toNum(r.risk),
-    objectCount: toNum(r.objectCount),
-    anomalyCount: toNum(r.anomalyCount),
-    segmentCount: toNum(r.segmentCount),
-    typeCount: toNum(r.typeCount),
+    id: r.id, canvasId: r.canvasId,
+    health: toNum(r.health), risk: toNum(r.risk),
+    objectCount: toNum(r.objectCount), anomalyCount: toNum(r.anomalyCount),
+    segmentCount: toNum(r.segmentCount), typeCount: toNum(r.typeCount),
     connectionCount: toNum(r.connectionCount),
-    momentum: r.momentum || 'stable',
-    driftScore: toNum(r.driftScore),
+    momentum: r.momentum || 'stable', driftScore: toNum(r.driftScore),
     driftEvents: safeParse(r.driftEventsJson, []),
     computedAt: r.computedAt || new Date().toISOString(),
   }));
 }
 
-// ============================================================================
-// FIND CANVAS BY WORKFLOW
-// ============================================================================
-
-/**
- * Find the active canvas for a workflow. Returns null if none exists.
- */
 export async function findCanvasByWorkflow(
-  userId: string,
-  workflowId: string,
+  userId: string, workflowId: string,
 ): Promise<{ canvasId: string; lensId: string; status: CanvasStatus } | null> {
   const result = await neo4jQuery<any>(
     `MATCH (c:Canvas {workflowId: $workflowId, userId: $userId})
      WHERE c.status <> 'archived'
      RETURN c.id AS canvasId, c.lensId AS lensId, c.status AS status
      ORDER BY c.bornAt DESC LIMIT 1`,
-    { workflowId, userId },
-    'READ',
+    { workflowId, userId }, 'READ',
   );
-
   if (result.length === 0) return null;
-  return {
-    canvasId: result[0].canvasId,
-    lensId: result[0].lensId,
-    status: result[0].status,
-  };
+  return { canvasId: result[0].canvasId, lensId: result[0].lensId, status: result[0].status };
 }
 
-// ============================================================================
-// GET CANVAS ORGANISM (full read)
-// ============================================================================
-
-/**
- * Load the full canvas organism: metadata + scope + pulse.
- * Does not modify anything — pure read.
- */
 export async function getCanvasOrganism(
-  userId: string,
-  canvasId: string,
+  userId: string, canvasId: string,
 ): Promise<CanvasOrganism | null> {
   const meta = await neo4jQuery<any>(
     `MATCH (c:Canvas {id: $canvasId, userId: $userId})
-     RETURN c.workflowId AS workflowId,
-            c.lensId AS lensId,
-            c.name AS name,
-            c.status AS status,
+     RETURN c.workflowId AS workflowId, c.lensId AS lensId,
+            c.name AS name, c.status AS status,
             toString(c.bornAt) AS bornAt,
             toString(c.lastOpenedAt) AS lastOpenedAt,
             c.sessionCount AS sessionCount`,
-    { canvasId, userId },
-    'READ',
+    { canvasId, userId }, 'READ',
   );
-
   if (meta.length === 0) return null;
   const m = meta[0];
-
   const scope = await getCanvasScope(userId, canvasId);
 
-  // Get current pulse
   const pulseResult = await neo4jQuery<any>(
     `MATCH (c:Canvas {id: $canvasId})-[:HAS_PULSE]->(p:CanvasPulse)
      RETURN p.id AS id, p.health AS health, p.risk AS risk,
@@ -963,51 +912,169 @@ export async function getCanvasOrganism(
             p.momentum AS momentum, p.driftScore AS driftScore,
             p.driftEvents AS driftEventsJson,
             toString(p.computedAt) AS computedAt`,
-    { canvasId },
-    'READ',
+    { canvasId }, 'READ',
   );
 
   const p = pulseResult[0];
   const pulse: CanvasPulse = p ? {
-    id: p.id,
-    canvasId,
-    health: toNum(p.health),
-    risk: toNum(p.risk),
-    objectCount: toNum(p.objectCount),
-    anomalyCount: toNum(p.anomalyCount),
-    segmentCount: toNum(p.segmentCount),
-    typeCount: toNum(p.typeCount),
+    id: p.id, canvasId, health: toNum(p.health), risk: toNum(p.risk),
+    objectCount: toNum(p.objectCount), anomalyCount: toNum(p.anomalyCount),
+    segmentCount: toNum(p.segmentCount), typeCount: toNum(p.typeCount),
     connectionCount: toNum(p.connectionCount),
-    momentum: p.momentum || 'stable',
-    driftScore: toNum(p.driftScore),
+    momentum: p.momentum || 'stable', driftScore: toNum(p.driftScore),
     driftEvents: safeParse(p.driftEventsJson, []),
     computedAt: p.computedAt || '',
   } : {
-    id: '', canvasId, health: 0, risk: 0,
-    objectCount: 0, anomalyCount: 0, segmentCount: 0,
-    typeCount: 0, connectionCount: 0,
-    momentum: 'stable', driftScore: 0, driftEvents: [],
-    computedAt: '',
+    id: '', canvasId, health: 0, risk: 0, objectCount: 0, anomalyCount: 0,
+    segmentCount: 0, typeCount: 0, connectionCount: 0,
+    momentum: 'stable', driftScore: 0, driftEvents: [], computedAt: '',
   };
 
   return {
-    id: canvasId,
-    workflowId: m.workflowId,
-    lensId: m.lensId,
-    userId,
-    name: m.name || 'Canvas',
-    status: m.status || 'dormant',
-    bornAt: m.bornAt || '',
-    lastOpenedAt: m.lastOpenedAt || '',
-    sessionCount: toNum(m.sessionCount),
-    scope,
-    pulse,
+    id: canvasId, workflowId: m.workflowId, lensId: m.lensId, userId,
+    name: m.name || 'Canvas', status: m.status || 'dormant',
+    bornAt: m.bornAt || '', lastOpenedAt: m.lastOpenedAt || '',
+    sessionCount: toNum(m.sessionCount), scope, pulse,
   };
 }
 
-// ============================================================================
-// HELPERS
-// ============================================================================
+export async function getCanvasGraph(
+  userId: string, canvasId: string,
+): Promise<{ nodes: any[]; edges: any[] }> {
+  const types = await neo4jQuery<any>(
+    `MATCH (c:Canvas {id: $canvasId})-[sc:CANVAS_SCOPE]->(ot:ObjectType)
+     RETURN ot.id AS id, ot.name AS name, 'ObjectType' AS type,
+            sc.role AS role, COALESCE(ot.totalObjects, 0) AS objectCount,
+            COALESCE(ot.healthScore, 0) AS healthScore,
+            COALESCE(ot.riskCategory, 'healthy') AS riskCategory,
+            COALESCE(ot.hubScore, 0) AS hubScore,
+            COALESCE(ot.flowRole, 'isolated') AS flowRole`,
+    { canvasId }, 'READ',
+  );
+
+  const segments = await neo4jQuery<any>(
+    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE {role: 'segment'}]->(seg:Segment)
+     RETURN seg.id AS id, seg.name AS name, 'Segment' AS type,
+            seg.parentTypeId AS parentTypeId,
+            COALESCE(seg.memberCount, 0) AS objectCount,
+            COALESCE(seg.healthScore, 0) AS healthScore`,
+    { canvasId }, 'READ',
+  );
+
+  const anomalies = await neo4jQuery<any>(
+    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE {role: 'anomaly'}]->(ano:Anomaly)
+     RETURN ano.id AS id, COALESCE(ano.anomalyType, 'unknown') AS name,
+            'Anomaly' AS type, ano.parentTypeId AS parentTypeId,
+            COALESCE(ano.severity, 'low') AS riskCategory, 0.2 AS healthScore`,
+    { canvasId }, 'READ',
+  );
+
+  const typeEdges = await neo4jQuery<any>(
+    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(a:ObjectType)
+     MATCH (c)-[:CANVAS_SCOPE]->(b:ObjectType)
+     WHERE a.id < b.id
+     MATCH (a)-[r:RELATES_TO|DEPENDS_ON|INFERRED_FK|LINKED_VIA]-(b)
+     RETURN DISTINCT a.id AS source, b.id AS target,
+            type(r) AS type, COALESCE(r.weight, 1) AS weight`,
+    { canvasId }, 'READ',
+  );
+
+  const linkPatterns = await neo4jQuery<any>(
+    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(ot:ObjectType)
+     MATCH (lp:LinkPattern {userId: $userId})
+     WHERE lp.sourceTypeId = ot.id OR lp.targetTypeId = ot.id
+     MATCH (srcOt:ObjectType {id: lp.sourceTypeId})
+     MATCH (tgtOt:ObjectType {id: lp.targetTypeId})
+     WHERE (c)-[:CANVAS_SCOPE]->(srcOt) AND (c)-[:CANVAS_SCOPE]->(tgtOt)
+     RETURN DISTINCT lp.id AS id, lp.name AS name, 'LinkPattern' AS type,
+            lp.sourceTypeId AS sourceTypeId, lp.targetTypeId AS targetTypeId,
+            COALESCE(lp.matchedCount, 0) AS objectCount`,
+    { canvasId, userId }, 'READ',
+  );
+
+  const dataSources = await neo4jQuery<any>(
+    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(ot:ObjectType)
+     MATCH (ds:DataSource {userId: $userId})-[:PROVIDES]->(ot)
+     RETURN DISTINCT ds.id AS id, ds.name AS name, 'DataSource' AS type,
+            ot.id AS connectedTypeId`,
+    { canvasId, userId }, 'READ',
+  );
+
+  const nodes: any[] = [];
+  const nodeIds = new Set<string>();
+  const edges: any[] = [];
+  const edgeSet = new Set<string>();
+
+  for (const t of types) {
+    if (nodeIds.has(t.id)) continue; nodeIds.add(t.id);
+    nodes.push({ id: t.id, label: t.name, type: t.type, isPrimary: t.role === 'focus',
+      objectCount: toNum(t.objectCount), healthScore: toNum(t.healthScore),
+      riskCategory: t.riskCategory, hubScore: toNum(t.hubScore), flowRole: t.flowRole });
+  }
+  for (const s of segments) {
+    if (nodeIds.has(s.id)) continue; nodeIds.add(s.id);
+    nodes.push({ id: s.id, label: s.name || 'Segment', type: 'Segment',
+      objectCount: toNum(s.objectCount), healthScore: toNum(s.healthScore) });
+  }
+  for (const a of anomalies) {
+    if (nodeIds.has(a.id)) continue; nodeIds.add(a.id);
+    nodes.push({ id: a.id, label: a.name, type: 'Anomaly',
+      healthScore: toNum(a.healthScore), riskCategory: a.riskCategory });
+  }
+  for (const lp of linkPatterns) {
+    if (nodeIds.has(lp.id)) continue; nodeIds.add(lp.id);
+    nodes.push({ id: lp.id, label: lp.name || 'LinkPattern', type: 'LinkPattern',
+      objectCount: toNum(lp.objectCount) });
+  }
+  for (const ds of dataSources) {
+    if (nodeIds.has(ds.id)) continue; nodeIds.add(ds.id);
+    nodes.push({ id: ds.id, label: ds.name || 'DataSource', type: 'DataSource' });
+  }
+
+  for (const e of typeEdges) {
+    const k = `${e.source}-${e.type}-${e.target}`;
+    if (edgeSet.has(k)) continue; edgeSet.add(k);
+    edges.push({ id: k, source: e.source, target: e.target, type: e.type,
+      label: e.type.replace(/_/g, ' ').toLowerCase(), weight: toNum(e.weight) });
+  }
+  for (const s of segments) {
+    if (s.parentTypeId && nodeIds.has(s.parentTypeId)) {
+      const k = `${s.parentTypeId}-HAS_SEGMENT-${s.id}`;
+      if (!edgeSet.has(k)) { edgeSet.add(k);
+        edges.push({ id: k, source: s.parentTypeId, target: s.id, type: 'HAS_SEGMENT', label: 'segment' }); }
+    }
+  }
+  for (const a of anomalies) {
+    if (a.parentTypeId && nodeIds.has(a.parentTypeId)) {
+      const k = `${a.parentTypeId}-HAS_ANOMALY-${a.id}`;
+      if (!edgeSet.has(k)) { edgeSet.add(k);
+        edges.push({ id: k, source: a.parentTypeId, target: a.id, type: 'HAS_ANOMALY', label: 'anomaly' }); }
+    }
+  }
+  for (const lp of linkPatterns) {
+    if (lp.sourceTypeId && nodeIds.has(lp.sourceTypeId)) {
+      const k = `${lp.sourceTypeId}-LINK_SRC-${lp.id}`;
+      if (!edgeSet.has(k)) { edgeSet.add(k);
+        edges.push({ id: k, source: lp.sourceTypeId, target: lp.id, type: 'LINK_SOURCE', label: 'source' }); }
+    }
+    if (lp.targetTypeId && nodeIds.has(lp.targetTypeId)) {
+      const k = `${lp.id}-LINK_TGT-${lp.targetTypeId}`;
+      if (!edgeSet.has(k)) { edgeSet.add(k);
+        edges.push({ id: k, source: lp.id, target: lp.targetTypeId, type: 'LINK_TARGET', label: 'target' }); }
+    }
+  }
+  for (const ds of dataSources) {
+    if (ds.connectedTypeId && nodeIds.has(ds.connectedTypeId)) {
+      const k = `${ds.id}-PROVIDES-${ds.connectedTypeId}`;
+      if (!edgeSet.has(k)) { edgeSet.add(k);
+        edges.push({ id: k, source: ds.id, target: ds.connectedTypeId, type: 'PROVIDES', label: 'provides' }); }
+    }
+  }
+
+  return { nodes, edges };
+}
+
+// ── Helpers ──
 
 function toNum(val: any): number {
   if (val == null) return 0;
@@ -1017,250 +1084,6 @@ function toNum(val: any): number {
   return isNaN(n) ? 0 : n;
 }
 
-// ============================================================================
-// GRAPH: Full topology for visualization
-// ============================================================================
-
-/**
- * Returns nodes + edges for the Graph tab in the command center.
- * Queries all scoped ObjectTypes, Segments, Anomalies AND their
- * inter-relationships (RELATES_TO, DEPENDS_ON, INFERRED_FK, etc).
- */
-export async function getCanvasGraph(
-  userId: string,
-  canvasId: string,
-): Promise<{ nodes: any[]; edges: any[] }> {
-  // ── ObjectType nodes ──
-  const types = await neo4jQuery<any>(
-    `MATCH (c:Canvas {id: $canvasId})-[sc:CANVAS_SCOPE]->(ot:ObjectType)
-     RETURN ot.id AS id, ot.name AS name, 'ObjectType' AS type,
-            sc.role AS role,
-            COALESCE(ot.totalObjects, 0) AS objectCount,
-            COALESCE(ot.healthScore, 0) AS healthScore,
-            COALESCE(ot.riskCategory, 'healthy') AS riskCategory,
-            COALESCE(ot.hubScore, 0) AS hubScore,
-            COALESCE(ot.flowRole, 'isolated') AS flowRole`,
-    { canvasId },
-    'READ',
-  );
-
-  // ── Segment nodes ──
-  const segments = await neo4jQuery<any>(
-    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE {role: 'segment'}]->(seg:Segment)
-     RETURN seg.id AS id, seg.name AS name, 'Segment' AS type,
-            seg.parentTypeId AS parentTypeId,
-            COALESCE(seg.memberCount, 0) AS objectCount,
-            COALESCE(seg.healthScore, 0) AS healthScore`,
-    { canvasId },
-    'READ',
-  );
-
-  // ── Anomaly nodes ──
-  const anomalies = await neo4jQuery<any>(
-    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE {role: 'anomaly'}]->(ano:Anomaly)
-     RETURN ano.id AS id,
-            COALESCE(ano.anomalyType, 'unknown') AS name,
-            'Anomaly' AS type,
-            ano.parentTypeId AS parentTypeId,
-            COALESCE(ano.severity, 'low') AS riskCategory,
-            0.2 AS healthScore`,
-    { canvasId },
-    'READ',
-  );
-
-  // ── Edges between ObjectTypes ──
-  const typeEdges = await neo4jQuery<any>(
-    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(a:ObjectType)
-     MATCH (c)-[:CANVAS_SCOPE]->(b:ObjectType)
-     WHERE a.id < b.id
-     MATCH (a)-[r:RELATES_TO|DEPENDS_ON|INFERRED_FK|LINKED_VIA]-(b)
-     RETURN DISTINCT a.id AS source, b.id AS target,
-            type(r) AS type,
-            COALESCE(r.weight, 1) AS weight`,
-    { canvasId },
-    'READ',
-  );
-
-  // ── LinkPattern nodes (if present) ──
-  const linkPatterns = await neo4jQuery<any>(
-    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(ot:ObjectType)
-     MATCH (lp:LinkPattern {userId: $userId})
-     WHERE lp.sourceTypeId = ot.id OR lp.targetTypeId = ot.id
-     MATCH (srcOt:ObjectType {id: lp.sourceTypeId})
-     MATCH (tgtOt:ObjectType {id: lp.targetTypeId})
-     WHERE (c)-[:CANVAS_SCOPE]->(srcOt) AND (c)-[:CANVAS_SCOPE]->(tgtOt)
-     RETURN DISTINCT lp.id AS id, lp.name AS name, 'LinkPattern' AS type,
-            lp.sourceTypeId AS sourceTypeId,
-            lp.targetTypeId AS targetTypeId,
-            COALESCE(lp.matchedCount, 0) AS objectCount`,
-    { canvasId, userId },
-    'READ',
-  );
-
-  // ── DataSource nodes connected to scoped types ──
-  const dataSources = await neo4jQuery<any>(
-    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(ot:ObjectType)
-     MATCH (ds:DataSource {userId: $userId})-[:PROVIDES]->(ot)
-     RETURN DISTINCT ds.id AS id, ds.name AS name, 'DataSource' AS type,
-            ot.id AS connectedTypeId`,
-    { canvasId, userId },
-    'READ',
-  );
-
-  // ── Build nodes list ──
-  const nodes: any[] = [];
-  const nodeIds = new Set<string>();
-
-  for (const t of types) {
-    if (nodeIds.has(t.id)) continue;
-    nodeIds.add(t.id);
-    nodes.push({
-      id: t.id,
-      label: t.name,
-      type: t.type,
-      isPrimary: t.role === 'focus',
-      objectCount: toNum(t.objectCount),
-      healthScore: toNum(t.healthScore),
-      riskCategory: t.riskCategory,
-      hubScore: toNum(t.hubScore),
-      flowRole: t.flowRole,
-    });
-  }
-
-  for (const s of segments) {
-    if (nodeIds.has(s.id)) continue;
-    nodeIds.add(s.id);
-    nodes.push({
-      id: s.id,
-      label: s.name || 'Segment',
-      type: 'Segment',
-      objectCount: toNum(s.objectCount),
-      healthScore: toNum(s.healthScore),
-    });
-  }
-
-  for (const a of anomalies) {
-    if (nodeIds.has(a.id)) continue;
-    nodeIds.add(a.id);
-    nodes.push({
-      id: a.id,
-      label: a.name,
-      type: 'Anomaly',
-      healthScore: toNum(a.healthScore),
-      riskCategory: a.riskCategory,
-    });
-  }
-
-  for (const lp of linkPatterns) {
-    if (nodeIds.has(lp.id)) continue;
-    nodeIds.add(lp.id);
-    nodes.push({
-      id: lp.id,
-      label: lp.name || 'LinkPattern',
-      type: 'LinkPattern',
-      objectCount: toNum(lp.objectCount),
-    });
-  }
-
-  for (const ds of dataSources) {
-    if (nodeIds.has(ds.id)) continue;
-    nodeIds.add(ds.id);
-    nodes.push({
-      id: ds.id,
-      label: ds.name || 'DataSource',
-      type: 'DataSource',
-    });
-  }
-
-  // ── Build edges list ──
-  const edges: any[] = [];
-  const edgeSet = new Set<string>();
-
-  // Type-to-Type edges
-  for (const e of typeEdges) {
-    const key = `${e.source}-${e.type}-${e.target}`;
-    if (edgeSet.has(key)) continue;
-    edgeSet.add(key);
-    edges.push({
-      id: key,
-      source: e.source,
-      target: e.target,
-      type: e.type,
-      label: e.type.replace(/_/g, ' ').toLowerCase(),
-      weight: toNum(e.weight),
-    });
-  }
-
-  // Segment → parent type edges
-  for (const s of segments) {
-    if (s.parentTypeId && nodeIds.has(s.parentTypeId)) {
-      const key = `${s.parentTypeId}-HAS_SEGMENT-${s.id}`;
-      if (!edgeSet.has(key)) {
-        edgeSet.add(key);
-        edges.push({
-          id: key,
-          source: s.parentTypeId,
-          target: s.id,
-          type: 'HAS_SEGMENT',
-          label: 'segment',
-        });
-      }
-    }
-  }
-
-  // Anomaly → parent type edges
-  for (const a of anomalies) {
-    if (a.parentTypeId && nodeIds.has(a.parentTypeId)) {
-      const key = `${a.parentTypeId}-HAS_ANOMALY-${a.id}`;
-      if (!edgeSet.has(key)) {
-        edgeSet.add(key);
-        edges.push({
-          id: key,
-          source: a.parentTypeId,
-          target: a.id,
-          type: 'HAS_ANOMALY',
-          label: 'anomaly',
-        });
-      }
-    }
-  }
-
-  // LinkPattern → source/target type edges
-  for (const lp of linkPatterns) {
-    if (lp.sourceTypeId && nodeIds.has(lp.sourceTypeId)) {
-      const key = `${lp.sourceTypeId}-LINK_SRC-${lp.id}`;
-      if (!edgeSet.has(key)) {
-        edgeSet.add(key);
-        edges.push({ id: key, source: lp.sourceTypeId, target: lp.id, type: 'LINK_SOURCE', label: 'source' });
-      }
-    }
-    if (lp.targetTypeId && nodeIds.has(lp.targetTypeId)) {
-      const key = `${lp.id}-LINK_TGT-${lp.targetTypeId}`;
-      if (!edgeSet.has(key)) {
-        edgeSet.add(key);
-        edges.push({ id: key, source: lp.id, target: lp.targetTypeId, type: 'LINK_TARGET', label: 'target' });
-      }
-    }
-  }
-
-  // DataSource → type edges
-  for (const ds of dataSources) {
-    if (ds.connectedTypeId && nodeIds.has(ds.connectedTypeId)) {
-      const key = `${ds.id}-PROVIDES-${ds.connectedTypeId}`;
-      if (!edgeSet.has(key)) {
-        edgeSet.add(key);
-        edges.push({ id: key, source: ds.id, target: ds.connectedTypeId, type: 'PROVIDES', label: 'provides' });
-      }
-    }
-  }
-
-  return { nodes, edges };
-}
-
-// ============================================================================
-// HELPERS (internal)
-// ============================================================================
-
 function safeParse(json: string | null | undefined, fallback: any): any {
   if (!json) return fallback;
   try { return JSON.parse(json); } catch { return fallback; }
@@ -1268,14 +1091,9 @@ function safeParse(json: string | null | undefined, fallback: any): any {
 
 function mapType(t: any): ScopeType {
   return {
-    id: t.id,
-    name: t.name,
-    role: t.role || 'context',
-    objects: toNum(t.objects),
-    healthScore: toNum(t.healthScore),
-    riskCategory: t.riskCategory || 'healthy',
-    hubScore: toNum(t.hubScore),
-    flowRole: t.flowRole || 'isolated',
-    communityId: toNum(t.communityId),
+    id: t.id, name: t.name, role: t.role || 'context',
+    objects: toNum(t.objects), healthScore: toNum(t.healthScore),
+    riskCategory: t.riskCategory || 'healthy', hubScore: toNum(t.hubScore),
+    flowRole: t.flowRole || 'isolated', communityId: toNum(t.communityId),
   };
 }

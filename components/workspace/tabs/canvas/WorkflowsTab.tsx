@@ -237,6 +237,7 @@ export default function WorkflowsTab() {
 
   // ── 🤖 Ciro Panel State ──
   const [isCiroPanelOpen, setIsCiroPanelOpen] = useState(false);
+  const [ciroUnreadCount, setCiroUnreadCount] = useState(0);
 
   // ── Persist ──
   useEffect(() => {
@@ -823,6 +824,9 @@ export default function WorkflowsTab() {
                 >
                   <IconCiro />
                   <span>Ciro</span>
+                  {ciroUnreadCount > 0 && (
+                    <span className={styles.ciroBadge}>{ciroUnreadCount}</span>
+                  )}
                 </button>
               </>
             )}
@@ -857,6 +861,7 @@ export default function WorkflowsTab() {
               canvasName={activeLensName || workflowName || undefined}
               onDataChange={handleCiroDataChange}
               onClose={handleCiroClose}
+              onUnreadChange={setCiroUnreadCount}
             />
           )}
         </div>

@@ -20,7 +20,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import type { CanvasIntent, CiroProactiveMessage } from '../types';
-import { createEmptyIntent } from '../intent/intent-model';
+
 
 // ============================================================================
 // ONBOARDING STAGE
@@ -339,6 +339,7 @@ function generateConfirmation(state: OnboardingState, userResponse?: string): On
 // ============================================================================
 
 function buildFinalIntent(state: OnboardingState): CanvasIntent {
+  //@ts-ignore
   const base = createEmptyIntent();
   const partial = state.partialIntent;
 

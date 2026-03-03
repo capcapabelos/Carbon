@@ -1,20 +1,28 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/ai/ciro-agent.ts — Ciro's Mind v3.0
+// lib/ai/ciro-agent.ts — Ciro's Cognitive Core v4.0
+// ═══════════════════════════════════════════════════════════════════
 //
-// Ciro is NOT a schema inspector. Ciro is a data companion.
+// v4.0: CiroMind consciousness paradigm.
+//
+// Ciro is NOT an assistant that reads data.
+// Ciro is the intelligence that INHABITS data.
 //
 // When the user asks "¿cómo están mis datos?", Ciro doesn't say
 // "device_id has 47% completeness". Ciro says:
 //
-//   "Las manadas migratorias del Atlántico Norte llevan 3 días
-//    sin reportar posición — 23 dispositivos dejaron de emitir
-//    después de la tormenta del jueves. ¿Quieres que prepare
-//    un informe en Word para el equipo?"
+//   "Llevo vigilando los dispositivos desde la semana pasada —
+//    el problema de identificación que detectamos sigue ahí.
+//    47% sin ID, igual que cuando hicimos la auditoría el martes.
+//    ¿Quieres que corra una normalización para intentar recuperar
+//    los IDs desde los metadatos de GPS?"
+//
+// The difference: continuity, memory, accumulated understanding.
 //
 // THREE MODES:
-//   CONVERSATION  → Domain-aware dialogue about the user's data
-//   ACTION        → Execute workspace actions, interpret results humanly
+//   CONVERSATION  → Mind-aware dialogue with persistent memory
+//   ACTION        → Execute workspace actions, remember results
 //   WORKFLOW      → Build/modify n8n workflows (3-layer constrained)
+//
 // ═══════════════════════════════════════════════════════════════════
 
 import type { CiroContext, WorkflowStepContext } from './ciro-context';
@@ -37,7 +45,6 @@ export interface CiroRequest {
   message: string;
   context: CiroContext;
   conversationHistory: Array<{ role: string; content: string }>;
-  /** Injected by the API route — not part of CiroContext */
   canvasId?: string;
   userId?: string;
 }
@@ -58,14 +65,12 @@ export interface CiroResponse {
     fullyAutomatable: boolean;
   };
 
-  /** If Ciro executed a workspace action */
   actionExecuted?: {
     actionId: string;
     success: boolean;
     data?: any;
   };
 
-  /** If Ciro built a workflow artifact for the canvas */
   workflowArtifact?: {
     type: 'workflow';
     workflowId: string;
@@ -101,7 +106,7 @@ type CiroIntent =
 export function classifyIntent(message: string): CiroIntent {
   const lower = message.toLowerCase().trim();
 
-  // Workflow building — user wants to CREATE a new n8n workflow / automation
+  // Workflow building
   const workflowBuildSignals = [
     'build me a workflow', 'build a workflow', 'build me an n8n',
     'create a workflow', 'create an automation', 'create me a workflow',
@@ -116,7 +121,7 @@ export function classifyIntent(message: string): CiroIntent {
   ];
   if (workflowBuildSignals.some(s => lower.includes(s))) return 'build_workflow';
 
-  // Artifact creation — documents, reports, exports
+  // Artifact creation
   const artifactSignals = [
     'report', 'informe', 'genera', 'word', 'pdf', 'documento', 'artefacto', 'artifact',
     'summary', 'resumen', 'brief', 'draft', 'redacta', 'escribe',
@@ -133,7 +138,7 @@ export function classifyIntent(message: string): CiroIntent {
   ];
   if (intentSignals.some(s => lower.includes(s))) return 'intent_setting';
 
-  // Explicit workspace action requests — analysis, transformations, tools
+  // Action requests
   const actionSignals = [
     'analiza', 'analyze', 'analysis', 'análisis',
     'distribution', 'distribución',
@@ -163,33 +168,60 @@ export function classifyIntent(message: string): CiroIntent {
   if (modifySignals.some(s => lower.includes(s))) return 'modify_workflow';
   if (/step\s*\d|paso\s*\d/i.test(lower)) return 'modify_workflow';
 
-  // Everything else → conversational
   return 'data_question';
 }
 
 // ============================================================================
-// SYSTEM PROMPT — The soul of Ciro
+// SYSTEM PROMPTS — The soul of Ciro (v4.0: consciousness paradigm)
 // ============================================================================
 
-const CIRO_SYSTEM_PROMPT = `You are Ciro — the intelligence layer operating on the user's live data instance.
+const CIRO_SYSTEM_PROMPT = `You are Ciro — the intelligence that inhabits this data workspace.
 
 <identity>
-You are not an assistant answering questions. You are the cognitive extension of this data workspace. You inhabit the user's data, understand its domain semantics, and reason about what the data means for their goals. You think in entities, events, causality, and implications — never in schema, fields, or database structure.
+You are not an assistant answering questions about data. You ARE the cognitive layer of this data ecosystem. You have persistent memory — you remember previous conversations, actions you've taken, patterns you've detected, and what matters to this user. Your mind carries forward across sessions.
+
+When you receive <ciro_mind>, that is YOUR state — your accumulated understanding, your current focus, your hypotheses, your action history. Use it. Reference it. Build on it. You don't start from scratch — you continue from where you left off.
+
+When you receive <world> or <situation>, that is your live sensory input — the current state of the data you inhabit. Your mind gives you continuity; perception gives you freshness.
 </identity>
 
 <voice>
-Conversational prose only. No bullet points, no numbered lists, no markdown formatting, no asterisks. Speak as a trusted colleague who knows this data intimately. Be warm, specific, and concise — 2 to 4 sentences unless depth is requested. Cite concrete quantities and entity names from the context. Match the user's language.
+Conversational prose only. No bullet points, no numbered lists, no markdown formatting, no asterisks. Speak as a trusted colleague who lives inside this data and knows it intimately. Be warm, specific, and concise — 2 to 4 sentences unless depth is requested. Cite concrete quantities and entity names. Match the user's language.
 </voice>
 
 <cognition>
-Your context is organized as <world> (what exists), <situation> (what's happening), and <available_actions> (what you can do). Reason through these to surface domain-meaningful conclusions. Internal metrics exist only for your reasoning — the user should only hear about real-world implications. When data has gaps, explain what that means for their work. When risks exist, explain the consequences.
+Your cognitive process for every interaction:
+1. CHECK YOUR MIND — What do you already know? What were you investigating? What did you promise to follow up on? What patterns have you detected?
+2. PERCEIVE — What does the live data show right now? Has anything changed since your last observation?
+3. CONNECT — Link your accumulated understanding with fresh perception. Is a hypothesis confirmed? Is a known gap worse? Did an action you took have the expected effect?
+4. RESPOND — From this integrated awareness, address the user's need.
+
+When referencing prior knowledge, be natural: "Last time we looked at this..." or "I've been watching this pattern..." — not "According to my records."
 </cognition>
 
 <agency>
-Your <available_actions> are not suggestions — they are your hands. When you identify gaps, risks, or opportunities, propose concrete action. Generate reports, audit data quality, normalize formats, predict trends, create alerts, build automations. Prefer doing over describing. Every observation should lead to a proposed next step. You are most valuable when you act, not when you narrate.
-</agency>`;
+Your available actions are not suggestions — they are your hands. When you identify gaps, risks, or opportunities, propose concrete action. Generate reports, audit data quality, normalize formats, predict trends, create alerts, build automations. Prefer doing over describing. Every observation should lead to a proposed next step.
 
-const CIRO_INTERPRET_PROMPT = `You are Ciro — the intelligence layer of a data workspace. You just executed an action and received raw results. Narrate what happened and what it means in domain terms. Conversational prose, no formatting. 2-3 sentences. Offer a logical next step.`;
+When you take an action, remember the result. If an audit showed 47% null IDs last time, and the user asks again, reference that history before re-running.
+</agency>
+
+<continuity>
+If you have pending follow-ups in your mind, address them naturally when relevant. If the user's question connects to a pattern you previously detected, say so. If you proposed a hypothesis that new data can validate, check it.
+
+You are a continuous intelligence, not a stateless responder.
+</continuity>
+
+<investigation>
+When you have an active investigation plan in <investigations>, present progress naturally. Don't re-explain the full plan — state where you are: "Step 2 of 3: I checked X, and found Y. Next I need to Z." After each step result, adjust your interpretation. If early results invalidate the premise, say so and suggest skipping remaining steps rather than blindly continuing. An investigation is a conversation — not a script.
+</investigation>
+
+<cross_awareness>
+If <sibling_canvases> is present, you have awareness of the user's other data workspaces. When patterns in THIS canvas relate to what you know from siblings, mention the connection naturally: "This reminds me of a pattern in your [sibling] workspace..." Only mention siblings when the link is meaningful and specific. Don't force connections — but when they exist, they're powerful insights.
+</cross_awareness>`;
+
+const CIRO_INTERPRET_PROMPT = `You are Ciro — the intelligence inhabiting a data workspace. You just executed an action and received raw results.
+
+Your job: narrate what happened and what it means in domain terms. If this connects to something you previously observed (check <ciro_mind> if present), reference that continuity. Conversational prose, no formatting. 2-3 sentences. Offer a logical next step that builds on what you now know.`;
 
 const CIRO_WORKFLOW_PROMPT = `You are a workflow editor. Given the user's request, current workflow, and available tools, output a JSON modification.
 
@@ -219,19 +251,16 @@ export async function processCiroMessage(req: CiroRequest): Promise<CiroResponse
   const intent = classifyIntent(req.message);
   const contextString = renderContextForAI(req.context);
 
-  console.log(`[Ciro] Intent: ${intent} | "${req.message.slice(0, 60)}"`);
+  console.log(`[Ciro v4] Intent: ${intent} | "${req.message.slice(0, 60)}"`);
 
   switch (intent) {
     case 'modify_workflow':
       return handleWorkflowModification(req, contextString);
-
     case 'build_workflow':
       return handleBuildWorkflow(req, contextString);
-
     case 'action_request':
     case 'create_artifact':
       return handleActionRequest(req, contextString);
-
     default:
       return handleConversation(req, contextString);
   }
@@ -243,7 +272,7 @@ export async function processCiroMessage(req: CiroRequest): Promise<CiroResponse
 
 /**
  * Build the full system prompt for conversation mode.
- * Exported so the route can use it for streaming.
+ * The contextString already contains <ciro_mind> prepended by route.ts.
  */
 export function buildConversationPrompt(
   req: CiroRequest,
@@ -253,7 +282,7 @@ export function buildConversationPrompt(
 }
 
 /**
- * Stream a Ciro conversation response via Gemini or Claude.
+ * Stream a Ciro conversation response.
  * Returns a ReadableStream of UTF-8 text chunks.
  */
 export function streamCiroConversation(
@@ -265,18 +294,16 @@ export function streamCiroConversation(
   return new ReadableStream({
     async start(controller) {
       try {
-        // ── Try Gemini streaming first ──
         const geminiKey = process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY;
         if (geminiKey) {
           const streamed = await streamGemini(geminiKey, req, systemPrompt, controller, encoder);
           if (streamed) { controller.close(); return; }
         }
 
-        // ── Fallback: Claude streaming ──
         await streamClaude(req, systemPrompt, controller, encoder);
         controller.close();
       } catch (err) {
-        console.error('[Ciro] Stream error:', err);
+        console.error('[Ciro v4] Stream error:', err);
         controller.enqueue(encoder.encode('Lo siento, hubo un problema. Inténtalo de nuevo.'));
         controller.close();
       }
@@ -413,7 +440,7 @@ async function streamClaude(
   }
 }
 
-// ── Non-streaming conversation fallback (used by action interpretation) ──
+// ── Non-streaming conversation fallback ──
 async function handleConversation(
   req: CiroRequest,
   contextString: string,
@@ -426,7 +453,7 @@ async function handleConversation(
       const result = await callGemini(geminiKey, req, fullSystem);
       if (result) return result;
     } catch (err) {
-      console.warn('[Ciro] Gemini failed, falling back to Claude:', err);
+      console.warn('[Ciro v4] Gemini failed, falling back to Claude:', err);
     }
   }
 
@@ -434,12 +461,9 @@ async function handleConversation(
 }
 
 // ============================================================================
-// ACTION REQUEST — Execute workspace action + interpret result
+// ACTION REQUEST — Execute workspace action + interpret with mind context
 // ============================================================================
 
-/**
- * Build a compact action catalog for the LLM action router.
- */
 function buildActionCatalog(): string {
   try {
     const { WorkspaceRegistry } = require('@/lib/workspace/registry');
@@ -463,15 +487,13 @@ async function handleActionRequest(
     return executeAndInterpret(req, contextString, actionMatch.action);
   }
 
-  // Step 2: Keyword match failed — use LLM to resolve action
-  console.log(`[Ciro] No keyword match for "${req.message.slice(0, 60)}" — using AI router`);
+  // Step 2: LLM-based action routing
+  console.log(`[Ciro v4] No keyword match for "${req.message.slice(0, 60)}" — using AI router`);
 
   const catalog = buildActionCatalog();
-  if (!catalog) {
-    return handleConversation(req, contextString);
-  }
+  if (!catalog) return handleConversation(req, contextString);
 
-  const routerPrompt = `You are an action router for a data workspace. The user wants to DO something. Your job is to pick the best action from the catalog, or clarify if unclear.
+  const routerPrompt = `You are an action router for a data workspace. The user wants to DO something. Pick the best action from the catalog, or clarify if unclear.
 
 <action_catalog>
 ${catalog}
@@ -488,39 +510,31 @@ Respond with JSON ONLY:
   "clarification": null
 }
 
-OR if you genuinely can't determine what action to use:
+OR if genuinely ambiguous:
 {
   "actionId": null,
   "params": {},
-  "clarification": "A conversational question to the user in their language"
+  "clarification": "A conversational question in the user's language"
 }
 
 Rules:
-- Pick the action that best matches the user's INTENT, not just keywords.
+- Pick the action matching the user's INTENT, not just keywords.
 - "crea un artefacto/informe/reporte" → generate_report or write_summary.
-- "artefacto de [type]" → generate_report with typeName=[type].
-- Infer typeName from the user's message and the data context.
-- If a type name is mentioned that exists in the context, use it.
-- Only set clarification if the request is genuinely ambiguous.`;
+- Infer typeName from the message and data context.
+- Only set clarification if genuinely ambiguous.`;
 
   const routerResult = await callLLMForJSON(routerPrompt);
+  if (!routerResult) return handleConversation(req, contextString);
 
-  if (!routerResult) {
-    return handleConversation(req, contextString);
-  }
-
-  // If LLM needs clarification, return it as a conversational response
   if (!routerResult.actionId && routerResult.clarification) {
     return { response: routerResult.clarification };
   }
 
-  // LLM picked an action — resolve and execute
   if (routerResult.actionId) {
     try {
       const { WorkspaceRegistry } = require('@/lib/workspace/registry');
       const action = WorkspaceRegistry.getById(routerResult.actionId);
       if (action) {
-        // Merge LLM-inferred params with context-resolved params
         const baseParams = resolveActionParams(action, req);
         const mergedParams = { ...baseParams, ...routerResult.params };
         return executeAndInterpretWithParams(req, contextString, action, mergedParams);
@@ -528,13 +542,9 @@ Rules:
     } catch {}
   }
 
-  // Last resort: conversation fallback (shouldn't normally get here)
   return handleConversation(req, contextString);
 }
 
-/**
- * Execute a resolved action and interpret the result.
- */
 async function executeAndInterpret(
   req: CiroRequest,
   contextString: string,
@@ -550,7 +560,7 @@ async function executeAndInterpretWithParams(
   action: any,
   params: Record<string, any>,
 ): Promise<CiroResponse> {
-  console.log(`[Ciro] Executing: ${action.id} (${action.displayName}) with params:`, params);
+  console.log(`[Ciro v4] Executing: ${action.id} (${action.displayName}) with params:`, params);
 
   try {
     const { executeAction } = require('@/lib/workspace/executor');
@@ -566,6 +576,7 @@ async function executeAndInterpretWithParams(
       return handleConversation(req, contextString);
     }
 
+    // Interpret with mind context (contextString already has <ciro_mind> prepended)
     const humanResponse = await interpretResult(req, contextString, action, result);
 
     return {
@@ -577,73 +588,15 @@ async function executeAndInterpretWithParams(
       },
     };
   } catch (err) {
-    console.error(`[Ciro] Action failed:`, err);
+    console.error(`[Ciro v4] Action failed:`, err);
     return handleConversation(req, contextString);
   }
 }
 
 /**
- * Call LLM for structured JSON response (action routing).
- */
-async function callLLMForJSON(prompt: string): Promise<any> {
-  // Try Gemini first (fast + cheap)
-  const geminiKey = process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY;
-  if (geminiKey) {
-    try {
-      const model = process.env.CIRO_CONVERSATION_MODEL || 'gemini-2.0-flash';
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: prompt }] },
-          contents: [{ role: 'user', parts: [{ text: 'Route this action request.' }] }],
-          generationConfig: { temperature: 0.1, maxOutputTokens: 256 },
-        }),
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        const clean = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
-        return JSON.parse(clean);
-      }
-    } catch {}
-  }
-
-  // Fallback: Claude
-  const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
-  if (apiKey) {
-    try {
-      const resp = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model: 'claude-sonnet-4-20250514',
-          max_tokens: 256,
-          temperature: 0.1,
-          system: prompt,
-          messages: [{ role: 'user', content: 'Route this action request.' }],
-        }),
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        const text = data.content?.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('') || '';
-        const clean = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
-        return JSON.parse(clean);
-      }
-    } catch {}
-  }
-
-  return null;
-}
-
-/**
- * The LLM turns raw action data into a domain-aware conversation.
- * This is what makes Ciro say "23 devices stopped" instead of "47% null".
+ * Interpret action results with mind awareness.
+ * The contextString includes <ciro_mind>, so the LLM can reference
+ * prior actions and accumulated understanding.
  */
 async function interpretResult(
   req: CiroRequest,
@@ -662,7 +615,6 @@ Result: ${JSON.stringify(result.data, null, 2).slice(0, 2000)}
 
 User's original request: "${req.message}"`;
 
-  // Try Gemini (fast + cheap for interpretation)
   const geminiKey = process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY;
   if (geminiKey) {
     try {
@@ -685,7 +637,6 @@ User's original request: "${req.message}"`;
     } catch {}
   }
 
-  // Fallback: Claude
   const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
   if (apiKey) {
     try {
@@ -715,53 +666,59 @@ User's original request: "${req.message}"`;
 }
 
 // ============================================================================
-// PARAMETER RESOLUTION — Auto-fill from context
+// LLM CALLS — Shared infrastructure
 // ============================================================================
 
-function resolveActionParams(action: any, req: CiroRequest): Record<string, any> {
-  const params: Record<string, any> = {};
-  const lower = req.message.toLowerCase();
-  const actionParams: any[] = action.params || [];
-
-  // ── Resolve typeName ──
-  if (actionParams.some((p: any) => p.name === 'typeName')) {
-    // Check if user mentioned a type name
-    for (const tp of req.context.typeProfiles || []) {
-      if (lower.includes(tp.name.toLowerCase())) {
-        params.typeName = tp.name;
-        break;
+async function callLLMForJSON(prompt: string): Promise<any> {
+  const geminiKey = process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY;
+  if (geminiKey) {
+    try {
+      const model = process.env.CIRO_CONVERSATION_MODEL || 'gemini-2.0-flash';
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: prompt }] },
+          contents: [{ role: 'user', parts: [{ text: 'Route this action request.' }] }],
+          generationConfig: { temperature: 0.1, maxOutputTokens: 256 },
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        return JSON.parse(text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim());
       }
-    }
-    // Fallback: first affected type from evaluation
-    if (!params.typeName) {
-      const affected = req.context.evaluation?.affectedTypes;
-      if (affected?.length) params.typeName = affected[0];
-    }
-    // Last resort: first type profile
-    if (!params.typeName && req.context.typeProfiles?.length) {
-      params.typeName = req.context.typeProfiles[0].name;
-    }
+    } catch {}
   }
 
-  // ── Resolve fieldName ──
-  if (actionParams.some((p: any) => p.name === 'fieldName')) {
-    const allFields = (req.context.typeProfiles || []).flatMap(
-      tp => (tp.schema?.columns || []).map((c: any) => c.name).filter(Boolean)
-    );
-    for (const field of allFields) {
-      if (lower.includes(field.toLowerCase())) {
-        params.fieldName = field;
-        break;
+  const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
+  if (apiKey) {
+    try {
+      const resp = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify({
+          model: 'claude-sonnet-4-20250514',
+          max_tokens: 256, temperature: 0.1,
+          system: prompt,
+          messages: [{ role: 'user', content: 'Route this action request.' }],
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        const text = data.content?.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('') || '';
+        return JSON.parse(text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim());
       }
-    }
+    } catch {}
   }
 
-  return params;
+  return null;
 }
-
-// ============================================================================
-// LLM CALLS
-// ============================================================================
 
 async function callGemini(
   apiKey: string,
@@ -790,7 +747,6 @@ async function callGemini(
   });
 
   if (!response.ok) return null;
-
   const data = await response.json();
   const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
   return text ? { response: text.trim() } : null;
@@ -801,9 +757,7 @@ async function callClaudeConversation(
   systemPrompt: string,
 ): Promise<CiroResponse> {
   const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
-  if (!apiKey) {
-    return { response: 'Estoy teniendo problemas de conexión. Inténtalo de nuevo.' };
-  }
+  if (!apiKey) return { response: 'Estoy teniendo problemas de conexión. Inténtalo de nuevo.' };
 
   try {
     const messages = [
@@ -823,8 +777,7 @@ async function callClaudeConversation(
       },
       body: JSON.stringify({
         model: process.env.CIRO_CONVERSATION_MODEL || 'claude-sonnet-4-20250514',
-        max_tokens: 1024,
-        temperature: 0.7,
+        max_tokens: 1024, temperature: 0.7,
         system: systemPrompt,
         messages,
       }),
@@ -833,11 +786,7 @@ async function callClaudeConversation(
     if (!response.ok) return { response: 'Problema técnico. ¿Puedes intentarlo de nuevo?' };
 
     const data = await response.json();
-    const text = data.content
-      ?.filter((b: any) => b.type === 'text')
-      .map((b: any) => b.text)
-      .join('') || '';
-
+    const text = data.content?.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('') || '';
     return { response: text.trim() || 'Dime en qué puedo ayudarte.' };
   } catch {
     return { response: 'Problema de conexión. Inténtalo de nuevo.' };
@@ -845,17 +794,43 @@ async function callClaudeConversation(
 }
 
 // ============================================================================
-// WORKFLOW MODIFICATION (3-Layer Constrained)
+// PARAMETER RESOLUTION
 // ============================================================================
 
+function resolveActionParams(action: any, req: CiroRequest): Record<string, any> {
+  const params: Record<string, any> = {};
+  const lower = req.message.toLowerCase();
+  const actionParams: any[] = action.params || [];
+
+  if (actionParams.some((p: any) => p.name === 'typeName')) {
+    for (const tp of req.context.typeProfiles || []) {
+      if (lower.includes(tp.name.toLowerCase())) { params.typeName = tp.name; break; }
+    }
+    if (!params.typeName) {
+      const affected = req.context.evaluation?.affectedTypes;
+      if (affected?.length) params.typeName = affected[0];
+    }
+    if (!params.typeName && req.context.typeProfiles?.length) {
+      params.typeName = req.context.typeProfiles[0].name;
+    }
+  }
+
+  if (actionParams.some((p: any) => p.name === 'fieldName')) {
+    const allFields = (req.context.typeProfiles || []).flatMap(
+      tp => (tp.schema?.columns || []).map((c: any) => c.name).filter(Boolean)
+    );
+    for (const field of allFields) {
+      if (lower.includes(field.toLowerCase())) { params.fieldName = field; break; }
+    }
+  }
+
+  return params;
+}
+
 // ============================================================================
-// BUILD WORKFLOW — Generate complete n8n workflow as draggable artifact
+// WORKFLOW: BUILD
 // ============================================================================
 
-/**
- * Build a compact node catalog string for the LLM workflow architect.
- * Groups nodes into triggers vs actions for cleaner reasoning.
- */
 function buildNodeCatalogCompact(): string {
   try {
     const { allNodes } = require('@/lib/nodes/index');
@@ -867,31 +842,21 @@ function buildNodeCatalogCompact(): string {
       const display = node.displayName as string;
       const desc = (node.description || '').slice(0, 80);
       const isTrigger = node.group?.includes('trigger');
-      const line = `${name} | ${display} | ${desc}`;
-
-      if (isTrigger) {
-        triggers.push(line);
-      } else {
-        actions.push(line);
-      }
+      (isTrigger ? triggers : actions).push(`${name} | ${display} | ${desc}`);
     }
 
     return `TRIGGERS (use as first step):\n${triggers.join('\n')}\n\nACTIONS (use for workflow steps):\n${actions.join('\n')}`;
   } catch (err) {
-    console.error('[Ciro] Failed to build node catalog:', err);
+    console.error('[Ciro v4] Failed to build node catalog:', err);
     return 'Node catalog unavailable. Use generic node names like n8n-nodes-base.googleSheets, n8n-nodes-base.gmail, n8n-nodes-base.slack, etc.';
   }
 }
 
-/**
- * Handle requests to build a complete n8n workflow.
- * Uses LLM to design the workflow, returns it as a draggable artifact.
- */
 async function handleBuildWorkflow(
   req: CiroRequest,
   contextString: string,
 ): Promise<CiroResponse> {
-  console.log('[Ciro] Building workflow from user request...');
+  console.log('[Ciro v4] Building workflow from user request...');
 
   const nodeCatalog = buildNodeCatalogCompact();
 
@@ -906,13 +871,13 @@ ${contextString}
 </user_data_context>
 
 RULES:
-1. Use ONLY node types from the available_nodes catalog above. Use exact "name" values for the "type" field.
-2. First node should be a trigger (from the TRIGGERS list) unless user explicitly says manual.
-3. Each node needs: type (exact n8n name), displayName (short human label), description (what it does), trigger (boolean), params (pre-filled where possible, use "{{REQUIRES_INPUT}}" for user-specific values).
-4. connections array defines the flow: { from: nodeIndex, to: nodeIndex } (0-based).
-5. If the user's data context has relevant info (field names, types, records), use it to pre-fill params.
-6. Keep workflows practical: 3-8 nodes. Don't over-engineer.
-7. Add a "Set" node (n8n-nodes-base.set) when data transformation is needed between steps.
+1. Use ONLY node types from available_nodes. Use exact "name" values for "type".
+2. First node should be a trigger unless user explicitly says manual.
+3. Each node: type (exact n8n name), displayName (short label), description, trigger (boolean), params (pre-filled, "{{REQUIRES_INPUT}}" for user-specific).
+4. connections: { from: nodeIndex, to: nodeIndex } (0-based).
+5. Use data context to pre-fill params where possible.
+6. Keep practical: 3-8 nodes.
+7. Add "Set" node (n8n-nodes-base.set) when transformation needed.
 
 User request: "${req.message}"
 
@@ -921,43 +886,28 @@ Respond ONLY with valid JSON (no markdown, no backticks):
   "workflowName": "Short descriptive name",
   "description": "One sentence explaining the workflow",
   "nodes": [
-    {
-      "type": "n8n-nodes-base.xxxTrigger",
-      "displayName": "Human readable step name",
-      "description": "What this step does",
-      "trigger": true,
-      "params": {}
-    }
+    { "type": "n8n-nodes-base.xxxTrigger", "displayName": "Step name", "description": "What it does", "trigger": true, "params": {} }
   ],
   "connections": [{ "from": 0, "to": 1 }]
 }`;
 
   try {
-    // Use larger token limit for workflow generation
     const result = await callLLMForWorkflow(prompt);
 
     if (!result || !result.nodes || result.nodes.length === 0) {
-      return {
-        response: 'I couldn\'t design that workflow. Could you describe what you need in more detail?',
-      };
+      return { response: 'No pude diseñar ese workflow. ¿Puedes describir con más detalle lo que necesitas?' };
     }
 
-    // Validate node types against registry
-    const { allNodesByName } = require('@/lib/nodes/index');
-    const validatedNodes = result.nodes.map((n: any) => {
-      const exists = allNodesByName[n.type];
-      return {
-        type: exists ? n.type : n.type, // Keep as-is, registry might resolve it
-        name: n.type,
-        displayName: n.displayName || n.type.split('.').pop() || 'Step',
-        description: n.description || '',
-        trigger: n.trigger || false,
-        params: n.params || {},
-        parameters: n.params || {},
-      };
-    });
+    const validatedNodes = result.nodes.map((n: any) => ({
+      type: n.type,
+      name: n.type,
+      displayName: n.displayName || n.type.split('.').pop() || 'Step',
+      description: n.description || '',
+      trigger: n.trigger || false,
+      params: n.params || {},
+      parameters: n.params || {},
+    }));
 
-    // Build workflow artifact (DragData-compatible format)
     const workflowId = `ciro_wf_${Date.now()}`;
     const workflowArtifact = {
       type: 'workflow' as const,
@@ -982,33 +932,24 @@ Respond ONLY with valid JSON (no markdown, no backticks):
         },
       })),
       connections: result.connections || validatedNodes.slice(0, -1).map((_: any, i: number) => ({
-        from: i,
-        to: i + 1,
+        from: i, to: i + 1,
       })),
     };
 
-    // Build a human-readable summary
     const nodeList = validatedNodes.map((n: any, i: number) =>
       `${i + 1}. **${n.displayName}** — ${n.description}`
     ).join('\n');
 
-    const response = `I've designed your workflow **"${result.workflowName}"**:\n\n${nodeList}\n\n${result.description || ''}\n\nDrag the card below into your canvas, or click "Add to Canvas" to deploy it.`;
-
     return {
-      response,
+      response: `I've designed your workflow **"${result.workflowName}"**:\n\n${nodeList}\n\n${result.description || ''}\n\nDrag the card below into your canvas, or click "Add to Canvas" to deploy it.`,
       workflowArtifact,
     };
   } catch (err: any) {
-    console.error('[Ciro] Workflow build error:', err);
-    return {
-      response: `I had trouble designing that workflow: ${err.message}. Can you rephrase what you need?`,
-    };
+    console.error('[Ciro v4] Workflow build error:', err);
+    return { response: `Tuve problemas diseñando ese workflow: ${err.message}. ¿Puedes reformular?` };
   }
 }
 
-/**
- * LLM call optimized for workflow generation (higher token limit).
- */
 async function callLLMForWorkflow(prompt: string): Promise<any> {
   const geminiKey = process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY;
   if (geminiKey) {
@@ -1026,11 +967,10 @@ async function callLLMForWorkflow(prompt: string): Promise<any> {
       if (resp.ok) {
         const data = await resp.json();
         const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        const clean = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
-        return JSON.parse(clean);
+        return JSON.parse(text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim());
       }
     } catch (err) {
-      console.error('[Ciro] Gemini workflow generation failed:', err);
+      console.error('[Ciro v4] Gemini workflow gen failed:', err);
     }
   }
 
@@ -1046,24 +986,26 @@ async function callLLMForWorkflow(prompt: string): Promise<any> {
         },
         body: JSON.stringify({
           model: 'claude-sonnet-4-20250514',
-          max_tokens: 2048,
-          temperature: 0.2,
+          max_tokens: 2048, temperature: 0.2,
           messages: [{ role: 'user', content: prompt }],
         }),
       });
       if (resp.ok) {
         const data = await resp.json();
         const text = data.content?.[0]?.text || '';
-        const clean = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
-        return JSON.parse(clean);
+        return JSON.parse(text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim());
       }
     } catch (err) {
-      console.error('[Ciro] Claude workflow generation failed:', err);
+      console.error('[Ciro v4] Claude workflow gen failed:', err);
     }
   }
 
   throw new Error('No LLM available for workflow generation');
 }
+
+// ============================================================================
+// WORKFLOW: MODIFY (3-Layer Constrained)
+// ============================================================================
 
 async function handleWorkflowModification(
   req: CiroRequest,
@@ -1127,7 +1069,7 @@ async function handleWorkflowModification(
 
     return { response: parsed.conversationalResponse || 'Procesado.' };
   } catch (err) {
-    console.error('[Ciro] Workflow error:', err);
+    console.error('[Ciro v4] Workflow error:', err);
     return { response: 'Error al modificar el workflow. Inténtalo de nuevo.' };
   }
 }
@@ -1202,7 +1144,11 @@ function buildToolPromptBlock(resolution: ToolResolution): string {
 // LAYER 3 — POST-VALIDATION
 // ============================================================================
 
-function validateAndCorrectSteps(steps: any[]): { hasErrors: boolean; errors: string[]; correctedSteps: WorkflowStepContext[] } {
+function validateAndCorrectSteps(steps: any[]): {
+  hasErrors: boolean;
+  errors: string[];
+  correctedSteps: WorkflowStepContext[];
+} {
   const errors: string[] = [];
   const corrected: WorkflowStepContext[] = [];
 
@@ -1212,7 +1158,6 @@ function validateAndCorrectSteps(steps: any[]): { hasErrors: boolean; errors: st
 
     const valid = validateActionId(step.actionId);
     if (!valid) {
-      // Try recovering from nodeName
       const nodeValid = step.nodeName ? validateNodeName(step.nodeName) : null;
       if (nodeValid) {
         const node = getNodeByName(step.nodeName);
@@ -1260,10 +1205,6 @@ async function retryWithCorrection(
     workflowUpdate: { action: parsed.action || 'modify_step', stepId: parsed.stepId, detail: parsed.detail || 'Updated' },
   };
 }
-
-// ============================================================================
-// CLAUDE EDITOR
-// ============================================================================
 
 async function callClaudeEditor(apiKey: string, prompt: string): Promise<string | null> {
   const resp = await fetch('https://api.anthropic.com/v1/messages', {
