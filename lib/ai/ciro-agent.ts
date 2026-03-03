@@ -20,7 +20,7 @@
 //
 // THREE MODES:
 //   CONVERSATION  → Mind-aware dialogue with persistent memory
-//   ACTION        → Execute workspace actions, remember results
+//   ACTION        → Propose actions conversationally (execution TBD)
 //   WORKFLOW      → Build/modify n8n workflows (3-layer constrained)
 //
 // ═══════════════════════════════════════════════════════════════════
@@ -34,7 +34,6 @@ import {
   validateActionId,
   validateNodeName,
   getNodeByName,
-  resolveWorkspaceAction,
 } from './capability-resolver';
 
 // ============================================================================
@@ -260,7 +259,8 @@ export async function processCiroMessage(req: CiroRequest): Promise<CiroResponse
       return handleBuildWorkflow(req, contextString);
     case 'action_request':
     case 'create_artifact':
-      return handleActionRequest(req, contextString);
+      // Action requests now handled conversationally — no workspace executor
+      return handleConversation(req, contextString);
     default:
       return handleConversation(req, contextString);
   }
@@ -461,211 +461,6 @@ async function handleConversation(
 }
 
 // ============================================================================
-// ACTION REQUEST — Execute workspace action + interpret with mind context
-// ============================================================================
-
-function buildActionCatalog(): string {
-  try {
-    const { WorkspaceRegistry } = require('@/lib/workspace/registry');
-    const all = WorkspaceRegistry.getAllActions();
-    return all.map((a: any) =>
-      `${a.id} | ${a.displayName} | ${a.description} | params: ${(a.params || []).map((p: any) => `${p.name}${p.required ? '*' : ''}`).join(', ')}`
-    ).join('\n');
-  } catch {
-    return '';
-  }
-}
-
-async function handleActionRequest(
-  req: CiroRequest,
-  contextString: string,
-): Promise<CiroResponse> {
-  // Step 1: Try keyword-based resolution
-  const actionMatch = resolveWorkspaceAction(req.message);
-
-  if (actionMatch.found && actionMatch.action) {
-    return executeAndInterpret(req, contextString, actionMatch.action);
-  }
-
-  // Step 2: LLM-based action routing
-  console.log(`[Ciro v4] No keyword match for "${req.message.slice(0, 60)}" — using AI router`);
-
-  const catalog = buildActionCatalog();
-  if (!catalog) return handleConversation(req, contextString);
-
-  const routerPrompt = `You are an action router for a data workspace. The user wants to DO something. Pick the best action from the catalog, or clarify if unclear.
-
-<action_catalog>
-${catalog}
-</action_catalog>
-
-${contextString}
-
-The user said: "${req.message}"
-
-Respond with JSON ONLY:
-{
-  "actionId": "workspace.xxx.yyy",
-  "params": { "paramName": "value" },
-  "clarification": null
-}
-
-OR if genuinely ambiguous:
-{
-  "actionId": null,
-  "params": {},
-  "clarification": "A conversational question in the user's language"
-}
-
-Rules:
-- Pick the action matching the user's INTENT, not just keywords.
-- "crea un artefacto/informe/reporte" → generate_report or write_summary.
-- Infer typeName from the message and data context.
-- Only set clarification if genuinely ambiguous.`;
-
-  const routerResult = await callLLMForJSON(routerPrompt);
-  if (!routerResult) return handleConversation(req, contextString);
-
-  if (!routerResult.actionId && routerResult.clarification) {
-    return { response: routerResult.clarification };
-  }
-
-  if (routerResult.actionId) {
-    try {
-      const { WorkspaceRegistry } = require('@/lib/workspace/registry');
-      const action = WorkspaceRegistry.getById(routerResult.actionId);
-      if (action) {
-        const baseParams = resolveActionParams(action, req);
-        const mergedParams = { ...baseParams, ...routerResult.params };
-        return executeAndInterpretWithParams(req, contextString, action, mergedParams);
-      }
-    } catch {}
-  }
-
-  return handleConversation(req, contextString);
-}
-
-async function executeAndInterpret(
-  req: CiroRequest,
-  contextString: string,
-  action: any,
-): Promise<CiroResponse> {
-  const params = resolveActionParams(action, req);
-  return executeAndInterpretWithParams(req, contextString, action, params);
-}
-
-async function executeAndInterpretWithParams(
-  req: CiroRequest,
-  contextString: string,
-  action: any,
-  params: Record<string, any>,
-): Promise<CiroResponse> {
-  console.log(`[Ciro v4] Executing: ${action.id} (${action.displayName}) with params:`, params);
-
-  try {
-    const { executeAction } = require('@/lib/workspace/executor');
-    require('@/lib/workspace/actions');
-
-    const result = await executeAction(action.id, {
-      canvasId: req.canvasId || '',
-      userId: req.userId || '',
-      params,
-    });
-
-    if (!result.success) {
-      return handleConversation(req, contextString);
-    }
-
-    // Interpret with mind context (contextString already has <ciro_mind> prepended)
-    const humanResponse = await interpretResult(req, contextString, action, result);
-
-    return {
-      response: humanResponse,
-      actionExecuted: {
-        actionId: action.id,
-        success: true,
-        data: result.data,
-      },
-    };
-  } catch (err) {
-    console.error(`[Ciro v4] Action failed:`, err);
-    return handleConversation(req, contextString);
-  }
-}
-
-/**
- * Interpret action results with mind awareness.
- * The contextString includes <ciro_mind>, so the LLM can reference
- * prior actions and accumulated understanding.
- */
-async function interpretResult(
-  req: CiroRequest,
-  contextString: string,
-  action: any,
-  result: any,
-): Promise<string> {
-  const interpretPrompt = `${CIRO_INTERPRET_PROMPT}
-
-${contextString}
-
-<action_executed>
-Action: ${action.displayName}
-Result: ${JSON.stringify(result.data, null, 2).slice(0, 2000)}
-</action_executed>
-
-User's original request: "${req.message}"`;
-
-  const geminiKey = process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY;
-  if (geminiKey) {
-    try {
-      const model = process.env.CIRO_CONVERSATION_MODEL || 'gemini-2.0-flash';
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: interpretPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: 'Interpret the result.' }] }],
-          generationConfig: { temperature: 0.7, maxOutputTokens: 512 },
-        }),
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text) return text.trim();
-      }
-    } catch {}
-  }
-
-  const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
-  if (apiKey) {
-    try {
-      const resp = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model: 'claude-sonnet-4-20250514',
-          max_tokens: 512,
-          system: interpretPrompt,
-          messages: [{ role: 'user', content: 'Interpret the result.' }],
-        }),
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        const text = data.content?.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('');
-        if (text) return text.trim();
-      }
-    } catch {}
-  }
-
-  return result.ciroSummary || result.summary;
-}
-
-// ============================================================================
 // LLM CALLS — Shared infrastructure
 // ============================================================================
 
@@ -791,40 +586,6 @@ async function callClaudeConversation(
   } catch {
     return { response: 'Problema de conexión. Inténtalo de nuevo.' };
   }
-}
-
-// ============================================================================
-// PARAMETER RESOLUTION
-// ============================================================================
-
-function resolveActionParams(action: any, req: CiroRequest): Record<string, any> {
-  const params: Record<string, any> = {};
-  const lower = req.message.toLowerCase();
-  const actionParams: any[] = action.params || [];
-
-  if (actionParams.some((p: any) => p.name === 'typeName')) {
-    for (const tp of req.context.typeProfiles || []) {
-      if (lower.includes(tp.name.toLowerCase())) { params.typeName = tp.name; break; }
-    }
-    if (!params.typeName) {
-      const affected = req.context.evaluation?.affectedTypes;
-      if (affected?.length) params.typeName = affected[0];
-    }
-    if (!params.typeName && req.context.typeProfiles?.length) {
-      params.typeName = req.context.typeProfiles[0].name;
-    }
-  }
-
-  if (actionParams.some((p: any) => p.name === 'fieldName')) {
-    const allFields = (req.context.typeProfiles || []).flatMap(
-      tp => (tp.schema?.columns || []).map((c: any) => c.name).filter(Boolean)
-    );
-    for (const field of allFields) {
-      if (lower.includes(field.toLowerCase())) { params.fieldName = field; break; }
-    }
-  }
-
-  return params;
 }
 
 // ============================================================================

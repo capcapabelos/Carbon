@@ -364,35 +364,12 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // ════════════════════════════════════════════════════════════════
-      // ACTION — Execute a workspace action
-      // ════════════════════════════════════════════════════════════════
+      
       case 'action': {
-        const { actionId, params } = body;
-        if (!actionId) {
-          return NextResponse.json(
-            { success: false, error: 'actionId is required' },
-            { status: 400 },
-          );
-        }
-
-        try {
-          const { enqueueAction } = await import('@/lib/workers/action-executor');
-          const jobId = await enqueueAction({
-            actionId, canvasId, userId,
-            params: params || {},
-            source: 'chat',
-            correlationId: body.correlationId,
-          });
-
-          return NextResponse.json({
-            success: true, jobId,
-            message: `Action ${actionId} enqueued`,
-            timing: { totalMs: Date.now() - t0 },
-          });
-        } catch (err: any) {
-          return NextResponse.json({ success: false, error: err.message }, { status: 500 });
-        }
+        return NextResponse.json(
+          { success: false, error: 'Direct action execution is not yet available. Use chat to describe what you need.' },
+          { status: 501 },
+        );
       }
 
       // ════════════════════════════════════════════════════════════════
