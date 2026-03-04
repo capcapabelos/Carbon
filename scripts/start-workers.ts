@@ -118,10 +118,11 @@ import {
 
 // ============================================================================
 // CIRO COGNITION (v7.0) — Unified thinking worker (replaces v6.0 trio)
+// FIX: renamed startCognitionWorker → startCognitionLoop, stopCognitionWorker → stopCognitionLoop
 // ============================================================================
 import {
-  startCognitionWorker,
-  stopCognitionWorker,
+  startCognitionLoop,
+  stopCognitionLoop,
 } from '../lib/workers/ciro-cognition';
 
 // ============================================================================
@@ -224,11 +225,18 @@ let objectPopulationWorkerInstance: Worker | null = null;
 let networkerWorkerInstance: Worker | null = null;
 let neo4jSyncWorkerInstance: Worker | null = null;
 let digitalTwinWorkerInstance: Worker | null = null;
-let cognitionWorkerInstance: Worker | null = null;
+let cognitionLoopRunning = false;
 // let positionResolutionRunning = false; // no borrar
 let reactiveEngineRunning = false;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
+
+// ── Cognition loop canvas registry ──
+// startCognitionLoop is per-canvas; here we start a system-level heartbeat
+// for all active canvases. The actual per-canvas loops are started from
+// canvas-graph.ts when a canvas is opened.
+const SYSTEM_CANVAS_ID = 'system';
+const SYSTEM_USER_ID = 'system';
 
 // ============================================================================
 // MAIN
@@ -382,13 +390,17 @@ async function startWorkers(): Promise<void> {
     }
 
     // ── 🧠 CIRO COGNITION WORKER (v7.0) ──
+    // FIX: startCognitionLoop is per-canvas (canvasId, userId, cadenceMs).
+    // At the system level we start it for the system canvas; per-canvas loops
+    // are kicked off individually from canvas-graph.ts on canvas open/activate.
     if (CONFIG.ENABLE_CIRO_COGNITION) {
       console.log('\n🧠 Starting Ciro Cognition Worker...');
       try {
-        cognitionWorkerInstance = startCognitionWorker();
-        workerLogger.info('Ciro Cognition Worker started (unified thinking: perception, hypotheses, investigations, proactive)');
+        await startCognitionLoop(SYSTEM_CANVAS_ID, SYSTEM_USER_ID);
+        cognitionLoopRunning = true;
+        workerLogger.info('Ciro Cognition Loop started (unified thinking: perception, hypotheses, investigations, proactive)');
       } catch (err: any) {
-        workerLogger.error({ error: err.message }, 'Failed to start Ciro Cognition Worker');
+        workerLogger.error({ error: err.message }, 'Failed to start Ciro Cognition Loop');
       }
     }
 
@@ -415,7 +427,7 @@ async function startWorkers(): Promise<void> {
       // + (positionResolutionRunning ? 1 : 0) // no borrar
       + (networkerWorkerInstance ? 1 : 0)
       + (neo4jSyncWorkerInstance ? 1 : 0) + (digitalTwinWorkerInstance ? 1 : 0)
-      + (cognitionWorkerInstance ? 1 : 0)
+      + (cognitionLoopRunning ? 1 : 0)
       + (reactiveEngineRunning ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
@@ -428,7 +440,7 @@ async function startWorkers(): Promise<void> {
       networker: networkerWorkerInstance ? 1 : 0,
       neo4jSync: neo4jSyncWorkerInstance ? 1 : 0,
       digitalTwin: digitalTwinWorkerInstance ? 1 : 0,
-      ciroCognition: cognitionWorkerInstance ? 1 : 0,
+      ciroCognition: cognitionLoopRunning ? 1 : 0,
       reactiveEngine: reactiveEngineRunning ? 1 : 0,
       total: totalWorkers,
     }, 'All workers started successfully');
@@ -445,7 +457,7 @@ async function startWorkers(): Promise<void> {
           networker: networkerWorkerInstance ? 'active' : 'disabled',
           neo4jSync: neo4jSyncWorkerInstance ? 'active' : 'disabled',
           digitalTwin: digitalTwinWorkerInstance ? 'active' : 'disabled',
-          ciroCognition: cognitionWorkerInstance ? 'active' : 'disabled',
+          ciroCognition: cognitionLoopRunning ? 'active' : 'disabled',
           reactive: reactiveEngineRunning ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, 'Workers heartbeat');
@@ -478,12 +490,13 @@ async function shutdown(): Promise<void> {
       workerLogger.info('Reactive Engine stopped');
     }
 
-    // Ciro Cognition Worker (v7.0)
-    if (cognitionWorkerInstance) {
-      workerLogger.info('Shutting down Ciro Cognition Worker...');
-      await stopCognitionWorker(cognitionWorkerInstance);
-      cognitionWorkerInstance = null;
-      workerLogger.info('Ciro Cognition Worker stopped');
+    // Ciro Cognition Loop (v7.0)
+    // FIX: stopCognitionLoop is synchronous and takes canvasId (no Worker instance)
+    if (cognitionLoopRunning) {
+      workerLogger.info('Shutting down Ciro Cognition Loop...');
+      stopCognitionLoop(SYSTEM_CANVAS_ID);
+      cognitionLoopRunning = false;
+      workerLogger.info('Ciro Cognition Loop stopped');
     }
 
     // Digital Twin Worker (v5.1)

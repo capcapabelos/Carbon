@@ -51,7 +51,7 @@ import { NodePropertiesPanel } from '../NodePropertiesPanel';
 import FidgetSpinner from '@/components/dashboard/canvas/FidgetSpinner';
 
 // Context para callbacks de validación
-import { WorkflowValidationProvider, type ValidationError } from '../context/WorkflowValidationContext';
+import { WorkflowValidationProvider, type ValidationError } from '@/components/dashboard/canvas/context/WorkflowValidationContext';
 
 // Sistema de Edges personalizados
 import {

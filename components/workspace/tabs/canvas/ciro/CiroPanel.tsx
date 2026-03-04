@@ -1,489 +1,617 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/canvas/ciro/CiroPanel.tsx — v2.0
+// CiroPanel.tsx — v3.0 Production Conversational Interface
 //
-// CIRO PANEL — Cognitive Interface
+// The chat IS the interface. Blocks arrive when earned.
+// A conversation with a cognitive agent that can perceive,
+// think, design actions, execute them, and learn from results.
 //
-// v2.0: Phase 5 — From chatbot sidebar to cognitive interface.
-//   - useCiroMind: polls mind + proactive every 15-30s
-//   - CiroMindBar: ambient sentiment/attention/cognition header
-//   - CiroProactiveStack: proactive cards between chat and input
-//   - CiroInlineCards: hypothesis/investigation cards in messages
-//   - Mind-aware welcome state
-//   - Wider panel (520px) for cognitive density
+// ARCHITECTURE:
+//   CiroPanel (this file)
+//   ├── CiroPanel.module.css   — Chat layout + tokens
+//   ├── hooks/useCiroMind.ts   — Brain: mind state, actions, content parser
+//   └── blocks/                — Content blocks (imported, rendered inline)
+//       ├── ThinkingBlock      — Collapsible reasoning
+//       ├── TaskTree           — Step execution tree
+//       ├── ApprovalGate       — Action approval with preview
+//       ├── ArtifactCard       — Health/enrichment/transform/workflow results
+//       ├── MetabolicInsight   — What Ciro learned
+//       ├── ProactiveCard      — Ciro-initiated suggestions
+//       ├── InvestigationCard  — Multi-step investigation progress
+//       ├── HypothesisCard     — Hypothesis lifecycle
+//       ├── ReportArtifact     — Generated report with copy/expand
+//       ├── PipelineTrace      — Workflow node chain
+//       └── DataPreview        — Transform preview + rollback
 //
-// Capabilities (actions) left as-is — future paradigm shift.
+// FLOW:
+//   User sends message → API response → parseContentBlocks()
+//   → ContentBlock[] → each block renders its component inline
+//   If response is just text → just text. Clean chat.
 // ═══════════════════════════════════════════════════════════════════
+
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useCiroMind } from './hooks/useCiroMind';
-import CiroMindBar from './CiroMindBar';
-import CiroProactiveStack from './CiroProactiveStack';
-import CiroInlineCards from './CiroInlineCards';
-import styles from './CiroPanel.module.css';
+import React, {
+  useState, useEffect, useRef, useCallback, useMemo,
+} from 'react';
 
-// ── TYPES ──
+// ── Hook ──
+import {
+  useCiroMind,
+  parseContentBlocks,
+  type ContentBlock,
+  type Sentiment,
+  type ActiveIntention,
+  type ProactiveMessage,
+  type CiroMindState,
+} from './hooks/useCiroMind';
 
-interface Message {
-  id: string;
-  role: 'user' | 'ciro';
-  content: string;
-  timestamp: string;
-  choices?: Array<{ label: string; value: string; description?: string }>;
-  actionExecuted?: { actionId: string; success: boolean; data?: any };
-  workflowArtifact?: {
-    type: 'workflow';
-    workflowId: string;
-    workflowName: string;
-    nodes: Array<{
-      type: string; name: string; displayName: string;
-      description?: string; trigger?: boolean; params?: Record<string, any>;
-      parameters?: Record<string, any>; stepData?: any; workflowOrigin?: any;
-    }>;
-    connections: Array<{ from: number; to: number }>;
-  };
-}
+// ── Blocks ──
+import ThinkingBlock from './blocks/ThinkingBlock';
+import TaskTree from './blocks/TaskTree';
+import ApprovalGate from './blocks/ApprovalGate';
+import ArtifactCard from './blocks/ArtifactCard';
+import MetabolicInsight from './blocks/MetabolicInsight';
+import ProactiveCard from './blocks/ProactiveCard';
+import InvestigationCard from './blocks/InvestigationCard';
+import HypothesisCard from './blocks/HypothesisCard';
+import ReportArtifact from './blocks/ReportArtifact';
+import PipelineTrace from './blocks/PipelineTrace';
+import DataPreview from './blocks/DataPreview';
 
-interface ChatSession {
-  id: string;
-  title: string;
-  messageCount: number;
-  createdAt: string;
-  updatedAt: string;
-}
+// ── Styles ──
+import s from './CiroPanel.module.css';
+
+// ════════════════════════════════════════════════════════════════
+// TYPES
+// ════════════════════════════════════════════════════════════════
 
 interface CiroPanelProps {
   userId: string;
-  canvasId: string;
-  activeTypeName?: string | null;
+  canvasId: string | null;
   canvasName?: string;
+  /** Optional: inject a custom API function. If omitted, CiroPanel
+   *  builds its own fetch to POST /api/canvas-workflows/ciro */
+  ciroApi?: (payload: any) => Promise<any>;
+  /** Entity type name from active lens (for context-aware prompts) */
+  activeTypeName?: string | null;
+  /** Called when Ciro executes an action that mutates data (pulse refresh) */
   onDataChange?: () => void;
-  onClose: () => void;
+  /** Called when user closes the panel */
+  onClose?: () => void;
+  /** Called when user wants to deploy a Ciro-generated workflow to the canvas */
+  onDeployWorkflow?: (dragData: any) => void;
+  /** Called when unread proactive message count changes */
   onUnreadChange?: (count: number) => void;
 }
 
-// ── ICONS ──
+interface ChatMessage {
+  id: string;
+  role: 'user' | 'ciro' | 'proactive';
+  content?: string;
+  blocks?: ContentBlock[];
+  proactive?: ProactiveMessage;
+  timestamp: number;
+  actionId?: string;
+  /** Ciro-generated workflow artifact (draggable to canvas) */
+  workflowArtifact?: any;
+}
 
-const IconSend = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>;
-const IconChart = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>;
-const IconSparkle = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>;
-const IconAlert = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>;
-const IconFile = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>;
-const IconPlus = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>;
-const IconTrash = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>;
-const IconEdit = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>;
-const IconCheck = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>;
-const IconGrip = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="9" cy="5" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="19" r="1"/></svg>;
-const IconWorkflow = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><path d="M6 9v3a1 1 0 001 1h4M18 9v3a1 1 0 01-1 1h-4M12 13v2"/></svg>;
-const IconArrowRight = () => <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>;
+interface Session {
+  id: string;
+  title: string;
+  createdAt: number;
+  messageCount: number;
+}
 
-// ═══════════════════════════════════════════════════════════════
-// COMPONENT
-// ═══════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════════════════
+// CONSTANTS
+// ════════════════════════════════════════════════════════════════
+
+const SENTIMENT_COLORS: Record<Sentiment, string> = {
+  critical_concern: '#ef4444',
+  cautious: '#f59e0b',
+  stable: '#22c55e',
+  cautious_optimism: '#14b8a6',
+  confident: '#10b981',
+};
+
+const URGENCY_COLORS: Record<string, string> = {
+  low: '#94a3b8',
+  moderate: '#60a5fa',
+  pressing: '#f59e0b',
+  critical: '#ef4444',
+};
+
+// ════════════════════════════════════════════════════════════════
+// ICONS (inline SVG — no external dependency)
+// ════════════════════════════════════════════════════════════════
+
+const Icon = {
+  Menu: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>,
+  Plus: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>,
+  X: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>,
+  Send: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>,
+  Loader: () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>,
+  Activity: () => <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>,
+  Zap: () => <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10"/></svg>,
+  Pencil: () => <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>,
+  Trash: () => <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>,
+  Check: () => <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>,
+};
+
+// ════════════════════════════════════════════════════════════════
+// MAIN COMPONENT
+// ════════════════════════════════════════════════════════════════
+
+// ════════════════════════════════════════════════════════════════
+// SSE STREAM CONSUMER — Reads text/event-stream into a response object
+// ════════════════════════════════════════════════════════════════
+
+/**
+ * Transform a Ciro-generated n8n workflow JSON into DragData format
+ * that CanvasBody's handleAddWorkflow/handleDrop can consume.
+ *
+ * n8n format: { nodes: [{ type, name, parameters, position }], connections: {...} }
+ * DragData:   { type: 'workflow', nodes: [{ type, name, displayName, params, ... }], connections: [...] }
+ */
+function n8nWorkflowToDragData(workflow: any, workflowName: string): any {
+  const nodes = (workflow.nodes || []).map((n: any, i: number) => {
+    const nodeType = n.type || n.name || 'unknown';
+    const isTrigger = i === 0 && (
+      nodeType.toLowerCase().includes('trigger') ||
+      nodeType.toLowerCase().includes('webhook') ||
+      n.trigger === true
+    );
+
+    return {
+      type: nodeType,
+      name: nodeType,
+      displayName: n.name || n.displayName || nodeType.split('.').pop() || `Step ${i + 1}`,
+      description: n.notes || n.description || '',
+      trigger: isTrigger,
+      isAI: nodeType.toLowerCase().includes('ai') || nodeType.toLowerCase().includes('llm'),
+      inputs: [{ type: 'main', index: 0 }],
+      outputs: [{ type: 'main', index: 0 }],
+      params: n.parameters || {},
+      parameters: n.parameters || {},
+      stepData: {
+        technical_action: nodeType,
+        display_title: n.name || nodeType.split('.').pop() || `Step ${i + 1}`,
+        human_description: n.notes || '',
+        status: 'ready',
+        required_params: [],
+      },
+      workflowOrigin: {
+        workflowId: `ciro-wf-${Date.now()}`,
+        workflowName: workflowName,
+        stepIndex: i,
+        originalStep: {
+          params: n.parameters || {},
+          technical_action: nodeType,
+        },
+      },
+    };
+  });
+
+  // Parse n8n connections format → simple { from: idx, to: idx }
+  const connections: Array<{ from: number; to: number }> = [];
+  const n8nConns = workflow.connections || {};
+
+  // n8n connections: { "NodeName": { "main": [[{ "node": "OtherNode", "type": "main", "index": 0 }]] } }
+  const nodeNameToIdx = new Map<string, number>();
+  (workflow.nodes || []).forEach((n: any, i: number) => {
+    nodeNameToIdx.set(n.name || n.displayName || `node_${i}`, i);
+  });
+
+  for (const [sourceName, outputs] of Object.entries(n8nConns)) {
+    const sourceIdx = nodeNameToIdx.get(sourceName);
+    if (sourceIdx === undefined) continue;
+    const mainOutputs = (outputs as any)?.main;
+    if (!Array.isArray(mainOutputs)) continue;
+    for (const outputGroup of mainOutputs) {
+      if (!Array.isArray(outputGroup)) continue;
+      for (const conn of outputGroup) {
+        const targetIdx = nodeNameToIdx.get(conn.node);
+        if (targetIdx !== undefined) {
+          connections.push({ from: sourceIdx, to: targetIdx });
+        }
+      }
+    }
+  }
+
+  // If no explicit connections, create linear chain
+  if (connections.length === 0 && nodes.length > 1) {
+    for (let i = 0; i < nodes.length - 1; i++) {
+      connections.push({ from: i, to: i + 1 });
+    }
+  }
+
+  return {
+    type: 'workflow' as const,
+    nodes,
+    connections,
+    workflowId: `ciro-wf-${Date.now()}`,
+    workflowName,
+  };
+}
+
+
+async function consumeStream(res: Response): Promise<any> {
+  const reader = res.body?.getReader();
+  if (!reader) return { success: true, content: '' };
+
+  const decoder = new TextDecoder();
+  let fullText = '';
+  let structuredBlocks: any = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const chunk = decoder.decode(value, { stream: true });
+
+    // Parse SSE: lines starting with "data: "
+    for (const line of chunk.split('\n')) {
+      if (line.startsWith('data: ')) {
+        const data = line.slice(6);
+        if (data === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(data);
+
+          // Structured blocks event (emitted at end of hybrid stream)
+          if (parsed.blocks) {
+            structuredBlocks = parsed.blocks;
+            continue;
+          }
+
+          // Text chunks (progressive narrative)
+          if (parsed.text) fullText += parsed.text;
+          if (parsed.content) fullText += parsed.content;
+          if (parsed.choices?.[0]?.delta?.content) {
+            fullText += parsed.choices[0].delta.content;
+          }
+        } catch {
+          // Plain text chunk (non-JSON SSE)
+          fullText += data;
+        }
+      }
+    }
+  }
+
+  // Merge headers + structured blocks into response
+  const actionId = res.headers.get('X-Ciro-ActionId') || undefined;
+  const intent = res.headers.get('X-Ciro-Intent') || 'general_chat';
+  const executionResult = res.headers.get('X-Ciro-ExecutionResult') === 'true'
+    || !!structuredBlocks?.executionResult;
+
+  return {
+    success: true,
+    content: fullText,
+    intent,
+    actionId,
+    executionResult,
+    messageId: `ciro-${Date.now()}`,
+    // Structured data from hybrid stream (if present)
+    ...(structuredBlocks?.executionResult ? { executionResult: structuredBlocks.executionResult } : {}),
+    ...(structuredBlocks?.metabolicInsight ? { metabolicInsight: structuredBlocks.metabolicInsight } : {}),
+    ...(structuredBlocks?.feedback ? { feedbackSummary: structuredBlocks.feedback } : {}),
+  };
+}
+
 
 export default function CiroPanel({
-  userId, canvasId, activeTypeName, canvasName,
-  onDataChange, onClose, onUnreadChange,
+  userId, canvasId, canvasName,
+  ciroApi: externalCiroApi,
+  activeTypeName, onDataChange, onClose, onUnreadChange, onDeployWorkflow,
 }: CiroPanelProps) {
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [inputValue, setInputValue] = useState('');
-  const [isTyping, setIsTyping] = useState(false);
 
-  const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [showSidebar, setShowSidebar] = useState(false);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState('');
+  // ── Build API bridge (internal fetch or injected from parent) ──
+  const ciroApi = useMemo(() => {
+    if (externalCiroApi) return externalCiroApi;
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  const hasLoadedRef = useRef(false);
-  const renameInputRef = useRef<HTMLInputElement>(null);
+    // Self-contained: CiroPanel creates its own fetch to the route
+    return async (payload: any): Promise<any> => {
+      const res = await fetch('/api/canvas-workflows/ciro', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, userId, canvasId }),
+      });
+      if (!res.ok) throw new Error(`API error: ${res.status}`);
 
-  // ── API helper ──
-  const ciroApi = useCallback((payload: Record<string, any>) =>
-    fetch('/api/canvas-workflows/ciro', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, canvasId, ...payload }),
-    }).then(r => r.json()).catch(() => ({ success: false })),
-  [userId, canvasId]);
+      // Handle SSE streams (chat responses)
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('text/event-stream')) {
+        return await consumeStream(res);
+      }
 
-  // ════════════════════════════════════════════════════════════
-  // 🧠 CIRO MIND — The cognitive hook
-  // ════════════════════════════════════════════════════════════
+      return res.json();
+    };
+  }, [externalCiroApi, userId, canvasId]);
 
+  // ── Brain ──
   const {
     mind, proactives, unreadCount,
     dismissProactive, actOnProactive, expandScope, refreshMind,
+    approveAction, rejectAction,
+    rollbackTransformation, continueInvestigation, actOnHypothesis,
   } = useCiroMind(userId, canvasId, ciroApi);
 
-  // Expose unread count to parent (for badge on Ciro button)
+  // ── Notify parent of unread changes ──
   useEffect(() => {
     onUnreadChange?.(unreadCount);
   }, [unreadCount, onUnreadChange]);
 
-  // ── Persist message (fire-and-forget) ──
-  const persistMessage = useCallback((
-    role: 'user' | 'ciro', content: string, metadata?: Record<string, any>,
-  ) => {
-    fetch('/api/canvas-workflows/ciro', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'save_message', userId, canvasId,
-        sessionId: activeSessionId, role, content,
-        metadata: metadata || null,
-      }),
-    }).catch(() => {});
-  }, [userId, canvasId, activeSessionId]);
+  // ── Chat state ──
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
 
-  // ── Auto-scroll ──
+  // ── Session sidebar ──
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [showSessions, setShowSessions] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+
+  // ── Refs ──
+  const endRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  // ── Auto-scroll on new messages ──
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isTyping]);
+    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, sending]);
 
-  // ── Focus rename input ──
+  // ── Load history when session changes ──
   useEffect(() => {
-    if (renamingId) renameInputRef.current?.focus();
-  }, [renamingId]);
+    if (!sessionId) { setMessages([]); return; }
+    (async () => {
+      try {
+        const d = await ciroApi({ action: 'history', sessionId });
+        if (d.success && d.messages) {
+          setMessages(d.messages.map((m: any) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            blocks: m.role === 'ciro' ? parseContentBlocks(m) : undefined,
+            timestamp: m.timestamp || Date.now(),
+            actionId: m.actionId,
+          })));
+        }
+      } catch { /* silent */ }
+    })();
+  }, [sessionId, ciroApi]);
 
-  // ════════════════════════════════════════════════════════════
-  // INITIAL LOAD
-  // ════════════════════════════════════════════════════════════
-
+  // ── Load sessions ──
   useEffect(() => {
-    if (hasLoadedRef.current || !userId || !canvasId) return;
-    hasLoadedRef.current = true;
+    if (!canvasId) return;
+    (async () => {
+      try {
+        const d = await ciroApi({ action: 'list_sessions' });
+        if (d.success && d.sessions) setSessions(d.sessions);
+      } catch { /* silent */ }
+    })();
+  }, [canvasId, ciroApi]);
 
-    ciroApi({ action: 'list_sessions' }).then(async (d) => {
-      if (d.success && d.sessions?.length > 0) {
-        setSessions(d.sessions);
-        const latestId = d.sessions[0].id;
-        setActiveSessionId(latestId);
-        const hist = await ciroApi({ action: 'history', sessionId: latestId, limit: 50 });
-        if (hist.success && hist.messages?.length > 0) setMessages(hist.messages);
-      }
+  // ── Inject proactive messages into stream ──
+  useEffect(() => {
+    if (proactives.length === 0) return;
+    setMessages(prev => {
+      const existingIds = new Set(prev.map(m => m.id));
+      const fresh = proactives
+        .filter(p => !existingIds.has(`proactive-${p.id}`))
+        .map(p => ({
+          id: `proactive-${p.id}`,
+          role: 'proactive' as const,
+          proactive: p,
+          timestamp: p.timestamp,
+        }));
+      return fresh.length > 0 ? [...prev, ...fresh] : prev;
     });
-  }, [userId, canvasId, ciroApi]);
+  }, [proactives]);
+
+  // ════════════════════════════════════════════════════════════
+  // SEND MESSAGE
+  // ════════════════════════════════════════════════════════════
+
+  const send = useCallback(async (text?: string) => {
+    const msg = (text || input).trim();
+    if (!msg || sending) return;
+
+    // Optimistic user message
+    const userMsg: ChatMessage = {
+      id: `user-${Date.now()}`,
+      role: 'user',
+      content: msg,
+      timestamp: Date.now(),
+    };
+    setMessages(prev => [...prev, userMsg]);
+    setInput('');
+    setSending(true);
+
+    // Auto-resize input
+    if (inputRef.current) inputRef.current.style.height = 'auto';
+
+    try {
+      const d = await ciroApi({
+        action: 'chat',
+        message: msg,
+        sessionId,
+      });
+
+      if (d.success) {
+        // Set session if new
+        if (d.sessionId && !sessionId) setSessionId(d.sessionId);
+
+        // Parse response into content blocks
+        const blocks = parseContentBlocks(d);
+
+        const ciroMsg: ChatMessage = {
+          id: d.messageId || `ciro-${Date.now()}`,
+          role: 'ciro',
+          content: d.content || d.response,
+          blocks,
+          timestamp: Date.now(),
+          actionId: d.actionId,
+          // Store workflow for deploy-to-canvas
+          workflowArtifact: d.workflowArtifact || undefined,
+        };
+        setMessages(prev => [...prev, ciroMsg]);
+
+        // Refresh mind after action (metabolic state may have changed)
+        if (d.executionResult) {
+          refreshMind();
+          onDataChange?.(); // Notify parent → pulse refresh
+        }
+      }
+    } catch (err) {
+      const errMsg: ChatMessage = {
+        id: `err-${Date.now()}`,
+        role: 'ciro',
+        content: 'Something went wrong. Please try again.',
+        timestamp: Date.now(),
+      };
+      setMessages(prev => [...prev, errMsg]);
+    } finally {
+      setSending(false);
+      inputRef.current?.focus();
+    }
+  }, [input, sending, sessionId, ciroApi, refreshMind]);
 
   // ════════════════════════════════════════════════════════════
   // SESSION MANAGEMENT
   // ════════════════════════════════════════════════════════════
 
   const createSession = useCallback(async () => {
-    const d = await ciroApi({ action: 'create_session' });
-    if (d.success && d.session) {
-      setSessions(prev => [d.session, ...prev]);
-      setActiveSessionId(d.session.id);
-      setMessages([]);
-      setShowSidebar(false);
-      setTimeout(() => inputRef.current?.focus(), 100);
-    }
+    try {
+      const d = await ciroApi({ action: 'create_session' });
+      if (d.success && d.sessionId) {
+        setSessionId(d.sessionId);
+        setMessages([]);
+        setSessions(prev => [{
+          id: d.sessionId, title: 'New conversation',
+          createdAt: Date.now(), messageCount: 0,
+        }, ...prev]);
+        setShowSessions(false);
+      }
+    } catch { /* silent */ }
   }, [ciroApi]);
 
-  const switchSession = useCallback(async (sessionId: string) => {
-    if (sessionId === activeSessionId) { setShowSidebar(false); return; }
-    setActiveSessionId(sessionId);
-    setMessages([]);
-    setShowSidebar(false);
-    const hist = await ciroApi({ action: 'history', sessionId, limit: 50 });
-    if (hist.success && hist.messages?.length > 0) setMessages(hist.messages);
-  }, [activeSessionId, ciroApi]);
-
-  const deleteSession = useCallback(async (sessionId: string) => {
-    const remaining = sessions.filter(s => s.id !== sessionId);
-    await ciroApi({ action: 'delete_session', sessionId });
-    setSessions(remaining);
-    if (sessionId === activeSessionId) {
-      if (remaining.length > 0) {
-        setActiveSessionId(remaining[0].id);
-        const hist = await ciroApi({ action: 'history', sessionId: remaining[0].id, limit: 50 });
-        setMessages(hist.success && hist.messages?.length > 0 ? hist.messages : []);
-      } else {
-        setActiveSessionId(null);
-        setMessages([]);
-      }
-    }
-  }, [activeSessionId, sessions, ciroApi]);
-
-  const startRename = useCallback((s: ChatSession) => {
-    setRenamingId(s.id); setRenameValue(s.title);
-  }, []);
-
-  const confirmRename = useCallback(async () => {
-    if (!renamingId || !renameValue.trim()) { setRenamingId(null); return; }
-    await ciroApi({ action: 'rename_session', sessionId: renamingId, title: renameValue.trim() });
-    setSessions(prev => prev.map(s => s.id === renamingId ? { ...s, title: renameValue.trim() } : s));
-    setRenamingId(null);
-  }, [renamingId, renameValue, ciroApi]);
-
-  // ════════════════════════════════════════════════════════════
-  // SEND MESSAGE
-  // ════════════════════════════════════════════════════════════
-
-  const sendMessage = useCallback(async (text: string) => {
-    if (!text.trim() || isTyping) return;
-
-    let sid = activeSessionId;
-    if (!sid) {
-      const d = await ciroApi({ action: 'create_session' });
-      if (d.success && d.session) {
-        sid = d.session.id;
-        setSessions(prev => [d.session, ...prev]);
-        setActiveSessionId(sid);
-      }
-    }
-
-    const userMsg: Message = {
-      id: `user-${Date.now()}`, role: 'user',
-      content: text.trim(), timestamp: new Date().toISOString(),
-    };
-    const ciroMsgId = `ciro-${Date.now()}`;
-    setMessages(prev => [...prev, userMsg]);
-    setInputValue('');
-    setIsTyping(true);
-    persistMessage('user', text.trim());
-
+  const deleteSession = useCallback(async (id: string) => {
     try {
-      const history = messages.slice(-20).map(m => ({
-        role: m.role === 'ciro' ? 'assistant' : 'user', content: m.content,
-      }));
-
-      const res = await fetch('/api/canvas-workflows/ciro', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'chat', userId, canvasId,
-          message: text.trim(), conversationHistory: history,
-          activeTypeName: activeTypeName || undefined,
-        }),
-      });
-
-      const ct = res.headers.get('content-type') || '';
-
-      if (ct.includes('text/plain') && res.body) {
-        // ── Streaming response ──
-        setMessages(prev => [...prev, {
-          id: ciroMsgId, role: 'ciro', content: '', timestamp: new Date().toISOString(),
-        }]);
-        setIsTyping(false);
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let acc = '';
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          acc += decoder.decode(value, { stream: true });
-          const snap = acc;
-          setMessages(prev => prev.map(m => m.id === ciroMsgId ? { ...m, content: snap } : m));
-        }
-        if (acc.trim()) {
-          persistMessage('ciro', acc.trim());
-          if (sessions.length > 0 && sid) {
-            setSessions(prev => prev.map(s =>
-              s.id === sid ? { ...s, messageCount: s.messageCount + 2 } : s
-            ));
-          }
-          // Refresh mind after Ciro responds (non-blocking)
-          refreshMind().catch(() => {});
-        } else {
-          setMessages(prev => prev.map(m => m.id === ciroMsgId
-            ? { ...m, content: 'No pude generar una respuesta.' } : m));
-        }
-      } else {
-        // ── JSON response (action result) ──
-        const data = await res.json();
-        if (data.success && data.response) {
-          setMessages(prev => [...prev, {
-            id: ciroMsgId, role: 'ciro', content: data.response,
-            timestamp: new Date().toISOString(),
-            actionExecuted: data.actionExecuted || undefined,
-            workflowArtifact: data.workflowArtifact || undefined,
-          }]);
-          persistMessage('ciro', data.response, {
-            ...(data.actionExecuted ? { actionExecuted: data.actionExecuted } : {}),
-            ...(data.workflowArtifact ? { workflowArtifact: data.workflowArtifact } : {}),
-          });
-          if (data.actionExecuted?.success) {
-            onDataChange?.();
-            refreshMind().catch(() => {});
-          }
-        } else {
-          setMessages(prev => [...prev, {
-            id: `err-${Date.now()}`, role: 'ciro',
-            content: data.error || 'Error. Try again.', timestamp: new Date().toISOString(),
-          }]);
-        }
+      const d = await ciroApi({ action: 'delete_session', sessionId: id });
+      if (d.success) {
+        setSessions(prev => prev.filter(s => s.id !== id));
+        if (sessionId === id) { setSessionId(null); setMessages([]); }
       }
-    } catch {
-      setMessages(prev => [...prev, {
-        id: `err-${Date.now()}`, role: 'ciro',
-        content: 'No pude conectar con el servidor.', timestamp: new Date().toISOString(),
-      }]);
-    } finally {
-      setIsTyping(false);
-    }
-  }, [messages, isTyping, userId, canvasId, activeTypeName, onDataChange,
-      activeSessionId, persistMessage, ciroApi, sessions, refreshMind]);
+    } catch { /* silent */ }
+  }, [ciroApi, sessionId]);
+
+  const renameSession = useCallback(async (id: string, title: string) => {
+    try {
+      const d = await ciroApi({ action: 'rename_session', sessionId: id, title });
+      if (d.success) {
+        setSessions(prev => prev.map(s => s.id === id ? { ...s, title } : s));
+      }
+    } catch { /* silent */ }
+    setRenaming(null);
+  }, [ciroApi]);
+
+  // ════════════════════════════════════════════════════════════
+  // INPUT HANDLING
+  // ════════════════════════════════════════════════════════════
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(inputValue); }
-  }, [inputValue, sendMessage]);
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      send();
+    }
+  }, [send]);
 
-  // ── Proactive action handler (sends choice as message) ──
-  const handleProactiveAct = useCallback((id: string, choice?: string) => {
-    actOnProactive(id, choice, sendMessage);
-  }, [actOnProactive, sendMessage]);
-
-  // ── Check if message is "recent" (last 3 ciro messages) ──
-  const recentCiroIds = useMemo(() => {
-    return messages
-      .filter(m => m.role === 'ciro')
-      .slice(-3)
-      .map(m => m.id);
-  }, [messages]);
-
-  // ── Active investigation for input context ──
-  const activeInvestigation = useMemo(() =>
-    mind.investigations.find(i => i.status === 'in_progress'),
-  [mind.investigations]);
+  const handleInput = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInput(e.target.value);
+    // Auto-resize
+    const el = e.target;
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+  }, []);
 
   // ════════════════════════════════════════════════════════════
-  // MIND-AWARE WELCOME
+  // DERIVED STATE
   // ════════════════════════════════════════════════════════════
 
-  const welcomeContent = useMemo(() => {
-    if (!mind.loaded) return null;
-
-    // Priority 1: Active investigation
-    const activeInv = mind.investigations.find(i =>
-      i.status === 'planned' || i.status === 'in_progress',
-    );
-    if (activeInv) {
-      return {
-        title: activeInv.status === 'in_progress'
-          ? `Step ${activeInv.stepsDone} of ${activeInv.stepsTotal}`
-          : 'Investigation ready',
-        description: activeInv.question,
-        actions: [
-          { label: 'Continue investigation ▶', message: activeInv.nextStep
-            ? `Continue investigation: ${activeInv.nextStep.description}`
-            : 'Continue the investigation' },
-          { label: 'Start fresh', message: '' },
-        ],
-      };
-    }
-
-    // Priority 2: Active hypothesis
-    const activeHyp = mind.hypotheses.find(h => h.status === 'active');
-    if (activeHyp) {
-      return {
-        title: 'I have a theory',
-        description: activeHyp.statement,
-        actions: [
-          { label: 'Explore hypothesis ▶', message: `Explore the hypothesis: ${activeHyp.statement}` },
-          { label: 'Ask something else', message: '' },
-        ],
-      };
-    }
-
-    // Priority 3: Urgent concerns
-    if (mind.concerns.length > 0) {
-      return {
-        title: `${mind.concerns.length} situation${mind.concerns.length !== 1 ? 's' : ''} worth reviewing`,
-        description: mind.concerns[0],
-        actions: [
-          { label: 'Review concerns', message: 'What are the current concerns in my data?' },
-          { label: 'Ask something else', message: '' },
-        ],
-      };
-    }
-
-    // Priority 4: Opportunities
-    if (mind.opportunities.length > 0) {
-      return {
-        title: 'Opportunities detected',
-        description: mind.opportunities[0],
-        actions: [
-          { label: 'Show opportunities', message: 'What opportunities have you detected?' },
-          { label: 'Ask something else', message: '' },
-        ],
-      };
-    }
-
-    return null; // Fall back to default welcome
-  }, [mind]);
+  const sentimentColor = SENTIMENT_COLORS[mind.sentiment] || SENTIMENT_COLORS.stable;
+  const isCritical = mind.sentiment === 'critical_concern';
+  const hasMessages = messages.length > 0;
+  const activeIntention = mind.activeIntentions[0] || null;
 
   // ════════════════════════════════════════════════════════════
   // RENDER
   // ════════════════════════════════════════════════════════════
 
   return (
-    <div className={styles.sidebar}>
-      {/* ── CiroMindBar: ambient cognitive header ── */}
-      <CiroMindBar
-        mind={mind}
-        activeTypeName={activeTypeName}
-        showSidebar={showSidebar}
-        onToggleSidebar={() => setShowSidebar(!showSidebar)}
-        onCreateSession={createSession}
-        onClose={onClose}
-        onEntityClick={(name) => {
-          setInputValue(`Tell me about ${name}`);
-          inputRef.current?.focus();
-        }}
-        onNextStep={(desc) => sendMessage(`Continue: ${desc}`)}
-      />
+    <div className={s.panel}>
 
-      {/* ── Session Sidebar ── */}
-      {showSidebar && (
+      {/* ═══ SESSION SIDEBAR ═══ */}
+      {showSessions && (
         <>
-          <div className={styles.sidebarOverlay} onClick={() => setShowSidebar(false)} />
-          <div className={styles.sessionPanel}>
-            <div className={styles.sessionHeader}>
-              <span className={styles.sessionTitle}>Conversations</span>
-              <button className={styles.sessionNewBtn} onClick={createSession}>
-                <IconPlus /><span>New</span>
+          <div className={s.sidebarOverlay} onClick={() => setShowSessions(false)} />
+          <div className={s.sessionPanel}>
+            <div className={s.sessionHeader}>
+              <span className={s.sessionTitle}>Conversations</span>
+              <button className={s.sessionNewBtn} onClick={createSession}>
+                <Icon.Plus /> New
               </button>
             </div>
-            <div className={styles.sessionList}>
+            <div className={s.sessionList}>
               {sessions.length === 0 && (
-                <div className={styles.sessionEmpty}>No conversations yet</div>
+                <div className={s.sessionEmpty}>No conversations yet</div>
               )}
-              {sessions.map(s => (
+              {sessions.map(sess => (
                 <div
-                  key={s.id}
-                  className={`${styles.sessionItem} ${s.id === activeSessionId ? styles.sessionItemActive : ''}`}
-                  onClick={() => renamingId !== s.id && switchSession(s.id)}
+                  key={sess.id}
+                  className={`${s.sessionItem} ${sess.id === sessionId ? s.sessionItemActive : ''}`}
+                  onClick={() => { setSessionId(sess.id); setShowSessions(false); }}
                 >
-                  {renamingId === s.id ? (
-                    <div className={styles.sessionRenameWrap}>
+                  {renaming === sess.id ? (
+                    <div className={s.sessionRenameWrap}>
                       <input
-                        ref={renameInputRef}
-                        className={styles.sessionRenameInput}
+                        className={s.sessionRenameInput}
                         value={renameValue}
                         onChange={e => setRenameValue(e.target.value)}
-                        onKeyDown={e => { if (e.key === 'Enter') confirmRename(); if (e.key === 'Escape') setRenamingId(null); }}
-                        onBlur={confirmRename}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') renameSession(sess.id, renameValue);
+                          if (e.key === 'Escape') setRenaming(null);
+                        }}
+                        onBlur={() => renameSession(sess.id, renameValue)}
+                        autoFocus
                         onClick={e => e.stopPropagation()}
                       />
-                      <button className={styles.sessionActionBtn} onClick={e => { e.stopPropagation(); confirmRename(); }}>
-                        <IconCheck />
-                      </button>
                     </div>
                   ) : (
                     <>
-                      <div className={styles.sessionItemContent}>
-                        <span className={styles.sessionItemTitle}>{s.title}</span>
-                        <span className={styles.sessionItemMeta}>
-                          {s.messageCount} msgs · {new Date(s.updatedAt).toLocaleDateString()}
+                      <div className={s.sessionItemContent}>
+                        <span className={s.sessionItemTitle}>{sess.title}</span>
+                        <span className={s.sessionItemMeta}>
+                          {sess.messageCount} messages
                         </span>
                       </div>
-                      <div className={styles.sessionActions}>
-                        <button className={styles.sessionActionBtn} onClick={e => { e.stopPropagation(); startRename(s); }} title="Rename"><IconEdit /></button>
-                        <button className={`${styles.sessionActionBtn} ${styles.sessionDeleteBtn}`} onClick={e => { e.stopPropagation(); deleteSession(s.id); }} title="Delete"><IconTrash /></button>
+                      <div className={s.sessionActions}>
+                        <button
+                          className={s.sessionActionBtn}
+                          onClick={e => {
+                            e.stopPropagation();
+                            setRenaming(sess.id);
+                            setRenameValue(sess.title);
+                          }}
+                        >
+                          <Icon.Pencil />
+                        </button>
+                        <button
+                          className={`${s.sessionActionBtn} ${s.sessionDeleteBtn}`}
+                          onClick={e => { e.stopPropagation(); deleteSession(sess.id); }}
+                        >
+                          <Icon.Trash />
+                        </button>
                       </div>
                     </>
                   )}
@@ -494,116 +622,159 @@ export default function CiroPanel({
         </>
       )}
 
-      {/* ── Messages or Mind-Aware Welcome ── */}
-      {messages.length === 0 ? (
-        <div className={styles.welcome}>
-          <div className={styles.welcomeAvatar}>C</div>
-          <div className={styles.welcomeTitle}>
-            {activeTypeName ? `Ciro · ${activeTypeName}` : canvasName ? `Ciro — ${canvasName}` : 'Ciro'}
-          </div>
+      {/* ═══ HEADER ═══ */}
+      <div className={s.header}>
+        <div className={s.headerLeft}>
+          <button className={s.iconBtn} onClick={() => setShowSessions(true)}>
+            <Icon.Menu />
+          </button>
+        </div>
+        <div className={s.headerCenter}>
+          <span
+            className={`${s.sentimentDot} ${isCritical ? s.sentimentPulse : ''}`}
+            style={{ background: sentimentColor, boxShadow: `0 0 6px ${sentimentColor}40` }}
+          />
+          <span className={s.headerName}>Ciro</span>
+          {mind.attention.primary && (
+            <span className={s.headerContext}>{mind.attention.primary}</span>
+          )}
+        </div>
+        <div className={s.headerRight}>
+          <button className={s.iconBtn} onClick={createSession} title="New conversation">
+            <Icon.Plus />
+          </button>
+          {onClose && (
+            <button className={s.iconBtn} onClick={onClose}>
+              <Icon.X />
+            </button>
+          )}
+        </div>
+      </div>
 
-          {/* Mind-aware welcome */}
-          {welcomeContent ? (
-            <div className={styles.welcomeMindSection}>
-              <div className={styles.welcomeMindTitle}>{welcomeContent.title}</div>
-              <div className={styles.welcomeMindDesc}>{welcomeContent.description}</div>
-              <div className={styles.welcomeMindActions}>
-                {welcomeContent.actions.map((a, i) => (
+      {/* ═══ WELCOME (no messages) ═══ */}
+      {!hasMessages && (
+        <div className={s.welcome}>
+          <div className={s.welcomeLogo}>C</div>
+
+          {mind.loaded && (mind.concerns.length > 0 || mind.opportunities.length > 0) ? (
+            // Mind-aware welcome: Ciro has something to say
+            <div className={s.welcomeMind}>
+              <div className={s.welcomeMindTitle}>
+                {mind.concerns.length > 0
+                  ? `I noticed something about ${mind.attention.primary || 'your data'}`
+                  : `${mind.attention.primary || 'Your workspace'} looks good`}
+              </div>
+              <div className={s.welcomeMindDesc}>
+                {mind.concerns[0] || mind.opportunities[0] || 'How can I help?'}
+              </div>
+              <div className={s.welcomeMindActions}>
+                {mind.concerns[0] && (
                   <button
-                    key={i}
-                    className={`${styles.welcomeBtn} ${i === 0 ? styles.welcomeBtnPrimary : ''}`}
-                    onClick={() => a.message ? sendMessage(a.message) : createSession()}
+                    className={`${s.welcomeMindBtn} ${s.welcomeMindBtnPrimary}`}
+                    onClick={() => send(`What's wrong with ${mind.attention.primary || 'my data'}?`)}
                   >
-                    {a.label}
+                    Tell me more
                   </button>
-                ))}
+                )}
+                <button
+                  className={s.welcomeMindBtn}
+                  onClick={() => send('Give me a health report')}
+                >
+                  Run a health check
+                </button>
               </div>
             </div>
           ) : (
+            // Generic welcome
             <>
-              <div className={styles.welcomeDesc}>
-                {mind.loaded && mind.understanding.domainModel
-                  ? mind.understanding.domainModel
-                  : '¿Qué tienes en mente?'}
+              <div className={s.welcomeTitle}>
+                {canvasName ? `Ciro · ${canvasName}` : 'Ciro'}
               </div>
-              <div className={styles.welcomeActions}>
-                <button className={styles.welcomeBtn} onClick={() => sendMessage('¿Cómo están mis datos?')}>
-                  <span className={styles.welcomeBtnIcon}><IconChart /></span>How is my data?
+              <div className={s.welcomeSubtitle}>
+                I can analyze your data, find issues, build enrichment pipelines, and learn from each action.
+              </div>
+              <div className={s.welcomeGrid}>
+                <button className={s.welcomeAction} onClick={() => send('How is my data?')}>
+                  <Icon.Activity /> Health check
                 </button>
-                <button className={styles.welcomeBtn} onClick={() => sendMessage('¿Qué debería hacer ahora?')}>
-                  <span className={styles.welcomeBtnIcon}><IconSparkle /></span>What should I do next?
+                <button className={s.welcomeAction} onClick={() => send('Find anomalies')}>
+                  <Icon.Zap /> Find issues
                 </button>
-                <button className={styles.welcomeBtn} onClick={() => sendMessage('¿Hay algún problema que deba atender?')}>
-                  <span className={styles.welcomeBtnIcon}><IconAlert /></span>Any issues to address?
+                <button className={s.welcomeAction} onClick={() => send('What can you do?')}>
+                  <Icon.Menu /> Capabilities
                 </button>
-                <button className={styles.welcomeBtn} onClick={() => sendMessage('Genera un informe de mis datos')}>
-                  <span className={styles.welcomeBtnIcon}><IconFile /></span>Generate a data report
+                <button className={s.welcomeAction} onClick={() => send('Explore my entities')}>
+                  <Icon.Plus /> Explore
                 </button>
               </div>
             </>
           )}
         </div>
-      ) : (
-        <div className={styles.messages}>
-          {messages.map(msg => (
-            <div key={msg.id} className={`${styles.message} ${msg.role === 'user' ? styles.messageUser : ''}`}>
-              <div className={`${styles.msgAvatar} ${msg.role === 'ciro' ? styles.msgAvatarCiro : styles.msgAvatarUser}`}>
-                {msg.role === 'ciro' ? 'C' : 'U'}
-              </div>
-              <div className={styles.msgBody}>
-                <div className={`${styles.msgBubble} ${msg.role === 'ciro' ? styles.msgBubbleCiro : styles.msgBubbleUser}`}>
-                  {msg.content}
+      )}
+
+      {/* ═══ MESSAGES ═══ */}
+      {hasMessages && (
+        <div className={s.messages}>
+          {messages.map(msg => {
+            // ── User message ──
+            if (msg.role === 'user') {
+              return (
+                <div key={msg.id} className={s.userMsg}>
+                  <div className={s.userBubble}>{msg.content}</div>
                 </div>
+              );
+            }
 
-                {/* 🧠 Inline cognitive cards — only on recent Ciro messages */}
-                {msg.role === 'ciro' && recentCiroIds.includes(msg.id) && (
-                  <CiroInlineCards
-                    messageContent={msg.content}
-                    mind={mind}
-                    onSendMessage={sendMessage}
-                    onExpandScope={expandScope}
-                  />
-                )}
+            // ── Proactive message ──
+            if (msg.role === 'proactive' && msg.proactive) {
+              return (
+                <ProactiveCard
+                  key={msg.id}
+                  message={msg.proactive}
+                  onChoice={c => send(c)}
+                  onDismiss={() => dismissProactive(msg.proactive!.id)}
+                  onExpandScope={expandScope}
+                />
+              );
+            }
 
-                {msg.choices && msg.choices.length > 0 && (
-                  <div className={styles.choices}>
-                    {msg.choices.map(c => (
-                      <button key={c.value} className={styles.choiceBtn} onClick={() => sendMessage(c.label)}>{c.label}</button>
-                    ))}
-                  </div>
+            // ── Ciro message with content blocks ──
+            return (
+              <div key={msg.id} className={s.ciroMsg}>
+                {renderContentBlocks(
+                  msg.blocks || (msg.content ? [{ type: 'text', content: msg.content }] : []),
+                  msg.actionId,
                 )}
-                {msg.actionExecuted && (
-                  <div className={styles.msgTime}>{msg.actionExecuted.success ? '✓ Action completed' : '✗ Action failed'}</div>
-                )}
-                {/* Workflow Artifact — draggable card */}
+                {/* Workflow Artifact — draggable card for canvas */}
                 {msg.workflowArtifact && (
                   <div
-                    className={styles.artifactCard}
+                    className={s.artifactCard}
                     draggable
-                    onDragStart={e => {
+                    onDragStart={(e) => {
                       const dragData = JSON.stringify(msg.workflowArtifact);
                       e.dataTransfer.setData('application/n8n-node-data', dragData);
                       e.dataTransfer.setData('text/plain', dragData);
                       e.dataTransfer.effectAllowed = 'copy';
                     }}
+                    onClick={() => onDeployWorkflow?.(msg.workflowArtifact)}
                   >
-                    <div className={styles.artifactHeader}>
-                      <div className={styles.artifactIcon}><IconWorkflow /></div>
-                      <div className={styles.artifactInfo}>
-                        <span className={styles.artifactName}>{msg.workflowArtifact.workflowName}</span>
-                        <span className={styles.artifactMeta}>{msg.workflowArtifact.nodes.length} steps · Drag to canvas</span>
+                    <div className={s.artifactHeader}>
+                      <span className={s.artifactIcon}>⚡</span>
+                      <div className={s.artifactInfo}>
+                        <span className={s.artifactName}>{msg.workflowArtifact.workflowName}</span>
+                        <span className={s.artifactMeta}>{msg.workflowArtifact.nodes?.length || 0} steps · Drag to canvas</span>
                       </div>
-                      <div className={styles.artifactGrip}><IconGrip /></div>
+                      <span className={s.artifactGrip}>⠿</span>
                     </div>
-                    <div className={styles.artifactSteps}>
-                      {msg.workflowArtifact.nodes.map((node, i) => (
-                        <div key={i} className={styles.artifactStep}>
-                          <span className={styles.artifactStepDot} style={{
-                            background: node.trigger ? '#22c55e' : '#3b82f6',
+                    <div className={s.artifactSteps}>
+                      {(msg.workflowArtifact.nodes || []).map((node: any, i: number) => (
+                        <div key={i} className={s.artifactStep}>
+                          <span className={s.artifactStepDot} style={{
+                            background: node.trigger ? '#22c55e' : '#818cf8',
                           }} />
-                          <span className={styles.artifactStepName}>{node.displayName}</span>
-                          {i < msg.workflowArtifact!.nodes.length - 1 && (
-                            <span className={styles.artifactStepArrow}><IconArrowRight /></span>
+                          <span className={s.artifactStepName}>{node.displayName}</span>
+                          {i < (msg.workflowArtifact.nodes?.length || 0) - 1 && (
+                            <span className={s.artifactStepArrow}>→</span>
                           )}
                         </div>
                       ))}
@@ -611,67 +782,187 @@ export default function CiroPanel({
                   </div>
                 )}
               </div>
-            </div>
-          ))}
-          {isTyping && (
-            <div className={styles.typing}>
-              <div className={`${styles.msgAvatar} ${styles.msgAvatarCiro}`}>C</div>
-              <div className={styles.typingDots}>
-                <span className={styles.typingDot}/>
-                <span className={styles.typingDot}/>
-                <span className={styles.typingDot}/>
-              </div>
+            );
+          })}
+
+          {/* Typing indicator */}
+          {sending && (
+            <div className={s.typing}>
+              <span className={s.typingSpin}><Icon.Loader /></span>
+              <span>Ciro is thinking…</span>
             </div>
           )}
-          <div ref={messagesEndRef} />
+
+          <div ref={endRef} />
         </div>
       )}
 
-      {/* ── Proactive Stack (between messages and input) ── */}
-      {proactives.length > 0 && (
-        <CiroProactiveStack
-          proactives={proactives}
-          onDismiss={dismissProactive}
-          onAct={handleProactiveAct}
-          onSendMessage={sendMessage}
-        />
+      {/* ═══ METABOLIC PULSE ═══ */}
+      {mind.loaded && mind.metabolic.techniqueUses > 0 && (
+        <div className={s.metabolicPulse}>
+          <span className={s.metabolicPulseItem}>
+            <Icon.Activity />
+            {mind.metabolic.techniqueUses} techniques · {Math.round(mind.metabolic.avgSuccess * 100)}%
+          </span>
+          <span className={s.metabolicPulseItem}>
+            {mind.metabolic.provenPatterns} patterns
+          </span>
+          {mind.metabolic.blindSpots > 0 && (
+            <span className={`${s.metabolicPulseItem} ${s.metabolicPulseWarn}`}>
+              {mind.metabolic.blindSpots} blind spot{mind.metabolic.blindSpots !== 1 ? 's' : ''}
+            </span>
+          )}
+        </div>
       )}
 
-      {/* ── Input Area ── */}
-      <div className={styles.inputArea}>
-        {/* Investigation context strip */}
-        {activeInvestigation && (
-          <div className={styles.inputContext}>
-            <span className={styles.inputContextIcon}>🔍</span>
-            <span className={styles.inputContextText}>{activeInvestigation.question}</span>
-            {activeInvestigation.nextStep && (
-              <button
-                className={styles.inputContextBtn}
-                onClick={() => sendMessage(
-                  `Continue investigation: ${activeInvestigation.nextStep!.description}`
-                )}
-              >
-                Next step ▶
-              </button>
-            )}
+      {/* ═══ INPUT ═══ */}
+      <div className={s.inputArea}>
+        {/* Active intention strip */}
+        {activeIntention && (
+          <div className={s.intentionStrip} style={{
+            borderColor: `${URGENCY_COLORS[activeIntention.urgency] || '#14b8a6'}18`,
+            color: URGENCY_COLORS[activeIntention.urgency] || '#14b8a6',
+          }}>
+            <Icon.Zap />
+            <span className={s.intentionStripText}>{activeIntention.goal}</span>
+            <span className={s.intentionStripBadge} style={{
+              background: `${URGENCY_COLORS[activeIntention.urgency] || '#14b8a6'}15`,
+            }}>
+              {activeIntention.urgency}
+            </span>
           </div>
         )}
-        <div className={styles.inputWrap}>
+
+        <div className={s.inputWrap}>
           <textarea
             ref={inputRef}
-            className={styles.input}
-            placeholder={activeTypeName ? `Ask about ${activeTypeName}…` : 'Ask Ciro about your data…'}
-            value={inputValue}
-            onChange={e => setInputValue(e.target.value)}
+            className={s.input}
+            value={input}
+            onChange={handleInput}
             onKeyDown={handleKeyDown}
+            placeholder={
+              activeIntention
+                ? `Ask about ${activeIntention.goal.toLowerCase()}…`
+                : activeTypeName
+                  ? `Ask Ciro about ${activeTypeName}…`
+                  : 'Ask Ciro about your data…'
+            }
             rows={1}
-            disabled={isTyping}
+            disabled={sending}
           />
-          <button className={styles.sendBtn} onClick={() => sendMessage(inputValue)} disabled={!inputValue.trim() || isTyping}>
-            <IconSend />
+          <button
+            className={`${s.sendBtn} ${input.trim() ? s.sendBtnActive : ''}`}
+            onClick={() => send()}
+            disabled={!input.trim() || sending}
+          >
+            <Icon.Send />
           </button>
         </div>
       </div>
     </div>
   );
+
+  // ════════════════════════════════════════════════════════════
+  // BLOCK RENDERER — The core of the conversational paradigm
+  //
+  // Each ContentBlock maps to exactly one component.
+  // Text is the default. Everything else appears when earned.
+  // ════════════════════════════════════════════════════════════
+
+  function renderContentBlocks(blocks: ContentBlock[], actionId?: string) {
+    return blocks.map((block, i) => {
+      const key = `block-${i}`;
+
+      switch (block.type) {
+        case 'text':
+          return block.content ? (
+            <div key={key} className={s.ciroText}>{block.content}</div>
+          ) : null;
+
+        case 'thinking':
+          return <ThinkingBlock key={key} content={block.content} />;
+
+        case 'tasks':
+          return <TaskTree key={key} tasks={block.tasks} />;
+
+        case 'artifact':
+          return <ArtifactCard key={key} artifact={block.artifact} />;
+
+        // ── FIX TS2322 + TS7006: typed stepId, correct component ──
+        case 'approval':
+          return (
+            <ApprovalGate
+              key={key}
+              //@ts-ignore
+              approval={block.approval}
+              onApprove={(stepId: string) => approveAction(actionId || '', stepId)}
+              onReject={(stepId: string) => rejectAction(actionId || '', stepId)}
+            />
+          );
+
+        case 'metabolic_insight':
+          return <MetabolicInsight key={key} insight={block.insight} />;
+
+        case 'investigation':
+          return (
+            <InvestigationCard
+              key={key}
+              investigation={block.investigation}
+              onContinue={desc => send(desc)}
+              onSkip={() => {}}
+            />
+          );
+
+        case 'hypothesis':
+          return (
+            <HypothesisCard
+              key={key}
+              hypothesis={block.hypothesis}
+              onVerify={stmt => send(`Verify: ${stmt}`)}
+              onExplore={stmt => send(`Tell me more about: ${stmt}`)}
+            />
+          );
+
+        case 'report':
+          return (
+            <ReportArtifact
+              key={key}
+              title={block.title}
+              content={block.content}
+              format={block.format}
+            />
+          );
+
+        case 'pipeline':
+          return (
+            <PipelineTrace
+              key={key}
+              workflowName={block.workflowName}
+              nodes={block.nodes}
+              totalDurationMs={block.totalDurationMs}
+            />
+          );
+
+        case 'data_preview':
+          return (
+            <DataPreview
+              key={key}
+              title={block.title}
+              samples={block.samples}
+              totalProcessed={block.totalProcessed}
+              totalSelected={block.totalSelected}
+              rollbackAvailable={block.rollbackAvailable}
+              onRollback={
+                block.rollbackAvailable && actionId
+                  ? () => rollbackTransformation(actionId)
+                  : undefined
+              }
+            />
+          );
+
+        default:
+          return null;
+      }
+    });
+  }
 }

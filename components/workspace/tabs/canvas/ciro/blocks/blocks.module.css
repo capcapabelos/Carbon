@@ -1,0 +1,946 @@
+/* ═══════════════════════════════════════════════════════════════════
+   blocks/blocks.module.css — Content Block Styles
+
+   These blocks appear INSIDE the chat message flow when needed.
+   They are not permanent UI — they are content that arrives.
+
+   Inherits --ciro-* tokens from CiroPanel parent.
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* ── THINKING BLOCK ── */
+
+.thinking {
+  margin: 8px 0 4px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--ciro-border);
+  background: var(--ciro-surface);
+}
+
+.thinkingToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  background: none;
+  color: var(--ciro-text-3);
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: color 0.1s;
+}
+
+.thinkingToggle:hover { color: var(--ciro-text-2); }
+
+.thinkingChevron {
+  transition: transform 0.2s;
+  display: flex;
+  align-items: center;
+}
+
+.thinkingChevronOpen { transform: rotate(90deg); }
+
+.thinkingLabel {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.thinkingContent {
+  padding: 0 12px 10px 28px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ciro-text-4);
+  font-style: italic;
+  animation: blockFadeIn 0.2s ease;
+}
+
+/* ── TASK TREE ── */
+
+.taskTree {
+  margin: 8px 0 4px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--ciro-border);
+  background: var(--ciro-surface);
+}
+
+.taskHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 14px;
+  border: none;
+  background: none;
+  color: var(--ciro-text-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.taskHeaderCount {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ciro-text-4);
+  font-weight: 400;
+}
+
+.taskHeaderChevron {
+  transition: transform 0.2s;
+  display: flex;
+  color: var(--ciro-text-4);
+}
+
+.taskHeaderChevronOpen { transform: rotate(180deg); }
+
+.taskSteps {
+  padding: 0 14px 10px;
+  animation: blockFadeIn 0.2s ease;
+}
+
+.taskStep {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 5px 0;
+  position: relative;
+}
+
+.taskStepPending { opacity: 0.35; }
+
+.taskStepLine {
+  position: absolute;
+  left: 9px;
+  top: 22px;
+  width: 1px;
+  bottom: -5px;
+  background: var(--ciro-border);
+}
+
+.taskStepIcon {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.taskStepIconComplete {
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  color: var(--ciro-success);
+}
+
+.taskStepIconBlocked {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.25);
+  color: var(--ciro-warning);
+}
+
+.taskStepIconPending {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.taskStepIconRunning {
+  background: rgba(96, 165, 250, 0.12);
+  border: 1px solid rgba(96, 165, 250, 0.25);
+  color: var(--ciro-blue);
+}
+
+.taskStepIconFailed {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  color: var(--ciro-danger);
+}
+
+.taskStepBody { flex: 1; min-width: 0; }
+
+.taskStepLabel {
+  font-size: 13px;
+  color: var(--ciro-text-2);
+  line-height: 1.35;
+}
+
+.taskStepMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.taskStepTag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.taskStepDuration {
+  font-size: 10px;
+  color: var(--ciro-text-4);
+}
+
+/* Spinner */
+.spin svg { animation: ciroSpin 1.5s linear infinite; }
+@keyframes ciroSpin { to { transform: rotate(360deg); } }
+
+/* ── APPROVAL GATE ── */
+
+.approval {
+  margin: 8px 0 4px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(245, 158, 11, 0.18);
+  background: rgba(245, 158, 11, 0.03);
+  animation: blockFadeIn 0.25s ease;
+}
+
+.approvalInner { padding: 12px 14px; }
+
+.approvalTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ciro-text);
+  margin-bottom: 6px;
+}
+
+.approvalDesc {
+  font-size: 12.5px;
+  color: var(--ciro-text-2);
+  line-height: 1.55;
+}
+
+.approvalMeta {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--ciro-text-3);
+  flex-wrap: wrap;
+}
+
+.approvalMetaItem {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.approvalPreviewToggle {
+  margin-top: 8px;
+  background: none;
+  border: none;
+  color: var(--ciro-text-3);
+  font-size: 11px;
+  cursor: pointer;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+}
+
+.approvalPreviewToggle:hover { color: var(--ciro-text-2); }
+
+.approvalPreview {
+  margin-top: 8px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--ciro-border);
+  font-size: 11px;
+}
+
+.approvalPreviewRow {
+  display: flex;
+  gap: 8px;
+  padding: 6px 10px;
+  align-items: center;
+}
+
+.approvalPreviewRow:nth-child(even) { background: rgba(0, 0, 0, 0.1); }
+
+.approvalPreviewOld { color: var(--ciro-text-3); flex: 1; }
+.approvalPreviewArrow { color: var(--ciro-text-4); font-size: 10px; }
+.approvalPreviewNew { color: var(--ciro-success); flex: 1; }
+
+.approvalActions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.approveBtn {
+  padding: 7px 18px;
+  border-radius: 7px;
+  border: none;
+  background: var(--ciro-success);
+  color: #000;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: filter 0.1s;
+}
+
+.approveBtn:hover { filter: brightness(1.1); }
+.approveBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.rejectBtn {
+  padding: 7px 18px;
+  border-radius: 7px;
+  border: 1px solid var(--ciro-border-strong);
+  background: transparent;
+  color: var(--ciro-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.1s;
+}
+
+.rejectBtn:hover {
+  background: rgba(239, 68, 68, 0.06);
+  border-color: rgba(239, 68, 68, 0.2);
+  color: var(--ciro-danger);
+}
+
+/* ── ARTIFACT CARD ── */
+
+.artifact {
+  margin: 8px 0 4px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--ciro-border);
+  background: var(--ciro-surface);
+  animation: blockFadeIn 0.2s ease;
+}
+
+.artifactHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ciro-text-3);
+}
+
+.artifactBody { padding: 6px 10px; }
+
+/* Health rows */
+.healthRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 4px;
+}
+
+.healthRow + .healthRow {
+  border-top: 1px solid rgba(255, 255, 255, 0.025);
+}
+
+.healthName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ciro-text-2);
+  width: 80px;
+  flex-shrink: 0;
+}
+
+.healthBar {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ciro-border);
+  overflow: hidden;
+}
+
+.healthBarFill {
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.6s ease;
+}
+
+.healthPct {
+  font-size: 12px;
+  font-weight: 600;
+  width: 36px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.healthCount {
+  font-size: 10px;
+  color: var(--ciro-text-4);
+  width: 50px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+/* Enrichment / Transform result rows */
+.resultStat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 4px;
+  font-size: 12px;
+}
+
+.resultStatLabel { color: var(--ciro-text-3); }
+.resultStatValue { font-weight: 500; color: var(--ciro-text-2); }
+
+/* ── METABOLIC INSIGHT ── */
+
+.metabolicInsight {
+  margin: 6px 0 2px;
+  padding: 7px 11px;
+  border-radius: 7px;
+  background: rgba(167, 139, 250, 0.04);
+  border: 1px solid rgba(167, 139, 250, 0.09);
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  animation: blockFadeIn 0.2s ease;
+}
+
+.metabolicIcon {
+  color: var(--ciro-purple);
+  flex-shrink: 0;
+  margin-top: 1px;
+  opacity: 0.7;
+}
+
+.metabolicBody { flex: 1; }
+
+.metabolicTitle {
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(167, 139, 250, 0.65);
+}
+
+.metabolicSub {
+  font-size: 10.5px;
+  color: rgba(167, 139, 250, 0.35);
+  margin-top: 1px;
+}
+
+/* ── PROACTIVE CARD ── */
+
+.proactive {
+  padding: 11px 14px;
+  border-radius: 10px;
+  border-left: 3px solid;
+  animation: proactiveSlide 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes proactiveSlide {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.proactiveContent {
+  font-size: 13px;
+  color: var(--ciro-text-2);
+  line-height: 1.55;
+}
+
+.proactiveChoices {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+.proactiveBtn {
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.1s;
+}
+
+.proactiveBtnPrimary {
+  border: none;
+  font-weight: 500;
+}
+
+.proactiveBtnSecondary {
+  border: 1px solid var(--ciro-border-strong);
+  background: transparent;
+  color: var(--ciro-text-3);
+}
+
+.proactiveBtnSecondary:hover {
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ciro-text-2);
+}
+
+/* ── INVESTIGATION CARD ── */
+
+.investigation {
+  margin: 8px 0 4px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(96, 165, 250, 0.15);
+  background: rgba(96, 165, 250, 0.03);
+  animation: blockFadeIn 0.25s ease;
+}
+
+.investigationComplete {
+  border-color: rgba(34, 197, 94, 0.15);
+  background: rgba(34, 197, 94, 0.03);
+}
+
+.investigationHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ciro-text-3);
+  margin-bottom: 6px;
+}
+
+.investigationIcon { font-size: 13px; }
+
+.investigationLabel { flex: 1; }
+
+.investigationStep {
+  font-size: 10px;
+  color: var(--ciro-text-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.investigationQuestion {
+  font-size: 13px;
+  color: var(--ciro-text);
+  font-weight: 500;
+  line-height: 1.4;
+  margin-bottom: 8px;
+}
+
+.progressBar {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ciro-border);
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.progressFill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ciro-blue);
+  transition: width 0.5s ease;
+}
+
+.investigationComplete .progressFill { background: var(--ciro-success); }
+
+.investigationCurrent {
+  font-size: 11px;
+  color: var(--ciro-blue);
+  margin-bottom: 2px;
+}
+
+.investigationNext {
+  font-size: 11px;
+  color: var(--ciro-text-4);
+}
+
+.investigationActions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.investigationContinueBtn {
+  padding: 5px 14px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(96, 165, 250, 0.15);
+  color: var(--ciro-blue);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.1s;
+}
+
+.investigationContinueBtn:hover { background: rgba(96, 165, 250, 0.22); }
+
+.investigationSkipBtn {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--ciro-border-strong);
+  background: transparent;
+  color: var(--ciro-text-4);
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.investigationDone {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--ciro-success);
+  font-weight: 500;
+}
+
+/* ── HYPOTHESIS CARD ── */
+
+.hypothesis {
+  margin: 8px 0 4px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.15);
+  background: rgba(251, 191, 36, 0.03);
+  animation: blockFadeIn 0.25s ease;
+}
+
+.hypothesisConfirmed {
+  border-color: rgba(34, 197, 94, 0.18);
+  background: rgba(34, 197, 94, 0.03);
+}
+
+.hypothesisInvalidated {
+  border-color: rgba(239, 68, 68, 0.12);
+  background: rgba(239, 68, 68, 0.02);
+  opacity: 0.7;
+}
+
+.hypothesisHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ciro-text-3);
+  margin-bottom: 6px;
+}
+
+.hypothesisIcon { font-size: 12px; }
+.hypothesisLabel { flex: 1; }
+
+.hypothesisStatus {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-weight: 500;
+  text-transform: capitalize;
+}
+
+.hypothesisConfirmed .hypothesisStatus {
+  background: rgba(34, 197, 94, 0.1);
+  color: var(--ciro-success);
+}
+
+.hypothesisInvalidated .hypothesisStatus {
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--ciro-danger);
+}
+
+.hypothesisStatement {
+  font-size: 13px;
+  color: var(--ciro-text);
+  line-height: 1.45;
+  margin-bottom: 6px;
+}
+
+.hypothesisEvidence {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.evidenceFor { color: var(--ciro-success); }
+.evidenceSep { color: var(--ciro-text-4); }
+.evidenceAgainst { color: var(--ciro-danger); }
+
+.hypothesisActions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.hypothesisVerifyBtn {
+  padding: 5px 14px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(251, 191, 36, 0.12);
+  color: var(--ciro-warning);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.1s;
+}
+
+.hypothesisVerifyBtn:hover { background: rgba(251, 191, 36, 0.2); }
+
+.hypothesisExploreBtn {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--ciro-border-strong);
+  background: transparent;
+  color: var(--ciro-text-3);
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+/* ── REPORT ARTIFACT ── */
+
+.report {
+  margin: 8px 0 4px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--ciro-border);
+  background: var(--ciro-surface);
+  animation: blockFadeIn 0.2s ease;
+}
+
+.reportHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ciro-text-3);
+}
+
+.reportIcon { font-size: 13px; }
+.reportTitle { flex: 1; }
+
+.reportCopyBtn {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--ciro-border);
+  background: transparent;
+  color: var(--ciro-text-4);
+  font-size: 10px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.1s;
+}
+
+.reportCopyBtn:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ciro-text-2);
+}
+
+.reportContent {
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ciro-text-2);
+  white-space: pre-wrap;
+}
+
+.reportExpandBtn {
+  display: block;
+  width: 100%;
+  padding: 7px;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.03);
+  background: transparent;
+  color: var(--ciro-text-4);
+  font-size: 11px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: color 0.1s;
+}
+
+.reportExpandBtn:hover { color: var(--ciro-text-2); }
+
+/* ── PIPELINE TRACE ── */
+
+.pipeline {
+  margin: 8px 0 4px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--ciro-border);
+  background: var(--ciro-surface);
+  animation: blockFadeIn 0.2s ease;
+}
+
+.pipelineHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ciro-text-3);
+}
+
+.pipelineIcon { font-size: 12px; }
+.pipelineTitle { flex: 1; }
+
+.pipelineMeta {
+  font-size: 10px;
+  color: var(--ciro-text-4);
+}
+
+.pipelineChain {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 10px 14px;
+  overflow-x: auto;
+}
+
+.pipelineChain::-webkit-scrollbar { height: 2px; }
+.pipelineChain::-webkit-scrollbar-thumb { background: var(--ciro-border); }
+
+.pipelineArrow {
+  color: var(--ciro-text-4);
+  font-size: 10px;
+  padding: 0 4px;
+  flex-shrink: 0;
+}
+
+.pipelineNode {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ciro-border);
+  background: rgba(255, 255, 255, 0.015);
+  min-width: 60px;
+  flex-shrink: 0;
+}
+
+.pipelineNodeFailed {
+  border-color: rgba(239, 68, 68, 0.2);
+  background: rgba(239, 68, 68, 0.03);
+}
+
+.pipelineNodeSkipped { opacity: 0.35; }
+
+.pipelineNodeDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.pipelineNodeName {
+  font-size: 11px;
+  color: var(--ciro-text-2);
+  font-weight: 500;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.pipelineNodeMeta {
+  display: flex;
+  gap: 4px;
+  font-size: 9px;
+  color: var(--ciro-text-4);
+}
+
+/* ── DATA PREVIEW + ROLLBACK ── */
+
+.dataPreview {
+  margin: 8px 0 4px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--ciro-border);
+  background: var(--ciro-surface);
+  animation: blockFadeIn 0.2s ease;
+}
+
+.dataPreviewHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ciro-text-3);
+}
+
+.dataPreviewIcon { font-size: 13px; }
+.dataPreviewTitle { flex: 1; }
+
+.dataPreviewCount {
+  font-size: 10px;
+  color: var(--ciro-text-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.dataPreviewTable { font-size: 11px; }
+
+.dataPreviewTableHead {
+  display: flex;
+  gap: 8px;
+  padding: 5px 10px;
+  font-weight: 500;
+  color: var(--ciro-text-4);
+  border-bottom: 1px solid var(--ciro-border);
+}
+
+.dataPreviewTableHead span { flex: 1; }
+.dataPreviewTableHead span:nth-child(2) { flex: 0; width: 16px; text-align: center; }
+
+.dataPreviewRow {
+  display: flex;
+  gap: 8px;
+  padding: 5px 10px;
+  align-items: center;
+}
+
+.dataPreviewRow:nth-child(even) { background: rgba(0, 0, 0, 0.08); }
+
+.dataPreviewOld { flex: 1; color: var(--ciro-text-3); }
+.dataPreviewArrow { color: var(--ciro-text-4); font-size: 10px; flex: 0; width: 16px; text-align: center; }
+.dataPreviewNew { flex: 1; color: var(--ciro-success); }
+
+.rollbackBtn {
+  display: block;
+  margin: 8px 10px 8px auto;
+  padding: 5px 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(239, 68, 68, 0.2);
+  background: transparent;
+  color: var(--ciro-danger);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.1s;
+}
+
+.rollbackBtn:hover { background: rgba(239, 68, 68, 0.06); }
+.rollbackBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.rollbackDone {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--ciro-success);
+  text-align: right;
+}
+
+/* ── SHARED ── */
+
+@keyframes blockFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}

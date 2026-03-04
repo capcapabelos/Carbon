@@ -3,7 +3,7 @@
 //
 // ZERO HARDCODING. ZERO ALIASES.
 //
-// Builds a search index from the REAL 89 nodes in lib/nodes/index.ts.
+// Builds a search index from the REAL nodes in lib/nodes/index.ts.
 // Each node contributes tokens from its:
 //   - name parts          ("n8n-nodes-base.postgres" → ["postgres"])
 //   - displayName words   ("Google Sheets" → ["google", "sheets"])

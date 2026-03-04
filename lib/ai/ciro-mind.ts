@@ -1,61 +1,83 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/ai/ciro-mind.ts — Ciro's Persistent Cognitive State v2.0
+// lib/ai/ciro-mind.ts — Persistent Cognitive State v4.0 (Metabolism)
 // ═══════════════════════════════════════════════════════════════════
 //
-// CiroMind is NOT a cache. It's not a summary. It's not a snapshot.
+// WHAT THIS IS:
+//   Ciro's persistent memory. Not a session cache — accumulated
+//   understanding that evolves across every interaction, every
+//   heartbeat, and every action execution.
 //
-// CiroMind is Ciro's accumulated understanding of the data it
-// inhabits. The twin holds facts. The mind holds meaning.
+// v4.0 CHANGES (EMERGENT METABOLISM):
+//   - capabilitySemantics: What Ciro understands about its own tools.
+//     Technique effectiveness, composition patterns, blind spots.
+//   - autonomyProfile: Learned from actual user approvals/rejections.
+//   - renderMindForPrompt enhanced with capability understanding.
+//   - postInteractionUpdate: 13 steps (was 11).
+//   - New exports: recordTechniqueOutcome, storeCompositionPattern,
+//     recordBlindSpot, findBestPattern, isBlindSpot,
+//     pruneExpiredBlindSpots, updateAutonomyProfile, getLearnedAutonomy.
 //
-// v2.0 — Full Cognitive Loop:
-//   Every interaction now triggers a complete cognitive update:
-//   attention → topics → language → action log → follow-up extraction
-//   → preference inference → action reaction → hypothesis proposal
-//   → cognition trigger
-//
-// COGNITIVE SUBSYSTEMS:
-//   attention          — what Ciro is watching right now
-//   understanding      — accumulated domain knowledge
-//   hypotheses         — things Ciro suspects but hasn't confirmed
-//   actionLog          — what Ciro did and what happened
-//   conversationMemory — how the user communicates + pending follow-ups
-//   awareness          — Ciro's strategic read on the situation
+// THE KEY PRINCIPLE:
+//   Two Ciro instances with different histories are different beings.
+//   Same code, same 944 NodeActions, but different capability
+//   semantics, learned techniques, autonomy profiles.
 //
 // ═══════════════════════════════════════════════════════════════════
 
-import { getNeo4jSession, neo4jQuery } from '@/lib/db/neo4j';
+import { neo4jQuery } from '@/lib/db/neo4j';
 import { logger } from '@/lib/logger';
 
 // ============================================================================
-// TYPES
+// CORE TYPE — The complete cognitive state
 // ============================================================================
 
 export interface CiroMind {
   canvasId: string;
   userId: string;
+  createdAt: string;
+  updatedAt: string;
+  interactionCount: number;
+
   attention: AttentionState;
   understanding: UnderstandingState;
   hypotheses: Hypothesis[];
-  actionLog: ActionLogEntry[];
-  conversationMemory: ConversationMemory;
-  awareness: AwarenessState;
-  /** Active investigation plans — multi-step reasoning sequences. */
   investigations: InvestigationPlan[];
-  /** Interaction counter since last cognition heartbeat. */
-  interactionsSinceHeartbeat: number;
-  createdAt: string;
-  updatedAt: string;
+  awareness: AwarenessState;
+  conversationMemory: ConversationMemory;
+  actionLog: ActionLogEntry[];
+
+  // v3.0
+  intentions: any[];
+  actionMemory: any[];
+
+  // NEW v4.0
+  capabilitySemantics: CapabilitySemantics;
+  autonomyProfile: AutonomyProfile;
 }
+
+// ============================================================================
+// ATTENTION
+// ============================================================================
 
 export interface AttentionState {
   primaryEntity: string | null;
-  activeInquiry: string | null;
-  recentEntities: string[];
   attentionWeights: Record<string, number>;
+  recentEntities: string[];
+  topicTracking: TopicEntry[];
 }
 
+export interface TopicEntry {
+  topic: string;
+  frequency: number;
+  lastMentioned: string;
+}
+
+// ============================================================================
+// UNDERSTANDING
+// ============================================================================
+
 export interface UnderstandingState {
-  domainModel: string;
+  domainModel: string | null;
   entitySemantics: Record<string, string>;
   knownPatterns: KnownPattern[];
   knownGaps: KnownGap[];
@@ -73,18 +95,93 @@ export interface KnownGap {
   severity: 'low' | 'medium' | 'high' | 'critical';
   relatedEntity: string;
   since: string;
+  description?: string;
 }
+
+// ============================================================================
+// HYPOTHESES
+// ============================================================================
 
 export interface Hypothesis {
   id: string;
   statement: string;
-  status: 'active' | 'confirmed' | 'invalidated';
+  basis: string;
   evidenceFor: string[];
   evidenceAgainst: string[];
-  proposedAction: string | null;
+  status: 'active' | 'confirmed' | 'invalidated' | 'superseded';
   createdAt: string;
   resolvedAt: string | null;
+  resolutionNote: string | null;
+  relatedEntity: string | null;
 }
+
+// ============================================================================
+// INVESTIGATIONS
+// ============================================================================
+
+export interface InvestigationPlan {
+  id: string;
+  question: string;
+  hypothesisId: string | null;
+  steps: InvestigationStep[];
+  status: 'planned' | 'in_progress' | 'complete' | 'abandoned';
+  createdAt: string;
+  completedAt: string | null;
+  findings: string | null;
+}
+
+export interface InvestigationStep {
+  index: number;
+  description: string;
+  action: string;
+  actionTarget: string;
+  expectedOutcome: string;
+  actualOutcome: string | null;
+  status: 'pending' | 'in_progress' | 'done' | 'skipped';
+}
+
+// ============================================================================
+// AWARENESS
+// ============================================================================
+
+export interface AwarenessState {
+  overallSentiment: 'critical_concern' | 'cautious' | 'stable' | 'cautious_optimism' | 'confident';
+  urgentConcerns: string[];
+  opportunities: string[];
+  lastDelta: string | null;
+  lastSynthesisAt: string | null;
+  /** v4.0: Metabolic learning summary from cognition heartbeat */
+  metabolicInsight: string | null;
+}
+
+// ============================================================================
+// CONVERSATION MEMORY
+// ============================================================================
+
+export interface ConversationMemory {
+  userPreferences: UserPreferences;
+  pendingFollowUps: FollowUp[];
+  recentContext: string[];
+}
+
+export interface UserPreferences {
+  language: string;
+  detailLevel: 'brief' | 'normal' | 'detailed';
+  domainExpertise: 'low' | 'medium' | 'high';
+  prefersAction: boolean;
+  communicationStyle: string | null;
+}
+
+export interface FollowUp {
+  description: string;
+  due: 'next_message' | 'background' | 'user_triggered';
+  createdAt: string;
+  resolved: boolean;
+}
+
+// ============================================================================
+// ACTION LOG
+// ============================================================================
 
 export interface ActionLogEntry {
   actionId: string;
@@ -95,71 +192,115 @@ export interface ActionLogEntry {
   timestamp: string;
 }
 
-export interface ConversationMemory {
-  userPreferences: {
-    language: string;
-    detailLevel: 'low' | 'medium' | 'high';
-    prefersAction: boolean;
-    domainExpertise: 'low' | 'moderate' | 'high';
-  };
-  topicsDiscussed: TopicEntry[];
-  pendingFollowUps: FollowUp[];
+// ============================================================================
+// CAPABILITY SEMANTICS (NEW v4.0)
+// ============================================================================
+
+// ============================================================================
+// TOOL STACK — What services the user uses (embodied knowledge)
+// ============================================================================
+
+export interface ToolStackEntry {
+  /** Service identifier e.g. 'salesforce', 'google_sheets', 'slack' */
+  service: string;
+  /** Human name e.g. 'Salesforce', 'Google Sheets' */
+  displayName: string;
+  /** How confident Ciro is that this service is in use */
+  confidence: 'confirmed' | 'inferred' | 'suspected';
+  /** How it was discovered */
+  discoveredVia: 'user_told' | 'data_pattern' | 'workflow_usage' | 'proactive_ask';
+  /** n8n node names related to this service */
+  relatedNodes: string[];
+  /** Specific actionIds Ciro has used for this service */
+  relatedActions: string[];
+  /** When Ciro last used/referenced this service */
+  lastUsed: string | null;
+  /** Usage count in workflows/actions */
+  usageCount: number;
 }
 
-export interface TopicEntry {
-  topic: string;
-  entities: string[];
-  frequency: number;
-  lastDiscussed: string;
+export interface EmbodiedCapability {
+  /** Domain name from Capability Organism */
+  domain: string;
+  /** Node names in this domain (e.g. 'n8n-nodes-base.googleSheets') */
+  nodes: string[];
+  /** Human display names (e.g. 'Google Sheets') — used for matching user messages */
+  nodeDisplayNames: string[];
+  /** Total actions available */
+  actionCount: number;
+  /** Relevance to user's known stack (0-1) */
+  relevanceScore: number;
+  /** Last time this domain was used */
+  lastUsed: string | null;
 }
 
-export interface FollowUp {
-  description: string;
-  due: 'next_message' | 'next_session' | 'background';
-  createdAt: string;
-  resolved: boolean;
+export interface CapabilitySemantics {
+  techniqueEffectiveness: TechniqueRecord[];
+  compositionPatterns: CompositionPattern[];
+  blindSpots: BlindSpot[];
+  /** User's known tool stack — services they use */
+  toolStack: ToolStackEntry[];
+  /** Capability domains with relevance scores */
+  embodiedCapabilities: EmbodiedCapability[];
+  /** When capabilities were last synced from Neo4j */
+  lastCapabilitySync: string | null;
 }
 
-export interface AwarenessState {
-  overallSentiment: 'critical_concern' | 'cautious' | 'stable' | 'cautious_optimism' | 'confident';
-  urgentConcerns: string[];
-  opportunities: string[];
-  nextProactiveAction: string | null;
+export interface TechniqueRecord {
+  stepType: string;
+  context: string;
+  successRate: number;
+  avgDuration: number;
+  avgInsightQuality: number;
+  lastUsed: string;
+  useCount: number;
 }
 
-// ── Investigation Plans ──
-
-export interface InvestigationPlan {
+export interface CompositionPattern {
   id: string;
-  /** What Ciro is trying to answer */
-  question: string;
-  /** Linked hypothesis (if any) */
-  hypothesisId: string | null;
-  /** Ordered steps */
-  steps: InvestigationStep[];
-  status: 'planned' | 'in_progress' | 'complete' | 'abandoned';
-  createdAt: string;
-  completedAt: string | null;
+  category: string;
+  triggerCondition: string;
+  steps: PatternStep[];
+  successCount: number;
+  failureCount: number;
+  avgEffectiveness: number;
+  discoveredAt: string;
+  lastUsed: string;
+  origin: 'seed' | 'emergent' | 'evolved';
 }
 
-export interface InvestigationStep {
-  index: number;
-  description: string;
-  actionId: string | null;
-  actionTarget: string;
-  expectedOutcome: string;
-  actualOutcome: string | null;
-  status: 'pending' | 'running' | 'done' | 'skipped';
+export interface PatternStep {
+  stepType: string;
+  role: string;
+  successContribution: number;
 }
 
-// ── Cross-Canvas Awareness ──
+export interface BlindSpot {
+  approach: string;
+  failureReason: string;
+  context: string;
+  recordedAt: string;
+  failureCount: number;
+  expiresAt: string;
+}
 
-export interface SiblingCanvasSummary {
-  canvasId: string;
-  canvasName: string;
-  domainModel: string;
-  knownPatterns: string[];
-  sentiment: string;
+// ============================================================================
+// AUTONOMY PROFILE (NEW v4.0)
+// ============================================================================
+
+export interface AutonomyProfile {
+  approvalRates: Record<'read' | 'write' | 'destructive', ApprovalRate>;
+  categoryRates: Record<string, ApprovalRate>;
+  lastCalibrated: string;
+}
+
+export interface ApprovalRate {
+  approved: number;
+  rejected: number;
+  modified: number;
+  total: number;
+  rate: number;
+  confidence: number;
   lastUpdated: string;
 }
 
@@ -167,1069 +308,1072 @@ export interface SiblingCanvasSummary {
 // CONSTANTS
 // ============================================================================
 
-const ATTENTION_DECAY = 0.08;
-const MAX_RECENT_ENTITIES = 10;
-const ATTENTION_FLOOR = 0.05;
-const MENTION_BOOST = 0.25;
-const FOCUS_BOOST = 0.4;
-const MAX_TOPICS = 30;
-const MAX_ACTIONS = 25;
-const MAX_HYPOTHESES = 5;
+const MAX_ACTION_LOG = 20;
+const MAX_ACTION_MEMORY = 30;
+const MAX_RECENT_ENTITIES = 15;
+const MAX_TOPIC_TRACKING = 20;
+const MAX_RECENT_CONTEXT = 8;
 const MAX_FOLLOW_UPS = 15;
-/** Interactions before triggering an on-demand cognition check. */
-const COGNITION_TRIGGER_THRESHOLD = 5;
+const MAX_HYPOTHESES = 10;
+const MAX_INVESTIGATIONS = 5;
+const MAX_INTENTIONS = 10;
+const ATTENTION_DECAY_FACTOR = 0.85;
+const MAX_TECHNIQUE_RECORDS = 30;
+const MAX_COMPOSITION_PATTERNS = 15;
+const MAX_BLIND_SPOTS = 20;
+
 
 // ============================================================================
-// DEFAULTS
+// MIND FACTORY
 // ============================================================================
 
-function createEmptyMind(canvasId: string, userId: string): CiroMind {
+function createEmptyApprovalRate(): ApprovalRate {
+  return {
+    approved: 0, rejected: 0, modified: 0, total: 0,
+    rate: 0.5, confidence: 0, lastUpdated: new Date().toISOString(),
+  };
+}
+
+function createFreshAutonomyProfile(): AutonomyProfile {
+  return {
+    approvalRates: {
+      read: createEmptyApprovalRate(),
+      write: createEmptyApprovalRate(),
+      destructive: createEmptyApprovalRate(),
+    },
+    categoryRates: {},
+    lastCalibrated: new Date().toISOString(),
+  };
+}
+
+export function createFreshMind(canvasId: string, userId: string): CiroMind {
   const now = new Date().toISOString();
   return {
     canvasId, userId,
+    createdAt: now, updatedAt: now,
+    interactionCount: 0,
     attention: {
-      primaryEntity: null, activeInquiry: null,
-      recentEntities: [], attentionWeights: {},
+      primaryEntity: null, attentionWeights: {},
+      recentEntities: [], topicTracking: [],
     },
     understanding: {
-      domainModel: '', entitySemantics: {},
+      domainModel: null, entitySemantics: {},
       knownPatterns: [], knownGaps: [],
     },
     hypotheses: [],
-    actionLog: [],
-    conversationMemory: {
-      userPreferences: {
-        language: 'auto', detailLevel: 'medium',
-        prefersAction: false, domainExpertise: 'moderate',
-      },
-      topicsDiscussed: [],
-      pendingFollowUps: [],
-    },
+    investigations: [],
     awareness: {
       overallSentiment: 'stable', urgentConcerns: [],
-      opportunities: [], nextProactiveAction: null,
+      opportunities: [], lastDelta: null, lastSynthesisAt: null, metabolicInsight: null,
     },
-    investigations: [],
-    interactionsSinceHeartbeat: 0,
-    createdAt: now, updatedAt: now,
+    conversationMemory: {
+      userPreferences: {
+        language: 'auto', detailLevel: 'normal',
+        domainExpertise: 'medium', prefersAction: false,
+        communicationStyle: null,
+      },
+      pendingFollowUps: [], recentContext: [],
+    },
+    actionLog: [],
+    intentions: [],
+    actionMemory: [],
+    capabilitySemantics: {
+      techniqueEffectiveness: [],
+      compositionPatterns: [],
+      blindSpots: [],
+      toolStack: [],
+      embodiedCapabilities: [],
+      lastCapabilitySync: null,
+    },
+    autonomyProfile: createFreshAutonomyProfile(),
   };
 }
 
 // ============================================================================
-// CRUD
+// PERSISTENCE
 // ============================================================================
 
-export async function initializeMind(
-  canvasId: string,
-  userId: string,
-  seedEntities?: Array<{ name: string; role: 'focus' | 'context' }>,
-): Promise<CiroMind> {
-  const existing = await loadMind(canvasId, userId);
-  if (existing) return existing;
-
-  const mind = createEmptyMind(canvasId, userId);
-
-  if (seedEntities && seedEntities.length > 0) {
-    for (const entity of seedEntities) {
-      mind.attention.attentionWeights[entity.name] =
-        entity.role === 'focus' ? 0.6 : 0.3;
-    }
-    const focused = seedEntities.filter(e => e.role === 'focus');
-    if (focused.length > 0) mind.attention.primaryEntity = focused[0].name;
-    mind.attention.recentEntities = seedEntities.map(e => e.name);
-  }
-
-  await saveMind(mind);
-  logger.info({ canvasId, entities: seedEntities?.length || 0 }, '🧠 [Mind] Initialized');
-
-  // Trigger first cognition heartbeat to fill understanding
+export async function loadMind(canvasId: string, userId: string): Promise<CiroMind> {
   try {
-    const { enqueueCognitionCheck } = await import('@/lib/workers/ciro-cognition');
-    await enqueueCognitionCheck({ canvasId, userId, trigger: 'manual' });
-  } catch {}
-
-  return mind;
-}
-
-export async function loadMind(
-  canvasId: string, userId: string,
-): Promise<CiroMind | null> {
-  const result = await neo4jQuery<any>(
-    `MATCH (c:Canvas {id: $canvasId, userId: $userId})-[:HAS_MIND]->(m:CiroMind)
-     RETURN m.canvasId AS canvasId, m.userId AS userId,
-            m.attention AS attention, m.understanding AS understanding,
-            m.hypotheses AS hypotheses, m.actionLog AS actionLog,
-            m.conversationMemory AS conversationMemory,
-            m.awareness AS awareness, m.investigations AS investigations,
-            m.interactionsSinceHeartbeat AS interactionsSinceHeartbeat,
-            toString(m.createdAt) AS createdAt,
-            toString(m.updatedAt) AS updatedAt`,
-    { canvasId, userId }, 'READ',
-  );
-
-  if (result.length === 0) return null;
-  const r = result[0];
-  const empty = createEmptyMind(canvasId, userId);
-
-  return {
-    canvasId: r.canvasId, userId: r.userId,
-    attention: safeParse(r.attention, empty.attention),
-    understanding: safeParse(r.understanding, empty.understanding),
-    hypotheses: safeParse(r.hypotheses, []),
-    actionLog: safeParse(r.actionLog, []),
-    conversationMemory: safeParse(r.conversationMemory, empty.conversationMemory),
-    awareness: safeParse(r.awareness, empty.awareness),
-    investigations: safeParse(r.investigations, []),
-    interactionsSinceHeartbeat: toNum(r.interactionsSinceHeartbeat),
-    createdAt: r.createdAt || new Date().toISOString(),
-    updatedAt: r.updatedAt || new Date().toISOString(),
-  };
+    const rows = await neo4jQuery<{ mind: any }>(
+      `MATCH (c:Canvas {id: $canvasId})-[:HAS_MIND]->(m:CiroMind)
+       WHERE m.userId = $userId
+       RETURN m AS mind LIMIT 1`,
+      { canvasId, userId }, 'READ',
+    );
+    if (rows.length > 0 && rows[0].mind) {
+      return deserializeMind(rows[0].mind, canvasId, userId);
+    }
+  } catch (err) {
+    logger.warn({ canvasId, err }, '🧠 [Mind] Failed to load — creating fresh');
+  }
+  const fresh = createFreshMind(canvasId, userId);
+  await saveMind(fresh);
+  return fresh;
 }
 
 export async function saveMind(mind: CiroMind): Promise<void> {
   mind.updatedAt = new Date().toISOString();
-  const session = getNeo4jSession('WRITE');
   try {
-    await session.run(
-      `MATCH (c:Canvas {id: $canvasId, userId: $userId})
-       MERGE (c)-[:HAS_MIND]->(m:CiroMind {canvasId: $canvasId})
-       ON CREATE SET m.userId = $userId, m.createdAt = datetime(), m.updatedAt = datetime()
-       ON MATCH SET m.updatedAt = datetime()
-       SET m.attention = $attention, m.understanding = $understanding,
-           m.hypotheses = $hypotheses, m.actionLog = $actionLog,
-           m.conversationMemory = $conversationMemory, m.awareness = $awareness,
+    await neo4jQuery(
+      `MATCH (c:Canvas {id: $canvasId})
+       MERGE (c)-[:HAS_MIND]->(m:CiroMind {userId: $userId})
+       SET m.updatedAt = $updatedAt,
+           m.interactionCount = $interactionCount,
+           m.attention = $attention,
+           m.understanding = $understanding,
+           m.hypotheses = $hypotheses,
            m.investigations = $investigations,
-           m.interactionsSinceHeartbeat = $interactionsSinceHeartbeat`,
+           m.awareness = $awareness,
+           m.conversationMemory = $conversationMemory,
+           m.actionLog = $actionLog,
+           m.intentions = $intentions,
+           m.actionMemory = $actionMemory,
+           m.capabilitySemantics = $capabilitySemantics,
+           m.autonomyProfile = $autonomyProfile,
+           m.createdAt = COALESCE(m.createdAt, $createdAt)`,
       {
         canvasId: mind.canvasId, userId: mind.userId,
+        updatedAt: mind.updatedAt,
+        interactionCount: mind.interactionCount,
+        createdAt: mind.createdAt,
         attention: JSON.stringify(mind.attention),
         understanding: JSON.stringify(mind.understanding),
         hypotheses: JSON.stringify(mind.hypotheses),
-        actionLog: JSON.stringify(mind.actionLog),
-        conversationMemory: JSON.stringify(mind.conversationMemory),
-        awareness: JSON.stringify(mind.awareness),
         investigations: JSON.stringify(mind.investigations),
-        interactionsSinceHeartbeat: mind.interactionsSinceHeartbeat,
-      },
+        awareness: JSON.stringify(mind.awareness),
+        conversationMemory: JSON.stringify(mind.conversationMemory),
+        actionLog: JSON.stringify(mind.actionLog),
+        intentions: JSON.stringify(mind.intentions || []),
+        actionMemory: JSON.stringify(mind.actionMemory || []),
+        capabilitySemantics: JSON.stringify(mind.capabilitySemantics || { techniqueEffectiveness: [], compositionPatterns: [], blindSpots: [] }),
+        autonomyProfile: JSON.stringify(mind.autonomyProfile || createFreshAutonomyProfile()),
+      }, 'WRITE',
     );
-  } finally { await session.close(); }
+  } catch (err) {
+    logger.error({ canvasId: mind.canvasId, err }, '🧠 [Mind] Failed to save');
+  }
 }
 
-export async function deleteMind(canvasId: string, userId: string): Promise<void> {
-  await neo4jQuery(
-    `MATCH (c:Canvas {id: $canvasId, userId: $userId})-[:HAS_MIND]->(m:CiroMind)
-     DETACH DELETE m`,
-    { canvasId, userId },
-  );
-  logger.info({ canvasId }, '🧠 [Mind] Deleted');
+/**
+ * Alias for loadMind — canvas-graph.ts uses this name.
+ * loadMind already creates a fresh mind if none exists in Neo4j.
+ */
+export const loadOrInitMind = loadMind;
+
+// ============================================================================
+// TOOL STACK MANAGEMENT — Embody capabilities into the mind
+// ============================================================================
+
+/**
+ * Sync capabilities from Neo4j into the mind.
+ * Called during heartbeat (not on every request).
+ * Only re-syncs if >1 hour since last sync.
+ */
+export async function syncCapabilitiesToMind(mind: CiroMind): Promise<void> {
+  const now = new Date().toISOString();
+  const lastSync = mind.capabilitySemantics?.lastCapabilitySync;
+
+  // Skip if synced < 1 hour ago
+  if (lastSync && Date.now() - new Date(lastSync).getTime() < 60 * 60_000) return;
+
+  try {
+    // Fetch domains with node names AND display names
+    const results = await neo4jQuery<any>(`
+      MATCH (cd:CapabilityDomain)-[:HAS_NODE]->(nc:NodeCapability)-[:HAS_ACTION]->(na:NodeAction)
+      RETURN cd.name AS domain,
+             collect(DISTINCT nc.name) AS nodes,
+             collect(DISTINCT nc.displayName) AS displayNames,
+             count(na) AS actionCount
+      ORDER BY cd.name
+    `, {}, 'READ');
+
+    if (!results || results.length === 0) return;
+
+    const knownStack = mind.capabilitySemantics?.toolStack || [];
+
+    const embodied: EmbodiedCapability[] = results.map((r: any) => {
+      const domainLower = (r.domain || '').toLowerCase();
+      const nodeDisplayNames: string[] = (r.displayNames || []).filter(Boolean);
+
+      // Relevance: high if user has confirmed a service that matches this domain
+      const relevance = knownStack.some(t =>
+        domainLower.includes(t.service) ||
+        t.relatedNodes.some((n: string) => (r.nodes || []).includes(n)) ||
+        nodeDisplayNames.some((dn: string) => dn.toLowerCase().includes(t.service))
+      ) ? 0.9 : 0.3;
+
+      return {
+        domain: r.domain,
+        nodes: r.nodes || [],
+        nodeDisplayNames,
+        actionCount: r.actionCount || 0,
+        relevanceScore: relevance,
+        lastUsed: null,
+      };
+    });
+
+    if (!mind.capabilitySemantics) {
+      mind.capabilitySemantics = {
+        techniqueEffectiveness: [], compositionPatterns: [], blindSpots: [],
+        toolStack: [], embodiedCapabilities: [], lastCapabilitySync: null,
+      };
+    }
+    mind.capabilitySemantics.embodiedCapabilities = embodied;
+    mind.capabilitySemantics.lastCapabilitySync = now;
+
+    logger.info({
+      canvasId: mind.canvasId,
+      domains: embodied.length,
+      totalActions: embodied.reduce((s, e) => s + e.actionCount, 0),
+      knownServices: knownStack.length,
+    }, '🧠 [Mind] Capabilities embodied');
+
+  } catch (err) {
+    logger.warn({ err }, '🧠 [Mind] Failed to sync capabilities');
+  }
 }
 
-export async function loadOrInitMind(
-  canvasId: string, userId: string,
-): Promise<CiroMind> {
-  const existing = await loadMind(canvasId, userId);
-  if (existing) return existing;
+/**
+ * Discover user's tool stack from data patterns.
+ * Called by perception during the awareness facet.
+ */
+export function inferToolStackFromData(mind: CiroMind, typeNames: string[], fieldNames: string[]): void {
+  if (!mind.capabilitySemantics) {
+    mind.capabilitySemantics = {
+      techniqueEffectiveness: [], compositionPatterns: [], blindSpots: [],
+      toolStack: [], embodiedCapabilities: [], lastCapabilitySync: null,
+    };
+  }
+  if (!Array.isArray(mind.capabilitySemantics.toolStack)) {
+    mind.capabilitySemantics.toolStack = [];
+  }
 
-  const scopeEntities = await neo4jQuery<any>(
-    `MATCH (c:Canvas {id: $canvasId})-[r:CANVAS_SCOPE]->(ot:ObjectType)
-     RETURN ot.name AS name, r.role AS role
-     ORDER BY r.role ASC, ot.hubScore DESC`,
-    { canvasId }, 'READ',
-  );
+  const embodied = mind.capabilitySemantics.embodiedCapabilities || [];
+  if (embodied.length === 0) return; // Capabilities not synced yet — skip
 
-  const seed = scopeEntities.map((e: any) => ({
-    name: e.name,
-    role: (e.role === 'focus' ? 'focus' : 'context') as 'focus' | 'context',
-  }));
+  const allText = [...typeNames, ...fieldNames].join(' ').toLowerCase();
+  const existingServices = new Set(mind.capabilitySemantics.toolStack.map(t => t.service));
 
-  return initializeMind(canvasId, userId, seed);
+  // Match against REAL node displayNames from the Capability Organism
+  for (const cap of embodied) {
+    for (let i = 0; i < cap.nodes.length; i++) {
+      const nodeName = cap.nodes[i] || '';           // 'n8n-nodes-base.googleSheets'
+      const displayName = cap.nodeDisplayNames?.[i]; // 'Google Sheets'
+      if (!displayName) continue;
+
+      // Extract service key from node name: 'n8n-nodes-base.googleSheets' → 'googlesheets'
+      const serviceKey = nodeName.split('.').pop()?.toLowerCase() || '';
+      if (existingServices.has(serviceKey)) continue;
+
+      // Match: does data contain the displayName or node name fragment?
+      const displayLower = displayName.toLowerCase();
+      const nameFragments = displayLower.split(/[\s_-]+/).filter(f => f.length > 2);
+
+      const matched = nameFragments.some(frag => allText.includes(frag));
+
+      if (matched) {
+        mind.capabilitySemantics.toolStack.push({
+          service: serviceKey,
+          displayName,
+          confidence: 'inferred',
+          discoveredVia: 'data_pattern',
+          relatedNodes: [nodeName],
+          relatedActions: [],
+          lastUsed: null,
+          usageCount: 0,
+        });
+        existingServices.add(serviceKey);
+        logger.info({ service: serviceKey, displayName, canvasId: mind.canvasId }, '🧠 [Mind] Tool stack inferred from data');
+      }
+    }
+  }
+}
+
+/**
+ * User confirms a tool in their stack (from proactive question or direct statement).
+ */
+export function confirmToolInStack(mind: CiroMind, service: string, displayName: string, nodes: string[]): void {
+  if (!mind.capabilitySemantics?.toolStack) return;
+  const existing = mind.capabilitySemantics.toolStack.find(t => t.service === service);
+  if (existing) {
+    existing.confidence = 'confirmed';
+    existing.discoveredVia = 'user_told';
+  } else {
+    mind.capabilitySemantics.toolStack.push({
+      service, displayName, confidence: 'confirmed', discoveredVia: 'user_told',
+      relatedNodes: nodes, relatedActions: [], lastUsed: null, usageCount: 0,
+    });
+  }
+}
+
+/**
+ * Build capability context for LLM prompts FROM the mind (not from ad-hoc query).
+ * Returns only capabilities relevant to the user's known stack + high relevance domains.
+ */
+export function buildCapabilityContextFromMind(mind: CiroMind): string {
+  const cap = mind.capabilitySemantics;
+  if (!cap) return '';
+
+  const parts: string[] = [];
+
+  // User's known tool stack
+  const stack = cap.toolStack || [];
+  if (stack.length > 0) {
+    parts.push('User\'s tool stack (confirmed services):');
+    for (const t of stack) {
+      parts.push(`  ${t.displayName} [${t.confidence}] → nodes: ${t.relatedNodes.join(', ')} (used ${t.usageCount}x)`);
+    }
+  }
+
+  // Relevant capability domains
+  const domains = (cap.embodiedCapabilities || [])
+    .filter(d => d.relevanceScore > 0.5 || d.lastUsed)
+    .sort((a, b) => b.relevanceScore - a.relevanceScore)
+    .slice(0, 15);
+
+  if (domains.length > 0) {
+    parts.push('\nMost relevant capability domains:');
+    for (const d of domains) {
+      parts.push(`  [${d.domain}] ${d.nodes.length} nodes, ${d.actionCount} actions (relevance: ${(d.relevanceScore * 100).toFixed(0)}%)`);
+      parts.push(`    Nodes: ${d.nodes.slice(0, 5).join(', ')}${d.nodes.length > 5 ? ` +${d.nodes.length - 5} more` : ''}`);
+    }
+  }
+
+  // Learned composition patterns
+  const patterns = (cap.compositionPatterns || []).slice(0, 5);
+  if (patterns.length > 0) {
+    parts.push('\nLearned workflow patterns:');
+    for (const p of patterns) {
+     parts.push(`  ${p.category}: ${p.triggerCondition} → ${p.steps.length} steps (used ${p.successCount || 0}x)`);
+    }
+  }
+
+  return parts.join('\n');
+}
+
+/**
+ * Initialize a mind for a canvas (creates + saves).
+ * canvas-graph.ts calls this when materializing a new canvas organism.
+ */
+export async function initializeMind(canvasId: string, userId: string): Promise<CiroMind> {
+  const mind = createFreshMind(canvasId, userId);
+  await saveMind(mind);
+  logger.info({ canvasId, userId }, '🧠 [Mind] Initialized fresh mind');
+  return mind;
+}
+
+function deserializeMind(node: any, canvasId: string, userId: string): CiroMind {
+  const parse = (field: any, fallback: any) => {
+    if (!field) return fallback;
+    let parsed = field;
+    if (typeof field === 'string') { try { parsed = JSON.parse(field); } catch { return fallback; } }
+
+    // Deep-merge: if fallback is an object, fill missing keys from fallback
+    // This handles schema evolution (new fields added after mind was saved)
+    if (fallback && typeof fallback === 'object' && !Array.isArray(fallback)
+        && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const key of Object.keys(fallback)) {
+        if (parsed[key] === undefined || parsed[key] === null) {
+          parsed[key] = fallback[key];
+        }
+        // One level deeper: merge nested objects (e.g., conversationMemory.userPreferences)
+        if (typeof fallback[key] === 'object' && !Array.isArray(fallback[key])
+            && typeof parsed[key] === 'object' && !Array.isArray(parsed[key])) {
+          for (const subKey of Object.keys(fallback[key])) {
+            if (parsed[key][subKey] === undefined || parsed[key][subKey] === null) {
+              parsed[key][subKey] = fallback[key][subKey];
+            }
+          }
+        }
+      }
+    }
+    return parsed;
+  };
+  const props = node.properties || node;
+  const fresh = createFreshMind(canvasId, userId);
+
+  return {
+    canvasId, userId,
+    createdAt: props.createdAt || fresh.createdAt,
+    updatedAt: props.updatedAt || fresh.updatedAt,
+    interactionCount: toNum(props.interactionCount) || 0,
+    attention: parse(props.attention, fresh.attention),
+    understanding: parse(props.understanding, fresh.understanding),
+    hypotheses: parse(props.hypotheses, []),
+    investigations: parse(props.investigations, []),
+    awareness: parse(props.awareness, fresh.awareness),
+    conversationMemory: parse(props.conversationMemory, fresh.conversationMemory),
+    actionLog: parse(props.actionLog, []),
+    intentions: parse(props.intentions, []),
+    actionMemory: parse(props.actionMemory, []),
+    capabilitySemantics: parse(props.capabilitySemantics, fresh.capabilitySemantics),
+    autonomyProfile: parse(props.autonomyProfile, fresh.autonomyProfile),
+  };
+}
+
+function toNum(val: any): number {
+  if (typeof val === 'number') return val;
+  if (val && typeof val.toNumber === 'function') return val.toNumber();
+  return 0;
 }
 
 // ============================================================================
-// ATTENTION
+// ATTENTION MANAGEMENT
 // ============================================================================
 
-export function updateAttention(
-  mind: CiroMind,
-  mentionedEntities: string[],
-  primaryFocus: string | null,
-  inquiry: string | null,
-): void {
+export function updateAttention(mind: CiroMind, mentionedEntities: string[], primaryEntity: string | null): void {
   const weights = mind.attention.attentionWeights;
-
   for (const key of Object.keys(weights)) {
-    weights[key] = Math.max(0, weights[key] - ATTENTION_DECAY);
+    weights[key] = Math.max(0, weights[key] * ATTENTION_DECAY_FACTOR);
+    if (weights[key] < 0.05) delete weights[key];
   }
   for (const entity of mentionedEntities) {
-    weights[entity] = Math.min(1, (weights[entity] || 0) + MENTION_BOOST);
+    weights[entity] = Math.min(1, (weights[entity] || 0) + 0.3);
   }
-  if (primaryFocus) {
-    weights[primaryFocus] = Math.min(1, (weights[primaryFocus] || 0) + FOCUS_BOOST);
-    mind.attention.primaryEntity = primaryFocus;
-  } else if (mentionedEntities.length > 0) {
-    mind.attention.primaryEntity = mentionedEntities.reduce((best, e) =>
-      (weights[e] || 0) > (weights[best] || 0) ? e : best,
-    );
+  if (primaryEntity) {
+    mind.attention.primaryEntity = primaryEntity;
+    weights[primaryEntity] = Math.min(1, (weights[primaryEntity] || 0) + 0.5);
   }
-  for (const key of Object.keys(weights)) {
-    if (weights[key] < ATTENTION_FLOOR) delete weights[key];
+  const recent = mind.attention.recentEntities;
+  for (const entity of mentionedEntities) {
+    const idx = recent.indexOf(entity);
+    if (idx !== -1) recent.splice(idx, 1);
+    recent.unshift(entity);
   }
-  if (inquiry) mind.attention.activeInquiry = inquiry;
+  mind.attention.recentEntities = recent.slice(0, MAX_RECENT_ENTITIES);
+}
 
-  const newRecent = [...mentionedEntities];
-  for (const e of mind.attention.recentEntities) {
-    if (!newRecent.includes(e)) newRecent.push(e);
+export function trackTopic(mind: CiroMind, topic: string): void {
+  const existing = mind.attention.topicTracking.find(t => t.topic.toLowerCase() === topic.toLowerCase());
+  if (existing) {
+    existing.frequency++;
+    existing.lastMentioned = new Date().toISOString();
+  } else {
+    mind.attention.topicTracking.push({ topic, frequency: 1, lastMentioned: new Date().toISOString() });
   }
-  mind.attention.recentEntities = newRecent.slice(0, MAX_RECENT_ENTITIES);
+  if (mind.attention.topicTracking.length > MAX_TOPIC_TRACKING) {
+    mind.attention.topicTracking.sort((a, b) => b.frequency - a.frequency);
+    mind.attention.topicTracking = mind.attention.topicTracking.slice(0, MAX_TOPIC_TRACKING);
+  }
 }
 
 // ============================================================================
-// TOPIC TRACKING
+// HYPOTHESIS MANAGEMENT
 // ============================================================================
 
-export function trackTopic(
-  mind: CiroMind, topic: string, entities: string[],
-): void {
-  const topics = mind.conversationMemory.topicsDiscussed;
-  const now = new Date().toISOString();
+let _hypSeq = 0;
 
-  const existing = topics.find(t => t.topic.toLowerCase() === topic.toLowerCase());
-  if (existing) {
-    existing.frequency += 1;
-    existing.lastDiscussed = now;
-    for (const e of entities) {
-      if (!existing.entities.includes(e)) existing.entities.push(e);
+export function proposeHypothesis(mind: CiroMind, statement: string, basis: string, relatedEntity: string | null): Hypothesis {
+  _hypSeq = (_hypSeq + 1) % 10000;
+  const id = `hyp-${Date.now()}-${_hypSeq.toString().padStart(4, '0')}`;
+  const hyp: Hypothesis = {
+    id, statement, basis, evidenceFor: [], evidenceAgainst: [],
+    status: 'active', createdAt: new Date().toISOString(),
+    resolvedAt: null, resolutionNote: null, relatedEntity,
+  };
+  mind.hypotheses.push(hyp);
+  if (mind.hypotheses.length > MAX_HYPOTHESES) {
+    const resolved = mind.hypotheses.filter(h => h.status === 'confirmed' || h.status === 'invalidated');
+    if (resolved.length > 3) {
+      const toRemove = resolved.slice(0, resolved.length - 3);
+      mind.hypotheses = mind.hypotheses.filter(h => !toRemove.includes(h));
     }
-  } else {
-    topics.push({ topic, entities, frequency: 1, lastDiscussed: now });
   }
+  return hyp;
+}
 
-  topics.sort((a, b) => new Date(b.lastDiscussed).getTime() - new Date(a.lastDiscussed).getTime());
-  if (topics.length > MAX_TOPICS) {
-    mind.conversationMemory.topicsDiscussed = topics.slice(0, MAX_TOPICS);
+export function resolveHypothesis(mind: CiroMind, hypothesisId: string, confirmed: boolean, note: string): void {
+  const hyp = mind.hypotheses.find(h => h.id === hypothesisId);
+  if (!hyp) return;
+  hyp.status = confirmed ? 'confirmed' : 'invalidated';
+  hyp.resolvedAt = new Date().toISOString();
+  hyp.resolutionNote = note;
+  logger.info({ canvasId: mind.canvasId, hypothesisId, status: hyp.status, note }, '🧠 [Mind] Hypothesis resolved');
+}
+
+// ============================================================================
+// INVESTIGATION MANAGEMENT
+// ============================================================================
+
+let _invSeq = 0;
+
+export function createInvestigation(mind: CiroMind, question: string, steps: Omit<InvestigationStep, 'index' | 'actualOutcome' | 'status'>[], hypothesisId: string | null): InvestigationPlan {
+  _invSeq = (_invSeq + 1) % 10000;
+  const id = `inv-${Date.now()}-${_invSeq.toString().padStart(4, '0')}`;
+  const plan: InvestigationPlan = {
+    id, question, hypothesisId,
+    steps: steps.map((s, i) => ({ ...s, index: i, actualOutcome: null, status: 'pending' as const })),
+    status: 'planned', createdAt: new Date().toISOString(), completedAt: null, findings: null,
+  };
+  mind.investigations.push(plan);
+  const active = mind.investigations.filter(inv => inv.status === 'planned' || inv.status === 'in_progress');
+  if (active.length > MAX_INVESTIGATIONS) active[0].status = 'abandoned';
+  return plan;
+}
+
+export function advanceInvestigation(mind: CiroMind, investigationId: string, stepOutcome: string): void {
+  const inv = mind.investigations.find(i => i.id === investigationId);
+  if (!inv) return;
+  const currentStep = inv.steps.find(s => s.status === 'pending');
+  if (!currentStep) return;
+  currentStep.status = 'done';
+  currentStep.actualOutcome = stepOutcome;
+  if (inv.status === 'planned') inv.status = 'in_progress';
+  const allDone = inv.steps.every(s => s.status === 'done' || s.status === 'skipped');
+  if (allDone) {
+    inv.status = 'complete';
+    inv.completedAt = new Date().toISOString();
+    inv.findings = inv.steps.filter(s => s.actualOutcome).map(s => s.actualOutcome).join('; ');
   }
+  logger.info({ canvasId: mind.canvasId, investigationId, stepIndex: currentStep.index, status: inv.status }, '🧠 [Mind] Investigation advanced');
 }
 
 // ============================================================================
 // ACTION LOG
 // ============================================================================
 
-export function logAction(
-  mind: CiroMind, entry: Omit<ActionLogEntry, 'timestamp'>,
-): void {
+export function logAction(mind: CiroMind, entry: Omit<ActionLogEntry, 'timestamp'>): void {
   mind.actionLog.push({ ...entry, timestamp: new Date().toISOString() });
-  if (mind.actionLog.length > MAX_ACTIONS) {
-    mind.actionLog = mind.actionLog.slice(-MAX_ACTIONS);
-  }
+  if (mind.actionLog.length > MAX_ACTION_LOG) mind.actionLog = mind.actionLog.slice(-MAX_ACTION_LOG);
+}
+
+export function inferActionReaction(mind: CiroMind, userMessage: string): void {
+  const lastAction = mind.actionLog[mind.actionLog.length - 1];
+  if (!lastAction || lastAction.userReaction !== null) return;
+  const lower = userMessage.toLowerCase();
+  const positive = ['bien', 'perfecto', 'genial', 'gracias', 'exacto', 'correcto', 'good', 'great', 'thanks', 'perfect', 'exactly', 'nice', 'awesome', 'sí', 'si', 'yes', 'dale', 'adelante', 'proceed'];
+  const negative = ['no', 'mal', 'incorrecto', 'wrong', 'bad', 'error', 'stop', 'para', 'cancel', 'undo', 'revert'];
+  const dismissive = ['ok', 'vale', 'ya', 'bueno', 'fine', 'whatever', 'siguiente', 'next', 'otro', 'other'];
+  if (positive.some(s => lower.includes(s))) lastAction.userReaction = 'positive';
+  else if (negative.some(s => lower.includes(s))) lastAction.userReaction = 'concerned';
+  else if (dismissive.some(s => lower === s || lower.startsWith(s + ' '))) lastAction.userReaction = 'dismissed';
+  else lastAction.userReaction = 'neutral';
 }
 
 // ============================================================================
-// FOLLOW-UPS
+// FOLLOW-UP MANAGEMENT
 // ============================================================================
 
-export function addFollowUp(
-  mind: CiroMind, description: string, due: FollowUp['due'] = 'next_message',
-): void {
-  mind.conversationMemory.pendingFollowUps.push({
-    description, due, createdAt: new Date().toISOString(), resolved: false,
-  });
-  trimFollowUps(mind);
-}
-
-export function resolveImmediateFollowUps(mind: CiroMind): void {
-  for (const fu of mind.conversationMemory.pendingFollowUps) {
-    if (fu.due === 'next_message' && !fu.resolved) fu.resolved = true;
-  }
-  trimFollowUps(mind);
-}
-
-function trimFollowUps(mind: CiroMind): void {
-  const pending = mind.conversationMemory.pendingFollowUps.filter(f => !f.resolved);
-  const resolved = mind.conversationMemory.pendingFollowUps.filter(f => f.resolved);
-  mind.conversationMemory.pendingFollowUps = [
-    ...pending.slice(0, MAX_FOLLOW_UPS),
-    ...resolved.slice(-5),
-  ];
-}
-
-// ============================================================================
-// FOLLOW-UP EXTRACTION — Parse Ciro's response for commitments
-// ============================================================================
-
-const FOLLOWUP_SIGNALS_ES = [
-  'voy a revisar', 'voy a investigar', 'voy a analizar', 'voy a verificar',
-  'te aviso', 'te informo', 'cuando tenga', 'en cuanto',
-  'lo reviso', 'lo investigo', 'lo analizo',
-  'pendiente de', 'queda pendiente',
-];
-
-const FOLLOWUP_SIGNALS_EN = [
-  "i'll check", "i'll investigate", "i'll analyze", "i'll look into",
-  "i'll verify", "i'll review", "i'll get back", "i'll follow up",
-  "let me check", "let me investigate", "let me look",
-  "i need to check", "i should check",
-  'next time', 'when available',
-];
-
-/**
- * Extract commitments from Ciro's response text.
- * Looks for phrases where Ciro promises future action.
- */
-export function extractFollowUpsFromResponse(
-  mind: CiroMind, response: string,
-): void {
-  if (!response || response.length < 20) return;
-  const lower = response.toLowerCase();
-
-  const allSignals = [...FOLLOWUP_SIGNALS_ES, ...FOLLOWUP_SIGNALS_EN];
-  for (const signal of allSignals) {
-    if (lower.includes(signal)) {
-      // Extract the sentence containing the signal
-      const sentences = response.split(/[.!?。]\s+/);
-      const match = sentences.find(s => s.toLowerCase().includes(signal));
-      if (match) {
-        const description = match.trim().slice(0, 120);
-        // Avoid duplicates
-        const isDuplicate = mind.conversationMemory.pendingFollowUps.some(
-          f => !f.resolved && f.description.toLowerCase().includes(signal),
-        );
-        if (!isDuplicate) {
-          addFollowUp(mind, description, 'background');
-        }
-      }
-      break; // One follow-up per response is enough
-    }
-  }
-}
-
-// ============================================================================
-// USER PREFERENCE INFERENCE
-// ============================================================================
-
-const ACTION_SIGNALS = [
-  'hazlo', 'do it', 'just fix', 'arréglalo', 'ejecuta', 'run it',
-  'aplica', 'apply', 'clean it', 'limpia', 'deduplica', 'normaliza',
-];
-
-const DETAIL_HIGH_SIGNALS = [
-  'explica', 'explain', 'in detail', 'en detalle', 'why', 'por qué',
-  'how exactly', 'cómo exactamente', 'step by step', 'paso a paso',
-];
-
-const DETAIL_LOW_SIGNALS = [
-  'resumen', 'summary', 'quick', 'rápido', 'just tell me', 'solo dime',
-  'brief', 'breve', 'short', 'corto',
-];
-
-const EXPERTISE_HIGH_SIGNALS = [
-  'schema', 'foreign key', 'null rate', 'distribution', 'percentile',
-  'regression', 'correlation', 'outlier', 'cardinality', 'index',
-  'normalization', 'denormalization', 'partition', 'etl', 'pipeline',
-];
-
-/**
- * Infer user preferences from message patterns.
- * Only updates after consistent signals — slow-moving inference.
- */
-export function inferUserPreferences(mind: CiroMind, message: string): void {
-  const lower = message.toLowerCase();
-  const prefs = mind.conversationMemory.userPreferences;
-
-  // Action preference — strong signals shift immediately
-  if (ACTION_SIGNALS.some(s => lower.includes(s))) {
-    prefs.prefersAction = true;
-  }
-
-  // Detail level — requires pattern, not single message
-  if (DETAIL_HIGH_SIGNALS.some(s => lower.includes(s))) {
-    if (prefs.detailLevel !== 'high') prefs.detailLevel = 'high';
-  } else if (DETAIL_LOW_SIGNALS.some(s => lower.includes(s))) {
-    if (prefs.detailLevel !== 'low') prefs.detailLevel = 'low';
-  }
-
-  // Domain expertise — technical vocabulary detection
-  const techHits = EXPERTISE_HIGH_SIGNALS.filter(s => lower.includes(s)).length;
-  if (techHits >= 2) {
-    prefs.domainExpertise = 'high';
-  } else if (message.length < 30 && !techHits) {
-    // Very short, non-technical messages suggest lower expertise
-    // But only demote from 'high' to 'moderate', not below
-    if (prefs.domainExpertise === 'high') prefs.domainExpertise = 'moderate';
-  }
-}
-
-// ============================================================================
-// ACTION REACTION INFERENCE
-// ============================================================================
-
-const POSITIVE_SIGNALS = [
-  'genial', 'perfecto', 'great', 'perfect', 'thanks', 'gracias',
-  'excelente', 'excellent', 'bien hecho', 'good', 'nice', 'cool',
-  'sí', 'yes', 'correcto', 'that works', 'funciona',
-];
-
-const NEGATIVE_SIGNALS = [
-  'no es', 'that\'s wrong', 'incorrecto', 'incorrect', 'mal',
-  'eso no', 'that\'s not', 'nope', 'no funciona', 'doesn\'t work',
-  'error', 'equivocado', 'wrong',
-];
-
-const DISMISS_SIGNALS = [
-  'da igual', 'never mind', 'forget it', 'olvídalo', 'skip',
-  'no importa', 'doesn\'t matter', 'déjalo',
-];
-
-/**
- * Infer user's reaction to the most recent action.
- * Only acts if there's an action with null userReaction in the last 2 entries.
- */
-export function inferActionReaction(mind: CiroMind, message: string): void {
-  // Find most recent action without a reaction
-  const recentActions = mind.actionLog.slice(-2);
-  const unreacted = recentActions.find(a => a.userReaction === null);
-  if (!unreacted) return;
-
-  const lower = message.toLowerCase();
-
-  if (POSITIVE_SIGNALS.some(s => lower.includes(s))) {
-    unreacted.userReaction = 'positive';
-  } else if (NEGATIVE_SIGNALS.some(s => lower.includes(s))) {
-    unreacted.userReaction = 'concerned';
-  } else if (DISMISS_SIGNALS.some(s => lower.includes(s))) {
-    unreacted.userReaction = 'dismissed';
-  } else {
-    // If user just moves on to a different topic, mark as neutral
-    const topic = extractTopic(message);
-    const actionTopic = extractTopic(unreacted.resultSummary || unreacted.actionId);
-    if (topic !== actionTopic && topic !== 'general inquiry') {
-      unreacted.userReaction = 'neutral';
-    }
-  }
-}
-
-// ============================================================================
-// HYPOTHESIS SYSTEM
-// ============================================================================
-
-/**
- * Propose a hypothesis based on interaction patterns.
- * Called automatically when recurring patterns are detected.
- */
-export function proposeHypothesis(
-  mind: CiroMind,
-  statement: string,
-  evidence: string,
-  proposedAction: string | null = null,
-): void {
-  // Don't duplicate
-  const exists = mind.hypotheses.some(h =>
-    h.status === 'active' && h.statement.toLowerCase() === statement.toLowerCase(),
-  );
+export function addFollowUp(mind: CiroMind, description: string, due: FollowUp['due']): void {
+  const exists = mind.conversationMemory.pendingFollowUps.some(f => !f.resolved && f.description === description);
   if (exists) return;
-
-  // Retire oldest active hypothesis if at limit
-  const active = mind.hypotheses.filter(h => h.status === 'active');
-  if (active.length >= MAX_HYPOTHESES) {
-    const oldest = active.sort((a, b) =>
-      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-    )[0];
-    oldest.status = 'invalidated';
-    oldest.resolvedAt = new Date().toISOString();
-    oldest.evidenceAgainst.push('Auto-retired: newer hypotheses took priority');
-  }
-
-  mind.hypotheses.push({
-    id: `hyp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-    statement,
-    status: 'active',
-    evidenceFor: [evidence],
-    evidenceAgainst: [],
-    proposedAction,
-    createdAt: new Date().toISOString(),
-    resolvedAt: null,
-  });
-}
-
-/**
- * Validate or invalidate a hypothesis with new evidence.
- */
-export function resolveHypothesis(
-  mind: CiroMind,
-  hypothesisId: string,
-  confirmed: boolean,
-  evidence: string,
-): void {
-  const hyp = mind.hypotheses.find(h => h.id === hypothesisId);
-  if (!hyp || hyp.status !== 'active') return;
-
-  hyp.status = confirmed ? 'confirmed' : 'invalidated';
-  (confirmed ? hyp.evidenceFor : hyp.evidenceAgainst).push(evidence);
-  hyp.resolvedAt = new Date().toISOString();
-}
-
-/**
- * Auto-propose hypotheses by scanning conversation patterns.
- *
- * Rule: If the user has discussed the same entity across 3+ different
- * topic categories, something systemic may be going on with that entity.
- */
-function proposeHypothesisFromPatterns(mind: CiroMind): void {
-  const entityTopicMap = new Map<string, Set<string>>();
-
-  for (const topic of mind.conversationMemory.topicsDiscussed) {
-    for (const entity of topic.entities) {
-      if (!entityTopicMap.has(entity)) entityTopicMap.set(entity, new Set());
-      entityTopicMap.get(entity)!.add(topic.topic);
-    }
-  }
-
-  for (const [entity, topics] of entityTopicMap) {
-    if (topics.size >= 3) {
-      // Only propose if no active hypothesis already covers this entity
-      const alreadyCovered = mind.hypotheses.some(h =>
-        h.status === 'active' && h.statement.toLowerCase().includes(entity.toLowerCase()),
-      );
-      if (!alreadyCovered) {
-        const topicList = Array.from(topics).slice(0, 4).join(', ');
-        proposeHypothesis(
-          mind,
-          `${entity} may have a systemic issue — user investigated it across ${topics.size} different angles`,
-          `Discussed in contexts: ${topicList}`,
-          `workspace.analysis.audit on ${entity}`,
-        );
-      }
+  mind.conversationMemory.pendingFollowUps.push({ description, due, createdAt: new Date().toISOString(), resolved: false });
+  if (mind.conversationMemory.pendingFollowUps.length > MAX_FOLLOW_UPS) {
+    const resolved = mind.conversationMemory.pendingFollowUps.filter(f => f.resolved);
+    if (resolved.length > 0) {
+      mind.conversationMemory.pendingFollowUps = mind.conversationMemory.pendingFollowUps.filter(f => !f.resolved || f === resolved[resolved.length - 1]);
     }
   }
 }
 
-// ============================================================================
-// LANGUAGE DETECTION
-// ============================================================================
-
-const SPANISH_SIGNALS = [
-  'cómo', 'qué', 'dónde', 'cuándo', 'por qué', 'cuánto',
-  'mis datos', 'quiero', 'necesito', 'puedes', 'hazme',
-  'analiza', 'muéstrame', 'genera', 'informe', 'problema',
-  'está', 'están', 'tiene', 'tienen', 'hay',
-];
-
-const ENGLISH_SIGNALS = [
-  'how', 'what', 'where', 'when', 'why', 'how much',
-  'my data', 'i want', 'i need', 'can you', 'make me',
-  'analyze', 'show me', 'generate', 'report', 'problem',
-  'is', 'are', 'has', 'have', 'there',
-];
-
-export function inferLanguage(mind: CiroMind, message: string): void {
-  const lower = message.toLowerCase();
-  const esScore = SPANISH_SIGNALS.filter(s => lower.includes(s)).length;
-  const enScore = ENGLISH_SIGNALS.filter(s => lower.includes(s)).length;
-  if (esScore >= 2 && esScore > enScore) {
-    mind.conversationMemory.userPreferences.language = 'es';
-  } else if (enScore >= 2 && enScore > esScore) {
-    mind.conversationMemory.userPreferences.language = 'en';
-  }
-}
-
-// ============================================================================
-// ENTITY EXTRACTION
-// ============================================================================
-
-export function extractEntities(
-  message: string,
-  mind: CiroMind,
-  scopeEntityNames: string[],
-): { mentioned: string[]; primaryFocus: string | null } {
-  const lower = message.toLowerCase();
-  const allKnown = new Set([
-    ...Object.keys(mind.attention.attentionWeights),
-    ...scopeEntityNames,
-    ...Object.keys(mind.understanding.entitySemantics),
-  ]);
-
-  const mentioned: string[] = [];
-  let primaryFocus: string | null = null;
-  let bestMatchLength = 0;
-
-  for (const entity of allKnown) {
-    if (lower.includes(entity.toLowerCase())) {
-      mentioned.push(entity);
-      if (entity.length > bestMatchLength) {
-        primaryFocus = entity;
-        bestMatchLength = entity.length;
-      }
-    }
-  }
-
-  if (mentioned.length === 0) {
-    primaryFocus = mind.attention.primaryEntity;
-  }
-
-  return { mentioned, primaryFocus };
-}
-
-// ============================================================================
-// TOPIC EXTRACTION
-// ============================================================================
-
-export function extractTopic(message: string): string {
-  const lower = message.toLowerCase().trim();
-
-  const topicPatterns: Array<[string[], string]> = [
-    [['calidad', 'quality', 'health', 'salud', 'estado'], 'data quality'],
-    [['anomalía', 'anomaly', 'problema', 'issue', 'error', 'riesgo', 'risk'], 'anomalies & risks'],
-    [['duplica', 'duplicate', 'redundan'], 'duplicates'],
-    [['falta', 'missing', 'null', 'vacío', 'gap', 'incomplete'], 'data gaps'],
-    [['relación', 'connection', 'link', 'conect', 'topolog'], 'relationships'],
-    [['segment', 'grupo', 'group', 'categorí', 'clasif'], 'segments & groups'],
-    [['tendencia', 'trend', 'evolución', 'histor', 'cambio', 'drift'], 'trends & changes'],
-    [['informe', 'report', 'resumen', 'summary', 'export'], 'reports & exports'],
-    [['workflow', 'automa', 'pipeline', 'proceso'], 'workflows & automation'],
-    [['limpia', 'clean', 'fix', 'arregla', 'normaliz', 'estandar'], 'data cleaning'],
-    [['predic', 'forecast', 'estim'], 'predictions'],
-    [['alerta', 'alert', 'monitor', 'vigil', 'notif'], 'alerts & monitoring'],
+export function extractFollowUps(mind: CiroMind, ciroResponse: string): void {
+  const followUpSignals = [
+    { pattern: /voy a (investigar|analizar|verificar|comprobar|monitorear)/i, due: 'background' as const },
+    { pattern: /i('ll| will) (investigate|analyze|check|verify|monitor)/i, due: 'background' as const },
+    { pattern: /te (aviso|informo|cuento) (cuando|si)/i, due: 'background' as const },
+    { pattern: /en mi próxim(o|a) (análisis|revisión)/i, due: 'background' as const },
+    { pattern: /should (check|investigate|look into)/i, due: 'background' as const },
   ];
-
-  for (const [signals, topic] of topicPatterns) {
-    if (signals.some(s => lower.includes(s))) return topic;
+  for (const signal of followUpSignals) {
+    const match = ciroResponse.match(signal.pattern);
+    if (match) {
+      const start = Math.max(0, ciroResponse.indexOf(match[0]) - 40);
+      const end = Math.min(ciroResponse.length, ciroResponse.indexOf(match[0]) + match[0].length + 60);
+      addFollowUp(mind, ciroResponse.substring(start, end).trim(), signal.due);
+    }
   }
+}
 
-  return 'general inquiry';
+export function addToRecentContext(mind: CiroMind, message: string): void {
+  const trimmed = message.length > 200 ? message.slice(0, 200) + '…' : message;
+  if (!mind.conversationMemory) mind.conversationMemory = {} as any;
+  if (!Array.isArray(mind.conversationMemory.recentContext)) {
+    mind.conversationMemory.recentContext = [];
+  }
+  mind.conversationMemory.recentContext.push(trimmed);
+  if (mind.conversationMemory.recentContext.length > MAX_RECENT_CONTEXT) {
+    mind.conversationMemory.recentContext = mind.conversationMemory.recentContext.slice(-MAX_RECENT_CONTEXT);
+  }
 }
 
 // ============================================================================
-// POST-INTERACTION UPDATE — The Full Cognitive Loop
+// CAPABILITY SEMANTICS MANAGEMENT (NEW v4.0)
 // ============================================================================
 
 /**
- * The main post-interaction update. Called after every Ciro response.
- *
- * This is the heartbeat of Ciro's intelligence accumulation.
- * Every interaction triggers 10 cognitive updates:
- *
- *   1. Entity extraction → attention update
- *   2. Topic extraction → topic tracking
- *   3. Language inference
- *   4. Action logging (if executed)
- *   5. Follow-up resolution (mark 'next_message' as done)
- *   6. Follow-up extraction from Ciro's response
- *   7. User preference inference
- *   8. Action reaction inference
- *   9. Hypothesis proposal from patterns
- *  10. Cognition trigger (every N interactions)
- *
- * IMPORTANT: Fire-and-forget from the chat handler. Non-blocking.
+ * Record technique outcome. Uses exponential moving average.
  */
-export async function postInteractionUpdate(
-  canvasId: string,
-  userId: string,
-  interaction: {
-    userMessage: string;
-    ciroResponse: string;
-    entitiesDiscussed?: string[];
-    scopeEntityNames?: string[];
-    actionExecuted?: {
-      actionId: string;
-      target: string;
-      success: boolean;
-      resultSummary: string;
+export function recordTechniqueOutcome(
+  mind: CiroMind, stepType: string, context: string,
+  success: boolean, duration: number, insightQuality: number,
+): void {
+  if (!mind.capabilitySemantics) {
+   mind.capabilitySemantics = {
+    //@ts-ignore
+  ...mind.capabilitySemantics,
+  techniqueEffectiveness: [],
+  compositionPatterns: [],
+  blindSpots: [],
+};
+  }
+  const alpha = 0.3;
+  const records = mind.capabilitySemantics.techniqueEffectiveness;
+  let record = records.find(r => r.stepType === stepType && r.context === context);
+
+  if (record) {
+    record.successRate = alpha * (success ? 1 : 0) + (1 - alpha) * record.successRate;
+    record.avgDuration = alpha * duration + (1 - alpha) * record.avgDuration;
+    record.avgInsightQuality = alpha * insightQuality + (1 - alpha) * record.avgInsightQuality;
+    record.useCount++;
+    record.lastUsed = new Date().toISOString();
+  } else {
+    records.push({
+      stepType, context,
+      successRate: success ? 0.7 : 0.3,
+      avgDuration: duration,
+      avgInsightQuality: insightQuality,
+      lastUsed: new Date().toISOString(),
+      useCount: 1,
+    });
+  }
+
+  if (records.length > MAX_TECHNIQUE_RECORDS) {
+    records.sort((a, b) => {
+      const scoreA = a.useCount * 0.5 + (new Date(a.lastUsed).getTime() / 1e12) * 0.5;
+      const scoreB = b.useCount * 0.5 + (new Date(b.lastUsed).getTime() / 1e12) * 0.5;
+      return scoreB - scoreA;
+    });
+    mind.capabilitySemantics.techniqueEffectiveness = records.slice(0, MAX_TECHNIQUE_RECORDS);
+  }
+}
+
+/**
+ * Store or update a composition pattern. Merges with similar existing.
+ */
+export function storeCompositionPattern(
+  mind: CiroMind,
+  pattern: Omit<CompositionPattern, 'id' | 'discoveredAt' | 'lastUsed'>,
+): CompositionPattern {
+  if (!mind.capabilitySemantics) {
+    //@ts-ignore
+    mind.capabilitySemantics = { techniqueEffectiveness: [], compositionPatterns: [], blindSpots: [] };
+  }
+  const patterns = mind.capabilitySemantics.compositionPatterns;
+
+  const existing = patterns.find(p =>
+    p.category === pattern.category && fuzzyMatch(p.triggerCondition, pattern.triggerCondition) > 0.6,
+  );
+
+  if (existing) {
+    existing.successCount += pattern.successCount;
+    existing.failureCount += pattern.failureCount;
+    existing.avgEffectiveness = existing.successCount / Math.max(1, existing.successCount + existing.failureCount);
+    existing.lastUsed = new Date().toISOString();
+    if (pattern.avgEffectiveness > existing.avgEffectiveness && pattern.steps.length > 0) {
+      existing.steps = pattern.steps;
+      existing.origin = 'evolved';
+    }
+    return existing;
+  }
+
+  const newPattern: CompositionPattern = {
+    ...pattern,
+    id: `pat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    discoveredAt: new Date().toISOString(),
+    lastUsed: new Date().toISOString(),
+  };
+  patterns.push(newPattern);
+
+  if (patterns.length > MAX_COMPOSITION_PATTERNS) {
+    patterns.sort((a, b) => b.avgEffectiveness - a.avgEffectiveness);
+    mind.capabilitySemantics.compositionPatterns = patterns.slice(0, MAX_COMPOSITION_PATTERNS);
+  }
+
+  return newPattern;
+}
+
+/**
+ * Record a blind spot — an approach that failed.
+ */
+export function recordBlindSpot(mind: CiroMind, approach: string, failureReason: string, context: string): void {
+  if (!mind.capabilitySemantics) {
+    //@ts-ignore
+    mind.capabilitySemantics = { techniqueEffectiveness: [], compositionPatterns: [], blindSpots: [] };
+  }
+  const spots = mind.capabilitySemantics.blindSpots;
+  const existing = spots.find(s => s.approach === approach && s.context === context);
+
+  if (existing) {
+    existing.failureCount++;
+    existing.recordedAt = new Date().toISOString();
+    const ttlMs = Math.min(7 * 24 * 3600_000, existing.failureCount * 24 * 3600_000);
+    existing.expiresAt = new Date(Date.now() + ttlMs).toISOString();
+    return;
+  }
+
+  spots.push({
+    approach, failureReason, context,
+    recordedAt: new Date().toISOString(),
+    failureCount: 1,
+    expiresAt: new Date(Date.now() + 48 * 3600_000).toISOString(),
+  });
+
+  if (spots.length > MAX_BLIND_SPOTS) {
+    spots.sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
+    mind.capabilitySemantics.blindSpots = spots.slice(0, MAX_BLIND_SPOTS);
+  }
+}
+
+/**
+ * Find the best composition pattern for a category + context.
+ */
+export function findBestPattern(mind: CiroMind, category: string, contextHint: string): CompositionPattern | null {
+  if (!mind.capabilitySemantics?.compositionPatterns?.length) return null;
+
+  const candidates = mind.capabilitySemantics.compositionPatterns
+    .filter(p => p.category === category && p.avgEffectiveness > 0.4)
+    .sort((a, b) => {
+      const scoreA = a.avgEffectiveness * 0.6 + fuzzyMatch(a.triggerCondition, contextHint) * 0.4;
+      const scoreB = b.avgEffectiveness * 0.6 + fuzzyMatch(b.triggerCondition, contextHint) * 0.4;
+      return scoreB - scoreA;
+    });
+
+  return candidates[0] || null;
+}
+
+/**
+ * Check if an approach is a known blind spot.
+ */
+export function isBlindSpot(mind: CiroMind, approach: string, context: string): boolean {
+  if (!mind.capabilitySemantics?.blindSpots?.length) return false;
+  const now = Date.now();
+  return mind.capabilitySemantics.blindSpots.some(
+    s => s.approach === approach && s.context === context && new Date(s.expiresAt).getTime() > now,
+  );
+}
+
+/**
+ * Prune expired blind spots. Returns count pruned.
+ */
+export function pruneExpiredBlindSpots(mind: CiroMind): number {
+  if (!mind.capabilitySemantics?.blindSpots?.length) return 0;
+  const before = mind.capabilitySemantics.blindSpots.length;
+  const now = Date.now();
+  mind.capabilitySemantics.blindSpots = mind.capabilitySemantics.blindSpots.filter(s => new Date(s.expiresAt).getTime() > now);
+  return before - mind.capabilitySemantics.blindSpots.length;
+}
+
+// ============================================================================
+// AUTONOMY PROFILE MANAGEMENT (NEW v4.0)
+// ============================================================================
+
+/**
+ * Update autonomy profile with a new approval/rejection event.
+ */
+export function updateAutonomyProfile(
+  mind: CiroMind, risk: 'read' | 'write' | 'destructive',
+  category: string, outcome: 'approved' | 'rejected' | 'modified',
+): void {
+  if (!mind.autonomyProfile) mind.autonomyProfile = createFreshAutonomyProfile();
+  const now = new Date().toISOString();
+
+  const riskRate = mind.autonomyProfile.approvalRates[risk];
+  if (riskRate) {
+    if (outcome === 'approved') riskRate.approved++;
+    else if (outcome === 'rejected') riskRate.rejected++;
+    else riskRate.modified++;
+    riskRate.total++;
+    riskRate.rate = riskRate.approved / Math.max(1, riskRate.total);
+    riskRate.confidence = Math.min(1, riskRate.total / 10);
+    riskRate.lastUpdated = now;
+  }
+
+  if (!mind.autonomyProfile.categoryRates[category]) {
+    mind.autonomyProfile.categoryRates[category] = {
+      approved: 0, rejected: 0, modified: 0, total: 0,
+      rate: 0.5, confidence: 0, lastUpdated: now,
     };
-  },
+  }
+  const catRate = mind.autonomyProfile.categoryRates[category];
+  if (outcome === 'approved') catRate.approved++;
+  else if (outcome === 'rejected') catRate.rejected++;
+  else catRate.modified++;
+  catRate.total++;
+  catRate.rate = catRate.approved / Math.max(1, catRate.total);
+  catRate.confidence = Math.min(1, catRate.total / 10);
+  catRate.lastUpdated = now;
+
+  mind.autonomyProfile.lastCalibrated = now;
+}
+
+/**
+ * Get learned autonomy level. Returns null if insufficient data.
+ */
+export function getLearnedAutonomy(
+  mind: CiroMind, risk: 'read' | 'write' | 'destructive', category: string,
+): 'autonomous' | 'propose' | 'ask' | null {
+  if (!mind.autonomyProfile) return null;
+
+  const riskRate = mind.autonomyProfile.approvalRates[risk];
+  const catRate = mind.autonomyProfile.categoryRates[category];
+  const hasRiskData = riskRate && riskRate.confidence >= 0.5;
+  const hasCatData = catRate && catRate.confidence >= 0.5;
+  if (!hasRiskData && !hasCatData) return null;
+
+  let blendedRate: number;
+  if (hasRiskData && hasCatData) {
+    const totalConf = riskRate.confidence + catRate.confidence;
+    blendedRate = (riskRate.rate * riskRate.confidence + catRate.rate * catRate.confidence) / totalConf;
+  } else if (hasRiskData) {
+    blendedRate = riskRate.rate;
+  } else {
+    blendedRate = catRate!.rate;
+  }
+
+  const thresholds: Record<string, { autonomous: number; propose: number }> = {
+    read: { autonomous: 0.7, propose: 0.3 },
+    write: { autonomous: 0.8, propose: 0.4 },
+    destructive: { autonomous: 0.9, propose: 0.5 },
+  };
+  const t = thresholds[risk] || thresholds.write;
+
+  if (blendedRate >= t.autonomous) return 'autonomous';
+  if (blendedRate >= t.propose) return 'propose';
+  return 'ask';
+}
+
+// ============================================================================
+// POST-INTERACTION UPDATE — 13-step cognitive loop
+// ============================================================================
+
+export async function postInteractionUpdate(
+  mind: CiroMind, userMessage: string, ciroResponse: string,
+  mentionedEntities: string[], primaryEntity: string | null,
 ): Promise<void> {
   try {
-    const mind = await loadOrInitMind(canvasId, userId);
-
-    // ── 1. Extract entities ──
-    const entities = interaction.entitiesDiscussed
-      || extractEntities(
-          interaction.userMessage, mind,
-          interaction.scopeEntityNames || [],
-        ).mentioned;
-
-    const { primaryFocus } = extractEntities(
-      interaction.userMessage, mind,
-      interaction.scopeEntityNames || [],
-    );
-
-    const topic = extractTopic(interaction.userMessage);
-
-    // ── 2. Attention update ──
-    updateAttention(mind, entities, primaryFocus,
-      topic !== 'general inquiry' ? topic : null);
-
-    // ── 3. Topic tracking ──
-    trackTopic(mind, topic, entities);
-
-    // ── 4. Language inference ──
-    inferLanguage(mind, interaction.userMessage);
-
-    // ── 5. Action logging ──
-    if (interaction.actionExecuted) {
-      logAction(mind, {
-        actionId: interaction.actionExecuted.actionId,
-        target: interaction.actionExecuted.target,
-        resultSummary: interaction.actionExecuted.resultSummary,
-        insight: null,
-        userReaction: null,
-      });
-      // Update investigation if this action matches a pending step
-      updateInvestigationFromAction(
-        mind,
-        interaction.actionExecuted.actionId,
-        interaction.actionExecuted.target,
-        interaction.actionExecuted.resultSummary,
-      );
-    }
-
-    // ── 6. Resolve immediate follow-ups ──
-    resolveImmediateFollowUps(mind);
-
-    // ── 7. Extract follow-ups from Ciro's response ──
-    extractFollowUpsFromResponse(mind, interaction.ciroResponse);
-
-    // ── 8. Infer user preferences ──
-    inferUserPreferences(mind, interaction.userMessage);
-
-    // ── 9. Infer reaction to previous actions ──
-    inferActionReaction(mind, interaction.userMessage);
-
-    // ── 10. Propose hypotheses from patterns ──
-    proposeHypothesisFromPatterns(mind);
-
-    // ── 11. Maybe trigger cognition check ──
-    mind.interactionsSinceHeartbeat += 1;
-    if (mind.interactionsSinceHeartbeat >= COGNITION_TRIGGER_THRESHOLD) {
-      mind.interactionsSinceHeartbeat = 0;
-      try {
-        const { enqueueCognitionCheck } = await import('@/lib/workers/ciro-cognition');
-        enqueueCognitionCheck({ canvasId, userId, trigger: 'activity' }).catch(() => {});
-      } catch {}
-    }
-
-    // ── Save ──
+    mind.interactionCount++;
+    updateAttention(mind, mentionedEntities, primaryEntity);
+    for (const entity of mentionedEntities.slice(0, 3)) trackTopic(mind, entity);
+    addToRecentContext(mind, userMessage);
+    inferActionReaction(mind, userMessage);
+    extractFollowUps(mind, ciroResponse);
+    inferPreferences(mind, userMessage);
+    resolveNextMessageFollowUps(mind);
+    pruneIntentions(mind);
+    pruneActionMemory(mind);
+    pruneExpiredBlindSpots(mind);
+    inferAutonomyFromReaction(mind);
     await saveMind(mind);
-
-    logger.debug({
-      canvasId,
-      primary: mind.attention.primaryEntity,
-      topic,
-      entities: entities.length,
-      hypotheses: mind.hypotheses.filter(h => h.status === 'active').length,
-      followUps: mind.conversationMemory.pendingFollowUps.filter(f => !f.resolved).length,
-      interaction: mind.interactionsSinceHeartbeat,
-    }, '🧠 [Mind] Post-interaction update complete');
-
   } catch (err) {
-    logger.error({ canvasId, err }, '🧠 [Mind] Post-interaction update failed');
+    logger.error({ canvasId: mind.canvasId, err }, '🧠 [Mind] Post-interaction update failed');
   }
 }
 
-// ============================================================================
-// INVESTIGATION PLANS — Multi-step reasoning sequences
-// ============================================================================
+function inferPreferences(mind: CiroMind, message: string): void {
+  const lower = message.toLowerCase();
+  const prefs = mind.conversationMemory.userPreferences;
+  const spanishSignals = ['qué', 'cómo', 'cuáles', 'dónde', 'necesito', 'quiero', 'hazlo'];
+  const englishSignals = ['what', 'how', 'which', 'where', 'need', 'want', 'please'];
+  if (spanishSignals.some(s => lower.includes(s)) && !englishSignals.some(s => lower.includes(s))) prefs.language = 'es';
+  else if (englishSignals.some(s => lower.includes(s)) && !spanishSignals.some(s => lower.includes(s))) prefs.language = 'en';
+  if (['hazlo', 'do it', 'ejecuta', 'run', 'aplica', 'apply', 'fix it', 'arréglalo'].some(s => lower.includes(s))) prefs.prefersAction = true;
+  const techCount = ['null rate', 'distribution', 'anomaly', 'completeness', 'schema', 'foreign key', 'cardinality', 'normalization', 'pipeline'].filter(s => lower.includes(s)).length;
+  if (techCount >= 2) prefs.domainExpertise = 'high';
+}
 
-const MAX_INVESTIGATIONS = 3;
-const MAX_STEPS_PER_INVESTIGATION = 5;
-
-/**
- * Create a new investigation plan. Typically called from the cognition
- * worker when a hypothesis needs multi-step validation.
- */
-export function createInvestigation(
-  mind: CiroMind,
-  question: string,
-  steps: Array<{ description: string; actionId?: string; actionTarget?: string; expectedOutcome: string }>,
-  hypothesisId?: string,
-): string {
-  // Retire oldest if at limit
-  const active = mind.investigations.filter(i => i.status === 'planned' || i.status === 'in_progress');
-  if (active.length >= MAX_INVESTIGATIONS) {
-    const oldest = active.sort((a, b) =>
-      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-    )[0];
-    oldest.status = 'abandoned';
-    oldest.completedAt = new Date().toISOString();
+function resolveNextMessageFollowUps(mind: CiroMind): void {
+  for (const fu of mind.conversationMemory.pendingFollowUps) {
+    if (!fu.resolved && fu.due === 'next_message') fu.resolved = true;
   }
+}
 
-  const id = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-  mind.investigations.push({
-    id,
-    question,
-    hypothesisId: hypothesisId || null,
-    steps: steps.slice(0, MAX_STEPS_PER_INVESTIGATION).map((s, i) => ({
-      index: i,
-      description: s.description,
-      actionId: s.actionId || null,
-      actionTarget: s.actionTarget || '',
-      expectedOutcome: s.expectedOutcome,
-      actualOutcome: null,
-      status: 'pending',
-    })),
-    status: 'planned',
-    createdAt: new Date().toISOString(),
-    completedAt: null,
+function inferAutonomyFromReaction(mind: CiroMind): void {
+  const lastAction = mind.actionLog[mind.actionLog.length - 1];
+  if (!lastAction?.userReaction) return;
+  const lastMemory = (mind.actionMemory || []).slice(-1)[0];
+  if (!lastMemory) return;
+
+  const reactionMap: Record<string, 'approved' | 'rejected' | 'modified' | null> = {
+    positive: 'approved', neutral: 'approved', concerned: 'rejected', dismissed: 'modified',
+  };
+  const outcome = reactionMap[lastAction.userReaction];
+  if (!outcome) return;
+
+  const writeCategories = ['repair', 'enrich', 'fill_gap'];
+  const risk: 'read' | 'write' | 'destructive' = writeCategories.includes(lastMemory.category) ? 'write' : 'read';
+  updateAutonomyProfile(mind, risk, lastMemory.category, outcome);
+}
+
+function pruneIntentions(mind: CiroMind): void {
+  if (!mind.intentions) { mind.intentions = []; return; }
+  const now = Date.now();
+  mind.intentions = mind.intentions.filter(i => {
+    if (i.status === 'complete' || i.status === 'abandoned') {
+      return (now - new Date(i.createdAt).getTime()) < 3_600_000;
+    }
+    return true;
   });
-
-  return id;
-}
-
-/**
- * Advance an investigation: mark the current step as done, record outcome.
- * Automatically moves to next step or completes the investigation.
- */
-export function advanceInvestigation(
-  mind: CiroMind,
-  investigationId: string,
-  actualOutcome: string,
-  skipRemaining?: boolean,
-): void {
-  const inv = mind.investigations.find(i => i.id === investigationId);
-  if (!inv || inv.status === 'complete' || inv.status === 'abandoned') return;
-
-  // Find current step (first pending/running)
-  const currentStep = inv.steps.find(s => s.status === 'pending' || s.status === 'running');
-  if (!currentStep) {
-    inv.status = 'complete';
-    inv.completedAt = new Date().toISOString();
-    return;
-  }
-
-  currentStep.actualOutcome = actualOutcome;
-  currentStep.status = 'done';
-  inv.status = 'in_progress';
-
-  if (skipRemaining) {
-    for (const s of inv.steps) {
-      if (s.status === 'pending') s.status = 'skipped';
-    }
-    inv.status = 'complete';
-    inv.completedAt = new Date().toISOString();
-    return;
-  }
-
-  // Check if all steps done
-  const allDone = inv.steps.every(s => s.status === 'done' || s.status === 'skipped');
-  if (allDone) {
-    inv.status = 'complete';
-    inv.completedAt = new Date().toISOString();
+  const active = mind.intentions.filter(i => i.status !== 'complete' && i.status !== 'abandoned');
+  if (active.length > MAX_INTENTIONS) {
+    const sorted = [...active].sort((a, b) => {
+      const rank = (u: string) => ({ critical: 4, pressing: 3, timely: 2, background: 1 }[u] || 0);
+      return rank(b.urgency) - rank(a.urgency);
+    });
+    const toKeep = new Set(sorted.slice(0, MAX_INTENTIONS).map(i => i.id));
+    mind.intentions = mind.intentions.filter(i => toKeep.has(i.id) || i.status === 'complete' || i.status === 'abandoned');
   }
 }
 
-/**
- * Get the next pending step in an active investigation.
- */
-export function getNextInvestigationStep(
-  mind: CiroMind,
-): { investigation: InvestigationPlan; step: InvestigationStep } | null {
-  for (const inv of mind.investigations) {
-    if (inv.status === 'planned' || inv.status === 'in_progress') {
-      const nextStep = inv.steps.find(s => s.status === 'pending');
-      if (nextStep) return { investigation: inv, step: nextStep };
-    }
-  }
-  return null;
-}
-
-/**
- * Update investigation when an action is executed that matches a step.
- * Called from postInteractionUpdate after action logging.
- */
-function updateInvestigationFromAction(
-  mind: CiroMind,
-  actionId: string,
-  target: string,
-  resultSummary: string,
-): void {
-  for (const inv of mind.investigations) {
-    if (inv.status !== 'planned' && inv.status !== 'in_progress') continue;
-    for (const step of inv.steps) {
-      if (step.status !== 'pending' && step.status !== 'running') continue;
-      // Match by actionId or target
-      if (
-        (step.actionId && step.actionId === actionId) ||
-        (step.actionTarget && target.toLowerCase().includes(step.actionTarget.toLowerCase()))
-      ) {
-        step.actualOutcome = resultSummary;
-        step.status = 'done';
-        inv.status = 'in_progress';
-        // Check completion
-        if (inv.steps.every(s => s.status === 'done' || s.status === 'skipped')) {
-          inv.status = 'complete';
-          inv.completedAt = new Date().toISOString();
-        }
-        return;
-      }
-    }
-  }
+function pruneActionMemory(mind: CiroMind): void {
+  if (!mind.actionMemory) { mind.actionMemory = []; return; }
+  if (mind.actionMemory.length > MAX_ACTION_MEMORY) mind.actionMemory = mind.actionMemory.slice(-MAX_ACTION_MEMORY);
 }
 
 // ============================================================================
-// CROSS-CANVAS RENDERING
-// ============================================================================
-
-/**
- * Render sibling canvas summaries for the prompt.
- * Kept as a separate function so route.ts can call it independently
- * without changing renderMindForPrompt's signature.
- */
-export function renderSiblingsForPrompt(siblings: SiblingCanvasSummary[]): string {
-  if (!siblings || siblings.length === 0) return '';
-  const s: string[] = ['<sibling_canvases>'];
-  for (const sib of siblings.slice(0, 5)) {
-    s.push(`${sib.canvasName}: ${sib.domainModel || 'No domain model yet'} (${sib.sentiment})`);
-    if (sib.knownPatterns.length > 0) {
-      s.push(`  Patterns: ${sib.knownPatterns.join('; ')}`);
-    }
-  }
-  s.push('</sibling_canvases>');
-  return s.join('\n');
-}
-
-// ============================================================================
-// RENDER FOR PROMPT — Full cognitive snapshot for the LLM
+// RENDERING — Mind for LLM prompts
 // ============================================================================
 
 export function renderMindForPrompt(mind: CiroMind): string {
-  const s: string[] = [];
-  s.push(`<ciro_mind updated="${mind.updatedAt}">`);
+  const sections: string[] = [];
+  sections.push('<ciro_mind>');
 
-  // ── Attention ──
-  const focus = mind.attention.primaryEntity;
-  const inquiry = mind.attention.activeInquiry;
-  const topWeights = Object.entries(mind.attention.attentionWeights)
-    .sort(([, a], [, b]) => b - a)
-    .slice(0, 6)
-    .map(([name, weight]) => `${name} (${(weight * 100).toFixed(0)}%)`)
-    .join(', ');
-
-  if (focus || inquiry || topWeights) {
-    s.push('<attention>');
-    if (focus) s.push(`Primary focus: ${focus}`);
-    if (inquiry) s.push(`Investigating: ${inquiry}`);
-    if (topWeights) s.push(`Awareness: ${topWeights}`);
-    s.push('</attention>');
+  // Attention
+  if (mind.attention.primaryEntity || Object.keys(mind.attention.attentionWeights).length > 0) {
+    const weights = Object.entries(mind.attention.attentionWeights)
+      .sort(([, a], [, b]) => b - a).slice(0, 6)
+      .map(([e, w]) => `${e}: ${(w * 100).toFixed(0)}%`).join(', ');
+    sections.push(`<attention primary="${mind.attention.primaryEntity || 'none'}">${weights}</attention>`);
   }
 
-  // ── Understanding ──
-  if (mind.understanding.domainModel || Object.keys(mind.understanding.entitySemantics).length > 0) {
-    s.push('<understanding>');
-    if (mind.understanding.domainModel) s.push(`Domain: ${mind.understanding.domainModel}`);
-    for (const [entity, meaning] of Object.entries(mind.understanding.entitySemantics).slice(0, 8)) {
-      s.push(`${entity}: ${meaning}`);
-    }
-    if (mind.understanding.knownGaps.length > 0) {
-      s.push(`Known gaps: ${mind.understanding.knownGaps.slice(0, 5).map(g => `${g.relatedEntity}: ${g.gap} (${g.severity})`).join('; ')}`);
-    }
-    if (mind.understanding.knownPatterns.length > 0) {
-      s.push(`Patterns: ${mind.understanding.knownPatterns.slice(0, 3).map(p => `${p.pattern} (${(p.confidence * 100).toFixed(0)}%)`).join('; ')}`);
-    }
-    s.push('</understanding>');
+  // Domain understanding
+  if (mind.understanding.domainModel) {
+    sections.push(`<domain_model>${mind.understanding.domainModel}</domain_model>`);
   }
 
-  // ── Awareness ──
-  const aw = mind.awareness;
-  if (aw.urgentConcerns.length > 0 || aw.opportunities.length > 0 || aw.overallSentiment !== 'stable') {
-    s.push('<awareness>');
-    s.push(`Sentiment: ${aw.overallSentiment}`);
-    if (aw.urgentConcerns.length > 0) {
-      s.push(`Concerns: ${aw.urgentConcerns.slice(0, 4).join('; ')}`);
-    }
-    if (aw.opportunities.length > 0) {
-      s.push(`Opportunities: ${aw.opportunities.slice(0, 3).join('; ')}`);
-    }
-    if (aw.nextProactiveAction) {
-      s.push(`Suggested next: ${aw.nextProactiveAction}`);
-    }
-    s.push('</awareness>');
+  // Entity semantics (top 5)
+  const topEntities = Object.entries(mind.attention.attentionWeights)
+    .sort(([, a], [, b]) => b - a).slice(0, 5).map(([e]) => e);
+  const semantics = topEntities
+    .filter(e => mind.understanding.entitySemantics[e])
+    .map(e => `${e}: ${mind.understanding.entitySemantics[e]}`).join('\n');
+  if (semantics) sections.push(`<entity_understanding>\n${semantics}\n</entity_understanding>`);
+
+  // Active hypotheses
+  const activeHyp = mind.hypotheses.filter(h => h.status === 'active');
+  if (activeHyp.length > 0) {
+    const lines = activeHyp.map(h => `- "${h.statement}" (for: ${h.evidenceFor.length}, against: ${h.evidenceAgainst.length})`).join('\n');
+    sections.push(`<hypotheses>\n${lines}\n</hypotheses>`);
   }
 
-  // ── Hypotheses ──
-  const activeHyps = mind.hypotheses.filter(h => h.status === 'active');
-  const recentResolved = mind.hypotheses
-    .filter(h => h.status !== 'active' && h.resolvedAt)
-    .sort((a, b) => new Date(b.resolvedAt!).getTime() - new Date(a.resolvedAt!).getTime())
-    .slice(0, 2);
-
-  if (activeHyps.length > 0 || recentResolved.length > 0) {
-    s.push('<hypotheses>');
-    for (const h of activeHyps.slice(0, 3)) {
-      s.push(`- [active] ${h.statement} (${h.evidenceFor.length} for, ${h.evidenceAgainst.length} against)${h.proposedAction ? ` → try: ${h.proposedAction}` : ''}`);
-    }
-    for (const h of recentResolved) {
-      s.push(`- [${h.status}] ${h.statement}`);
-    }
-    s.push('</hypotheses>');
+  // Active investigations
+  const activeInv = mind.investigations.filter(i => i.status === 'planned' || i.status === 'in_progress');
+  if (activeInv.length > 0) {
+    const lines = activeInv.map(inv => {
+      const done = inv.steps.filter(s => s.status === 'done').length;
+      return `- "${inv.question}" (${done}/${inv.steps.length} steps)`;
+    }).join('\n');
+    sections.push(`<investigations>\n${lines}\n</investigations>`);
   }
 
-  // ── Active investigations ──
-  const activeInvs = mind.investigations.filter(i =>
-    i.status === 'planned' || i.status === 'in_progress',
-  );
-  if (activeInvs.length > 0) {
-    s.push('<investigations>');
-    for (const inv of activeInvs.slice(0, 2)) {
-      const doneCount = inv.steps.filter(st => st.status === 'done').length;
-      const nextStep = inv.steps.find(st => st.status === 'pending');
-      s.push(`- "${inv.question}" [${doneCount}/${inv.steps.length} steps]`);
-      if (nextStep) {
-        s.push(`  Next: ${nextStep.description}${nextStep.actionId ? ` (action: ${nextStep.actionId})` : ''}`);
-      }
-      // Show last completed step's outcome for context
-      const lastDone = [...inv.steps].reverse().find(st => st.status === 'done');
-      if (lastDone?.actualOutcome) {
-        s.push(`  Last result: ${lastDone.actualOutcome}`);
-      }
-    }
-    s.push('</investigations>');
+  // Known patterns
+  if (mind.understanding.knownPatterns.length > 0) {
+    const lines = mind.understanding.knownPatterns.slice(0, 5)
+      .map(p => `- ${p.pattern} (${(p.confidence * 100).toFixed(0)}% confidence)`).join('\n');
+    sections.push(`<known_patterns>\n${lines}\n</known_patterns>`);
   }
 
-  // ── Recent actions ──
-  if (mind.actionLog.length > 0) {
-    s.push('<recent_actions>');
-    for (const a of mind.actionLog.slice(-5)) {
-      const reaction = a.userReaction ? ` [user: ${a.userReaction}]` : '';
-      s.push(`- ${a.actionId} on ${a.target}: ${a.resultSummary}${a.insight ? ` → ${a.insight}` : ''}${reaction}`);
-    }
-    s.push('</recent_actions>');
+  // Known gaps
+  const severeGaps = mind.understanding.knownGaps.filter(g => g.severity === 'high' || g.severity === 'critical');
+  if (severeGaps.length > 0) {
+    const lines = severeGaps.map(g => `- ${g.relatedEntity}: ${g.gap} (${g.severity})`).join('\n');
+    sections.push(`<known_gaps>\n${lines}\n</known_gaps>`);
   }
 
-  // ── Pending follow-ups ──
+  // Awareness
+  sections.push(`<awareness sentiment="${mind.awareness.overallSentiment}">`);
+  if (mind.awareness.urgentConcerns.length > 0) sections.push(`Concerns: ${mind.awareness.urgentConcerns.join('; ')}`);
+  if (mind.awareness.opportunities.length > 0) sections.push(`Opportunities: ${mind.awareness.opportunities.join('; ')}`);
+  if (mind.awareness.metabolicInsight) sections.push(`<metabolic_state>${mind.awareness.metabolicInsight}</metabolic_state>`);
+  if (mind.awareness.lastDelta) sections.push(`Last change: ${mind.awareness.lastDelta}`);
+  sections.push('</awareness>');
+
+  // Active intentions
+  const activeIntentions = (mind.intentions || []).filter(i => i.status !== 'complete' && i.status !== 'abandoned');
+  if (activeIntentions.length > 0) {
+    const lines = activeIntentions.slice(0, 5).map(i =>
+      `- [${i.urgency}/${i.autonomy}] ${i.goal} (${i.category}, targets: ${i.targets.join(', ') || 'general'})${i.status !== 'emerged' ? ` — ${i.status}` : ''}`
+    ).join('\n');
+    sections.push(`<intentions>\n${lines}\n</intentions>`);
+  }
+
+  // Recent actions
+  const recentActions = (mind.actionMemory || []).slice(-3);
+  if (recentActions.length > 0) {
+    const lines = recentActions.map(a =>
+      `- ${a.description} → ${a.outcome}${a.insight ? `: ${a.insight.slice(0, 100)}` : ''}`
+    ).join('\n');
+    sections.push(`<recent_actions>\n${lines}\n</recent_actions>`);
+  }
+
+  // NEW v4.0: Capability understanding
+  const techniques = mind.capabilitySemantics?.techniqueEffectiveness || [];
+  const effectiveTechniques = techniques
+    .filter(t => t.useCount >= 3 && t.successRate > 0.6)
+    .sort((a, b) => b.successRate - a.successRate).slice(0, 5);
+  if (effectiveTechniques.length > 0) {
+    const lines = effectiveTechniques.map(t =>
+      `- ${t.stepType} in "${t.context}": ${(t.successRate * 100).toFixed(0)}% success, used ${t.useCount}x`
+    ).join('\n');
+    sections.push(`<capability_understanding>\n${lines}\n</capability_understanding>`);
+  }
+
+  // NEW v4.0: Learned composition patterns
+  const learnedPatterns = (mind.capabilitySemantics?.compositionPatterns || [])
+    .filter(p => p.avgEffectiveness > 0.5 && p.successCount >= 2)
+    .sort((a, b) => b.avgEffectiveness - a.avgEffectiveness).slice(0, 3);
+  if (learnedPatterns.length > 0) {
+    const lines = learnedPatterns.map(p =>
+      `- ${p.category}: "${p.triggerCondition}" → ${p.steps.length} steps, ${(p.avgEffectiveness * 100).toFixed(0)}% effective (${p.origin})`
+    ).join('\n');
+    sections.push(`<learned_techniques>\n${lines}\n</learned_techniques>`);
+  }
+
+  // NEW v4.0: Active blind spots
+  const activeBlindSpots = (mind.capabilitySemantics?.blindSpots || [])
+    .filter(s => new Date(s.expiresAt).getTime() > Date.now()).slice(0, 3);
+  if (activeBlindSpots.length > 0) {
+    const lines = activeBlindSpots.map(s =>
+      `- Avoid: "${s.approach}" in ${s.context} (${s.failureReason})`
+    ).join('\n');
+    sections.push(`<blind_spots>\n${lines}\n</blind_spots>`);
+  }
+
+  // Pending follow-ups
   const pending = mind.conversationMemory.pendingFollowUps.filter(f => !f.resolved);
   if (pending.length > 0) {
-    s.push('<pending_followups>');
-    for (const fu of pending.slice(0, 5)) {
-      s.push(`- ${fu.description} (due: ${fu.due})`);
-    }
-    s.push('</pending_followups>');
+    const lines = pending.slice(0, 3).map(f => `- ${f.description} (${f.due})`).join('\n');
+    sections.push(`<follow_ups>\n${lines}\n</follow_ups>`);
   }
 
-  // ── User preferences ──
+  // User preferences
   const prefs = mind.conversationMemory.userPreferences;
-  s.push(`<user_context lang="${prefs.language}" detail="${prefs.detailLevel}" expertise="${prefs.domainExpertise}" action_oriented="${prefs.prefersAction}"/>`);
+  sections.push(`<user_preferences language="${prefs.language}" detail="${prefs.detailLevel}" expertise="${prefs.domainExpertise}" prefers_action="${prefs.prefersAction}" />`);
 
-  // ── Recent topics ──
-  const recentTopics = mind.conversationMemory.topicsDiscussed.slice(0, 5);
-  if (recentTopics.length > 0) {
-    s.push(`<recent_topics>${recentTopics.map(t => `${t.topic} (×${t.frequency})`).join(', ')}</recent_topics>`);
-  }
-
-  s.push('</ciro_mind>');
-  return s.join('\n');
+  sections.push('</ciro_mind>');
+  return sections.join('\n');
 }
 
 // ============================================================================
-// HELPERS
+// UTILITY — Fuzzy string matching
 // ============================================================================
 
-function safeParse(json: string | null | undefined, fallback: any): any {
-  if (!json) return fallback;
-  try { return JSON.parse(json); } catch { return fallback; }
-}
-
-function toNum(val: any): number {
-  if (val == null) return 0;
-  if (typeof val === 'number') return val;
-  if (typeof val === 'object' && typeof val.toNumber === 'function') return val.toNumber();
-  const n = Number(val);
-  return isNaN(n) ? 0 : n;
+function fuzzyMatch(a: string, b: string): number {
+  if (!a || !b) return 0;
+  const tokensA = new Set(a.toLowerCase().split(/\s+/).filter(t => t.length > 2));
+  const tokensB = new Set(b.toLowerCase().split(/\s+/).filter(t => t.length > 2));
+  if (tokensA.size === 0 || tokensB.size === 0) return 0;
+  let intersection = 0;
+  for (const t of tokensA) { if (tokensB.has(t)) intersection++; }
+  return intersection / (tokensA.size + tokensB.size - intersection);
 }

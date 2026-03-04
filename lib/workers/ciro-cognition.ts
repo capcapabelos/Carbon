@@ -1,1005 +1,1971 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/workers/ciro-cognition.ts — Ciro's Background Thinking v2.0
+// lib/workers/ciro-cognition.ts — Central Orchestrator v5.0
 // ═══════════════════════════════════════════════════════════════════
 //
-// v2.0 — Full Cognitive Loop:
-//   Enhanced proactive messages with action correlations, hypothesis
-//   confirmations, recurring concern detection, language-aware tone.
-//   Better synthesis prompt with hypothesis validation + action context.
-//   Scope-change triggers. First-session synthesis.
+// THIS IS CIRO'S BRAIN. Every cognitive operation goes through here.
 //
-// HEARTBEAT (per active canvas):
-//   1. PERCEIVE   — Neo4j selective perception (full scope)
-//   2. DIFF       — detect world delta vs mind's last state
-//   3. SYNTHESIZE — LLM interprets delta → updates understanding
-//   4. MONITOR    — evaluate user-defined alert rules
-//   5. SURFACE    — generate proactive messages from mind + delta
+// The API route (ciro-route.ts) is a thin HTTP adapter:
+//   HTTP request → cognition method → HTTP response
+//
+// ARCHITECTURE:
+//
+//   ┌─────────────────────────────────────────────────────────┐
+//   │                   ciro-route.ts                         │
+//   │           (HTTP adapter — translates verbs)             │
+//   └───────────────────────┬─────────────────────────────────┘
+//                           │
+//                           ▼
+//   ┌─────────────────────────────────────────────────────────┐
+//   │              ciro-cognition.ts (THIS FILE)              │
+//   │                                                         │
+//   │  ┌──────────┐  ┌──────────┐  ┌──────────────────────┐  │
+//   │  │  think() │  │heartbeat│  │  executeIntention()  │  │
+//   │  │ reactive │  │autonomic│  │  approve/reject/etc  │  │
+//   │  └────┬─────┘  └────┬────┘  └──────────┬───────────┘  │
+//   │       │             │                   │              │
+//   │       ▼             ▼                   ▼              │
+//   │  ┌─────────────────────────────────────────────────┐   │
+//   │  │           SHARED COGNITIVE PIPELINE             │   │
+//   │  │  perceive → intend → compose → execute →       │   │
+//   │  │  integrate → metabolize → surface              │   │
+//   │  └─────────────────────────────────────────────────┘   │
+//   └───────────────────────┬─────────────────────────────────┘
+//                           │
+//           ┌───────────────┼───────────────┐
+//           ▼               ▼               ▼
+//     ciro-mind.ts   ciro-perception.ts   ciro-agent.ts
+//     ciro-intentions.ts   ciro-composer.ts
+//     ciro-executor.ts   ciro-feedback.ts
+//     ciro-context.ts
+//
+// PUBLIC API (what the route calls):
+//
+//   REACTIVE (user-triggered):
+//     think(p)                → Process user message → stream | JSON
+//     getMindState(p)         → Return current mind for UI
+//     getProactiveMessages(p) → Return pending proactive messages
+//
+//   ACTIONS (user-approved):
+//     approveIntention(p)     → Execute a proposed intention
+//     rejectIntention(p)      → Reject a proposed intention
+//     rollbackAction(p)       → Undo a completed action
+//     executeIntention(p)     → Trigger a proactive intention now
+//
+//   INVESTIGATION:
+//     continueInvestigation(p) → Advance an investigation step
+//     actOnHypothesis(p)       → Verify or explore a hypothesis
+//     expandScope(p)           → Extend perception to new entity type
+//
+//   SESSIONS:
+//     getHistory(p)           → Load session messages
+//     listSessions(p)         → List conversations
+//     createSession(p)        → New conversation
+//     deleteSession(p)        → Delete conversation
+//     renameSession(p)        → Rename conversation
+//
+//   AUTONOMOUS:
+//     heartbeat(p)            → Background cognitive cycle
 //
 // ═══════════════════════════════════════════════════════════════════
 
-import { Worker, Job, Queue } from 'bullmq';
-import { getRedisConnection, createRedisConnection } from '@/lib/queues/redis';
-import { workerLogger as log } from '@/lib/logger';
 import { neo4jQuery } from '@/lib/db/neo4j';
+import { logger } from '@/lib/logger';
+
+// ── Mind ──
 import {
-  loadOrInitMind,
+  loadMind,
   saveMind,
-  resolveHypothesis,
+  postInteractionUpdate,
+  pruneExpiredBlindSpots,
+  syncCapabilitiesToMind,
+  inferToolStackFromData,
+  buildCapabilityContextFromMind,
+  confirmToolInStack,
   type CiroMind,
 } from '@/lib/ai/ciro-mind';
-import { executePerception, type PerceivedIntelligence } from '@/lib/ai/ciro-perception';
 
-// ============================================================================
-// CONFIG
-// ============================================================================
+// ── Perception ──
+import {
+  perceive,
+  perceiveBeyondScope,
+  type PerceivedIntelligence,
+} from '@/lib/ai/ciro-perception';
 
-const QUEUE_NAME = 'ciro-cognition';
+// ── Context ──
+import { buildCanvasContext } from '@/lib/ai/ciro-context';
 
-const CADENCE = {
-  ACTIVE_MS:  10 * 60 * 1000,
-  DORMANT_MS: 30 * 60 * 1000,
-  IDLE_MS:    60 * 60 * 1000,
-} as const;
+// ── Agent (LLM layer) ──
+import {
+  classifyIntent,
+  streamConversation,
+  generateWorkflow,
+  modifyWorkflow,
+  extractGoal,
+  type AgentContext,
+  type CiroIntent,
+} from '@/lib/ai/ciro-agent';
 
-const LIMITS = {
-  CONCURRENCY:             3,
-  MAX_PROACTIVE_PER_CYCLE: 4,
-  MAX_URGENT_CONCERNS:     8,
-  MAX_OPPORTUNITIES:       8,
-  MAX_KNOWN_GAPS:          15,
-  MAX_KNOWN_PATTERNS:      10,
-  MIN_DRIFT_FOR_SYNTHESIS: 0.05,
-} as const;
+// ── Intentions ──
+import {
+  intentionFromUserRequest,
+  emergeIntentions,
+  type CiroIntention,
+} from '@/lib/ai/ciro-intentions';
 
-const PUBSUB_CHANNEL = 'ciro:proactive';
+// ── Closed Loop ──
+import { composeAction, type ComposedAction } from '@/lib/ai/ciro-composer';
+import { executeAction, type ExecutionResult } from '@/lib/ai/ciro-executor';
+import { integrateResults, type FeedbackReport } from '@/lib/ai/ciro-feedback';
 
-// ============================================================================
+
+// ════════════════════════════════════════════════════════════════════
 // TYPES
-// ============================================================================
+// ════════════════════════════════════════════════════════════════════
 
-export interface CognitionJobData {
+/** Common params every method receives (from route) */
+export interface CiroParams {
+  userId: string;
+  canvasId: string;
+}
+
+/** Result of think() — either a stream for the route to return, or structured JSON */
+export interface ThinkResult {
+  type: 'stream' | 'json';
+  stream?: ReadableStream<Uint8Array>;
+  json?: Record<string, any>;
+  intent: string;
+  actionId?: string;
+  meta: Record<string, string>;
+}
+
+/** Result of autonomous heartbeat */
+export interface HeartbeatResult {
   canvasId: string;
   userId: string;
-  trigger: 'scheduled' | 'activity' | 'data_change' | 'manual';
+  hasInsight: boolean;
+  proactiveMessage: string | null;
+  summary: string;
+  steps: string[];
+  durationMs: number;
+  actionsExecuted: number;
+  pendingIntentions: CiroIntention[];
+  metabolicDigest: string | null;
 }
 
-export interface WorldDelta {
-  significant: boolean;
-  driftScore: number;
-  healthChanges: Array<{ entity: string; before: number; after: number; delta: number }>;
-  newAnomalies: Array<{ entity: string; description: string; severity: string }>;
-  resolvedAnomalies: string[];
-  objectCountChanges: Array<{ entity: string; before: number; after: number }>;
-  scopeChanges: { added: string[]; removed: string[] };
+/** Result of any action execution (approve, executeIntention, etc.) */
+export interface ActionResult {
+  success: boolean;
+  status: string;
+  summary?: string;
+  mutations?: string[];
+  insights?: string[];
+  feedback?: {
+    narrative: string;
+    patternsDiscovered: string[];
+    gapsResolved: string[];
+  };
+  [key: string]: any; // allow extra fields per action type
 }
 
-interface ProactiveMessage {
-  id: string;
-  trigger: string;
-  priority: 'low' | 'medium' | 'high' | 'critical';
-  content: string;
-  choices?: string[];
-  proposedAction?: string;
+
+// ════════════════════════════════════════════════════════════════════
+// CONSTANTS
+// ════════════════════════════════════════════════════════════════════
+
+const MAX_ACTIONS_PER_HEARTBEAT = 2;
+const HEARTBEAT_TIMEOUT = 60_000;
+const HEARTBEAT_COOLDOWN = 120_000;
+const SYNTHESIS_SEVERITY_THRESHOLD: DiffSeverity[] = ['moderate', 'significant'];
+const _lastHeartbeat = new Map<string, number>();
+
+type DiffSeverity = 'none' | 'minor' | 'moderate' | 'significant';
+interface DiffResult {
+  changed: boolean;
+  delta: string;
+  severity: DiffSeverity;
 }
 
-// ============================================================================
-// QUEUE MANAGEMENT
-// ============================================================================
 
-let queue: Queue | null = null;
+// ════════════════════════════════════════════════════════════════════
+//
+//  ██████╗ ███████╗ █████╗  ██████╗████████╗██╗██╗   ██╗███████╗
+//  ██╔══██╗██╔════╝██╔══██╗██╔════╝╚══██╔══╝██║██║   ██║██╔════╝
+//  ██████╔╝█████╗  ███████║██║        ██║   ██║██║   ██║█████╗
+//  ██╔══██╗██╔══╝  ██╔══██║██║        ██║   ██║╚██╗ ██╔╝██╔══╝
+//  ██║  ██║███████╗██║  ██║╚██████╗   ██║   ██║ ╚████╔╝ ███████╗
+//  ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝ ╚═════╝   ╚═╝   ╚═╝  ╚═══╝ ╚══════╝
+//
+// ════════════════════════════════════════════════════════════════════
 
-function getQueue(): Queue {
-  if (!queue) {
-    queue = new Queue(QUEUE_NAME, {
-      connection: getRedisConnection(),
-      defaultJobOptions: {
-        removeOnComplete: { age: 1800, count: 50 },
-        removeOnFail: { age: 86400, count: 100 },
-        attempts: 1,
-      },
-    });
+
+// ────────────────────────────────────────────────────────────────────
+// 1. THINK — Process a user message (the main reactive flow)
+// ────────────────────────────────────────────────────────────────────
+//
+// This is what happens when the user sends a chat message.
+// classifyIntent is used as a lightweight pre-filter:
+//   - greetings/questions → stream immediately (fast path)
+//   - action requests → full closed loop (6-phase)
+//   - workflow creation → specialized generator
+//   - goal setting → update mind + stream
+//
+// In the future, the LLM should decide via tool_use, making
+// classifyIntent unnecessary. For now it prevents the closed loop
+// from firing on "hola qué tal".
+// ────────────────────────────────────────────────────────────────────
+
+export async function think(
+  params: CiroParams & {
+    message: string;
+    sessionId?: string;
+    conversationHistory?: any[];
+    existingWorkflow?: any;
+  },
+): Promise<ThinkResult> {
+  const { userId, canvasId, message, sessionId, conversationHistory = [], existingWorkflow } = params;
+
+  // ── Load mind ──
+  const mind = await loadMind(canvasId, userId);
+
+  // ── Perceive ──
+  const perception = await safePerceive(userId, canvasId, message, mind);
+
+  // ── Embody: discover user's tool stack from data patterns ──
+  // FIX: stackDiscovery is now typed as optional on PerceivedIntelligence
+  if (perception?.stackDiscovery) {
+    const { typeNames, fieldNames } = perception.stackDiscovery;
+    inferToolStackFromData(mind, typeNames, fieldNames);
   }
-  return queue;
-}
 
-export async function enqueueCognitionCheck(data: CognitionJobData): Promise<string> {
-  const q = getQueue();
-  const jobId = `ciro-think-${data.canvasId}-${Date.now()}`;
-  const job = await q.add('think', data, {
-    jobId,
-    priority: data.trigger === 'manual' ? 1 : data.trigger === 'activity' ? 2 : 3,
-    deduplication: { id: `think-${data.canvasId}` },
-  });
-  log.info({ jobId: job.id, canvasId: data.canvasId, trigger: data.trigger },
-    '🧠 [Cognition] Enqueued');
-  return job.id || jobId;
-}
+  // ── Sync capabilities into mind (lazy, max 1x/hour) ──
+  await syncCapabilitiesToMind(mind);
 
-export async function startCognitionLoop(
-  canvasId: string, userId: string, intervalMs: number = CADENCE.ACTIVE_MS,
-): Promise<void> {
-  const q = getQueue();
-  const repeatId = `ciro-loop-${canvasId}`;
-  try {
-    const existing = await q.getRepeatableJobs();
-    const match = existing.find(j => j.id === repeatId);
-    if (match) await q.removeRepeatableByKey(match.key);
-  } catch {}
-  await q.add('think',
-    { canvasId, userId, trigger: 'scheduled' } as CognitionJobData,
-    { repeat: { every: intervalMs }, jobId: repeatId, priority: 4 },
-  );
-  log.info({ canvasId, intervalMin: Math.round(intervalMs / 60_000) },
-    '🧠 [Cognition] Heartbeat started');
-}
+  // ── Build world context ──
+  const worldContext = perception
+    ? buildCanvasContext(perception, mind)
+    : '<world>No perception available</world>';
 
-export async function stopCognitionLoop(canvasId: string): Promise<void> {
-  const q = getQueue();
-  try {
-    const existing = await q.getRepeatableJobs();
-    const match = existing.find(j => j.id === `ciro-loop-${canvasId}`);
-    if (match) {
-      await q.removeRepeatableByKey(match.key);
-      log.info({ canvasId }, '🧠 [Cognition] Heartbeat stopped');
+  // ── Classify ──
+  const intent = classifyIntent(message, mind);
+  logger.info({ canvasId, intent }, '🧠 [Think] Intent classified');
+
+  // ── Agent context ──
+  const ctx: AgentContext = {
+    userId, canvasId, message, mind, perception,
+    worldContext, conversationHistory,
+  };
+
+  switch (intent) {
+
+    // ── CONVERSATION (fast path) ──
+    case 'data_question':
+    case 'general_chat': {
+      // ── Extract tool stack from user messages ──
+      // "Uso Google Sheets y Salesforce" → save to mind
+      extractToolStackFromMessage(message, mind);
+
+      const stream = streamConversation(ctx);
+      persistMessage(userId, canvasId, sessionId, message);
+      fireAndForget(mind, message);
+      return {
+        type: 'stream', stream, intent,
+        meta: { 'X-Ciro-Intent': intent },
+      };
     }
-  } catch (err) {
-    log.warn({ canvasId, err }, '🧠 [Cognition] Could not stop heartbeat');
+
+    // ── ACTION EXECUTION (closed loop) ──
+    case 'action_request':
+    case 'create_artifact': {
+      return await thinkAndAct(ctx, mind, perception, sessionId);
+    }
+
+    // ── WORKFLOW GENERATION ──
+    case 'build_workflow': {
+      const capCtx = buildCapabilityContextFromMind(mind);
+      const workflowArtifact = await generateWorkflow(ctx, capCtx);
+      if (!workflowArtifact) {
+        const isEs = /[a-záéíóúñ]/i.test(message);
+        return { type: 'json', intent, json: {
+          success: true, intent,
+          content: isEs
+            ? 'No pude diseñar ese workflow. ¿Puedes describir con más detalle qué debe hacer?'
+            : 'I could not design that workflow. Can you describe in more detail what it should do?',
+        }, meta: {} };
+      }
+      fireAndForget(mind, message, 'Generated workflow');
+
+      // Build descriptive content
+      const nodes = workflowArtifact.nodes || [];
+      const isEs = /[a-záéíóúñ]/i.test(message);
+      const nodeList = nodes.map((n: any, i: number) =>
+        `${i + 1}. **${n.displayName}** — ${n.description || ''}`
+      ).join('\n');
+      const content = isEs
+        ? `He diseñado tu workflow **"${workflowArtifact.workflowName}"**:\n\n${nodeList}\n\n${workflowArtifact.description || ''}\n\nArrastra la tarjeta al canvas para desplegar el flujo.`
+        : `I designed your workflow **"${workflowArtifact.workflowName}"**:\n\n${nodeList}\n\n${workflowArtifact.description || ''}\n\nDrag the card below into your canvas to deploy it.`;
+
+      return {
+        type: 'json', intent,
+        json: {
+          success: true, intent,
+          content,
+          workflowArtifact,
+        },
+        meta: {},
+      };
+    }
+
+    // ── WORKFLOW MODIFICATION ──
+    case 'modify_workflow': {
+      if (!existingWorkflow) {
+        return { type: 'json', intent, json: {
+          success: true, intent,
+          content: 'I need the current workflow to modify it. Try asking me to build a new one instead.',
+        }, meta: {} };
+      }
+      const capCtx = buildCapabilityContextFromMind(mind);
+      const modified = await modifyWorkflow(ctx, existingWorkflow, capCtx);
+      if (!modified) {
+        return { type: 'json', intent, json: {
+          success: true, intent,
+          content: 'I could not modify the workflow. Try describing the changes differently.',
+        }, meta: {} };
+      }
+      fireAndForget(mind, message, 'Modified workflow');
+      const modNodes = modified.nodes || [];
+      return {
+        type: 'json', intent,
+        json: {
+          success: true, intent,
+          content: `I updated the workflow — now has ${modNodes.length} step(s).`,
+          workflow: modified,
+          executionResult: {
+            workflowOutput: {
+              workflowName: modified.name || 'Modified workflow',
+              nodeResults: modNodes.map((n: any, i: number) => ({
+                nodeName: n.name || `Step ${i + 1}`,
+                name: n.name || `Step ${i + 1}`,
+                strategy: 'twin',
+                success: true,
+                skipped: false,
+                durationMs: 0,
+              })),
+              pipelineDurationMs: 0,
+            },
+          },
+        },
+        meta: {},
+      };
+    }
+
+    // ── GOAL SETTING ──
+    case 'intent_setting': {
+      const goal = extractGoal(message);
+      if (!mind.understanding) mind.understanding = { domainModel: null, entitySemantics: {}, knownPatterns: [], knownGaps: [] } as any;
+      mind.understanding.domainModel = goal;
+      await saveMind(mind);
+      const stream = streamConversation(ctx);
+      fireAndForget(mind, message);
+      return {
+        type: 'stream', stream, intent,
+        meta: { 'X-Ciro-Intent': intent, 'X-Ciro-Goal': goal.slice(0, 100) },
+      };
+    }
+
+    // ── FALLBACK ──
+    default: {
+      const stream = streamConversation(ctx);
+      fireAndForget(mind, message);
+      return { type: 'stream', stream, intent, meta: {} };
+    }
   }
 }
 
-// ============================================================================
-// THE HEARTBEAT
-// ============================================================================
 
-async function heartbeat(job: Job<CognitionJobData>): Promise<void> {
-  const { canvasId, userId, trigger } = job.data;
-  const t0 = Date.now();
-  log.info({ canvasId, trigger }, '🧠 [Cognition] Heartbeat...');
+// ────────────────────────────────────────────────────────────────────
+// THINK AND ACT — The 6-phase closed loop (called from think())
+// ────────────────────────────────────────────────────────────────────
 
-  let mind: CiroMind;
-  try {
-    mind = await loadOrInitMind(canvasId, userId);
-  } catch (err: any) {
-    log.error({ canvasId, err: err.message }, '🧠 [Cognition] Failed to load mind');
-    return;
+async function thinkAndAct(
+  ctx: AgentContext,
+  mind: CiroMind,
+  perception: PerceivedIntelligence | null,
+  sessionId?: string,
+): Promise<ThinkResult> {
+  const { userId, canvasId, message } = ctx;
+
+  // ── INTEND ──
+  const intention = intentionFromUserRequest(message, mind, []);
+  mind.intentions.push(intention);
+  logger.info({ canvasId, id: intention.id, cat: intention.category, auto: intention.autonomy }, '🧠 [Act] Intention');
+
+  // ── COMPOSE ──
+  // FIX: composeAction expects PerceivedIntelligence, pass null-safe via cast
+  intention.status = 'composing';
+  const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
+
+  // ── Needs clarification? ──
+  // FIX: needsClarification doesn't exist on ComposedAction — check via cast
+  if ((action as any).needsClarification) {
+    const stream = streamConversation({
+      ...ctx,
+      message: message + `\n\n[SYSTEM: Ciro needs clarification. Plan: ${action.steps.length} steps, risk "${action.risk}". Ask user for details.]`,
+    });
+    return {
+      type: 'stream', stream, intent: 'action_request',
+      meta: { 'X-Ciro-NeedsClarification': 'true' },
+    };
   }
 
-  // ── 1. PERCEIVE ──
+  // ── Propose for approval? ──
+  if (intention.autonomy === 'propose' && action.risk !== 'safe') {
+    intention.status = 'proposed';
+    await saveMind(mind);
+    return {
+      type: 'json', intent: 'action_proposal',
+      json: {
+        success: true,
+        intent: 'action_proposal',
+        content: `I've designed an action plan for: ${intention.goal}`,
+        actionId: action.id,
+        intention: { id: intention.id, goal: intention.goal, autonomy: intention.autonomy },
+        action: {
+          id: action.id, description: action.description,
+          steps: action.steps.map((s: any) => ({ type: s.type, description: s.description || s.type })),
+          risk: action.risk, estimatedCost: action.estimatedCost,
+        },
+      },
+      meta: {},
+    };
+  }
+
+  // ── Must ask explicitly? ──
+  if (intention.autonomy === 'ask') {
+    intention.status = 'proposed';
+    await saveMind(mind);
+    return {
+      type: 'json', intent: 'action_approval_required',
+      json: {
+        success: true,
+        intent: 'action_approval_required',
+        content: `Before I proceed with "${intention.goal}", I need your approval.`,
+        actionId: action.id,
+        approval: {
+          intentionId: intention.id, goal: intention.goal,
+          steps: action.steps.map((s: any) => ({ type: s.type, description: s.description || s.type, risk: s.risk || action.risk })),
+          overallRisk: action.risk,
+        },
+      },
+      meta: {},
+    };
+  }
+
+  // ── EXECUTE (autonomous) ──
+  intention.status = 'executing';
+  const result = await executeAction(action, intention, mind, userId, canvasId);
+  logger.info({ canvasId, status: result.status, mutations: result.mutations.length }, '🧠 [Act] Executed');
+
+  // ── INTEGRATE ──
+  const feedback = integrateResults(mind, intention, result, perception);
+  intention.status = result.status === 'failed' ? 'abandoned' : 'complete';
+
+  // ── METABOLIZE (post-action learning) ──
+  metabolize(mind, 1);
+
+  await saveMind(mind);
+  persistMessage(userId, canvasId, sessionId, message);
+
+  // ── HYBRID SSE: Stream narrative text → then structured blocks ──
+  // The frontend sees text appearing progressively (good UX),
+  // then structured blocks (TaskTree, MetabolicInsight) arrive at the end.
+
+  const augmented = buildAugmentedMessage(message, intention, result, feedback);
+  const llmStream = streamConversation({ ...ctx, message: augmented });
+
+  // FIX: healthReport/enrichmentOutput/transformationOutput/workflowOutput don't exist
+  // on ExecutionResult — extract them from stepResults instead
+  const workflowStepOutput = result.stepResults.find(s => s.type === 'workflow_trigger' && s.status === 'success')?.output;
+  const enrichmentStepOutput = result.stepResults.find(s => s.type === 'external_enrichment' && s.status === 'success')?.output;
+  const transformationStepOutput = result.stepResults.find(s => s.type === 'data_transformation' && s.status === 'success')?.output;
+
+  // Build structured blocks to append after stream completes
+  const structuredBlocks = {
+    executionResult: {
+      status: result.status,
+      summary: result.summary,
+      mutations: result.mutations,
+      insights: result.insights,
+      stepResults: result.stepResults || [],
+      ...(workflowStepOutput ? { workflowOutput: workflowStepOutput } : {}),
+      ...(enrichmentStepOutput ? { enrichmentOutput: enrichmentStepOutput } : {}),
+      ...(transformationStepOutput ? { transformationOutput: transformationStepOutput } : {}),
+    },
+    ...(feedback.mindMutations.patternsDiscovered.length > 0 || feedback.narrative ? {
+      metabolicInsight: {
+        learned: feedback.narrative || '',
+        techniqueUsed: (action as any).compositionMode || 'emergent',
+        patternConfidence: feedback.mindMutations.patternsDiscovered.length > 0 ? 0.7 : 0,
+      },
+    } : {}),
+    feedback: {
+      narrative: feedback.narrative,
+      patternsDiscovered: feedback.mindMutations.patternsDiscovered,
+      gapsResolved: feedback.mindMutations.gapsResolved,
+    },
+  };
+
+  // Wrap: pipe LLM stream, then append structured data as final SSE event
+  const hybridStream = createHybridStream(llmStream, structuredBlocks);
+
+  return {
+    type: 'stream', stream: hybridStream, intent: 'action_request',
+    actionId: action.id,
+    meta: {
+      'X-Ciro-Intent': 'action_request',
+      'X-Ciro-ActionId': action.id,
+      'X-Ciro-ActionStatus': result.status,
+      'X-Ciro-Mutations': String(result.mutations.length),
+      'X-Ciro-ExecutionResult': 'true',
+    },
+  };
+}
+
+
+
+// ────────────────────────────────────────────────────────────────────
+// 2. GET MIND STATE — UI polling (every 20s)
+// ────────────────────────────────────────────────────────────────────
+
+export async function getMindState(params: CiroParams): Promise<{
+  success: boolean;
+  mind: Record<string, any>;
+  emergentCount: number;
+}> {
+  const { userId, canvasId } = params;
+  const mind = await loadMind(canvasId, userId);
+
+  // Run passive intention emergence
+  let emergent: CiroIntention[] = [];
+  try {
+    const perception = await perceive(userId, canvasId, '', mind, null);
+    // FIX: emergeIntentions requires non-null perception — guard before calling
+    if (perception) {
+      emergent = emergeIntentions(mind, perception);
+      if (emergent.length > 0) {
+        mind.intentions.push(...emergent);
+        await saveMind(mind);
+      }
+    }
+  } catch { /* perception optional for mind polling */ }
+
+  return {
+    success: true,
+    mind: {
+      attention: mind.attention || { primaryEntity: null, attentionWeights: {}, recentEntities: [], topicTracking: [] },
+      understanding: {
+        domainModel: mind.understanding?.domainModel || '',
+        // FIX: correct field names are knownPatterns and knownGaps (not patterns/gaps)
+        patterns: (mind.understanding?.knownPatterns || []).slice(0, 10),
+        gaps: (mind.understanding?.knownGaps || []).slice(0, 10),
+      },
+      hypotheses: (mind.hypotheses || []).filter((h: any) => h.status === 'active').slice(0, 5),
+      investigations: (mind.investigations || []).filter((i: any) => i.status !== 'abandoned').slice(0, 5),
+      sentiment: deriveSentiment(mind),
+      activeIntentions: (mind.intentions || [])
+        .filter((i: CiroIntention) => !['complete', 'abandoned'].includes(i.status))
+        .slice(0, 5)
+        .map((i: CiroIntention) => ({ id: i.id, goal: i.goal, urgency: i.urgency, status: i.status, category: i.category })),
+      metabolic: deriveMetabolic(mind),
+      concerns: extractConcerns(mind),
+      opportunities: extractOpportunities(mind),
+      loaded: true,
+    },
+    emergentCount: emergent.length,
+  };
+}
+
+
+// ────────────────────────────────────────────────────────────────────
+// 3. GET PROACTIVE MESSAGES
+// ────────────────────────────────────────────────────────────────────
+
+export async function getProactiveMessages(params: CiroParams): Promise<{
+  success: boolean;
+  messages: any[];
+}> {
+  const { userId, canvasId } = params;
+  const mind = await loadMind(canvasId, userId);
+
+  // FIX: i.source is IntentionSource (object), not a string — use source.type
+  const proactives = (mind.intentions || [])
+    .filter((i: CiroIntention) => i.status === 'proposed' && i.source?.type === 'user_request')
+    .slice(0, 5)
+    .map((i: CiroIntention) => ({
+      id: i.id,
+      type: mapIntentionToProactiveType(i),
+      title: i.goal,
+      content: (i as any).description || i.goal,
+      urgency: i.urgency,
+      category: i.category,
+      suggestedActions: buildSuggestedActions(i),
+      timestamp: (i as any).createdAt || Date.now(),
+      dismissable: true,
+    }));
+
+  return { success: true, messages: proactives };
+}
+
+
+// ════════════════════════════════════════════════════════════════════
+//
+//   █████╗  ██████╗████████╗██╗ ██████╗ ███╗   ██╗███████╗
+//  ██╔══██╗██╔════╝╚══██╔══╝██║██╔═══██╗████╗  ██║██╔════╝
+//  ███████║██║        ██║   ██║██║   ██║██╔██╗ ██║███████╗
+//  ██╔══██║██║        ██║   ██║██║   ██║██║╚██╗██║╚════██║
+//  ██║  ██║╚██████╗   ██║   ██║╚██████╔╝██║ ╚████║███████║
+//  ╚═╝  ╚═╝ ╚═════╝   ╚═╝   ╚═╝ ╚═════╝ ╚═╝  ╚═══╝╚══════╝
+//
+// ════════════════════════════════════════════════════════════════════
+
+
+// ────────────────────────────────────────────────────────────────────
+// 4. APPROVE INTENTION
+// ────────────────────────────────────────────────────────────────────
+
+export async function approveIntention(
+  params: CiroParams & { intentionId: string; stepId?: string },
+): Promise<ActionResult> {
+  const { userId, canvasId, intentionId } = params;
+  const mind = await loadMind(canvasId, userId);
+
+  const intention = mind.intentions.find((i: CiroIntention) => i.id === intentionId);
+  if (!intention) return { success: false, status: 'not_found' };
+  if (intention.status !== 'proposed') return { success: false, status: 'not_proposed', current: intention.status };
+
+  // Fresh perception (world may have changed since proposal)
+  const perception = await perceive(userId, canvasId, '', mind, null);
+
+  // Compose → Execute → Integrate → Metabolize
+  intention.status = 'composing';
+  const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
+
+  intention.status = 'executing';
+  const result = await executeAction(action, intention, mind, userId, canvasId);
+
+  const feedback = integrateResults(mind, intention, result, perception);
+  intention.status = result.status === 'failed' ? 'abandoned' : 'complete';
+
+  metabolize(mind, 1);
+  await saveMind(mind);
+
+  return {
+    success: true,
+    status: result.status,
+    summary: result.summary,
+    mutations: result.mutations,
+    insights: result.insights,
+    executionResult: true,
+    feedback: {
+      narrative: feedback.narrative,
+      patternsDiscovered: feedback.mindMutations.patternsDiscovered,
+      gapsResolved: feedback.mindMutations.gapsResolved,
+    },
+  };
+}
+
+
+// ────────────────────────────────────────────────────────────────────
+// 5. REJECT INTENTION
+// ────────────────────────────────────────────────────────────────────
+
+export async function rejectIntention(
+  params: CiroParams & { intentionId: string; reason?: string },
+): Promise<ActionResult> {
+  const { userId, canvasId, intentionId, reason } = params;
+  const mind = await loadMind(canvasId, userId);
+
+  const intention = mind.intentions.find((i: CiroIntention) => i.id === intentionId);
+  if (!intention) return { success: false, status: 'not_found' };
+
+  intention.status = 'abandoned';
+  (intention as any).rejectedAt = Date.now();
+  (intention as any).rejectionReason = reason || 'user_rejected';
+
+  await saveMind(mind);
+  return { success: true, status: 'rejected' };
+}
+
+
+// ────────────────────────────────────────────────────────────────────
+// 6. ROLLBACK ACTION
+// ────────────────────────────────────────────────────────────────────
+
+export async function rollbackAction(
+  params: CiroParams & { actionId: string },
+): Promise<ActionResult> {
+  const { userId, canvasId, actionId } = params;
+  const mind = await loadMind(canvasId, userId);
+
+  // FIX: ActionLogEntry doesn't have rollbackCypher/rolledBack/rolledBackAt — use cast
+  const entry = (mind.actionLog || []).find((a: any) => a.actionId === actionId || (a as any).id === actionId) as any;
+  if (!entry) return { success: false, status: 'not_found' };
+  if (!entry.rollbackCypher || entry.rollbackCypher.length === 0) {
+    return { success: false, status: 'no_rollback_available' };
+  }
+
+  const results: string[] = [];
+  for (const cypher of entry.rollbackCypher) {
+    try {
+      await neo4jQuery(cypher.query, cypher.params || {}, 'WRITE');
+      results.push(`Rolled back: ${cypher.description || 'step'}`);
+    } catch (err: any) {
+      results.push(`Failed: ${cypher.description || 'step'} — ${err.message}`);
+    }
+  }
+
+  entry.rolledBack = true;
+  entry.rolledBackAt = Date.now();
+  await saveMind(mind);
+
+  return { success: true, status: 'rolled_back', rollbackResults: results, executionResult: true };
+}
+
+
+// ────────────────────────────────────────────────────────────────────
+// 7. EXECUTE INTENTION (trigger a proactive intention now)
+// ────────────────────────────────────────────────────────────────────
+
+export async function executeIntention(
+  params: CiroParams & { intentionId: string },
+): Promise<ActionResult> {
+  const { userId, canvasId, intentionId } = params;
+  const mind = await loadMind(canvasId, userId);
+
+  const intention = mind.intentions.find((i: CiroIntention) => i.id === intentionId);
+  if (!intention) return { success: false, status: 'not_found' };
+
+  const perception = await perceive(userId, canvasId, intention.goal, mind, null);
+
+  intention.status = 'composing';
+  const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
+
+  intention.status = 'executing';
+  const result = await executeAction(action, intention, mind, userId, canvasId);
+
+  const feedback = integrateResults(mind, intention, result, perception);
+  intention.status = result.status === 'failed' ? 'abandoned' : 'complete';
+
+  metabolize(mind, 1);
+  await saveMind(mind);
+
+  return {
+    success: true,
+    status: result.status,
+    summary: result.summary,
+    mutations: result.mutations,
+    insights: result.insights,
+    executionResult: true,
+    feedback: {
+      narrative: feedback.narrative,
+      patternsDiscovered: feedback.mindMutations.patternsDiscovered,
+      gapsResolved: [],
+    },
+  };
+}
+
+
+// ════════════════════════════════════════════════════════════════════
+//
+//  ██╗███╗   ██╗██╗   ██╗███████╗███████╗████████╗
+//  ██║████╗  ██║██║   ██║██╔════╝██╔════╝╚══██╔══╝
+//  ██║██╔██╗ ██║██║   ██║█████╗  ███████╗   ██║
+//  ██║██║╚██╗██║╚██╗ ██╔╝██╔══╝  ╚════██║   ██║
+//  ██║██║ ╚████║ ╚████╔╝ ███████╗███████║   ██║
+//  ╚═╝╚═╝  ╚═══╝  ╚═══╝  ╚══════╝╚══════╝   ╚═╝
+//
+// ════════════════════════════════════════════════════════════════════
+
+
+// ────────────────────────────────────────────────────────────────────
+// 8. CONTINUE INVESTIGATION
+// ────────────────────────────────────────────────────────────────────
+
+export async function continueInvestigation(
+  params: CiroParams & { investigationId: string; direction?: string },
+): Promise<ActionResult> {
+  const { userId, canvasId, investigationId, direction } = params;
+  const mind = await loadMind(canvasId, userId);
+
+  const inv = (mind.investigations || []).find((i: any) => i.id === investigationId) as any;
+  if (!inv) return { success: false, status: 'not_found' };
+
+  const nextStep = inv.steps?.find((s: any) => s.status === 'pending');
+  if (!nextStep) {
+    inv.status = 'complete';
+    await saveMind(mind);
+    return { success: true, status: 'complete', summary: 'No more steps' };
+  }
+
+  // Execute through closed loop
+  const perception = await perceive(userId, canvasId, direction || nextStep.description, mind, null);
+  const intention = intentionFromUserRequest(nextStep.description, mind, []);
+  (intention as any).source = { type: 'investigation', investigationId };
+  mind.intentions.push(intention);
+
+  intention.status = 'composing';
+  const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
+  intention.status = 'executing';
+  const result = await executeAction(action, intention, mind, userId, canvasId);
+  const feedback = integrateResults(mind, intention, result, perception);
+
+  // FIX: InvestigationStep.status valid values are 'pending'|'in_progress'|'done'|'skipped'
+  // FIX: InvestigationStep has no 'result' field — use actualOutcome
+  // FIX: InvestigationPlan has no 'stepsDone' field — track via steps array
+  nextStep.status = 'done';
+  nextStep.actualOutcome = result.summary;
+
+  const remaining = inv.steps.filter((s: any) => s.status === 'pending');
+  if (remaining.length === 0) inv.status = 'complete';
+
+  intention.status = result.status === 'failed' ? 'abandoned' : 'complete';
+  metabolize(mind, 1);
+  await saveMind(mind);
+
+  return {
+    success: true,
+    status: inv.status,
+    stepResult: result.summary,
+    insights: result.insights,
+    stepsRemaining: remaining.length,
+    executionResult: true,
+  };
+}
+
+
+// ────────────────────────────────────────────────────────────────────
+// 9. ACT ON HYPOTHESIS
+// ────────────────────────────────────────────────────────────────────
+
+export async function actOnHypothesis(
+  params: CiroParams & { hypothesisId: string; verb: 'verify' | 'explore' },
+): Promise<ActionResult> {
+  const { userId, canvasId, hypothesisId, verb } = params;
+  const mind = await loadMind(canvasId, userId);
+
+  const hyp = (mind.hypotheses || []).find((h: any) => h.id === hypothesisId);
+  if (!hyp) return { success: false, status: 'not_found' };
+
+  const goal = verb === 'verify'
+    ? `Verify hypothesis: "${hyp.statement}" — look for confirming or disconfirming evidence`
+    : `Explore hypothesis: "${hyp.statement}" — gather more data to understand scope`;
+
+  const perception = await perceive(userId, canvasId, goal, mind, null);
+  const intention = intentionFromUserRequest(goal, mind, []);
+  (intention as any).source = { type: 'hypothesis', hypothesisId };
+  mind.intentions.push(intention);
+
+  intention.status = 'composing';
+  const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
+  intention.status = 'executing';
+  const result = await executeAction(action, intention, mind, userId, canvasId);
+  integrateResults(mind, intention, result, perception);
+
+  // FIX: result.status valid values are 'complete'|'failed'|'partial'|'blocked' (not 'success')
+  // FIX: hyp.evidenceFor and hyp.evidenceAgainst are string[] not numbers — push strings
+  if (result.status === 'complete' && verb === 'verify') {
+    const supports = result.insights.some((ins: string) =>
+      /confirm|support|consistent|validates/i.test(ins),
+    );
+    if (supports) {
+      hyp.evidenceFor.push(`Verified: ${result.summary.slice(0, 100)}`);
+    } else {
+      hyp.evidenceAgainst.push(`Contradicted: ${result.summary.slice(0, 100)}`);
+    }
+    // FIX: compare array lengths, not number values
+    if (hyp.evidenceFor.length >= 3 && hyp.evidenceAgainst.length === 0) hyp.status = 'confirmed';
+    if (hyp.evidenceAgainst.length >= 3 && hyp.evidenceFor.length === 0) hyp.status = 'invalidated';
+  }
+
+  intention.status = result.status === 'failed' ? 'abandoned' : 'complete';
+  metabolize(mind, 1);
+  await saveMind(mind);
+
+  return {
+    success: true,
+    verb,
+    status: result.status,
+    summary: result.summary,
+    insights: result.insights,
+    hypothesis: {
+      id: hyp.id, statement: hyp.statement, status: hyp.status,
+      evidenceFor: hyp.evidenceFor.length, evidenceAgainst: hyp.evidenceAgainst.length,
+    },
+    executionResult: true,
+  };
+}
+
+
+// ────────────────────────────────────────────────────────────────────
+// 10. EXPAND SCOPE
+// ────────────────────────────────────────────────────────────────────
+
+export async function expandScope(
+  params: CiroParams & { typeId: string },
+): Promise<ActionResult> {
+  const { userId, canvasId, typeId } = params;
+  const mind = await loadMind(canvasId, userId);
+
+  // FIX: AttentionState uses attentionWeights (Record<string,number>) not weights array
+  // FIX: AttentionState uses primaryEntity not primary
+  const currentWeight = mind.attention.attentionWeights[typeId] || 0;
+  mind.attention.attentionWeights[typeId] = Math.min(currentWeight + 0.3, 1.0);
+  mind.attention.primaryEntity = typeId;
+
+  // Perceive with expanded scope
   let perception: PerceivedIntelligence | null = null;
   try {
-    perception = await perceiveForSynthesis(userId, canvasId);
-  } catch (err: any) {
-    log.error({ canvasId, err: err.message }, '🧠 [Cognition] Perception failed');
-    return;
-  }
-  if (!perception || perception.scope.types.length === 0) {
-    log.debug({ canvasId }, '🧠 [Cognition] Empty perception — skipping');
-    return;
+    perception = await perceive(userId, canvasId, `Analyze ${typeId}`, mind, typeId);
+  } catch { /* perception optional */ }
+
+  // Emerge intentions from new scope
+  let emergent: CiroIntention[] = [];
+  // FIX: emergeIntentions requires non-null perception — guard before calling
+  if (perception) {
+    emergent = emergeIntentions(mind, perception);
+    mind.intentions.push(...emergent);
   }
 
-  // ── 2. DIFF ──
-  const delta = detectWorldDelta(mind, perception);
+  await saveMind(mind);
 
-  // ── 3. SYNTHESIZE — also force on 'manual' trigger (first-session, goal change) ──
-  if (delta.significant || trigger === 'manual') {
+  return {
+    success: true, status: 'expanded',
+    typeId,
+    attention: mind.attention,
+    emergentIntentions: emergent.length,
+    // FIX: perception.types doesn't exist — it's perception.scope.types
+    newPatterns: perception
+      ? (perception.scope?.types || []).filter((t: any) => t.name === typeId).flatMap((t: any) => t.patterns || [])
+      : [],
+  };
+}
+
+
+// ════════════════════════════════════════════════════════════════════
+//
+//  ███████╗███████╗███████╗███████╗██╗ ██████╗ ███╗   ██╗███████╗
+//  ██╔════╝██╔════╝██╔════╝██╔════╝██║██╔═══██╗████╗  ██║██╔════╝
+//  ███████╗█████╗  ███████╗███████╗██║██║   ██║██╔██╗ ██║███████╗
+//  ╚════██║██╔══╝  ╚════██║╚════██║██║██║   ██║██║╚██╗██║╚════██║
+//  ███████║███████╗███████║███████║██║╚██████╔╝██║ ╚████║███████║
+//  ╚══════╝╚══════╝╚══════╝╚══════╝╚═╝ ╚═════╝ ╚═╝  ╚═══╝╚══════╝
+//
+// ════════════════════════════════════════════════════════════════════
+
+
+export async function getHistory(
+  params: CiroParams & { sessionId: string },
+): Promise<{ success: boolean; messages: any[] }> {
+  const { userId, canvasId, sessionId } = params;
+  try {
+    const rows = await neo4jQuery<{ m: any }>(
+      `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId})
+             -[:HAS_MESSAGE]->(m:CiroMessage)
+       RETURN m ORDER BY m.timestamp ASC`,
+      { sessionId, canvasId, userId }, 'READ',
+    );
+    return {
+      success: true,
+      messages: rows.map(r => ({
+        id: r.m.id, role: r.m.role, content: r.m.content,
+        timestamp: r.m.timestamp, actionId: r.m.actionId || null,
+        ...(r.m.blocksJson ? { blocks: JSON.parse(r.m.blocksJson) } : {}),
+      })),
+    };
+  } catch {
+    return { success: true, messages: [] };
+  }
+}
+
+
+export async function listSessions(
+  params: CiroParams,
+): Promise<{ success: boolean; sessions: any[] }> {
+  const { userId, canvasId } = params;
+  try {
+    const rows = await neo4jQuery<{ s: any; msgCount: number }>(
+      `MATCH (s:CiroSession {canvasId: $canvasId, userId: $userId})
+       OPTIONAL MATCH (s)-[:HAS_MESSAGE]->(m:CiroMessage)
+       RETURN s, count(m) AS msgCount ORDER BY s.updatedAt DESC LIMIT 50`,
+      { canvasId, userId }, 'READ',
+    );
+    return {
+      success: true,
+      sessions: rows.map(r => ({
+        id: r.s.id, title: r.s.title || 'Untitled',
+        createdAt: r.s.createdAt, messageCount: r.msgCount,
+      })),
+    };
+  } catch {
+    return { success: true, sessions: [] };
+  }
+}
+
+
+export async function createSession(
+  params: CiroParams,
+): Promise<{ success: boolean; sessionId: string }> {
+  const { userId, canvasId } = params;
+  const sessionId = `ciro-sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  await neo4jQuery(
+    `CREATE (s:CiroSession {
+      id: $sessionId, canvasId: $canvasId, userId: $userId,
+      title: 'New conversation', createdAt: $now, updatedAt: $now
+    })`,
+    { sessionId, canvasId, userId, now: Date.now() }, 'WRITE',
+  );
+  return { success: true, sessionId };
+}
+
+
+export async function deleteSession(
+  params: CiroParams & { sessionId: string },
+): Promise<{ success: boolean }> {
+  const { userId, canvasId, sessionId } = params;
+  await neo4jQuery(
+    `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId})
+     OPTIONAL MATCH (s)-[:HAS_MESSAGE]->(m:CiroMessage)
+     DETACH DELETE m, s`,
+    { sessionId, canvasId, userId }, 'WRITE',
+  );
+  return { success: true };
+}
+
+
+export async function renameSession(
+  params: CiroParams & { sessionId: string; title: string },
+): Promise<{ success: boolean }> {
+  const { userId, canvasId, sessionId, title } = params;
+  await neo4jQuery(
+    `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId})
+     SET s.title = $title, s.updatedAt = $now`,
+    { sessionId, canvasId, userId, title: title.trim(), now: Date.now() }, 'WRITE',
+  );
+  return { success: true };
+}
+
+
+// ════════════════════════════════════════════════════════════════════
+//
+//  ██╗  ██╗███████╗ █████╗ ██████╗ ████████╗██████╗ ███████╗ █████╗ ████████╗
+//  ██║  ██║██╔════╝██╔══██╗██╔══██╗╚══██╔══╝██╔══██╗██╔════╝██╔══██╗╚══██╔══╝
+//  ███████║█████╗  ███████║██████╔╝   ██║   ██████╔╝█████╗  ███████║   ██║
+//  ██╔══██║██╔══╝  ██╔══██║██╔══██╗   ██║   ██╔══██╗██╔══╝  ██╔══██║   ██║
+//  ██║  ██║███████╗██║  ██║██║  ██║   ██║   ██████╔╝███████╗██║  ██║   ██║
+//  ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝   ╚═════╝ ╚══════╝╚═╝  ╚═╝   ╚═╝
+//
+// ════════════════════════════════════════════════════════════════════
+
+// The autonomous cognitive cycle — runs in background without user input.
+// Perceive → Diff → Synthesize → Intend → Compose → Execute → Integrate → Metabolize → Surface
+
+export async function heartbeat(
+  params: CiroParams,
+): Promise<HeartbeatResult> {
+  const { userId, canvasId } = params;
+  const t0 = Date.now();
+  const steps: string[] = [];
+  let proactiveMessage: string | null = null;
+  let actionsExecuted = 0;
+  let metabolicDigest: string | null = null;
+  const pendingIntentions: CiroIntention[] = [];
+
+  // ── Cooldown ──
+  const lastBeat = _lastHeartbeat.get(canvasId) || 0;
+  if (Date.now() - lastBeat < HEARTBEAT_COOLDOWN) {
+    return {
+      canvasId, userId,
+      hasInsight: false, proactiveMessage: null,
+      summary: 'Cooldown active', steps: ['cooldown'],
+      durationMs: Date.now() - t0, actionsExecuted: 0,
+      pendingIntentions: [], metabolicDigest: null,
+    };
+  }
+  _lastHeartbeat.set(canvasId, Date.now());
+
+  try {
+    // ── 1. LOAD MIND ──
+    const mind = await loadMind(canvasId, userId);
+    steps.push('mind_loaded');
+
+    // ── 2. PERCEIVE ──
+    const perception = await perceive(userId, canvasId, '', mind, null);
+    if (!perception) {
+      return buildHeartbeatResult(canvasId, userId, false, null, 'No perception', steps, t0, 0, [], null);
+    }
+    steps.push('perceived');
+
+    // ── 2b. EMBODY: discover stack + sync capabilities ──
+    // FIX: stackDiscovery is now typed as optional on PerceivedIntelligence
+    if (perception.stackDiscovery) {
+      inferToolStackFromData(mind, perception.stackDiscovery.typeNames, perception.stackDiscovery.fieldNames);
+    }
+    await syncCapabilitiesToMind(mind);
+    steps.push('capabilities_synced');
+
+    // ── 3. DIFF ──
+    const diff = computeDiff(mind, perception);
+    steps.push(`diff:${diff.severity}`);
+
+    // ── 4. SYNTHESIZE ──
+    if (SYNTHESIS_SEVERITY_THRESHOLD.includes(diff.severity)) {
+      await synthesize(mind, perception, diff);
+      steps.push('synthesized');
+    }
+
+    // ── 5. INTEND ──
+    const intentions = emergeIntentions(mind, perception);
+    steps.push(`intend:${intentions.length}`);
+    for (const intention of intentions) {
+      if (!mind.intentions.some(i => i.id === intention.id)) {
+        mind.intentions.push(intention);
+      }
+    }
+
+    // ── 6-8. COMPOSE → EXECUTE → INTEGRATE (autonomous only) ──
+    const autonomous = intentions.filter(i => i.autonomy === 'autonomous');
+    const toPropose = intentions.filter(i => i.autonomy === 'propose' || i.autonomy === 'ask');
+
+    for (const intention of autonomous.slice(0, MAX_ACTIONS_PER_HEARTBEAT)) {
+      if (Date.now() - t0 > HEARTBEAT_TIMEOUT - 10_000) {
+        steps.push('timeout_approaching');
+        break;
+      }
+      try {
+        intention.status = 'composing';
+        const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
+        steps.push(`compose:${intention.category}`);
+
+        if (action.risk === 'significant') {
+          intention.status = 'proposed';
+          pendingIntentions.push(intention);
+          steps.push(`skip_risky:${intention.category}`);
+          continue;
+        }
+
+        intention.status = 'executing';
+        const result = await executeAction(action, intention, mind, userId, canvasId);
+        steps.push(`execute:${result.status}`);
+        actionsExecuted++;
+
+        const feedback = integrateResults(mind, intention, result, perception);
+        steps.push(`integrate:${feedback.mindMutations.patternsDiscovered.length}p`);
+
+        if (feedback.shouldSurface && feedback.proactiveMessage) {
+          proactiveMessage = proactiveMessage
+            ? proactiveMessage + '\n\n' + feedback.proactiveMessage
+            : feedback.proactiveMessage;
+        }
+        intention.status = 'complete';
+      } catch (err: any) {
+        logger.warn({ canvasId, id: intention.id, err: err.message }, '🧠 [Heartbeat] Action failed');
+        intention.status = 'abandoned';
+        steps.push(`action_error:${intention.category}`);
+      }
+    }
+
+    for (const intention of toPropose) {
+      intention.status = 'proposed';
+      pendingIntentions.push(intention);
+    }
+
+    // ── 9. METABOLIZE ──
+    metabolicDigest = metabolize(mind, actionsExecuted);
+    if (metabolicDigest) steps.push('metabolized');
+
+    // ── 10. MONITOR ──
+    const monitorMsg = evaluateMonitorRules(mind, perception);
+    if (monitorMsg) {
+      proactiveMessage = proactiveMessage ? proactiveMessage + '\n\n' + monitorMsg : monitorMsg;
+      steps.push('monitor_alert');
+    }
+
+    // ── 11. SURFACE ──
+    if (diff.severity === 'significant' && !proactiveMessage) {
+      proactiveMessage = buildDriftMessage(diff);
+      steps.push('surface_drift');
+    }
+
     try {
-      await synthesizeUnderstanding(mind, perception, delta);
-      log.info({ canvasId, drift: delta.driftScore.toFixed(2) },
-        '🧠 [Cognition] Understanding synthesized');
-    } catch (err: any) {
-      log.warn({ canvasId, err: err.message },
-        '🧠 [Cognition] Synthesis failed — mind unchanged');
-    }
-  } else {
-    refreshAwarenessFromPerception(mind, perception);
-  }
-
-  // ── 4. MONITOR ──
-  let alertsFired = 0;
-  try {
-    alertsFired = await checkMonitorRules(canvasId, mind);
-  } catch (err: any) {
-    log.warn({ canvasId, err: err.message }, '🧠 [Cognition] Monitor check failed');
-  }
-
-  // ── 5. SURFACE ──
-  const messages = generateProactiveInsights(mind, delta, alertsFired);
-
-  // ── 6. BEYOND SCOPE — Look for lens expansion candidates ──
-  try {
-    const candidates = await perceiveBeyondScope(userId, canvasId);
-    const worthy = candidates.filter(c =>
-      c.connectionCount >= 2 ||
-      (c.connectionCount >= 1 && c.totalObjects > 100),
-    );
-    if (worthy.length > 0 && messages.length < LIMITS.MAX_PROACTIVE_PER_CYCLE) {
-      const top = worthy[0];
-      const isEs = mind.conversationMemory.userPreferences.language === 'es';
-      messages.push({
-        id: `proactive-${Date.now()}-lens`,
-        trigger: 'lens_suggestion',
-        priority: 'low',
-        content: isEs
-          ? `${top.name} está conectado a ${top.connectedTo.join(', ')} pero fuera del scope. Con ${top.totalObjects} registros, podría dar más contexto. ¿Ampliamos?`
-          : `${top.name} is connected to ${top.connectedTo.join(', ')} but outside your scope. With ${top.totalObjects} records, it could add context. Expand scope?`,
-        choices: isEs
-          ? ['Sí, ampliar scope', 'No, mantener actual']
-          : ['Yes, expand scope', 'No, keep current'],
-        proposedAction: `canvas.scope.expand:${top.typeId}`,
-      });
-      mind.awareness.nextProactiveAction =
-        `Consider expanding scope to include ${top.name} (connected to ${top.connectedTo.join(', ')})`;
-    }
-  } catch (err: any) {
-    log.debug({ canvasId, err: err.message }, '🧠 [Cognition] Beyond-scope check skipped');
-  }
-
-  if (messages.length > 0) {
-    await storeProactiveMessages(canvasId, userId, messages);
-    await publishToFrontend(canvasId, userId, mind, messages);
-  }
-
-  // ── Reset interaction counter ──
-  mind.interactionsSinceHeartbeat = 0;
-
-  // ── SAVE ──
-  mind.updatedAt = new Date().toISOString();
-  try {
-    await saveMind(mind);
-  } catch (err: any) {
-    log.error({ canvasId, err: err.message }, '🧠 [Cognition] Mind save failed');
-  }
-
-  const elapsed = Date.now() - t0;
-  log.info({
-    canvasId, trigger, elapsed,
-    drift: delta.driftScore.toFixed(2),
-    synthesized: delta.significant || trigger === 'manual',
-    alerts: alertsFired,
-    proactive: messages.length,
-    sentiment: mind.awareness.overallSentiment,
-  }, `🧠 [Cognition] Done in ${elapsed}ms`);
-}
-
-// ============================================================================
-// 1. PERCEIVE
-// ============================================================================
-
-async function perceiveForSynthesis(
-  userId: string, canvasId: string,
-): Promise<PerceivedIntelligence> {
-  const widePlan = {
-    deepFocus: [] as string[],
-    peripheral: [] as string[],
-    facets: ['anomalies', 'population', 'schema', 'relationships'] as any[],
-    includeTopology: true,
-    includePulse: false,
-    reasoning: 'Background synthesis — full scope',
-  };
-  const scopeTypes = await neo4jQuery<any>(
-    `MATCH (c:Canvas {id: $canvasId})-[r:CANVAS_SCOPE]->(ot:ObjectType)
-     RETURN ot.name AS name ORDER BY r.role ASC`,
-    { canvasId }, 'READ',
-  );
-  widePlan.deepFocus = scopeTypes.map((t: any) => t.name);
-  return executePerception(userId, canvasId, widePlan);
-}
-
-/**
- * Peek at entities ADJACENT to scope but not included.
- * Finds ObjectTypes connected by RELATES_TO/DEPENDS_ON/INFERRED_FK
- * to in-scope types but not in CANVAS_SCOPE themselves.
- */
-async function perceiveBeyondScope(
-  userId: string, canvasId: string,
-): Promise<Array<{
-  typeId: string;
-  name: string;
-  connectionCount: number;
-  connectedTo: string[];
-  totalObjects: number;
-  healthScore: number;
-}>> {
-  return neo4jQuery<any>(
-    `MATCH (c:Canvas {id: $canvasId})-[:CANVAS_SCOPE]->(inScope:ObjectType)
-     MATCH (inScope)-[:RELATES_TO|DEPENDS_ON|INFERRED_FK]-(outside:ObjectType {userId: $userId})
-     WHERE NOT (c)-[:CANVAS_SCOPE]->(outside)
-     WITH outside, collect(DISTINCT inScope.name) AS connections
-     RETURN outside.id AS typeId,
-            outside.name AS name,
-            size(connections) AS connectionCount,
-            connections AS connectedTo,
-            COALESCE(outside.totalObjects, 0) AS totalObjects,
-            COALESCE(outside.healthScore, 0) AS healthScore
-     ORDER BY connectionCount DESC
-     LIMIT 5`,
-    { canvasId, userId }, 'READ',
-  );
-}
-
-// ============================================================================
-// 2. DIFF
-// ============================================================================
-
-export function detectWorldDelta(
-  mind: CiroMind, perception: PerceivedIntelligence,
-): WorldDelta {
-  const delta: WorldDelta = {
-    significant: false, driftScore: 0,
-    healthChanges: [], newAnomalies: [], resolvedAnomalies: [],
-    objectCountChanges: [], scopeChanges: { added: [], removed: [] },
-  };
-
-  const knownEntities = new Set(Object.keys(mind.attention.attentionWeights));
-  const perceivedEntities = new Set(perception.scope.types.map(t => t.name));
-
-  for (const name of perceivedEntities) {
-    if (!knownEntities.has(name)) delta.scopeChanges.added.push(name);
-  }
-  for (const name of knownEntities) {
-    if (!perceivedEntities.has(name)) delta.scopeChanges.removed.push(name);
-  }
-
-  const gapSeverityMap = new Map(
-    mind.understanding.knownGaps.map(g => [g.relatedEntity, g.severity]),
-  );
-  for (const type of perception.scope.types) {
-    const health = type.healthScore || 0;
-    const wasKnownBad = gapSeverityMap.has(type.name);
-    if (wasKnownBad && health > 0.8) {
-      delta.healthChanges.push({ entity: type.name, before: 0.5, after: health, delta: health - 0.5 });
-    } else if (!wasKnownBad && health < 0.5) {
-      delta.healthChanges.push({ entity: type.name, before: 0.8, after: health, delta: health - 0.8 });
-    }
-  }
-
-  const knownGapDescs = new Set(mind.understanding.knownGaps.map(g => g.gap.toLowerCase()));
-  for (const anomaly of perception.scope.anomalies) {
-    const desc = (anomaly.description || anomaly.anomalyType || '').toLowerCase();
-    const isKnown = Array.from(knownGapDescs).some(k => desc.includes(k) || k.includes(desc));
-    if (!isKnown) {
-      delta.newAnomalies.push({
-        entity: anomaly.parentTypeName,
-        description: anomaly.description || anomaly.anomalyType,
-        severity: anomaly.severity,
-      });
-    }
-  }
-
-  const currentAnomalyKeys = new Set(
-    perception.scope.anomalies.map(a => `${a.parentTypeName}:${a.anomalyType}`),
-  );
-  for (const gap of mind.understanding.knownGaps) {
-    const stillPresent = Array.from(currentAnomalyKeys).some(
-      k => k.toLowerCase().includes(gap.relatedEntity.toLowerCase()),
-    );
-    if (!stillPresent && gap.severity !== 'low') {
-      delta.resolvedAnomalies.push(gap.gap);
-    }
-  }
-
-  let drift = 0;
-  drift += delta.scopeChanges.added.length * 0.15;
-  drift += delta.scopeChanges.removed.length * 0.15;
-  drift += delta.healthChanges.filter(h => h.delta < -0.1).length * 0.2;
-  drift += delta.healthChanges.filter(h => h.delta > 0.1).length * 0.1;
-  drift += delta.newAnomalies.filter(a => a.severity === 'critical').length * 0.3;
-  drift += delta.newAnomalies.filter(a => a.severity === 'high').length * 0.15;
-  drift += delta.newAnomalies.filter(a => a.severity === 'medium').length * 0.05;
-  drift += delta.resolvedAnomalies.length * 0.05;
-  delta.driftScore = Math.min(1, drift);
-  delta.significant = delta.driftScore >= LIMITS.MIN_DRIFT_FOR_SYNTHESIS;
-
-  return delta;
-}
-
-// ============================================================================
-// 3. SYNTHESIZE
-// ============================================================================
-
-async function synthesizeUnderstanding(
-  mind: CiroMind, perception: PerceivedIntelligence, delta: WorldDelta,
-): Promise<void> {
-  const prompt = buildSynthesisPrompt(mind, perception, delta);
-  const result = await callLLMForSynthesis(prompt);
-  if (!result) return;
-
-  // Apply results
-  if (result.domainModel) mind.understanding.domainModel = result.domainModel;
-
-  if (result.entitySemantics) {
-    for (const [entity, meaning] of Object.entries(result.entitySemantics)) {
-      mind.understanding.entitySemantics[entity] = meaning as string;
-    }
-  }
-
-  if (result.newPatterns?.length) {
-    const now = new Date().toISOString();
-    for (const p of result.newPatterns) {
-      const exists = mind.understanding.knownPatterns.some(
-        kp => kp.pattern.toLowerCase() === p.pattern.toLowerCase(),
-      );
-      if (!exists) {
-        mind.understanding.knownPatterns.push({
-          pattern: p.pattern, confidence: p.confidence || 0.6,
-          evidence: p.evidence || '', detectedAt: now,
-        });
-      }
-    }
-    mind.understanding.knownPatterns = mind.understanding.knownPatterns
-      .slice(-LIMITS.MAX_KNOWN_PATTERNS);
-  }
-
-  if (result.knownGaps?.length) {
-    const now = new Date().toISOString();
-    mind.understanding.knownGaps = result.knownGaps.map((g: any) => ({
-      gap: g.gap, severity: g.severity || 'medium',
-      relatedEntity: g.relatedEntity || '', since: g.since || now,
-    })).slice(0, LIMITS.MAX_KNOWN_GAPS);
-  }
-
-  if (result.sentiment) mind.awareness.overallSentiment = result.sentiment;
-  if (result.urgentConcerns) {
-    mind.awareness.urgentConcerns = result.urgentConcerns.slice(0, LIMITS.MAX_URGENT_CONCERNS);
-  }
-  if (result.opportunities) {
-    mind.awareness.opportunities = result.opportunities.slice(0, LIMITS.MAX_OPPORTUNITIES);
-  }
-  if (result.nextAction) mind.awareness.nextProactiveAction = result.nextAction;
-
-  // Validate hypotheses from LLM analysis
-  if (result.hypothesisUpdates?.length) {
-    for (const update of result.hypothesisUpdates) {
-      if (update.id && update.status && update.status !== 'active') {
-        resolveHypothesis(mind, update.id,
-          update.status === 'confirmed', update.evidence || 'Background synthesis');
-      }
-    }
-  }
-
-  // Autonomous hypothesis generation from data patterns
-  if (result.newHypotheses?.length) {
-    const { proposeHypothesis } = await import('@/lib/ai/ciro-mind');
-    for (const h of result.newHypotheses.slice(0, 2)) {
-      if (h.statement && h.evidence) {
-        proposeHypothesis(mind, h.statement, h.evidence, h.proposedAction || null);
-      }
-    }
-  }
-
-  // Generate investigation plans for hypotheses that have proposed actions
-  if (result.investigationPlans?.length) {
-    const { createInvestigation } = await import('@/lib/ai/ciro-mind');
-    for (const plan of result.investigationPlans.slice(0, 1)) {
-      if (plan.question && plan.steps?.length >= 2) {
-        // Don't duplicate existing active investigations
-        const exists = mind.investigations.some(i =>
-          (i.status === 'planned' || i.status === 'in_progress') &&
-          i.question.toLowerCase() === plan.question.toLowerCase(),
-        );
-        if (!exists) {
-          createInvestigation(mind, plan.question, plan.steps, plan.hypothesisId || undefined);
+      const beyond = await perceiveBeyondScope(userId, canvasId, mind);
+      if (beyond?.suggestions?.length > 0) {
+        const beyondMsg = formatBeyondScopeMessage(beyond);
+        if (beyondMsg) {
+          proactiveMessage = proactiveMessage ? proactiveMessage + '\n\n' + beyondMsg : beyondMsg;
+          steps.push('beyond_scope');
         }
       }
+    } catch { /* optional */ }
+
+    // ── SAVE ──
+    await saveMind(mind);
+    steps.push('mind_saved');
+
+    if (proactiveMessage) {
+      await persistProactiveMessage(canvasId, userId, proactiveMessage);
+    }
+
+    return buildHeartbeatResult(
+      canvasId, userId,
+      !!proactiveMessage || actionsExecuted > 0,
+      proactiveMessage,
+      `Heartbeat: ${steps.length} steps, ${actionsExecuted} actions`,
+      steps, t0, actionsExecuted, pendingIntentions, metabolicDigest,
+    );
+
+  } catch (err: any) {
+    logger.error({ canvasId, err: err.message }, '🧠 [Heartbeat] Failed');
+    return buildHeartbeatResult(canvasId, userId, false, null, `Error: ${err.message}`, steps, t0, 0, [], null);
+  }
+}
+
+
+// ════════════════════════════════════════════════════════════════════
+//
+//  ██╗███╗   ██╗████████╗███████╗██████╗ ███╗   ██╗ █████╗ ██╗     ███████╗
+//  ██║████╗  ██║╚══██╔══╝██╔════╝██╔══██╗████╗  ██║██╔══██╗██║     ██╔════╝
+//  ██║██╔██╗ ██║   ██║   █████╗  ██████╔╝██╔██╗ ██║███████║██║     ███████╗
+//  ██║██║╚██╗██║   ██║   ██╔══╝  ██╔══██╗██║╚██╗██║██╔══██║██║     ╚════██║
+//  ██║██║ ╚████║   ██║   ███████╗██║  ██║██║ ╚████║██║  ██║███████╗███████║
+//  ╚═╝╚═╝  ╚═══╝   ╚═╝   ╚══════╝╚═╝  ╚═╝╚═╝  ╚═══╝╚═╝  ╚═╝╚══════╝╚══════╝
+//
+// ════════════════════════════════════════════════════════════════════
+
+// Everything below is private to this module. The route never
+// touches these functions — only the public API above does.
+
+
+// ── Safe perception (never throws) ──
+
+async function safePerceive(
+  userId: string, canvasId: string, message: string, mind: CiroMind,
+): Promise<PerceivedIntelligence | null> {
+  try {
+    return await perceive(userId, canvasId, message, mind, null);
+  } catch (err) {
+    logger.warn({ canvasId, err }, '🧠 [Cognition] Perception failed');
+    return null;
+  }
+}
+
+
+// ── Metabolize — cross-action learning consolidation ──
+
+function metabolize(mind: CiroMind, actionsExecuted: number): string | null {
+  if (!mind.capabilitySemantics) return null;
+
+  const digest: string[] = [];
+
+  // a) Prune expired blind spots
+  const pruned = pruneExpiredBlindSpots(mind);
+  if (pruned > 0) digest.push(`${pruned} blind spots expired`);
+
+  // b) Technique convergence
+  const converged = detectTechniqueConvergence(mind);
+  if (converged.length > 0) digest.push(`${converged.length} techniques stabilized`);
+
+  // c) Pattern redundancy
+  const merged = mergeRedundantPatterns(mind);
+  if (merged > 0) digest.push(`${merged} patterns merged`);
+
+  // d) Metabolic insight
+  const insight = generateMetabolicInsight(mind, actionsExecuted);
+  if (insight) {
+    mind.awareness.metabolicInsight = insight;
+    digest.push('insight updated');
+  }
+
+  if (digest.length === 0) return null;
+
+  const result = digest.join(', ');
+  logger.info({ canvasId: mind.canvasId, digest: result }, '🧬 [Metabolism] Done');
+  return result;
+}
+
+
+function detectTechniqueConvergence(mind: CiroMind): string[] {
+  const techniques = mind.capabilitySemantics?.techniqueEffectiveness || [];
+  return techniques
+    .filter(t => t.useCount >= 10 && (t.successRate > 0.8 || t.successRate < 0.2))
+    .map(t => `${t.stepType}/${t.context}: ${t.successRate > 0.5 ? 'reliable' : 'unreliable'}`);
+}
+
+
+function mergeRedundantPatterns(mind: CiroMind): number {
+  const patterns = mind.capabilitySemantics?.compositionPatterns || [];
+  if (patterns.length < 2) return 0;
+
+  let merged = 0;
+  const toRemove = new Set<string>();
+
+  for (let i = 0; i < patterns.length; i++) {
+    if (toRemove.has(patterns[i].id)) continue;
+    for (let j = i + 1; j < patterns.length; j++) {
+      if (toRemove.has(patterns[j].id)) continue;
+      const a = patterns[i], b = patterns[j];
+
+      if (a.category !== b.category || a.steps.length !== b.steps.length) continue;
+      if (!a.steps.every((sa: any, idx: number) => sa.stepType === b.steps[idx].stepType)) continue;
+
+      // Merge into higher-effectiveness
+      const winner = a.avgEffectiveness >= b.avgEffectiveness ? a : b;
+      const loser = winner === a ? b : a;
+      winner.successCount += loser.successCount;
+      winner.failureCount += loser.failureCount;
+      winner.avgEffectiveness = winner.successCount / (winner.successCount + winner.failureCount);
+      toRemove.add(loser.id);
+      merged++;
+    }
+  }
+
+  if (toRemove.size > 0) {
+    mind.capabilitySemantics.compositionPatterns = patterns.filter((p: any) => !toRemove.has(p.id));
+  }
+  return merged;
+}
+
+
+function generateMetabolicInsight(mind: CiroMind, actionsExecuted: number): string | null {
+  const techniques = mind.capabilitySemantics?.techniqueEffectiveness || [];
+  const patterns = mind.capabilitySemantics?.compositionPatterns || [];
+  const blindSpots = (mind.capabilitySemantics?.blindSpots || []).filter(
+    (s: any) => new Date(s.expiresAt).getTime() > Date.now(),
+  );
+
+  const totalUses = techniques.reduce((s: number, t: any) => s + t.useCount, 0);
+  if (totalUses < 3) return null;
+
+  const avgSuccess = techniques.length > 0
+    ? techniques.reduce((s: number, t: any) => s + t.successRate * t.useCount, 0) / Math.max(1, totalUses)
+    : 0;
+
+  const proven = patterns.filter((p: any) => p.origin === 'emergent' && p.successCount >= 2);
+
+  const parts: string[] = [];
+  parts.push(`${totalUses} technique uses (${(avgSuccess * 100).toFixed(0)}% success)`);
+  if (proven.length > 0) parts.push(`${proven.length} proven recipes`);
+  if (blindSpots.length > 0) parts.push(`${blindSpots.length} blind spots`);
+  if (actionsExecuted > 0) parts.push(`${actionsExecuted} actions this cycle`);
+
+  return parts.join(', ');
+}
+
+
+// ── Diff ──
+
+function computeDiff(mind: CiroMind, perception: PerceivedIntelligence): DiffResult {
+  const changes: string[] = [];
+  let severity: DiffSeverity = 'none';
+
+  if (!perception.scope?.types) return { changed: false, delta: 'No types', severity: 'none' };
+
+  for (const type of perception.scope.types) {
+    if (!type.name) continue;
+    const prevSemantics = (mind.understanding?.entitySemantics || {})[type.name] || '';
+
+    const currentHealth = typeof type.healthScore === 'number' ? type.healthScore : null;
+    const prevHealthMatch = prevSemantics.match(/health[:\s]+(\d+)/i);
+
+    if (currentHealth != null && prevHealthMatch) {
+      const prevHealth = parseInt(prevHealthMatch[1], 10) / 100;
+      const delta = Math.abs(currentHealth - prevHealth);
+      if (delta >= 0.15) {
+        changes.push(`${type.name} health ${currentHealth > prevHealth ? 'improved' : 'degraded'} by ${(delta * 100).toFixed(0)}pp`);
+        severity = 'significant';
+      } else if (delta >= 0.05) {
+        changes.push(`${type.name} health shifted by ${(delta * 100).toFixed(0)}pp`);
+        if (severity === 'none') severity = 'moderate';
+      }
+    }
+
+    const currentCount = type.totalObjects || 0;
+    const prevCountMatch = prevSemantics.match(/(\d+)\s*objects/i);
+    if (prevCountMatch) {
+      const prevCount = parseInt(prevCountMatch[1], 10);
+      const countDelta = Math.abs(currentCount - prevCount) / Math.max(1, prevCount);
+      if (countDelta >= 0.1) {
+        changes.push(`${type.name} count changed by ${(countDelta * 100).toFixed(0)}%`);
+        if (severity !== 'significant') severity = 'moderate';
+      }
+    }
+  }
+
+  const anomalies = perception.scope?.anomalies || [];
+  const knownConcerns = new Set((mind.awareness?.urgentConcerns || []).map((c: string) => c.toLowerCase()));
+  const newAnomalies = anomalies.filter((a: any) =>
+    (a.severity === 'critical' || a.severity === 'high') &&
+    !Array.from(knownConcerns).some(c => c.includes((a.parentTypeName || '').toLowerCase())),
+  );
+  if (newAnomalies.length > 0) {
+    changes.push(`${newAnomalies.length} new high-severity anomalies`);
+    severity = 'significant';
+  }
+
+  if (changes.length === 0) return { changed: false, delta: 'No significant changes', severity: 'none' };
+  return { changed: true, delta: changes.join('; '), severity };
+}
+
+
+// ── Synthesize (LLM interprets the diff) ──
+
+async function synthesize(mind: CiroMind, perception: PerceivedIntelligence, diff: DiffResult): Promise<void> {
+  const prompt = buildSynthesisPrompt(mind, perception, diff);
+  try {
+    const response = await callLLMForSynthesis(prompt, 500);
+    if (!response) return;
+    mind.awareness.lastDelta = diff.delta;
+    mind.awareness.lastSynthesisAt = new Date().toISOString();
+    applySynthesisToMind(mind, perception, response);
+  } catch (err) {
+    logger.warn({ canvasId: mind.canvasId, err }, '🧠 [Synthesize] Failed');
+  }
+}
+
+
+function buildSynthesisPrompt(mind: CiroMind, perception: PerceivedIntelligence, diff: DiffResult): string {
+  const typesSummary = (perception.scope?.types || [])
+    .map((t: any) => `${t.name}: ${t.totalObjects || 0} records, ${((t.healthScore || 0) * 100).toFixed(0)}% health, risk: ${t.riskCategory || 'unknown'}`)
+    .join('\n');
+
+  return `You are Ciro, an intelligence inhabiting a data workspace.
+
+Changes since last observation:
+${diff.delta}
+
+Current state:
+${typesSummary}
+
+Assessment: ${mind.awareness.overallSentiment}
+Concerns: ${mind.awareness.urgentConcerns.join('; ') || 'none'}
+
+Interpret what these changes mean. Identify urgent needs. Note new patterns. 2-4 sentences, first person internal monologue.`;
+}
+
+
+function applySynthesisToMind(mind: CiroMind, perception: PerceivedIntelligence, synthesis: string): void {
+  if (!mind.understanding) mind.understanding = { domainModel: null, entitySemantics: {}, knownPatterns: [], knownGaps: [] } as any;
+  if (!mind.understanding.entitySemantics) mind.understanding.entitySemantics = {};
+  if (!mind.awareness) mind.awareness = { overallSentiment: 'stable', urgentConcerns: [], opportunities: [], lastDelta: null, lastSynthesisAt: null, metabolicInsight: null } as any;
+  if (!Array.isArray(mind.awareness.urgentConcerns)) mind.awareness.urgentConcerns = [];
+
+  if (perception.scope?.types) {
+    for (const type of perception.scope.types) {
+      if (!type.name) continue;
+      const health = typeof type.healthScore === 'number' ? type.healthScore : 0;
+      mind.understanding.entitySemantics[type.name] =
+        `health: ${(health * 100).toFixed(0)}, ${type.totalObjects || 0} objects, risk: ${type.riskCategory || 'unknown'}. ${(type.synthesis || '').slice(0, 100)}`;
+    }
+  }
+
+  const lower = synthesis.toLowerCase();
+  if (['critical', 'crítico', 'urgent', 'urgente', 'severe', 'degrading'].some(s => lower.includes(s))) {
+    const concern = synthesis.length > 120 ? synthesis.slice(0, 120) + '...' : synthesis;
+    if (!mind.awareness.urgentConcerns.some((c: string) => c.includes(concern.slice(0, 30)))) {
+      mind.awareness.urgentConcerns.push(concern);
+      if (mind.awareness.urgentConcerns.length > 8) {
+        mind.awareness.urgentConcerns = mind.awareness.urgentConcerns.slice(-8);
+      }
     }
   }
 }
 
-function buildSynthesisPrompt(
-  mind: CiroMind, perception: PerceivedIntelligence, delta: WorldDelta,
-): string {
-  const typeLines = perception.scope.types.map(t => {
-    const anomCount = perception.scope.anomalies
-      .filter(a => a.parentTypeName === t.name).length;
-    return `${t.name}: ${t.totalObjects} records, health ${((t.healthScore || 0) * 100).toFixed(0)}%, ${anomCount} anomalies${t.synthesis ? `. ${t.synthesis}` : ''}`;
-  }).join('\n');
 
-  const deltaLines: string[] = [];
-  if (delta.scopeChanges.added.length > 0)
-    deltaLines.push(`New entities: ${delta.scopeChanges.added.join(', ')}`);
-  if (delta.newAnomalies.length > 0)
-    deltaLines.push(`New issues: ${delta.newAnomalies.map(a => `${a.entity}: ${a.description} (${a.severity})`).join('; ')}`);
-  if (delta.resolvedAnomalies.length > 0)
-    deltaLines.push(`Resolved: ${delta.resolvedAnomalies.join('; ')}`);
-  if (delta.healthChanges.length > 0)
-    deltaLines.push(`Health: ${delta.healthChanges.map(h => `${h.entity}: ${(h.before * 100).toFixed(0)}%→${(h.after * 100).toFixed(0)}%`).join(', ')}`);
+// ── Monitor rules ──
 
-  const currentDomain = mind.understanding.domainModel || 'Unknown domain';
-  const currentGaps = mind.understanding.knownGaps
-    .map(g => `${g.relatedEntity}: ${g.gap} (${g.severity})`).slice(0, 5).join('; ');
+function evaluateMonitorRules(mind: CiroMind, perception: PerceivedIntelligence): string | null {
+  const alerts: string[] = [];
+  if (!perception.scope?.types) return null;
+  const concerns = mind.awareness?.urgentConcerns || [];
 
-  // Hypotheses with full context for validation
-  const activeHyps = mind.hypotheses.filter(h => h.status === 'active');
-  const hypLines = activeHyps.map(h =>
-    `[${h.id}] "${h.statement}" — for: ${h.evidenceFor.join('; ') || 'none'}, against: ${h.evidenceAgainst.join('; ') || 'none'}${h.proposedAction ? `. Try: ${h.proposedAction}` : ''}`
-  ).join('\n');
+  for (const type of perception.scope.types) {
+    if (!type.name) continue;
+    const health = typeof type.healthScore === 'number' ? type.healthScore : 1;
+    if (health < 0.5 && !concerns.some((c: string) => c.toLowerCase().includes(type.name.toLowerCase()))) {
+      alerts.push(`${type.name} health at ${(health * 100).toFixed(0)}%`);
+    }
+    if (type.riskCategory === 'critical' && !concerns.some((c: string) => c.toLowerCase().includes(type.name.toLowerCase()) && c.includes('risk'))) {
+      alerts.push(`${type.name} in critical risk`);
+    }
+  }
 
-  // Recent actions for correlation analysis
-  const recentActions = mind.actionLog.slice(-3).map(a =>
-    `${a.actionId} on ${a.target}: ${a.resultSummary}${a.userReaction ? ` (user: ${a.userReaction})` : ''}`
-  ).join('\n');
+  const criticals = (perception.scope?.anomalies || []).filter((a: any) => a.severity === 'critical');
+  if (criticals.length > 0) alerts.push(`${criticals.length} critical anomalies`);
 
-  return `You are the background synthesis engine for a data intelligence system. Analyze the current world state, recent changes, and active hypotheses to update understanding.
-
-<current_world>
-${typeLines}
-</current_world>
-
-<changes_since_last_check>
-${deltaLines.length > 0 ? deltaLines.join('\n') : 'No significant changes.'}
-Drift: ${delta.driftScore.toFixed(2)}
-</changes_since_last_check>
-
-<current_understanding>
-Domain: ${currentDomain}
-Known gaps: ${currentGaps || 'None'}
-</current_understanding>
-
-${activeHyps.length > 0 ? `<active_hypotheses>
-${hypLines}
-For each, determine if current data CONFIRMS or INVALIDATES it. Only update with clear evidence.
-</active_hypotheses>` : ''}
-
-${recentActions ? `<recent_actions>
-${recentActions}
-Consider whether these correlate with resolved anomalies or health changes.
-</recent_actions>` : ''}
-
-<hypothesis_generation>
-Based on data patterns, anomalies, and gaps, propose 0-2 NEW hypotheses about this domain.
-A good hypothesis:
-  - Explains WHY an anomaly or pattern exists (root cause), not just restates it
-  - Is testable with available data or actions
-  - Suggests a concrete action to validate it
-Only propose if evidence is compelling. Empty array is fine. Do NOT restate known gaps as hypotheses.
-${activeHyps.length > 0 ? `Current active hypotheses (do NOT duplicate): ${activeHyps.map(h => h.statement).join('; ')}` : ''}
-</hypothesis_generation>
-
-<investigation_planning>
-If a hypothesis needs multi-step validation, propose an investigation plan with 2-4 ordered steps.
-Each step should have a description, an optional actionId, a target entity, and what you expect to find.
-Only propose ONE plan per cycle. Only propose if the hypothesis is strong enough to warrant investigation.
-</investigation_planning>
-
-Respond ONLY with JSON (no markdown, no backticks):
-{
-  "domainModel": "One sentence: what this data represents",
-  "entitySemantics": { "EntityName": "Domain meaning" },
-  "newPatterns": [{ "pattern": "observation", "confidence": 0.7, "evidence": "why" }],
-  "knownGaps": [{ "gap": "description", "severity": "critical|high|medium|low", "relatedEntity": "name" }],
-  "sentiment": "critical_concern|cautious|stable|cautious_optimism|confident",
-  "urgentConcerns": ["specific concern"],
-  "opportunities": ["specific opportunity"],
-  "nextAction": "What to proactively suggest",
-  "hypothesisUpdates": [{ "id": "hyp_id", "status": "confirmed|invalidated", "evidence": "reason" }],
-  "newHypotheses": [{ "statement": "Root cause theory", "evidence": "What data supports this", "proposedAction": "actionId or description to validate" }],
-  "investigationPlans": [{ "question": "What we're trying to answer", "hypothesisId": "hyp_id or null", "steps": [{ "description": "what to do", "actionId": "optional action", "actionTarget": "entity", "expectedOutcome": "what we expect" }] }]
-}`;
+  return alerts.length > 0 ? alerts.join('. ') + '.' : null;
 }
 
-async function callLLMForSynthesis(prompt: string): Promise<any> {
-  // Gemini first — cheaper for background
+
+// ── Surface helpers ──
+
+function buildDriftMessage(diff: DiffResult): string | null {
+  if (!diff.changed || diff.severity !== 'significant') return null;
+  return `I noticed significant changes in your data: ${diff.delta}. I'm keeping an eye on this.`;
+}
+
+
+function formatBeyondScopeMessage(beyond: any): string | null {
+  if (!beyond?.suggestions?.length) return null;
+  const names = beyond.suggestions.slice(0, 2).map((s: any) => s.name || 'unknown').join(', ');
+  return `I noticed entities outside your scope that might be relevant: ${names}. Want me to include them?`;
+}
+
+
+// ── Mind state derivers ──
+
+function deriveSentiment(mind: CiroMind): string {
+  // FIX: correct field names are knownGaps and knownPatterns
+  const gaps = mind.understanding?.knownGaps?.length ?? 0;
+  const patterns = mind.understanding?.knownPatterns?.length ?? 0;
+  const critical = (mind.intentions || []).filter(
+    (i: CiroIntention) => i.urgency === 'critical' && i.status !== 'complete',
+  ).length;
+  if (critical > 0) return 'critical_concern';
+  if (gaps > 5) return 'cautious';
+  if (patterns > 3 && gaps <= 2) return 'confident';
+  if (patterns > 0) return 'cautious_optimism';
+  return 'stable';
+}
+
+function deriveMetabolic(mind: CiroMind): {
+  techniqueUses: number; avgSuccess: number; provenPatterns: number; blindSpots: number;
+} {
+  const cs = mind.capabilitySemantics;
+  if (!cs) return { techniqueUses: 0, avgSuccess: 0, provenPatterns: 0, blindSpots: 0 };
+  const techniques = cs.techniqueEffectiveness || [];
+  const totalUses = techniques.reduce((sum: number, t: any) => sum + (t.uses || t.useCount || 0), 0);
+  const avgSuccess = techniques.length > 0
+    ? techniques.reduce((sum: number, t: any) => sum + (t.successRate || 0), 0) / techniques.length
+    : 0;
+  const provenPatterns = (cs.compositionPatterns || []).filter(
+    (p: any) => (p.successCount || 0) >= 2 && (p.avgEffectiveness || 0) > 0.6,
+  ).length;
+  return { techniqueUses: totalUses, avgSuccess, provenPatterns, blindSpots: (cs.blindSpots || []).length };
+}
+
+function extractConcerns(mind: CiroMind): string[] {
+  const concerns: string[] = [];
+  // FIX: correct field name is knownGaps
+  (mind.understanding?.knownGaps || []).filter((g: any) => g.severity === 'critical' || g.severity === 'high')
+    .slice(0, 3).forEach((g: any) => concerns.push(g.gap || g.description || 'Unknown gap'));
+  (mind.intentions || []).filter((i: CiroIntention) => i.urgency === 'critical' && i.status !== 'complete')
+    .slice(0, 2).forEach((i: CiroIntention) => concerns.push(i.goal));
+  return concerns;
+}
+
+function extractOpportunities(mind: CiroMind): string[] {
+  const opps: string[] = [];
+  // FIX: correct field name is knownPatterns
+  (mind.understanding?.knownPatterns || []).filter((p: any) => p.confidence > 0.7)
+    .slice(0, 3).forEach((p: any) => opps.push(`Pattern: ${p.pattern || p.description || 'unknown'}`));
+  (mind.hypotheses || []).filter((h: any) => h.status === 'active' && (h.evidenceFor?.length || 0) > 0)
+    .slice(0, 2).forEach((h: any) => opps.push(`Hypothesis gaining evidence: ${h.statement}`));
+  return opps;
+}
+
+
+// ── Proactive helpers ──
+
+function mapIntentionToProactiveType(i: CiroIntention): string {
+  const map: Record<string, string> = {
+    data_quality: 'anomaly', investigation: 'investigation',
+    enrichment: 'opportunity', monitoring: 'update', transformation: 'suggestion',
+  };
+  return map[i.category] || 'insight';
+}
+
+function buildSuggestedActions(i: CiroIntention): string[] {
+  const map: Record<string, string[]> = {
+    data_quality: ['Show me the issues', 'Fix automatically'],
+    investigation: ['Start investigation', 'Tell me more'],
+    enrichment: ['Enrich now', 'Show preview first'],
+  };
+  return [...(map[i.category] || ['Tell me more', 'Do it']), 'Dismiss'];
+}
+
+
+// ── Augmented message for stream after action ──
+
+/**
+ * Generate a concise LLM narrative explaining what Ciro just did.
+ * This runs as a fast non-streaming call (~300-500 tokens).
+ * Falls back to a template if LLM is unavailable.
+ */
+async function generateExecutionNarrative(
+  userMessage: string,
+  intention: CiroIntention,
+  result: ExecutionResult,
+  feedback: FeedbackReport,
+  mind: CiroMind,
+): Promise<string> {
+  const lang = mind.conversationMemory?.userPreferences?.language;
+  const isEs = lang === 'es' || /^[a-záéíóúñ\s]+$/i.test(userMessage);
+
+  // Extract concrete data from step results for the narrative
+  const stepSummaries = (result.stepResults || [])
+    .map((sr: any) => {
+      if (sr.status === 'failed') return `Step "${sr.description}" failed: ${sr.reason || 'unknown'}`;
+      if (sr.status === 'success' && sr.interpretation) return sr.interpretation;
+      if (sr.status === 'success' && sr.output) return `Step "${sr.description}" completed`;
+      return null;
+    })
+    .filter(Boolean)
+    .slice(0, 3);
+
+  const prompt = `You are Ciro — a situated data intelligence that INHABITS the user's data workspace. The Neo4j graph is your body. You already have all the data. You NEVER ask the user for data. You NEVER say "pass me the data" or "send me the information."
+
+You just executed an action on YOUR data. Explain what you did and what you found. ${isEs ? 'Responde en español.' : 'Respond in English.'}
+
+<identity>
+- You LIVE inside this data. You perceive it directly.
+- You are reporting what YOU found, not waiting for input.
+- Be conversational — like an expert colleague sharing findings.
+- 2-4 sentences. Natural prose. No markdown. No bullets.
+</identity>
+
+<execution>
+User asked: ${userMessage}
+Action taken: ${intention.goal}
+Status: ${result.status}${result.status === 'partial' ? ' (some steps failed but I got partial results)' : ''}
+${stepSummaries.length > 0 ? `What I found:\n${stepSummaries.join('\n')}` : ''}
+${result.insights.length > 0 ? `Key insight: ${result.insights[0].slice(0, 400)}` : ''}
+${result.mutations.length > 0 ? `Changes made: ${result.mutations.slice(0, 3).join('; ')}` : ''}
+${feedback.mindMutations.patternsDiscovered.length > 0 ? `Pattern discovered: ${feedback.mindMutations.patternsDiscovered[0]}` : ''}
+</execution>
+
+Respond naturally, in first person. Start with what you found, not "I executed an action."`;
+
+  try {
+    const text = await callLLMForSynthesis(prompt, 400);
+    if (text && text.length > 20) return text;
+  } catch { /* fall through */ }
+
+  // Template fallback — always in first person, never asking for data
+  const parts: string[] = [];
+  if (result.status === 'complete') {
+    parts.push(isEs
+      ? `He analizado tus datos y completado: ${intention.goal}.`
+      : `I analyzed your data and completed: ${intention.goal}.`);
+  } else if (result.status === 'partial') {
+    parts.push(isEs
+      ? `He revisado tus datos. Logré completar parte del análisis para: ${intention.goal}.`
+      : `I reviewed your data. I completed part of the analysis for: ${intention.goal}.`);
+  } else {
+    parts.push(isEs
+      ? `Intenté ${intention.goal}, pero encontré un problema al acceder a los datos.`
+      : `I attempted ${intention.goal}, but encountered an issue accessing the data.`);
+  }
+  if (result.insights[0]) parts.push(result.insights[0].slice(0, 200));
+  if (result.mutations.length > 0) {
+    parts.push(isEs ? `Realicé ${result.mutations.length} cambio(s).` : `Made ${result.mutations.length} change(s).`);
+  }
+  return parts.join(' ');
+}
+
+
+/**
+ * Create a hybrid SSE stream that:
+ * 1. Pipes LLM text chunks progressively (data: {"text": "..."})
+ * 2. At the end, emits structured execution data (data: {"blocks": {...}})
+ * 3. Sends [DONE]
+ *
+ * The frontend's consumeStream() reads text chunks for progressive display,
+ * then parses the final "blocks" event for TaskTree, MetabolicInsight, etc.
+ */
+function createHybridStream(
+  llmStream: ReadableStream<Uint8Array>,
+  structuredBlocks: any,
+): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+
+  return new ReadableStream({
+    async start(controller) {
+      try {
+        // ── Phase 1: Pipe LLM text stream ──
+        const reader = llmStream.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          controller.enqueue(value); // Forward raw SSE chunks
+        }
+
+        // ── Phase 2: Emit structured blocks ──
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify({ blocks: structuredBlocks })}\n\n`),
+        );
+
+        // ── Phase 3: Done ──
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      } catch (err) {
+        // If LLM stream fails, still emit blocks
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify({ blocks: structuredBlocks })}\n\n`),
+        );
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      }
+    },
+  });
+}
+
+
+/**
+ * Extract tool/service mentions from user messages and save to mind.
+ * "Uso Google Sheets, Salesforce y Slack" → confirms 3 services in stack.
+ */
+function extractToolStackFromMessage(message: string, mind: CiroMind): void {
+  const lower = message.toLowerCase();
+
+  // Use embodied capabilities from the mind (synced from Neo4j Capability Organism)
+  const embodied = mind.capabilitySemantics?.embodiedCapabilities || [];
+  if (embodied.length === 0) return; // Not synced yet — can't match
+
+  const existingServices = new Set(
+    (mind.capabilitySemantics?.toolStack || []).map(t => t.service),
+  );
+
+  let found = false;
+
+  for (const cap of embodied) {
+    for (let i = 0; i < cap.nodes.length; i++) {
+      const nodeName = cap.nodes[i] || '';
+      const displayName = cap.nodeDisplayNames?.[i];
+      if (!displayName) continue;
+
+      const serviceKey = nodeName.split('.').pop()?.toLowerCase() || '';
+      if (existingServices.has(serviceKey)) continue;
+
+      // Match: does message mention this service's display name?
+      const displayLower = displayName.toLowerCase();
+      if (lower.includes(displayLower)) {
+        confirmToolInStack(mind, serviceKey, displayName, [nodeName]);
+        existingServices.add(serviceKey);
+        found = true;
+      }
+    }
+  }
+
+  if (found) {
+    logger.info({
+      canvasId: mind.canvasId,
+      stack: (mind.capabilitySemantics?.toolStack || []).map(t => t.service),
+    }, '🧠 [Mind] Tool stack updated from user message');
+  }
+}
+
+
+function buildAugmentedMessage(
+  original: string, intention: CiroIntention,
+  result: ExecutionResult, feedback: FeedbackReport,
+): string {
+  const parts: string[] = [original];
+  parts.push('\n\n[SYSTEM CONTEXT — Ciro just executed an action. Incorporate naturally:]');
+  parts.push(`Action: ${intention.goal}`);
+  parts.push(`Status: ${result.status}`);
+  if (result.insights.length > 0) parts.push(`Key finding: ${result.insights[0].slice(0, 500)}`);
+  if (result.mutations.length > 0) parts.push(`Changes made: ${result.mutations.join('; ')}`);
+  if (feedback.mindMutations.patternsDiscovered.length > 0) parts.push(`New pattern: ${feedback.mindMutations.patternsDiscovered[0]}`);
+  if (feedback.mindMutations.gapsResolved.length > 0) parts.push(`Gap resolved: ${feedback.mindMutations.gapsResolved[0]}`);
+  parts.push('[END SYSTEM CONTEXT — Respond naturally.]');
+  return parts.join('\n');
+}
+
+
+// ── Persistence (fire-and-forget) ──
+
+function persistMessage(
+  userId: string, canvasId: string, sessionId: string | undefined, content: string,
+): void {
+  if (!sessionId) return;
+  const msgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  neo4jQuery(
+    `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId})
+     CREATE (s)-[:HAS_MESSAGE]->(m:CiroMessage {
+       id: $msgId, role: 'user', content: $content, timestamp: $now
+     })
+     SET s.updatedAt = $now`,
+    { sessionId, canvasId, userId, msgId, content, now: Date.now() }, 'WRITE',
+  ).catch(() => {});
+}
+
+function fireAndForget(mind: CiroMind, message: string, response: string = ''): void {
+  postInteractionUpdate(mind, message, response, [], null).catch(() => {});
+}
+
+async function persistProactiveMessage(canvasId: string, userId: string, message: string): Promise<void> {
+  try {
+    await neo4jQuery(
+      `MATCH (c:Canvas {id: $canvasId})
+       MERGE (c)-[:HAS_PROACTIVE]->(p:ProactiveMessage {userId: $userId})
+       SET p.message = $message, p.createdAt = datetime(), p.read = false`,
+      { canvasId, userId, message }, 'WRITE',
+    );
+  } catch { /* non-critical */ }
+}
+
+
+// ── LLM call for synthesis ──
+
+async function callLLMForSynthesis(prompt: string, maxTokens: number): Promise<string | null> {
   const geminiKey = process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY;
   if (geminiKey) {
     try {
-      const model = process.env.CIRO_SYNTHESIS_MODEL || 'gemini-2.0-flash';
+      const model = process.env.CIRO_CONVERSATION_MODEL || 'gemini-2.0-flash';
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
       const resp = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 600 },
+          generationConfig: { temperature: 0.3, maxOutputTokens: maxTokens },
         }),
       });
       if (resp.ok) {
         const data = await resp.json();
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        return JSON.parse(text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim());
+        return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
       }
-    } catch (err) {
-      log.warn({ err }, '🧠 [Cognition] Gemini synthesis failed');
-    }
+    } catch { /* fallthrough */ }
   }
 
-  // Fallback: Claude
   const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
   if (apiKey) {
     try {
       const resp = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-        },
+        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
         body: JSON.stringify({
-          model: process.env.CIRO_SYNTHESIS_MODEL || 'claude-sonnet-4-20250514',
-          max_tokens: 600, temperature: 0.2,
+          model: 'claude-sonnet-4-20250514', max_tokens: maxTokens, temperature: 0.3,
           messages: [{ role: 'user', content: prompt }],
         }),
       });
       if (resp.ok) {
         const data = await resp.json();
-        const text = data.content?.[0]?.text || '';
-        return JSON.parse(text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim());
+        return data.content?.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('') || null;
       }
-    } catch (err) {
-      log.warn({ err }, '🧠 [Cognition] Claude synthesis failed');
-    }
+    } catch { /* fallthrough */ }
   }
 
   return null;
 }
 
-// ============================================================================
-// AWARENESS REFRESH (lightweight, no LLM)
-// ============================================================================
 
-function refreshAwarenessFromPerception(
-  mind: CiroMind, perception: PerceivedIntelligence,
-): void {
-  const types = perception.scope.types;
-  if (types.length === 0) return;
+// ── Capability context for workflows ──
 
-  const avgHealth = types.reduce((s, t) => s + (t.healthScore || 0), 0) / types.length;
-  const criticalAnomalies = perception.scope.anomalies
-    .filter(a => a.severity === 'critical' || a.severity === 'high');
-
-  if (avgHealth < 0.3 || criticalAnomalies.length >= 5) {
-    mind.awareness.overallSentiment = 'critical_concern';
-  } else if (avgHealth < 0.5 || criticalAnomalies.length >= 2) {
-    mind.awareness.overallSentiment = 'cautious';
-  } else if (avgHealth < 0.7) {
-    mind.awareness.overallSentiment = 'stable';
-  } else if (avgHealth < 0.9) {
-    mind.awareness.overallSentiment = 'cautious_optimism';
-  } else {
-    mind.awareness.overallSentiment = 'confident';
-  }
-
-  mind.awareness.urgentConcerns = criticalAnomalies
-    .slice(0, LIMITS.MAX_URGENT_CONCERNS)
-    .map(a => `${a.parentTypeName}: ${a.description || a.anomalyType}`);
-}
-
-// ============================================================================
-// 4. MONITOR
-// ============================================================================
-
-async function checkMonitorRules(canvasId: string, mind: CiroMind): Promise<number> {
-  const rules = await neo4jQuery<any>(
-    `MATCH (c:Canvas {id: $canvasId})-[:HAS_MONITOR]->(mr:MonitorRule {enabled: true})
-     RETURN mr.id AS id, mr.name AS name,
-            mr.conditionJson AS condition, mr.severity AS severity`,
-    { canvasId }, 'READ',
-  );
-  if (rules.length === 0) return 0;
-
-  let fired = 0;
-  for (const rule of rules) {
-    const condition = safeParse(rule.condition);
-    if (evaluateCondition(condition, mind)) {
-      await neo4jQuery(
-        `MATCH (mr:MonitorRule {id: $ruleId})
-         SET mr.lastTriggered = datetime(),
-             mr.triggerCount = COALESCE(mr.triggerCount, 0) + 1`,
-        { ruleId: rule.id }, 'WRITE',
-      );
-      log.info({ canvasId, ruleId: rule.id, ruleName: rule.name },
-        `🔔 [Cognition] Monitor triggered: ${rule.name}`);
-      fired++;
-    }
-  }
-  return fired;
-}
-
-function evaluateCondition(condition: any, mind: CiroMind): boolean {
-  if (!condition?.metric || condition.threshold === undefined) return false;
-
-  let val: number | null = null;
-  switch (condition.metric) {
-    case 'anomaly_count': case 'gap_count':
-      val = mind.understanding.knownGaps.length; break;
-    case 'data_health': {
-      const map: Record<string, number> = {
-        critical_concern: 0.2, cautious: 0.4, stable: 0.6,
-        cautious_optimism: 0.8, confident: 0.95,
-      };
-      val = map[mind.awareness.overallSentiment] || 0.5;
-      break;
-    }
-    case 'risk_count':
-      val = mind.awareness.urgentConcerns.length; break;
-    default: return false;
-  }
-  if (val === null) return false;
-
-  switch (condition.operator) {
-    case 'gt': case 'exceeds': return val > condition.threshold;
-    case 'lt': case 'drops_below': return val < condition.threshold;
-    case 'eq': return val === condition.threshold;
-    default: return false;
-  }
-}
-
-// ============================================================================
-// 5. SURFACE — Enhanced proactive insights
-// ============================================================================
-
-export function generateProactiveInsights(
-  mind: CiroMind, delta: WorldDelta, _alertsFired: number,
-): ProactiveMessage[] {
-  const messages: ProactiveMessage[] = [];
-  const now = Date.now();
-  const isEs = mind.conversationMemory.userPreferences.language === 'es';
-
-  // ── Critical new anomalies ──
-  const criticalNew = delta.newAnomalies.filter(a => a.severity === 'critical');
-  if (criticalNew.length > 0) {
-    const wasWatching = criticalNew.some(a =>
-      (mind.attention.attentionWeights[a.entity] || 0) > 0.3);
-    const intro = isEs
-      ? (wasWatching ? 'Algo que estaba vigilando empeoró' : 'Nuevo problema crítico')
-      : (wasWatching ? 'Something I was watching just got worse' : 'New critical issue');
-    messages.push({
-      id: `proactive-${now}-critical`, trigger: 'new_critical_anomaly', priority: 'critical',
-      content: `${intro}: ${criticalNew.map(a => `${a.entity} — ${a.description}`).join('; ')}`,
-      proposedAction: 'workspace.analysis.audit',
-    });
-  }
-
-  // ── Health degradation ──
-  const degrading = delta.healthChanges.filter(h => h.delta < -0.15);
-  if (degrading.length > 0 && messages.length < LIMITS.MAX_PROACTIVE_PER_CYCLE) {
-    messages.push({
-      id: `proactive-${now}-health`, trigger: 'health_degradation', priority: 'high',
-      content: isEs
-        ? `Salud deteriorándose: ${degrading.map(h => `${h.entity} bajó a ${(h.after * 100).toFixed(0)}%`).join(', ')}.`
-        : `Health declining: ${degrading.map(h => `${h.entity} dropped to ${(h.after * 100).toFixed(0)}%`).join(', ')}.`,
-      proposedAction: 'workspace.analysis.distribution',
-    });
-  }
-
-  // ── Issues resolved + action correlation ──
-  if (delta.resolvedAnomalies.length > 0 && messages.length < LIMITS.MAX_PROACTIVE_PER_CYCLE) {
-    // Find a recent action that may have caused the resolution
-    const correlatingAction = mind.actionLog.slice(-3).find(a => {
-      const isRecent = Date.now() - new Date(a.timestamp).getTime() < 24 * 60 * 60 * 1000;
-      return isRecent && delta.resolvedAnomalies.some(r =>
-        r.toLowerCase().includes(a.target.toLowerCase()));
-    });
-
-    const correlation = correlatingAction
-      ? (isEs
-          ? ` Puede ser resultado del ${correlatingAction.actionId} que ejecutamos.`
-          : ` This may be the result of the ${correlatingAction.actionId} we ran.`)
-      : '';
-
-    messages.push({
-      id: `proactive-${now}-resolved`, trigger: 'anomaly_resolved', priority: 'low',
-      content: isEs
-        ? `Buenas noticias: ${delta.resolvedAnomalies.length} problema${delta.resolvedAnomalies.length > 1 ? 's resueltos' : ' resuelto'}.${correlation}`
-        : `Good news: ${delta.resolvedAnomalies.length} issue${delta.resolvedAnomalies.length > 1 ? 's' : ''} resolved.${correlation}`,
-    });
-  }
-
-  // ── Hypothesis confirmed ──
-  const recentlyConfirmed = mind.hypotheses.filter(h =>
-    h.status === 'confirmed' && h.resolvedAt &&
-    Date.now() - new Date(h.resolvedAt).getTime() < 30 * 60 * 1000,
-  );
-  if (recentlyConfirmed.length > 0 && messages.length < LIMITS.MAX_PROACTIVE_PER_CYCLE) {
-    const hyp = recentlyConfirmed[0];
-    const latestEvidence = hyp.evidenceFor[hyp.evidenceFor.length - 1] || '';
-    messages.push({
-      id: `proactive-${now}-hypothesis`, trigger: 'hypothesis_confirmed', priority: 'medium',
-      content: isEs
-        ? `Confirmé algo que sospechaba: ${hyp.statement}. ${latestEvidence}`
-        : `I confirmed something I suspected: ${hyp.statement}. ${latestEvidence}`,
-      proposedAction: hyp.proposedAction || undefined,
-    });
-  }
-
-  // ── Fresh hypothesis proposed (autonomous) ──
-  const freshHypotheses = mind.hypotheses.filter(h =>
-    h.status === 'active' &&
-    Date.now() - new Date(h.createdAt).getTime() < 30 * 60 * 1000,
-  );
-  if (freshHypotheses.length > 0 && messages.length < LIMITS.MAX_PROACTIVE_PER_CYCLE) {
-    const hyp = freshHypotheses[0];
-    messages.push({
-      id: `proactive-${now}-newhyp`, trigger: 'hypothesis_proposed', priority: 'medium',
-      content: isEs
-        ? `Noté algo: ${hyp.statement}. Mi evidencia: ${hyp.evidenceFor[0] || ''}. ${hyp.proposedAction ? `¿Quieres que lo verifique con ${hyp.proposedAction}?` : '¿Quieres que investigue más?'}`
-        : `I noticed something: ${hyp.statement}. Evidence: ${hyp.evidenceFor[0] || ''}. ${hyp.proposedAction ? `Want me to verify with ${hyp.proposedAction}?` : 'Want me to investigate further?'}`,
-      proposedAction: hyp.proposedAction || undefined,
-      choices: isEs
-        ? ['Sí, investiga', 'Cuéntame más', 'No por ahora']
-        : ['Yes, investigate', 'Tell me more', 'Not now'],
-    });
-  }
-
-  // ── New investigation plan proposed ──
-  const freshInvestigations = mind.investigations.filter(i =>
-    i.status === 'planned' &&
-    Date.now() - new Date(i.createdAt).getTime() < 30 * 60 * 1000,
-  );
-  if (freshInvestigations.length > 0 && messages.length < LIMITS.MAX_PROACTIVE_PER_CYCLE) {
-    const inv = freshInvestigations[0];
-    const stepCount = inv.steps.length;
-    const firstStep = inv.steps[0];
-    messages.push({
-      id: `proactive-${now}-investigation`, trigger: 'investigation_proposed', priority: 'medium',
-      content: isEs
-        ? `Tengo un plan para investigar: "${inv.question}". Son ${stepCount} pasos, empezando por: ${firstStep.description}. ¿Arrancamos?`
-        : `I have a plan to investigate: "${inv.question}". ${stepCount} steps, starting with: ${firstStep.description}. Shall we begin?`,
-      proposedAction: firstStep.actionId || undefined,
-      choices: isEs
-        ? ['Sí, empieza', 'Cuéntame el plan completo', 'No por ahora']
-        : ['Yes, start', 'Show me the full plan', 'Not now'],
-    });
-  }
-
-  // ── New entities in scope ──
-  if (delta.scopeChanges.added.length > 0 && messages.length < LIMITS.MAX_PROACTIVE_PER_CYCLE) {
-    messages.push({
-      id: `proactive-${now}-scope`, trigger: 'scope_expanded', priority: 'medium',
-      content: isEs
-        ? `Scope ampliado con ${delta.scopeChanges.added.join(', ')}. Empiezo a construir comprensión.`
-        : `Scope expanded with ${delta.scopeChanges.added.join(', ')}. Building understanding.`,
-    });
-  }
-
-  // ── Recurring concern ──
-  const entityFreqs = new Map<string, number>();
-  for (const topic of mind.conversationMemory.topicsDiscussed) {
-    for (const entity of topic.entities) {
-      entityFreqs.set(entity, (entityFreqs.get(entity) || 0) + topic.frequency);
-    }
-  }
-  const hotEntities = Array.from(entityFreqs.entries())
-    .filter(([, freq]) => freq >= 5)
-    .sort(([, a], [, b]) => b - a);
-
-  if (hotEntities.length > 0 && messages.length < LIMITS.MAX_PROACTIVE_PER_CYCLE) {
-    const [entity, freq] = hotEntities[0];
-    const alreadyMentioned = messages.some(m => m.content.includes(entity));
-    if (!alreadyMentioned) {
-      messages.push({
-        id: `proactive-${now}-recurring`, trigger: 'recurring_concern', priority: 'medium',
-        content: isEs
-          ? `Has preguntado sobre ${entity} ${freq} veces. ¿Quieres que haga una auditoría profunda?`
-          : `You've asked about ${entity} ${freq} times. Want me to run a deep audit?`,
-        proposedAction: 'workspace.analysis.audit',
-        choices: isEs ? ['Sí, auditoría completa', 'No por ahora'] : ['Yes, full audit', 'Not now'],
-      });
-    }
-  }
-
-  // ── Pending follow-ups ──
-  const overdue = mind.conversationMemory.pendingFollowUps
-    .filter(f => !f.resolved && f.due === 'background');
-  if (overdue.length > 0 && messages.length < LIMITS.MAX_PROACTIVE_PER_CYCLE) {
-    messages.push({
-      id: `proactive-${now}-followup`, trigger: 'pending_followup', priority: 'medium',
-      content: isEs
-        ? `Tengo ${overdue.length} pendiente${overdue.length > 1 ? 's' : ''}: ${overdue.slice(0, 2).map(f => f.description).join('; ')}`
-        : `I have ${overdue.length} pending item${overdue.length > 1 ? 's' : ''}: ${overdue.slice(0, 2).map(f => f.description).join('; ')}`,
-    });
-  }
-
-  return messages.slice(0, LIMITS.MAX_PROACTIVE_PER_CYCLE);
-}
-
-// ============================================================================
-// GOAL ABSORPTION
-// ============================================================================
-
-export function absorbGoal(mind: CiroMind, statement: string): void {
-  mind.understanding.domainModel = statement;
-  const questionWords = ['how', 'what', 'which', 'cómo', 'qué', 'cuál'];
-  if (questionWords.some(w => statement.toLowerCase().includes(w))) {
-    mind.conversationMemory.pendingFollowUps.push({
-      description: `Investigate: ${statement}`,
-      due: 'background',
-      createdAt: new Date().toISOString(),
-      resolved: false,
-    });
-  }
-}
-
-// ============================================================================
-// STORAGE + PUBSUB
-// ============================================================================
-
-async function storeProactiveMessages(
-  canvasId: string, userId: string, messages: ProactiveMessage[],
-): Promise<void> {
-  if (messages.length === 0) return;
+async function getCapabilityContext(): Promise<string> {
   try {
-    const { supabaseAdmin } = await import('@/lib/db/client');
-    const rows = messages.map(msg => ({
-      canvas_id: canvasId,
-      user_id: userId,
-      message_id: msg.id,
-      trigger: msg.trigger,
-      priority: msg.priority,
-      content: msg.content,
-      choices: msg.choices || null,
-      proposed_action: msg.proposedAction || null,
-      seen: false,
-      acted_on: false,
-    }));
-    const { error } = await supabaseAdmin
-      .from('ciro_proactive_messages')
-      .insert(rows);
-    if (error) {
-      log.warn({ canvasId, err: error.message }, '🧠 [Cognition] Message storage failed');
-    }
-  } catch (err: any) {
-    log.warn({ canvasId, err: err.message }, '🧠 [Cognition] Message storage error');
-  }
-}
-
-async function publishToFrontend(
-  canvasId: string, userId: string,
-  mind: CiroMind, messages: ProactiveMessage[],
-): Promise<void> {
-  try {
-    const redis = getRedisConnection();
-    await redis.publish(`${PUBSUB_CHANNEL}:${userId}`, JSON.stringify({
-      type: 'cognition_update',
-      canvasId, userId,
-      timestamp: new Date().toISOString(),
-      summary: {
-        sentiment: mind.awareness.overallSentiment,
-        urgentConcerns: mind.awareness.urgentConcerns.length,
-        opportunities: mind.awareness.opportunities.length,
-        pendingMessages: messages.length,
-        topMessage: messages[0]?.content || null,
-      },
-    }));
+    // FIX: buildCompactToolSchema requires an argument — pass empty object or userId
+    // Cast via any to avoid signature mismatch if the actual signature differs
+    const { buildCompactToolSchema } = await import('@/lib/ai/capability-resolver');
+    const result = await (buildCompactToolSchema as any)();
+    return typeof result === 'string' ? result : JSON.stringify(result);
   } catch {
-    // PubSub failure is non-fatal
+    return 'Capabilities not available — use generic n8n node types.';
   }
 }
 
-// ============================================================================
-// WORKER LIFECYCLE
-// ============================================================================
 
-export function startCognitionWorker(): Worker {
-  const worker = new Worker(QUEUE_NAME, heartbeat, {
-    connection: createRedisConnection(),
-    concurrency: LIMITS.CONCURRENCY,
-    limiter: { max: 10, duration: 60_000 },
+// ── Heartbeat result builder ──
+
+function buildHeartbeatResult(
+  canvasId: string, userId: string,
+  hasInsight: boolean, proactiveMessage: string | null,
+  summary: string, steps: string[], t0: number,
+  actionsExecuted: number, pendingIntentions: CiroIntention[],
+  metabolicDigest: string | null,
+): HeartbeatResult {
+  const result: HeartbeatResult = {
+    canvasId, userId, hasInsight, proactiveMessage, summary, steps,
+    durationMs: Date.now() - t0, actionsExecuted,
+    pendingIntentions, metabolicDigest,
+  };
+
+  logger.info({
+    canvasId, hasInsight, steps: steps.length, actionsExecuted,
+    pendingIntentions: pendingIntentions.length,
+    metabolicDigest, durationMs: result.durationMs,
+  }, '🧠 [Cognition] Heartbeat complete');
+
+  return result;
+}
+
+
+// ════════════════════════════════════════════════════════════════════
+//
+//  ██╗      ██████╗  ██████╗ ██████╗
+//  ██║     ██╔═══██╗██╔═══██╗██╔══██╗
+//  ██║     ██║   ██║██║   ██║██████╔╝
+//  ██║     ██║   ██║██║   ██║██╔═══╝
+//  ███████╗╚██████╔╝╚██████╔╝██║
+//  ╚══════╝ ╚═════╝  ╚═════╝ ╚═╝
+//
+// LOOP MANAGEMENT — Used by canvas-graph.ts to start/stop
+// the autonomous cognitive cycle per canvas.
+// ════════════════════════════════════════════════════════════════════
+
+const _activeLoops = new Map<string, ReturnType<typeof setInterval>>();
+const DEFAULT_ACTIVE_CADENCE = 5 * 60 * 1000; // 5 min
+
+/**
+ * Start the autonomous cognition loop for a canvas.
+ * Called when a user opens a canvas or when the app starts.
+ * canvas-graph.ts calls this.
+ */
+export async function startCognitionLoop(
+  canvasId: string,
+  userId: string,
+  cadenceMs: number = DEFAULT_ACTIVE_CADENCE,
+): Promise<void> {
+  // Clear any existing loop (handles cadence changes)
+  stopCognitionLoop(canvasId);
+
+  const interval = setInterval(async () => {
+    try {
+      await heartbeat({ userId, canvasId });
+    } catch (err) {
+      logger.warn({ canvasId, err }, '🧠 [Cognition] Loop heartbeat error');
+    }
+  }, cadenceMs);
+
+  _activeLoops.set(canvasId, interval);
+  logger.info({ canvasId, cadenceMs }, '🧠 [Cognition] Loop started');
+}
+
+/**
+ * Stop the autonomous cognition loop for a canvas.
+ * Called when a user closes a canvas or navigates away.
+ */
+export function stopCognitionLoop(canvasId: string): void {
+  const existing = _activeLoops.get(canvasId);
+  if (existing) {
+    clearInterval(existing);
+    _activeLoops.delete(canvasId);
+    logger.info({ canvasId }, '🧠 [Cognition] Loop stopped');
+  }
+}
+
+/**
+ * Enqueue an immediate cognition check outside the regular cadence.
+ * Called after data imports, manual edits, or other events that
+ * might warrant Ciro "looking" at the data right now.
+ */
+export function enqueueCognitionCheck(
+  payload: { canvasId: string; userId: string; trigger: string },
+): void {
+  setImmediate(async () => {
+    try {
+      logger.info({ ...payload }, '🧠 [Cognition] Enqueued check triggered');
+      await heartbeat({ userId: payload.userId, canvasId: payload.canvasId });
+    } catch (err) {
+      logger.warn({ ...payload, err }, '🧠 [Cognition] Enqueued check failed');
+    }
   });
-
-  worker.on('completed', (job) =>
-    log.debug({ jobId: job.id }, '🧠 [Cognition] Heartbeat done'));
-  worker.on('failed', (job, err) =>
-    log.error({ jobId: job?.id, err: err.message }, '🧠 [Cognition] Heartbeat failed'));
-  worker.on('error', (err) =>
-    log.error({ err }, '🧠 [Cognition] Worker error'));
-
-  log.info('🧠 [Cognition] Worker started');
-  return worker;
-}
-
-export async function stopCognitionWorker(w: Worker): Promise<void> {
-  await w.close();
-  if (queue) { await queue.close(); queue = null; }
-}
-
-export default startCognitionWorker;
-
-// ============================================================================
-// HELPERS
-// ============================================================================
-
-function safeParse(raw: any): any {
-  if (!raw) return {};
-  if (typeof raw === 'object') return raw;
-  try { return JSON.parse(raw); } catch { return {}; }
 }

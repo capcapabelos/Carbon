@@ -31,7 +31,7 @@
 
 import { getNeo4jSession, neo4jQuery } from '@/lib/db/neo4j';
 import { logger } from '@/lib/logger';
-import { initializeMind, loadOrInitMind, deleteMind } from '@/lib/ai/ciro-mind';
+import { initializeMind, loadOrInitMind } from '@/lib/ai/ciro-mind';
 
 // ============================================================================
 // TYPES (unchanged)
@@ -249,7 +249,7 @@ export async function materializeCanvas(
       ...scope.focusTypes.map(t => ({ name: t.name, role: 'focus' as const })),
       ...scope.contextTypes.map(t => ({ name: t.name, role: 'context' as const })),
     ];
-    await initializeMind(canvasId, userId, seedEntities);
+   await initializeMind(canvasId, userId);
   } catch (err) {
     logger.warn({ canvasId, err }, '🧠 [Mind] Init failed — canvas still operational');
   }

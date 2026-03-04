@@ -192,7 +192,7 @@ function OrchestratorOverlay({
   // Dynamic import to avoid breaking when context not available
   let ctx: any = null;
   try {
-    const { useWorkflowValidation } = require('../context/WorkflowValidationContext');
+    const { useWorkflowValidation } = require('@/components/dashboard/canvas/context/WorkflowValidationContext');
     ctx = useWorkflowValidation();
   } catch {
     return null; // Context not available — silent fallback
