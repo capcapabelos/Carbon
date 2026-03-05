@@ -218,7 +218,17 @@ export default function WorkflowsTab() {
   const isNewlyCreated = useRef(false);
 
   // ── 🧬 Canvas Organism State ──
-  const [canvasId, setCanvasId] = useState<string | null>(null);
+ const [canvasId, setCanvasIdRaw] = useState<string | null>(null);
+
+// Guard against BSON Long objects ({low, high}) from MongoDB
+const setCanvasId = useCallback((val: any) => {
+  if (val == null) { setCanvasIdRaw(null); return; }
+  if (typeof val === 'object' && 'low' in val && 'high' in val) {
+    setCanvasIdRaw(String(val));
+  } else {
+    setCanvasIdRaw(typeof val === 'string' ? val : String(val));
+  }
+}, []);
   const [canvasPulse, setCanvasPulse] = useState<{
     health: number;
     risk: number;

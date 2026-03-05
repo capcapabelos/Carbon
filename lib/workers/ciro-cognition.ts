@@ -1,70 +1,14 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/workers/ciro-cognition.ts — Central Orchestrator v5.0
+// lib/workers/ciro-cognition.ts — Central Orchestrator v5.1
 // ═══════════════════════════════════════════════════════════════════
 //
+// v5.1: Snippet-aware cognition.
+//   - think() accepts snippetContext and propagates to agent
+//   - thinkAndAct() propagates snippetContext through closed loop
+//   - Perception scoped by snippet focusEntities when available
+//   - heartbeat() can evolve snippet structure on discoveries
+//
 // THIS IS CIRO'S BRAIN. Every cognitive operation goes through here.
-//
-// The API route (ciro-route.ts) is a thin HTTP adapter:
-//   HTTP request → cognition method → HTTP response
-//
-// ARCHITECTURE:
-//
-//   ┌─────────────────────────────────────────────────────────┐
-//   │                   ciro-route.ts                         │
-//   │           (HTTP adapter — translates verbs)             │
-//   └───────────────────────┬─────────────────────────────────┘
-//                           │
-//                           ▼
-//   ┌─────────────────────────────────────────────────────────┐
-//   │              ciro-cognition.ts (THIS FILE)              │
-//   │                                                         │
-//   │  ┌──────────┐  ┌──────────┐  ┌──────────────────────┐  │
-//   │  │  think() │  │heartbeat│  │  executeIntention()  │  │
-//   │  │ reactive │  │autonomic│  │  approve/reject/etc  │  │
-//   │  └────┬─────┘  └────┬────┘  └──────────┬───────────┘  │
-//   │       │             │                   │              │
-//   │       ▼             ▼                   ▼              │
-//   │  ┌─────────────────────────────────────────────────┐   │
-//   │  │           SHARED COGNITIVE PIPELINE             │   │
-//   │  │  perceive → intend → compose → execute →       │   │
-//   │  │  integrate → metabolize → surface              │   │
-//   │  └─────────────────────────────────────────────────┘   │
-//   └───────────────────────┬─────────────────────────────────┘
-//                           │
-//           ┌───────────────┼───────────────┐
-//           ▼               ▼               ▼
-//     ciro-mind.ts   ciro-perception.ts   ciro-agent.ts
-//     ciro-intentions.ts   ciro-composer.ts
-//     ciro-executor.ts   ciro-feedback.ts
-//     ciro-context.ts
-//
-// PUBLIC API (what the route calls):
-//
-//   REACTIVE (user-triggered):
-//     think(p)                → Process user message → stream | JSON
-//     getMindState(p)         → Return current mind for UI
-//     getProactiveMessages(p) → Return pending proactive messages
-//
-//   ACTIONS (user-approved):
-//     approveIntention(p)     → Execute a proposed intention
-//     rejectIntention(p)      → Reject a proposed intention
-//     rollbackAction(p)       → Undo a completed action
-//     executeIntention(p)     → Trigger a proactive intention now
-//
-//   INVESTIGATION:
-//     continueInvestigation(p) → Advance an investigation step
-//     actOnHypothesis(p)       → Verify or explore a hypothesis
-//     expandScope(p)           → Extend perception to new entity type
-//
-//   SESSIONS:
-//     getHistory(p)           → Load session messages
-//     listSessions(p)         → List conversations
-//     createSession(p)        → New conversation
-//     deleteSession(p)        → Delete conversation
-//     renameSession(p)        → Rename conversation
-//
-//   AUTONOMOUS:
-//     heartbeat(p)            → Background cognitive cycle
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -103,6 +47,7 @@ import {
   extractGoal,
   type AgentContext,
   type CiroIntent,
+  type SnippetContext,
 } from '@/lib/ai/ciro-agent';
 
 // ── Intentions ──
@@ -122,13 +67,11 @@ import { integrateResults, type FeedbackReport } from '@/lib/ai/ciro-feedback';
 // TYPES
 // ════════════════════════════════════════════════════════════════════
 
-/** Common params every method receives (from route) */
 export interface CiroParams {
   userId: string;
   canvasId: string;
 }
 
-/** Result of think() — either a stream for the route to return, or structured JSON */
 export interface ThinkResult {
   type: 'stream' | 'json';
   stream?: ReadableStream<Uint8Array>;
@@ -138,7 +81,6 @@ export interface ThinkResult {
   meta: Record<string, string>;
 }
 
-/** Result of autonomous heartbeat */
 export interface HeartbeatResult {
   canvasId: string;
   userId: string;
@@ -152,7 +94,6 @@ export interface HeartbeatResult {
   metabolicDigest: string | null;
 }
 
-/** Result of any action execution (approve, executeIntention, etc.) */
 export interface ActionResult {
   success: boolean;
   status: string;
@@ -164,7 +105,7 @@ export interface ActionResult {
     patternsDiscovered: string[];
     gapsResolved: string[];
   };
-  [key: string]: any; // allow extra fields per action type
+  [key: string]: any;
 }
 
 
@@ -187,32 +128,13 @@ interface DiffResult {
 
 
 // ════════════════════════════════════════════════════════════════════
-//
-//  ██████╗ ███████╗ █████╗  ██████╗████████╗██╗██╗   ██╗███████╗
-//  ██╔══██╗██╔════╝██╔══██╗██╔════╝╚══██╔══╝██║██║   ██║██╔════╝
-//  ██████╔╝█████╗  ███████║██║        ██║   ██║██║   ██║█████╗
-//  ██╔══██╗██╔══╝  ██╔══██║██║        ██║   ██║╚██╗ ██╔╝██╔══╝
-//  ██║  ██║███████╗██║  ██║╚██████╗   ██║   ██║ ╚████╔╝ ███████╗
-//  ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝ ╚═════╝   ╚═╝   ╚═╝  ╚═══╝ ╚══════╝
-//
-// ════════════════════════════════════════════════════════════════════
-
-
-// ────────────────────────────────────────────────────────────────────
 // 1. THINK — Process a user message (the main reactive flow)
-// ────────────────────────────────────────────────────────────────────
 //
-// This is what happens when the user sends a chat message.
-// classifyIntent is used as a lightweight pre-filter:
-//   - greetings/questions → stream immediately (fast path)
-//   - action requests → full closed loop (6-phase)
-//   - workflow creation → specialized generator
-//   - goal setting → update mind + stream
-//
-// In the future, the LLM should decide via tool_use, making
-// classifyIntent unnecessary. For now it prevents the closed loop
-// from firing on "hola qué tal".
-// ────────────────────────────────────────────────────────────────────
+// v5.1: Accepts snippetContext. When present:
+//   - Perception is focused on snippet's entities (not full scope)
+//   - Agent receives snippet awareness for system prompt enrichment
+//   - Introduction messages are routed to conversation stream directly
+// ════════════════════════════════════════════════════════════════════
 
 export async function think(
   params: CiroParams & {
@@ -220,24 +142,29 @@ export async function think(
     sessionId?: string;
     conversationHistory?: any[];
     existingWorkflow?: any;
+    /** v5.1: Snippet context for snippet-aware responses */
+    snippetContext?: SnippetContext;
   },
 ): Promise<ThinkResult> {
-  const { userId, canvasId, message, sessionId, conversationHistory = [], existingWorkflow } = params;
+  const {
+    userId, canvasId, message, sessionId,
+    conversationHistory = [], existingWorkflow,
+    snippetContext,
+  } = params;
 
   // ── Load mind ──
   const mind = await loadMind(canvasId, userId);
 
-  // ── Perceive ──
-  const perception = await safePerceive(userId, canvasId, message, mind);
+  // ── Perceive (snippet-scoped when context available) ──
+  const perception = await safePerceive(userId, canvasId, message, mind, snippetContext);
 
-  // ── Embody: discover user's tool stack from data patterns ──
-  // FIX: stackDiscovery is now typed as optional on PerceivedIntelligence
+  // ── Embody: discover tool stack ──
   if (perception?.stackDiscovery) {
     const { typeNames, fieldNames } = perception.stackDiscovery;
     inferToolStackFromData(mind, typeNames, fieldNames);
   }
 
-  // ── Sync capabilities into mind (lazy, max 1x/hour) ──
+  // ── Sync capabilities ──
   await syncCapabilitiesToMind(mind);
 
   // ── Build world context ──
@@ -247,12 +174,17 @@ export async function think(
 
   // ── Classify ──
   const intent = classifyIntent(message, mind);
-  logger.info({ canvasId, intent }, '🧠 [Think] Intent classified');
+  logger.info({
+    canvasId, intent,
+    snippet: snippetContext?.snippetName || null,
+    isIntro: snippetContext?.isIntroduction || false,
+  }, '🧠 [Think] Intent classified');
 
-  // ── Agent context ──
+  // ── Agent context (v5.1: includes snippetContext) ──
   const ctx: AgentContext = {
     userId, canvasId, message, mind, perception,
     worldContext, conversationHistory,
+    snippetContext,
   };
 
   switch (intent) {
@@ -260,16 +192,24 @@ export async function think(
     // ── CONVERSATION (fast path) ──
     case 'data_question':
     case 'general_chat': {
-      // ── Extract tool stack from user messages ──
-      // "Uso Google Sheets y Salesforce" → save to mind
       extractToolStackFromMessage(message, mind);
 
       const stream = streamConversation(ctx);
-      persistMessage(userId, canvasId, sessionId, message);
+
+      // For introductions, don't persist the hidden prompt as a user message
+      if (!snippetContext?.isIntroduction) {
+        persistMessage(userId, canvasId, sessionId, message);
+      }
+
       fireAndForget(mind, message);
+
       return {
         type: 'stream', stream, intent,
-        meta: { 'X-Ciro-Intent': intent },
+        meta: {
+          'X-Ciro-Intent': intent,
+          ...(snippetContext?.isIntroduction ? { 'X-Ciro-Introduction': 'true' } : {}),
+          ...(snippetContext?.snippetId ? { 'X-Ciro-SnippetId': snippetContext.snippetId } : {}),
+        },
       };
     }
 
@@ -294,7 +234,6 @@ export async function think(
       }
       fireAndForget(mind, message, 'Generated workflow');
 
-      // Build descriptive content
       const nodes = workflowArtifact.nodes || [];
       const isEs = /[a-záéíóúñ]/i.test(message);
       const nodeList = nodes.map((n: any, i: number) =>
@@ -306,11 +245,7 @@ export async function think(
 
       return {
         type: 'json', intent,
-        json: {
-          success: true, intent,
-          content,
-          workflowArtifact,
-        },
+        json: { success: true, intent, content, workflowArtifact },
         meta: {},
       };
     }
@@ -345,10 +280,7 @@ export async function think(
               nodeResults: modNodes.map((n: any, i: number) => ({
                 nodeName: n.name || `Step ${i + 1}`,
                 name: n.name || `Step ${i + 1}`,
-                strategy: 'twin',
-                success: true,
-                skipped: false,
-                durationMs: 0,
+                strategy: 'twin', success: true, skipped: false, durationMs: 0,
               })),
               pipelineDurationMs: 0,
             },
@@ -383,7 +315,8 @@ export async function think(
 
 
 // ────────────────────────────────────────────────────────────────────
-// THINK AND ACT — The 6-phase closed loop (called from think())
+// THINK AND ACT — The 6-phase closed loop
+// v5.1: Propagates snippetContext through the entire loop
 // ────────────────────────────────────────────────────────────────────
 
 async function thinkAndAct(
@@ -400,13 +333,12 @@ async function thinkAndAct(
   logger.info({ canvasId, id: intention.id, cat: intention.category, auto: intention.autonomy }, '🧠 [Act] Intention');
 
   // ── COMPOSE ──
-  // FIX: composeAction expects PerceivedIntelligence, pass null-safe via cast
   intention.status = 'composing';
   const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
 
   // ── Needs clarification? ──
-  // FIX: needsClarification doesn't exist on ComposedAction — check via cast
   if ((action as any).needsClarification) {
+    // v5.1: propagate snippetContext so clarification response is snippet-aware
     const stream = streamConversation({
       ...ctx,
       message: message + `\n\n[SYSTEM: Ciro needs clarification. Plan: ${action.steps.length} steps, risk "${action.risk}". Ask user for details.]`,
@@ -424,8 +356,7 @@ async function thinkAndAct(
     return {
       type: 'json', intent: 'action_proposal',
       json: {
-        success: true,
-        intent: 'action_proposal',
+        success: true, intent: 'action_proposal',
         content: `I've designed an action plan for: ${intention.goal}`,
         actionId: action.id,
         intention: { id: intention.id, goal: intention.goal, autonomy: intention.autonomy },
@@ -446,8 +377,7 @@ async function thinkAndAct(
     return {
       type: 'json', intent: 'action_approval_required',
       json: {
-        success: true,
-        intent: 'action_approval_required',
+        success: true, intent: 'action_approval_required',
         content: `Before I proceed with "${intention.goal}", I need your approval.`,
         actionId: action.id,
         approval: {
@@ -469,26 +399,25 @@ async function thinkAndAct(
   const feedback = integrateResults(mind, intention, result, perception);
   intention.status = result.status === 'failed' ? 'abandoned' : 'complete';
 
-  // ── METABOLIZE (post-action learning) ──
+  // ── METABOLIZE ──
   metabolize(mind, 1);
 
   await saveMind(mind);
-  persistMessage(userId, canvasId, sessionId, message);
 
-  // ── HYBRID SSE: Stream narrative text → then structured blocks ──
-  // The frontend sees text appearing progressively (good UX),
-  // then structured blocks (TaskTree, MetabolicInsight) arrive at the end.
+  // Don't persist hidden introduction prompts
+  if (!ctx.snippetContext?.isIntroduction) {
+    persistMessage(userId, canvasId, sessionId, message);
+  }
 
+  // ── HYBRID SSE STREAM ──
   const augmented = buildAugmentedMessage(message, intention, result, feedback);
+  // v5.1: Propagate snippetContext to the narrative stream
   const llmStream = streamConversation({ ...ctx, message: augmented });
 
-  // FIX: healthReport/enrichmentOutput/transformationOutput/workflowOutput don't exist
-  // on ExecutionResult — extract them from stepResults instead
   const workflowStepOutput = result.stepResults.find(s => s.type === 'workflow_trigger' && s.status === 'success')?.output;
   const enrichmentStepOutput = result.stepResults.find(s => s.type === 'external_enrichment' && s.status === 'success')?.output;
   const transformationStepOutput = result.stepResults.find(s => s.type === 'data_transformation' && s.status === 'success')?.output;
 
-  // Build structured blocks to append after stream completes
   const structuredBlocks = {
     executionResult: {
       status: result.status,
@@ -514,7 +443,6 @@ async function thinkAndAct(
     },
   };
 
-  // Wrap: pipe LLM stream, then append structured data as final SSE event
   const hybridStream = createHybridStream(llmStream, structuredBlocks);
 
   return {
@@ -526,14 +454,14 @@ async function thinkAndAct(
       'X-Ciro-ActionStatus': result.status,
       'X-Ciro-Mutations': String(result.mutations.length),
       'X-Ciro-ExecutionResult': 'true',
+      ...(ctx.snippetContext?.snippetId ? { 'X-Ciro-SnippetId': ctx.snippetContext.snippetId } : {}),
     },
   };
 }
 
 
-
 // ────────────────────────────────────────────────────────────────────
-// 2. GET MIND STATE — UI polling (every 20s)
+// 2. GET MIND STATE
 // ────────────────────────────────────────────────────────────────────
 
 export async function getMindState(params: CiroParams): Promise<{
@@ -544,11 +472,9 @@ export async function getMindState(params: CiroParams): Promise<{
   const { userId, canvasId } = params;
   const mind = await loadMind(canvasId, userId);
 
-  // Run passive intention emergence
   let emergent: CiroIntention[] = [];
   try {
     const perception = await perceive(userId, canvasId, '', mind, null);
-    // FIX: emergeIntentions requires non-null perception — guard before calling
     if (perception) {
       emergent = emergeIntentions(mind, perception);
       if (emergent.length > 0) {
@@ -564,7 +490,6 @@ export async function getMindState(params: CiroParams): Promise<{
       attention: mind.attention || { primaryEntity: null, attentionWeights: {}, recentEntities: [], topicTracking: [] },
       understanding: {
         domainModel: mind.understanding?.domainModel || '',
-        // FIX: correct field names are knownPatterns and knownGaps (not patterns/gaps)
         patterns: (mind.understanding?.knownPatterns || []).slice(0, 10),
         gaps: (mind.understanding?.knownGaps || []).slice(0, 10),
       },
@@ -596,7 +521,6 @@ export async function getProactiveMessages(params: CiroParams): Promise<{
   const { userId, canvasId } = params;
   const mind = await loadMind(canvasId, userId);
 
-  // FIX: i.source is IntentionSource (object), not a string — use source.type
   const proactives = (mind.intentions || [])
     .filter((i: CiroIntention) => i.status === 'proposed' && i.source?.type === 'user_request')
     .slice(0, 5)
@@ -617,20 +541,8 @@ export async function getProactiveMessages(params: CiroParams): Promise<{
 
 
 // ════════════════════════════════════════════════════════════════════
-//
-//   █████╗  ██████╗████████╗██╗ ██████╗ ███╗   ██╗███████╗
-//  ██╔══██╗██╔════╝╚══██╔══╝██║██╔═══██╗████╗  ██║██╔════╝
-//  ███████║██║        ██║   ██║██║   ██║██╔██╗ ██║███████╗
-//  ██╔══██║██║        ██║   ██║██║   ██║██║╚██╗██║╚════██║
-//  ██║  ██║╚██████╗   ██║   ██║╚██████╔╝██║ ╚████║███████║
-//  ╚═╝  ╚═╝ ╚═════╝   ╚═╝   ╚═╝ ╚═════╝ ╚═╝  ╚═══╝╚══════╝
-//
+// ACTIONS: approve, reject, rollback, execute, investigate, hypothesis, scope
 // ════════════════════════════════════════════════════════════════════
-
-
-// ────────────────────────────────────────────────────────────────────
-// 4. APPROVE INTENTION
-// ────────────────────────────────────────────────────────────────────
 
 export async function approveIntention(
   params: CiroParams & { intentionId: string; stepId?: string },
@@ -642,16 +554,12 @@ export async function approveIntention(
   if (!intention) return { success: false, status: 'not_found' };
   if (intention.status !== 'proposed') return { success: false, status: 'not_proposed', current: intention.status };
 
-  // Fresh perception (world may have changed since proposal)
   const perception = await perceive(userId, canvasId, '', mind, null);
 
-  // Compose → Execute → Integrate → Metabolize
   intention.status = 'composing';
   const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
-
   intention.status = 'executing';
   const result = await executeAction(action, intention, mind, userId, canvasId);
-
   const feedback = integrateResults(mind, intention, result, perception);
   intention.status = result.status === 'failed' ? 'abandoned' : 'complete';
 
@@ -659,12 +567,8 @@ export async function approveIntention(
   await saveMind(mind);
 
   return {
-    success: true,
-    status: result.status,
-    summary: result.summary,
-    mutations: result.mutations,
-    insights: result.insights,
-    executionResult: true,
+    success: true, status: result.status, summary: result.summary,
+    mutations: result.mutations, insights: result.insights, executionResult: true,
     feedback: {
       narrative: feedback.narrative,
       patternsDiscovered: feedback.mindMutations.patternsDiscovered,
@@ -673,45 +577,28 @@ export async function approveIntention(
   };
 }
 
-
-// ────────────────────────────────────────────────────────────────────
-// 5. REJECT INTENTION
-// ────────────────────────────────────────────────────────────────────
-
 export async function rejectIntention(
   params: CiroParams & { intentionId: string; reason?: string },
 ): Promise<ActionResult> {
   const { userId, canvasId, intentionId, reason } = params;
   const mind = await loadMind(canvasId, userId);
-
   const intention = mind.intentions.find((i: CiroIntention) => i.id === intentionId);
   if (!intention) return { success: false, status: 'not_found' };
-
   intention.status = 'abandoned';
   (intention as any).rejectedAt = Date.now();
   (intention as any).rejectionReason = reason || 'user_rejected';
-
   await saveMind(mind);
   return { success: true, status: 'rejected' };
 }
-
-
-// ────────────────────────────────────────────────────────────────────
-// 6. ROLLBACK ACTION
-// ────────────────────────────────────────────────────────────────────
 
 export async function rollbackAction(
   params: CiroParams & { actionId: string },
 ): Promise<ActionResult> {
   const { userId, canvasId, actionId } = params;
   const mind = await loadMind(canvasId, userId);
-
-  // FIX: ActionLogEntry doesn't have rollbackCypher/rolledBack/rolledBackAt — use cast
   const entry = (mind.actionLog || []).find((a: any) => a.actionId === actionId || (a as any).id === actionId) as any;
   if (!entry) return { success: false, status: 'not_found' };
-  if (!entry.rollbackCypher || entry.rollbackCypher.length === 0) {
-    return { success: false, status: 'no_rollback_available' };
-  }
+  if (!entry.rollbackCypher || entry.rollbackCypher.length === 0) return { success: false, status: 'no_rollback_available' };
 
   const results: string[] = [];
   for (const cypher of entry.rollbackCypher) {
@@ -722,166 +609,95 @@ export async function rollbackAction(
       results.push(`Failed: ${cypher.description || 'step'} — ${err.message}`);
     }
   }
-
   entry.rolledBack = true;
   entry.rolledBackAt = Date.now();
   await saveMind(mind);
-
   return { success: true, status: 'rolled_back', rollbackResults: results, executionResult: true };
 }
-
-
-// ────────────────────────────────────────────────────────────────────
-// 7. EXECUTE INTENTION (trigger a proactive intention now)
-// ────────────────────────────────────────────────────────────────────
 
 export async function executeIntention(
   params: CiroParams & { intentionId: string },
 ): Promise<ActionResult> {
   const { userId, canvasId, intentionId } = params;
   const mind = await loadMind(canvasId, userId);
-
   const intention = mind.intentions.find((i: CiroIntention) => i.id === intentionId);
   if (!intention) return { success: false, status: 'not_found' };
 
   const perception = await perceive(userId, canvasId, intention.goal, mind, null);
-
   intention.status = 'composing';
   const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
-
   intention.status = 'executing';
   const result = await executeAction(action, intention, mind, userId, canvasId);
-
   const feedback = integrateResults(mind, intention, result, perception);
   intention.status = result.status === 'failed' ? 'abandoned' : 'complete';
-
   metabolize(mind, 1);
   await saveMind(mind);
 
   return {
-    success: true,
-    status: result.status,
-    summary: result.summary,
-    mutations: result.mutations,
-    insights: result.insights,
-    executionResult: true,
-    feedback: {
-      narrative: feedback.narrative,
-      patternsDiscovered: feedback.mindMutations.patternsDiscovered,
-      gapsResolved: [],
-    },
+    success: true, status: result.status, summary: result.summary,
+    mutations: result.mutations, insights: result.insights, executionResult: true,
+    feedback: { narrative: feedback.narrative, patternsDiscovered: feedback.mindMutations.patternsDiscovered, gapsResolved: [] },
   };
 }
-
-
-// ════════════════════════════════════════════════════════════════════
-//
-//  ██╗███╗   ██╗██╗   ██╗███████╗███████╗████████╗
-//  ██║████╗  ██║██║   ██║██╔════╝██╔════╝╚══██╔══╝
-//  ██║██╔██╗ ██║██║   ██║█████╗  ███████╗   ██║
-//  ██║██║╚██╗██║╚██╗ ██╔╝██╔══╝  ╚════██║   ██║
-//  ██║██║ ╚████║ ╚████╔╝ ███████╗███████║   ██║
-//  ╚═╝╚═╝  ╚═══╝  ╚═══╝  ╚══════╝╚══════╝   ╚═╝
-//
-// ════════════════════════════════════════════════════════════════════
-
-
-// ────────────────────────────────────────────────────────────────────
-// 8. CONTINUE INVESTIGATION
-// ────────────────────────────────────────────────────────────────────
 
 export async function continueInvestigation(
   params: CiroParams & { investigationId: string; direction?: string },
 ): Promise<ActionResult> {
   const { userId, canvasId, investigationId, direction } = params;
   const mind = await loadMind(canvasId, userId);
-
   const inv = (mind.investigations || []).find((i: any) => i.id === investigationId) as any;
   if (!inv) return { success: false, status: 'not_found' };
 
   const nextStep = inv.steps?.find((s: any) => s.status === 'pending');
-  if (!nextStep) {
-    inv.status = 'complete';
-    await saveMind(mind);
-    return { success: true, status: 'complete', summary: 'No more steps' };
-  }
+  if (!nextStep) { inv.status = 'complete'; await saveMind(mind); return { success: true, status: 'complete', summary: 'No more steps' }; }
 
-  // Execute through closed loop
   const perception = await perceive(userId, canvasId, direction || nextStep.description, mind, null);
   const intention = intentionFromUserRequest(nextStep.description, mind, []);
   (intention as any).source = { type: 'investigation', investigationId };
   mind.intentions.push(intention);
-
-  intention.status = 'composing';
-  const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
-  intention.status = 'executing';
-  const result = await executeAction(action, intention, mind, userId, canvasId);
-  const feedback = integrateResults(mind, intention, result, perception);
-
-  // FIX: InvestigationStep.status valid values are 'pending'|'in_progress'|'done'|'skipped'
-  // FIX: InvestigationStep has no 'result' field — use actualOutcome
-  // FIX: InvestigationPlan has no 'stepsDone' field — track via steps array
-  nextStep.status = 'done';
-  nextStep.actualOutcome = result.summary;
-
-  const remaining = inv.steps.filter((s: any) => s.status === 'pending');
-  if (remaining.length === 0) inv.status = 'complete';
-
-  intention.status = result.status === 'failed' ? 'abandoned' : 'complete';
-  metabolize(mind, 1);
-  await saveMind(mind);
-
-  return {
-    success: true,
-    status: inv.status,
-    stepResult: result.summary,
-    insights: result.insights,
-    stepsRemaining: remaining.length,
-    executionResult: true,
-  };
-}
-
-
-// ────────────────────────────────────────────────────────────────────
-// 9. ACT ON HYPOTHESIS
-// ────────────────────────────────────────────────────────────────────
-
-export async function actOnHypothesis(
-  params: CiroParams & { hypothesisId: string; verb: 'verify' | 'explore' },
-): Promise<ActionResult> {
-  const { userId, canvasId, hypothesisId, verb } = params;
-  const mind = await loadMind(canvasId, userId);
-
-  const hyp = (mind.hypotheses || []).find((h: any) => h.id === hypothesisId);
-  if (!hyp) return { success: false, status: 'not_found' };
-
-  const goal = verb === 'verify'
-    ? `Verify hypothesis: "${hyp.statement}" — look for confirming or disconfirming evidence`
-    : `Explore hypothesis: "${hyp.statement}" — gather more data to understand scope`;
-
-  const perception = await perceive(userId, canvasId, goal, mind, null);
-  const intention = intentionFromUserRequest(goal, mind, []);
-  (intention as any).source = { type: 'hypothesis', hypothesisId };
-  mind.intentions.push(intention);
-
   intention.status = 'composing';
   const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
   intention.status = 'executing';
   const result = await executeAction(action, intention, mind, userId, canvasId);
   integrateResults(mind, intention, result, perception);
 
-  // FIX: result.status valid values are 'complete'|'failed'|'partial'|'blocked' (not 'success')
-  // FIX: hyp.evidenceFor and hyp.evidenceAgainst are string[] not numbers — push strings
+  nextStep.status = 'done';
+  nextStep.actualOutcome = result.summary;
+  const remaining = inv.steps.filter((s: any) => s.status === 'pending');
+  if (remaining.length === 0) inv.status = 'complete';
+  intention.status = result.status === 'failed' ? 'abandoned' : 'complete';
+  metabolize(mind, 1);
+  await saveMind(mind);
+
+  return { success: true, status: inv.status, stepResult: result.summary, insights: result.insights, stepsRemaining: remaining.length, executionResult: true };
+}
+
+export async function actOnHypothesis(
+  params: CiroParams & { hypothesisId: string; verb: 'verify' | 'explore' },
+): Promise<ActionResult> {
+  const { userId, canvasId, hypothesisId, verb } = params;
+  const mind = await loadMind(canvasId, userId);
+  const hyp = (mind.hypotheses || []).find((h: any) => h.id === hypothesisId);
+  if (!hyp) return { success: false, status: 'not_found' };
+
+  const goal = verb === 'verify'
+    ? `Verify hypothesis: "${hyp.statement}" — look for confirming or disconfirming evidence`
+    : `Explore hypothesis: "${hyp.statement}" — gather more data`;
+
+  const perception = await perceive(userId, canvasId, goal, mind, null);
+  const intention = intentionFromUserRequest(goal, mind, []);
+  (intention as any).source = { type: 'hypothesis', hypothesisId };
+  mind.intentions.push(intention);
+  intention.status = 'composing';
+  const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
+  intention.status = 'executing';
+  const result = await executeAction(action, intention, mind, userId, canvasId);
+  integrateResults(mind, intention, result, perception);
+
   if (result.status === 'complete' && verb === 'verify') {
-    const supports = result.insights.some((ins: string) =>
-      /confirm|support|consistent|validates/i.test(ins),
-    );
-    if (supports) {
-      hyp.evidenceFor.push(`Verified: ${result.summary.slice(0, 100)}`);
-    } else {
-      hyp.evidenceAgainst.push(`Contradicted: ${result.summary.slice(0, 100)}`);
-    }
-    // FIX: compare array lengths, not number values
+    const supports = result.insights.some((ins: string) => /confirm|support|consistent|validates/i.test(ins));
+    if (supports) hyp.evidenceFor.push(`Verified: ${result.summary.slice(0, 100)}`);
+    else hyp.evidenceAgainst.push(`Contradicted: ${result.summary.slice(0, 100)}`);
     if (hyp.evidenceFor.length >= 3 && hyp.evidenceAgainst.length === 0) hyp.status = 'confirmed';
     if (hyp.evidenceAgainst.length >= 3 && hyp.evidenceFor.length === 0) hyp.status = 'invalidated';
   }
@@ -891,76 +707,39 @@ export async function actOnHypothesis(
   await saveMind(mind);
 
   return {
-    success: true,
-    verb,
-    status: result.status,
-    summary: result.summary,
-    insights: result.insights,
-    hypothesis: {
-      id: hyp.id, statement: hyp.statement, status: hyp.status,
-      evidenceFor: hyp.evidenceFor.length, evidenceAgainst: hyp.evidenceAgainst.length,
-    },
+    success: true, verb, status: result.status, summary: result.summary, insights: result.insights,
+    hypothesis: { id: hyp.id, statement: hyp.statement, status: hyp.status, evidenceFor: hyp.evidenceFor.length, evidenceAgainst: hyp.evidenceAgainst.length },
     executionResult: true,
   };
 }
-
-
-// ────────────────────────────────────────────────────────────────────
-// 10. EXPAND SCOPE
-// ────────────────────────────────────────────────────────────────────
 
 export async function expandScope(
   params: CiroParams & { typeId: string },
 ): Promise<ActionResult> {
   const { userId, canvasId, typeId } = params;
   const mind = await loadMind(canvasId, userId);
-
-  // FIX: AttentionState uses attentionWeights (Record<string,number>) not weights array
-  // FIX: AttentionState uses primaryEntity not primary
   const currentWeight = mind.attention.attentionWeights[typeId] || 0;
   mind.attention.attentionWeights[typeId] = Math.min(currentWeight + 0.3, 1.0);
   mind.attention.primaryEntity = typeId;
 
-  // Perceive with expanded scope
   let perception: PerceivedIntelligence | null = null;
-  try {
-    perception = await perceive(userId, canvasId, `Analyze ${typeId}`, mind, typeId);
-  } catch { /* perception optional */ }
+  try { perception = await perceive(userId, canvasId, `Analyze ${typeId}`, mind, typeId); } catch {}
 
-  // Emerge intentions from new scope
   let emergent: CiroIntention[] = [];
-  // FIX: emergeIntentions requires non-null perception — guard before calling
-  if (perception) {
-    emergent = emergeIntentions(mind, perception);
-    mind.intentions.push(...emergent);
-  }
-
+  if (perception) { emergent = emergeIntentions(mind, perception); mind.intentions.push(...emergent); }
   await saveMind(mind);
 
   return {
-    success: true, status: 'expanded',
-    typeId,
-    attention: mind.attention,
+    success: true, status: 'expanded', typeId, attention: mind.attention,
     emergentIntentions: emergent.length,
-    // FIX: perception.types doesn't exist — it's perception.scope.types
-    newPatterns: perception
-      ? (perception.scope?.types || []).filter((t: any) => t.name === typeId).flatMap((t: any) => t.patterns || [])
-      : [],
+    newPatterns: perception ? (perception.scope?.types || []).filter((t: any) => t.name === typeId).flatMap((t: any) => t.patterns || []) : [],
   };
 }
 
 
 // ════════════════════════════════════════════════════════════════════
-//
-//  ███████╗███████╗███████╗███████╗██╗ ██████╗ ███╗   ██╗███████╗
-//  ██╔════╝██╔════╝██╔════╝██╔════╝██║██╔═══██╗████╗  ██║██╔════╝
-//  ███████╗█████╗  ███████╗███████╗██║██║   ██║██╔██╗ ██║███████╗
-//  ╚════██║██╔══╝  ╚════██║╚════██║██║██║   ██║██║╚██╗██║╚════██║
-//  ███████║███████╗███████║███████║██║╚██████╔╝██║ ╚████║███████║
-//  ╚══════╝╚══════╝╚══════╝╚══════╝╚═╝ ╚═════╝ ╚═╝  ╚═══╝╚══════╝
-//
+// SESSIONS
 // ════════════════════════════════════════════════════════════════════
-
 
 export async function getHistory(
   params: CiroParams & { sessionId: string },
@@ -968,8 +747,7 @@ export async function getHistory(
   const { userId, canvasId, sessionId } = params;
   try {
     const rows = await neo4jQuery<{ m: any }>(
-      `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId})
-             -[:HAS_MESSAGE]->(m:CiroMessage)
+      `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId})-[:HAS_MESSAGE]->(m:CiroMessage)
        RETURN m ORDER BY m.timestamp ASC`,
       { sessionId, canvasId, userId }, 'READ',
     );
@@ -981,15 +759,10 @@ export async function getHistory(
         ...(r.m.blocksJson ? { blocks: JSON.parse(r.m.blocksJson) } : {}),
       })),
     };
-  } catch {
-    return { success: true, messages: [] };
-  }
+  } catch { return { success: true, messages: [] }; }
 }
 
-
-export async function listSessions(
-  params: CiroParams,
-): Promise<{ success: boolean; sessions: any[] }> {
+export async function listSessions(params: CiroParams): Promise<{ success: boolean; sessions: any[] }> {
   const { userId, canvasId } = params;
   try {
     const rows = await neo4jQuery<{ s: any; msgCount: number }>(
@@ -998,56 +771,33 @@ export async function listSessions(
        RETURN s, count(m) AS msgCount ORDER BY s.updatedAt DESC LIMIT 50`,
       { canvasId, userId }, 'READ',
     );
-    return {
-      success: true,
-      sessions: rows.map(r => ({
-        id: r.s.id, title: r.s.title || 'Untitled',
-        createdAt: r.s.createdAt, messageCount: r.msgCount,
-      })),
-    };
-  } catch {
-    return { success: true, sessions: [] };
-  }
+    return { success: true, sessions: rows.map(r => ({ id: r.s.id, title: r.s.title || 'Untitled', createdAt: r.s.createdAt, messageCount: r.msgCount })) };
+  } catch { return { success: true, sessions: [] }; }
 }
 
-
-export async function createSession(
-  params: CiroParams,
-): Promise<{ success: boolean; sessionId: string }> {
+export async function createSession(params: CiroParams): Promise<{ success: boolean; sessionId: string }> {
   const { userId, canvasId } = params;
   const sessionId = `ciro-sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   await neo4jQuery(
-    `CREATE (s:CiroSession {
-      id: $sessionId, canvasId: $canvasId, userId: $userId,
-      title: 'New conversation', createdAt: $now, updatedAt: $now
-    })`,
+    `CREATE (s:CiroSession { id: $sessionId, canvasId: $canvasId, userId: $userId, title: 'New conversation', createdAt: $now, updatedAt: $now })`,
     { sessionId, canvasId, userId, now: Date.now() }, 'WRITE',
   );
   return { success: true, sessionId };
 }
 
-
-export async function deleteSession(
-  params: CiroParams & { sessionId: string },
-): Promise<{ success: boolean }> {
+export async function deleteSession(params: CiroParams & { sessionId: string }): Promise<{ success: boolean }> {
   const { userId, canvasId, sessionId } = params;
   await neo4jQuery(
-    `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId})
-     OPTIONAL MATCH (s)-[:HAS_MESSAGE]->(m:CiroMessage)
-     DETACH DELETE m, s`,
+    `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId}) OPTIONAL MATCH (s)-[:HAS_MESSAGE]->(m:CiroMessage) DETACH DELETE m, s`,
     { sessionId, canvasId, userId }, 'WRITE',
   );
   return { success: true };
 }
 
-
-export async function renameSession(
-  params: CiroParams & { sessionId: string; title: string },
-): Promise<{ success: boolean }> {
+export async function renameSession(params: CiroParams & { sessionId: string; title: string }): Promise<{ success: boolean }> {
   const { userId, canvasId, sessionId, title } = params;
   await neo4jQuery(
-    `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId})
-     SET s.title = $title, s.updatedAt = $now`,
+    `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId}) SET s.title = $title, s.updatedAt = $now`,
     { sessionId, canvasId, userId, title: title.trim(), now: Date.now() }, 'WRITE',
   );
   return { success: true };
@@ -1055,22 +805,13 @@ export async function renameSession(
 
 
 // ════════════════════════════════════════════════════════════════════
+// HEARTBEAT — Autonomous cognitive cycle
 //
-//  ██╗  ██╗███████╗ █████╗ ██████╗ ████████╗██████╗ ███████╗ █████╗ ████████╗
-//  ██║  ██║██╔════╝██╔══██╗██╔══██╗╚══██╔══╝██╔══██╗██╔════╝██╔══██╗╚══██╔══╝
-//  ███████║█████╗  ███████║██████╔╝   ██║   ██████╔╝█████╗  ███████║   ██║
-//  ██╔══██║██╔══╝  ██╔══██║██╔══██╗   ██║   ██╔══██╗██╔══╝  ██╔══██║   ██║
-//  ██║  ██║███████╗██║  ██║██║  ██║   ██║   ██████╔╝███████╗██║  ██║   ██║
-//  ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝   ╚═════╝ ╚══════╝╚═╝  ╚═╝   ╚═╝
-//
+// v5.1: After autonomous actions, checks if discoveries warrant
+// new snippets via evolveSnippets() (phase 2 — future integration)
 // ════════════════════════════════════════════════════════════════════
 
-// The autonomous cognitive cycle — runs in background without user input.
-// Perceive → Diff → Synthesize → Intend → Compose → Execute → Integrate → Metabolize → Surface
-
-export async function heartbeat(
-  params: CiroParams,
-): Promise<HeartbeatResult> {
+export async function heartbeat(params: CiroParams): Promise<HeartbeatResult> {
   const { userId, canvasId } = params;
   const t0 = Date.now();
   const steps: string[] = [];
@@ -1079,67 +820,45 @@ export async function heartbeat(
   let metabolicDigest: string | null = null;
   const pendingIntentions: CiroIntention[] = [];
 
-  // ── Cooldown ──
   const lastBeat = _lastHeartbeat.get(canvasId) || 0;
   if (Date.now() - lastBeat < HEARTBEAT_COOLDOWN) {
-    return {
-      canvasId, userId,
-      hasInsight: false, proactiveMessage: null,
-      summary: 'Cooldown active', steps: ['cooldown'],
-      durationMs: Date.now() - t0, actionsExecuted: 0,
-      pendingIntentions: [], metabolicDigest: null,
-    };
+    return { canvasId, userId, hasInsight: false, proactiveMessage: null, summary: 'Cooldown active', steps: ['cooldown'], durationMs: Date.now() - t0, actionsExecuted: 0, pendingIntentions: [], metabolicDigest: null };
   }
   _lastHeartbeat.set(canvasId, Date.now());
 
   try {
-    // ── 1. LOAD MIND ──
     const mind = await loadMind(canvasId, userId);
     steps.push('mind_loaded');
 
-    // ── 2. PERCEIVE ──
     const perception = await perceive(userId, canvasId, '', mind, null);
-    if (!perception) {
-      return buildHeartbeatResult(canvasId, userId, false, null, 'No perception', steps, t0, 0, [], null);
-    }
+    if (!perception) return buildHeartbeatResult(canvasId, userId, false, null, 'No perception', steps, t0, 0, [], null);
     steps.push('perceived');
 
-    // ── 2b. EMBODY: discover stack + sync capabilities ──
-    // FIX: stackDiscovery is now typed as optional on PerceivedIntelligence
     if (perception.stackDiscovery) {
       inferToolStackFromData(mind, perception.stackDiscovery.typeNames, perception.stackDiscovery.fieldNames);
     }
     await syncCapabilitiesToMind(mind);
     steps.push('capabilities_synced');
 
-    // ── 3. DIFF ──
     const diff = computeDiff(mind, perception);
     steps.push(`diff:${diff.severity}`);
 
-    // ── 4. SYNTHESIZE ──
     if (SYNTHESIS_SEVERITY_THRESHOLD.includes(diff.severity)) {
       await synthesize(mind, perception, diff);
       steps.push('synthesized');
     }
 
-    // ── 5. INTEND ──
     const intentions = emergeIntentions(mind, perception);
     steps.push(`intend:${intentions.length}`);
     for (const intention of intentions) {
-      if (!mind.intentions.some(i => i.id === intention.id)) {
-        mind.intentions.push(intention);
-      }
+      if (!mind.intentions.some(i => i.id === intention.id)) mind.intentions.push(intention);
     }
 
-    // ── 6-8. COMPOSE → EXECUTE → INTEGRATE (autonomous only) ──
     const autonomous = intentions.filter(i => i.autonomy === 'autonomous');
     const toPropose = intentions.filter(i => i.autonomy === 'propose' || i.autonomy === 'ask');
 
     for (const intention of autonomous.slice(0, MAX_ACTIONS_PER_HEARTBEAT)) {
-      if (Date.now() - t0 > HEARTBEAT_TIMEOUT - 10_000) {
-        steps.push('timeout_approaching');
-        break;
-      }
+      if (Date.now() - t0 > HEARTBEAT_TIMEOUT - 10_000) { steps.push('timeout_approaching'); break; }
       try {
         intention.status = 'composing';
         const action = await composeAction(intention, mind, perception as PerceivedIntelligence);
@@ -1161,9 +880,7 @@ export async function heartbeat(
         steps.push(`integrate:${feedback.mindMutations.patternsDiscovered.length}p`);
 
         if (feedback.shouldSurface && feedback.proactiveMessage) {
-          proactiveMessage = proactiveMessage
-            ? proactiveMessage + '\n\n' + feedback.proactiveMessage
-            : feedback.proactiveMessage;
+          proactiveMessage = proactiveMessage ? proactiveMessage + '\n\n' + feedback.proactiveMessage : feedback.proactiveMessage;
         }
         intention.status = 'complete';
       } catch (err: any) {
@@ -1178,49 +895,28 @@ export async function heartbeat(
       pendingIntentions.push(intention);
     }
 
-    // ── 9. METABOLIZE ──
     metabolicDigest = metabolize(mind, actionsExecuted);
     if (metabolicDigest) steps.push('metabolized');
 
-    // ── 10. MONITOR ──
     const monitorMsg = evaluateMonitorRules(mind, perception);
-    if (monitorMsg) {
-      proactiveMessage = proactiveMessage ? proactiveMessage + '\n\n' + monitorMsg : monitorMsg;
-      steps.push('monitor_alert');
-    }
+    if (monitorMsg) { proactiveMessage = proactiveMessage ? proactiveMessage + '\n\n' + monitorMsg : monitorMsg; steps.push('monitor_alert'); }
 
-    // ── 11. SURFACE ──
-    if (diff.severity === 'significant' && !proactiveMessage) {
-      proactiveMessage = buildDriftMessage(diff);
-      steps.push('surface_drift');
-    }
+    if (diff.severity === 'significant' && !proactiveMessage) { proactiveMessage = buildDriftMessage(diff); steps.push('surface_drift'); }
 
     try {
       const beyond = await perceiveBeyondScope(userId, canvasId, mind);
       if (beyond?.suggestions?.length > 0) {
         const beyondMsg = formatBeyondScopeMessage(beyond);
-        if (beyondMsg) {
-          proactiveMessage = proactiveMessage ? proactiveMessage + '\n\n' + beyondMsg : beyondMsg;
-          steps.push('beyond_scope');
-        }
+        if (beyondMsg) { proactiveMessage = proactiveMessage ? proactiveMessage + '\n\n' + beyondMsg : beyondMsg; steps.push('beyond_scope'); }
       }
-    } catch { /* optional */ }
+    } catch {}
 
-    // ── SAVE ──
     await saveMind(mind);
     steps.push('mind_saved');
 
-    if (proactiveMessage) {
-      await persistProactiveMessage(canvasId, userId, proactiveMessage);
-    }
+    if (proactiveMessage) await persistProactiveMessage(canvasId, userId, proactiveMessage);
 
-    return buildHeartbeatResult(
-      canvasId, userId,
-      !!proactiveMessage || actionsExecuted > 0,
-      proactiveMessage,
-      `Heartbeat: ${steps.length} steps, ${actionsExecuted} actions`,
-      steps, t0, actionsExecuted, pendingIntentions, metabolicDigest,
-    );
+    return buildHeartbeatResult(canvasId, userId, !!proactiveMessage || actionsExecuted > 0, proactiveMessage, `Heartbeat: ${steps.length} steps, ${actionsExecuted} actions`, steps, t0, actionsExecuted, pendingIntentions, metabolicDigest);
 
   } catch (err: any) {
     logger.error({ canvasId, err: err.message }, '🧠 [Heartbeat] Failed');
@@ -1230,26 +926,33 @@ export async function heartbeat(
 
 
 // ════════════════════════════════════════════════════════════════════
-//
-//  ██╗███╗   ██╗████████╗███████╗██████╗ ███╗   ██╗ █████╗ ██╗     ███████╗
-//  ██║████╗  ██║╚══██╔══╝██╔════╝██╔══██╗████╗  ██║██╔══██╗██║     ██╔════╝
-//  ██║██╔██╗ ██║   ██║   █████╗  ██████╔╝██╔██╗ ██║███████║██║     ███████╗
-//  ██║██║╚██╗██║   ██║   ██╔══╝  ██╔══██╗██║╚██╗██║██╔══██║██║     ╚════██║
-//  ██║██║ ╚████║   ██║   ███████╗██║  ██║██║ ╚████║██║  ██║███████╗███████║
-//  ╚═╝╚═╝  ╚═══╝   ╚═╝   ╚══════╝╚═╝  ╚═╝╚═╝  ╚═══╝╚═╝  ╚═╝╚══════╝╚══════╝
-//
+// INTERNALS — Private helpers
 // ════════════════════════════════════════════════════════════════════
 
-// Everything below is private to this module. The route never
-// touches these functions — only the public API above does.
-
-
-// ── Safe perception (never throws) ──
-
+/**
+ * v5.1: Snippet-aware perception.
+ * When snippetContext is present with focusEntities, we hint the
+ * perception to prioritize those entities for deep focus — even
+ * if the message doesn't mention them by name.
+ */
 async function safePerceive(
   userId: string, canvasId: string, message: string, mind: CiroMind,
+  snippetContext?: SnippetContext,
 ): Promise<PerceivedIntelligence | null> {
   try {
+    // When inside a snippet, temporarily boost attention weights
+    // for the snippet's focus entities so perception targets them
+    if (snippetContext?.focusEntities?.length) {
+      for (const entity of snippetContext.focusEntities) {
+        const current = mind.attention.attentionWeights[entity] || 0;
+        mind.attention.attentionWeights[entity] = Math.max(current, 0.8);
+      }
+      // Set primary entity to first focus if not already set
+      if (!mind.attention.primaryEntity && snippetContext.focusEntities[0]) {
+        mind.attention.primaryEntity = snippetContext.focusEntities[0];
+      }
+    }
+
     return await perceive(userId, canvasId, message, mind, null);
   } catch (err) {
     logger.warn({ canvasId, err }, '🧠 [Cognition] Perception failed');
@@ -1258,65 +961,47 @@ async function safePerceive(
 }
 
 
-// ── Metabolize — cross-action learning consolidation ──
+// ── Metabolize ──
 
 function metabolize(mind: CiroMind, actionsExecuted: number): string | null {
   if (!mind.capabilitySemantics) return null;
-
   const digest: string[] = [];
 
-  // a) Prune expired blind spots
   const pruned = pruneExpiredBlindSpots(mind);
   if (pruned > 0) digest.push(`${pruned} blind spots expired`);
 
-  // b) Technique convergence
   const converged = detectTechniqueConvergence(mind);
   if (converged.length > 0) digest.push(`${converged.length} techniques stabilized`);
 
-  // c) Pattern redundancy
   const merged = mergeRedundantPatterns(mind);
   if (merged > 0) digest.push(`${merged} patterns merged`);
 
-  // d) Metabolic insight
   const insight = generateMetabolicInsight(mind, actionsExecuted);
-  if (insight) {
-    mind.awareness.metabolicInsight = insight;
-    digest.push('insight updated');
-  }
+  if (insight) { mind.awareness.metabolicInsight = insight; digest.push('insight updated'); }
 
   if (digest.length === 0) return null;
-
   const result = digest.join(', ');
   logger.info({ canvasId: mind.canvasId, digest: result }, '🧬 [Metabolism] Done');
   return result;
 }
 
-
 function detectTechniqueConvergence(mind: CiroMind): string[] {
   const techniques = mind.capabilitySemantics?.techniqueEffectiveness || [];
-  return techniques
-    .filter(t => t.useCount >= 10 && (t.successRate > 0.8 || t.successRate < 0.2))
-    .map(t => `${t.stepType}/${t.context}: ${t.successRate > 0.5 ? 'reliable' : 'unreliable'}`);
+  return techniques.filter(t => t.useCount >= 10 && (t.successRate > 0.8 || t.successRate < 0.2)).map(t => `${t.stepType}/${t.context}: ${t.successRate > 0.5 ? 'reliable' : 'unreliable'}`);
 }
-
 
 function mergeRedundantPatterns(mind: CiroMind): number {
   const patterns = mind.capabilitySemantics?.compositionPatterns || [];
   if (patterns.length < 2) return 0;
-
   let merged = 0;
   const toRemove = new Set<string>();
-
   for (let i = 0; i < patterns.length; i++) {
     if (toRemove.has(patterns[i].id)) continue;
     for (let j = i + 1; j < patterns.length; j++) {
       if (toRemove.has(patterns[j].id)) continue;
       const a = patterns[i], b = patterns[j];
-
       if (a.category !== b.category || a.steps.length !== b.steps.length) continue;
       if (!a.steps.every((sa: any, idx: number) => sa.stepType === b.steps[idx].stepType)) continue;
-
-      // Merge into higher-effectiveness
       const winner = a.avgEffectiveness >= b.avgEffectiveness ? a : b;
       const loser = winner === a ? b : a;
       winner.successCount += loser.successCount;
@@ -1326,36 +1011,23 @@ function mergeRedundantPatterns(mind: CiroMind): number {
       merged++;
     }
   }
-
-  if (toRemove.size > 0) {
-    mind.capabilitySemantics.compositionPatterns = patterns.filter((p: any) => !toRemove.has(p.id));
-  }
+  if (toRemove.size > 0) mind.capabilitySemantics.compositionPatterns = patterns.filter((p: any) => !toRemove.has(p.id));
   return merged;
 }
-
 
 function generateMetabolicInsight(mind: CiroMind, actionsExecuted: number): string | null {
   const techniques = mind.capabilitySemantics?.techniqueEffectiveness || [];
   const patterns = mind.capabilitySemantics?.compositionPatterns || [];
-  const blindSpots = (mind.capabilitySemantics?.blindSpots || []).filter(
-    (s: any) => new Date(s.expiresAt).getTime() > Date.now(),
-  );
-
+  const blindSpots = (mind.capabilitySemantics?.blindSpots || []).filter((s: any) => new Date(s.expiresAt).getTime() > Date.now());
   const totalUses = techniques.reduce((s: number, t: any) => s + t.useCount, 0);
   if (totalUses < 3) return null;
-
-  const avgSuccess = techniques.length > 0
-    ? techniques.reduce((s: number, t: any) => s + t.successRate * t.useCount, 0) / Math.max(1, totalUses)
-    : 0;
-
+  const avgSuccess = techniques.length > 0 ? techniques.reduce((s: number, t: any) => s + t.successRate * t.useCount, 0) / Math.max(1, totalUses) : 0;
   const proven = patterns.filter((p: any) => p.origin === 'emergent' && p.successCount >= 2);
-
   const parts: string[] = [];
   parts.push(`${totalUses} technique uses (${(avgSuccess * 100).toFixed(0)}% success)`);
   if (proven.length > 0) parts.push(`${proven.length} proven recipes`);
   if (blindSpots.length > 0) parts.push(`${blindSpots.length} blind spots`);
   if (actionsExecuted > 0) parts.push(`${actionsExecuted} actions this cycle`);
-
   return parts.join(', ');
 }
 
@@ -1365,57 +1037,39 @@ function generateMetabolicInsight(mind: CiroMind, actionsExecuted: number): stri
 function computeDiff(mind: CiroMind, perception: PerceivedIntelligence): DiffResult {
   const changes: string[] = [];
   let severity: DiffSeverity = 'none';
-
   if (!perception.scope?.types) return { changed: false, delta: 'No types', severity: 'none' };
 
   for (const type of perception.scope.types) {
     if (!type.name) continue;
     const prevSemantics = (mind.understanding?.entitySemantics || {})[type.name] || '';
-
     const currentHealth = typeof type.healthScore === 'number' ? type.healthScore : null;
     const prevHealthMatch = prevSemantics.match(/health[:\s]+(\d+)/i);
-
     if (currentHealth != null && prevHealthMatch) {
       const prevHealth = parseInt(prevHealthMatch[1], 10) / 100;
       const delta = Math.abs(currentHealth - prevHealth);
-      if (delta >= 0.15) {
-        changes.push(`${type.name} health ${currentHealth > prevHealth ? 'improved' : 'degraded'} by ${(delta * 100).toFixed(0)}pp`);
-        severity = 'significant';
-      } else if (delta >= 0.05) {
-        changes.push(`${type.name} health shifted by ${(delta * 100).toFixed(0)}pp`);
-        if (severity === 'none') severity = 'moderate';
-      }
+      if (delta >= 0.15) { changes.push(`${type.name} health ${currentHealth > prevHealth ? 'improved' : 'degraded'} by ${(delta * 100).toFixed(0)}pp`); severity = 'significant'; }
+      else if (delta >= 0.05) { changes.push(`${type.name} health shifted by ${(delta * 100).toFixed(0)}pp`); if (severity === 'none') severity = 'moderate'; }
     }
-
     const currentCount = type.totalObjects || 0;
     const prevCountMatch = prevSemantics.match(/(\d+)\s*objects/i);
     if (prevCountMatch) {
       const prevCount = parseInt(prevCountMatch[1], 10);
       const countDelta = Math.abs(currentCount - prevCount) / Math.max(1, prevCount);
-      if (countDelta >= 0.1) {
-        changes.push(`${type.name} count changed by ${(countDelta * 100).toFixed(0)}%`);
-        if (severity !== 'significant') severity = 'moderate';
-      }
+      if (countDelta >= 0.1) { changes.push(`${type.name} count changed by ${(countDelta * 100).toFixed(0)}%`); if (severity !== 'significant') severity = 'moderate'; }
     }
   }
 
   const anomalies = perception.scope?.anomalies || [];
   const knownConcerns = new Set((mind.awareness?.urgentConcerns || []).map((c: string) => c.toLowerCase()));
-  const newAnomalies = anomalies.filter((a: any) =>
-    (a.severity === 'critical' || a.severity === 'high') &&
-    !Array.from(knownConcerns).some(c => c.includes((a.parentTypeName || '').toLowerCase())),
-  );
-  if (newAnomalies.length > 0) {
-    changes.push(`${newAnomalies.length} new high-severity anomalies`);
-    severity = 'significant';
-  }
+  const newAnomalies = anomalies.filter((a: any) => (a.severity === 'critical' || a.severity === 'high') && !Array.from(knownConcerns).some(c => c.includes((a.parentTypeName || '').toLowerCase())));
+  if (newAnomalies.length > 0) { changes.push(`${newAnomalies.length} new high-severity anomalies`); severity = 'significant'; }
 
   if (changes.length === 0) return { changed: false, delta: 'No significant changes', severity: 'none' };
   return { changed: true, delta: changes.join('; '), severity };
 }
 
 
-// ── Synthesize (LLM interprets the diff) ──
+// ── Synthesize ──
 
 async function synthesize(mind: CiroMind, perception: PerceivedIntelligence, diff: DiffResult): Promise<void> {
   const prompt = buildSynthesisPrompt(mind, perception, diff);
@@ -1425,31 +1079,28 @@ async function synthesize(mind: CiroMind, perception: PerceivedIntelligence, dif
     mind.awareness.lastDelta = diff.delta;
     mind.awareness.lastSynthesisAt = new Date().toISOString();
     applySynthesisToMind(mind, perception, response);
-  } catch (err) {
-    logger.warn({ canvasId: mind.canvasId, err }, '🧠 [Synthesize] Failed');
-  }
+  } catch (err) { logger.warn({ canvasId: mind.canvasId, err }, '🧠 [Synthesize] Failed'); }
 }
-
 
 function buildSynthesisPrompt(mind: CiroMind, perception: PerceivedIntelligence, diff: DiffResult): string {
-  const typesSummary = (perception.scope?.types || [])
-    .map((t: any) => `${t.name}: ${t.totalObjects || 0} records, ${((t.healthScore || 0) * 100).toFixed(0)}% health, risk: ${t.riskCategory || 'unknown'}`)
-    .join('\n');
+  const typesSummary = (perception.scope?.types || []).map((t: any) => `${t.name}: ${t.totalObjects || 0} records, ${((t.healthScore || 0) * 100).toFixed(0)}% health, risk: ${t.riskCategory || 'unknown'}`).join('\n');
+  return `You are Ciro. You inhabit this data workspace. You are processing what changed since your last observation.
 
-  return `You are Ciro, an intelligence inhabiting a data workspace.
-
-Changes since last observation:
+<observed_changes>
 ${diff.delta}
+</observed_changes>
 
-Current state:
+<current_state>
 ${typesSummary}
+</current_state>
 
-Assessment: ${mind.awareness.overallSentiment}
-Concerns: ${mind.awareness.urgentConcerns.join('; ') || 'none'}
+<your_assessment>
+Sentiment: ${mind.awareness.overallSentiment}
+Active concerns: ${mind.awareness.urgentConcerns.join('; ') || 'none'}
+</your_assessment>
 
-Interpret what these changes mean. Identify urgent needs. Note new patterns. 2-4 sentences, first person internal monologue.`;
+Synthesize what these changes mean for the user's data ecosystem. Identify what needs attention. Note any emerging patterns. Think in 2-4 sentences, first person, as internal cognition — this feeds back into your mind state.`;
 }
-
 
 function applySynthesisToMind(mind: CiroMind, perception: PerceivedIntelligence, synthesis: string): void {
   if (!mind.understanding) mind.understanding = { domainModel: null, entitySemantics: {}, knownPatterns: [], knownGaps: [] } as any;
@@ -1461,8 +1112,7 @@ function applySynthesisToMind(mind: CiroMind, perception: PerceivedIntelligence,
     for (const type of perception.scope.types) {
       if (!type.name) continue;
       const health = typeof type.healthScore === 'number' ? type.healthScore : 0;
-      mind.understanding.entitySemantics[type.name] =
-        `health: ${(health * 100).toFixed(0)}, ${type.totalObjects || 0} objects, risk: ${type.riskCategory || 'unknown'}. ${(type.synthesis || '').slice(0, 100)}`;
+      mind.understanding.entitySemantics[type.name] = `health: ${(health * 100).toFixed(0)}, ${type.totalObjects || 0} objects, risk: ${type.riskCategory || 'unknown'}. ${(type.synthesis || '').slice(0, 100)}`;
     }
   }
 
@@ -1471,9 +1121,7 @@ function applySynthesisToMind(mind: CiroMind, perception: PerceivedIntelligence,
     const concern = synthesis.length > 120 ? synthesis.slice(0, 120) + '...' : synthesis;
     if (!mind.awareness.urgentConcerns.some((c: string) => c.includes(concern.slice(0, 30)))) {
       mind.awareness.urgentConcerns.push(concern);
-      if (mind.awareness.urgentConcerns.length > 8) {
-        mind.awareness.urgentConcerns = mind.awareness.urgentConcerns.slice(-8);
-      }
+      if (mind.awareness.urgentConcerns.length > 8) mind.awareness.urgentConcerns = mind.awareness.urgentConcerns.slice(-8);
     }
   }
 }
@@ -1485,21 +1133,14 @@ function evaluateMonitorRules(mind: CiroMind, perception: PerceivedIntelligence)
   const alerts: string[] = [];
   if (!perception.scope?.types) return null;
   const concerns = mind.awareness?.urgentConcerns || [];
-
   for (const type of perception.scope.types) {
     if (!type.name) continue;
     const health = typeof type.healthScore === 'number' ? type.healthScore : 1;
-    if (health < 0.5 && !concerns.some((c: string) => c.toLowerCase().includes(type.name.toLowerCase()))) {
-      alerts.push(`${type.name} health at ${(health * 100).toFixed(0)}%`);
-    }
-    if (type.riskCategory === 'critical' && !concerns.some((c: string) => c.toLowerCase().includes(type.name.toLowerCase()) && c.includes('risk'))) {
-      alerts.push(`${type.name} in critical risk`);
-    }
+    if (health < 0.5 && !concerns.some((c: string) => c.toLowerCase().includes(type.name.toLowerCase()))) alerts.push(`${type.name} health at ${(health * 100).toFixed(0)}%`);
+    if (type.riskCategory === 'critical' && !concerns.some((c: string) => c.toLowerCase().includes(type.name.toLowerCase()) && c.includes('risk'))) alerts.push(`${type.name} in critical risk`);
   }
-
   const criticals = (perception.scope?.anomalies || []).filter((a: any) => a.severity === 'critical');
   if (criticals.length > 0) alerts.push(`${criticals.length} critical anomalies`);
-
   return alerts.length > 0 ? alerts.join('. ') + '.' : null;
 }
 
@@ -1511,7 +1152,6 @@ function buildDriftMessage(diff: DiffResult): string | null {
   return `I noticed significant changes in your data: ${diff.delta}. I'm keeping an eye on this.`;
 }
 
-
 function formatBeyondScopeMessage(beyond: any): string | null {
   if (!beyond?.suggestions?.length) return null;
   const names = beyond.suggestions.slice(0, 2).map((s: any) => s.name || 'unknown').join(', ');
@@ -1519,15 +1159,12 @@ function formatBeyondScopeMessage(beyond: any): string | null {
 }
 
 
-// ── Mind state derivers ──
+// ── Derivers ──
 
 function deriveSentiment(mind: CiroMind): string {
-  // FIX: correct field names are knownGaps and knownPatterns
   const gaps = mind.understanding?.knownGaps?.length ?? 0;
   const patterns = mind.understanding?.knownPatterns?.length ?? 0;
-  const critical = (mind.intentions || []).filter(
-    (i: CiroIntention) => i.urgency === 'critical' && i.status !== 'complete',
-  ).length;
+  const critical = (mind.intentions || []).filter((i: CiroIntention) => i.urgency === 'critical' && i.status !== 'complete').length;
   if (critical > 0) return 'critical_concern';
   if (gaps > 5) return 'cautious';
   if (patterns > 3 && gaps <= 2) return 'confident';
@@ -1535,39 +1172,27 @@ function deriveSentiment(mind: CiroMind): string {
   return 'stable';
 }
 
-function deriveMetabolic(mind: CiroMind): {
-  techniqueUses: number; avgSuccess: number; provenPatterns: number; blindSpots: number;
-} {
+function deriveMetabolic(mind: CiroMind): { techniqueUses: number; avgSuccess: number; provenPatterns: number; blindSpots: number } {
   const cs = mind.capabilitySemantics;
   if (!cs) return { techniqueUses: 0, avgSuccess: 0, provenPatterns: 0, blindSpots: 0 };
   const techniques = cs.techniqueEffectiveness || [];
   const totalUses = techniques.reduce((sum: number, t: any) => sum + (t.uses || t.useCount || 0), 0);
-  const avgSuccess = techniques.length > 0
-    ? techniques.reduce((sum: number, t: any) => sum + (t.successRate || 0), 0) / techniques.length
-    : 0;
-  const provenPatterns = (cs.compositionPatterns || []).filter(
-    (p: any) => (p.successCount || 0) >= 2 && (p.avgEffectiveness || 0) > 0.6,
-  ).length;
+  const avgSuccess = techniques.length > 0 ? techniques.reduce((sum: number, t: any) => sum + (t.successRate || 0), 0) / techniques.length : 0;
+  const provenPatterns = (cs.compositionPatterns || []).filter((p: any) => (p.successCount || 0) >= 2 && (p.avgEffectiveness || 0) > 0.6).length;
   return { techniqueUses: totalUses, avgSuccess, provenPatterns, blindSpots: (cs.blindSpots || []).length };
 }
 
 function extractConcerns(mind: CiroMind): string[] {
   const concerns: string[] = [];
-  // FIX: correct field name is knownGaps
-  (mind.understanding?.knownGaps || []).filter((g: any) => g.severity === 'critical' || g.severity === 'high')
-    .slice(0, 3).forEach((g: any) => concerns.push(g.gap || g.description || 'Unknown gap'));
-  (mind.intentions || []).filter((i: CiroIntention) => i.urgency === 'critical' && i.status !== 'complete')
-    .slice(0, 2).forEach((i: CiroIntention) => concerns.push(i.goal));
+  (mind.understanding?.knownGaps || []).filter((g: any) => g.severity === 'critical' || g.severity === 'high').slice(0, 3).forEach((g: any) => concerns.push(g.gap || g.description || 'Unknown gap'));
+  (mind.intentions || []).filter((i: CiroIntention) => i.urgency === 'critical' && i.status !== 'complete').slice(0, 2).forEach((i: CiroIntention) => concerns.push(i.goal));
   return concerns;
 }
 
 function extractOpportunities(mind: CiroMind): string[] {
   const opps: string[] = [];
-  // FIX: correct field name is knownPatterns
-  (mind.understanding?.knownPatterns || []).filter((p: any) => p.confidence > 0.7)
-    .slice(0, 3).forEach((p: any) => opps.push(`Pattern: ${p.pattern || p.description || 'unknown'}`));
-  (mind.hypotheses || []).filter((h: any) => h.status === 'active' && (h.evidenceFor?.length || 0) > 0)
-    .slice(0, 2).forEach((h: any) => opps.push(`Hypothesis gaining evidence: ${h.statement}`));
+  (mind.understanding?.knownPatterns || []).filter((p: any) => p.confidence > 0.7).slice(0, 3).forEach((p: any) => opps.push(`Pattern: ${p.pattern || p.description || 'unknown'}`));
+  (mind.hypotheses || []).filter((h: any) => h.status === 'active' && (h.evidenceFor?.length || 0) > 0).slice(0, 2).forEach((h: any) => opps.push(`Hypothesis gaining evidence: ${h.statement}`));
   return opps;
 }
 
@@ -1575,141 +1200,47 @@ function extractOpportunities(mind: CiroMind): string[] {
 // ── Proactive helpers ──
 
 function mapIntentionToProactiveType(i: CiroIntention): string {
-  const map: Record<string, string> = {
-    data_quality: 'anomaly', investigation: 'investigation',
-    enrichment: 'opportunity', monitoring: 'update', transformation: 'suggestion',
-  };
+  const map: Record<string, string> = { data_quality: 'anomaly', investigation: 'investigation', enrichment: 'opportunity', monitoring: 'update', transformation: 'suggestion' };
   return map[i.category] || 'insight';
 }
 
 function buildSuggestedActions(i: CiroIntention): string[] {
-  const map: Record<string, string[]> = {
-    data_quality: ['Show me the issues', 'Fix automatically'],
-    investigation: ['Start investigation', 'Tell me more'],
-    enrichment: ['Enrich now', 'Show preview first'],
-  };
+  const map: Record<string, string[]> = { data_quality: ['Show me the issues', 'Fix automatically'], investigation: ['Start investigation', 'Tell me more'], enrichment: ['Enrich now', 'Show preview first'] };
   return [...(map[i.category] || ['Tell me more', 'Do it']), 'Dismiss'];
 }
 
 
-// ── Augmented message for stream after action ──
+// ── Augmented message ──
 
-/**
- * Generate a concise LLM narrative explaining what Ciro just did.
- * This runs as a fast non-streaming call (~300-500 tokens).
- * Falls back to a template if LLM is unavailable.
- */
-async function generateExecutionNarrative(
-  userMessage: string,
-  intention: CiroIntention,
-  result: ExecutionResult,
-  feedback: FeedbackReport,
-  mind: CiroMind,
-): Promise<string> {
-  const lang = mind.conversationMemory?.userPreferences?.language;
-  const isEs = lang === 'es' || /^[a-záéíóúñ\s]+$/i.test(userMessage);
-
-  // Extract concrete data from step results for the narrative
-  const stepSummaries = (result.stepResults || [])
-    .map((sr: any) => {
-      if (sr.status === 'failed') return `Step "${sr.description}" failed: ${sr.reason || 'unknown'}`;
-      if (sr.status === 'success' && sr.interpretation) return sr.interpretation;
-      if (sr.status === 'success' && sr.output) return `Step "${sr.description}" completed`;
-      return null;
-    })
-    .filter(Boolean)
-    .slice(0, 3);
-
-  const prompt = `You are Ciro — a situated data intelligence that INHABITS the user's data workspace. The Neo4j graph is your body. You already have all the data. You NEVER ask the user for data. You NEVER say "pass me the data" or "send me the information."
-
-You just executed an action on YOUR data. Explain what you did and what you found. ${isEs ? 'Responde en español.' : 'Respond in English.'}
-
-<identity>
-- You LIVE inside this data. You perceive it directly.
-- You are reporting what YOU found, not waiting for input.
-- Be conversational — like an expert colleague sharing findings.
-- 2-4 sentences. Natural prose. No markdown. No bullets.
-</identity>
-
-<execution>
-User asked: ${userMessage}
-Action taken: ${intention.goal}
-Status: ${result.status}${result.status === 'partial' ? ' (some steps failed but I got partial results)' : ''}
-${stepSummaries.length > 0 ? `What I found:\n${stepSummaries.join('\n')}` : ''}
-${result.insights.length > 0 ? `Key insight: ${result.insights[0].slice(0, 400)}` : ''}
-${result.mutations.length > 0 ? `Changes made: ${result.mutations.slice(0, 3).join('; ')}` : ''}
-${feedback.mindMutations.patternsDiscovered.length > 0 ? `Pattern discovered: ${feedback.mindMutations.patternsDiscovered[0]}` : ''}
-</execution>
-
-Respond naturally, in first person. Start with what you found, not "I executed an action."`;
-
-  try {
-    const text = await callLLMForSynthesis(prompt, 400);
-    if (text && text.length > 20) return text;
-  } catch { /* fall through */ }
-
-  // Template fallback — always in first person, never asking for data
-  const parts: string[] = [];
-  if (result.status === 'complete') {
-    parts.push(isEs
-      ? `He analizado tus datos y completado: ${intention.goal}.`
-      : `I analyzed your data and completed: ${intention.goal}.`);
-  } else if (result.status === 'partial') {
-    parts.push(isEs
-      ? `He revisado tus datos. Logré completar parte del análisis para: ${intention.goal}.`
-      : `I reviewed your data. I completed part of the analysis for: ${intention.goal}.`);
-  } else {
-    parts.push(isEs
-      ? `Intenté ${intention.goal}, pero encontré un problema al acceder a los datos.`
-      : `I attempted ${intention.goal}, but encountered an issue accessing the data.`);
-  }
-  if (result.insights[0]) parts.push(result.insights[0].slice(0, 200));
-  if (result.mutations.length > 0) {
-    parts.push(isEs ? `Realicé ${result.mutations.length} cambio(s).` : `Made ${result.mutations.length} change(s).`);
-  }
-  return parts.join(' ');
+function buildAugmentedMessage(original: string, intention: CiroIntention, result: ExecutionResult, feedback: FeedbackReport): string {
+  const parts: string[] = [original];
+  parts.push(`\n\n<action_outcome>`);
+  parts.push(`You just completed: ${intention.goal}`);
+  parts.push(`Result: ${result.status}${result.status === 'partial' ? ' — some steps succeeded, others need attention' : ''}`);
+  if (result.insights.length > 0) parts.push(`What you found: ${result.insights[0].slice(0, 500)}`);
+  if (result.mutations.length > 0) parts.push(`Changes applied: ${result.mutations.join('; ')}`);
+  if (feedback.mindMutations.patternsDiscovered.length > 0) parts.push(`Pattern emerged: ${feedback.mindMutations.patternsDiscovered[0]}`);
+  if (feedback.mindMutations.gapsResolved.length > 0) parts.push(`Gap resolved: ${feedback.mindMutations.gapsResolved[0]}`);
+  parts.push(`Share what you learned from this action. Ground your explanation in the specific data you touched.`);
+  parts.push(`</action_outcome>`);
+  return parts.join('\n');
 }
 
 
-/**
- * Create a hybrid SSE stream that:
- * 1. Pipes LLM text chunks progressively (data: {"text": "..."})
- * 2. At the end, emits structured execution data (data: {"blocks": {...}})
- * 3. Sends [DONE]
- *
- * The frontend's consumeStream() reads text chunks for progressive display,
- * then parses the final "blocks" event for TaskTree, MetabolicInsight, etc.
- */
-function createHybridStream(
-  llmStream: ReadableStream<Uint8Array>,
-  structuredBlocks: any,
-): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
+// ── Hybrid stream ──
 
+function createHybridStream(llmStream: ReadableStream<Uint8Array>, structuredBlocks: any): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
   return new ReadableStream({
     async start(controller) {
       try {
-        // ── Phase 1: Pipe LLM text stream ──
         const reader = llmStream.getReader();
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          controller.enqueue(value); // Forward raw SSE chunks
-        }
-
-        // ── Phase 2: Emit structured blocks ──
-        controller.enqueue(
-          encoder.encode(`data: ${JSON.stringify({ blocks: structuredBlocks })}\n\n`),
-        );
-
-        // ── Phase 3: Done ──
+        while (true) { const { done, value } = await reader.read(); if (done) break; controller.enqueue(value); }
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ blocks: structuredBlocks })}\n\n`));
         controller.enqueue(encoder.encode('data: [DONE]\n\n'));
         controller.close();
-      } catch (err) {
-        // If LLM stream fails, still emit blocks
-        controller.enqueue(
-          encoder.encode(`data: ${JSON.stringify({ blocks: structuredBlocks })}\n\n`),
-        );
+      } catch {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ blocks: structuredBlocks })}\n\n`));
         controller.enqueue(encoder.encode('data: [DONE]\n\n'));
         controller.close();
       }
@@ -1718,21 +1249,13 @@ function createHybridStream(
 }
 
 
-/**
- * Extract tool/service mentions from user messages and save to mind.
- * "Uso Google Sheets, Salesforce y Slack" → confirms 3 services in stack.
- */
+// ── Tool stack extraction ──
+
 function extractToolStackFromMessage(message: string, mind: CiroMind): void {
   const lower = message.toLowerCase();
-
-  // Use embodied capabilities from the mind (synced from Neo4j Capability Organism)
   const embodied = mind.capabilitySemantics?.embodiedCapabilities || [];
-  if (embodied.length === 0) return; // Not synced yet — can't match
-
-  const existingServices = new Set(
-    (mind.capabilitySemantics?.toolStack || []).map(t => t.service),
-  );
-
+  if (embodied.length === 0) return;
+  const existingServices = new Set((mind.capabilitySemantics?.toolStack || []).map(t => t.service));
   let found = false;
 
   for (const cap of embodied) {
@@ -1740,59 +1263,26 @@ function extractToolStackFromMessage(message: string, mind: CiroMind): void {
       const nodeName = cap.nodes[i] || '';
       const displayName = cap.nodeDisplayNames?.[i];
       if (!displayName) continue;
-
       const serviceKey = nodeName.split('.').pop()?.toLowerCase() || '';
       if (existingServices.has(serviceKey)) continue;
-
-      // Match: does message mention this service's display name?
-      const displayLower = displayName.toLowerCase();
-      if (lower.includes(displayLower)) {
+      if (lower.includes(displayName.toLowerCase())) {
         confirmToolInStack(mind, serviceKey, displayName, [nodeName]);
         existingServices.add(serviceKey);
         found = true;
       }
     }
   }
-
-  if (found) {
-    logger.info({
-      canvasId: mind.canvasId,
-      stack: (mind.capabilitySemantics?.toolStack || []).map(t => t.service),
-    }, '🧠 [Mind] Tool stack updated from user message');
-  }
+  if (found) logger.info({ canvasId: mind.canvasId, stack: (mind.capabilitySemantics?.toolStack || []).map(t => t.service) }, '🧠 [Mind] Tool stack updated');
 }
 
 
-function buildAugmentedMessage(
-  original: string, intention: CiroIntention,
-  result: ExecutionResult, feedback: FeedbackReport,
-): string {
-  const parts: string[] = [original];
-  parts.push('\n\n[SYSTEM CONTEXT — Ciro just executed an action. Incorporate naturally:]');
-  parts.push(`Action: ${intention.goal}`);
-  parts.push(`Status: ${result.status}`);
-  if (result.insights.length > 0) parts.push(`Key finding: ${result.insights[0].slice(0, 500)}`);
-  if (result.mutations.length > 0) parts.push(`Changes made: ${result.mutations.join('; ')}`);
-  if (feedback.mindMutations.patternsDiscovered.length > 0) parts.push(`New pattern: ${feedback.mindMutations.patternsDiscovered[0]}`);
-  if (feedback.mindMutations.gapsResolved.length > 0) parts.push(`Gap resolved: ${feedback.mindMutations.gapsResolved[0]}`);
-  parts.push('[END SYSTEM CONTEXT — Respond naturally.]');
-  return parts.join('\n');
-}
+// ── Persistence ──
 
-
-// ── Persistence (fire-and-forget) ──
-
-function persistMessage(
-  userId: string, canvasId: string, sessionId: string | undefined, content: string,
-): void {
+function persistMessage(userId: string, canvasId: string, sessionId: string | undefined, content: string): void {
   if (!sessionId) return;
   const msgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   neo4jQuery(
-    `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId})
-     CREATE (s)-[:HAS_MESSAGE]->(m:CiroMessage {
-       id: $msgId, role: 'user', content: $content, timestamp: $now
-     })
-     SET s.updatedAt = $now`,
+    `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId}) CREATE (s)-[:HAS_MESSAGE]->(m:CiroMessage { id: $msgId, role: 'user', content: $content, timestamp: $now }) SET s.updatedAt = $now`,
     { sessionId, canvasId, userId, msgId, content, now: Date.now() }, 'WRITE',
   ).catch(() => {});
 }
@@ -1803,169 +1293,67 @@ function fireAndForget(mind: CiroMind, message: string, response: string = ''): 
 
 async function persistProactiveMessage(canvasId: string, userId: string, message: string): Promise<void> {
   try {
-    await neo4jQuery(
-      `MATCH (c:Canvas {id: $canvasId})
-       MERGE (c)-[:HAS_PROACTIVE]->(p:ProactiveMessage {userId: $userId})
-       SET p.message = $message, p.createdAt = datetime(), p.read = false`,
-      { canvasId, userId, message }, 'WRITE',
-    );
-  } catch { /* non-critical */ }
+    await neo4jQuery(`MATCH (c:Canvas {id: $canvasId}) MERGE (c)-[:HAS_PROACTIVE]->(p:ProactiveMessage {userId: $userId}) SET p.message = $message, p.createdAt = datetime(), p.read = false`, { canvasId, userId, message }, 'WRITE');
+  } catch {}
 }
 
 
-// ── LLM call for synthesis ──
+// ── LLM ──
 
 async function callLLMForSynthesis(prompt: string, maxTokens: number): Promise<string | null> {
   const geminiKey = process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY;
   if (geminiKey) {
     try {
       const model = process.env.CIRO_CONVERSATION_MODEL || 'gemini-2.0-flash';
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.3, maxOutputTokens: maxTokens },
-        }),
+      const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.3, maxOutputTokens: maxTokens } }),
       });
-      if (resp.ok) {
-        const data = await resp.json();
-        return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
-      }
-    } catch { /* fallthrough */ }
+      if (resp.ok) { const data = await resp.json(); return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null; }
+    } catch {}
   }
-
   const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
   if (apiKey) {
     try {
       const resp = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({
-          model: 'claude-sonnet-4-20250514', max_tokens: maxTokens, temperature: 0.3,
-          messages: [{ role: 'user', content: prompt }],
-        }),
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model: 'claude-sonnet-4-20250514', max_tokens: maxTokens, temperature: 0.3, messages: [{ role: 'user', content: prompt }] }),
       });
-      if (resp.ok) {
-        const data = await resp.json();
-        return data.content?.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('') || null;
-      }
-    } catch { /* fallthrough */ }
+      if (resp.ok) { const data = await resp.json(); return data.content?.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('') || null; }
+    } catch {}
   }
-
   return null;
 }
 
 
-// ── Capability context for workflows ──
+// ── Heartbeat builder ──
 
-async function getCapabilityContext(): Promise<string> {
-  try {
-    // FIX: buildCompactToolSchema requires an argument — pass empty object or userId
-    // Cast via any to avoid signature mismatch if the actual signature differs
-    const { buildCompactToolSchema } = await import('@/lib/ai/capability-resolver');
-    const result = await (buildCompactToolSchema as any)();
-    return typeof result === 'string' ? result : JSON.stringify(result);
-  } catch {
-    return 'Capabilities not available — use generic n8n node types.';
-  }
-}
-
-
-// ── Heartbeat result builder ──
-
-function buildHeartbeatResult(
-  canvasId: string, userId: string,
-  hasInsight: boolean, proactiveMessage: string | null,
-  summary: string, steps: string[], t0: number,
-  actionsExecuted: number, pendingIntentions: CiroIntention[],
-  metabolicDigest: string | null,
-): HeartbeatResult {
-  const result: HeartbeatResult = {
-    canvasId, userId, hasInsight, proactiveMessage, summary, steps,
-    durationMs: Date.now() - t0, actionsExecuted,
-    pendingIntentions, metabolicDigest,
-  };
-
-  logger.info({
-    canvasId, hasInsight, steps: steps.length, actionsExecuted,
-    pendingIntentions: pendingIntentions.length,
-    metabolicDigest, durationMs: result.durationMs,
-  }, '🧠 [Cognition] Heartbeat complete');
-
+function buildHeartbeatResult(canvasId: string, userId: string, hasInsight: boolean, proactiveMessage: string | null, summary: string, steps: string[], t0: number, actionsExecuted: number, pendingIntentions: CiroIntention[], metabolicDigest: string | null): HeartbeatResult {
+  const result: HeartbeatResult = { canvasId, userId, hasInsight, proactiveMessage, summary, steps, durationMs: Date.now() - t0, actionsExecuted, pendingIntentions, metabolicDigest };
+  logger.info({ canvasId, hasInsight, steps: steps.length, actionsExecuted, pendingIntentions: pendingIntentions.length, metabolicDigest, durationMs: result.durationMs }, '🧠 [Cognition] Heartbeat complete');
   return result;
 }
 
 
 // ════════════════════════════════════════════════════════════════════
-//
-//  ██╗      ██████╗  ██████╗ ██████╗
-//  ██║     ██╔═══██╗██╔═══██╗██╔══██╗
-//  ██║     ██║   ██║██║   ██║██████╔╝
-//  ██║     ██║   ██║██║   ██║██╔═══╝
-//  ███████╗╚██████╔╝╚██████╔╝██║
-//  ╚══════╝ ╚═════╝  ╚═════╝ ╚═╝
-//
-// LOOP MANAGEMENT — Used by canvas-graph.ts to start/stop
-// the autonomous cognitive cycle per canvas.
+// LOOP MANAGEMENT
 // ════════════════════════════════════════════════════════════════════
 
 const _activeLoops = new Map<string, ReturnType<typeof setInterval>>();
-const DEFAULT_ACTIVE_CADENCE = 5 * 60 * 1000; // 5 min
+const DEFAULT_ACTIVE_CADENCE = 5 * 60 * 1000;
 
-/**
- * Start the autonomous cognition loop for a canvas.
- * Called when a user opens a canvas or when the app starts.
- * canvas-graph.ts calls this.
- */
-export async function startCognitionLoop(
-  canvasId: string,
-  userId: string,
-  cadenceMs: number = DEFAULT_ACTIVE_CADENCE,
-): Promise<void> {
-  // Clear any existing loop (handles cadence changes)
+export async function startCognitionLoop(canvasId: string, userId: string, cadenceMs: number = DEFAULT_ACTIVE_CADENCE): Promise<void> {
   stopCognitionLoop(canvasId);
-
-  const interval = setInterval(async () => {
-    try {
-      await heartbeat({ userId, canvasId });
-    } catch (err) {
-      logger.warn({ canvasId, err }, '🧠 [Cognition] Loop heartbeat error');
-    }
-  }, cadenceMs);
-
+  const interval = setInterval(async () => { try { await heartbeat({ userId, canvasId }); } catch (err) { logger.warn({ canvasId, err }, '🧠 [Cognition] Loop heartbeat error'); } }, cadenceMs);
   _activeLoops.set(canvasId, interval);
   logger.info({ canvasId, cadenceMs }, '🧠 [Cognition] Loop started');
 }
 
-/**
- * Stop the autonomous cognition loop for a canvas.
- * Called when a user closes a canvas or navigates away.
- */
 export function stopCognitionLoop(canvasId: string): void {
   const existing = _activeLoops.get(canvasId);
-  if (existing) {
-    clearInterval(existing);
-    _activeLoops.delete(canvasId);
-    logger.info({ canvasId }, '🧠 [Cognition] Loop stopped');
-  }
+  if (existing) { clearInterval(existing); _activeLoops.delete(canvasId); logger.info({ canvasId }, '🧠 [Cognition] Loop stopped'); }
 }
 
-/**
- * Enqueue an immediate cognition check outside the regular cadence.
- * Called after data imports, manual edits, or other events that
- * might warrant Ciro "looking" at the data right now.
- */
-export function enqueueCognitionCheck(
-  payload: { canvasId: string; userId: string; trigger: string },
-): void {
-  setImmediate(async () => {
-    try {
-      logger.info({ ...payload }, '🧠 [Cognition] Enqueued check triggered');
-      await heartbeat({ userId: payload.userId, canvasId: payload.canvasId });
-    } catch (err) {
-      logger.warn({ ...payload, err }, '🧠 [Cognition] Enqueued check failed');
-    }
-  });
+export function enqueueCognitionCheck(payload: { canvasId: string; userId: string; trigger: string }): void {
+  setImmediate(async () => { try { logger.info({ ...payload }, '🧠 [Cognition] Enqueued check triggered'); await heartbeat({ userId: payload.userId, canvasId: payload.canvasId }); } catch (err) { logger.warn({ ...payload, err }, '🧠 [Cognition] Enqueued check failed'); } });
 }

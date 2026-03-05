@@ -507,7 +507,7 @@ export async function syncCapabilitiesToMind(mind: CiroMind): Promise<void> {
         domain: r.domain,
         nodes: r.nodes || [],
         nodeDisplayNames,
-        actionCount: r.actionCount || 0,
+        actionCount: toNum(r.actionCount),
         relevanceScore: relevance,
         lastUsed: null,
       };
@@ -671,15 +671,14 @@ function deserializeMind(node: any, canvasId: string, userId: string): CiroMind 
 
     // Deep-merge: if fallback is an object, fill missing keys from fallback
     // This handles schema evolution (new fields added after mind was saved)
-    if (fallback && typeof fallback === 'object' && !Array.isArray(fallback)
-        && typeof parsed === 'object' && !Array.isArray(parsed)) {
+     if (fallback != null && typeof fallback === 'object' && !Array.isArray(fallback)
+        && parsed != null && typeof parsed === 'object' && !Array.isArray(parsed)) {
       for (const key of Object.keys(fallback)) {
         if (parsed[key] === undefined || parsed[key] === null) {
           parsed[key] = fallback[key];
         }
-        // One level deeper: merge nested objects (e.g., conversationMemory.userPreferences)
-        if (typeof fallback[key] === 'object' && !Array.isArray(fallback[key])
-            && typeof parsed[key] === 'object' && !Array.isArray(parsed[key])) {
+        if (fallback[key] != null && typeof fallback[key] === 'object' && !Array.isArray(fallback[key])
+            && parsed[key] != null && typeof parsed[key] === 'object' && !Array.isArray(parsed[key])) {
           for (const subKey of Object.keys(fallback[key])) {
             if (parsed[key][subKey] === undefined || parsed[key][subKey] === null) {
               parsed[key][subKey] = fallback[key][subKey];

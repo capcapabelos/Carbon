@@ -1,6 +1,11 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/neo4j/canvas-graph.ts — Canvas Organism Engine v3.0
+// lib/neo4j/canvas-graph.ts — Canvas Organism Engine v3.1
 // ═══════════════════════════════════════════════════════════════════
+//
+// v3.1: Snippet Scaffold integration.
+//   After mind initialization, scaffoldSnippets() creates an initial
+//   folder/snippet structure in Supabase based on the canvas scope,
+//   lens projection, and detected patterns.
 //
 // v3.0: Unified Cognition paradigm.
 //
@@ -9,7 +14,7 @@
 // :CANVAS_SCOPE edges that point to real twin nodes.
 //
 // COGNITIVE LIFECYCLE:
-//   materialize → initializeMind() + startCognitionLoop()
+//   materialize → initializeMind() + scaffoldSnippets() + startCognitionLoop()
 //   activate    → loadOrInitMind() (backfill)
 //   deactivate  → mind persists, heartbeat continues at reduced cadence
 //   archive     → deleteMind() + stopCognitionLoop()
@@ -32,6 +37,7 @@
 import { getNeo4jSession, neo4jQuery } from '@/lib/db/neo4j';
 import { logger } from '@/lib/logger';
 import { initializeMind, loadOrInitMind } from '@/lib/ai/ciro-mind';
+import { scaffoldSnippets } from '@/lib/ai/ciro-scaffolder';
 
 // ============================================================================
 // TYPES (unchanged)
@@ -249,9 +255,22 @@ export async function materializeCanvas(
       ...scope.focusTypes.map(t => ({ name: t.name, role: 'focus' as const })),
       ...scope.contextTypes.map(t => ({ name: t.name, role: 'context' as const })),
     ];
-   await initializeMind(canvasId, userId);
+    await initializeMind(canvasId, userId);
   } catch (err) {
     logger.warn({ canvasId, err }, '🧠 [Mind] Init failed — canvas still operational');
+  }
+
+  // ── Scaffold initial snippet structure ──
+  try {
+    const scaffoldResult = await scaffoldSnippets(canvasId, userId, scope, pulse, lensId);
+    logger.info({
+      canvasId,
+      folders: scaffoldResult.foldersCreated,
+      snippets: scaffoldResult.snippetsCreated,
+      durationMs: scaffoldResult.durationMs,
+    }, '📁 [Scaffold] Snippet structure created');
+  } catch (err) {
+    logger.warn({ canvasId, err }, '📁 [Scaffold] Failed — canvas still operational');
   }
 
   // ── Start cognition heartbeat ──
@@ -548,19 +567,11 @@ export async function syncCanvasScope(
 // SCOPE EXPANSION — Ciro suggests, user accepts, Lens mutates
 // ============================================================================
 
-/**
- * Expand a canvas's Lens to include a new ObjectType.
- * Called when the user accepts a scope expansion suggestion from Ciro.
- *
- * Flow: patchLens(addFocus) → syncCanvasScope() → enqueueCognitionCheck()
- * The sync and cognition trigger happen automatically.
- */
 export async function expandScopeFromCiro(
   userId: string,
   canvasId: string,
   typeId: string,
 ): Promise<{ success: boolean; typeName: string }> {
-  // Resolve the canvas's lens
   const lensResult = await neo4jQuery<{ lensId: string }>(
     `MATCH (c:Canvas {id: $canvasId, userId: $userId})-[:POWERED_BY]->(l:Lens)
      RETURN l.id AS lensId`,
@@ -573,7 +584,6 @@ export async function expandScopeFromCiro(
 
   const lensId = lensResult[0].lensId;
 
-  // Get type name
   const typeResult = await neo4jQuery<{ name: string }>(
     `MATCH (ot:ObjectType {id: $typeId, userId: $userId})
      RETURN ot.name AS name`,
@@ -581,11 +591,9 @@ export async function expandScopeFromCiro(
   );
   const typeName = typeResult[0]?.name || typeId;
 
-  // Patch the Lens — persistent mutation
   const { patchLens } = await import('@/lib/neo4j/graph-lens');
   await patchLens(userId, lensId, [{ op: 'addFocus', typeId }]);
 
-  // Sync canvas scope from the mutated lens
   await syncCanvasScope(userId, canvasId);
 
   logger.info({ canvasId, lensId, typeId, typeName },
@@ -595,10 +603,7 @@ export async function expandScopeFromCiro(
 }
 
 // ============================================================================
-// Everything below this line is UNCHANGED from v2.0:
-// - getCanvasScope, computePulse, getPulseHistory
-// - findCanvasByWorkflow, getCanvasOrganism, getCanvasGraph
-// - helpers (toNum, safeParse, mapType)
+// SCOPE, PULSE, HISTORY, FIND, GET, GRAPH — Unchanged from v3.0
 // ============================================================================
 
 export async function getCanvasScope(

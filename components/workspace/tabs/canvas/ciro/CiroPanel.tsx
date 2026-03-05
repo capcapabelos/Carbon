@@ -1,31 +1,40 @@
 // ═══════════════════════════════════════════════════════════════════
-// CiroPanel.tsx — v3.0 Production Conversational Interface
+// CiroPanel.tsx — v4.1 Snippets + Auto-Introduction
 //
 // The chat IS the interface. Blocks arrive when earned.
 // A conversation with a cognitive agent that can perceive,
 // think, design actions, execute them, and learn from results.
 //
+// v4.1: Auto-introduction for scaffolded snippets.
+//   When user enters an empty snippet, Ciro streams a contextual
+//   welcome showing what it knows and how this snippet connects
+//   to siblings. No user message — Ciro speaks first.
+// v4.0: Session sidebar replaced with SnippetsExplorer.
+//
 // ARCHITECTURE:
 //   CiroPanel (this file)
-//   ├── CiroPanel.module.css   — Chat layout + tokens
-//   ├── hooks/useCiroMind.ts   — Brain: mind state, actions, content parser
-//   └── blocks/                — Content blocks (imported, rendered inline)
-//       ├── ThinkingBlock      — Collapsible reasoning
-//       ├── TaskTree           — Step execution tree
-//       ├── ApprovalGate       — Action approval with preview
-//       ├── ArtifactCard       — Health/enrichment/transform/workflow results
-//       ├── MetabolicInsight   — What Ciro learned
-//       ├── ProactiveCard      — Ciro-initiated suggestions
-//       ├── InvestigationCard  — Multi-step investigation progress
-//       ├── HypothesisCard     — Hypothesis lifecycle
-//       ├── ReportArtifact     — Generated report with copy/expand
-//       ├── PipelineTrace      — Workflow node chain
-//       └── DataPreview        — Transform preview + rollback
+//   ├── CiroPanel.module.css     — Chat layout + tokens
+//   ├── hooks/useCiroMind.ts     — Brain: mind state, actions, content parser
+//   ├── hooks/useSnippets.ts     — Folder/snippet hierarchy (Supabase)
+//   ├── snippets/SnippetsExplorer — Folder tree sidebar
+//   └── blocks/                   — Content blocks (imported, rendered inline)
+//       ├── ThinkingBlock         — Collapsible reasoning
+//       ├── TaskTree              — Step execution tree
+//       ├── ApprovalGate          — Action approval with preview
+//       ├── ArtifactCard          — Health/enrichment/transform/workflow results
+//       ├── MetabolicInsight      — What Ciro learned
+//       ├── ProactiveCard         — Ciro-initiated suggestions
+//       ├── InvestigationCard     — Multi-step investigation progress
+//       ├── HypothesisCard        — Hypothesis lifecycle
+//       ├── ReportArtifact        — Generated report with copy/expand
+//       ├── PipelineTrace         — Workflow node chain
+//       └── DataPreview           — Transform preview + rollback
 //
 // FLOW:
+//   User opens snippet → sessionId loaded → history loaded
 //   User sends message → API response → parseContentBlocks()
 //   → ContentBlock[] → each block renders its component inline
-//   If response is just text → just text. Clean chat.
+//   → snippet metadata updated (preview, count, intent)
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
@@ -34,7 +43,7 @@ import React, {
   useState, useEffect, useRef, useCallback, useMemo,
 } from 'react';
 
-// ── Hook ──
+// ── Hooks ──
 import {
   useCiroMind,
   parseContentBlocks,
@@ -44,6 +53,10 @@ import {
   type ProactiveMessage,
   type CiroMindState,
 } from './hooks/useCiroMind';
+import { useSnippets } from './hooks/useSnippets';
+
+// ── Snippets sidebar ──
+import SnippetsExplorer from './snippets/SnippetsExplorer';
 
 // ── Blocks ──
 import ThinkingBlock from './blocks/ThinkingBlock';
@@ -69,18 +82,11 @@ interface CiroPanelProps {
   userId: string;
   canvasId: string | null;
   canvasName?: string;
-  /** Optional: inject a custom API function. If omitted, CiroPanel
-   *  builds its own fetch to POST /api/canvas-workflows/ciro */
   ciroApi?: (payload: any) => Promise<any>;
-  /** Entity type name from active lens (for context-aware prompts) */
   activeTypeName?: string | null;
-  /** Called when Ciro executes an action that mutates data (pulse refresh) */
   onDataChange?: () => void;
-  /** Called when user closes the panel */
   onClose?: () => void;
-  /** Called when user wants to deploy a Ciro-generated workflow to the canvas */
   onDeployWorkflow?: (dragData: any) => void;
-  /** Called when unread proactive message count changes */
   onUnreadChange?: (count: number) => void;
 }
 
@@ -92,15 +98,7 @@ interface ChatMessage {
   proactive?: ProactiveMessage;
   timestamp: number;
   actionId?: string;
-  /** Ciro-generated workflow artifact (draggable to canvas) */
   workflowArtifact?: any;
-}
-
-interface Session {
-  id: string;
-  title: string;
-  createdAt: number;
-  messageCount: number;
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -128,32 +126,19 @@ const URGENCY_COLORS: Record<string, string> = {
 
 const Icon = {
   Menu: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>,
+  Home: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12l9-8 9 8"/><path d="M5 10v9a1 1 0 001 1h3v-5h6v5h3a1 1 0 001-1v-9"/></svg>,
   Plus: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>,
   X: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>,
   Send: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>,
   Loader: () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>,
   Activity: () => <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>,
   Zap: () => <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10"/></svg>,
-  Pencil: () => <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>,
-  Trash: () => <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>,
-  Check: () => <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>,
 };
 
 // ════════════════════════════════════════════════════════════════
-// MAIN COMPONENT
+// SSE STREAM CONSUMER
 // ════════════════════════════════════════════════════════════════
 
-// ════════════════════════════════════════════════════════════════
-// SSE STREAM CONSUMER — Reads text/event-stream into a response object
-// ════════════════════════════════════════════════════════════════
-
-/**
- * Transform a Ciro-generated n8n workflow JSON into DragData format
- * that CanvasBody's handleAddWorkflow/handleDrop can consume.
- *
- * n8n format: { nodes: [{ type, name, parameters, position }], connections: {...} }
- * DragData:   { type: 'workflow', nodes: [{ type, name, displayName, params, ... }], connections: [...] }
- */
 function n8nWorkflowToDragData(workflow: any, workflowName: string): any {
   const nodes = (workflow.nodes || []).map((n: any, i: number) => {
     const nodeType = n.type || n.name || 'unknown';
@@ -162,47 +147,32 @@ function n8nWorkflowToDragData(workflow: any, workflowName: string): any {
       nodeType.toLowerCase().includes('webhook') ||
       n.trigger === true
     );
-
     return {
-      type: nodeType,
-      name: nodeType,
+      type: nodeType, name: nodeType,
       displayName: n.name || n.displayName || nodeType.split('.').pop() || `Step ${i + 1}`,
       description: n.notes || n.description || '',
       trigger: isTrigger,
       isAI: nodeType.toLowerCase().includes('ai') || nodeType.toLowerCase().includes('llm'),
-      inputs: [{ type: 'main', index: 0 }],
-      outputs: [{ type: 'main', index: 0 }],
-      params: n.parameters || {},
-      parameters: n.parameters || {},
+      inputs: [{ type: 'main', index: 0 }], outputs: [{ type: 'main', index: 0 }],
+      params: n.parameters || {}, parameters: n.parameters || {},
       stepData: {
         technical_action: nodeType,
         display_title: n.name || nodeType.split('.').pop() || `Step ${i + 1}`,
-        human_description: n.notes || '',
-        status: 'ready',
-        required_params: [],
+        human_description: n.notes || '', status: 'ready', required_params: [],
       },
       workflowOrigin: {
-        workflowId: `ciro-wf-${Date.now()}`,
-        workflowName: workflowName,
-        stepIndex: i,
-        originalStep: {
-          params: n.parameters || {},
-          technical_action: nodeType,
-        },
+        workflowId: `ciro-wf-${Date.now()}`, workflowName, stepIndex: i,
+        originalStep: { params: n.parameters || {}, technical_action: nodeType },
       },
     };
   });
 
-  // Parse n8n connections format → simple { from: idx, to: idx }
   const connections: Array<{ from: number; to: number }> = [];
   const n8nConns = workflow.connections || {};
-
-  // n8n connections: { "NodeName": { "main": [[{ "node": "OtherNode", "type": "main", "index": 0 }]] } }
   const nodeNameToIdx = new Map<string, number>();
   (workflow.nodes || []).forEach((n: any, i: number) => {
     nodeNameToIdx.set(n.name || n.displayName || `node_${i}`, i);
   });
-
   for (const [sourceName, outputs] of Object.entries(n8nConns)) {
     const sourceIdx = nodeNameToIdx.get(sourceName);
     if (sourceIdx === undefined) continue;
@@ -212,29 +182,15 @@ function n8nWorkflowToDragData(workflow: any, workflowName: string): any {
       if (!Array.isArray(outputGroup)) continue;
       for (const conn of outputGroup) {
         const targetIdx = nodeNameToIdx.get(conn.node);
-        if (targetIdx !== undefined) {
-          connections.push({ from: sourceIdx, to: targetIdx });
-        }
+        if (targetIdx !== undefined) connections.push({ from: sourceIdx, to: targetIdx });
       }
     }
   }
-
-  // If no explicit connections, create linear chain
   if (connections.length === 0 && nodes.length > 1) {
-    for (let i = 0; i < nodes.length - 1; i++) {
-      connections.push({ from: i, to: i + 1 });
-    }
+    for (let i = 0; i < nodes.length - 1; i++) connections.push({ from: i, to: i + 1 });
   }
-
-  return {
-    type: 'workflow' as const,
-    nodes,
-    connections,
-    workflowId: `ciro-wf-${Date.now()}`,
-    workflowName,
-  };
+  return { type: 'workflow' as const, nodes, connections, workflowId: `ciro-wf-${Date.now()}`, workflowName };
 }
-
 
 async function consumeStream(res: Response): Promise<any> {
   const reader = res.body?.getReader();
@@ -249,54 +205,40 @@ async function consumeStream(res: Response): Promise<any> {
     if (done) break;
     const chunk = decoder.decode(value, { stream: true });
 
-    // Parse SSE: lines starting with "data: "
     for (const line of chunk.split('\n')) {
       if (line.startsWith('data: ')) {
         const data = line.slice(6);
         if (data === '[DONE]') continue;
         try {
           const parsed = JSON.parse(data);
-
-          // Structured blocks event (emitted at end of hybrid stream)
-          if (parsed.blocks) {
-            structuredBlocks = parsed.blocks;
-            continue;
-          }
-
-          // Text chunks (progressive narrative)
+          if (parsed.blocks) { structuredBlocks = parsed.blocks; continue; }
           if (parsed.text) fullText += parsed.text;
           if (parsed.content) fullText += parsed.content;
-          if (parsed.choices?.[0]?.delta?.content) {
-            fullText += parsed.choices[0].delta.content;
-          }
+          if (parsed.choices?.[0]?.delta?.content) fullText += parsed.choices[0].delta.content;
         } catch {
-          // Plain text chunk (non-JSON SSE)
           fullText += data;
         }
       }
     }
   }
 
-  // Merge headers + structured blocks into response
   const actionId = res.headers.get('X-Ciro-ActionId') || undefined;
   const intent = res.headers.get('X-Ciro-Intent') || 'general_chat';
   const executionResult = res.headers.get('X-Ciro-ExecutionResult') === 'true'
     || !!structuredBlocks?.executionResult;
 
   return {
-    success: true,
-    content: fullText,
-    intent,
-    actionId,
-    executionResult,
+    success: true, content: fullText, intent, actionId, executionResult,
     messageId: `ciro-${Date.now()}`,
-    // Structured data from hybrid stream (if present)
     ...(structuredBlocks?.executionResult ? { executionResult: structuredBlocks.executionResult } : {}),
     ...(structuredBlocks?.metabolicInsight ? { metabolicInsight: structuredBlocks.metabolicInsight } : {}),
     ...(structuredBlocks?.feedback ? { feedbackSummary: structuredBlocks.feedback } : {}),
   };
 }
 
+// ════════════════════════════════════════════════════════════════
+// MAIN COMPONENT
+// ════════════════════════════════════════════════════════════════
 
 export default function CiroPanel({
   userId, canvasId, canvasName,
@@ -304,11 +246,9 @@ export default function CiroPanel({
   activeTypeName, onDataChange, onClose, onUnreadChange, onDeployWorkflow,
 }: CiroPanelProps) {
 
-  // ── Build API bridge (internal fetch or injected from parent) ──
+  // ── Build API bridge ──
   const ciroApi = useMemo(() => {
     if (externalCiroApi) return externalCiroApi;
-
-    // Self-contained: CiroPanel creates its own fetch to the route
     return async (payload: any): Promise<any> => {
       const res = await fetch('/api/canvas-workflows/ciro', {
         method: 'POST',
@@ -316,13 +256,8 @@ export default function CiroPanel({
         body: JSON.stringify({ ...payload, userId, canvasId }),
       });
       if (!res.ok) throw new Error(`API error: ${res.status}`);
-
-      // Handle SSE streams (chat responses)
       const ct = res.headers.get('content-type') || '';
-      if (ct.includes('text/event-stream')) {
-        return await consumeStream(res);
-      }
-
+      if (ct.includes('text/event-stream')) return await consumeStream(res);
       return res.json();
     };
   }, [externalCiroApi, userId, canvasId]);
@@ -335,6 +270,9 @@ export default function CiroPanel({
     rollbackTransformation, continueInvestigation, actOnHypothesis,
   } = useCiroMind(userId, canvasId, ciroApi);
 
+  // ── Snippets (replaces old session management) ──
+  const snippets = useSnippets(userId, canvasId, ciroApi);
+
   // ── Notify parent of unread changes ──
   useEffect(() => {
     onUnreadChange?.(unreadCount);
@@ -344,30 +282,50 @@ export default function CiroPanel({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [showSnippets, setShowSnippets] = useState(false);
+
+  // ── Track which snippet is active to detect transitions ──
+  const prevSnippetIdRef = useRef<string | null>(null);
+  const introducedRef = useRef<Set<string>>(new Set());
+
+  // ── Session ID derived from active snippet ──
   const [sessionId, setSessionId] = useState<string | null>(null);
 
-  // ── Session sidebar ──
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [showSessions, setShowSessions] = useState(false);
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState('');
+  // ── Snippet transition: clear state when switching snippets ──
+  useEffect(() => {
+    const active = snippets.activeSnippet;
+    const newId = active?.id || null;
+    const prevId = prevSnippetIdRef.current;
+
+    if (newId !== prevId) {
+      setMessages([]);
+      setSending(false);
+      prevSnippetIdRef.current = newId;
+    }
+
+    if (active?.sessionId) {
+      setSessionId(active.sessionId);
+    } else {
+      setSessionId(null);
+    }
+  }, [snippets.activeSnippet]);
 
   // ── Refs ──
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // ── Auto-scroll on new messages ──
+  // ── Auto-scroll ──
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending]);
 
   // ── Load history when session changes ──
   useEffect(() => {
-    if (!sessionId) { setMessages([]); return; }
+    if (!sessionId) return;
     (async () => {
       try {
         const d = await ciroApi({ action: 'history', sessionId });
-        if (d.success && d.messages) {
+        if (d.success && d.messages?.length > 0) {
           setMessages(d.messages.map((m: any) => ({
             id: m.id,
             role: m.role,
@@ -380,17 +338,6 @@ export default function CiroPanel({
       } catch { /* silent */ }
     })();
   }, [sessionId, ciroApi]);
-
-  // ── Load sessions ──
-  useEffect(() => {
-    if (!canvasId) return;
-    (async () => {
-      try {
-        const d = await ciroApi({ action: 'list_sessions' });
-        if (d.success && d.sessions) setSessions(d.sessions);
-      } catch { /* silent */ }
-    })();
-  }, [canvasId, ciroApi]);
 
   // ── Inject proactive messages into stream ──
   useEffect(() => {
@@ -410,14 +357,13 @@ export default function CiroPanel({
   }, [proactives]);
 
   // ════════════════════════════════════════════════════════════
-  // SEND MESSAGE
+  // SEND MESSAGE — Uses ciroApi bridge (buffered streaming)
   // ════════════════════════════════════════════════════════════
 
   const send = useCallback(async (text?: string) => {
     const msg = (text || input).trim();
     if (!msg || sending) return;
 
-    // Optimistic user message
     const userMsg: ChatMessage = {
       id: `user-${Date.now()}`,
       role: 'user',
@@ -428,7 +374,6 @@ export default function CiroPanel({
     setInput('');
     setSending(true);
 
-    // Auto-resize input
     if (inputRef.current) inputRef.current.style.height = 'auto';
 
     try {
@@ -439,28 +384,53 @@ export default function CiroPanel({
       });
 
       if (d.success) {
-        // Set session if new
-        if (d.sessionId && !sessionId) setSessionId(d.sessionId);
+        let activeSessionId = sessionId;
 
-        // Parse response into content blocks
+        if (d.sessionId && !sessionId) {
+          activeSessionId = d.sessionId;
+          setSessionId(d.sessionId);
+          if (snippets.activeSnippetId && !snippets.activeSnippet?.sessionId) {
+            snippets.updateItem(snippets.activeSnippetId, { sessionId: d.sessionId });
+          }
+        }
+
         const blocks = parseContentBlocks(d);
+        const ciroContent = d.content || d.response || '';
 
         const ciroMsg: ChatMessage = {
           id: d.messageId || `ciro-${Date.now()}`,
           role: 'ciro',
-          content: d.content || d.response,
+          content: ciroContent,
           blocks,
           timestamp: Date.now(),
           actionId: d.actionId,
-          // Store workflow for deploy-to-canvas
           workflowArtifact: d.workflowArtifact || undefined,
         };
         setMessages(prev => [...prev, ciroMsg]);
 
-        // Refresh mind after action (metabolic state may have changed)
+        // ── Persist Ciro's response to Neo4j for history ──
+        if (activeSessionId && ciroContent) {
+          ciroApi({
+            action: 'persist_message',
+            sessionId: activeSessionId,
+            messageId: ciroMsg.id,
+            role: 'ciro',
+            content: ciroContent,
+          }).catch(() => {}); // fire-and-forget
+        }
+
+        if (snippets.activeSnippetId) {
+          snippets.updateSnippetMeta(snippets.activeSnippetId, {
+            lastMessagePreview: msg.slice(0, 80),
+            messageCount: (snippets.activeSnippet?.metadata?.messageCount || 0) + 2,
+            intent: d.intent !== 'general_chat' ? d.intent : undefined,
+            isActive: !!d.executionResult,
+          });
+        }
+
         if (d.executionResult) {
           refreshMind();
-          onDataChange?.(); // Notify parent → pulse refresh
+          onDataChange?.();
         }
       }
     } catch (err) {
@@ -475,46 +445,125 @@ export default function CiroPanel({
       setSending(false);
       inputRef.current?.focus();
     }
-  }, [input, sending, sessionId, ciroApi, refreshMind]);
+  }, [input, sending, sessionId, ciroApi, refreshMind, onDataChange, snippets]);
+
+  // ── Stable ref for ciroApi (avoids useEffect re-runs) ──
+  const ciroApiRef = useRef(ciroApi);
+  ciroApiRef.current = ciroApi;
 
   // ════════════════════════════════════════════════════════════
-  // SESSION MANAGEMENT
+  // AUTO-INTRODUCE — Ciro presents the snippet from its own
+  // cognitive state. No instruction array, no user message.
+  // The snippetContext enriches the system prompt so Ciro
+  // speaks from its actual understanding of the data.
   // ════════════════════════════════════════════════════════════
 
-  const createSession = useCallback(async () => {
-    try {
-      const d = await ciroApi({ action: 'create_session' });
-      if (d.success && d.sessionId) {
-        setSessionId(d.sessionId);
-        setMessages([]);
-        setSessions(prev => [{
-          id: d.sessionId, title: 'New conversation',
-          createdAt: Date.now(), messageCount: 0,
-        }, ...prev]);
-        setShowSessions(false);
-      }
-    } catch { /* silent */ }
-  }, [ciroApi]);
+  useEffect(() => {
+    const snippet = snippets.activeSnippet;
+    if (!snippet || snippet.type !== 'snippet') return;
+    if (snippet.sessionId) return;
+    if (introducedRef.current.has(snippet.id)) return;
 
-  const deleteSession = useCallback(async (id: string) => {
-    try {
-      const d = await ciroApi({ action: 'delete_session', sessionId: id });
-      if (d.success) {
-        setSessions(prev => prev.filter(s => s.id !== id));
-        if (sessionId === id) { setSessionId(null); setMessages([]); }
-      }
-    } catch { /* silent */ }
-  }, [ciroApi, sessionId]);
+    const meta = snippet.metadata as any;
+    if (meta?.origin !== 'scaffold') return;
 
-  const renameSession = useCallback(async (id: string, title: string) => {
-    try {
-      const d = await ciroApi({ action: 'rename_session', sessionId: id, title });
-      if (d.success) {
-        setSessions(prev => prev.map(s => s.id === id ? { ...s, title } : s));
+    introducedRef.current.add(snippet.id);
+
+    const folderName = snippets.breadcrumbs.length > 1
+      ? snippets.breadcrumbs[snippets.breadcrumbs.length - 1]?.name
+      : undefined;
+
+    setSending(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        // Ciro introduces itself using its cognitive system.
+        // The snippetContext enriches the system prompt with focus entities,
+        // siblings, patterns — Ciro speaks from its own understanding.
+        const d = await ciroApiRef.current({
+          action: 'chat',
+          message: '[introduce]',
+          sessionId: null,
+          snippetContext: {
+            snippetId: snippet.id,
+            snippetName: snippet.name,
+            category: meta.category || 'overview',
+            focusEntities: meta.focusEntities || [],
+            relatedEntities: meta.relatedEntities || [],
+            ambientEntities: meta.ambientEntities || [],
+            siblings: meta.siblings || [],
+            folderName,
+            isIntroduction: true,
+            description: meta.description || '',
+            reason: meta.reason || '',
+            sourcePatterns: meta.sourcePatterns || [],
+          },
+        });
+
+        if (d?.success) {
+          const newSessionId = d.sessionId;
+
+          // Link session to snippet
+          if (newSessionId) {
+            setSessionId(newSessionId);
+            snippets.updateItem(snippet.id, { sessionId: newSessionId });
+          }
+
+          // Only Ciro's message — no user bubble
+          const blocks = parseContentBlocks(d);
+          const ciroContent = d.content || d.response || '';
+          const ciroMsgId = d.messageId || `ciro-intro-${Date.now()}`;
+
+          setMessages([{
+            id: ciroMsgId,
+            role: 'ciro',
+            content: ciroContent,
+            blocks,
+            timestamp: Date.now(),
+          }]);
+
+          // ── Persist Ciro's intro to Neo4j for history ──
+          if (newSessionId && ciroContent) {
+            ciroApiRef.current({
+              action: 'persist_message',
+              sessionId: newSessionId,
+              messageId: ciroMsgId,
+              role: 'ciro',
+              content: ciroContent,
+            }).catch(() => {});
+          }
+
+          snippets.updateSnippetMeta(snippet.id, {
+            lastMessagePreview: 'Introduction',
+            messageCount: 1,
+            isActive: true,
+          });
+        }
+      } catch (err) {
+        console.warn('[CiroPanel] Auto-introduce failed:', err);
+      } finally {
+        setSending(false);
       }
-    } catch { /* silent */ }
-    setRenaming(null);
-  }, [ciroApi]);
+    }, 500);
+
+    return () => clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snippets.activeSnippet]);
+
+  // ════════════════════════════════════════════════════════════
+  // SNIPPET QUICK ACTIONS (from header)
+  // ════════════════════════════════════════════════════════════
+
+  const handleNewSnippet = useCallback(async () => {
+    const item = await snippets.createItem({
+      type: 'snippet',
+      name: `Snippet – ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`,
+    });
+    if (item) {
+      snippets.openSnippet(item.id);
+      setShowSnippets(false);
+    }
+  }, [snippets]);
 
   // ════════════════════════════════════════════════════════════
   // INPUT HANDLING
@@ -529,7 +578,6 @@ export default function CiroPanel({
 
   const handleInput = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setInput(e.target.value);
-    // Auto-resize
     const el = e.target;
     el.style.height = 'auto';
     el.style.height = Math.min(el.scrollHeight, 120) + 'px';
@@ -543,6 +591,8 @@ export default function CiroPanel({
   const isCritical = mind.sentiment === 'critical_concern';
   const hasMessages = messages.length > 0;
   const activeIntention = mind.activeIntentions[0] || null;
+  const hasActiveSnippet = !!snippets.activeSnippetId;
+  const snippetName = snippets.activeSnippet?.name || null;
 
   // ════════════════════════════════════════════════════════════
   // RENDER
@@ -551,73 +601,32 @@ export default function CiroPanel({
   return (
     <div className={s.panel}>
 
-      {/* ═══ SESSION SIDEBAR ═══ */}
-      {showSessions && (
+      {/* ═══ SNIPPETS SIDEBAR (replaces old session sidebar) ═══ */}
+      {showSnippets && (
         <>
-          <div className={s.sidebarOverlay} onClick={() => setShowSessions(false)} />
+          <div className={s.sidebarOverlay} onClick={() => setShowSnippets(false)} />
           <div className={s.sessionPanel}>
-            <div className={s.sessionHeader}>
-              <span className={s.sessionTitle}>Conversations</span>
-              <button className={s.sessionNewBtn} onClick={createSession}>
-                <Icon.Plus /> New
-              </button>
-            </div>
-            <div className={s.sessionList}>
-              {sessions.length === 0 && (
-                <div className={s.sessionEmpty}>No conversations yet</div>
-              )}
-              {sessions.map(sess => (
-                <div
-                  key={sess.id}
-                  className={`${s.sessionItem} ${sess.id === sessionId ? s.sessionItemActive : ''}`}
-                  onClick={() => { setSessionId(sess.id); setShowSessions(false); }}
-                >
-                  {renaming === sess.id ? (
-                    <div className={s.sessionRenameWrap}>
-                      <input
-                        className={s.sessionRenameInput}
-                        value={renameValue}
-                        onChange={e => setRenameValue(e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') renameSession(sess.id, renameValue);
-                          if (e.key === 'Escape') setRenaming(null);
-                        }}
-                        onBlur={() => renameSession(sess.id, renameValue)}
-                        autoFocus
-                        onClick={e => e.stopPropagation()}
-                      />
-                    </div>
-                  ) : (
-                    <>
-                      <div className={s.sessionItemContent}>
-                        <span className={s.sessionItemTitle}>{sess.title}</span>
-                        <span className={s.sessionItemMeta}>
-                          {sess.messageCount} messages
-                        </span>
-                      </div>
-                      <div className={s.sessionActions}>
-                        <button
-                          className={s.sessionActionBtn}
-                          onClick={e => {
-                            e.stopPropagation();
-                            setRenaming(sess.id);
-                            setRenameValue(sess.title);
-                          }}
-                        >
-                          <Icon.Pencil />
-                        </button>
-                        <button
-                          className={`${s.sessionActionBtn} ${s.sessionDeleteBtn}`}
-                          onClick={e => { e.stopPropagation(); deleteSession(sess.id); }}
-                        >
-                          <Icon.Trash />
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
+            <SnippetsExplorer
+              items={snippets.items}
+              breadcrumbs={snippets.breadcrumbs}
+              currentFolderId={snippets.currentFolderId}
+              activeSnippetId={snippets.activeSnippetId}
+              isLoading={snippets.isLoading}
+              onNavigateToFolder={snippets.navigateToFolder}
+              onNavigateUp={snippets.navigateUp}
+              onOpenSnippet={(id) => {
+                snippets.openSnippet(id);
+                setShowSnippets(false);
+              }}
+              onCreateItem={snippets.createItem}
+              onRenameItem={snippets.renameItem}
+              onTrashItem={snippets.trashItem}
+              onTogglePin={snippets.togglePin}
+              onUpdateItem={async (id, updates) => {
+                return snippets.updateItem(id, updates);
+              }}
+              onClose={() => setShowSnippets(false)}
+            />
           </div>
         </>
       )}
@@ -625,22 +634,36 @@ export default function CiroPanel({
       {/* ═══ HEADER ═══ */}
       <div className={s.header}>
         <div className={s.headerLeft}>
-          <button className={s.iconBtn} onClick={() => setShowSessions(true)}>
+          <button className={s.iconBtn} onClick={() => setShowSnippets(true)} title="Browse">
             <Icon.Menu />
           </button>
+          {hasActiveSnippet && (
+            <button
+              className={s.iconBtn}
+              onClick={() => {
+                snippets.setActiveSnippetId(null);
+                snippets.navigateToFolder(null);
+              }}
+              title="Home"
+            >
+              <Icon.Home />
+            </button>
+          )}
         </div>
         <div className={s.headerCenter}>
           <span
             className={`${s.sentimentDot} ${isCritical ? s.sentimentPulse : ''}`}
             style={{ background: sentimentColor, boxShadow: `0 0 6px ${sentimentColor}40` }}
           />
-          <span className={s.headerName}>Ciro</span>
-          {mind.attention.primary && (
+          <span className={s.headerName}>
+            {snippetName || 'Ciro'}
+          </span>
+          {mind.attention.primary && !snippetName && (
             <span className={s.headerContext}>{mind.attention.primary}</span>
           )}
         </div>
         <div className={s.headerRight}>
-          <button className={s.iconBtn} onClick={createSession} title="New conversation">
+          <button className={s.iconBtn} onClick={handleNewSnippet} title="New snippet">
             <Icon.Plus />
           </button>
           {onClose && (
@@ -651,72 +674,32 @@ export default function CiroPanel({
         </div>
       </div>
 
-      {/* ═══ WELCOME (no messages) ═══ */}
-      {!hasMessages && (
-        <div className={s.welcome}>
-          <div className={s.welcomeLogo}>C</div>
-
-          {mind.loaded && (mind.concerns.length > 0 || mind.opportunities.length > 0) ? (
-            // Mind-aware welcome: Ciro has something to say
-            <div className={s.welcomeMind}>
-              <div className={s.welcomeMindTitle}>
-                {mind.concerns.length > 0
-                  ? `I noticed something about ${mind.attention.primary || 'your data'}`
-                  : `${mind.attention.primary || 'Your workspace'} looks good`}
-              </div>
-              <div className={s.welcomeMindDesc}>
-                {mind.concerns[0] || mind.opportunities[0] || 'How can I help?'}
-              </div>
-              <div className={s.welcomeMindActions}>
-                {mind.concerns[0] && (
-                  <button
-                    className={`${s.welcomeMindBtn} ${s.welcomeMindBtnPrimary}`}
-                    onClick={() => send(`What's wrong with ${mind.attention.primary || 'my data'}?`)}
-                  >
-                    Tell me more
-                  </button>
-                )}
-                <button
-                  className={s.welcomeMindBtn}
-                  onClick={() => send('Give me a health report')}
-                >
-                  Run a health check
-                </button>
-              </div>
-            </div>
-          ) : (
-            // Generic welcome
-            <>
-              <div className={s.welcomeTitle}>
-                {canvasName ? `Ciro · ${canvasName}` : 'Ciro'}
-              </div>
-              <div className={s.welcomeSubtitle}>
-                I can analyze your data, find issues, build enrichment pipelines, and learn from each action.
-              </div>
-              <div className={s.welcomeGrid}>
-                <button className={s.welcomeAction} onClick={() => send('How is my data?')}>
-                  <Icon.Activity /> Health check
-                </button>
-                <button className={s.welcomeAction} onClick={() => send('Find anomalies')}>
-                  <Icon.Zap /> Find issues
-                </button>
-                <button className={s.welcomeAction} onClick={() => send('What can you do?')}>
-                  <Icon.Menu /> Capabilities
-                </button>
-                <button className={s.welcomeAction} onClick={() => send('Explore my entities')}>
-                  <Icon.Plus /> Explore
-                </button>
-              </div>
-            </>
-          )}
+      {/* ═══ NO SNIPPET SELECTED — Show folders inline ═══ */}
+      {!hasActiveSnippet && (
+        <div className={s.messages} style={{ padding: 0 }}>
+          <SnippetsExplorer
+            items={snippets.items}
+            breadcrumbs={snippets.breadcrumbs}
+            currentFolderId={snippets.currentFolderId}
+            activeSnippetId={snippets.activeSnippetId}
+            isLoading={snippets.isLoading}
+            onNavigateToFolder={snippets.navigateToFolder}
+            onNavigateUp={snippets.navigateUp}
+            onOpenSnippet={(id) => { snippets.openSnippet(id); }}
+            onCreateItem={snippets.createItem}
+            onRenameItem={snippets.renameItem}
+            onTrashItem={snippets.trashItem}
+            onTogglePin={snippets.togglePin}
+            onUpdateItem={async (id, updates) => snippets.updateItem(id, updates)}
+            onClose={() => {}}
+          />
         </div>
       )}
 
-      {/* ═══ MESSAGES ═══ */}
-      {hasMessages && (
+      {/* ═══ MESSAGES — always visible when snippet is active ═══ */}
+      {hasActiveSnippet && (
         <div className={s.messages}>
           {messages.map(msg => {
-            // ── User message ──
             if (msg.role === 'user') {
               return (
                 <div key={msg.id} className={s.userMsg}>
@@ -725,7 +708,6 @@ export default function CiroPanel({
               );
             }
 
-            // ── Proactive message ──
             if (msg.role === 'proactive' && msg.proactive) {
               return (
                 <ProactiveCard
@@ -738,14 +720,12 @@ export default function CiroPanel({
               );
             }
 
-            // ── Ciro message with content blocks ──
             return (
               <div key={msg.id} className={s.ciroMsg}>
                 {renderContentBlocks(
                   msg.blocks || (msg.content ? [{ type: 'text', content: msg.content }] : []),
                   msg.actionId,
                 )}
-                {/* Workflow Artifact — draggable card for canvas */}
                 {msg.workflowArtifact && (
                   <div
                     className={s.artifactCard}
@@ -785,7 +765,6 @@ export default function CiroPanel({
             );
           })}
 
-          {/* Typing indicator */}
           {sending && (
             <div className={s.typing}>
               <span className={s.typingSpin}><Icon.Loader /></span>
@@ -816,57 +795,55 @@ export default function CiroPanel({
       )}
 
       {/* ═══ INPUT ═══ */}
-      <div className={s.inputArea}>
-        {/* Active intention strip */}
-        {activeIntention && (
-          <div className={s.intentionStrip} style={{
-            borderColor: `${URGENCY_COLORS[activeIntention.urgency] || '#14b8a6'}18`,
-            color: URGENCY_COLORS[activeIntention.urgency] || '#14b8a6',
-          }}>
-            <Icon.Zap />
-            <span className={s.intentionStripText}>{activeIntention.goal}</span>
-            <span className={s.intentionStripBadge} style={{
-              background: `${URGENCY_COLORS[activeIntention.urgency] || '#14b8a6'}15`,
+      {hasActiveSnippet && (
+        <div className={s.inputArea}>
+          {activeIntention && (
+            <div className={s.intentionStrip} style={{
+              borderColor: `${URGENCY_COLORS[activeIntention.urgency] || '#14b8a6'}18`,
+              color: URGENCY_COLORS[activeIntention.urgency] || '#14b8a6',
             }}>
-              {activeIntention.urgency}
-            </span>
-          </div>
-        )}
+              <Icon.Zap />
+              <span className={s.intentionStripText}>{activeIntention.goal}</span>
+              <span className={s.intentionStripBadge} style={{
+                background: `${URGENCY_COLORS[activeIntention.urgency] || '#14b8a6'}15`,
+              }}>
+                {activeIntention.urgency}
+              </span>
+            </div>
+          )}
 
-        <div className={s.inputWrap}>
-          <textarea
-            ref={inputRef}
-            className={s.input}
-            value={input}
-            onChange={handleInput}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              activeIntention
-                ? `Ask about ${activeIntention.goal.toLowerCase()}…`
-                : activeTypeName
-                  ? `Ask Ciro about ${activeTypeName}…`
-                  : 'Ask Ciro about your data…'
-            }
-            rows={1}
-            disabled={sending}
-          />
-          <button
-            className={`${s.sendBtn} ${input.trim() ? s.sendBtnActive : ''}`}
-            onClick={() => send()}
-            disabled={!input.trim() || sending}
-          >
-            <Icon.Send />
-          </button>
+          <div className={s.inputWrap}>
+            <textarea
+              ref={inputRef}
+              className={s.input}
+              value={input}
+              onChange={handleInput}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                activeIntention
+                  ? `Ask about ${activeIntention.goal.toLowerCase()}…`
+                  : activeTypeName
+                    ? `Ask Ciro about ${activeTypeName}…`
+                    : 'Ask Ciro about your data…'
+              }
+              rows={1}
+              disabled={sending}
+            />
+            <button
+              className={`${s.sendBtn} ${input.trim() ? s.sendBtnActive : ''}`}
+              onClick={() => send()}
+              disabled={!input.trim() || sending}
+            >
+              <Icon.Send />
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 
   // ════════════════════════════════════════════════════════════
-  // BLOCK RENDERER — The core of the conversational paradigm
-  //
-  // Each ContentBlock maps to exactly one component.
-  // Text is the default. Everything else appears when earned.
+  // BLOCK RENDERER
   // ════════════════════════════════════════════════════════════
 
   function renderContentBlocks(blocks: ContentBlock[], actionId?: string) {
@@ -888,7 +865,6 @@ export default function CiroPanel({
         case 'artifact':
           return <ArtifactCard key={key} artifact={block.artifact} />;
 
-        // ── FIX TS2322 + TS7006: typed stepId, correct component ──
         case 'approval':
           return (
             <ApprovalGate

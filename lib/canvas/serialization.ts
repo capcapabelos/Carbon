@@ -1,6 +1,6 @@
 // lib/canvas/serialization.ts
 // Funciones de serialización para Canvas Workflows
-// ⚠️ ESTE ES EL ÚNICO LUGAR donde deben estar estas funciones
+
 // 
 // 🔥 v3.1: Fix para múltiples workflows - preserva estados por nodo individual
 // 🔥 v3.0: Añadido soporte para persistir validationState e isCompleted

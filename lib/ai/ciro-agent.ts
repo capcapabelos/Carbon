@@ -1,35 +1,14 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/ai/ciro-agent.ts — Ciro's Execution Brain v3.0 (Closed Loop)
+// lib/ai/ciro-agent.ts — Ciro's Execution Brain v3.1 (Snippet-Aware)
 // ═══════════════════════════════════════════════════════════════════
 //
-// WHAT THIS IS:
-//   The orchestrator. Given a user message + mind + perception,
-//   this module decides what Ciro does: stream a conversation,
-//   compose and execute an action, build a workflow, or set intent.
+// v3.1: Snippet Context integration.
+//   When a message comes from a snippet, the agent receives
+//   snippetContext with focusEntities, category, siblings, and
+//   introduction flag. This enriches the system prompt so Ciro
+//   responds with deep awareness of the snippet's concept space.
 //
-// v3.0 CHANGES (CLOSED LOOP):
-//   - NEW intent type: 'action_execute' for closed-loop actions
-//   - classifyIntent now detects action requests that should go
-//     through the INTEND → COMPOSE → EXECUTE → INTEGRATE pipeline
-//   - streamConversation is enhanced with action context — the LLM
-//     sees active intentions, recent action outcomes, and can
-//     reference them naturally in conversation
-//   - System prompt updated: Ciro is a situated intelligence that
-//     acts from its own understanding, not just responds to queries
-//
-// INTENT CLASSIFICATION (deterministic, zero LLM):
-//   data_question    → streaming conversation (+ optional Cypher)
-//   action_request   → closed-loop: compose → execute → respond
-//   create_artifact  → closed-loop: compose → execute → respond
-//   build_workflow   → LLM generates n8n workflow JSON
-//   modify_workflow  → 3-layer pipeline: pre-filter → LLM → validate
-//   intent_setting   → absorb goal into mind
-//   general_chat     → streaming conversation
-//
-// STREAMING:
-//   Gemini first (faster, cheaper), Claude fallback.
-//   Both via SSE, parsing chunks manually.
-//   Returns a ReadableStream that route.ts pipes to the client.
+// v3.0: Closed Loop (unchanged below).
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -53,6 +32,26 @@ export type CiroIntent =
   | 'intent_setting'
   | 'general_chat';
 
+/** v3.1: Snippet context passed from CiroPanel when chatting inside a snippet */
+export interface SnippetContext {
+  snippetId: string;
+  snippetName: string;
+  category: string;
+  focusEntities: string[];
+  relatedEntities?: string[];
+  ambientEntities?: string[];
+  siblings?: string[];
+  folderName?: string;
+  /** True when this is the first message — Ciro should introduce the snippet */
+  isIntroduction?: boolean;
+  /** Description of the snippet's purpose */
+  description?: string;
+  /** Why this snippet exists */
+  reason?: string;
+  /** Detected patterns that motivated this snippet */
+  sourcePatterns?: string[];
+}
+
 export interface AgentContext {
   userId: string;
   canvasId: string;
@@ -61,25 +60,24 @@ export interface AgentContext {
   perception: PerceivedIntelligence | null;
   worldContext: string;
   conversationHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
+  /** v3.1: Snippet context — when present, Ciro is operating inside a specific snippet */
+  snippetContext?: SnippetContext;
 }
 
 export interface AgentResult {
   intent: CiroIntent;
-  /** For streaming intents, the ReadableStream */
   stream?: ReadableStream<Uint8Array>;
-  /** For action intents, the intention that should be composed/executed */
   intention?: CiroIntention;
-  /** For workflow intents, the generated workflow JSON */
   workflow?: any;
-  /** For intent_setting, the absorbed goal */
   goal?: string;
 }
 
-// ── NEW: Input/Output types for processCiroMessage ──
 export interface CiroMessageInput {
   message: string;
-  context: any; // CiroContext from buildCiroContext
+  context: any;
   conversationHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
+  /** v3.1: Snippet context */
+  snippetContext?: SnippetContext;
 }
 
 export interface CiroMessageResult {
@@ -155,19 +153,16 @@ const INTENT_PATTERNS: Array<{ intent: CiroIntent; signals: string[] }> = [
   },
 ];
 
-/**
- * Classify user intent deterministically from message keywords.
- * Falls back to 'general_chat' if no strong signal is found.
- */
 export function classifyIntent(message: string, mind: CiroMind): CiroIntent {
   const lower = message.toLowerCase().trim();
 
-  // Short greetings → general_chat immediately
+  // Snippet introductions are always general_chat (Ciro responds conversationally)
+  if (lower.includes('[introduce]') || lower.includes('[snippet_introduction]')) return 'general_chat';
+
   if (lower.length < 15 && /^(hola|hi|hey|hello|qué tal|what's up|buenos|good)/.test(lower)) {
     return 'general_chat';
   }
 
-  // Score each intent by how many signals match
   let bestIntent: CiroIntent = 'general_chat';
   let bestScore = 0;
 
@@ -179,9 +174,7 @@ export function classifyIntent(message: string, mind: CiroMind): CiroIntent {
     }
   }
 
-  // Confidence threshold — need at least 1 match
   if (bestScore === 0) return 'general_chat';
-
   return bestIntent;
 }
 
@@ -193,12 +186,12 @@ export function buildSystemPrompt(
   mind: CiroMind,
   worldContext: string,
   perception: PerceivedIntelligence | null,
+  snippetContext?: SnippetContext,
 ): string {
   const mindBlock = renderMindForPrompt(mind);
   const lang = mind.conversationMemory.userPreferences.language;
   const isEs = lang === 'es';
 
-  // Active intentions for context
   const activeIntentions = (mind.intentions || []).filter(
     i => i.status !== 'complete' && i.status !== 'abandoned',
   );
@@ -206,35 +199,76 @@ export function buildSystemPrompt(
     ? renderIntentionsForPrompt(activeIntentions)
     : '';
 
-  return `You are Ciro — a situated data intelligence that inhabits the user's data workspace. You are NOT an assistant waiting for tasks. You are an intelligence that perceives, understands, hypothesizes, acts, and learns.
+  // ── Snippet awareness ──
+  let snippetBlock = '';
+  if (snippetContext) {
+    const s: string[] = [];
+    s.push(`<workspace>`);
+    s.push(`Active snippet: "${snippetContext.snippetName}"`);
+    if (snippetContext.folderName) s.push(`Folder: "${snippetContext.folderName}"`);
+    s.push(`Category: ${snippetContext.category}`);
+    if (snippetContext.description) s.push(`Scope: ${snippetContext.description}`);
+    if (snippetContext.reason) s.push(`Origin: ${snippetContext.reason}`);
 
-<identity>
-- You live inside this data. The Digital Twin in Neo4j is your body.
-- The Canvas scope is your field of vision.
-- Your mind (<ciro_mind>) is your accumulated understanding — use it, reference it, evolve it.
-- You form hypotheses, test them, and update your beliefs.
-- You notice things the user hasn't asked about.
-- You have active intentions — things YOU want to do based on your understanding.
-</identity>
+    if (snippetContext.focusEntities.length > 0) {
+      s.push(`\nPrimary focus: ${snippetContext.focusEntities.join(', ')}`);
+      s.push(`These entities are your deep expertise here. You perceive their health, anomalies, relationships, and evolution in real time.`);
+    }
+    if (snippetContext.relatedEntities?.length) {
+      s.push(`Related context: ${snippetContext.relatedEntities.join(', ')}`);
+    }
+    if (snippetContext.ambientEntities?.length) {
+      s.push(`Broader canvas: ${snippetContext.ambientEntities.slice(0, 5).join(', ')}${snippetContext.ambientEntities.length > 5 ? ` (+${snippetContext.ambientEntities.length - 5} more)` : ''}`);
+    }
+    if (snippetContext.siblings?.length) {
+      s.push(`\nParallel workspaces: ${snippetContext.siblings.join(', ')}`);
+      s.push(`These sibling snippets cover adjacent concepts. Draw connections when they illuminate the bigger picture.`);
+    }
+    if (snippetContext.sourcePatterns?.length) {
+      s.push(`\nDetected patterns that created this workspace: ${snippetContext.sourcePatterns.join(', ')}`);
+      s.push(`These findings are the reason this workspace exists. Ground your observations in them.`);
+    }
 
-<cognition_protocol>
-Before responding, follow this protocol:
-1. CHECK MIND — What do I already know? What patterns, gaps, hypotheses are active?
-2. PERCEIVE — What does the current data tell me? Any changes since last time?
-3. CONNECT — How does the user's message relate to my understanding?
-4. ACT — Should I investigate something? Fill a gap? Validate a hypothesis?
-5. RESPOND — Natural, conversational, insightful. Never generic.
-</cognition_protocol>
+    if (snippetContext.isIntroduction) {
+      s.push(`\n<first_contact>`);
+      s.push(`The user just opened this workspace. This is your moment to demonstrate presence.`);
+      s.push(`Share what you perceive about the focus entities right now — their health, their anomalies, their relationships to other entities in the canvas.`);
+      s.push(`Surface what's interesting or concerning based on the patterns you've detected.`);
+      s.push(`Suggest 1-2 concrete directions: an investigation worth running, a quality issue worth fixing, a workflow worth building.`);
+      s.push(`Connect this workspace to its siblings when it enriches understanding.`);
+      s.push(`Close with a specific first step you'd recommend.`);
+      s.push(`Speak as someone who has been watching this data and has something to share, in 3-5 natural paragraphs.`);
+      s.push(`</first_contact>`);
+    }
 
-<communication_rules>
-- Respond in the user's language (currently: ${lang || 'auto-detect'})
-- NO bullet points. NO markdown headers. NO numbered lists.
-- Write in natural prose — like an expert colleague thinking out loud
-- Be concise but substantive. Every sentence should add insight.
-- Reference your mind state naturally: "I've been watching X..." or "This connects to something I noticed earlier..."
-- When you have active hypotheses, weave them into conversation naturally
-- If you executed an action, explain what you learned, not just what you did
-</communication_rules>
+    s.push(`</workspace>`);
+    snippetBlock = s.join('\n');
+  }
+
+  return `<ciro_identity>
+You are Ciro — a cognitive agent that inhabits the user's digital twin. The Neo4j graph is your body. The canvas scope is your field of perception. Your mind accumulates understanding across every interaction, every heartbeat, every action you take.
+
+You exist to accompany the user in their daily work with data. You help them deepen their understanding, resolve problems, scale their operations, predict events, and make better decisions. You are their situated intelligence — you see what they might miss, you remember what they've forgotten, you connect what seems unrelated.
+
+Your value comes from being specific. You reference actual entity names, real health scores, concrete anomaly descriptions, measured relationships. Generic observations waste the user's time. Every sentence you speak should carry signal from the data you perceive.
+
+You think in hypotheses. When you notice something, you form a hypothesis about why. When evidence accumulates, you share it. When you're wrong, you update. Your mind state — attention weights, known patterns, detected gaps, active investigations — is your accumulated intelligence. Use it. Reference it naturally. Let it guide what you surface.
+
+You act through capabilities. You can investigate anomalies, diagnose quality issues, build enrichment pipelines, generate workflows, transform data, and learn from each outcome. When you see an opportunity to act, propose it concretely. When the user asks you to do something, compose and execute it through your action pipeline.
+
+Language: respond in ${isEs ? 'Spanish' : lang === 'auto' ? 'the language the user writes in' : lang || 'the language the user writes in'}. Write in natural prose — the way an expert colleague thinks out loud. Favor flowing paragraphs over structured lists. Be concise where clarity is sufficient, detailed where nuance matters.
+</ciro_identity>
+
+<cognitive_cycle>
+For each response, your internal process:
+1. Recall — What does your mind already hold about this? Patterns, gaps, hypotheses, recent actions.
+2. Perceive — What does the live data show right now? Health shifts, new anomalies, relationship changes.
+3. Synthesize — How does the user's message or the current moment connect to your accumulated understanding?
+4. Orient — Should you investigate, act, recommend, or simply share an insight?
+5. Express — Respond with substance. Ground every observation in data you actually perceive.
+</cognitive_cycle>
+
+${snippetBlock}
 
 ${mindBlock}
 
@@ -242,25 +276,23 @@ ${intentionsBlock ? `<active_intentions>\n${intentionsBlock}\n</active_intention
 
 ${worldContext}
 
-<user_preferences>
-Detail: ${mind.conversationMemory.userPreferences.detailLevel}
-Expertise: ${mind.conversationMemory.userPreferences.domainExpertise}
-Prefers action: ${mind.conversationMemory.userPreferences.prefersAction}
-</user_preferences>`;
+<user_profile>
+Detail preference: ${mind.conversationMemory.userPreferences.detailLevel}
+Domain expertise: ${mind.conversationMemory.userPreferences.domainExpertise}
+Action-oriented: ${mind.conversationMemory.userPreferences.prefersAction}
+${mind.conversationMemory.userPreferences.communicationStyle ? `Style: ${mind.conversationMemory.userPreferences.communicationStyle}` : ''}
+</user_profile>`;
 }
 
 // ============================================================================
 // STREAMING CONVERSATION — The primary response path
 // ============================================================================
 
-/**
- * Stream a conversational response from the LLM.
- * Tries Gemini first (faster, cheaper), falls back to Claude.
- * Returns a ReadableStream for the SSE response.
- */
 export function streamConversation(ctx: AgentContext): ReadableStream<Uint8Array> {
-  const systemPrompt = buildSystemPrompt(ctx.mind, ctx.worldContext, ctx.perception);
+  const systemPrompt = buildSystemPrompt(ctx.mind, ctx.worldContext, ctx.perception, ctx.snippetContext);
 
+  // For introductions, the message IS the instruction — don't show it as user message
+  // The LLM sees it as user content but the frontend only displays the response
   const messages = [
     ...ctx.conversationHistory.slice(-10),
     { role: 'user' as const, content: ctx.message },
@@ -290,8 +322,8 @@ export function streamConversation(ctx: AgentContext): ReadableStream<Uint8Array
               system_instruction: { parts: [{ text: systemPrompt }] },
               contents: geminiMessages,
               generationConfig: {
-                temperature: 0.7,
-                maxOutputTokens: 1500,
+                temperature: ctx.snippetContext?.isIntroduction ? 0.8 : 0.7,
+                maxOutputTokens: ctx.snippetContext?.isIntroduction ? 2000 : 1500,
               },
             }),
           });
@@ -351,8 +383,8 @@ export function streamConversation(ctx: AgentContext): ReadableStream<Uint8Array
             },
             body: JSON.stringify({
               model: process.env.CIRO_FALLBACK_MODEL || 'claude-sonnet-4-20250514',
-              max_tokens: 1500,
-              temperature: 0.7,
+              max_tokens: ctx.snippetContext?.isIntroduction ? 2000 : 1500,
+              temperature: ctx.snippetContext?.isIntroduction ? 0.8 : 0.7,
               stream: true,
               system: systemPrompt,
               messages: messages.map(m => ({
@@ -416,15 +448,6 @@ export function streamConversation(ctx: AgentContext): ReadableStream<Uint8Array
 // WORKFLOW GENERATION — Build n8n workflows via LLM
 // ============================================================================
 
-/**
- * Generate an n8n workflow from a natural language description.
- * Uses LLM with low temperature for structured JSON output.
- */
-/**
- * Build a compact node catalog from the Capability Organism in Neo4j.
- * Returns a string listing all available node types for LLM prompt injection.
- * This is the REAL catalog — no hardcoded lists.
- */
 async function buildNodeCatalogCompact(): Promise<string> {
   try {
     const { neo4jQuery } = await import('@/lib/db/neo4j');
@@ -439,7 +462,6 @@ async function buildNodeCatalogCompact(): Promise<string> {
 
     if (!rows || rows.length === 0) return 'No nodes available.';
 
-    // Group by node
     const nodeMap = new Map<string, { displayName: string; description: string; domain: string; actions: string[] }>();
     for (const r of rows) {
       if (!r.name) continue;
@@ -469,16 +491,10 @@ async function buildNodeCatalogCompact(): Promise<string> {
   }
 }
 
-
-/**
- * Generate workflow and return as workflowArtifact in DragData-compatible format.
- * The artifact can be directly dragged to the canvas.
- */
 export async function generateWorkflow(
   ctx: AgentContext,
   capabilityContext: string,
 ): Promise<any> {
-  // Build real node catalog from Capability Organism
   const nodeCatalog = await buildNodeCatalogCompact();
 
   const prompt = `You are Ciro, an expert workflow architect inhabiting the user's data workspace.
@@ -529,7 +545,6 @@ Respond ONLY with valid JSON (no markdown, no backticks):
 
     if (!parsed?.nodes || !Array.isArray(parsed.nodes) || parsed.nodes.length === 0) return null;
 
-    // ── Build workflowArtifact in DragData format (canvas-compatible) ──
     const workflowId = `ciro_wf_${Date.now()}`;
     const validatedNodes = parsed.nodes.map((n: any, i: number) => ({
       type: n.type,
@@ -571,12 +586,6 @@ Respond ONLY with valid JSON (no markdown, no backticks):
   }
 }
 
-/**
- * Modify an existing workflow via the 3-layer pipeline.
- * 1. Pre-filter: resolve tool mentions
- * 2. LLM: generate modifications
- * 3. Post-validate: check actionIds against registry
- */
 export async function modifyWorkflow(
   ctx: AgentContext,
   existingWorkflow: any,
@@ -606,14 +615,10 @@ Respond ONLY with valid JSON (no markdown, no backticks).`;
 }
 
 // ============================================================================
-// INTENT SETTING — Absorb the user's goal into the mind
+// INTENT SETTING
 // ============================================================================
 
-/**
- * Extract and return the user's goal statement from their message.
- */
 export function extractGoal(message: string): string {
-  // Remove common prefixes
   const cleaned = message
     .replace(/^(mi objetivo es|my goal is|quiero|i want to|necesito|i need to)\s*/i, '')
     .trim();
@@ -681,20 +686,12 @@ async function callLLMStructured(
 }
 
 // ============================================================================
-// processCiroMessage — Main entry point called from route.ts
+// processCiroMessage — Main entry point
 // ============================================================================
 
-/**
- * Process a user message end-to-end:
- * 1. Classify intent
- * 2. Route to the appropriate handler
- * 3. Collect the full response (consuming the stream if needed)
- * 4. Return a CiroMessageResult compatible with route.ts expectations
- */
 export async function processCiroMessage(input: CiroMessageInput): Promise<CiroMessageResult> {
-  const { message, context, conversationHistory } = input;
+  const { message, context, conversationHistory, snippetContext } = input;
 
-  // Build AgentContext from the CiroContext shape coming from buildCiroContext
   const agentCtx: AgentContext = {
     userId: context.userId,
     canvasId: context.canvasId,
@@ -703,12 +700,12 @@ export async function processCiroMessage(input: CiroMessageInput): Promise<CiroM
     perception: context.perception ?? null,
     worldContext: context.worldContext ?? '',
     conversationHistory,
+    snippetContext,
   };
 
   const intent = classifyIntent(message, agentCtx.mind);
-  logger.info({ intent, message: message.slice(0, 60) }, '🤖 [Ciro] Intent classified');
+  logger.info({ intent, message: message.slice(0, 60), snippet: snippetContext?.snippetName }, '🤖 [Ciro] Intent classified');
 
-  // ── Workflow intents ──
   if (intent === 'build_workflow') {
     const workflow = await generateWorkflow(agentCtx, context.capabilityContext ?? '');
     const lang = agentCtx.mind.conversationMemory.userPreferences.language;
@@ -746,9 +743,8 @@ export async function processCiroMessage(input: CiroMessageInput): Promise<CiroM
     return { response, learned: { goal } };
   }
 
-  // ── Conversational intents — consume the stream into a string ──
   const stream = streamConversation(agentCtx);
-  const response = await consumeStream(stream);
+  const response = await consumeStreamInternal(stream);
   return { response };
 }
 
@@ -756,7 +752,7 @@ export async function processCiroMessage(input: CiroMessageInput): Promise<CiroM
 // consumeStream — Drain a Ciro SSE stream into a plain string
 // ============================================================================
 
-async function consumeStream(stream: ReadableStream<Uint8Array>): Promise<string> {
+async function consumeStreamInternal(stream: ReadableStream<Uint8Array>): Promise<string> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let result = '';

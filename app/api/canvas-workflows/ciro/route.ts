@@ -1,6 +1,8 @@
 // ═══════════════════════════════════════════════════════════════════
-// app/api/canvas-workflows/ciro/route.ts — HTTP Adapter v5.0
+// app/api/canvas-workflows/ciro/route.ts — HTTP Adapter v5.1
 // ═══════════════════════════════════════════════════════════════════
+//
+// v5.1: Passes snippetContext to think() for snippet-aware responses.
 //
 // THIS FILE DOES NOT THINK. It translates HTTP ↔ Cognition.
 //
@@ -66,7 +68,15 @@ export async function POST(request: NextRequest): Promise<Response> {
 
       case 'chat':
         return thinkToResponse(
-          await think({ ...base, message: body.message, sessionId: body.sessionId, conversationHistory: body.conversationHistory, existingWorkflow: body.existingWorkflow }),
+          await think({
+            ...base,
+            message: body.message,
+            sessionId: body.sessionId,
+            conversationHistory: body.conversationHistory,
+            existingWorkflow: body.existingWorkflow,
+            // v5.1: Pass snippet context through to cognition layer
+            snippetContext: body.snippetContext || undefined,
+          }),
           t0,
         );
 
@@ -92,6 +102,30 @@ export async function POST(request: NextRequest): Promise<Response> {
 
       case 'rename_session':
         return json(await renameSession({ ...base, sessionId: body.sessionId, title: body.title }));
+
+      // ── MESSAGE PERSISTENCE (frontend persists Ciro responses) ──
+
+      case 'persist_message': {
+        if (!body.sessionId || !body.content) {
+          return NextResponse.json({ success: false, error: 'Missing sessionId or content' }, { status: 400 });
+        }
+        try {
+          const { neo4jQuery } = await import('@/lib/db/neo4j');
+          const msgId = body.messageId || `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          await neo4jQuery(
+            `MATCH (s:CiroSession {id: $sessionId, canvasId: $canvasId, userId: $userId})
+             CREATE (s)-[:HAS_MESSAGE]->(m:CiroMessage {
+               id: $msgId, role: $role, content: $content, timestamp: $now
+             })
+             SET s.updatedAt = $now`,
+            { sessionId: body.sessionId, canvasId, userId, msgId, role: body.role || 'ciro', content: body.content, now: Date.now() },
+            'WRITE',
+          );
+          return json({ success: true, messageId: msgId });
+        } catch (err: any) {
+          return json({ success: false, error: err.message });
+        }
+      }
 
       // ── ACTIONS ──
 
@@ -128,7 +162,13 @@ export async function POST(request: NextRequest): Promise<Response> {
       default:
         if (body.message?.trim()) {
           return thinkToResponse(
-            await think({ ...base, message: body.message, sessionId: body.sessionId, conversationHistory: body.conversationHistory }),
+            await think({
+              ...base,
+              message: body.message,
+              sessionId: body.sessionId,
+              conversationHistory: body.conversationHistory,
+              snippetContext: body.snippetContext || undefined,
+            }),
             t0,
           );
         }
@@ -143,10 +183,9 @@ export async function POST(request: NextRequest): Promise<Response> {
 
 
 // ════════════════════════════════════════════════════════════════════
-// ADAPTERS — translate cognition results to HTTP responses
+// ADAPTERS
 // ════════════════════════════════════════════════════════════════════
 
-/** Convert ThinkResult → HTTP Response (stream or JSON) */
 function thinkToResponse(result: ThinkResult, t0: number): Response {
   const headers: Record<string, string> = {
     ...result.meta,
@@ -170,7 +209,6 @@ function thinkToResponse(result: ThinkResult, t0: number): Response {
   });
 }
 
-/** Shorthand: any object → JSON response */
 function json(data: any): Response {
   return NextResponse.json(data);
 }
