@@ -6,8 +6,8 @@ import { Toaster } from 'sonner';
 const inter = Inter({ subsets: ['latin'] });
 
 export const metadata = {
-  title: '',
-  description: '',
+  title: 'Node',
+  description: 'Plataforma de gestion de datos',
 };
 
 export default function RootLayout({
@@ -16,7 +16,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es">
+    <html lang="es" suppressHydrationWarning> 
+      {/* suppressHydrationWarning ayuda cuando cambias temas (dark/light) al cargar */}
       <body className={inter.className}>
         <Toaster
           richColors

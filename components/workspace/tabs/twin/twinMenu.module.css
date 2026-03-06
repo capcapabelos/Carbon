@@ -1,0 +1,144 @@
+/* ═══════════════════════════════════════════════════════════════════
+   components/workspace/tabs/twin/twinMenu.module.css
+   Context Menu — Neo4j Browser style right-click menu
+   ═══════════════════════════════════════════════════════════════════ */
+
+.menu {
+  position: fixed;
+  z-index: 200;
+  min-width: 220px;
+  max-width: 280px;
+  background: var(--card-bg-light);
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
+  padding: 4px 0;
+  animation: menuFadeIn 0.1s ease-out;
+  font-family: var(--font-family-base);
+}
+
+@keyframes menuFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ── Header (node identity) ── */
+
+.menuHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.menuHeaderDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.menuHeaderName {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-color-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+
+.menuHeaderLabel {
+  font-size: 10px;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+/* ── Divider ── */
+
+.menuDivider {
+  height: 1px;
+  background: var(--border-color-light);
+  margin: 3px 0;
+}
+
+/* ── Menu item ── */
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--text-color-primary);
+  text-align: left;
+  transition: background 0.08s ease;
+  border-radius: 0;
+}
+
+.menuItem:hover {
+  background: rgba(var(--primary-rgb), 0.08);
+}
+
+.menuItem:active {
+  background: rgba(var(--primary-rgb), 0.14);
+}
+
+.menuItemDanger {
+  color: var(--color-danger);
+}
+
+.menuItemDanger:hover {
+  background: rgba(var(--color-danger-rgb), 0.08);
+}
+
+.menuItemDisabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+
+.menuItemIcon {
+  width: 14px;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-color-secondary);
+}
+
+.menuItem:hover .menuItemIcon {
+  color: var(--text-color-primary);
+}
+
+.menuItemDanger .menuItemIcon {
+  color: var(--color-danger);
+}
+
+.menuItemLabel {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.menuItemShortcut {
+  font-size: 10px;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  color: var(--text-color-secondary);
+  opacity: 0.6;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+}

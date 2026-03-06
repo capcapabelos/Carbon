@@ -38,10 +38,11 @@ function getDriver(): Driver {
     }
 
     driver = neo4j.driver(uri, neo4j.auth.basic(username, password), {
-      maxConnectionPoolSize: 10,
-      connectionAcquisitionTimeout: 30_000,
-      connectionTimeout: 20_000,
-      maxTransactionRetryTime: 15_000,
+  maxConnectionPoolSize: 10,
+  maxConnectionLifetime: 3 * 60 * 1000,    
+  connectionAcquisitionTimeout: 30_000,
+  connectionTimeout: 20_000,
+  maxTransactionRetryTime: 15_000,
       logging: {
         level: 'warn',
         logger: (level, message) => {

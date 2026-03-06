@@ -3,12 +3,15 @@
 // Digital Twin API v2.0 — Graph Engineering Interface
 // ═══════════════════════════════════════════════════════════════════
 //
-// GET  /api/model/twin?userId=xxx             → Full twin overview
+// AUTH: Clerk middleware protects this route. userId comes from auth().
 //
-// POST /api/model/twin { userId, action }
+// GET  /api/model/twin                        → Full twin overview
+//
+// POST /api/model/twin { action }
 //   weave        → Trigger full pipeline (extract → compute → analyze → synthesize)
 //   rebuild      → Force clear + full rebuild
 //   graph        → Full graph: backbone + extracted + computed props + all edges
+//   twin-graph   → Full download for React Flow visualization (excludes Capabilities)
 //   metrics      → Computed metrics for all ObjectTypes
 //   communities  → Community map with members and cohesion
 //   health       → Health map: scores, anomalies, contagion risk
@@ -24,11 +27,13 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
+import { auth } from '@clerk/nextjs/server';
 import { neo4jQuery } from '@/lib/db/neo4j';
 import { enqueueDigitalTwinJob } from '@/lib/workers/digital-twin';
 import { simulateCascadeImpact, findShortestPath, getCommunityReport } from '@/lib/neo4j/graph-analytics';
 import { clearAllExtracted } from '@/lib/neo4j/graph-extraction';
 import { discoverConnections } from '@/lib/neo4j/graph-connections';
+import { downloadTwinGraph } from '@/lib/neo4j/twin-graph-download';
 
 // Force dynamic — twin data is live, never cache
 export const dynamic = 'force-dynamic';
@@ -36,11 +41,10 @@ export const fetchCache = 'force-no-store';
 
 // ── GET: Full twin overview ──
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const userId = searchParams.get('userId');
+  const { userId } = await auth();
 
   if (!userId) {
-    return NextResponse.json({ error: 'userId is required' }, { status: 400 });
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
@@ -96,26 +100,6 @@ export async function GET(req: NextRequest) {
     // Live types override stale twinStatus
     const alive = u.status === 'alive' || types.length > 0;
 
-    // ── Diagnostic: check for ObjectTypes with ANY userId ──
-    const allTypes = await neo4jQuery<any>(
-      `MATCH (ot:ObjectType)
-       WHERE ot.userId IS NOT NULL
-       RETURN ot.id AS id, ot.name AS name, ot.userId AS uid`,
-      {},
-      'READ',
-    );
-    console.log('[twin] GET diagnostic:', {
-      requestedUserId: userId,
-      matchedTypes: types.length,
-      matchedNames: types.map((t: any) => t.name),
-      allObjectTypes: allTypes.map((t: any) => ({
-        id: t.id,
-        name: t.name,
-        userId: t.uid,
-        matches: t.uid === userId,
-      })),
-    });
-
     // ── Build response with live-corrected vitals ──
     const liveTypeCount = types.length;
     const liveTotalObjects = types.reduce((s: number, t: any) => s + toNum(t.objects), 0);
@@ -130,7 +114,7 @@ export async function GET(req: NextRequest) {
       synthesisAt: u.synthesisAt || null,
 
       vitals: {
-        typeCount: liveTypeCount, // LIVE — not cached
+        typeCount: liveTypeCount,
         totalObjects: liveTotalObjects > 0 ? liveTotalObjects : toNum(u.totalObjects),
         totalLinks: toNum(u.totalLinks),
         totalNodes: toNum(u.totalNodes),
@@ -172,13 +156,15 @@ export async function GET(req: NextRequest) {
 
 // ── POST: Actions ──
 export async function POST(req: NextRequest) {
+  const { userId } = await auth();
+
+  if (!userId) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   try {
     const body = await req.json();
-    const { userId, action } = body;
-
-    if (!userId) {
-      return NextResponse.json({ error: 'userId is required' }, { status: 400 });
-    }
+    const { action } = body;
 
     switch (action) {
 
@@ -204,11 +190,10 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
-      // FULL GRAPH
+      // FULL GRAPH (original — structured by node type)
       // ════════════════════════════════════════════════════════════
 
       case 'graph': {
-        // All nodes: ObjectType (backbone) + extracted layer
         const nodes = await neo4jQuery<any>(
           `MATCH (n {userId: $userId})
            WHERE n:ObjectType OR n:Segment OR n:Property OR n:LinkPattern
@@ -261,7 +246,6 @@ export async function POST(req: NextRequest) {
           'READ',
         );
 
-        // All edges
         const edges = await neo4jQuery<any>(
           `MATCH (a {userId: $userId})-[r]->(b {userId: $userId})
            WHERE type(r) IN [
@@ -277,7 +261,6 @@ export async function POST(req: NextRequest) {
                   r.linkType AS linkType,
                   r.label AS label,
                   r.similarity AS similarity,
-                  // Source ID
                   CASE
                     WHEN a:ObjectType THEN a.id
                     WHEN a:Segment THEN 'seg:' + a.slug + ':' + a.parentTypeId
@@ -288,7 +271,6 @@ export async function POST(req: NextRequest) {
                     WHEN a:Property THEN 'prop:' + a.name + ':' + a.parentTypeId
                     ELSE toString(id(a))
                   END AS sourceId,
-                  // Target ID
                   CASE
                     WHEN b:ObjectType THEN b.id
                     WHEN b:Segment THEN 'seg:' + b.slug + ':' + b.parentTypeId
@@ -317,6 +299,15 @@ export async function POST(req: NextRequest) {
           nodeCount: nodes.length,
           edgeCount: edges.length,
         });
+      }
+
+      // ════════════════════════════════════════════════════════════
+      // TWIN GRAPH — Full download for React Flow visualization
+      // ════════════════════════════════════════════════════════════
+
+      case 'twin-graph': {
+        const twinGraph = await downloadTwinGraph(userId);
+        return NextResponse.json(twinGraph);
       }
 
       // ════════════════════════════════════════════════════════════
@@ -463,7 +454,6 @@ export async function POST(req: NextRequest) {
           'READ',
         );
 
-        // Critical path
         const critPath = await neo4jQuery<any>(
           `MATCH (a:ObjectType {userId: $userId})-[:CRITICAL_PATH]->(b:ObjectType {userId: $userId})
            RETURN a.name AS from, b.name AS to
@@ -566,9 +556,6 @@ export async function POST(req: NextRequest) {
         if (communityId === undefined || communityId === null) {
           return NextResponse.json({ error: 'communityId is required' }, { status: 400 });
         }
-        // communityId stored as the original ObjectType ID string
-        // communityLabel is the numeric label. User may pass either.
-        // If numeric, resolve to the actual communityId
         let resolvedCommunityId = communityId;
         if (typeof communityId === 'number' || /^\d+$/.test(communityId)) {
           const resolved = await neo4jQuery<any>(
@@ -611,7 +598,6 @@ export async function POST(req: NextRequest) {
           'READ',
         );
 
-        // Anomaly resonances (cross different node types)
         const resonances = await neo4jQuery<any>(
           `MATCH (a:Anomaly {userId: $userId})-[r:ANOMALY_RESONANCE]->(target {userId: $userId})
            RETURN a.parentTypeName AS sourceType,
@@ -627,7 +613,6 @@ export async function POST(req: NextRequest) {
           'READ',
         );
 
-        // Segment correlations
         const segCorrelations = await neo4jQuery<any>(
           `MATCH (s1:Segment {userId: $userId})-[r:SEGMENT_CORRELATION]->(s2:Segment {userId: $userId})
            RETURN s1.parentTypeName + ':' + s1.name AS from,
@@ -639,7 +624,6 @@ export async function POST(req: NextRequest) {
           'READ',
         );
 
-        // Summary by type
         const summary: Record<string, number> = {};
         for (const r of inferred) {
           summary[r.relType] = (summary[r.relType] || 0) + 1;
@@ -707,7 +691,6 @@ export async function POST(req: NextRequest) {
         }
         const cleared = await clearAllExtracted(userId);
 
-        // Also clear computed props from ObjectTypes
         await neo4jQuery(
           `MATCH (ot:ObjectType {userId: $userId})
            REMOVE ot.hubScore, ot.degree, ot.communityId, ot.communityLabel,
@@ -720,7 +703,6 @@ export async function POST(req: NextRequest) {
           { userId },
         );
 
-        // Clear twin state on User
         await neo4jQuery(
           `MATCH (u:User {id: $userId})
            SET u.twinStatus = 'cleared'
@@ -735,7 +717,6 @@ export async function POST(req: NextRequest) {
           { userId },
         );
 
-        // Clear SIMILAR_TO, CRITICAL_PATH, and all INFERRED edges
         await neo4jQuery(
           `MATCH (a {userId: $userId})-[r]-(b {userId: $userId})
            WHERE type(r) IN [
@@ -759,7 +740,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           error: `Unknown action: ${action}`,
           validActions: [
-            'weave', 'rebuild', 'graph', 'metrics', 'communities',
+            'weave', 'rebuild', 'graph', 'twin-graph', 'metrics', 'communities',
             'health', 'flow', 'risks', 'connections', 'cascade',
             'path', 'community', 'similarity', 'query', 'clear',
           ],

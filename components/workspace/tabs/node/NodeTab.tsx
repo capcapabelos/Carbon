@@ -394,7 +394,7 @@ export default function NodeTab() {
     <div className={styles.container}>
       <div className={styles.homeScroll}>
         <div className={styles.homeInner}>
-          <div className={styles.homeHeader}><div><h1 className={styles.homeTitle}>Welcome to Node</h1><p className={styles.homeSubtitle}>Explore your organization&apos;s digital twin</p></div></div>
+          <div className={styles.homeHeader}><div><h1 className={styles.homeTitle}>Welcome to Graph</h1><p className={styles.homeSubtitle}>Explore your organization&apos;s digital twin</p></div></div>
           <div className={styles.homeSearchRow}>
             <div className={styles.homeSearchWrap}><svg className={styles.homeSearchIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="8" cy="8" r="5.5" /><path d="M12 12l4 4" /></svg><input className={styles.homeSearchInput} placeholder="Search for Graphs, Templates, and Search Arounds…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} onFocus={() => { setView('explore'); setExploreTab('graphs'); }} /></div>
             <span className={styles.homeOr}>OR</span>

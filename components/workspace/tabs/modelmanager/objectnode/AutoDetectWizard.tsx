@@ -277,7 +277,7 @@ export default function AutoDetectWizard({ onClose, onComplete, userId }: AutoDe
         primaryKeyColumn: p.primaryKeyColumn,
         titleColumn: p.titleColumn,
         properties: p.properties.filter(pr => pr.enabled),
-        actions: p.actions,
+        actions: p.actions || [],
       }));
 
       const acceptedLinks = linkProposals.filter(l => l.accepted);
@@ -329,7 +329,7 @@ export default function AutoDetectWizard({ onClose, onComplete, userId }: AutoDe
           enabled: true,
           role: p.role,
         })),
-        actions: ot.actions.map(a => ({
+        actions: (ot.actions || []).map(a => ({
           type: a.type,
           name: `${a.type.charAt(0).toUpperCase() + a.type.slice(1)} ${ot.name}`,
           description: '',

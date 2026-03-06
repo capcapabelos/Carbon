@@ -99,6 +99,42 @@ interface ChatMessage {
   timestamp: number;
   actionId?: string;
   workflowArtifact?: any;
+  /** Spawned snippets from Ciro's response */
+  spawnedSnippets?: SpawnedSnippet[];
+}
+
+interface SpawnedSnippet {
+  name: string;
+  reason: string;
+  focus: string[];
+  icon: string | null;
+  color: string | null;
+  snippetId?: string; // set after creation
+}
+
+// ── Extract <spawn_snippet /> tags from Ciro's response ──
+function extractSpawnTags(text: string): { cleanText: string; spawns: SpawnedSnippet[] } {
+  const spawns: SpawnedSnippet[] = [];
+  const regex = /<spawn_snippet\s+([^/]*?)\/>/g;
+  let match;
+
+  while ((match = regex.exec(text)) !== null) {
+    const attrs = match[1];
+    const get = (key: string) => {
+      const m = attrs.match(new RegExp(`${key}="([^"]*?)"`));
+      return m ? m[1] : '';
+    };
+    spawns.push({
+      name: get('name') || 'New workspace',
+      reason: get('reason') || '',
+      focus: (get('focus') || '').split(',').map(s => s.trim()).filter(Boolean),
+      icon: get('icon') || null,
+      color: get('color') || null,
+    });
+  }
+
+  const cleanText = text.replace(/<spawn_snippet\s+[^/]*?\/>/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  return { cleanText, spawns };
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -395,16 +431,47 @@ export default function CiroPanel({
         }
 
         const blocks = parseContentBlocks(d);
-        const ciroContent = d.content || d.response || '';
+        const rawContent = d.content || d.response || '';
+
+        // ── Extract spawn tags — Ciro can create new workspaces ──
+        const { cleanText: ciroContent, spawns } = extractSpawnTags(rawContent);
+
+        // Create spawned snippets asynchronously
+        const createdSpawns: SpawnedSnippet[] = [];
+        for (const spawn of spawns) {
+          try {
+            const parentId = snippets.activeSnippet?.parentId || snippets.currentFolderId;
+            const item = await snippets.createItem({
+              type: 'snippet',
+              name: spawn.name,
+              icon: spawn.icon ?? undefined,
+              color: spawn.color ?? undefined,
+              parentId,
+              metadata: {
+                origin: 'ciro_spawned',
+                reason: spawn.reason,
+                focusEntities: spawn.focus,
+                relatedEntities: snippets.activeSnippet?.metadata?.focusEntities || [],
+                category: 'investigation',
+                description: spawn.reason,
+                spawnedFrom: snippets.activeSnippetId,
+              },
+            });
+            if (item) createdSpawns.push({ ...spawn, snippetId: item.id });
+          } catch { /* silent — snippet creation is non-critical */ }
+        }
 
         const ciroMsg: ChatMessage = {
           id: d.messageId || `ciro-${Date.now()}`,
           role: 'ciro',
           content: ciroContent,
-          blocks,
+          blocks: spawns.length > 0
+            ? [{ type: 'text' as const, content: ciroContent }, ...blocks.filter(b => b.type !== 'text')]
+            : blocks,
           timestamp: Date.now(),
           actionId: d.actionId,
           workflowArtifact: d.workflowArtifact || undefined,
+          spawnedSnippets: createdSpawns.length > 0 ? createdSpawns : undefined,
         };
         setMessages(prev => [...prev, ciroMsg]);
 
@@ -465,7 +532,7 @@ export default function CiroPanel({
     if (introducedRef.current.has(snippet.id)) return;
 
     const meta = snippet.metadata as any;
-    if (meta?.origin !== 'scaffold') return;
+    if (meta?.origin !== 'scaffold' && meta?.origin !== 'ciro_spawned') return;
 
     introducedRef.current.add(snippet.id);
 
@@ -511,15 +578,33 @@ export default function CiroPanel({
 
           // Only Ciro's message — no user bubble
           const blocks = parseContentBlocks(d);
-          const ciroContent = d.content || d.response || '';
+          const rawContent = d.content || d.response || '';
+          const { cleanText: ciroContent, spawns } = extractSpawnTags(rawContent);
           const ciroMsgId = d.messageId || `ciro-intro-${Date.now()}`;
+
+          // Create any spawned snippets
+          const createdSpawns: SpawnedSnippet[] = [];
+          for (const spawn of spawns) {
+            try {
+              const item = await snippets.createItem({
+                type: 'snippet', name: spawn.name,
+                icon: spawn.icon ?? undefined, color: spawn.color ?? undefined,
+                parentId: snippet.parentId || snippets.currentFolderId,
+                metadata: { origin: 'ciro_spawned', reason: spawn.reason, focusEntities: spawn.focus, spawnedFrom: snippet.id, category: 'investigation' },
+              });
+              if (item) createdSpawns.push({ ...spawn, snippetId: item.id });
+            } catch {}
+          }
 
           setMessages([{
             id: ciroMsgId,
             role: 'ciro',
             content: ciroContent,
-            blocks,
+            blocks: spawns.length > 0
+              ? [{ type: 'text' as const, content: ciroContent }, ...blocks.filter(b => b.type !== 'text')]
+              : blocks,
             timestamp: Date.now(),
+            spawnedSnippets: createdSpawns.length > 0 ? createdSpawns : undefined,
           }]);
 
           // ── Persist Ciro's intro to Neo4j for history ──
@@ -759,6 +844,47 @@ export default function CiroPanel({
                         </div>
                       ))}
                     </div>
+                  </div>
+                )}
+                {/* ── Spawned workspaces — Ciro created these during the conversation ── */}
+                {msg.spawnedSnippets && msg.spawnedSnippets.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+                    {msg.spawnedSnippets.map((spawn, i) => (
+                      <div
+                        key={i}
+                        onClick={() => spawn.snippetId && snippets.openSnippet(spawn.snippetId)}
+                        style={{
+                          display: 'flex', alignItems: 'center', gap: 10,
+                          padding: '10px 12px', borderRadius: 8,
+                          background: 'var(--ws-surface-1, #1e1e2e)',
+                          border: '1px solid var(--ws-border, #2a2a3a)',
+                          cursor: spawn.snippetId ? 'pointer' : 'default',
+                          transition: 'border-color 0.15s',
+                        }}
+                        onMouseEnter={(e) => e.currentTarget.style.borderColor = spawn.color || '#3b82f6'}
+                        onMouseLeave={(e) => e.currentTarget.style.borderColor = 'var(--ws-border, #2a2a3a)'}
+                      >
+                        <div style={{
+                          width: 28, height: 28, borderRadius: 6,
+                          background: `${spawn.color || '#3b82f6'}20`,
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          flexShrink: 0,
+                        }}>
+                          <span style={{ fontSize: 12, color: spawn.color || '#3b82f6' }}>✦</span>
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--ws-text-primary, #e4e4e7)' }}>
+                            {spawn.name}
+                          </div>
+                          {spawn.reason && (
+                            <div style={{ fontSize: 10, color: 'var(--ws-text-tertiary, #71717a)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {spawn.reason}
+                            </div>
+                          )}
+                        </div>
+                        <span style={{ fontSize: 10, color: 'var(--ws-text-tertiary, #71717a)' }}>Open →</span>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>

@@ -1,0 +1,42 @@
+// components/workspace/tabs/twin/hooks/useTwinViewConfig.ts
+import { useState, useCallback, useEffect, useRef } from 'react';
+
+export interface TwinViewConfig {
+  labelStyles: Record<string, { color: string; size: number; icon?: string }>;
+  relTypeStyles: Record<string, { color: string; width: number }>;
+  expandedNodes: string[];
+  layout: string;
+  sidebarOpen: boolean;
+}
+
+export function useTwinViewConfig(userId: string | null) {
+  const [config, setConfig] = useState<TwinViewConfig | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const lastRef = useRef('');
+
+  useEffect(() => {
+    if (!userId) { setLoaded(true); return; }
+    fetch('/api/model/twin/config').then(r => r.json()).then(d => {
+      if (d.config) { setConfig(d.config); lastRef.current = JSON.stringify(d.config); }
+      setLoaded(true);
+    }).catch(() => setLoaded(true));
+  }, [userId]);
+
+  const save = useCallback((c: TwinViewConfig) => {
+    const j = JSON.stringify(c);
+    if (j === lastRef.current) return;
+    clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      lastRef.current = j;
+      fetch('/api/model/twin/config', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ config: c }),
+      }).catch(() => {});
+    }, 2000);
+  }, []);
+
+  useEffect(() => () => clearTimeout(timerRef.current), []);
+
+  return { config, loaded, save };
+}

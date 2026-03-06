@@ -8,10 +8,13 @@ function BodyThemeManager({ children }: { children: React.ReactNode }) {
   const { darkMode } = useDarkMode();
 
   useEffect(() => {
+    // Aplicamos el tema al elemento raíz para mejor compatibilidad con CSS
     if (darkMode) {
-      document.body.setAttribute('data-theme', 'dark');
+      document.documentElement.setAttribute('data-theme', 'dark');
+      document.documentElement.classList.add('dark');
     } else {
-      document.body.removeAttribute('data-theme');
+      document.documentElement.removeAttribute('data-theme');
+      document.documentElement.classList.remove('dark');
     }
   }, [darkMode]);
 
@@ -20,7 +23,8 @@ function BodyThemeManager({ children }: { children: React.ReactNode }) {
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
-    <ClerkProvider publishableKey={process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}>
+    // Ya no necesitas pasar la key manualmente si está en tu .env.local
+    <ClerkProvider>
       <DarkModeProvider>
         <BodyThemeManager>
           {children}

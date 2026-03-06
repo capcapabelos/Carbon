@@ -1,6 +1,15 @@
 // ═══════════════════════════════════════════════════════════════════
-// app/dashboard/page.tsx — v5.1 (OmniSearch + Isometric Hero, Globe removed)
+// app/dashboard/page.tsx — v5.2 (Digital Twin module card + OmniSearch)
 // ═══════════════════════════════════════════════════════════════════
+//
+//  v5.2 changes:
+//   - Digital Twin added to WORKSPACE_APPS (OmniSearch)
+//   - Digital Twin ModuleCard in Workspace grid
+//   - Digital Twin in Quick Actions
+//   - openTwin wired through useWorkspace context
+//
+//  v5.1: OmniSearch + Isometric Hero, Globe removed
+//
 
 'use client';
 
@@ -60,7 +69,7 @@ const COLORS: Record<string, string> = {
   nerveCenter: '#06B6D4', workflows: '#30D158', aiStudio: '#FF2D92',
   integrations: '#FF9500', canvas: '#BF5AF2', accent: '#6366f1',
   success: '#22c55e', warning: '#f59e0b', danger: '#ef4444', info: '#3b82f6',
-  files: '#4FC3F7', model: '#FF6B6B',
+  files: '#4FC3F7', model: '#FF6B6B', twin: '#10B981',
 };
 
 const TYPE_COLORS: Record<string, string> = {
@@ -71,6 +80,31 @@ const TYPE_COLORS: Record<string, string> = {
 };
 
 const dm = (dark: boolean) => dark ? s.dark : s.light;
+
+// ============================================================================
+// CUSTOM ICONS (match sidebar style)
+// ============================================================================
+
+function DigitalTwinIcon({ size = 22, style }: { size?: number; style?: React.CSSProperties }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.4" style={style}>
+      <circle cx="11" cy="11" r="8" />
+      <circle cx="11" cy="11" r="4.5" />
+      <circle cx="11" cy="11" r="1.5" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function CanvasFlowIcon({ size = 22, style }: { size?: number; style?: React.CSSProperties }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.4" style={style}>
+      <rect x="2" y="3" width="6.5" height="5" rx="1.2" />
+      <rect x="13.5" y="14" width="6.5" height="5" rx="1.2" />
+      <path d="M8.5 5.5h3a2 2 0 012 2V14" />
+      <circle cx="13.5" cy="14" r="0.7" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
 
 // ============================================================================
 // DATA HOOK
@@ -224,6 +258,7 @@ interface OmniResult {
 const WORKSPACE_APPS = [
   { id: 'nerve-center', name: 'Nerve Center', desc: 'Knowledge graph explorer', color: '#06B6D4', icon: Network, key: 'openGraph' },
   { id: 'canvas', name: 'Canvas', desc: 'Visual workflow builder', color: '#BF5AF2', icon: Layers, key: 'openWorkflows' },
+  { id: 'digital-twin', name: 'Digital Twin', desc: 'Build & simulate twin models', color: '#10B981', icon: Target, key: 'openTwin' },
   { id: 'files', name: 'Files', desc: 'File & folder manager', color: '#4FC3F7', icon: FolderOpen, key: 'openFiles' },
   { id: 'model', name: 'Model Manager', desc: 'Ontology model builder', color: '#FF6B6B', icon: Cuboid, key: 'openModel' },
   { id: 'ai-studio', name: 'AI Studio', desc: 'AI assistants & agents', color: '#FF2D92', icon: Brain, key: 'openAI' },
@@ -246,6 +281,7 @@ function OmniSearch({ darkMode, userId }: { darkMode: boolean; userId?: string }
   const appNav: Record<string, () => void> = useMemo(() => ({
     openGraph: () => ws.openGraph(),
     openWorkflows: () => ws.openWorkflows(),
+    openTwin: () => ws.openTwin(),
     openFiles: () => ws.openFiles(),
     openModel: () => ws.openModel(),
     openAI: () => ws.openTab({ id: 'ai-studio', type: 'ai-studio', label: 'AI Studio' }),
@@ -490,8 +526,8 @@ function OmniSearch({ darkMode, userId }: { darkMode: boolean; userId?: string }
 // MODULE CARD
 // ============================================================================
 
-function ModuleCard({ icon: Icon, title, description, color, onClick, stats, darkMode, delayClass }: {
-  icon: any; title: string; description: string; color: string;
+function ModuleCard({ icon: Icon, customIcon, title, description, color, onClick, stats, darkMode, delayClass }: {
+  icon?: any; customIcon?: React.ReactNode; title: string; description: string; color: string;
   onClick: () => void; stats?: string; darkMode: boolean; delayClass?: string;
 }) {
   return (
@@ -499,7 +535,7 @@ function ModuleCard({ icon: Icon, title, description, color, onClick, stats, dar
       <div className={s.moduleCardGlow} style={{ background: `radial-gradient(circle, ${color}18, transparent)` }} />
       <div className={s.moduleCardHeader}>
         <div className={s.moduleCardIcon} style={{ background: `linear-gradient(135deg, ${color}22, ${color}0d)`, border: `1px solid ${color}28` }}>
-          <Icon size={22} style={{ color }} />
+          {customIcon ? <div style={{ color }}>{customIcon}</div> : Icon && <Icon size={22} style={{ color }} />}
         </div>
         <ArrowRight size={16} className={`${s.moduleCardArrow} ${dm(darkMode)}`} />
       </div>
@@ -678,10 +714,11 @@ export default function WorkspaceHome() {
         <div className={s.modulesGrid}>
           <ModuleCard icon={Network} title="Nerve Center" color={COLORS.nerveCenter} description="Knowledge graph explorer. Visualize entities, relationships, and patterns." onClick={() => ws.openGraph()} stats={health ? `${health.total_objects} entities · ${health.total_links} links` : undefined} darkMode={darkMode} delayClass={s.delay1} />
           <ModuleCard icon={Network} title="Canvas" color="#BF5AF2" description="Visual workflow builder. Design, connect, and automate your business processes." onClick={() => ws.openWorkflows()} darkMode={darkMode} delayClass={s.delay2} />
-          <ModuleCard icon={FolderOpen} title="Files" color={COLORS.files} description="File & folder organizer. Manage documents, imports, and exports in one place." onClick={() => ws.openFiles()} darkMode={darkMode} delayClass={s.delay3} />
-          <ModuleCard icon={Cuboid} title="Model Manager" color={COLORS.model} description="Ontology model builder. Create, version, and manage your data schemas." onClick={() => ws.openModel()} darkMode={darkMode} delayClass={s.delay4} />
-          <ModuleCard icon={Brain} title="AI Studio" color={COLORS.aiStudio} description="Your AI astronauts. Configure assistants, review suggestions, train agents." onClick={() => ws.openTab({ id: 'ai-studio', type: 'ai-studio', label: 'AI Studio' })} darkMode={darkMode} delayClass={s.delay5} />
-          <ModuleCard icon={Plug} title="Data Connection" color={COLORS.integrations} description="Connected services. Manage data sources, webhooks, and sync pipelines." onClick={() => ws.openIntegrations()} darkMode={darkMode} delayClass={s.delay6} />
+          <ModuleCard customIcon={<DigitalTwinIcon size={22} />} title="Digital Twin" color={COLORS.twin} description="Build and simulate digital twin models on an interactive canvas." onClick={() => ws.openTwin()} darkMode={darkMode} delayClass={s.delay3} />
+          <ModuleCard icon={FolderOpen} title="Files" color={COLORS.files} description="File & folder organizer. Manage documents, imports, and exports in one place." onClick={() => ws.openFiles()} darkMode={darkMode} delayClass={s.delay4} />
+          <ModuleCard icon={Cuboid} title="Model Manager" color={COLORS.model} description="Ontology model builder. Create, version, and manage your data schemas." onClick={() => ws.openModel()} darkMode={darkMode} delayClass={s.delay5} />
+          <ModuleCard icon={Brain} title="AI Studio" color={COLORS.aiStudio} description="Your AI astronauts. Configure assistants, review suggestions, train agents." onClick={() => ws.openTab({ id: 'ai-studio', type: 'ai-studio', label: 'AI Studio' })} darkMode={darkMode} delayClass={s.delay6} />
+          <ModuleCard icon={Plug} title="Data Connection" color={COLORS.integrations} description="Connected services. Manage data sources, webhooks, and sync pipelines." onClick={() => ws.openIntegrations()} darkMode={darkMode} delayClass={s.delay7} />
         </div>
       </section>
 
@@ -700,6 +737,7 @@ export default function WorkspaceHome() {
           <div className={`${s.bottomBox} ${dm(darkMode)}`}>
             <QuickAction icon={Search} label="Open Explorer" onClick={() => ws.openExplorer()} color={COLORS.accent} darkMode={darkMode} />
             <QuickAction icon={Network} label="Open Graph" onClick={() => ws.openGraph()} color={COLORS.nerveCenter} darkMode={darkMode} />
+            <QuickAction icon={Target} label="Digital Twin" onClick={() => ws.openTwin()} color={COLORS.twin} darkMode={darkMode} />
             <QuickAction icon={FolderOpen} label="Open Files" onClick={() => ws.openFiles()} color={COLORS.files} darkMode={darkMode} />
             <QuickAction icon={Cuboid} label="Model Manager" onClick={() => ws.openModel()} color={COLORS.model} darkMode={darkMode} />
             <QuickAction icon={Plus} label="Create Entity" onClick={() => ws.openGraph()} color={COLORS.success} darkMode={darkMode} />

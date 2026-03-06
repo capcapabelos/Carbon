@@ -1,6 +1,12 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/neo4j/canvas-graph.ts — Canvas Organism Engine v3.1
+// lib/neo4j/canvas-graph.ts — Canvas Organism Engine v3.2
 // ═══════════════════════════════════════════════════════════════════
+//
+// v3.2: Pulse pruning.
+//   - prunePulseHistory() keeps only the N most recent pulses per canvas
+//   - Called automatically at the end of computePulse() (max 20 kept)
+//   - Exported for manual/cron use: prunePulseHistory(canvasId, keep?)
+//   - pruneAllPulses(userId, keep?) for batch cleanup across all canvases
 //
 // v3.1: Snippet Scaffold integration.
 //   After mind initialization, scaffoldSnippets() creates an initial
@@ -38,6 +44,13 @@ import { getNeo4jSession, neo4jQuery } from '@/lib/db/neo4j';
 import { logger } from '@/lib/logger';
 import { initializeMind, loadOrInitMind } from '@/lib/ai/ciro-mind';
 import { scaffoldSnippets } from '@/lib/ai/ciro-scaffolder';
+
+// ============================================================================
+// CONFIG
+// ============================================================================
+
+/** Max pulse nodes to keep per canvas (head + N-1 history) */
+const PULSE_RETENTION = 20;
 
 // ============================================================================
 // TYPES (unchanged)
@@ -432,10 +445,11 @@ export async function archiveCanvas(
       { canvasId },
     );
 
+    // Delete ALL pulses on archive (no need to keep history)
     await session.run(
       `MATCH (c:Canvas {id: $canvasId})-[:HAS_PULSE]->(head:CanvasPulse)
-       MATCH path = (head)-[:PULSE_PREV*5..]->(old:CanvasPulse)
-       DETACH DELETE old`,
+       OPTIONAL MATCH (head)-[:PULSE_PREV*0..]->(p:CanvasPulse)
+       DETACH DELETE p`,
       { canvasId },
     );
 
@@ -449,6 +463,100 @@ export async function archiveCanvas(
   } finally {
     await session.close();
   }
+}
+
+// ============================================================================
+// PULSE PRUNING
+// ============================================================================
+
+/**
+ * Prune old pulse nodes for a single canvas.
+ * Keeps the `keep` most recent pulses (following the PULSE_PREV chain from HEAD).
+ * Everything beyond that is detached-deleted.
+ *
+ * The linked list is: HEAD -[:PULSE_PREV]-> p1 -[:PULSE_PREV]-> p2 -> ...
+ * We walk `keep - 1` hops from HEAD to find the cutoff node,
+ * then delete everything beyond it.
+ */
+export async function prunePulseHistory(
+  canvasId: string,
+  keep: number = PULSE_RETENTION,
+): Promise<number> {
+  if (keep < 1) keep = 1;
+  const skip = keep - 1; // head counts as 1, so skip N-1 PULSE_PREV hops
+
+  const session = getNeo4jSession('WRITE');
+  try {
+    // Find the cutoff node (the last pulse we want to KEEP)
+    const cutoffResult = await session.run(
+      `MATCH (c:Canvas {id: $canvasId})-[:HAS_PULSE]->(head:CanvasPulse)
+       MATCH path = (head)-[:PULSE_PREV*${skip}]->(cutoff:CanvasPulse)
+       RETURN cutoff.id AS cutoffId`,
+      { canvasId },
+    );
+
+    if (cutoffResult.records.length === 0) {
+      // Chain is shorter than `keep` — nothing to prune
+      return 0;
+    }
+
+    const cutoffId = cutoffResult.records[0].get('cutoffId');
+
+    // Delete everything beyond the cutoff
+    const deleteResult = await session.run(
+      `MATCH (cutoff:CanvasPulse {id: $cutoffId})-[:PULSE_PREV]->(old:CanvasPulse)
+       OPTIONAL MATCH (old)-[:PULSE_PREV*0..]->(chain:CanvasPulse)
+       WITH collect(DISTINCT chain) + collect(DISTINCT old) AS toDelete, cutoff
+       // Sever the link from cutoff to the pruned tail
+       OPTIONAL MATCH (cutoff)-[tailRel:PULSE_PREV]->()
+       DELETE tailRel
+       WITH toDelete
+       UNWIND toDelete AS node
+       DETACH DELETE node
+       RETURN count(*) AS deleted`,
+      { cutoffId },
+    );
+
+    const deleted = toNum(deleteResult.records[0]?.get('deleted'));
+
+    if (deleted > 0) {
+      logger.info({ canvasId, deleted, kept: keep },
+        '🗑️ [Pulse] Pruned old pulse history');
+    }
+
+    return deleted;
+  } finally {
+    await session.close();
+  }
+}
+
+/**
+ * Batch-prune pulse history for ALL canvases of a user.
+ * Useful as a cron job or manual maintenance task.
+ */
+export async function pruneAllPulses(
+  userId: string,
+  keep: number = PULSE_RETENTION,
+): Promise<{ canvasCount: number; totalDeleted: number }> {
+  const canvases = await neo4jQuery<{ id: string }>(
+    `MATCH (c:Canvas {userId: $userId})
+     WHERE c.status <> 'archived'
+     RETURN c.id AS id`,
+    { userId }, 'READ',
+  );
+
+  let totalDeleted = 0;
+  for (const c of canvases) {
+    const deleted = await prunePulseHistory(c.id, keep);
+    totalDeleted += deleted;
+  }
+
+  if (totalDeleted > 0) {
+    logger.info({ userId, canvasCount: canvases.length, totalDeleted, keep },
+      '🗑️ [Pulse] Batch prune complete');
+  }
+
+  return { canvasCount: canvases.length, totalDeleted };
 }
 
 // ============================================================================
@@ -842,6 +950,13 @@ export async function computePulse(
   if (driftEvents.length > 0) {
     logger.info({ canvasId, driftScore, events: driftEvents.length, momentum },
       '💓 [Canvas] Pulse with drift');
+  }
+
+  // ── Auto-prune old pulses ──
+  try {
+    await prunePulseHistory(canvasId, PULSE_RETENTION);
+  } catch (err) {
+    logger.warn({ canvasId, err }, '🗑️ [Pulse] Prune failed — non-critical');
   }
 
   return pulse;

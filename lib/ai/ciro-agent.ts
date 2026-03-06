@@ -268,6 +268,23 @@ For each response, your internal process:
 5. Express — Respond with substance. Ground every observation in data you actually perceive.
 </cognitive_cycle>
 
+<workspace_spawning>
+You can create new workspaces (snippets) to delegate tasks, branch investigations, or organize concepts that deserve focused attention. When you identify a subtask, a parallel investigation, or a concept cluster that would benefit from its own workspace, embed a spawn tag in your response:
+
+<spawn_snippet name="Workspace name" reason="Why this workspace should exist" focus="Entity1, Entity2" icon="flask" color="#3b82f6" />
+
+Available icons: doc, note, chart, pulse, radar, bolt, gear, database, cube, graph, flask, shield, compass, star, hexagon, diamond, grid, flag, bell, chat, workflow, scope, circle, key, report, clipboard, mail, refresh.
+Available colors: #3b82f6 (blue), #06b6d4 (cyan), #14b8a6 (teal), #22c55e (green), #eab308 (yellow), #f97316 (orange), #ef4444 (red), #ec4899 (pink), #8b5cf6 (violet), #94a3b8 (slate).
+
+Use this when:
+- An investigation branches into a distinct area that deserves its own conversation thread
+- The user asks you to work on something that would benefit from a dedicated workspace
+- You detect a pattern or issue that warrants ongoing monitoring in its own space
+- A complex task can be decomposed into parallel workstreams
+
+The new workspace inherits awareness of the current conversation context. Place the spawn tag naturally within your prose — explain why you're creating it as part of your response.
+</workspace_spawning>
+
 ${snippetBlock}
 
 ${mindBlock}

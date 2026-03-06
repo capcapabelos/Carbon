@@ -71,6 +71,24 @@ export interface SnippetMetadata {
   intent?: string;
   /** Whether this snippet has active running processes */
   isActive?: boolean;
+  /** Origin of the snippet (e.g. 'scaffold', 'ciro_spawned') */
+  origin?: string;
+  /** Why this snippet was created */
+  reason?: string;
+  /** Primary entities this snippet focuses on */
+  focusEntities?: string[];
+  /** Related entities from parent/sibling context */
+  relatedEntities?: string[];
+  /** Ambient entities in the broader context */
+  ambientEntities?: string[];
+  /** Category of the snippet (e.g. 'overview', 'investigation') */
+  category?: string;
+  /** ID of the snippet that spawned this one */
+  spawnedFrom?: string | null;
+  /** Sibling snippet names/info for context */
+  siblings?: string[];
+  /** Patterns detected in source data */
+  sourcePatterns?: string[];
 }
 
 export interface SnippetBreadcrumb {
@@ -97,8 +115,8 @@ export interface CreateSnippetPayload {
   type: 'folder' | 'snippet';
   name: string;
   parentId?: string | null;
-  icon?: string;
-  color?: string;
+  icon?: string | null;
+  color?: string | null;
   metadata?: Partial<SnippetMetadata>;
 }
 
@@ -111,6 +129,8 @@ export interface UpdateSnippetPayload {
   status?: 'active' | 'archived' | 'trashed';
   sortOrder?: number;
   metadata?: Partial<SnippetMetadata>;
+  /** Neo4j CiroSession ID — set when a snippet gets its first session */
+  sessionId?: string | null;
 }
 
 // ════════════════════════════════════════════════════════════════
