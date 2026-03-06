@@ -129,7 +129,7 @@ export interface UpdateSnippetPayload {
   status?: 'active' | 'archived' | 'trashed';
   sortOrder?: number;
   metadata?: Partial<SnippetMetadata>;
-  /** Neo4j CiroSession ID — set when a snippet gets its first session */
+  /** Neo4j CiroSession ID — set when a snippet gets its first session */.
   sessionId?: string | null;
 }
 
