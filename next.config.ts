@@ -22,13 +22,18 @@ const nextConfig: NextConfig = {
         "https://plaintive-nonsubliminally-keli.ngrok-free.dev",
     ],
 
-    serverExternalPackages: ["pdf-parse", "mammoth"],
+    serverExternalPackages: ["pdf-parse", "mammoth", "mermaid"],
 
     webpack: (config) => {
         config.module.rules.push({
             test: /test\/.*\.js$/,
             use: "null-loader",
         });
+        // Fix: mermaid → @iconify/utils emoji parse import error
+        config.resolve.alias = {
+            ...config.resolve.alias,
+            '@iconify/utils/lib/emoji/parse': false,
+        };
         return config;
     },
 
