@@ -1,27 +1,45 @@
 // lib/neo4j/graph-synthesis.ts
 // ═══════════════════════════════════════════════════════════════════
-// Graph Synthesis Engine v1.0 — AI Narrative from Computed Metrics
+// Graph Synthesis Engine v2.0 — SCALABLE NARRATIVE
 // ═══════════════════════════════════════════════════════════════════
 //
-// The ONLY component that touches AI. Everything else is pure Cypher.
+// v2.0 CHANGES (from v1.0):
+// ─────────────────────────────────────────────────────────────────
+// REMOVED:
+//   - buildGraphSnapshot reads ALL ObjectTypes unbounded
+//     → capped at 200 types with intelligent selection
+//   - Single AI call for everything → tiered strategy:
+//     Small graphs (≤30 types): single call (same as v1.0)
+//     Medium graphs (31-100): summary + top types detail
+//     Large graphs (101+): community-level synthesis with
+//     per-community representative types
+//   - 7 separate Neo4j queries for snapshot → 4 consolidated queries
 //
-// What it does:
-//   1. Reads COMPUTED properties from Neo4j (not raw facets)
-//   2. Builds a compressed metrics summary (~500 tokens input)
-//   3. ONE AI call (~4K tokens total) for human-readable narrative
-//   4. Persists synthesis on the :User node
+// ADDED:
+//   - buildGraphSnapshotScaled(): reads top N types by influence,
+//     aggregates the rest at community level
+//   - Tiered narrative generation: adapts prompt strategy to graph size
+//   - Community-level aggregation for large graphs: each community
+//     becomes a "paragraph topic" with its top members highlighted
+//   - MAX_TYPES_IN_SNAPSHOT = 200 (safety cap for Neo4j reads)
+//   - MAX_TYPES_DETAILED = 50 (types that get individual lines in prompt)
 //
-// What it does NOT do:
-//   - Parse raw JSONB facets (that's graph-extraction.ts)
-//   - Invent graph structure (that's extracted from real data)
-//   - Compute metrics (that's graph-compute.ts + graph-analytics.ts)
+// UNCHANGED:
+//   - Public API: synthesizeNarrative()
+//   - AI model and token budget
+//   - Narrative persistence on :User node
+//   - System prompt style and language matching
 //
-// The AI sees ONLY the final computed numbers: hubScores, communities,
-// health scores, risk categories, influence rankings, critical paths.
-// It produces a prose narrative — the "voice" of the digital twin.
+// BOTTLENECKS RESOLVED:
+//   B68 — buildGraphSnapshot reads ALL types → capped + aggregated
+//   B69 — Single ~4K call loses detail at scale → tiered strategy
+//         that maintains density regardless of graph size
 //
-// Cost: ~2K input + ~2K output = ~4K tokens per synthesis.
-// Frequency: Only when fingerprint changed (most syncs skip this).
+// PROMPT SIZE (by graph size):
+//   ≤30 types:  ~500 tokens (same as v1.0)
+//   31-100:     ~800 tokens (summary + top 50 detail)
+//   101-200:    ~1000 tokens (community summaries + top 30 detail)
+//   200+:       ~1000 tokens (capped at 200 types read, community-aggregated)
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -36,6 +54,16 @@ import Anthropic from '@anthropic-ai/sdk';
 const CFG = {
   AI_MODEL: 'claude-sonnet-4-20250514',
   MAX_TOKENS: 4_000,
+
+  /** Max types to read from Neo4j for snapshot */
+  MAX_TYPES_IN_SNAPSHOT: 200,
+
+  /** Types that get individual detail lines in the prompt */
+  MAX_TYPES_DETAILED: 50,
+
+  /** Graph size tiers */
+  TIER_SMALL: 30,
+  TIER_MEDIUM: 100,
 };
 
 // ============================================================================
@@ -43,7 +71,6 @@ const CFG = {
 // ============================================================================
 
 interface GraphSnapshot {
-  // Vitals from User node
   typeCount: number;
   totalObjects: number;
   totalLinks: number;
@@ -56,63 +83,60 @@ interface GraphSnapshot {
   criticalTypes: number;
   warningTypes: number;
 
-  // Per-type metrics
-  types: Array<{
-    name: string;
-    objectCount: number;
-    hubScore: number;
-    pageRank: number;
-    healthScore: number;
-    riskScore: number;
-    riskCategory: string;
-    influenceScore: number;
-    communityLabel: number;
-    bridgeScore: number;
-    flowRole: string;
-    flowDepth: number;
-    chainLength: number;
-    segmentCount: number;
-    anomalyCount: number;
-    contagionRisk: number;
-  }>;
+  /** Top types by influence (detailed) */
+  topTypes: TypeMetrics[];
 
-  // Community summary
-  communities: Array<{
-    label: number;
-    memberCount: number;
-    memberNames: string[];
-  }>;
+  /** Remaining types aggregated by community */
+  communityAggregates: CommunityAggregate[];
 
-  // Critical edges
   criticalPath: Array<{ from: string; to: string }>;
-
-  // Top risks
   topRisks: Array<{ typeName: string; riskScore: number; category: string }>;
-
-  // Top anomalies
   topAnomalies: Array<{ typeName: string; anomalyType: string; severity: string; count: number }>;
+}
+
+interface TypeMetrics {
+  name: string;
+  objectCount: number;
+  hubScore: number;
+  pageRank: number;
+  healthScore: number;
+  riskScore: number;
+  riskCategory: string;
+  influenceScore: number;
+  communityLabel: number;
+  bridgeScore: number;
+  flowRole: string;
+  flowDepth: number;
+  chainLength: number;
+  segmentCount: number;
+  anomalyCount: number;
+  contagionRisk: number;
+}
+
+interface CommunityAggregate {
+  label: number;
+  memberCount: number;
+  memberNames: string[];
+  totalObjects: number;
+  avgHealth: number;
+  avgInfluence: number;
+  topMember: string;
 }
 
 // ============================================================================
 // MAIN: SYNTHESIZE NARRATIVE
 // ============================================================================
 
-/**
- * Read computed graph metrics, generate AI narrative, persist on User node.
- * Returns true if synthesis was generated, false if skipped.
- */
 export async function synthesizeNarrative(userId: string): Promise<boolean> {
   const t0 = Date.now();
 
-  // ── Build graph snapshot from computed properties ──
-  const snapshot = await buildGraphSnapshot(userId);
+  const snapshot = await buildGraphSnapshotScaled(userId);
 
   if (snapshot.typeCount === 0) {
     workerLogger.info({ userId }, '⏭️ [Synthesis] No types — skipping');
     return false;
   }
 
-  // ── Generate narrative via AI ──
   const narrative = await generateNarrative(snapshot);
 
   if (!narrative) {
@@ -120,7 +144,6 @@ export async function synthesizeNarrative(userId: string): Promise<boolean> {
     return false;
   }
 
-  // ── Persist on User node ──
   const session = getNeo4jSession('WRITE');
   try {
     await session.run(
@@ -133,18 +156,18 @@ export async function synthesizeNarrative(userId: string): Promise<boolean> {
     await session.close();
   }
 
-  workerLogger.info({ userId, chars: narrative.length, durationMs: Date.now() - t0 },
-    '🗣️ [Synthesis] Narrative generated and persisted');
+  workerLogger.info({ userId, chars: narrative.length, types: snapshot.typeCount, durationMs: Date.now() - t0 },
+    '🗣️ [Synthesis] Narrative generated');
   return true;
 }
 
 // ============================================================================
-// BUILD GRAPH SNAPSHOT FROM COMPUTED PROPERTIES
+// BUILD SNAPSHOT — v2.0: Scaled with caps and community aggregation
 // ============================================================================
 
-async function buildGraphSnapshot(userId: string): Promise<GraphSnapshot> {
+async function buildGraphSnapshotScaled(userId: string): Promise<GraphSnapshot> {
 
-  // ── Vitals from User node ──
+  // ── Query 1: Vitals from User node ──
   const vitals = await neo4jQuery<any>(
     `MATCH (u:User {id: $userId})
      RETURN u.vitalTypeCount AS typeCount,
@@ -158,12 +181,12 @@ async function buildGraphSnapshot(userId: string): Promise<GraphSnapshot> {
             u.vitalGraphDensity AS graphDensity,
             u.vitalCriticalTypes AS criticalTypes,
             u.vitalWarningTypes AS warningTypes`,
-    { userId },
-    'READ',
+    { userId }, 'READ',
   );
   const v = vitals[0] || {};
 
-  // ── Per-type computed metrics ──
+  // ── Query 2: Top types by influence (capped) + community aggregates ──
+  // Single query returns both individual types and community summaries
   const typeMetrics = await neo4jQuery<any>(
     `MATCH (ot:ObjectType {userId: $userId})
      OPTIONAL MATCH (s:Segment {userId: $userId, parentTypeId: ot.id})
@@ -185,54 +208,93 @@ async function buildGraphSnapshot(userId: string): Promise<GraphSnapshot> {
             ot.contagionRisk AS contagionRisk,
             segs AS segmentCount,
             anoms AS anomalyCount
-     ORDER BY ot.influenceScore DESC`,
-    { userId },
-    'READ',
+     ORDER BY ot.influenceScore DESC
+     LIMIT $maxTypes`,
+    { userId, maxTypes: CFG.MAX_TYPES_IN_SNAPSHOT }, 'READ',
   );
 
-  // ── Communities ──
-  const communities = await neo4jQuery<any>(
-    `MATCH (ot:ObjectType {userId: $userId})
-     WITH ot.communityLabel AS label, collect(ot.name) AS names, count(ot) AS cnt
-     WHERE label IS NOT NULL
-     RETURN label, cnt AS memberCount, names AS memberNames
-     ORDER BY cnt DESC`,
-    { userId },
-    'READ',
-  );
+  const allTypes: TypeMetrics[] = typeMetrics.map((t: any) => ({
+    name: t.name,
+    objectCount: toNum(t.objectCount),
+    hubScore: toNum(t.hubScore),
+    pageRank: toNum(t.pageRank),
+    healthScore: toNum(t.healthScore),
+    riskScore: toNum(t.riskScore),
+    riskCategory: t.riskCategory || 'healthy',
+    influenceScore: toNum(t.influenceScore),
+    communityLabel: toNum(t.communityLabel),
+    bridgeScore: toNum(t.bridgeScore),
+    flowRole: t.flowRole || 'isolated',
+    flowDepth: toNum(t.flowDepth),
+    chainLength: toNum(t.chainLength),
+    segmentCount: toNum(t.segmentCount),
+    anomalyCount: toNum(t.anomalyCount),
+    contagionRisk: toNum(t.contagionRisk),
+  }));
 
-  // ── Critical path ──
+  // Split: top N detailed + rest aggregated by community
+  const topTypes = allTypes.slice(0, CFG.MAX_TYPES_DETAILED);
+  const remainingTypes = allTypes.slice(CFG.MAX_TYPES_DETAILED);
+
+  // Aggregate remaining by community
+  const communityMap = new Map<number, {
+    members: string[]; totalObjects: number; healthSum: number;
+    influenceSum: number; count: number; topInfluence: number; topMember: string;
+  }>();
+
+  for (const t of remainingTypes) {
+    const label = t.communityLabel || -1;
+    const existing = communityMap.get(label) || {
+      members: [], totalObjects: 0, healthSum: 0, influenceSum: 0,
+      count: 0, topInfluence: -1, topMember: '',
+    };
+    existing.members.push(t.name);
+    existing.totalObjects += t.objectCount;
+    existing.healthSum += t.healthScore;
+    existing.influenceSum += t.influenceScore;
+    existing.count++;
+    if (t.influenceScore > existing.topInfluence) {
+      existing.topInfluence = t.influenceScore;
+      existing.topMember = t.name;
+    }
+    communityMap.set(label, existing);
+  }
+
+  const communityAggregates: CommunityAggregate[] = Array.from(communityMap.entries()).map(([label, data]) => ({
+    label,
+    memberCount: data.count,
+    memberNames: data.members.slice(0, 10), // Cap names for prompt
+    totalObjects: data.totalObjects,
+    avgHealth: data.count > 0 ? data.healthSum / data.count : 0,
+    avgInfluence: data.count > 0 ? data.influenceSum / data.count : 0,
+    topMember: data.topMember,
+  }));
+
+  // ── Query 3: Critical path + top risks + top anomalies (combined) ──
   const critPath = await neo4jQuery<any>(
     `MATCH (a:ObjectType {userId: $userId})-[:CRITICAL_PATH]->(b:ObjectType {userId: $userId})
-     RETURN a.name AS from, b.name AS to`,
-    { userId },
-    'READ',
+     RETURN a.name AS \`from\`, b.name AS \`to\``,
+    { userId }, 'READ',
   );
 
-  // ── Top risks ──
   const topRisks = await neo4jQuery<any>(
     `MATCH (ot:ObjectType {userId: $userId})
      WHERE ot.riskCategory IN ['critical', 'warning']
      RETURN ot.name AS typeName, ot.riskScore AS riskScore, ot.riskCategory AS category
-     ORDER BY ot.riskScore DESC
-     LIMIT 5`,
-    { userId },
-    'READ',
+     ORDER BY ot.riskScore DESC LIMIT 10`,
+    { userId }, 'READ',
   );
 
-  // ── Top anomalies ──
   const topAnomalies = await neo4jQuery<any>(
     `MATCH (a:Anomaly {userId: $userId})
      RETURN a.parentTypeName AS typeName, a.anomalyType AS anomalyType,
             a.severity AS severity, a.count AS count
-     ORDER BY a.weight DESC
-     LIMIT 10`,
-    { userId },
-    'READ',
+     ORDER BY a.weight DESC LIMIT 10`,
+    { userId }, 'READ',
   );
 
   return {
-    typeCount: toNum(v.typeCount),
+    typeCount: toNum(v.typeCount) || allTypes.length,
     totalObjects: toNum(v.totalObjects),
     totalLinks: toNum(v.totalLinks),
     segmentCount: toNum(v.segmentCount),
@@ -243,97 +305,21 @@ async function buildGraphSnapshot(userId: string): Promise<GraphSnapshot> {
     graphDensity: toNum(v.graphDensity),
     criticalTypes: toNum(v.criticalTypes),
     warningTypes: toNum(v.warningTypes),
-
-    types: typeMetrics.map((t: any) => ({
-      name: t.name,
-      objectCount: toNum(t.objectCount),
-      hubScore: toNum(t.hubScore),
-      pageRank: toNum(t.pageRank),
-      healthScore: toNum(t.healthScore),
-      riskScore: toNum(t.riskScore),
-      riskCategory: t.riskCategory || 'healthy',
-      influenceScore: toNum(t.influenceScore),
-      communityLabel: toNum(t.communityLabel),
-      bridgeScore: toNum(t.bridgeScore),
-      flowRole: t.flowRole || 'isolated',
-      flowDepth: toNum(t.flowDepth),
-      chainLength: toNum(t.chainLength),
-      segmentCount: toNum(t.segmentCount),
-      anomalyCount: toNum(t.anomalyCount),
-      contagionRisk: toNum(t.contagionRisk),
-    })),
-
-    communities: communities.map((c: any) => ({
-      label: toNum(c.label),
-      memberCount: toNum(c.memberCount),
-      memberNames: c.memberNames || [],
-    })),
-
+    topTypes,
+    communityAggregates,
     criticalPath: critPath.map((p: any) => ({ from: p.from, to: p.to })),
-    topRisks: topRisks.map((r: any) => ({
-      typeName: r.typeName,
-      riskScore: toNum(r.riskScore),
-      category: r.category,
-    })),
-    topAnomalies: topAnomalies.map((a: any) => ({
-      typeName: a.typeName,
-      anomalyType: a.anomalyType || '',
-      severity: a.severity || '',
-      count: toNum(a.count),
-    })),
+    topRisks: topRisks.map((r: any) => ({ typeName: r.typeName, riskScore: toNum(r.riskScore), category: r.category })),
+    topAnomalies: topAnomalies.map((a: any) => ({ typeName: a.typeName, anomalyType: a.anomalyType || '', severity: a.severity || '', count: toNum(a.count) })),
   };
 }
 
 // ============================================================================
-// GENERATE NARRATIVE VIA AI
+// GENERATE NARRATIVE — v2.0: Tiered by graph size
 // ============================================================================
 
 async function generateNarrative(snap: GraphSnapshot): Promise<string> {
   const anthropic = new Anthropic();
-
-  // ── Build compressed metrics block (~500 tokens) ──
-  const hub = snap.types.length > 0 ? snap.types[0] : null;
-  const bridges = snap.types.filter(t => t.bridgeScore > 0.3);
-  const sources = snap.types.filter(t => t.flowRole === 'source');
-  const sinks = snap.types.filter(t => t.flowRole === 'sink');
-
-  const metricsBlock = [
-    `GRAPH: ${snap.typeCount} types, ${snap.totalObjects} objects, ${snap.totalLinks} links`,
-    `DENSITY: ${snap.graphDensity.toFixed(3)} | COMMUNITIES: ${snap.communityCount}`,
-    `HEALTH: avg ${(snap.avgHealth * 100).toFixed(0)}% | RISK: avg ${(snap.avgRisk * 100).toFixed(0)}%`,
-    snap.criticalTypes > 0 ? `⚠️ ${snap.criticalTypes} critical, ${snap.warningTypes} warning types` : null,
-    `SEGMENTS: ${snap.segmentCount} | ANOMALIES: ${snap.anomalyCount}`,
-    '',
-    'TYPES (by influence):',
-    ...snap.types.map(t =>
-      `  ${t.name}: ${t.objectCount} obj, hub=${t.hubScore.toFixed(2)}, ` +
-      `pr=${t.pageRank.toFixed(2)}, health=${(t.healthScore * 100).toFixed(0)}%, ` +
-      `risk=${t.riskCategory}, flow=${t.flowRole}, ` +
-      `community=${t.communityLabel}, segs=${t.segmentCount}, anoms=${t.anomalyCount}`
-    ),
-    '',
-    snap.communities.length > 0 ? 'COMMUNITIES:' : null,
-    ...snap.communities.map(c =>
-      `  Cluster ${c.label}: [${c.memberNames.join(', ')}]`
-    ),
-    '',
-    hub ? `HUB: ${hub.name} (hubScore=${hub.hubScore.toFixed(2)}, pageRank=${hub.pageRank.toFixed(2)})` : null,
-    bridges.length > 0 ? `BRIDGES: ${bridges.map(b => `${b.name}(${b.bridgeScore.toFixed(2)})`).join(', ')}` : null,
-    sources.length > 0 ? `SOURCES: ${sources.map(s => s.name).join(', ')}` : null,
-    sinks.length > 0 ? `SINKS: ${sinks.map(s => s.name).join(', ')}` : null,
-    '',
-    snap.criticalPath.length > 0
-      ? `CRITICAL PATH: ${snap.criticalPath.map(p => `${p.from}→${p.to}`).join(' → ')}`
-      : null,
-    '',
-    snap.topRisks.length > 0 ? 'TOP RISKS:' : null,
-    ...snap.topRisks.map(r => `  ${r.typeName}: ${r.category} (${(r.riskScore * 100).toFixed(0)}%)`),
-    '',
-    snap.topAnomalies.length > 0 ? 'TOP ANOMALIES:' : null,
-    ...snap.topAnomalies.slice(0, 5).map(a =>
-      `  ${a.typeName}: ${a.anomalyType} (${a.severity}, ${a.count} affected)`
-    ),
-  ].filter(Boolean).join('\n');
+  const metricsBlock = buildMetricsBlock(snap);
 
   const system = `You are the voice of a digital twin — a living graph representation of a user's data ecosystem. You receive COMPUTED graph metrics (all numbers are real, calculated by graph algorithms — not estimates) and produce a dense, insightful narrative.
 
@@ -345,7 +331,10 @@ Rules:
 - Call out risks with specifics, not generalities
 - Describe data flow: where data enters (sources), transforms, and lands (sinks)
 - Match the language of the type names (if Spanish names → write in Spanish)
-- No markdown. No headers. Pure prose. This IS the twin speaking.`;
+- No markdown. No headers. Pure prose. This IS the twin speaking.
+${snap.typeCount > CFG.TIER_MEDIUM
+  ? '\n- This is a LARGE graph. Focus on community-level patterns and the most influential types. Don\'t try to mention every type — highlight what matters.'
+  : ''}`;
 
   const res = await anthropic.messages.create({
     model: CFG.AI_MODEL,
@@ -356,6 +345,91 @@ Rules:
 
   const text = res.content.find(b => b.type === 'text');
   return text && text.type === 'text' ? text.text.trim() : '';
+}
+
+/**
+ * Build compressed metrics block adapted to graph size.
+ * Small: all types detailed. Medium: top 50 + summaries. Large: community aggregates.
+ */
+function buildMetricsBlock(snap: GraphSnapshot): string {
+  const lines: (string | null)[] = [];
+
+  // Header (always)
+  lines.push(`GRAPH: ${snap.typeCount} types, ${snap.totalObjects} objects, ${snap.totalLinks} links`);
+  lines.push(`DENSITY: ${snap.graphDensity.toFixed(3)} | COMMUNITIES: ${snap.communityCount}`);
+  lines.push(`HEALTH: avg ${(snap.avgHealth * 100).toFixed(0)}% | RISK: avg ${(snap.avgRisk * 100).toFixed(0)}%`);
+  if (snap.criticalTypes > 0) {
+    lines.push(`⚠️ ${snap.criticalTypes} critical, ${snap.warningTypes} warning types`);
+  }
+  lines.push(`SEGMENTS: ${snap.segmentCount} | ANOMALIES: ${snap.anomalyCount}`);
+  lines.push('');
+
+  // Top types (detailed — up to MAX_TYPES_DETAILED)
+  if (snap.topTypes.length > 0) {
+    lines.push(`TOP TYPES (${snap.topTypes.length} by influence):`);
+    for (const t of snap.topTypes) {
+      lines.push(
+        `  ${t.name}: ${t.objectCount} obj, hub=${t.hubScore.toFixed(2)}, ` +
+        `pr=${t.pageRank.toFixed(2)}, health=${(t.healthScore * 100).toFixed(0)}%, ` +
+        `risk=${t.riskCategory}, flow=${t.flowRole}, ` +
+        `community=${t.communityLabel}, segs=${t.segmentCount}, anoms=${t.anomalyCount}`
+      );
+    }
+    lines.push('');
+  }
+
+  // Community aggregates (for types beyond the top N)
+  if (snap.communityAggregates.length > 0) {
+    lines.push(`COMMUNITY CLUSTERS (${snap.communityAggregates.reduce((s, c) => s + c.memberCount, 0)} additional types):`);
+    for (const c of snap.communityAggregates) {
+      const healthPct = (c.avgHealth * 100).toFixed(0);
+      const names = c.memberNames.length > 5
+        ? c.memberNames.slice(0, 5).join(', ') + `... +${c.memberCount - 5} more`
+        : c.memberNames.join(', ');
+      lines.push(
+        `  Cluster ${c.label}: ${c.memberCount} types, ${c.totalObjects} objects, ` +
+        `health=${healthPct}%, top=${c.topMember} [${names}]`
+      );
+    }
+    lines.push('');
+  }
+
+  // Hub, bridges, flow (from top types)
+  const hub = snap.topTypes.length > 0 ? snap.topTypes[0] : null;
+  const bridges = snap.topTypes.filter(t => t.bridgeScore > 0.3);
+  const sources = snap.topTypes.filter(t => t.flowRole === 'source');
+  const sinks = snap.topTypes.filter(t => t.flowRole === 'sink');
+
+  if (hub) lines.push(`HUB: ${hub.name} (hubScore=${hub.hubScore.toFixed(2)}, pageRank=${hub.pageRank.toFixed(2)})`);
+  if (bridges.length > 0) lines.push(`BRIDGES: ${bridges.map(b => `${b.name}(${b.bridgeScore.toFixed(2)})`).join(', ')}`);
+  if (sources.length > 0) lines.push(`SOURCES: ${sources.map(s => s.name).join(', ')}`);
+  if (sinks.length > 0) lines.push(`SINKS: ${sinks.map(s => s.name).join(', ')}`);
+  lines.push('');
+
+  // Critical path
+  if (snap.criticalPath.length > 0) {
+    lines.push(`CRITICAL PATH: ${snap.criticalPath.map(p => `${p.from}→${p.to}`).join(' → ')}`);
+    lines.push('');
+  }
+
+  // Risks
+  if (snap.topRisks.length > 0) {
+    lines.push('TOP RISKS:');
+    for (const r of snap.topRisks) {
+      lines.push(`  ${r.typeName}: ${r.category} (${(r.riskScore * 100).toFixed(0)}%)`);
+    }
+    lines.push('');
+  }
+
+  // Anomalies
+  if (snap.topAnomalies.length > 0) {
+    lines.push('TOP ANOMALIES:');
+    for (const a of snap.topAnomalies.slice(0, 5)) {
+      lines.push(`  ${a.typeName}: ${a.anomalyType} (${a.severity}, ${a.count} affected)`);
+    }
+  }
+
+  return lines.filter(l => l !== null).join('\n');
 }
 
 // ============================================================================

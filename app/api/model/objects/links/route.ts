@@ -1,26 +1,14 @@
-// app/api/model/objects/links/route.ts — v2
+// app/api/model/objects/links/route.ts — v2.2
 /**
- * Object Links API — Relationships between objects
- *
- * GET /api/model/objects/links?objectId=X&userId=Y
- *   → Returns real links + pending links for an object
- *   → Response: { links: [...], pendingLinks: [...] }
- *
- * GET /api/model/objects/links?userId=Y&objectTypeId=Z&scope=pending_count
- *   → Returns count of pending links for an object type (for badge)
- *
- * POST /api/model/objects/links
- *   → Create a link manually
- *
- * PUT /api/model/objects/links
- *   → Resolve or reject a pending link
- *
- * DELETE /api/model/objects/links?id=X&userId=Y
- *   → Remove a link
+ * v2.2: Two-path sync
+ *   - POST: netSync.linksChanged(userId, sourceTypeId, targetTypeId, linkTypeName)
+ *   - PUT resolve: netSync.linksChanged(userId, sourceTypeId, targetTypeId)
+ *   - DELETE: netSync.linkDeleted(userId, sourceTypeId, targetTypeId, linkTypeName)
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { netSync } from '@/lib/canvas/helper/sync-triggers';
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -28,7 +16,40 @@ const supabaseAdmin = createClient(
 );
 
 // ============================================================================
-// GET — Fetch links for an object (real + pending)
+// HELPER: Resolve object type IDs from object IDs
+// ============================================================================
+
+async function resolveObjectTypeIds(
+  sourceObjectId: string,
+  targetObjectId: string,
+): Promise<{ sourceTypeId: string | null; targetTypeId: string | null }> {
+  const { data } = await supabaseAdmin
+    .from('objects')
+    .select('id, object_type_id')
+    .in('id', [sourceObjectId, targetObjectId]);
+
+  const map = new Map((data || []).map(o => [o.id, o.object_type_id]));
+  return {
+    sourceTypeId: map.get(sourceObjectId) || null,
+    targetTypeId: map.get(targetObjectId) || null,
+  };
+}
+
+// ============================================================================
+// HELPER: Get link type name from link type ID
+// ============================================================================
+
+async function getLinkTypeName(linkTypeId: string): Promise<string> {
+  const { data } = await supabaseAdmin
+    .from('link_types')
+    .select('name')
+    .eq('id', linkTypeId)
+    .maybeSingle();
+  return data?.name || 'related_to';
+}
+
+// ============================================================================
+// GET
 // ============================================================================
 
 export async function GET(request: NextRequest) {
@@ -43,9 +64,8 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    // ── Scope: pending_count (for badge display) ──
+    // ── Scope: pending_count ──
     if (scope === 'pending_count' && objectTypeId) {
-      // Count pending links where source is in this type OR target is this type
       const { count: outgoing } = await supabaseAdmin
         .from('object_pending_links')
         .select('*', { count: 'exact', head: true })
@@ -60,91 +80,49 @@ export async function GET(request: NextRequest) {
         .eq('status', 'pending')
         .or(`target_type_id.eq.${objectTypeId}`);
 
-      return NextResponse.json({
-        pendingCount: (outgoing || 0) + (incoming || 0),
-      });
+      return NextResponse.json({ pendingCount: (outgoing || 0) + (incoming || 0) });
     }
 
     // ── Scope: all pending for a type ──
     if (scope === 'pending' && objectTypeId) {
       const { data: pendingLinks, error } = await supabaseAdmin
         .from('object_pending_links')
-        .select(`
-          id, source_object_id, source_type_id,
-          target_type_name, target_object_name,
-          target_type_id, target_object_id,
-          relationship, confidence,
-          source_context, ai_reasoning,
-          status, created_at
-        `)
-        .eq('user_id', userId)
-        .eq('status', 'pending')
+        .select(`id, source_object_id, source_type_id, target_type_name, target_object_name, target_type_id, target_object_id, relationship, confidence, source_context, ai_reasoning, status, created_at`)
+        .eq('user_id', userId).eq('status', 'pending')
         .or(`source_type_id.eq.${objectTypeId}`)
         .order('created_at', { ascending: false });
-
       if (error) throw error;
-
-      // Enrich with source object names
       const enriched = await enrichPendingLinks(pendingLinks || [], userId);
-
       return NextResponse.json({ pendingLinks: enriched });
     }
 
-    // ── Main: get links for a specific object ──
-    if (!objectId) {
-      return NextResponse.json({ error: 'objectId required' }, { status: 400 });
-    }
+    // ── Main: links for a specific object ──
+    if (!objectId) return NextResponse.json({ error: 'objectId required' }, { status: 400 });
 
-    // Real links (as source)
     const { data: outgoingLinks, error: outErr } = await supabaseAdmin
       .from('object_links')
-      .select(`
-        id, link_type_id, source_object_id, target_object_id,
-        confidence, properties, created_at, created_by,
-        link_types!inner (id, name, display_name, cardinality, source_type_id, target_type_id)
-      `)
-      .eq('source_object_id', objectId)
-      .eq('user_id', userId);
-
+      .select(`id, link_type_id, source_object_id, target_object_id, confidence, properties, created_at, created_by, link_types!inner (id, name, display_name, cardinality, source_type_id, target_type_id)`)
+      .eq('source_object_id', objectId).eq('user_id', userId);
     if (outErr) throw outErr;
 
-    // Real links (as target)
     const { data: incomingLinks, error: inErr } = await supabaseAdmin
       .from('object_links')
-      .select(`
-        id, link_type_id, source_object_id, target_object_id,
-        confidence, properties, created_at, created_by,
-        link_types!inner (id, name, display_name, cardinality, source_type_id, target_type_id)
-      `)
-      .eq('target_object_id', objectId)
-      .eq('user_id', userId);
-
+      .select(`id, link_type_id, source_object_id, target_object_id, confidence, properties, created_at, created_by, link_types!inner (id, name, display_name, cardinality, source_type_id, target_type_id)`)
+      .eq('target_object_id', objectId).eq('user_id', userId);
     if (inErr) throw inErr;
 
-    // Enrich with object names
     const allLinks = [...(outgoingLinks || []), ...(incomingLinks || [])];
     const objectIds = new Set<string>();
-    for (const l of allLinks) {
-      objectIds.add(l.source_object_id);
-      objectIds.add(l.target_object_id);
-    }
+    for (const l of allLinks) { objectIds.add(l.source_object_id); objectIds.add(l.target_object_id); }
 
     const objectNameMap = new Map<string, { name: string; typeName: string; typeId: string; typeColor: string; properties: Record<string, any> }>();
     if (objectIds.size > 0) {
       const { data: objData } = await supabaseAdmin
-        .from('objects')
-        .select('id, name, properties, object_type_id, object_types!inner(name, color)')
+        .from('objects').select('id, name, properties, object_type_id, object_types!inner(name, color)')
         .in('id', Array.from(objectIds));
-
       for (const obj of objData || []) {
         const ot = (obj as any).object_types;
-        objectNameMap.set(obj.id, {
-          name: obj.name,
-          typeName: ot?.name || '',
-          typeId: obj.object_type_id,
-          typeColor: ot?.color || '#2d72d2',
-          properties: obj.properties || {},
-        });
+        objectNameMap.set(obj.id, { name: obj.name, typeName: ot?.name || '', typeId: obj.object_type_id, typeColor: ot?.color || '#2d72d2', properties: obj.properties || {} });
       }
     }
 
@@ -153,65 +131,31 @@ export async function GET(request: NextRequest) {
       const otherObjId = isOutgoing ? l.target_object_id : l.source_object_id;
       const other = objectNameMap.get(otherObjId);
       const lt = l.link_types as any;
-
       return {
-        id: l.id,
-        linkTypeId: l.link_type_id,
-        linkTypeName: lt?.display_name || lt?.name || '',
-        direction: isOutgoing ? 'outgoing' : 'incoming',
-        otherObjectId: otherObjId,
-        otherObjectName: other?.name || 'Unknown',
-        otherTypeName: other?.typeName || '',
-        otherTypeId: other?.typeId || '',
-        otherTypeColor: other?.typeColor || '#2d72d2',
-        otherProperties: other?.properties || {},
-        confidence: l.confidence,
-        createdAt: l.created_at,
-        createdBy: l.created_by,
+        id: l.id, linkTypeId: l.link_type_id, linkTypeName: lt?.display_name || lt?.name || '',
+        direction: isOutgoing ? 'outgoing' : 'incoming', otherObjectId: otherObjId,
+        otherObjectName: other?.name || 'Unknown', otherTypeName: other?.typeName || '',
+        otherTypeId: other?.typeId || '', otherTypeColor: other?.typeColor || '#2d72d2',
+        otherProperties: other?.properties || {}, confidence: l.confidence,
+        createdAt: l.created_at, createdBy: l.created_by,
       };
     });
 
-    // Pending links (as source)
-    const { data: pendingOut } = await supabaseAdmin
-      .from('object_pending_links')
-      .select('*')
-      .eq('source_object_id', objectId)
-      .eq('user_id', userId)
-      .eq('status', 'pending')
-      .order('created_at', { ascending: false });
-
-    // Pending links (as target — where this object could be the target)
-    const { data: pendingIn } = await supabaseAdmin
-      .from('object_pending_links')
-      .select('*')
-      .eq('target_object_id', objectId)
-      .eq('user_id', userId)
-      .eq('status', 'pending')
-      .order('created_at', { ascending: false });
+    const { data: pendingOut } = await supabaseAdmin.from('object_pending_links').select('*').eq('source_object_id', objectId).eq('user_id', userId).eq('status', 'pending').order('created_at', { ascending: false });
+    const { data: pendingIn } = await supabaseAdmin.from('object_pending_links').select('*').eq('target_object_id', objectId).eq('user_id', userId).eq('status', 'pending').order('created_at', { ascending: false });
 
     const pendingLinks = [...(pendingOut || []), ...(pendingIn || [])].map(pl => ({
-      id: pl.id,
-      direction: pl.source_object_id === objectId ? 'outgoing' : 'incoming',
-      sourceObjectId: pl.source_object_id,
-      targetTypeName: pl.target_type_name,
-      targetObjectName: pl.target_object_name,
-      targetTypeId: pl.target_type_id,
-      targetObjectId: pl.target_object_id,
-      relationship: pl.relationship,
-      confidence: pl.confidence,
-      sourceContext: pl.source_context,
-      status: pl.status,
-      createdAt: pl.created_at,
-      // Status labels for UI
-      typeExists: !!pl.target_type_id,
-      objectExists: !!pl.target_object_id,
+      id: pl.id, direction: pl.source_object_id === objectId ? 'outgoing' : 'incoming',
+      sourceObjectId: pl.source_object_id, targetTypeName: pl.target_type_name,
+      targetObjectName: pl.target_object_name, targetTypeId: pl.target_type_id,
+      targetObjectId: pl.target_object_id, relationship: pl.relationship,
+      confidence: pl.confidence, sourceContext: pl.source_context, status: pl.status,
+      createdAt: pl.created_at, typeExists: !!pl.target_type_id, objectExists: !!pl.target_object_id,
     }));
 
     return NextResponse.json({
-      links: enrichedLinks,
-      pendingLinks,
-      total: enrichedLinks.length,
-      pendingTotal: pendingLinks.length,
+      links: enrichedLinks, pendingLinks,
+      total: enrichedLinks.length, pendingTotal: pendingLinks.length,
     });
 
   } catch (err: any) {
@@ -233,31 +177,27 @@ export async function POST(request: NextRequest) {
   const { linkTypeId, sourceObjectId, targetObjectId, userId, confidence } = body;
 
   if (!linkTypeId || !sourceObjectId || !targetObjectId || !userId) {
-    return NextResponse.json(
-      { error: 'linkTypeId, sourceObjectId, targetObjectId, and userId required' },
-      { status: 400 },
-    );
+    return NextResponse.json({ error: 'linkTypeId, sourceObjectId, targetObjectId, and userId required' }, { status: 400 });
   }
 
   try {
     const { data, error } = await supabaseAdmin
       .from('object_links')
-      .insert({
-        link_type_id: linkTypeId,
-        source_object_id: sourceObjectId,
-        target_object_id: targetObjectId,
-        user_id: userId,
-        confidence: confidence || 1.0,
-        created_by: 'manual',
-      })
-      .select()
-      .single();
+      .insert({ link_type_id: linkTypeId, source_object_id: sourceObjectId, target_object_id: targetObjectId, user_id: userId, confidence: confidence || 1.0, created_by: 'manual' })
+      .select().single();
 
     if (error) {
-      if (error.code === '23505') {
-        return NextResponse.json({ error: 'Link already exists' }, { status: 409 });
-      }
+      if (error.code === '23505') return NextResponse.json({ error: 'Link already exists' }, { status: 409 });
       throw error;
+    }
+
+    // ── v2.2: Hot + Warm sync for both object types ──
+    const [typeIds, linkTypeName] = await Promise.all([
+      resolveObjectTypeIds(sourceObjectId, targetObjectId),
+      getLinkTypeName(linkTypeId),
+    ]);
+    if (typeIds.sourceTypeId && typeIds.targetTypeId) {
+      await netSync.linksChanged(userId, typeIds.sourceTypeId, typeIds.targetTypeId, linkTypeName);
     }
 
     return NextResponse.json({ link: data });
@@ -286,136 +226,65 @@ export async function PUT(request: NextRequest) {
 
   try {
     if (action === 'reject') {
-      const { error } = await supabaseAdmin
-        .from('object_pending_links')
-        .update({
-          status: 'rejected',
-          resolved_at: new Date().toISOString(),
-          resolved_by: 'user',
-        })
-        .eq('id', pendingLinkId)
-        .eq('user_id', userId);
-
+      const { error } = await supabaseAdmin.from('object_pending_links')
+        .update({ status: 'rejected', resolved_at: new Date().toISOString(), resolved_by: 'user' })
+        .eq('id', pendingLinkId).eq('user_id', userId);
       if (error) throw error;
       return NextResponse.json({ status: 'rejected' });
     }
 
     if (action === 'resolve') {
-      if (!targetObjectId) {
-        return NextResponse.json({ error: 'targetObjectId required for resolve action' }, { status: 400 });
-      }
+      if (!targetObjectId) return NextResponse.json({ error: 'targetObjectId required for resolve action' }, { status: 400 });
 
-      // Get the pending link details
-      const { data: pl, error: plErr } = await supabaseAdmin
-        .from('object_pending_links')
-        .select('*')
-        .eq('id', pendingLinkId)
-        .eq('user_id', userId)
-        .single();
+      const { data: pl, error: plErr } = await supabaseAdmin.from('object_pending_links').select('*').eq('id', pendingLinkId).eq('user_id', userId).single();
+      if (plErr || !pl) return NextResponse.json({ error: 'Pending link not found' }, { status: 404 });
 
-      if (plErr || !pl) {
-        return NextResponse.json({ error: 'Pending link not found' }, { status: 404 });
-      }
-
-      // Get target object's type
-      const { data: targetObj } = await supabaseAdmin
-        .from('objects')
-        .select('id, object_type_id')
-        .eq('id', targetObjectId)
-        .single();
-
-      if (!targetObj) {
-        return NextResponse.json({ error: 'Target object not found' }, { status: 404 });
-      }
+      const { data: targetObj } = await supabaseAdmin.from('objects').select('id, object_type_id').eq('id', targetObjectId).single();
+      if (!targetObj) return NextResponse.json({ error: 'Target object not found' }, { status: 404 });
 
       const sourceTypeId = pl.source_type_id;
       const targetTypeId = targetObj.object_type_id;
 
       // ── Find or create link_type ──
       let linkTypeId: string | null = null;
-
-      // 1) Try exact relationship name match between these types
       const relName = (pl.relationship || 'related_to').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-      const { data: exactLt } = await supabaseAdmin
-        .from('link_types')
-        .select('id')
-        .eq('user_id', userId)
-        .ilike('name', relName)
+
+      const { data: exactLt } = await supabaseAdmin.from('link_types').select('id').eq('user_id', userId).ilike('name', relName)
         .or(`and(source_type_id.eq.${sourceTypeId},target_type_id.eq.${targetTypeId}),and(source_type_id.eq.${targetTypeId},target_type_id.eq.${sourceTypeId})`)
-        .limit(1)
-        .maybeSingle();
+        .limit(1).maybeSingle();
 
       if (exactLt) {
         linkTypeId = exactLt.id;
       } else {
-        // 2) Try any link type between these two types
-        const { data: anyLt } = await supabaseAdmin
-          .from('link_types')
-          .select('id')
-          .eq('user_id', userId)
+        const { data: anyLt } = await supabaseAdmin.from('link_types').select('id').eq('user_id', userId)
           .or(`and(source_type_id.eq.${sourceTypeId},target_type_id.eq.${targetTypeId}),and(source_type_id.eq.${targetTypeId},target_type_id.eq.${sourceTypeId})`)
-          .limit(1)
-          .maybeSingle();
+          .limit(1).maybeSingle();
 
-        if (anyLt) {
-          linkTypeId = anyLt.id;
-        } else {
-          // 3) Auto-create link type
-          const { data: newLt, error: ltErr } = await supabaseAdmin
-            .from('link_types')
-            .insert({
-              user_id: userId,
-              name: relName,
-              display_name: pl.relationship || 'related_to',
-              source_type_id: sourceTypeId,
-              target_type_id: targetTypeId,
-              cardinality: 'many_to_one',
-              auto_detected: true,
-              status: 'active',
-            })
-            .select('id')
-            .single();
-
-          if (ltErr) {
-            console.error('[Links API] Failed to auto-create link type:', ltErr);
-          } else {
-            linkTypeId = newLt.id;
-          }
+        if (anyLt) { linkTypeId = anyLt.id; }
+        else {
+          const { data: newLt, error: ltErr } = await supabaseAdmin.from('link_types')
+            .insert({ user_id: userId, name: relName, display_name: pl.relationship || 'related_to', source_type_id: sourceTypeId, target_type_id: targetTypeId, cardinality: 'many_to_one', auto_detected: true, status: 'active' })
+            .select('id').single();
+          if (ltErr) console.error('[Links API] Failed to auto-create link type:', ltErr);
+          else linkTypeId = newLt.id;
         }
       }
 
-      // ── Create actual object_link ──
       if (linkTypeId) {
-        const { error: linkErr } = await supabaseAdmin
-          .from('object_links')
-          .upsert({
-            link_type_id: linkTypeId,
-            source_object_id: pl.source_object_id,
-            target_object_id: targetObjectId,
-            user_id: userId,
-            confidence: pl.confidence || 0.9,
-            created_by: 'user-resolve',
-          }, { onConflict: 'link_type_id,source_object_id,target_object_id' });
-
-        if (linkErr) {
-          console.error('[Links API] Failed to create object_link:', linkErr);
-        }
+        const { error: linkErr } = await supabaseAdmin.from('object_links')
+          .upsert({ link_type_id: linkTypeId, source_object_id: pl.source_object_id, target_object_id: targetObjectId, user_id: userId, confidence: pl.confidence || 0.9, created_by: 'user-resolve' }, { onConflict: 'link_type_id,source_object_id,target_object_id' });
+        if (linkErr) console.error('[Links API] Failed to create object_link:', linkErr);
       }
 
-      // ── Mark pending link as resolved ──
-      const { error: updateErr } = await supabaseAdmin
-        .from('object_pending_links')
-        .update({
-          status: 'resolved',
-          target_object_id: targetObjectId,
-          target_type_id: targetTypeId,
-          resolved_at: new Date().toISOString(),
-          resolved_by: 'user',
-        })
-        .eq('id', pendingLinkId)
-        .eq('user_id', userId);
-
+      const { error: updateErr } = await supabaseAdmin.from('object_pending_links')
+        .update({ status: 'resolved', target_object_id: targetObjectId, target_type_id: targetTypeId, resolved_at: new Date().toISOString(), resolved_by: 'user' })
+        .eq('id', pendingLinkId).eq('user_id', userId);
       if (updateErr) throw updateErr;
+
+      // ── v2.2: Hot + Warm sync for both types ──
+      if (sourceTypeId && targetTypeId) {
+        await netSync.linksChanged(userId, sourceTypeId, targetTypeId, pl.relationship || 'related_to');
+      }
 
       return NextResponse.json({ status: 'resolved', targetObjectId, linkTypeId });
     }
@@ -438,27 +307,43 @@ export async function DELETE(request: NextRequest) {
   const userId = searchParams.get('userId');
   const isPending = searchParams.get('pending') === 'true';
 
-  if (!id || !userId) {
-    return NextResponse.json({ error: 'id and userId required' }, { status: 400 });
-  }
+  if (!id || !userId) return NextResponse.json({ error: 'id and userId required' }, { status: 400 });
 
   try {
-    if (isPending) {
-      const { error } = await supabaseAdmin
-        .from('object_pending_links')
-        .delete()
-        .eq('id', id)
-        .eq('user_id', userId);
+    // ── v2.2: Pre-fetch link data for hot path context ──
+    let sourceTypeId: string | null = null;
+    let targetTypeId: string | null = null;
+    let linkTypeName: string = 'related_to';
 
+    if (!isPending) {
+      const { data: linkData } = await supabaseAdmin
+        .from('object_links')
+        .select('source_object_id, target_object_id, link_type_id')
+        .eq('id', id).eq('user_id', userId).maybeSingle();
+
+      if (linkData) {
+        const [typeIds, ltName] = await Promise.all([
+          resolveObjectTypeIds(linkData.source_object_id, linkData.target_object_id),
+          getLinkTypeName(linkData.link_type_id),
+        ]);
+        sourceTypeId = typeIds.sourceTypeId;
+        targetTypeId = typeIds.targetTypeId;
+        linkTypeName = ltName;
+      }
+    }
+
+    // Execute delete
+    if (isPending) {
+      const { error } = await supabaseAdmin.from('object_pending_links').delete().eq('id', id).eq('user_id', userId);
       if (error) throw error;
     } else {
-      const { error } = await supabaseAdmin
-        .from('object_links')
-        .delete()
-        .eq('id', id)
-        .eq('user_id', userId);
-
+      const { error } = await supabaseAdmin.from('object_links').delete().eq('id', id).eq('user_id', userId);
       if (error) throw error;
+    }
+
+    // ── v2.2: Hot + Warm sync for affected types ──
+    if (sourceTypeId && targetTypeId) {
+      await netSync.linkDeleted(userId, sourceTypeId, targetTypeId, linkTypeName);
     }
 
     return NextResponse.json({ deleted: true });
@@ -475,30 +360,18 @@ export async function DELETE(request: NextRequest) {
 
 async function enrichPendingLinks(pendingLinks: any[], userId: string) {
   const sourceIds = [...new Set(pendingLinks.map(pl => pl.source_object_id))];
-
   if (sourceIds.length === 0) return pendingLinks;
 
-  const { data: sourceObjs } = await supabaseAdmin
-    .from('objects')
-    .select('id, name, object_type_id, object_types!inner(name)')
-    .in('id', sourceIds);
+  const { data: sourceObjs } = await supabaseAdmin.from('objects')
+    .select('id, name, object_type_id, object_types!inner(name)').in('id', sourceIds);
 
   const sourceMap = new Map<string, { name: string; typeName: string }>();
   for (const obj of sourceObjs || []) {
-    sourceMap.set(obj.id, {
-      name: obj.name,
-      typeName: (obj as any).object_types?.name || '',
-    });
+    sourceMap.set(obj.id, { name: obj.name, typeName: (obj as any).object_types?.name || '' });
   }
 
   return pendingLinks.map(pl => {
     const source = sourceMap.get(pl.source_object_id);
-    return {
-      ...pl,
-      sourceObjectName: source?.name || 'Unknown',
-      sourceTypeName: source?.typeName || '',
-      typeExists: !!pl.target_type_id,
-      objectExists: !!pl.target_object_id,
-    };
+    return { ...pl, sourceObjectName: source?.name || 'Unknown', sourceTypeName: source?.typeName || '', typeExists: !!pl.target_type_id, objectExists: !!pl.target_object_id };
   });
 }

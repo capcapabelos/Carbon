@@ -1,81 +1,46 @@
-// app/api/model/route.ts — v3
+// app/api/model/route.ts — v3.2
 //
-// v3 FIXES (over v2):
-//   1. handleCreateObjectType: source_id now stores objectType.id (not dataset sourceId)
-//   2. handleBatchCreate: source_id now stores created.id (not ot.sourceId)
-//   3. Both: metadata includes both object_type_id (snake) + objectTypeId (camel)
-//      so ProjectDetailView can find the ID via file.source_id || file.metadata?.object_type_id
-//
-// v2 FIX (preserved):
-//   resolveDatasetId() prevents FK violation on datasets table
+// v3.2: Two-path sync
+//   - DELETE link_type: netSync.linkTypeDeleted(userId, sourceTypeId, targetTypeId, name)
+//   - DELETE object_type: netSync.objectTypeDeleted(userId, id) — hot path + net cleanup
+//   - PUT object_type: netSync.schemaChanged(userId, id, updates) — with actual field updates
 //
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
+import { netSync } from '@/lib/canvas/helper/sync-triggers';
 
 const DEFAULT_ACTIONS = ['create', 'modify', 'delete'];
 
+const SCHEMA_CHANGE_FIELDS = new Set([
+  'primary_key_column', 'title_column', 'name', 'plural_name',
+]);
+
 // ============================================================================
-// RESOLVE dataset_id — prevents FK violation
+// RESOLVE dataset_id
 // ============================================================================
 
 async function resolveDatasetId(rawId: string | null | undefined): Promise<string | null> {
   if (!rawId) return null;
 
-  // 1) Direct: is it already a real datasets.id?
-  const { data: directDs } = await supabaseAdmin
-    .from('datasets')
-    .select('id')
-    .eq('id', rawId)
-    .maybeSingle();
+  const { data: directDs } = await supabaseAdmin.from('datasets').select('id').eq('id', rawId).maybeSingle();
   if (directDs) return directDs.id;
 
-  // 2) It might be a project_files.id
-  const { data: pf } = await supabaseAdmin
-    .from('project_files')
-    .select('id, name, source_id, metadata')
-    .eq('id', rawId)
-    .maybeSingle();
-
+  const { data: pf } = await supabaseAdmin.from('project_files').select('id, name, source_id, metadata').eq('id', rawId).maybeSingle();
   if (pf) {
     const meta = pf.metadata as Record<string, any> | null;
-
-    // 2a) metadata.datasetId or metadata.dataset_id
     const embeddedId = meta?.datasetId || meta?.dataset_id;
-    if (embeddedId) {
-      const { data: ds } = await supabaseAdmin
-        .from('datasets').select('id').eq('id', embeddedId).maybeSingle();
-      if (ds) return ds.id;
-    }
-
-    // 2b) metadata.dataset_name → datasets.name
-    if (meta?.dataset_name) {
-      const { data: ds } = await supabaseAdmin
-        .from('datasets').select('id').eq('name', meta.dataset_name).limit(1).maybeSingle();
-      if (ds) return ds.id;
-    }
-
-    // 2c) project_file.name → datasets.name
-    const { data: ds3 } = await supabaseAdmin
-      .from('datasets').select('id').eq('name', pf.name).limit(1).maybeSingle();
+    if (embeddedId) { const { data: ds } = await supabaseAdmin.from('datasets').select('id').eq('id', embeddedId).maybeSingle(); if (ds) return ds.id; }
+    if (meta?.dataset_name) { const { data: ds } = await supabaseAdmin.from('datasets').select('id').eq('name', meta.dataset_name).limit(1).maybeSingle(); if (ds) return ds.id; }
+    const { data: ds3 } = await supabaseAdmin.from('datasets').select('id').eq('name', pf.name).limit(1).maybeSingle();
     if (ds3) return ds3.id;
-
-    // 2d) pf.source_id → datasets.id
     if (pf.source_id) {
-      const { data: ds4 } = await supabaseAdmin
-        .from('datasets').select('id').eq('id', pf.source_id).maybeSingle();
-      if (ds4) return ds4.id;
-
-      // 2e) pf.source_id as credential_id → datasets by credential + name
-      const { data: ds5 } = await supabaseAdmin
-        .from('datasets').select('id').eq('credential_id', pf.source_id).eq('name', pf.name).limit(1).maybeSingle();
-      if (ds5) return ds5.id;
+      const { data: ds4 } = await supabaseAdmin.from('datasets').select('id').eq('id', pf.source_id).maybeSingle(); if (ds4) return ds4.id;
+      const { data: ds5 } = await supabaseAdmin.from('datasets').select('id').eq('credential_id', pf.source_id).eq('name', pf.name).limit(1).maybeSingle(); if (ds5) return ds5.id;
     }
   }
 
-  // 3) Try as file_id
-  const { data: dsByFile } = await supabaseAdmin
-    .from('datasets').select('id').eq('file_id', rawId).limit(1).maybeSingle();
+  const { data: dsByFile } = await supabaseAdmin.from('datasets').select('id').eq('file_id', rawId).limit(1).maybeSingle();
   if (dsByFile) return dsByFile.id;
 
   console.warn(`[Model API] Could not resolve dataset_id: ${rawId} — setting null`);
@@ -83,7 +48,7 @@ async function resolveDatasetId(rawId: string | null | undefined): Promise<strin
 }
 
 // ============================================================================
-// GET — unchanged
+// GET
 // ============================================================================
 
 export async function GET(request: NextRequest) {
@@ -105,10 +70,7 @@ export async function GET(request: NextRequest) {
         supabaseAdmin.from('link_types').select('*', { count: 'exact', head: true }).eq('user_id', userId),
         supabaseAdmin.from('object_type_actions').select('id, object_types!inner(user_id, status)', { count: 'exact', head: true }).eq('object_types.user_id', userId).neq('object_types.status', 'archived'),
       ]);
-      return NextResponse.json({
-        object_types: otRes.count || 0, properties: propRes.count || 0,
-        link_types: linkRes.count || 0, action_types: actionRes.count || 0,
-      });
+      return NextResponse.json({ object_types: otRes.count || 0, properties: propRes.count || 0, link_types: linkRes.count || 0, action_types: actionRes.count || 0 });
     }
 
     if (scope === 'all_properties') {
@@ -151,7 +113,6 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ linkTypes: data || [] });
     }
 
-    // List all object types
     let query = supabaseAdmin.from('object_types').select('*').eq('user_id', userId).order('created_at', { ascending: false });
     if (!includeArchived) query = query.neq('status', 'archived');
     if (projectId) query = query.eq('project_id', projectId);
@@ -194,14 +155,9 @@ export async function POST(request: NextRequest) {
 async function createDefaultActions(objectTypeId: string) {
   const rows = DEFAULT_ACTIONS.map(actionType => ({ object_type_id: objectTypeId, action_type: actionType, enabled: true, permissions: {} }));
   const { error } = await supabaseAdmin.from('object_type_actions').insert(rows);
-  if (error) {
-    for (const row of rows) {
-      await supabaseAdmin.from('object_type_actions').upsert(row, { onConflict: 'object_type_id,action_type', ignoreDuplicates: true });
-    }
-  }
+  if (error) { for (const row of rows) { await supabaseAdmin.from('object_type_actions').upsert(row, { onConflict: 'object_type_id,action_type', ignoreDuplicates: true }); } }
 }
 
-// ── v3: source_id = objectType.id, metadata has both key conventions ──
 async function handleCreateObjectType(body: any) {
   const { userId, projectId, name, pluralName, description, color, sourceId, sourceService, datasetId, datasetName, primaryKeyColumn, titleColumn, properties, actions, saveLocation } = body;
   if (!name?.trim()) return NextResponse.json({ error: 'name required' }, { status: 400 });
@@ -209,37 +165,22 @@ async function handleCreateObjectType(body: any) {
   const resolvedDatasetId = await resolveDatasetId(datasetId);
 
   const { data: objectType, error: otErr } = await supabaseAdmin.from('object_types').insert({
-    user_id: userId,
-    project_id: projectId || saveLocation?.projectId || null,
-    name: name.trim(),
-    plural_name: pluralName || `${name.trim()}s`,
-    description: description || '',
-    color: color || '#2d72d2',
-    source_id: sourceId || null,
-    source_service: sourceService || null,
-    dataset_id: resolvedDatasetId,
-    dataset_name: datasetName || null,
-    primary_key_column: primaryKeyColumn || null,
-    title_column: titleColumn || null,
+    user_id: userId, project_id: projectId || saveLocation?.projectId || null,
+    name: name.trim(), plural_name: pluralName || `${name.trim()}s`,
+    description: description || '', color: color || '#2d72d2',
+    source_id: sourceId || null, source_service: sourceService || null,
+    dataset_id: resolvedDatasetId, dataset_name: datasetName || null,
+    primary_key_column: primaryKeyColumn || null, title_column: titleColumn || null,
     status: 'active',
   }).select().single();
 
-  if (otErr) {
-    console.error('[Model API] Create object type error:', otErr);
-    return NextResponse.json({ error: otErr.message }, { status: 500 });
-  }
+  if (otErr) { console.error('[Model API] Create object type error:', otErr); return NextResponse.json({ error: otErr.message }, { status: 500 }); }
 
   if (properties && properties.length > 0) {
     const propRows = properties.map((p: any, idx: number) => ({
-      object_type_id: objectType.id,
-      column_name: p.columnName || p.column_name,
-      display_name: p.displayName || p.display_name,
-      data_type: p.dataType || p.data_type || 'Text',
-      raw_type: p.rawType || p.raw_type || null,
-      role: p.role || null,
-      enabled: p.enabled !== false,
-      searchable: p.searchable !== false,
-      sort_order: idx,
+      object_type_id: objectType.id, column_name: p.columnName || p.column_name, display_name: p.displayName || p.display_name,
+      data_type: p.dataType || p.data_type || 'Text', raw_type: p.rawType || p.raw_type || null, role: p.role || null,
+      enabled: p.enabled !== false, searchable: p.searchable !== false, sort_order: idx,
     }));
     const { error: propErr } = await supabaseAdmin.from('object_type_properties').insert(propRows);
     if (propErr) console.error('[Model API] Insert properties error:', propErr);
@@ -253,25 +194,11 @@ async function handleCreateObjectType(body: any) {
     }
   }
 
-  // ── v3 FIX: source_id = objectType.id (the created object type UUID)
-  //    metadata includes both object_type_id (snake, for ProjectDetailView)
-  //    and objectTypeId (camel, for backward compat / DELETE cleanup)
   if (body.saveLocation?.projectId) {
     await supabaseAdmin.from('project_files').insert({
-      project_id: body.saveLocation.projectId,
-      user_id: userId,
-      parent_id: body.saveLocation.folderId || null,
-      name: name.trim(),
-      type: 'object_type',
-      url: '',
-      source_id: objectType.id,
-      metadata: {
-        object_type_id: objectType.id,
-        objectTypeId: objectType.id,
-        color: color || '#2d72d2',
-        sourceService,
-        datasetName,
-      },
+      project_id: body.saveLocation.projectId, user_id: userId, parent_id: body.saveLocation.folderId || null,
+      name: name.trim(), type: 'object_type', url: '', source_id: objectType.id,
+      metadata: { object_type_id: objectType.id, objectTypeId: objectType.id, color: color || '#2d72d2', sourceService, datasetName },
     });
   }
 
@@ -282,7 +209,6 @@ async function handleCreateObjectType(body: any) {
   return NextResponse.json({ objectType: fullOT, properties: fullProps || [], actions: fullActions || [] }, { status: 201 });
 }
 
-// ── v3: source_id = created.id, metadata has both key conventions ──
 async function handleBatchCreate(body: any) {
   const { userId, projectId, objectTypes, linkTypes, saveLocation } = body;
   if (!objectTypes || !Array.isArray(objectTypes) || objectTypes.length === 0) return NextResponse.json({ error: 'objectTypes array required' }, { status: 400 });
@@ -293,10 +219,8 @@ async function handleBatchCreate(body: any) {
   let folderId: string | null = saveLocation?.folderId || null;
   if (saveLocation?.projectId && saveLocation?.folderName) {
     const { data: folder } = await supabaseAdmin.from('project_files').insert({
-      project_id: saveLocation.projectId, user_id: userId,
-      parent_id: saveLocation.folderId || null, name: saveLocation.folderName,
-      type: 'folder', url: '', source_id: '',
-      metadata: { autoDetected: true, createdAt: new Date().toISOString() },
+      project_id: saveLocation.projectId, user_id: userId, parent_id: saveLocation.folderId || null, name: saveLocation.folderName,
+      type: 'folder', url: '', source_id: '', metadata: { autoDetected: true, createdAt: new Date().toISOString() },
     }).select().single();
     if (folder) folderId = folder.id;
   }
@@ -305,20 +229,12 @@ async function handleBatchCreate(body: any) {
 
   for (const ot of objectTypes) {
     const resolvedDatasetId = await resolveDatasetId(ot.datasetId);
-
     const { data: created, error } = await supabaseAdmin.from('object_types').insert({
-      user_id: userId,
-      project_id: projectId || saveLocation?.projectId || null,
-      name: ot.name, plural_name: ot.pluralName || `${ot.name}s`,
-      description: ot.description || '', color: ot.color || '#2d72d2',
-      source_id: ot.sourceId || null, source_service: ot.sourceService || null,
-      dataset_id: resolvedDatasetId,
-      dataset_name: ot.datasetName || null,
-      primary_key_column: ot.primaryKeyColumn || null,
-      title_column: ot.titleColumn || null,
-      status: 'active',
+      user_id: userId, project_id: projectId || saveLocation?.projectId || null,
+      name: ot.name, plural_name: ot.pluralName || `${ot.name}s`, description: ot.description || '', color: ot.color || '#2d72d2',
+      source_id: ot.sourceId || null, source_service: ot.sourceService || null, dataset_id: resolvedDatasetId,
+      dataset_name: ot.datasetName || null, primary_key_column: ot.primaryKeyColumn || null, title_column: ot.titleColumn || null, status: 'active',
     }).select().single();
-
     if (error) { errors.push(`Failed to create ${ot.name}: ${error.message}`); continue; }
 
     if (ot.tempId) objectTypeIdMap[ot.tempId] = created.id;
@@ -326,9 +242,8 @@ async function handleBatchCreate(body: any) {
 
     if (ot.properties && ot.properties.length > 0) {
       const propRows = ot.properties.map((p: any, idx: number) => ({
-        object_type_id: created.id, column_name: p.columnName || p.column_name,
-        display_name: p.displayName || p.display_name, data_type: p.dataType || p.data_type || 'Text',
-        raw_type: p.rawType || p.raw_type || null, role: p.role || null,
+        object_type_id: created.id, column_name: p.columnName || p.column_name, display_name: p.displayName || p.display_name,
+        data_type: p.dataType || p.data_type || 'Text', raw_type: p.rawType || p.raw_type || null, role: p.role || null,
         enabled: p.enabled !== false, searchable: p.searchable !== false, sort_order: idx,
       }));
       await supabaseAdmin.from('object_type_properties').insert(propRows);
@@ -336,29 +251,13 @@ async function handleBatchCreate(body: any) {
 
     await createDefaultActions(created.id);
 
-    if (ot.actions) {
-      for (const action of ot.actions) {
-        await supabaseAdmin.from('object_type_actions').update({ enabled: action.enabled !== false }).eq('object_type_id', created.id).eq('action_type', action.type || action.action_type);
-      }
-    }
+    if (ot.actions) { for (const action of ot.actions) { await supabaseAdmin.from('object_type_actions').update({ enabled: action.enabled !== false }).eq('object_type_id', created.id).eq('action_type', action.type || action.action_type); } }
 
-    // ── v3 FIX: source_id = created.id, dual metadata keys ──
     if (saveLocation?.projectId) {
       const { error: pfError } = await supabaseAdmin.from('project_files').insert({
-        project_id: saveLocation.projectId,
-        user_id: userId,
-        parent_id: folderId,
-        name: ot.name,
-        type: 'object_type',
-        url: '',
-        source_id: created.id,
-        metadata: {
-          object_type_id: created.id,
-          objectTypeId: created.id,
-          color: ot.color || '#2d72d2',
-          sourceService: ot.sourceService,
-          datasetName: ot.datasetName,
-        },
+        project_id: saveLocation.projectId, user_id: userId, parent_id: folderId, name: ot.name,
+        type: 'object_type', url: '', source_id: created.id,
+        metadata: { object_type_id: created.id, objectTypeId: created.id, color: ot.color || '#2d72d2', sourceService: ot.sourceService, datasetName: ot.datasetName },
       });
       if (pfError) errors.push(`Failed to store "${ot.name}" in project: ${pfError.message}`);
     }
@@ -402,7 +301,7 @@ async function handleCreateLink(body: any) {
 }
 
 // ============================================================================
-// PUT — unchanged
+// PUT — v3.2: passes actual update fields to schemaChanged
 // ============================================================================
 
 export async function PUT(request: NextRequest) {
@@ -443,6 +342,20 @@ export async function PUT(request: NextRequest) {
     safe.updated_at = new Date().toISOString();
     const { data, error } = await supabaseAdmin.from('object_types').update(safe).eq('id', id).eq('user_id', userId).select().single();
     if (error) throw error;
+
+    // ── v3.2: Schema change → hot path updates + warm evaluation ──
+    const changedSchemaFields = Object.keys(updates).filter(k => SCHEMA_CHANGE_FIELDS.has(k));
+    if (changedSchemaFields.length > 0) {
+      // Build the updates object for the hot path with camelCase keys
+      const hotUpdates: Record<string, string> = {};
+      if (updates.name !== undefined) hotUpdates.name = updates.name;
+      if (updates.plural_name !== undefined) hotUpdates.pluralName = updates.plural_name;
+      if (updates.primary_key_column !== undefined) hotUpdates.primaryKeyColumn = updates.primary_key_column;
+      if (updates.title_column !== undefined) hotUpdates.titleColumn = updates.title_column;
+
+      await netSync.schemaChanged(userId, id, hotUpdates);
+    }
+
     return NextResponse.json({ objectType: data });
 
   } catch (err: any) {
@@ -452,7 +365,7 @@ export async function PUT(request: NextRequest) {
 }
 
 // ============================================================================
-// DELETE — unchanged
+// DELETE — v3.2: hot path + net cleanup for object types and link types
 // ============================================================================
 
 export async function DELETE(request: NextRequest) {
@@ -464,8 +377,20 @@ export async function DELETE(request: NextRequest) {
   if (!userId || !id) return NextResponse.json({ error: 'userId and id required' }, { status: 400 });
 
   if (resource === 'link_type') {
+    // ── v3.2: Fetch link type BEFORE deleting for hot path context ──
+    const { data: ltData } = await supabaseAdmin
+      .from('link_types')
+      .select('name, source_type_id, target_type_id')
+      .eq('id', id).eq('user_id', userId).maybeSingle();
+
     const { error } = await supabaseAdmin.from('link_types').delete().eq('id', id).eq('user_id', userId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+    // ── v3.2: Hot + Warm sync for both types ──
+    if (ltData) {
+      await netSync.linkTypeDeleted(userId, ltData.source_type_id, ltData.target_type_id, ltData.name);
+    }
+
     return NextResponse.json({ success: true, deleted: id });
   }
 
@@ -477,5 +402,9 @@ export async function DELETE(request: NextRequest) {
 
   const { error } = await supabaseAdmin.from('object_types').delete().eq('id', id).eq('user_id', userId);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  // ── v3.2: Hot path + net cleanup + Neo4j prune ──
+  await netSync.objectTypeDeleted(userId, id);
+
   return NextResponse.json({ success: true, deleted: id });
 }

@@ -2,6 +2,8 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 
 export interface TwinViewConfig {
+  twinProjectId?: string;
+  twinProjectName?: string;
   labelStyles: Record<string, { color: string; size: number; icon?: string }>;
   relTypeStyles: Record<string, { color: string; width: number }>;
   expandedNodes: string[];
@@ -36,7 +38,19 @@ export function useTwinViewConfig(userId: string | null) {
     }, 2000);
   }, []);
 
+  /** Immediate save — no debounce, returns promise. Use for critical writes. */
+  const saveNow = useCallback(async (c: TwinViewConfig) => {
+    clearTimeout(timerRef.current);
+    const j = JSON.stringify(c);
+    lastRef.current = j;
+    setConfig(c);
+    await fetch('/api/model/twin/config', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ config: c }),
+    });
+  }, []);
+
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
-  return { config, loaded, save };
+  return { config, loaded, save, saveNow };
 }

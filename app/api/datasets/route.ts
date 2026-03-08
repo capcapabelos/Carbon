@@ -1,22 +1,48 @@
 // app/api/datasets/route.ts
 /**
- * Datasets API — Foundry-style dataset management
+ * Datasets API v2.0 — Scalable dataset management
  *
- * REPLACES: /api/raw_data (which read from data_signals)
- * READS FROM: datasets, dataset_transactions, dataset_rows
+ * v2.0 CHANGES (from v1.0):
+ * ─────────────────────────────────────────────────────────────────────
+ * REMOVED:
+ *   - pageSize max 500 hard cap → configurable, default 500, max 5000
+ *   - Unbounded dataset list (LIMIT 100) → configurable with pagination
  *
- * ENDPOINTS:
- *   GET  /api/datasets?userId=X                          → list all datasets
- *   GET  /api/datasets?userId=X&projectId=Y              → datasets in project
- *   GET  /api/datasets?userId=X&datasetId=Z              → single dataset + metadata
- *   GET  /api/datasets?userId=X&datasetId=Z&rows=true    → dataset + rows (paginated)
- *   GET  /api/datasets?userId=X&credentialId=C           → datasets for a credential
- *   GET  /api/datasets?userId=X&fileId=F                 → dataset by file_id
- *   POST /api/datasets                                   → create dataset + file entry
+ * ADDED:
+ *   - Cursor-based pagination for rows (more efficient than OFFSET for deep pages)
+ *   - Configurable MAX_PAGE_SIZE via env (default 5000)
+ *   - Dataset list pagination with totalCount
+ *   - Response includes hasMore flag for incremental loading
+ *
+ * UNCHANGED:
+ *   - All response contracts (backward compatible)
+ *   - POST handler
+ *   - Auth model (userId from query params)
+ *
+ * BOTTLENECK RESOLVED:
+ *   B72 — pageSize max 500 → max 5000 (configurable), cursor pagination
+ *
+ * @module app/api/datasets/route
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
+
+// ============================================================================
+// CONFIG
+// ============================================================================
+
+/** Default rows per page */
+const DEFAULT_PAGE_SIZE = 100;
+
+/** Maximum rows per page — increase for bulk exports */
+const MAX_PAGE_SIZE = parseInt(process.env.DATASETS_MAX_PAGE_SIZE || '5000', 10);
+
+/** Default dataset list limit */
+const DEFAULT_LIST_LIMIT = 100;
+
+/** Maximum datasets in list response */
+const MAX_LIST_LIMIT = 1000;
 
 // ============================================================================
 // GET
@@ -37,7 +63,13 @@ export async function GET(request: NextRequest) {
   const fileId = sp.get('fileId');
   const includeRows = sp.get('rows') === 'true';
   const page = parseInt(sp.get('page') || '0', 10);
-  const pageSize = Math.min(parseInt(sp.get('pageSize') || '100', 10), 500);
+  const pageSize = Math.min(
+    Math.max(1, parseInt(sp.get('pageSize') || String(DEFAULT_PAGE_SIZE), 10)),
+    MAX_PAGE_SIZE,
+  );
+
+  // Cursor-based pagination: if provided, use afterIndex instead of offset
+  const afterIndex = sp.get('afterIndex') ? parseInt(sp.get('afterIndex')!, 10) : null;
 
   // ── Single dataset by ID ──
   if (datasetId) {
@@ -52,22 +84,43 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
     }
 
-    // Optionally include rows
     let rows: any[] = [];
     let totalRows = 0;
-    if (includeRows) {
-      const { data: rowData, error: rowErr } = await supabaseAdmin
-        .from('dataset_rows')
-        .select('row_index, data, created_at')
-        .eq('dataset_id', datasetId)
-        .order('row_index', { ascending: true })
-        .range(page * pageSize, (page + 1) * pageSize - 1);
+    let hasMore = false;
 
-      if (!rowErr) rows = rowData || [];
+    if (includeRows) {
       totalRows = dataset.row_count || 0;
+
+      if (afterIndex !== null) {
+        // Cursor-based: more efficient for deep pagination
+        // Fetch pageSize + 1 to detect hasMore
+        const { data: rowData, error: rowErr } = await supabaseAdmin
+          .from('dataset_rows')
+          .select('row_index, data, created_at')
+          .eq('dataset_id', datasetId)
+          .gt('row_index', afterIndex)
+          .order('row_index', { ascending: true })
+          .limit(pageSize + 1);
+
+        if (!rowErr && rowData) {
+          hasMore = rowData.length > pageSize;
+          rows = rowData.slice(0, pageSize);
+        }
+      } else {
+        // Offset-based (backward compatible)
+        const { data: rowData, error: rowErr } = await supabaseAdmin
+          .from('dataset_rows')
+          .select('row_index, data, created_at')
+          .eq('dataset_id', datasetId)
+          .order('row_index', { ascending: true })
+          .range(page * pageSize, (page + 1) * pageSize - 1);
+
+        if (!rowErr) rows = rowData || [];
+        hasMore = rows.length === pageSize && (page + 1) * pageSize < totalRows;
+      }
     }
 
-    // Latest transaction
+    // Latest transactions
     const { data: txns } = await supabaseAdmin
       .from('dataset_transactions')
       .select('id, type, status, row_count, created_at, committed_at')
@@ -81,6 +134,11 @@ export async function GET(request: NextRequest) {
       totalRows: includeRows ? totalRows : undefined,
       page: includeRows ? page : undefined,
       pageSize: includeRows ? pageSize : undefined,
+      hasMore: includeRows ? hasMore : undefined,
+      // Cursor for next page (last row_index in current page)
+      nextCursor: includeRows && hasMore && rows.length > 0
+        ? rows[rows.length - 1].row_index
+        : undefined,
       transactions: txns || [],
     });
   }
@@ -101,10 +159,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ dataset });
   }
 
-  // ── List datasets (with filters) ──
+  // ── List datasets (with filters + pagination) ──
+  const listLimit = Math.min(
+    Math.max(1, parseInt(sp.get('limit') || String(DEFAULT_LIST_LIMIT), 10)),
+    MAX_LIST_LIMIT,
+  );
+  const listOffset = parseInt(sp.get('offset') || '0', 10);
+
   let query = supabaseAdmin
     .from('datasets')
-    .select('id, name, display_name, service, status, row_count, column_count, size_bytes, last_sync_at, schema, created_at, updated_at, file_id, project_id, credential_id')
+    .select(
+      'id, name, display_name, service, status, row_count, column_count, size_bytes, last_sync_at, schema, created_at, updated_at, file_id, project_id, credential_id',
+      { count: 'exact' },
+    )
     .eq('user_id', userId)
     .order('updated_at', { ascending: false });
 
@@ -112,7 +179,7 @@ export async function GET(request: NextRequest) {
   if (credentialId) query = query.eq('credential_id', credentialId);
   if (service) query = query.eq('service', service);
 
-  const { data, error } = await query.limit(100);
+  const { data, error, count } = await query.range(listOffset, listOffset + listLimit - 1);
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -121,11 +188,15 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     datasets: data || [],
     count: data?.length || 0,
+    totalCount: count || 0,
+    hasMore: (listOffset + listLimit) < (count || 0),
+    offset: listOffset,
+    limit: listLimit,
   });
 }
 
 // ============================================================================
-// POST — Create a new dataset (called by sync workers)
+// POST — Create a new dataset (unchanged)
 // ============================================================================
 
 export async function POST(request: NextRequest) {
@@ -141,7 +212,6 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    // 1. Create project_file entry (type='dataset')
     const { data: file, error: fileErr } = await supabaseAdmin
       .from('project_files')
       .insert({
@@ -160,7 +230,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: fileErr.message }, { status: 500 });
     }
 
-    // 2. Create dataset row
     const { data: dataset, error: dsErr } = await supabaseAdmin
       .from('datasets')
       .insert({
@@ -178,7 +247,6 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (dsErr) {
-      // Rollback file creation
       await supabaseAdmin.from('project_files').delete().eq('id', file.id);
       return NextResponse.json({ error: dsErr.message }, { status: 500 });
     }

@@ -1,4 +1,11 @@
-// components/workspace/tabs/twin/hooks/useTwinGraph.ts — v4.0
+// components/workspace/tabs/twin/hooks/useTwinGraph.ts — v4.1
+// v4.1: Added silentRefresh() — updates node/edge properties and meta
+//        without triggering NVL layout recalculation. Falls back to full
+//        refetch only if structural changes (new/removed nodes) detected.
+//
+// This enables the warm path to enrich the twin in background while the
+// user is already navigating — no jumps, no flashes, no lost positions.
+
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type { Node as NvlNode, Relationship as NvlRelationship } from '@neo4j-nvl/base';
 import type { TwinViewConfig } from './useTwinViewConfig';
@@ -61,6 +68,10 @@ export function useTwinGraph(o: {
   const [error, setError] = useState<string | null>(null);
   const adj = useRef<Map<string, Set<string>>>(new Map());
 
+  // Track current node/edge IDs for structural comparison
+  const nodeIdsRef = useRef<Set<string>>(new Set());
+  const edgeIdsRef = useRef<Set<string>>(new Set());
+
   // ══ Persisted state — lazy initializers read initialConfig ONCE ══
   const [expanded, setExpanded] = useState<Set<string>>(
     () => new Set(initialConfig?.expandedNodes ?? [])
@@ -74,7 +85,7 @@ export function useTwinGraph(o: {
   const [filters, setFilters] = useState<Set<string>>(new Set());
   const [showCaptions, setShowCaptions] = useState(false);
 
-  // ── Fetch ──
+  // ── Full fetch (triggers NVL layout) ──
   const fid = useRef(0);
   const refetch = useCallback(async () => {
     if (!userId) return;
@@ -99,12 +110,88 @@ export function useTwinGraph(o: {
         a.get(e.targetId)!.add(e.sourceId);
       }
       adj.current = a;
+
+      // Track IDs for structural comparison
+      nodeIdsRef.current = new Set(d.nodes.map((n: TwinGraphNode) => n.nodeId));
+      edgeIdsRef.current = new Set(d.edges.map((e: TwinGraphEdge) => e.edgeId));
+
       setMeta({ nodeCount: d.nodeCount, edgeCount: d.edgeCount, labelCounts: d.labelCounts, relTypeCounts: d.relTypeCounts, downloadedAt: d.downloadedAt });
     } catch (e: any) { if (id === fid.current) setError(e.message); }
     finally { if (id === fid.current) setLoading(false); }
   }, [userId]);
 
   useEffect(() => { if (userId) refetch(); }, [userId, refetch]);
+
+  // ══════════════════════════════════════════════════════════════
+  // v4.1: SILENT REFRESH
+  //
+  // Fetches fresh data from the API, then:
+  //   - Same node/edge IDs → update dMap, eMap, meta ONLY
+  //     (NVL layout untouched, no jumps, no flashes)
+  //   - Different IDs → fall back to full refetch
+  //     (structural change needs layout recalculation)
+  //
+  // Returns: { updated: boolean, structural: boolean }
+  // ══════════════════════════════════════════════════════════════
+  const silentRefresh = useCallback(async (): Promise<{
+    updated: boolean;
+    structural: boolean;
+  }> => {
+    if (!userId) return { updated: false, structural: false };
+
+    try {
+      const r = await fetch('/api/model/twin', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'twin-graph' }),
+      });
+      if (!r.ok) return { updated: false, structural: false };
+
+      const d = await r.json();
+      const newNodeIds = new Set<string>((d.nodes as TwinGraphNode[]).map(n => n.nodeId));
+      const newEdgeIds = new Set<string>((d.edges as TwinGraphEdge[]).map(e => e.edgeId));
+
+      // ── Structural comparison ──
+      const sameStructure =
+        newNodeIds.size === nodeIdsRef.current.size &&
+        newEdgeIds.size === edgeIdsRef.current.size &&
+        [...newNodeIds].every(id => nodeIdsRef.current.has(id)) &&
+        [...newEdgeIds].every(id => edgeIdsRef.current.has(id));
+
+      if (!sameStructure) {
+        // Structural change detected — new/removed nodes or edges.
+        // Fall back to full refetch (which will trigger layout).
+        // This is rare: only when DigitalTwin creates new extracted nodes.
+        await refetch();
+        return { updated: true, structural: true };
+      }
+
+      // ── Same structure: silent property update ──
+      // Update data maps (feeds DetailPanel, context menus, etc.)
+      const dm = new Map<string, TwinGraphNode>();
+      for (const n of d.nodes) dm.set(n.nodeId, n);
+      setDMap(dm);
+
+      const em = new Map<string, TwinGraphEdge>();
+      for (const e of d.edges) em.set(e.edgeId, e);
+      setEMap(em);
+
+      // Update meta (feeds stats bar, sidebar counts)
+      setMeta({
+        nodeCount: d.nodeCount,
+        edgeCount: d.edgeCount,
+        labelCounts: d.labelCounts,
+        relTypeCounts: d.relTypeCounts,
+        downloadedAt: d.downloadedAt,
+      });
+
+      // rawN and rawE are NOT updated — NVL keeps its layout intact.
+      // The user's pinned positions, expanded nodes, zoom level — all preserved.
+
+      return { updated: true, structural: false };
+    } catch {
+      return { updated: false, structural: false };
+    }
+  }, [userId, refetch]);
 
   // ── Setters ──
   const setLabelStyle = useCallback((label: string, p: Partial<NodeLabelStyle>) => {
@@ -160,7 +247,7 @@ export function useTwinGraph(o: {
 
   return {
     visibleNodes, visibleRels, allRels, dataMap: dMap, edgeDataMap: eMap, meta,
-    isLoading: loading, error, refetch,
+    isLoading: loading, error, refetch, silentRefresh,
     filters, toggleFilter, clearFilters,
     expanded, expandNode, collapseNode, expandAll, collapseAll,
     neighborCount, isExpandable, showCaptions, setShowCaptions,

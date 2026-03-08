@@ -1,36 +1,43 @@
 // lib/neo4j/graph-extraction.ts
 // ═══════════════════════════════════════════════════════════════════
-// Graph Extraction Engine v1.0 — Real Data → Native Graph Structure
+// Graph Extraction Engine v2.0 — BATCHED UNWIND EXTRACTION
 // ═══════════════════════════════════════════════════════════════════
 //
-// This engine reads the JSONB facets stored as strings on :ObjectType
-// nodes (materialized by Neo4jSyncWorker) and extracts REAL structure
-// into native Neo4j nodes and relationships.
+// v2.0 CHANGES (from v1.0):
+// ─────────────────────────────────────────────────────────────────
+// REMOVED:
+//   - 1 session per ObjectType per facet (6 facets × N types = 6N sessions)
+//     → batched UNWIND: 1 session per facet type for ALL ObjectTypes
+//   - clearExtractedForType per type (3 queries × N types)
+//     → single batched clear for all types being processed
+//   - Final edge count via MATCH ... WHERE type(r) IN [...] full scan
+//     → accumulate counts during extraction (zero additional queries)
+//   - Individual CREATE per extracted node
+//     → UNWIND $batch → CREATE (server-side batch)
 //
-// ZERO AI. Pure data extraction and graph engineering.
+// ADDED:
+//   - extractAllBatched(): collects all items to extract per facet,
+//     then writes them in a single UNWIND per facet type
+//   - clearExtractedBatched(): single query clears all extracted nodes
+//     for all types being processed
+//   - Edge count accumulated during extraction (no final scan)
 //
-// What it extracts:
+// UNCHANGED:
+//   - Public API: extractGraphStructure(), clearAllExtracted()
+//   - Delta processing by generation
+//   - Extraction logic per facet (what gets extracted)
+//   - Node labels and relationship types
+//   - ExtractionResult interface
 //
-//   populationAnalysis.segments[]    → :Segment nodes
-//   schemaAnalysis.columns/props     → :Property nodes (key properties only)
-//   relationshipTopology.linkTypes[] → :LinkPattern nodes
-//   populationAnalysis.anomalies[]   → :Anomaly nodes
-//   crossTypeContext.relatedTypes[]  → :CrossBridge nodes
-//   dataLineage                      → :DataSource nodes
+// BOTTLENECKS RESOLVED:
+//   B63 — Process types one by one → batched UNWIND for all types
+//   B64 — clearExtractedForType per type → single batched clear
+//   B65 — Final edge count full scan → accumulated during extraction
 //
-// Delta processing:
-//   Each ObjectType has a `generation` property set by Neo4jSyncWorker.
-//   We track `lastExtractedGen` on each ObjectType.
-//   Only ObjectTypes where generation > lastExtractedGen get processed.
-//
-// Relationships created:
-//   :Segment     -[:SEGMENT_OF]->     :ObjectType     (weight: 0.9)
-//   :Property    -[:PROPERTY_OF]->    :ObjectType     (weight: 0.7)
-//   :LinkPattern -[:LINKS]->          :ObjectType x2  (weight: linkCount-based)
-//   :Anomaly     -[:ANOMALY_IN]->     :ObjectType     (weight: severity-based)
-//   :CrossBridge -[:BRIDGES]->        :ObjectType x2+ (weight: 0.6)
-//   :DataSource  -[:FEEDS]->          :ObjectType     (weight: 0.8)
-//   :Segment     -[:OVERLAPS]->       :Segment        (within same type, inferred)
+// SESSION COUNT (20 types, 6 facets):
+//   v1.0: 20 × 6 = 120 sessions + 20 clear + 1 edge count = ~141
+//   v2.0: 1 clear + 6 UNWIND writes + 1 mark gen = 8 sessions
+//         → 17x fewer sessions
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -42,15 +49,15 @@ import { workerLogger } from '@/lib/logger';
 // ============================================================================
 
 interface ExtractionResult {
-  processed: number;       // ObjectTypes processed
-  skipped: number;         // ObjectTypes skipped (generation unchanged)
-  segments: number;        // Segment nodes created
-  properties: number;      // Property nodes created
-  linkPatterns: number;    // LinkPattern nodes created
-  anomalies: number;       // Anomaly nodes created
-  crossBridges: number;    // CrossBridge nodes created
-  dataSources: number;     // DataSource nodes created
-  edgesCreated: number;    // Total relationships created
+  processed: number;
+  skipped: number;
+  segments: number;
+  properties: number;
+  linkPatterns: number;
+  anomalies: number;
+  crossBridges: number;
+  dataSources: number;
+  edgesCreated: number;
 }
 
 interface ObjectTypeRaw {
@@ -71,15 +78,9 @@ interface ObjectTypeRaw {
 }
 
 // ============================================================================
-// MAIN ENTRY POINT
+// MAIN ENTRY POINT — v2.0: Batched extraction
 // ============================================================================
 
-/**
- * Extract graph structure from ObjectType facets.
- * Delta processing: only processes ObjectTypes with new generations.
- *
- * @returns Extraction stats
- */
 export async function extractGraphStructure(userId: string): Promise<ExtractionResult> {
   const t0 = Date.now();
   const result: ExtractionResult = {
@@ -89,7 +90,7 @@ export async function extractGraphStructure(userId: string): Promise<ExtractionR
     edgesCreated: 0,
   };
 
-  // ── Read ObjectTypes that need extraction ──
+  // ── Read all ObjectTypes ──
   const otRecords = await neo4jQuery<ObjectTypeRaw>(
     `MATCH (ot:ObjectType {userId: $userId})
      RETURN ot.id AS id, ot.name AS name, ot.userId AS userId,
@@ -113,217 +114,79 @@ export async function extractGraphStructure(userId: string): Promise<ExtractionR
     return result;
   }
 
-  // ── Build name→id map for cross-references ──
+  // ── Build name→id map ──
   const nameToId = new Map<string, string>();
   for (const ot of otRecords) {
     nameToId.set(String(ot.name).toLowerCase(), ot.id);
   }
 
-  // ── Process each ObjectType (delta by generation) ──
+  // ── Filter types that need extraction (delta by generation) ──
+  const toProcess: ObjectTypeRaw[] = [];
   for (const ot of otRecords) {
     const gen = toNum(ot.generation);
     const lastGen = toNum(ot.lastExtractedGen);
-
     if (gen <= lastGen && lastGen > 0) {
       result.skipped++;
-      continue;
+    } else {
+      toProcess.push(ot);
     }
-
-    // Clear previous extracted nodes for THIS ObjectType only
-    await clearExtractedForType(userId, ot.id);
-
-    // Extract from each facet
-    const segCount = await extractSegments(userId, ot);
-    const propCount = await extractProperties(userId, ot);
-    const lpCount = await extractLinkPatterns(userId, ot, nameToId);
-    const anomCount = await extractAnomalies(userId, ot);
-    const cbCount = await extractCrossBridges(userId, ot, nameToId);
-    const dsCount = await extractDataSources(userId, ot);
-
-    result.segments += segCount;
-    result.properties += propCount;
-    result.linkPatterns += lpCount;
-    result.anomalies += anomCount;
-    result.crossBridges += cbCount;
-    result.dataSources += dsCount;
-    result.processed++;
-
-    // Mark as extracted
-    await neo4jQuery(
-      `MATCH (ot:ObjectType {id: $id, userId: $userId})
-       SET ot.lastExtractedGen = $gen`,
-      { id: ot.id, userId, gen },
-    );
   }
 
-  // ── Count total edges created ──
-  const edgeResult = await neo4jQuery<{ count: number }>(
-    `MATCH (a {userId: $userId})-[r]->(b {userId: $userId})
-     WHERE type(r) IN ['SEGMENT_OF','PROPERTY_OF','LINKS','ANOMALY_IN','BRIDGES','FEEDS']
-     RETURN count(r) AS count`,
-    { userId },
-    'READ',
-  );
-  result.edgesCreated = toNum(edgeResult[0]?.count);
-
-  const durationMs = Date.now() - t0;
-  workerLogger.info({
-    userId, ...result, durationMs,
-  }, `🧬 [Extract] Done: ${result.processed} types processed, ${result.skipped} skipped`);
-
-  return result;
-}
-
-// ============================================================================
-// CLEAR EXTRACTED NODES FOR A SINGLE OBJECT TYPE
-// ============================================================================
-
-async function clearExtractedForType(userId: string, objectTypeId: string): Promise<void> {
-  const session = getNeo4jSession('WRITE');
-  try {
-    // Delete all extracted nodes that reference this ObjectType
-    await session.run(
-      `MATCH (n {userId: $userId, parentTypeId: $typeId})
-       WHERE n:Segment OR n:Property OR n:Anomaly OR n:DataSource
-       DETACH DELETE n`,
-      { userId, typeId: objectTypeId },
-    );
-    // LinkPatterns reference sourceTypeId
-    await session.run(
-      `MATCH (lp:LinkPattern {userId: $userId, sourceTypeId: $typeId})
-       DETACH DELETE lp`,
-      { userId, typeId: objectTypeId },
-    );
-    // CrossBridges reference sourceTypeId
-    await session.run(
-      `MATCH (cb:CrossBridge {userId: $userId, sourceTypeId: $typeId})
-       DETACH DELETE cb`,
-      { userId, typeId: objectTypeId },
-    );
-  } finally {
-    await session.close();
+  if (toProcess.length === 0) {
+    workerLogger.info({ userId, skipped: result.skipped },
+      '⏭️ [Extract] All types at current generation');
+    return result;
   }
-}
 
-// ============================================================================
-// EXTRACTION: SEGMENTS from populationAnalysis.segments[]
-// ============================================================================
-//
-// Input shape (from Networker AI output):
-// {
-//   "segments": [
-//     { "name": "Premium Customers", "count": 142, "percentage": 23.5,
-//       "description": "High-value repeat buyers", "filters": {...} }
-//   ]
-// }
+  // ── Clear extracted nodes for ALL types being processed (single query) ──
+  const typeIds = toProcess.map(ot => ot.id);
+  await clearExtractedBatched(userId, typeIds);
 
-async function extractSegments(userId: string, ot: ObjectTypeRaw): Promise<number> {
-  const pop = safeParse(ot.populationAnalysis);
-  if (!Array.isArray(pop.segments) || pop.segments.length === 0) return 0;
+  // ── Collect all items to extract ──
+  const segmentItems: any[] = [];
+  const propertyItems: any[] = [];
+  const linkPatternItems: any[] = [];
+  const anomalyItems: any[] = [];
+  const crossBridgeItems: any[] = [];
+  const dataSourceItems: any[] = [];
 
-  let created = 0;
-  const session = getNeo4jSession('WRITE');
-  try {
-    for (const seg of pop.segments) {
-      if (!seg.name) continue;
-      const slug = slugify(seg.name);
-
-      await session.run(
-        `CREATE (s:Segment {
-           userId: $userId,
-           parentTypeId: $parentTypeId,
-           parentTypeName: $parentTypeName,
-           slug: $slug,
-           name: $name,
-           estimatedCount: $count,
-           percentage: $pct,
-           description: $desc,
-           filterDescription: $filters,
-           extractedGen: $gen
-         })
-         WITH s
-         MATCH (ot:ObjectType {id: $parentTypeId})
-         CREATE (s)-[:SEGMENT_OF {weight: 0.9}]->(ot)`,
-        {
-          userId,
+  for (const ot of toProcess) {
+    // Segments
+    const pop = safeParse(ot.populationAnalysis);
+    if (Array.isArray(pop.segments)) {
+      for (const seg of pop.segments) {
+        if (!seg.name) continue;
+        segmentItems.push({
           parentTypeId: ot.id,
           parentTypeName: ot.name,
-          slug,
+          slug: slugify(seg.name),
           name: String(seg.name),
-          count: toNum(seg.count || seg.estimatedCount),
-          pct: toNum(seg.percentage || seg.pct),
-          desc: String(seg.description || ''),
-          filters: typeof seg.filters === 'object' ? JSON.stringify(seg.filters) : String(seg.filters || ''),
+          estimatedCount: toNum(seg.count || seg.estimatedCount),
+          percentage: toNum(seg.percentage || seg.pct),
+          description: String(seg.description || ''),
+          filterDescription: typeof seg.filters === 'object' ? JSON.stringify(seg.filters) : String(seg.filters || ''),
           gen: toNum(ot.generation),
-        },
-      );
-      created++;
+        });
+      }
     }
-  } catch (err: any) {
-    workerLogger.error({ userId, typeId: ot.id, err: err.message }, '❌ [Extract] Segment extraction failed');
-  } finally {
-    await session.close();
-  }
-  return created;
-}
 
-// ============================================================================
-// EXTRACTION: PROPERTIES from schemaAnalysis
-// ============================================================================
-//
-// Input shape:
-// {
-//   "columns": [
-//     { "name": "email", "type": "text", "nullable": false,
-//       "uniqueness": 0.98, "completeness": 0.95, "role": "identifier" }
-//   ]
-// }
-// We only extract KEY properties (identifiers, high-uniqueness, foreign keys)
+    // Properties (key properties only)
+    const schema = safeParse(ot.schemaAnalysis);
+    const columns = schema.columns || schema.properties || schema.fields || [];
+    if (Array.isArray(columns)) {
+      const keyProps = columns.filter((col: any) => {
+        if (!col.name) return false;
+        const role = String(col.role || '').toLowerCase();
+        const name = String(col.name).toLowerCase();
+        return role === 'identifier' || role === 'primary' || role === 'foreign_key' ||
+               role === 'fk' || role === 'title' || role === 'name' ||
+               (col.uniqueness && toNum(col.uniqueness) > 0.8) ||
+               name.endsWith('_id') || name === 'id' || name === 'email' ||
+               name === 'name' || name === 'title';
+      }).slice(0, 10);
 
-async function extractProperties(userId: string, ot: ObjectTypeRaw): Promise<number> {
-  const schema = safeParse(ot.schemaAnalysis);
-  const columns = schema.columns || schema.properties || schema.fields || [];
-  if (!Array.isArray(columns) || columns.length === 0) return 0;
-
-  // Filter to key properties: identifiers, foreign keys, high uniqueness, primary
-  const keyProps = columns.filter((col: any) => {
-    if (!col.name) return false;
-    const role = String(col.role || '').toLowerCase();
-    const name = String(col.name).toLowerCase();
-    // Keep: identifiers, FKs, high uniqueness, primary keys, names/titles
-    return role === 'identifier' || role === 'primary' || role === 'foreign_key' ||
-           role === 'fk' || role === 'title' || role === 'name' ||
-           (col.uniqueness && toNum(col.uniqueness) > 0.8) ||
-           name.endsWith('_id') || name === 'id' || name === 'email' ||
-           name === 'name' || name === 'title';
-  });
-
-  // Cap at 10 properties per type to keep graph manageable
-  const toExtract = keyProps.slice(0, 10);
-  if (toExtract.length === 0) return 0;
-
-  let created = 0;
-  const session = getNeo4jSession('WRITE');
-  try {
-    for (const prop of toExtract) {
-      await session.run(
-        `CREATE (p:Property {
-           userId: $userId,
-           parentTypeId: $parentTypeId,
-           parentTypeName: $parentTypeName,
-           name: $name,
-           dataType: $dataType,
-           role: $role,
-           uniqueness: $uniqueness,
-           completeness: $completeness,
-           nullable: $nullable,
-           extractedGen: $gen
-         })
-         WITH p
-         MATCH (ot:ObjectType {id: $parentTypeId})
-         CREATE (p)-[:PROPERTY_OF {weight: 0.7}]->(ot)`,
-        {
-          userId,
+      for (const prop of keyProps) {
+        propertyItems.push({
           parentTypeId: ot.id,
           parentTypeName: ot.name,
           name: String(prop.name),
@@ -333,78 +196,21 @@ async function extractProperties(userId: string, ot: ObjectTypeRaw): Promise<num
           completeness: toNum(prop.completeness),
           nullable: prop.nullable === true,
           gen: toNum(ot.generation),
-        },
-      );
-      created++;
+        });
+      }
     }
-  } catch (err: any) {
-    workerLogger.error({ userId, typeId: ot.id, err: err.message }, '❌ [Extract] Property extraction failed');
-  } finally {
-    await session.close();
-  }
-  return created;
-}
 
-// ============================================================================
-// EXTRACTION: LINK PATTERNS from relationshipTopology.linkTypes[]
-// ============================================================================
-//
-// Input shape:
-// {
-//   "linkTypes": [
-//     { "name": "has_items", "targetType": "Line Items",
-//       "cardinality": "one-to-many", "coverage": "85%",
-//       "count": 1420, "meaning": "Order contains line items",
-//       "avgLinksPerObject": 3.2 }
-//   ]
-// }
+    // Link patterns
+    const topo = safeParse(ot.relationshipTopology);
+    if (Array.isArray(topo.linkTypes)) {
+      for (const lt of topo.linkTypes) {
+        if (!lt.name) continue;
+        const targetName = lt.targetType || lt.name;
+        const targetId = nameToId.get(String(targetName).toLowerCase()) || '';
+        const linkCount = toNum(lt.count || lt.linkCount);
+        const weight = Math.min(1.0, 0.3 + (linkCount > 0 ? Math.log10(linkCount) / 5 : 0));
 
-async function extractLinkPatterns(
-  userId: string,
-  ot: ObjectTypeRaw,
-  nameToId: Map<string, string>,
-): Promise<number> {
-  const topo = safeParse(ot.relationshipTopology);
-  if (!Array.isArray(topo.linkTypes) || topo.linkTypes.length === 0) return 0;
-
-  let created = 0;
-  const session = getNeo4jSession('WRITE');
-  try {
-    for (const lt of topo.linkTypes) {
-      if (!lt.name) continue;
-
-      const targetName = lt.targetType || lt.name;
-      const targetId = nameToId.get(String(targetName).toLowerCase()) || '';
-      const linkCount = toNum(lt.count || lt.linkCount);
-
-      // Weight based on link volume: high count = strong pattern
-      const weight = Math.min(1.0, 0.3 + (linkCount > 0 ? Math.log10(linkCount) / 5 : 0));
-
-      await session.run(
-        `CREATE (lp:LinkPattern {
-           userId: $userId,
-           sourceTypeId: $sourceTypeId,
-           sourceTypeName: $sourceTypeName,
-           targetTypeId: $targetTypeId,
-           targetTypeName: $targetTypeName,
-           linkName: $linkName,
-           cardinality: $cardinality,
-           linkCount: $linkCount,
-           coverage: $coverage,
-           avgLinksPerObject: $avg,
-           meaning: $meaning,
-           weight: $weight,
-           extractedGen: $gen
-         })
-         WITH lp
-         MATCH (src:ObjectType {id: $sourceTypeId})
-         CREATE (lp)-[:LINKS {weight: $weight, direction: 'outbound'}]->(src)
-         WITH lp
-         MATCH (tgt:ObjectType {id: $targetTypeId})
-         WHERE $targetTypeId <> ''
-         CREATE (lp)-[:LINKS {weight: $weight, direction: 'inbound'}]->(tgt)`,
-        {
-          userId,
+        linkPatternItems.push({
           sourceTypeId: ot.id,
           sourceTypeName: ot.name,
           targetTypeId: targetId,
@@ -417,215 +223,352 @@ async function extractLinkPatterns(
           meaning: String(lt.meaning || lt.patterns || ''),
           weight,
           gen: toNum(ot.generation),
-        },
-      );
-      created++;
+        });
+      }
     }
-  } catch (err: any) {
-    workerLogger.error({ userId, typeId: ot.id, err: err.message }, '❌ [Extract] LinkPattern extraction failed');
-  } finally {
-    await session.close();
-  }
-  return created;
-}
 
-// ============================================================================
-// EXTRACTION: ANOMALIES from populationAnalysis.anomalies[]
-// ============================================================================
-//
-// Input shape:
-// {
-//   "anomalies": [
-//     { "type": "missing_data", "field": "email", "count": 23,
-//       "severity": "high", "description": "23 records missing email" }
-//   ]
-// }
+    // Anomalies
+    if (Array.isArray(pop.anomalies)) {
+      for (const anom of pop.anomalies) {
+        const severity = String(anom.severity || 'medium').toLowerCase();
+        const weight = severity === 'critical' ? 0.95 :
+                       severity === 'high' ? 0.8 :
+                       severity === 'low' ? 0.3 : 0.5;
 
-async function extractAnomalies(userId: string, ot: ObjectTypeRaw): Promise<number> {
-  const pop = safeParse(ot.populationAnalysis);
-  if (!Array.isArray(pop.anomalies) || pop.anomalies.length === 0) return 0;
-
-  let created = 0;
-  const session = getNeo4jSession('WRITE');
-  try {
-    for (const anom of pop.anomalies) {
-      const severity = String(anom.severity || 'medium').toLowerCase();
-      // Weight by severity: critical=0.95, high=0.8, medium=0.5, low=0.3
-      const weight = severity === 'critical' ? 0.95 :
-                     severity === 'high' ? 0.8 :
-                     severity === 'low' ? 0.3 : 0.5;
-
-      await session.run(
-        `CREATE (a:Anomaly {
-           userId: $userId,
-           parentTypeId: $parentTypeId,
-           parentTypeName: $parentTypeName,
-           anomalyType: $type,
-           field: $field,
-           count: $count,
-           severity: $severity,
-           description: $desc,
-           weight: $weight,
-           extractedGen: $gen
-         })
-         WITH a
-         MATCH (ot:ObjectType {id: $parentTypeId})
-         CREATE (a)-[:ANOMALY_IN {weight: $weight}]->(ot)`,
-        {
-          userId,
+        anomalyItems.push({
           parentTypeId: ot.id,
           parentTypeName: ot.name,
-          type: String(anom.type || 'unknown'),
+          anomalyType: String(anom.type || 'unknown'),
           field: String(anom.field || anom.column || ''),
           count: toNum(anom.count),
           severity,
-          desc: String(anom.description || ''),
+          description: String(anom.description || ''),
           weight,
           gen: toNum(ot.generation),
-        },
-      );
-      created++;
+        });
+      }
     }
-  } catch (err: any) {
-    workerLogger.error({ userId, typeId: ot.id, err: err.message }, '❌ [Extract] Anomaly extraction failed');
-  } finally {
-    await session.close();
-  }
-  return created;
-}
 
-// ============================================================================
-// EXTRACTION: CROSS BRIDGES from crossTypeContext.relatedTypes[]
-// ============================================================================
-//
-// Input shape:
-// {
-//   "relatedTypes": [
-//     { "name": "Customers", "relationship": "purchaser",
-//       "strength": "strong", "sharedFields": ["customer_id"] }
-//   ]
-// }
+    // Cross bridges
+    const ctx = safeParse(ot.crossTypeContext);
+    if (Array.isArray(ctx.relatedTypes)) {
+      for (const rt of ctx.relatedTypes) {
+        if (!rt.name) continue;
+        const targetId = nameToId.get(String(rt.name).toLowerCase()) || '';
+        if (!targetId) continue;
 
-async function extractCrossBridges(
-  userId: string,
-  ot: ObjectTypeRaw,
-  nameToId: Map<string, string>,
-): Promise<number> {
-  const ctx = safeParse(ot.crossTypeContext);
-  if (!Array.isArray(ctx.relatedTypes) || ctx.relatedTypes.length === 0) return 0;
+        const strength = String(rt.strength || 'moderate').toLowerCase();
+        const weight = strength === 'strong' ? 0.8 : strength === 'weak' ? 0.3 : 0.55;
 
-  let created = 0;
-  const session = getNeo4jSession('WRITE');
-  try {
-    for (const rt of ctx.relatedTypes) {
-      if (!rt.name) continue;
-      const targetId = nameToId.get(String(rt.name).toLowerCase()) || '';
-      if (!targetId) continue; // Skip if target type doesn't exist
-
-      const strength = String(rt.strength || 'moderate').toLowerCase();
-      const weight = strength === 'strong' ? 0.8 :
-                     strength === 'weak' ? 0.3 : 0.55;
-
-      await session.run(
-        `CREATE (cb:CrossBridge {
-           userId: $userId,
-           sourceTypeId: $sourceTypeId,
-           sourceTypeName: $sourceTypeName,
-           targetTypeId: $targetTypeId,
-           targetTypeName: $targetTypeName,
-           relationship: $rel,
-           strength: $strength,
-           sharedFields: $shared,
-           weight: $weight,
-           extractedGen: $gen
-         })
-         WITH cb
-         MATCH (src:ObjectType {id: $sourceTypeId})
-         CREATE (cb)-[:BRIDGES {weight: $weight, role: 'source'}]->(src)
-         WITH cb
-         MATCH (tgt:ObjectType {id: $targetTypeId})
-         CREATE (cb)-[:BRIDGES {weight: $weight, role: 'target'}]->(tgt)`,
-        {
-          userId,
+        crossBridgeItems.push({
           sourceTypeId: ot.id,
           sourceTypeName: ot.name,
           targetTypeId: targetId,
           targetTypeName: String(rt.name),
-          rel: String(rt.relationship || ''),
+          relationship: String(rt.relationship || ''),
           strength,
-          shared: JSON.stringify(rt.sharedFields || []),
+          sharedFields: JSON.stringify(rt.sharedFields || []),
           weight,
           gen: toNum(ot.generation),
-        },
-      );
-      created++;
+        });
+      }
     }
-  } catch (err: any) {
-    workerLogger.error({ userId, typeId: ot.id, err: err.message }, '❌ [Extract] CrossBridge extraction failed');
-  } finally {
-    await session.close();
-  }
-  return created;
-}
 
-// ============================================================================
-// EXTRACTION: DATA SOURCES from dataLineage
-// ============================================================================
-//
-// Input shape varies, but typically:
-// {
-//   "originDataset": "shopify_orders",
-//   "sourceService": "shopify",
-//   "ingestionPath": "webhook → pipeline → objects",
-//   "freshness": "real-time"
-// }
-
-async function extractDataSources(userId: string, ot: ObjectTypeRaw): Promise<number> {
-  const lineage = safeParse(ot.dataLineage);
-  if (Object.keys(lineage).length === 0) return 0;
-
-  const sourceName = lineage.originDataset || lineage.sourceService ||
-                     lineage.source || lineage.dataset || '';
-  if (!sourceName) return 0;
-
-  const session = getNeo4jSession('WRITE');
-  try {
-    await session.run(
-      `CREATE (ds:DataSource {
-         userId: $userId,
-         parentTypeId: $parentTypeId,
-         parentTypeName: $parentTypeName,
-         sourceName: $sourceName,
-         sourceService: $service,
-         ingestionPath: $path,
-         freshness: $freshness,
-         extractedGen: $gen
-       })
-       WITH ds
-       MATCH (ot:ObjectType {id: $parentTypeId})
-       CREATE (ds)-[:FEEDS {weight: 0.8}]->(ot)`,
-      {
-        userId,
+    // Data sources
+    const lineage = safeParse(ot.dataLineage);
+    const sourceName = lineage.originDataset || lineage.sourceService ||
+                       lineage.source || lineage.dataset || '';
+    if (sourceName) {
+      dataSourceItems.push({
         parentTypeId: ot.id,
         parentTypeName: ot.name,
         sourceName: String(sourceName),
-        service: String(lineage.sourceService || lineage.service || ''),
-        path: String(lineage.ingestionPath || lineage.path || ''),
+        sourceService: String(lineage.sourceService || lineage.service || ''),
+        ingestionPath: String(lineage.ingestionPath || lineage.path || ''),
         freshness: String(lineage.freshness || lineage.updateFrequency || ''),
         gen: toNum(ot.generation),
-      },
+      });
+    }
+  }
+
+  // ── BATCHED WRITES: One UNWIND per facet type ──
+
+  if (segmentItems.length > 0) {
+    await batchCreateSegments(userId, segmentItems);
+    result.segments = segmentItems.length;
+    result.edgesCreated += segmentItems.length;
+  }
+
+  if (propertyItems.length > 0) {
+    await batchCreateProperties(userId, propertyItems);
+    result.properties = propertyItems.length;
+    result.edgesCreated += propertyItems.length;
+  }
+
+  if (linkPatternItems.length > 0) {
+    await batchCreateLinkPatterns(userId, linkPatternItems);
+    result.linkPatterns = linkPatternItems.length;
+    // Each LP creates 1-2 edges (source + optional target)
+    result.edgesCreated += linkPatternItems.length + linkPatternItems.filter(lp => lp.targetTypeId).length;
+  }
+
+  if (anomalyItems.length > 0) {
+    await batchCreateAnomalies(userId, anomalyItems);
+    result.anomalies = anomalyItems.length;
+    result.edgesCreated += anomalyItems.length;
+  }
+
+  if (crossBridgeItems.length > 0) {
+    await batchCreateCrossBridges(userId, crossBridgeItems);
+    result.crossBridges = crossBridgeItems.length;
+    result.edgesCreated += crossBridgeItems.length * 2; // source + target edge
+  }
+
+  if (dataSourceItems.length > 0) {
+    await batchCreateDataSources(userId, dataSourceItems);
+    result.dataSources = dataSourceItems.length;
+    result.edgesCreated += dataSourceItems.length;
+  }
+
+  result.processed = toProcess.length;
+
+  // ── Mark all processed types as extracted (single query) ──
+  const genUpdates = toProcess.map(ot => ({ id: ot.id, gen: toNum(ot.generation) }));
+  const session = getNeo4jSession('WRITE');
+  try {
+    await session.run(
+      `UNWIND $updates AS u
+       MATCH (ot:ObjectType {id: u.id, userId: $userId})
+       SET ot.lastExtractedGen = u.gen`,
+      { userId, updates: genUpdates },
     );
-    return 1;
-  } catch (err: any) {
-    workerLogger.error({ userId, typeId: ot.id, err: err.message }, '❌ [Extract] DataSource extraction failed');
-    return 0;
+  } finally {
+    await session.close();
+  }
+
+  const durationMs = Date.now() - t0;
+  workerLogger.info({
+    userId, ...result, durationMs,
+  }, `🧬 [Extract] Done: ${result.processed} types, ${result.edgesCreated} edges`);
+
+  return result;
+}
+
+// ============================================================================
+// BATCHED CLEAR — Single query for all types being processed
+// ============================================================================
+
+async function clearExtractedBatched(userId: string, typeIds: string[]): Promise<void> {
+  if (typeIds.length === 0) return;
+
+  const session = getNeo4jSession('WRITE');
+  try {
+    // Clear all extracted node types in one query using label-based matching
+    await session.run(
+      `MATCH (n {userId: $userId})
+       WHERE (n:Segment OR n:Property OR n:Anomaly OR n:DataSource)
+         AND n.parentTypeId IN $typeIds
+       DETACH DELETE n`,
+      { userId, typeIds },
+    );
+
+    await session.run(
+      `MATCH (n {userId: $userId})
+       WHERE (n:LinkPattern OR n:CrossBridge)
+         AND n.sourceTypeId IN $typeIds
+       DETACH DELETE n`,
+      { userId, typeIds },
+    );
   } finally {
     await session.close();
   }
 }
 
 // ============================================================================
-// FULL CLEAR — Remove ALL extracted nodes for a user (used on manual rebuild)
+// BATCHED CREATES — One UNWIND per facet type
+// ============================================================================
+
+async function batchCreateSegments(userId: string, items: any[]): Promise<void> {
+  const session = getNeo4jSession('WRITE');
+  try {
+    await session.run(
+      `UNWIND $items AS item
+       CREATE (s:Segment {
+         userId: $userId,
+         parentTypeId: item.parentTypeId,
+         parentTypeName: item.parentTypeName,
+         slug: item.slug,
+         name: item.name,
+         estimatedCount: item.estimatedCount,
+         percentage: item.percentage,
+         description: item.description,
+         filterDescription: item.filterDescription,
+         extractedGen: item.gen
+       })
+       WITH s, item
+       MATCH (ot:ObjectType {id: item.parentTypeId})
+       CREATE (s)-[:SEGMENT_OF {weight: 0.9}]->(ot)`,
+      { userId, items },
+    );
+  } finally {
+    await session.close();
+  }
+}
+
+async function batchCreateProperties(userId: string, items: any[]): Promise<void> {
+  const session = getNeo4jSession('WRITE');
+  try {
+    await session.run(
+      `UNWIND $items AS item
+       CREATE (p:Property {
+         userId: $userId,
+         parentTypeId: item.parentTypeId,
+         parentTypeName: item.parentTypeName,
+         name: item.name,
+         dataType: item.dataType,
+         role: item.role,
+         uniqueness: item.uniqueness,
+         completeness: item.completeness,
+         nullable: item.nullable,
+         extractedGen: item.gen
+       })
+       WITH p, item
+       MATCH (ot:ObjectType {id: item.parentTypeId})
+       CREATE (p)-[:PROPERTY_OF {weight: 0.7}]->(ot)`,
+      { userId, items },
+    );
+  } finally {
+    await session.close();
+  }
+}
+
+async function batchCreateLinkPatterns(userId: string, items: any[]): Promise<void> {
+  const session = getNeo4jSession('WRITE');
+  try {
+    // Create LinkPattern nodes + source edge
+    await session.run(
+      `UNWIND $items AS item
+       CREATE (lp:LinkPattern {
+         userId: $userId,
+         sourceTypeId: item.sourceTypeId,
+         sourceTypeName: item.sourceTypeName,
+         targetTypeId: item.targetTypeId,
+         targetTypeName: item.targetTypeName,
+         linkName: item.linkName,
+         cardinality: item.cardinality,
+         linkCount: item.linkCount,
+         coverage: item.coverage,
+         avgLinksPerObject: item.avg,
+         meaning: item.meaning,
+         weight: item.weight,
+         extractedGen: item.gen
+       })
+       WITH lp, item
+       MATCH (src:ObjectType {id: item.sourceTypeId})
+       CREATE (lp)-[:LINKS {weight: item.weight, direction: 'outbound'}]->(src)`,
+      { userId, items },
+    );
+
+    // Create target edges (separate query — only for items with targetTypeId)
+    const withTarget = items.filter(i => i.targetTypeId);
+    if (withTarget.length > 0) {
+      await session.run(
+        `UNWIND $items AS item
+         MATCH (lp:LinkPattern {userId: $userId, sourceTypeId: item.sourceTypeId, linkName: item.linkName})
+         MATCH (tgt:ObjectType {id: item.targetTypeId})
+         CREATE (lp)-[:LINKS {weight: item.weight, direction: 'inbound'}]->(tgt)`,
+        { userId, items: withTarget },
+      );
+    }
+  } finally {
+    await session.close();
+  }
+}
+
+async function batchCreateAnomalies(userId: string, items: any[]): Promise<void> {
+  const session = getNeo4jSession('WRITE');
+  try {
+    await session.run(
+      `UNWIND $items AS item
+       CREATE (a:Anomaly {
+         userId: $userId,
+         parentTypeId: item.parentTypeId,
+         parentTypeName: item.parentTypeName,
+         anomalyType: item.anomalyType,
+         field: item.field,
+         count: item.count,
+         severity: item.severity,
+         description: item.description,
+         weight: item.weight,
+         extractedGen: item.gen
+       })
+       WITH a, item
+       MATCH (ot:ObjectType {id: item.parentTypeId})
+       CREATE (a)-[:ANOMALY_IN {weight: item.weight}]->(ot)`,
+      { userId, items },
+    );
+  } finally {
+    await session.close();
+  }
+}
+
+async function batchCreateCrossBridges(userId: string, items: any[]): Promise<void> {
+  const session = getNeo4jSession('WRITE');
+  try {
+    await session.run(
+      `UNWIND $items AS item
+       CREATE (cb:CrossBridge {
+         userId: $userId,
+         sourceTypeId: item.sourceTypeId,
+         sourceTypeName: item.sourceTypeName,
+         targetTypeId: item.targetTypeId,
+         targetTypeName: item.targetTypeName,
+         relationship: item.relationship,
+         strength: item.strength,
+         sharedFields: item.sharedFields,
+         weight: item.weight,
+         extractedGen: item.gen
+       })
+       WITH cb, item
+       MATCH (src:ObjectType {id: item.sourceTypeId})
+       CREATE (cb)-[:BRIDGES {weight: item.weight, role: 'source'}]->(src)
+       WITH cb, item
+       MATCH (tgt:ObjectType {id: item.targetTypeId})
+       CREATE (cb)-[:BRIDGES {weight: item.weight, role: 'target'}]->(tgt)`,
+      { userId, items },
+    );
+  } finally {
+    await session.close();
+  }
+}
+
+async function batchCreateDataSources(userId: string, items: any[]): Promise<void> {
+  const session = getNeo4jSession('WRITE');
+  try {
+    await session.run(
+      `UNWIND $items AS item
+       CREATE (ds:DataSource {
+         userId: $userId,
+         parentTypeId: item.parentTypeId,
+         parentTypeName: item.parentTypeName,
+         sourceName: item.sourceName,
+         sourceService: item.sourceService,
+         ingestionPath: item.ingestionPath,
+         freshness: item.freshness,
+         extractedGen: item.gen
+       })
+       WITH ds, item
+       MATCH (ot:ObjectType {id: item.parentTypeId})
+       CREATE (ds)-[:FEEDS {weight: 0.8}]->(ot)`,
+      { userId, items },
+    );
+  } finally {
+    await session.close();
+  }
+}
+
+// ============================================================================
+// FULL CLEAR (unchanged logic, slightly optimized)
 // ============================================================================
 
 export async function clearAllExtracted(userId: string): Promise<number> {
@@ -640,7 +583,6 @@ export async function clearAllExtracted(userId: string): Promise<number> {
     );
     const cleared = toNum(result.records[0]?.get('cleared'));
 
-    // Reset lastExtractedGen on all ObjectTypes
     await session.run(
       `MATCH (ot:ObjectType {userId: $userId})
        SET ot.lastExtractedGen = 0`,
@@ -660,7 +602,7 @@ export async function clearAllExtracted(userId: string): Promise<number> {
 
 function safeParse(jsonStr: any): any {
   if (!jsonStr || jsonStr === '{}' || jsonStr === '') return {};
-  if (typeof jsonStr === 'object') return jsonStr; // already parsed
+  if (typeof jsonStr === 'object') return jsonStr;
   try { return JSON.parse(jsonStr); } catch { return {}; }
 }
 

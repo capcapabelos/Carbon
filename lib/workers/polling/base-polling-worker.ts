@@ -1,44 +1,56 @@
 // lib/workers/polling/base-polling-worker.ts
 /**
- * Base Polling Worker (Abstract Class) - v6.0 — DATASETS PARADIGM
+ * Base Polling Worker (Abstract Class) - v7.0 — STREAMING PARADIGM
  *
- * v6.0 CHANGES:
- * - REPLACED data_signals persistence with DatasetWriter (datasets + dataset_rows)
- * - REMOVED: buildDataSignal(), persistToDataSignals(), batchUpsertDataSignals()
- * - REMOVED: stableSourceId(), stableSourceTable(), generateTableProfile()
- * - REMOVED: workerDb.upsertDataSignal, workerDb.batchUpsertDataSignals imports
- * - ADDED: DatasetWriter integration in handleFullSync, handleIncrementalSync,
- *          handleInitialLoad, handleIncrementalPoll, handleCleanup
- * - NOW writes ACTUAL ROW DATA (JSONB) to dataset_rows, not markdown profiles
- * - Schema auto-detected from table columns → datasets.schema
- * - Each selected table = one dataset = one project_file (type='dataset')
+ * v7.0 CHANGES (from v6.0):
+ * ─────────────────────────────────────────────────────────────────────
+ * REMOVED:
+ *   - MAX_TOTAL_ROWS global budget → each table gets its own limit
+ *   - globalRowBudget decrement loop → tables never starved
+ *   - allRows.push(...) accumulation in handleInitialLoad → streaming
+ *   - SNAPSHOT mode in incremental handlers → UPSERT (no delete-all)
+ *   - Hard caps: MAX_TABLES=50 → configurable from sync_config
+ *   - MAX_RECENT_ROWS_PER_TABLE=100 → configurable per table
  *
- * ARCHITECTURE:
- * ┌────────────────────────────────────────────────────────────────────┐
- * │ v5: Fetch rows → generate markdown → data_signals (flat, mixed)   │
- * │ v6: Fetch rows → DatasetWriter → datasets + dataset_rows (clean)  │
- * └────────────────────────────────────────────────────────────────────┘
+ * ADDED:
+ *   - createStreamingFetcher(): async generator that yields batches
+ *     from the adapter without accumulating in RAM
+ *   - handleFullSync uses REPLACE mode (upsert + cleanup stale)
+ *   - handleIncrementalSync uses UPSERT mode (no delete, only add/update)
+ *   - handleIncrementalPoll uses UPSERT mode
+ *   - handleInitialLoad streams directly: fetch batch → write batch → next
+ *   - Per-table row limits from sync_config (user-configurable)
+ *   - Configurable defaults via LIMITS (safe but not restrictive)
  *
  * UNCHANGED:
- * - Polling scheduler integration (scheduleNextSync / next_sync_at)
- * - Adaptive backoff
- * - Credential management (workerDb direct pg)
- * - Polling state management
- * - Discovery (saves to credential metadata, no datasets)
- * - Individual workers (oracle, mysql, etc.) inherit without changes
- * - Box worker inherits without changes
+ *   - Polling scheduler integration (scheduleNextSync / next_sync_at)
+ *   - Adaptive backoff (computeAdaptiveInterval)
+ *   - Credential management (workerDb direct pg)
+ *   - Polling state management
+ *   - Discovery (saves to credential metadata, no datasets)
+ *   - Individual workers (oracle, mysql, etc.) inherit WITHOUT changes
+ *   - Box worker, Notion worker, Drive worker — all unchanged
+ *   - Worker lifecycle (start/stop)
+ *   - All types and interfaces
  *
- * DATASET FLOW:
- * 1. User connects source → credential in user_credentials
- * 2. Discovery → tables saved to credential metadata
- * 3. User selects tables + output folder → metadata updated
- * 4. Full sync:
- *    a. DatasetWriter reads output_folder from metadata
- *    b. For each table: fetch rows → writer.writeDataset()
- *    c. Each table becomes a dataset (project_file type='dataset')
- *    d. Rows stored in dataset_rows, schema in datasets.schema
- * 5. Incremental sync: same, but only tables with changes
- * 6. Schedule polling → adaptive interval
+ * BOTTLENECKS RESOLVED:
+ *   B4  — MAX_TABLES=50 hard cap → removed, uses selectedTables.length
+ *   B5  — MAX_RECENT_ROWS_PER_TABLE=100 → configurable, default 1000
+ *   B6  — MAX_TOTAL_ROWS=10,000 global budget → eliminated entirely
+ *   B7  — allRows.push() OOM in initialLoad → streaming, max 1 batch in RAM
+ *   B8  — handleIncrementalPoll SNAPSHOT → UPSERT (no delete-all)
+ *   B9  — handleIncrementalSync SNAPSHOT → UPSERT
+ *   B10 — globalRowBudget starving late tables → each table independent
+ *
+ * MEMORY PROFILE (200 tables × 150 rows):
+ *   v6: allRows[] could hold 30K rows in RAM = ~60MB+ (OOM risk)
+ *   v7: max 1 batch of 500 rows in RAM = ~1MB (constant, safe)
+ *
+ * ARCHITECTURE:
+ * ┌──────────────────────────────────────────────────────────────────┐
+ * │ v6: fetch all → accumulate array → writeDataset(array)          │
+ * │ v7: fetch batch → yield → writeDatasetStreaming(iterable)       │
+ * └──────────────────────────────────────────────────────────────────┘
  */
 
 import { Worker, Job } from 'bullmq';
@@ -53,11 +65,25 @@ import crypto from 'crypto';
 // CONSTANTS
 // ============================================================================
 
+/**
+ * v7.0: Limits are DEFAULTS, not hard caps.
+ * Per-table overrides come from sync_config (user-configurable in UI).
+ * No global row budget — each table is independent.
+ */
 const LIMITS = {
-  MAX_TABLES: 50,
-  MAX_RECENT_ROWS_PER_TABLE: 100,
-  MAX_TOTAL_ROWS: 10_000,
+  /** Default rows per table when sync_config doesn't specify. */
+  DEFAULT_ROWS_PER_TABLE: 1_000,
+
+  /** Absolute max rows per table — safety valve, not a business limit. */
+  MAX_ROWS_PER_TABLE: 50_000,
+
+  /** Batch size for streaming fetch → write cycles. */
+  FETCH_BATCH_SIZE: 500,
+
+  /** How far back to look for "recent" rows (days). */
   DATA_FRESHNESS_DAYS: 90,
+
+  /** Sample rows for schema inference when columns are unknown. */
   SAMPLE_ROWS: 5,
 };
 
@@ -72,7 +98,7 @@ const ADAPTIVE = {
 };
 
 // ============================================================================
-// TYPES
+// TYPES (unchanged — all consuming workers stay compatible)
 // ============================================================================
 
 export type PollingStrategy = 'timestamp' | 'sequence' | 'hash' | 'cdc' | 'full_scan';
@@ -141,7 +167,7 @@ export interface ConnectionCredentials {
 }
 
 // ============================================================================
-// ADAPTIVE BACKOFF HELPER
+// ADAPTIVE BACKOFF HELPER (unchanged)
 // ============================================================================
 
 export function computeAdaptiveInterval(
@@ -182,7 +208,7 @@ export function computeAdaptiveInterval(
 }
 
 // ============================================================================
-// ABSTRACT DATABASE ADAPTER
+// ABSTRACT DATABASE ADAPTER (unchanged)
 // ============================================================================
 
 export abstract class BaseDatabaseAdapter {
@@ -249,6 +275,95 @@ export abstract class BaseDatabaseAdapter {
 }
 
 // ============================================================================
+// STREAMING FETCHER
+// ============================================================================
+
+/**
+ * Creates an async generator that fetches rows from the adapter in batches
+ * and yields each batch immediately. RAM never holds more than one batch.
+ *
+ * This is the core of v7.0's streaming architecture:
+ *   adapter.fetchRows(limit: 500) → yield 500 → fetchRows(next 500) → yield ...
+ *
+ * The yielded batches are consumed directly by DatasetWriter.writeDatasetStreaming()
+ * which writes each batch to Postgres as it arrives.
+ *
+ * Also captures schema from the first row (for initial_load where columns are unknown).
+ */
+interface StreamingFetchResult {
+  batches: AsyncIterable<Record<string, any>[]>;
+  /** Total rows fetched (available after iteration completes). */
+  stats: { totalRows: number; lastValue: string | number | null; batchCount: number };
+  /** Schema inferred from first batch (available after first yield). */
+  inferredSchema: ColumnSchema[] | null;
+}
+
+function createStreamingFetcher(
+  adapter: BaseDatabaseAdapter,
+  config: {
+    tableName: string;
+    schema?: string;
+    strategy: PollingStrategy;
+    timestampColumn?: string;
+    sequenceColumn?: string;
+    lastValue?: string | number | null;
+    maxRows: number;
+    batchSize: number;
+    customQuery?: string;
+  },
+): StreamingFetchResult {
+  const stats = { totalRows: 0, lastValue: config.lastValue ?? null, batchCount: 0 };
+  let inferredSchema: ColumnSchema[] | null = null;
+
+  async function* generate(): AsyncIterable<Record<string, any>[]> {
+    let currentLastValue = config.lastValue ?? null;
+    let remaining = config.maxRows;
+
+    while (remaining > 0) {
+      const fetchLimit = Math.min(config.batchSize, remaining);
+
+      const result = await adapter.fetchRows({
+        tableName: config.tableName,
+        schema: config.schema,
+        strategy: config.strategy,
+        timestampColumn: config.timestampColumn,
+        sequenceColumn: config.sequenceColumn,
+        lastValue: currentLastValue,
+        limit: fetchLimit,
+        customQuery: config.customQuery,
+      });
+
+      if (result.rows.length === 0) break;
+
+      // Infer schema from first batch if not already set
+      if (!inferredSchema && result.rows.length > 0) {
+        inferredSchema = Object.entries(result.rows[0]).map(([key, val]) => ({
+          name: key,
+          type: inferType(val),
+          nullable: true,
+        }));
+      }
+
+      stats.totalRows += result.rows.length;
+      stats.lastValue = result.lastValue;
+      stats.batchCount++;
+      remaining -= result.rows.length;
+      currentLastValue = result.lastValue;
+
+      yield result.rows;
+
+      if (!result.hasMore || result.rows.length < fetchLimit) break;
+    }
+  }
+
+  return {
+    batches: generate(),
+    stats,
+    get inferredSchema() { return inferredSchema; },
+  };
+}
+
+// ============================================================================
 // BASE POLLING WORKER
 // ============================================================================
 
@@ -265,7 +380,7 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // CREDENTIAL MANAGEMENT (v5.0: workerDb — unchanged)
+  // CREDENTIAL MANAGEMENT (unchanged)
   // ============================================================================
 
   private decryptCredentials(encryptedData: any): Record<string, any> {
@@ -310,7 +425,7 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // SCHEMA HELPER — convert table columns to ColumnSchema for DatasetWriter
+  // SCHEMA HELPER (unchanged)
   // ============================================================================
 
   protected columnsToSchema(columns: TableSchema['columns']): ColumnSchema[] {
@@ -352,7 +467,22 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // METADATA HELPERS
+  // ROW LIMIT HELPER
+  // ============================================================================
+
+  /**
+   * Resolves the row limit for a specific table.
+   * Priority: sync_config[table].rowLimit → LIMITS.DEFAULT_ROWS_PER_TABLE
+   * Capped at LIMITS.MAX_ROWS_PER_TABLE as safety valve.
+   */
+  private getTableRowLimit(tableName: string, syncConfig: Record<string, any>): number {
+    const configured = syncConfig?.[tableName]?.rowLimit;
+    const limit = configured || LIMITS.DEFAULT_ROWS_PER_TABLE;
+    return Math.min(limit, LIMITS.MAX_ROWS_PER_TABLE);
+  }
+
+  // ============================================================================
+  // METADATA HELPERS (unchanged)
   // ============================================================================
 
   private tablesToMetadata(tables: TableSchema[]): TableMetadata[] {
@@ -368,7 +498,7 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // JOB HANDLERS - MAIN DISPATCHER
+  // JOB HANDLERS - MAIN DISPATCHER (unchanged)
   // ============================================================================
 
   protected async processJob(job: Job<PollingJobData>): Promise<void> {
@@ -433,7 +563,7 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // DISCOVERY (unchanged — no datasets, just metadata)
+  // DISCOVERY (unchanged)
   // ============================================================================
 
   protected async handleDiscovery(userId: string, connectionId: string): Promise<void> {
@@ -454,7 +584,16 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // FULL SYNC (v6.0: DatasetWriter replaces data_signals)
+  // FULL SYNC — v7.0: Streaming + REPLACE mode + no global budget
+  //
+  // v6: fetch all rows per table → array → writeDataset(array, 'SNAPSHOT')
+  //     SNAPSHOT = delete ALL rows, then insert. Blocks table.
+  //     Global budget: once exhausted, remaining tables get 0 rows.
+  //
+  // v7: fetch batch → yield → writeDatasetStreaming(iterable, 'REPLACE')
+  //     REPLACE = upsert all rows, then delete stale beyond new count.
+  //     No global budget: each table gets its own configured limit.
+  //     RAM: max 1 batch (500 rows) at any time.
   // ============================================================================
 
   protected async handleFullSync(
@@ -476,13 +615,12 @@ export abstract class BasePollingWorker {
       return;
     }
 
-    // ── v6.0: Initialize DatasetWriter ──
     const writer = new DatasetWriter(userId, connectionId, this.serviceType);
     await writer.init(metadata);
 
     if (!writer.hasOutputFolder) {
       workerLogger.warn({ userId },
-        `⚠️ [${this.serviceType}] No output folder configured. Data won't be persisted to datasets.`);
+        `⚠️ [${this.serviceType}] No output folder configured. Data won't be persisted.`);
     }
 
     workerLogger.info({ userId, tablesCount: tablesToSync.length, selected: selectedTables },
@@ -495,56 +633,56 @@ export abstract class BasePollingWorker {
     let tablesProcessed = 0;
     let tablesFailed = 0;
     let totalRowsIngested = 0;
-    let globalRowBudget = LIMITS.MAX_TOTAL_ROWS;
 
     // Refresh full table info (columns, etc.)
     const fullTables = await this.adapter.discoverTables();
     const tableMap = new Map(fullTables.map(t => [t.tableName, t]));
 
     for (const tableMeta of tablesToSync) {
-      if (globalRowBudget <= 0) break;
-
       const tableInfo = tableMap.get(tableMeta.name);
       if (!tableInfo) continue;
 
-      const tableRowLimit = syncConfig[tableMeta.name]?.rowLimit || LIMITS.MAX_RECENT_ROWS_PER_TABLE;
+      const rowLimit = this.getTableRowLimit(tableMeta.name, syncConfig);
 
       try {
-        workerLogger.info({ tableName: tableMeta.name },
-          `📊 [${this.serviceType}] Syncing ${tableMeta.name}...`);
+        workerLogger.info({ tableName: tableMeta.name, rowLimit },
+          `📊 [${this.serviceType}] Syncing ${tableMeta.name} (limit: ${rowLimit})...`);
 
-        const rowBudgetForTable = Math.min(tableRowLimit, globalRowBudget);
+        const schema = this.columnsToSchema(tableInfo.columns);
 
-        // Fetch actual rows
-        const recentRows = await this.adapter.fetchRecentRows({
+        // ── v7.0: Streaming fetch → streaming write ──
+        const fetcher = createStreamingFetcher(this.adapter, {
           tableName: tableInfo.tableName,
           schema: tableInfo.schema,
-          limit: rowBudgetForTable,
+          strategy: tableInfo.suggestedTimestampColumn ? 'timestamp' : 'full_scan',
           timestampColumn: tableInfo.suggestedTimestampColumn,
-          freshnessDate: tableInfo.hasTimestampColumn ? freshnessDateStr : undefined,
+          lastValue: tableInfo.hasTimestampColumn ? freshnessDateStr : null,
+          maxRows: rowLimit,
+          batchSize: LIMITS.FETCH_BATCH_SIZE,
         });
 
-        globalRowBudget -= recentRows.length;
-        totalRowsIngested += recentRows.length;
+        const result = await writer.writeDatasetStreaming(
+          tableInfo.tableName,
+          schema,
+          fetcher.batches,
+          'REPLACE', // Upsert all + cleanup stale (no delete-all lock)
+          {
+            job_type: 'full_sync',
+            total_rows: await this.adapter.getRowCount(tableInfo.tableName, tableInfo.schema),
+            recent_rows_ingested: fetcher.stats.totalRows,
+            freshness_window_days: LIMITS.DATA_FRESHNESS_DAYS,
+          }
+        );
 
-        // ── v6.0: Write to datasets via DatasetWriter ──
-        if (recentRows.length > 0) {
-          const schema = this.columnsToSchema(tableInfo.columns);
-          await writer.writeDataset(
-            tableInfo.tableName,
-            schema,
-            recentRows,
-            'SNAPSHOT',
-            {
-              job_type: 'full_sync',
-              total_rows: await this.adapter.getRowCount(tableInfo.tableName, tableInfo.schema),
-              recent_rows_ingested: recentRows.length,
-              freshness_window_days: LIMITS.DATA_FRESHNESS_DAYS,
-            }
-          );
-        }
-
+        totalRowsIngested += fetcher.stats.totalRows;
         tablesProcessed++;
+
+        workerLogger.info({
+          tableName: tableMeta.name,
+          rowsFetched: fetcher.stats.totalRows,
+          batches: fetcher.stats.batchCount,
+        }, `📊 [${this.serviceType}] ${tableMeta.name}: ${fetcher.stats.totalRows} rows in ${fetcher.stats.batchCount} batches`);
+
         await job.updateProgress(Math.floor((tablesProcessed / tablesToSync.length) * 100));
 
       } catch (err: any) {
@@ -562,7 +700,7 @@ export abstract class BasePollingWorker {
       last_full_sync: new Date().toISOString(),
       tables: this.tablesToMetadata(fullTables),
       last_sync_stats: {
-        strategy: 'datasets_v6',
+        strategy: 'streaming_v7',
         tables_processed: tablesProcessed,
         tables_failed: tablesFailed,
         rows_ingested: totalRowsIngested,
@@ -579,7 +717,14 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // INCREMENTAL SYNC (v6.0: DatasetWriter)
+  // INCREMENTAL SYNC — v7.0: UPSERT mode (no delete, only add/update)
+  //
+  // v6: fetched recent rows → writeDataset(array, 'SNAPSHOT')
+  //     SNAPSHOT on incremental = destroyed all existing data before re-inserting.
+  //
+  // v7: fetched recent rows → writeDatasetStreaming(iterable, 'UPSERT')
+  //     UPSERT = insert new rows, update changed rows, keep existing untouched.
+  //     Per-table limits from sync_config. No global budget.
   // ============================================================================
 
   protected async handleIncrementalSync(
@@ -588,6 +733,7 @@ export abstract class BasePollingWorker {
     const metadata = await this.getCredentialMetadata(connectionId);
     const tables: TableMetadata[] = metadata?.tables || [];
     const selectedTables: string[] = metadata?.selected_tables || [];
+    const syncConfig: Record<string, any> = metadata?.sync_config || {};
     const lastSync = metadata?.last_incremental_sync || metadata?.last_full_sync;
 
     if (!lastSync) {
@@ -609,7 +755,6 @@ export abstract class BasePollingWorker {
       return this.handleFullSync(userId, connectionId, job);
     }
 
-    // ── v6.0: Initialize DatasetWriter ──
     const writer = new DatasetWriter(userId, connectionId, this.serviceType);
     await writer.init(metadata);
 
@@ -632,37 +777,39 @@ export abstract class BasePollingWorker {
         }
 
         tablesChecked++;
+        const rowLimit = this.getTableRowLimit(tableMeta.name, syncConfig);
+        const columns = tableMeta.columns || [];
+        const schema = this.columnsToSchema(columns);
 
-        const recentRows = await this.adapter.fetchRecentRows({
+        // ── v7.0: Streaming fetch → UPSERT write ──
+        const fetcher = createStreamingFetcher(this.adapter, {
           tableName: tableMeta.name,
           schema: tableMeta.schema,
-          limit: LIMITS.MAX_RECENT_ROWS_PER_TABLE,
+          strategy: 'timestamp',
           timestampColumn: tableMeta.timestamp_column,
-          freshnessDate: lastSync.split('T')[0],
+          lastValue: lastSync.split('T')[0],
+          maxRows: rowLimit,
+          batchSize: LIMITS.FETCH_BATCH_SIZE,
         });
 
-        if (recentRows.length > 0) {
-          workerLogger.info({ tableName: tableMeta.name, changes: recentRows.length },
-            `🆕 [${this.serviceType}] ${recentRows.length} changes in ${tableMeta.name}`);
+        await writer.writeDatasetStreaming(
+          tableMeta.name,
+          schema,
+          fetcher.batches,
+          'UPSERT', // ← No delete. Add new rows, update changed rows.
+          {
+            job_type: 'incremental_sync',
+            changes: fetcher.stats.totalRows,
+            since: lastSync,
+          }
+        );
 
-          // ── v6.0: Write to datasets ──
-          const columns = tableMeta.columns || [];
-          const schema = this.columnsToSchema(columns);
-
-          await writer.writeDataset(
-            tableMeta.name,
-            schema,
-            recentRows,
-            'SNAPSHOT', // Full snapshot even for incremental (re-profiles the table)
-            {
-              job_type: 'incremental_sync',
-              changes: recentRows.length,
-              since: lastSync,
-            }
-          );
-
-          totalChanges += recentRows.length;
+        if (fetcher.stats.totalRows > 0) {
+          workerLogger.info({ tableName: tableMeta.name, changes: fetcher.stats.totalRows },
+            `🆕 [${this.serviceType}] ${fetcher.stats.totalRows} changes in ${tableMeta.name}`);
+          totalChanges += fetcher.stats.totalRows;
         }
+
       } catch (err: any) {
         workerLogger.error({
           tableName: tableMeta.name, error: err.message?.substring(0, 200),
@@ -700,7 +847,197 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // CLEANUP (v6.0: deletes from datasets instead of data_signals)
+  // INITIAL LOAD — v7.0: Streaming (zero RAM accumulation)
+  //
+  // v6: while (hasMore) { allRows.push(...batch) } → writeDataset(allRows)
+  //     Problem: allRows grows unbounded → OOM with large tables.
+  //
+  // v7: createStreamingFetcher() → writeDatasetStreaming(fetcher.batches)
+  //     Each batch is fetched, yielded, written, and garbage collected.
+  //     RAM: constant ~1MB regardless of table size.
+  // ============================================================================
+
+  protected async handleInitialLoad(
+    userId: string, connectionId: string,
+    tableConfig: NonNullable<PollingJobData['tableConfig']>,
+    job: Job<PollingJobData>
+  ): Promise<void> {
+    const { tableName, schema: tableSchema, strategy, timestampColumn, sequenceColumn, customQuery } = tableConfig;
+    workerLogger.info({ userId, connectionId, tableName },
+      `📥 [${this.serviceType}] Starting initial load...`);
+
+    const metadata = await this.getCredentialMetadata(connectionId);
+    const syncConfig: Record<string, any> = metadata?.sync_config || {};
+    const writer = new DatasetWriter(userId, connectionId, this.serviceType);
+    await writer.init(metadata);
+
+    const rowLimit = this.getTableRowLimit(tableName, syncConfig);
+
+    // ── v7.0: Streaming fetch with progress tracking ──
+    const fetcher = createStreamingFetcher(this.adapter, {
+      tableName,
+      schema: tableSchema,
+      strategy,
+      timestampColumn,
+      sequenceColumn,
+      lastValue: null,
+      maxRows: rowLimit,
+      batchSize: LIMITS.FETCH_BATCH_SIZE,
+      customQuery,
+    });
+
+    // Wrap batches to track progress
+    async function* withProgress(
+      batches: AsyncIterable<Record<string, any>[]>,
+      jobRef: Job<PollingJobData>,
+    ): AsyncIterable<Record<string, any>[]> {
+      let batchCount = 0;
+      for await (const batch of batches) {
+        batchCount++;
+        await jobRef.updateProgress(Math.min(99, batchCount * 5));
+        yield batch;
+      }
+    }
+
+    // Schema: use tableConfig columns if available, otherwise infer from first batch
+    // We need at least a placeholder schema to start writing — DatasetWriter handles schema
+    // in findOrCreateDataset, and it will be updated with real columns after iteration
+    let schema: ColumnSchema[] = [];
+
+    // Try to get schema from discovery metadata
+    const allTables: TableMetadata[] = metadata?.tables || [];
+    const tableMetaEntry = allTables.find(t => t.name === tableName);
+    if (tableMetaEntry?.columns && tableMetaEntry.columns.length > 0) {
+      schema = this.columnsToSchema(tableMetaEntry.columns);
+    }
+
+    // If no schema available, we need to peek at the first batch
+    if (schema.length === 0) {
+      // Use a buffered wrapper that peeks the first batch for schema inference
+      const buffered = createBufferedBatches(fetcher.batches);
+      const firstBatch = await buffered.peek();
+
+      if (firstBatch && firstBatch.length > 0) {
+        schema = Object.entries(firstBatch[0]).map(([key, val]) => ({
+          name: key,
+          type: inferType(val),
+          nullable: true,
+        }));
+      }
+
+      // Write using the buffered iterable (includes the first batch)
+      await writer.writeDatasetStreaming(
+        tableName,
+        schema,
+        withProgress(buffered.iterate(), job),
+        'REPLACE',
+        { job_type: 'initial_load' }
+      );
+    } else {
+      // Schema already known — stream directly
+      await writer.writeDatasetStreaming(
+        tableName,
+        schema,
+        withProgress(fetcher.batches, job),
+        'REPLACE',
+        { job_type: 'initial_load' }
+      );
+    }
+
+    await this.updatePollingState({
+      connectionId, tableName,
+      lastPollAt: new Date().toISOString(),
+      lastValue: fetcher.stats.lastValue,
+      strategy,
+      rowsProcessed: fetcher.stats.totalRows,
+      status: 'active',
+    });
+
+    workerLogger.info({
+      userId, connectionId, tableName,
+      totalRows: fetcher.stats.totalRows,
+      batches: fetcher.stats.batchCount,
+    }, `✅ [${this.serviceType}] Initial load complete (streamed)`);
+  }
+
+  // ============================================================================
+  // INCREMENTAL POLL — v7.0: UPSERT mode (was SNAPSHOT)
+  //
+  // v6: fetchRows(limit: 5000) → writeDataset(rows, 'SNAPSHOT')
+  //     SNAPSHOT = deleted ALL existing rows before inserting 5K new ones.
+  //
+  // v7: streaming fetch → writeDatasetStreaming(batches, 'UPSERT')
+  //     UPSERT = only add/update changed rows. Existing data preserved.
+  // ============================================================================
+
+  protected async handleIncrementalPoll(
+    userId: string, connectionId: string,
+    tableConfig: NonNullable<PollingJobData['tableConfig']>
+  ): Promise<void> {
+    const { tableName, strategy, timestampColumn, sequenceColumn, customQuery } = tableConfig;
+    const previousState = await this.getPollingState(connectionId, tableName);
+    const lastValue = previousState?.last_value || null;
+
+    const metadata = await this.getCredentialMetadata(connectionId);
+    const syncConfig: Record<string, any> = metadata?.sync_config || {};
+    const rowLimit = this.getTableRowLimit(tableName, syncConfig);
+
+    // ── v7.0: Streaming fetch ──
+    const fetcher = createStreamingFetcher(this.adapter, {
+      tableName,
+      strategy,
+      timestampColumn,
+      sequenceColumn,
+      lastValue,
+      maxRows: rowLimit,
+      batchSize: LIMITS.FETCH_BATCH_SIZE,
+      customQuery,
+    });
+
+    // Peek to check if there are changes (without consuming the whole stream)
+    const buffered = createBufferedBatches(fetcher.batches);
+    const firstBatch = await buffered.peek();
+
+    if (!firstBatch || firstBatch.length === 0) {
+      workerLogger.info({ tableName }, `😴 [${this.serviceType}] No changes detected`);
+      return;
+    }
+
+    // Infer schema from first batch
+    const schema: ColumnSchema[] = Object.entries(firstBatch[0]).map(([key, val]) => ({
+      name: key, type: inferType(val), nullable: true,
+    }));
+
+    // Write via DatasetWriter — UPSERT mode
+    const writer = new DatasetWriter(userId, connectionId, this.serviceType);
+    await writer.init(metadata);
+
+    await writer.writeDatasetStreaming(
+      tableName,
+      schema,
+      buffered.iterate(),
+      'UPSERT', // ← No delete. Only add/update.
+      {
+        job_type: 'incremental_poll',
+        changes: fetcher.stats.totalRows,
+      }
+    );
+
+    workerLogger.info({ tableName, changesDetected: fetcher.stats.totalRows },
+      `🆕 [${this.serviceType}] ${fetcher.stats.totalRows} changes written`);
+
+    await this.updatePollingState({
+      connectionId, tableName,
+      lastPollAt: new Date().toISOString(),
+      lastValue: fetcher.stats.lastValue,
+      strategy,
+      rowsProcessed: (previousState?.rows_processed || 0) + fetcher.stats.totalRows,
+      status: 'active',
+    });
+  }
+
+  // ============================================================================
+  // CLEANUP (unchanged — uses DatasetWriter.deleteAll)
   // ============================================================================
 
   protected async handleCleanup(userId: string, connectionId: string): Promise<void> {
@@ -731,117 +1068,6 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // INITIAL LOAD (v6.0: DatasetWriter)
-  // ============================================================================
-
-  protected async handleInitialLoad(
-    userId: string, connectionId: string,
-    tableConfig: NonNullable<PollingJobData['tableConfig']>,
-    job: Job<PollingJobData>
-  ): Promise<void> {
-    const { tableName, schema: tableSchema, strategy, timestampColumn, sequenceColumn, customQuery } = tableConfig;
-    workerLogger.info({ userId, connectionId, tableName },
-      `📥 [${this.serviceType}] Starting initial load...`);
-
-    const metadata = await this.getCredentialMetadata(connectionId);
-    const writer = new DatasetWriter(userId, connectionId, this.serviceType);
-    await writer.init(metadata);
-
-    let totalRows = 0;
-    let lastValue: string | number | null = null;
-    let batchNumber = 0;
-    const allRows: Record<string, any>[] = [];
-    const BATCH_SIZE = 1000;
-
-    while (true) {
-      const result = await this.adapter.fetchRows({
-        tableName, strategy, timestampColumn, sequenceColumn,
-        lastValue, limit: BATCH_SIZE, customQuery,
-      });
-      if (result.rows.length === 0) break;
-
-      batchNumber++;
-      totalRows += result.rows.length;
-      lastValue = result.lastValue;
-      allRows.push(...result.rows);
-
-      await job.updateProgress(Math.min(99, batchNumber * 10));
-      if (!result.hasMore || result.rows.length < BATCH_SIZE) break;
-    }
-
-    // Write all rows as a dataset
-    if (allRows.length > 0) {
-      // Infer schema from first row
-      const schema: ColumnSchema[] = Object.entries(allRows[0]).map(([key, val]) => ({
-        name: key,
-        type: inferType(val),
-        nullable: true,
-      }));
-
-      await writer.writeDataset(tableName, schema, allRows, 'SNAPSHOT', {
-        job_type: 'initial_load', total_rows: totalRows,
-      });
-    }
-
-    await this.updatePollingState({
-      connectionId, tableName,
-      lastPollAt: new Date().toISOString(),
-      lastValue, strategy,
-      rowsProcessed: totalRows, status: 'active',
-    });
-
-    workerLogger.info({ userId, connectionId, tableName, totalRows, batches: batchNumber },
-      `✅ [${this.serviceType}] Initial load complete`);
-  }
-
-  // ============================================================================
-  // INCREMENTAL POLL (v6.0: DatasetWriter)
-  // ============================================================================
-
-  protected async handleIncrementalPoll(
-    userId: string, connectionId: string,
-    tableConfig: NonNullable<PollingJobData['tableConfig']>
-  ): Promise<void> {
-    const { tableName, strategy, timestampColumn, sequenceColumn, customQuery } = tableConfig;
-    const previousState = await this.getPollingState(connectionId, tableName);
-    const lastValue = previousState?.last_value || null;
-
-    const result = await this.adapter.fetchRows({
-      tableName, strategy, timestampColumn, sequenceColumn,
-      lastValue, limit: 5000, customQuery,
-    });
-
-    if (result.rows.length === 0) {
-      workerLogger.info({ tableName }, `😴 [${this.serviceType}] No changes detected`);
-      return;
-    }
-
-    workerLogger.info({ tableName, changesDetected: result.rows.length },
-      `🆕 [${this.serviceType}] ${result.rows.length} changes detected`);
-
-    // Write via DatasetWriter
-    const metadata = await this.getCredentialMetadata(connectionId);
-    const writer = new DatasetWriter(userId, connectionId, this.serviceType);
-    await writer.init(metadata);
-
-    const schema: ColumnSchema[] = Object.entries(result.rows[0]).map(([key, val]) => ({
-      name: key, type: inferType(val), nullable: true,
-    }));
-
-    await writer.writeDataset(tableName, schema, result.rows, 'SNAPSHOT', {
-      job_type: 'incremental_poll', changes: result.rows.length,
-    });
-
-    await this.updatePollingState({
-      connectionId, tableName,
-      lastPollAt: new Date().toISOString(),
-      lastValue: result.lastValue, strategy,
-      rowsProcessed: (previousState?.rows_processed || 0) + result.rows.length,
-      status: 'active',
-    });
-  }
-
-  // ============================================================================
   // WORKER LIFECYCLE (unchanged)
   // ============================================================================
 
@@ -869,7 +1095,7 @@ export abstract class BasePollingWorker {
       workerLogger.error({ err }, `[${this.serviceType}] Worker error`);
     });
 
-    workerLogger.info(`🔄 [${this.serviceType}] Polling Worker started (v6.0 — datasets)`);
+    workerLogger.info(`🔄 [${this.serviceType}] Polling Worker started (v7.0 — streaming)`);
     return this.worker;
   }
 
@@ -883,7 +1109,7 @@ export abstract class BasePollingWorker {
 }
 
 // ============================================================================
-// UTILITY: Infer column type from JS value
+// UTILITY: Infer column type from JS value (unchanged)
 // ============================================================================
 
 function inferType(value: any): string {
@@ -897,4 +1123,63 @@ function inferType(value: any): string {
   }
   if (typeof value === 'object') return 'json';
   return 'string';
+}
+
+// ============================================================================
+// UTILITY: Buffered async iterable (peek without consuming)
+// ============================================================================
+
+/**
+ * Wraps an AsyncIterable so you can peek at the first batch
+ * without losing it. Used by handleInitialLoad and handleIncrementalPoll
+ * to infer schema from the first row before starting the streaming write.
+ *
+ * Usage:
+ *   const buffered = createBufferedBatches(asyncIterable);
+ *   const first = await buffered.peek(); // reads first batch, caches it
+ *   // ... inspect first batch for schema ...
+ *   for await (const batch of buffered.iterate()) {
+ *     // first batch is yielded first, then the rest
+ *   }
+ */
+function createBufferedBatches<T>(source: AsyncIterable<T>) {
+  let firstValue: T | undefined;
+  let firstRead = false;
+  let exhausted = false;
+  const iterator = source[Symbol.asyncIterator]();
+
+  return {
+    async peek(): Promise<T | undefined> {
+      if (firstRead) return firstValue;
+      const result = await iterator.next();
+      firstRead = true;
+      if (result.done) {
+        exhausted = true;
+        return undefined;
+      }
+      firstValue = result.value;
+      return firstValue;
+    },
+
+    async *iterate(): AsyncIterable<T> {
+      // Ensure peek has been called
+      if (!firstRead) {
+        await this.peek();
+      }
+
+      // Yield buffered first value
+      if (!exhausted && firstValue !== undefined) {
+        yield firstValue;
+      }
+
+      // Yield rest from original iterator
+      if (!exhausted) {
+        while (true) {
+          const result = await iterator.next();
+          if (result.done) break;
+          yield result.value;
+        }
+      }
+    },
+  };
 }

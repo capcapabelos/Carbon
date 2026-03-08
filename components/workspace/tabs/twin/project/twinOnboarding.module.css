@@ -1,0 +1,269 @@
+/* components/workspace/tabs/twin/project/twinOnboarding.module.css */
+
+/* ── Backdrop ── */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+  background: #0a0a0f;
+}
+:global(.light) .backdrop,
+:global([data-theme="light"]) .backdrop {
+  background: #f4f5f7;
+}
+
+/* ── Modal ── */
+.modal {
+  width: 420px;
+  padding: 36px 32px 32px;
+  border-radius: 16px;
+  background: #18181f;
+  border: 1px solid #27272f;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  animation: modalIn 0.25s ease;
+}
+:global(.light) .modal,
+:global([data-theme="light"]) .modal {
+  background: #ffffff;
+  border-color: #e2e4e8;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.08);
+}
+
+@keyframes modalIn {
+  from { opacity: 0; transform: translateY(12px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ── Icon ── */
+.iconWrap {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  background: rgba(16, 185, 129, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #10b981;
+  margin-bottom: 20px;
+}
+
+/* ── Typography ── */
+.title {
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--ws-text);
+  margin: 0 0 8px;
+  letter-spacing: -0.02em;
+}
+
+.subtitle {
+  font-size: 13.5px;
+  color: var(--ws-text-tertiary);
+  margin: 0 0 24px;
+  line-height: 1.55;
+  max-width: 340px;
+}
+
+/* ── Form ── */
+.field {
+  width: 100%;
+  margin-bottom: 16px;
+  text-align: left;
+}
+
+.label {
+  display: block;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ws-text-secondary);
+  margin-bottom: 6px;
+  letter-spacing: 0.01em;
+}
+
+.optional {
+  font-weight: 400;
+  color: var(--ws-text-quaternary);
+}
+
+.input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid #2a2a35;
+  background: #111116;
+  color: var(--ws-text);
+  font-size: 14px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.input:focus {
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.12);
+}
+:global(.light) .input,
+:global([data-theme="light"]) .input {
+  background: #f8f9fa;
+  border-color: #d8dae0;
+}
+:global(.light) .input:focus,
+:global([data-theme="light"]) .input:focus {
+  border-color: #10b981;
+}
+
+.textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #2a2a35;
+  background: #111116;
+  color: var(--ws-text);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  resize: vertical;
+  min-height: 52px;
+  line-height: 1.5;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.textarea:focus {
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.12);
+}
+:global(.light) .textarea,
+:global([data-theme="light"]) .textarea {
+  background: #f8f9fa;
+  border-color: #d8dae0;
+}
+
+/* ── Error ── */
+.error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.06);
+  border: 1px solid rgba(239, 68, 68, 0.15);
+  color: #ef4444;
+  font-size: 12.5px;
+  margin-bottom: 16px;
+  text-align: left;
+}
+
+/* ── Button ── */
+.actions {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.createBtn {
+  width: 100%;
+  height: 40px;
+  border-radius: 9px;
+  border: none;
+  background: #10b981;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: background 0.15s, transform 0.1s;
+}
+.createBtn:hover:not(:disabled) {
+  background: #0d9668;
+}
+.createBtn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.createBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btnSpinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ════════════════════════════════════════════════════════════════
+   PHASE 2: Welcome + animated success
+   ════════════════════════════════════════════════════════════════ */
+
+.successIcon {
+  width: 64px;
+  height: 64px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 24px;
+}
+
+.successCircleSvg {
+  position: absolute;
+}
+
+.successCircle {
+  animation: drawCircle 0.6s ease forwards;
+}
+
+.successCheck {
+  opacity: 0;
+  animation: popCheck 0.35s ease 0.45s forwards;
+}
+
+@keyframes drawCircle {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes popCheck {
+  0% { opacity: 0; transform: scale(0.4); }
+  60% { opacity: 1; transform: scale(1.15); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+.welcomeTitle {
+  font-size: 20px;
+  font-weight: 700;
+  color: #10b981;
+  margin: 0 0 8px;
+  letter-spacing: -0.02em;
+  opacity: 0;
+  animation: fadeUp 0.35s ease 0.7s forwards;
+}
+
+.welcomeSubtitle {
+  font-size: 14px;
+  color: var(--ws-text-tertiary);
+  margin: 0;
+  line-height: 1.5;
+  opacity: 0;
+  animation: fadeUp 0.3s ease 0.95s forwards;
+}
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}

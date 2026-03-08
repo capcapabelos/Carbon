@@ -1,26 +1,15 @@
-// app/api/model/objects/route.ts
+// app/api/model/objects/route.ts — v3.2
 /**
- * Objects CRUD API — v3
- *
- * GET    /api/model/objects?objectTypeId=xxx&userId=yyy[&objectId=...][&search=...][&page=1][&limit=50]
- * POST   /api/model/objects
- *        → Single:  { objectTypeId, name, properties, userId }
- *        → Batch:   { objectTypeId, objects: [{name, properties}], userId }
- *        → Bulk:    { objectTypeId, userId, bulk: true, datasetId, nameColumn, saveLocation? }
- * PUT    /api/model/objects  → Update object
- * DELETE /api/model/objects  → Soft delete (archive)
- *
- * v3 CHANGES:
- *   - Bulk mode now creates project_files entries (folder + objects)
- *     so created objects appear in Projects & Files
- *   - Updates object_count on object_types after creation
- *   - saveLocation: { projectId, folderId?, folderName }
+ * v3.2: Two-path sync — hot path (instant Neo4j) + warm path (AI when threshold met)
+ *   - POST: netSync.objectsChanged(userId, objectTypeId, count)
+ *   - DELETE: netSync.objectsDeleted(userId, objectTypeId, count)
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { generatePrimaryKey } from '@/lib/utils/primary-key';
 import { enqueueEnrichment } from '@/lib/workers/object-population-worker';
+import { netSync } from '@/lib/canvas/helper/sync-triggers';
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -93,7 +82,6 @@ export async function POST(request: NextRequest) {
   try {
     if (body.bulk === true) return handleBulkCreate(body);
 
-    // Standard single/batch
     const items: Array<{ name: string; properties: Record<string, any> }> =
       body.objects || [{ name: body.name, properties: body.properties || {} }];
 
@@ -124,11 +112,9 @@ export async function POST(request: NextRequest) {
       else created.push(data);
     }
 
-    // Update object_count
     if (created.length > 0) {
       await updateObjectCount(objectTypeId);
 
-      // If properties look like raw dataset columns, trigger enrichment
       const hasRawProps = created.some((o: any) => {
         const keys = Object.keys(o.properties || {});
         return keys.length > 0 && keys.some(k => k.includes('_') || k === k.toLowerCase());
@@ -136,15 +122,16 @@ export async function POST(request: NextRequest) {
       if (hasRawProps && body.createdBy !== 'manual-form') {
         try {
           await enqueueEnrichment({
-            jobType: 'enrich-properties',
-            userId,
-            objectTypeId,
+            jobType: 'enrich-properties', userId, objectTypeId,
             objectIds: created.map((o: any) => o.id),
           });
         } catch (err) {
           console.error('[Objects API] Failed to enqueue enrichment (batch):', err);
         }
       }
+
+      // ── v3.2: Hot + Warm sync with count ──
+      await netSync.objectsChanged(userId, objectTypeId, created.length);
     }
 
     return NextResponse.json({ created, errors, total: created.length }, { status: created.length > 0 ? 201 : 400 });
@@ -164,15 +151,12 @@ async function handleBulkCreate(body: any) {
   if (!datasetId) return NextResponse.json({ error: 'datasetId required for bulk mode' }, { status: 400 });
   if (!nameColumn) return NextResponse.json({ error: 'nameColumn required for bulk mode' }, { status: 400 });
 
-  // Resolve dataset ID
   const resolvedDatasetId = await resolveDatasetId(datasetId, userId);
   if (!resolvedDatasetId) return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
 
-  // Get object type info (for naming the folder/files)
   const { data: objectType } = await supabaseAdmin
     .from('object_types').select('name, color').eq('id', objectTypeId).single();
 
-  // Read ALL rows
   const { data: rows, error: rowsErr } = await supabaseAdmin
     .from('dataset_rows').select('data')
     .eq('dataset_id', resolvedDatasetId)
@@ -187,7 +171,6 @@ async function handleBulkCreate(body: any) {
     return NextResponse.json({ error: 'Dataset has no rows' }, { status: 400 });
   }
 
-  // ── Create output folder in project_files if saveLocation provided ──
   let outputFolderId: string | null = null;
 
   if (saveLocation?.projectId) {
@@ -195,32 +178,17 @@ async function handleBulkCreate(body: any) {
     const { data: folder, error: folderErr } = await supabaseAdmin
       .from('project_files')
       .insert({
-        project_id: saveLocation.projectId,
-        user_id: userId,
-        parent_id: saveLocation.folderId || null,
-        name: folderName,
+        project_id: saveLocation.projectId, user_id: userId,
+        parent_id: saveLocation.folderId || null, name: folderName,
         type: 'folder',
-        metadata: {
-          objectTypeId,
-          objectTypeName: objectType?.name || '',
-          createdByBulk: true,
-          datasetId: resolvedDatasetId,
-          rowCount: rows.length,
-        },
+        metadata: { objectTypeId, objectTypeName: objectType?.name || '', createdByBulk: true, datasetId: resolvedDatasetId, rowCount: rows.length },
       })
-      .select('id')
-      .single();
+      .select('id').single();
 
-    if (folderErr) {
-      console.error('[Objects API] Failed to create output folder:', folderErr);
-      // Continue without folder — objects still get created in DB
-    } else {
-      outputFolderId = folder.id;
-      console.log(`[Objects API] Created output folder: ${folder.id} (${folderName})`);
-    }
+    if (folderErr) console.error('[Objects API] Failed to create output folder:', folderErr);
+    else { outputFolderId = folder.id; console.log(`[Objects API] Created output folder: ${folder.id} (${folderName})`); }
   }
 
-  // ── Create objects from rows ──
   const created: any[] = [];
   const errors: string[] = [];
   let skipped = 0;
@@ -240,7 +208,6 @@ async function handleBulkCreate(body: any) {
     const primaryKey = generatePrimaryKey(name);
     if (!primaryKey) { errors.push(`Could not generate key for "${name}"`); continue; }
 
-    // All columns become properties
     const properties = { ...data };
 
     const { data: obj, error } = await supabaseAdmin
@@ -259,95 +226,54 @@ async function handleBulkCreate(body: any) {
     } else {
       created.push(obj);
 
-      // ── Create project_files entry for this object ──
       if (outputFolderId && saveLocation?.projectId) {
         await supabaseAdmin.from('project_files').insert({
-          project_id: saveLocation.projectId,
-          user_id: userId,
-          parent_id: outputFolderId,
-          name,
-          type: 'object',
+          project_id: saveLocation.projectId, user_id: userId,
+          parent_id: outputFolderId, name, type: 'object',
           source_id: obj.id,
-          metadata: {
-            object_id: obj.id,
-            objectId: obj.id,
-            object_type_id: objectTypeId,
-            objectTypeId,
-            objectTypeName: objectType?.name || '',
-            color: objectType?.color || '#2d72d2',
-          },
+          metadata: { object_id: obj.id, objectId: obj.id, object_type_id: objectTypeId, objectTypeId, objectTypeName: objectType?.name || '', color: objectType?.color || '#2d72d2' },
         });
       }
     }
   }
 
-  // ── Update object_count on the object_type ──
   await updateObjectCount(objectTypeId);
 
-  // ── Auto-trigger property enrichment (fire-and-forget) ──
-  // Cleans up raw CSV column names → display-ready property names/values
   const createdIds = created.map((o: any) => o.id);
   if (createdIds.length > 0) {
     try {
-      await enqueueEnrichment({
-        jobType: 'enrich-properties',
-        userId,
-        objectTypeId,
-        objectIds: createdIds,
-      });
+      await enqueueEnrichment({ jobType: 'enrich-properties', userId, objectTypeId, objectIds: createdIds });
       console.log(`[Objects API] Enqueued enrichment for ${createdIds.length} objects`);
     } catch (err) {
-      // Non-fatal: objects are created, enrichment just didn't start
       console.error('[Objects API] Failed to enqueue enrichment:', err);
     }
+
+    // ── v3.2: Hot + Warm sync with bulk count ──
+    await netSync.objectsChanged(userId, objectTypeId, createdIds.length);
   }
 
   return NextResponse.json({
     created, errors, total: created.length, skipped,
-    rowsRead: rows.length,
-    outputFolderId,
-    objectIds: createdIds,
+    rowsRead: rows.length, outputFolderId, objectIds: createdIds,
   }, { status: created.length > 0 ? 201 : 400 });
 }
 
 // ============================================================================
-// UPDATE OBJECT COUNT
+// HELPERS
 // ============================================================================
 
 async function updateObjectCount(objectTypeId: string) {
   try {
-    const { count } = await supabaseAdmin
-      .from('objects')
-      .select('id', { count: 'exact', head: true })
-      .eq('object_type_id', objectTypeId)
-      .neq('status', 'archived');
-
-    await supabaseAdmin
-      .from('object_types')
-      .update({ object_count: count || 0 })
-      .eq('id', objectTypeId);
-  } catch (err) {
-    console.error('[Objects API] updateObjectCount error:', err);
-  }
+    const { count } = await supabaseAdmin.from('objects').select('id', { count: 'exact', head: true }).eq('object_type_id', objectTypeId).neq('status', 'archived');
+    await supabaseAdmin.from('object_types').update({ object_count: count || 0 }).eq('id', objectTypeId);
+  } catch (err) { console.error('[Objects API] updateObjectCount error:', err); }
 }
 
-// ============================================================================
-// RESOLVE DATASET ID
-// ============================================================================
-
 async function resolveDatasetId(inputId: string, userId: string): Promise<string | null> {
-  // A: Direct match
   { const { data } = await supabaseAdmin.from('datasets').select('id').eq('id', inputId).maybeSingle(); if (data) return data.id; }
-
-  // B: project_files.id → resolve via metadata/name
-  {
-    const { data: pf } = await supabaseAdmin
-      .from('project_files').select('id, name, source_id, metadata')
-      .eq('id', inputId).maybeSingle();
-
+  { const { data: pf } = await supabaseAdmin.from('project_files').select('id, name, source_id, metadata').eq('id', inputId).maybeSingle();
     if (pf) {
       const meta = pf.metadata as Record<string, any> | null;
-
       const embeddedId = meta?.datasetId || meta?.dataset_id;
       if (embeddedId) { const { data } = await supabaseAdmin.from('datasets').select('id').eq('id', embeddedId).maybeSingle(); if (data) return data.id; }
       if (meta?.dataset_name) { const { data } = await supabaseAdmin.from('datasets').select('id').eq('name', meta.dataset_name).limit(1).maybeSingle(); if (data) return data.id; }
@@ -356,31 +282,15 @@ async function resolveDatasetId(inputId: string, userId: string): Promise<string
       if (pf.source_id) { const { data } = await supabaseAdmin.from('datasets').select('id').eq('credential_id', pf.source_id).eq('name', pf.name).limit(1).maybeSingle(); if (data) return data.id; }
     }
   }
-
-  // C: file_id
   { const { data } = await supabaseAdmin.from('datasets').select('id').eq('file_id', inputId).limit(1).maybeSingle(); if (data) return data.id; }
-
-  // D: credential_id
   { const { data } = await supabaseAdmin.from('datasets').select('id').eq('credential_id', inputId).limit(1).maybeSingle(); if (data) return data.id; }
-
   return null;
 }
 
-// ============================================================================
-// HELPERS
-// ============================================================================
-
 function findFallbackName(data: Record<string, any>, skipColumn: string): string | null {
   const candidates = ['name', 'title', 'nombre', 'producto', 'product', 'label', 'subject', 'id'];
-  for (const c of candidates) {
-    if (c === skipColumn) continue;
-    const val = data[c];
-    if (val != null && String(val).trim() !== '') return String(val).trim();
-  }
-  for (const [key, val] of Object.entries(data)) {
-    if (key === skipColumn) continue;
-    if (val != null && typeof val === 'string' && val.trim() !== '') return val.trim();
-  }
+  for (const c of candidates) { if (c === skipColumn) continue; const val = data[c]; if (val != null && String(val).trim() !== '') return String(val).trim(); }
+  for (const [key, val] of Object.entries(data)) { if (key === skipColumn) continue; if (val != null && typeof val === 'string' && val.trim() !== '') return val.trim(); }
   return null;
 }
 
@@ -434,9 +344,15 @@ export async function DELETE(request: NextRequest) {
       .in('id', ids).eq('user_id', userId).select('id, object_type_id');
     if (error) throw error;
 
-    // Update object_count for affected types
+    // Group by type and update counts
     const typeIds = [...new Set((data || []).map(d => d.object_type_id))];
     for (const tid of typeIds) await updateObjectCount(tid);
+
+    // ── v3.2: Hot + Warm sync — objectsDeleted with count per type ──
+    for (const tid of typeIds) {
+      const countForType = (data || []).filter(d => d.object_type_id === tid).length;
+      await netSync.objectsDeleted(userId, tid, countForType);
+    }
 
     return NextResponse.json({ archived: data?.length || 0, ids: data?.map(d => d.id) || [] });
   } catch (err: any) {

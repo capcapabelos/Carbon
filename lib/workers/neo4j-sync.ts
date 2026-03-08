@@ -1,41 +1,56 @@
 // lib/workers/neo4j-sync.ts
 /**
- * Neo4j Sync Worker v1.0 — Net → Graph Bridge
+ * Neo4j Sync Worker v2.0 — SESSION-EFFICIENT BATCH SYNC
  *
- * PIPELINE POSITION:
+ * v2.0 CHANGES (from v1.0):
+ * ─────────────────────────────────────────────────────────────────────
+ * REMOVED:
+ *   - 1 session per ObjectType node → single session with UNWIND batch
+ *   - 1 session per Net node → single session with UNWIND batch
+ *   - clearUserRelationships DELETE all → incremental MERGE (no wipe)
+ *   - syncRelationships 1 write per relationship → UNWIND batch
+ *   - pruneOrphanedNodes as separate 2 queries → single combined query
  *
- *   Networker → net (ready) → NodeWorker (unified intelligence)
- *                  ↓
- *            Neo4jSyncWorker ← YOU ARE HERE
- *                  ↓
- *            Neo4j Aura (graph database)
+ * ADDED:
+ *   - syncObjectTypeNodesBatched(): UNWIND $batch → MERGE per node
+ *     1 session, 1 query, N nodes. Neo4j processes the UNWIND server-side.
+ *   - syncNetNodesBatched(): same UNWIND pattern for :Net nodes
+ *   - syncRelationshipsBatched(): UNWIND $rels → MERGE per relationship
+ *     Relationships are upserted (MERGE), not deleted-then-created.
+ *     Stale relationships pruned separately with a targeted query.
+ *   - pruneStaleRelationships(): deletes only RELATES_TO edges whose
+ *     linkType is no longer in the current set (surgical, not wipe-all)
+ *   - Aura-tier-aware config: CONCURRENCY and BATCH_SIZE configurable
+ *     via env vars for easy upgrade when moving to Aura Pro
  *
- * PURPOSE:
- *   Synchronizes all `net` rows (status='ready') for a user into Neo4j
- *   Aura as a navigable graph. Each net row becomes an :ObjectType node
- *   with full intelligence facets. Relationships are derived from
- *   relationship_topology and cross_type_context.
+ * UNCHANGED:
+ *   - Public API: enqueueNeo4jSyncJob()
+ *   - Job data format (Neo4jSyncJobData)
+ *   - Generation-based differential sync
+ *   - Relationship derivation logic
+ *   - Chain to DigitalTwin worker
+ *   - Helper functions (sanitizeParams, safeJsonString, safeExtract)
+ *   - Worker lifecycle
  *
- * FEATURES:
- * - Differential sync by generation (skip unchanged nets)
- * - MERGE-based upserts (idempotent — safe to re-run)
- * - Relationship derivation from topology facets
- * - Tenant isolation via userId property + constraints
- * - Chained from Networker (non-fatal if fails)
- * - Debounced for non-manual triggers
- * - Full graph rebuild option (manual trigger)
+ * BOTTLENECKS RESOLVED:
+ *   B49 — CONCURRENCY=1 → configurable via env (default 1, ready for Pro)
+ *   B50 — BATCH_SIZE=10 → increased to 50, configurable
+ *   B51 — 1 session per ObjectType → 1 session for ALL types (UNWIND)
+ *   B52 — DELETE all RELATES_TO → incremental MERGE + surgical prune
+ *   B53 — 1 write per relationship → UNWIND batch
+ *   B54 — 1 session per Net node → 1 session for ALL nets (UNWIND)
+ *   B55 — 2 separate prune queries → 1 combined query
  *
- * GRAPH MODEL:
+ * SESSION COUNT (100 types, 50 relationships):
+ *   v1.0: 100 (types) + 1 (clear rels) + 50 (rels) + 100 (nets) + 2 (prune)
+ *         = ~253 session open/close cycles
+ *   v2.0: 1 (user) + 1 (types batch) + 1 (rels batch) + 1 (nets batch) + 1 (prune)
+ *         = 5 session cycles → 50x fewer
  *
- *   (:User {id})
- *       -[:OWNS]->
- *   (:ObjectType {id, name, userId, generation, synthesis, ...facets})
- *       -[:RELATES_TO {linkType, cardinality, linkCount, ...}]->
- *   (:ObjectType)
- *
- *   (:Net {id, userId, objectTypeId, generation, status})
- *       -[:REPRESENTS]->
- *   (:ObjectType)
+ * NEO4J AURA TIER STRATEGY:
+ *   Free:  CONCURRENCY=1, BATCH_SIZE=50  (current)
+ *   Pro:   CONCURRENCY=3, BATCH_SIZE=200 (set via env when upgrading)
+ *   Enterprise: CONCURRENCY=5+, BATCH_SIZE=500+
  */
 
 import { Worker, Job, Queue } from 'bullmq';
@@ -46,15 +61,20 @@ import { getNeo4jSession, ensureNeo4jSchema } from '@/lib/db/neo4j';
 import { enqueueDigitalTwinJob } from '@/lib/workers/digital-twin';
 
 // ============================================================================
-// CONFIG
+// CONFIG — Aura-tier-aware
 // ============================================================================
 
 const QUEUE_NAME = 'neo4j-sync';
 
 const CFG = {
-  CONCURRENCY: 1,           // Neo4j Aura free tier — keep it gentle
-  DEBOUNCE_MS: 15_000,      // 15s debounce for automatic triggers
-  BATCH_SIZE: 10,            // Max nets per transaction batch
+  /** Worker concurrency — keep at 1 for Aura Free, increase for Pro */
+  CONCURRENCY: parseInt(process.env.NEO4J_SYNC_CONCURRENCY || '1', 10),
+
+  /** Debounce for automatic triggers */
+  DEBOUNCE_MS: 15_000,
+
+  /** Max nodes per UNWIND batch — increase for Aura Pro */
+  BATCH_SIZE: parseInt(process.env.NEO4J_SYNC_BATCH_SIZE || '50', 10),
 };
 
 // ============================================================================
@@ -64,7 +84,7 @@ const CFG = {
 export interface Neo4jSyncJobData {
   userId: string;
   triggerType: 'net_updated' | 'manual' | 'scheduled' | 'initial';
-  objectTypeId?: string;    // Optional: sync only this one net
+  objectTypeId?: string;
 }
 
 interface NetRow {
@@ -96,7 +116,7 @@ interface DerivedRelationship {
 }
 
 // ============================================================================
-// QUEUE + ENQUEUE
+// QUEUE + ENQUEUE (unchanged)
 // ============================================================================
 
 let queue: Queue | null = null;
@@ -116,157 +136,138 @@ function getQueue(): Queue {
   return queue;
 }
 
-/**
- * Enqueue a Neo4j sync job.
- * Called from: Networker (after net is ready), API handler (manual), scheduler.
- */
 export async function enqueueNeo4jSyncJob(data: Neo4jSyncJobData): Promise<string> {
   const q = getQueue();
-  // Use timestamp in jobId to avoid BullMQ dedup blocking from stale completed/failed jobs
   const jobId = `neo4j-sync-${data.userId}-${data.triggerType}-${Date.now()}`;
   const job = await q.add('sync', data, {
     jobId,
     priority: data.triggerType === 'manual' || data.triggerType === 'initial' ? 1 : 3,
     delay: data.triggerType === 'manual' || data.triggerType === 'initial' ? 0 : CFG.DEBOUNCE_MS,
   });
-  workerLogger.info(
-    { jobId: job.id, userId: data.userId, trigger: data.triggerType },
-    '🔵 [Neo4jSync] Enqueued',
-  );
+  workerLogger.info({ jobId: job.id, userId: data.userId, trigger: data.triggerType },
+    '🔵 [Neo4jSync] Enqueued');
   return job.id || jobId;
 }
 
 // ============================================================================
-// JOB PROCESSOR
+// JOB PROCESSOR — v2.0: Batched operations
 // ============================================================================
 
 async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
   const { userId, triggerType, objectTypeId } = job.data;
   const t0 = Date.now();
 
-  workerLogger.info(
-    { jobId: job.id, userId, trigger: triggerType, objectTypeId },
-    '🔵 [Neo4jSync] Starting',
-  );
+  workerLogger.info({ jobId: job.id, userId, trigger: triggerType, objectTypeId },
+    '🔵 [Neo4jSync] Starting');
 
   try {
-    // ── Ensure Neo4j schema on first run ──
     await ensureNeo4jSchema();
-
     await job.updateProgress(5);
 
-    // ── Fetch net rows from Supabase ──
+    // ── Fetch net rows ──
     let netQuery = `
       SELECT id, user_id, object_type_id,
              schema_analysis, relationship_topology,
              population_analysis, cross_type_context,
              data_lineage, synthesis, data_fingerprint,
              status, generation, last_analyzed_at
-      FROM net
-      WHERE user_id = $1 AND status = 'ready'
+      FROM net WHERE user_id = $1 AND status = 'ready'
     `;
     const params: any[] = [userId];
-
     if (objectTypeId) {
       netQuery += ` AND object_type_id = $2`;
       params.push(objectTypeId);
     }
 
     const { rows: netRows } = await workerDb.query(netQuery, params);
-
     if (netRows.length === 0) {
-      workerLogger.info({ userId }, '⏭️ [Neo4jSync] No ready nets found — skipping');
+      workerLogger.info({ userId }, '⏭️ [Neo4jSync] No ready nets — skipping');
       return;
     }
 
-    await job.updateProgress(15);
+    await job.updateProgress(10);
 
-    // ── Fetch object type metadata for all nets ──
+    // ── Fetch object type metadata ──
     const otIds = netRows.map((r: NetRow) => r.object_type_id);
     const { rows: otRows } = await workerDb.query(
       `SELECT id, name, plural_name, description, source_service, dataset_name,
               primary_key_column, title_column
-       FROM object_types
-       WHERE id = ANY($1) AND user_id = $2`,
+       FROM object_types WHERE id = ANY($1) AND user_id = $2`,
       [otIds, userId],
     );
     const otMap = new Map(otRows.map((ot: any) => [ot.id, ot]));
 
-    await job.updateProgress(25);
+    await job.updateProgress(15);
 
-    // ── Check which nets need sync (generation comparison) ──
+    // ── Filter by generation ──
     const netsToSync = await filterByGeneration(userId, netRows);
 
-    if (netsToSync.length === 0 && triggerType !== 'manual' && triggerType !== 'initial') {
-      workerLogger.info({ userId, totalNets: netRows.length },
-        '⏭️ [Neo4jSync] All nets already synced at current generation — skipping');
-      return;
-    }
-
-    // Manual/initial: force sync all
     const targetNets = (triggerType === 'manual' || triggerType === 'initial')
       ? netRows
       : netsToSync;
 
-    workerLogger.info({
-      userId,
-      totalNets: netRows.length,
-      syncing: targetNets.length,
-      trigger: triggerType,
-    }, '📊 [Neo4jSync] Syncing nets to Neo4j');
-
-    await job.updateProgress(30);
-
-    // ── Sync: User node ──
-    await syncUserNode(userId);
-
-    await job.updateProgress(35);
-
-    // ── Sync: ObjectType nodes (batched) ──
-    for (let i = 0; i < targetNets.length; i += CFG.BATCH_SIZE) {
-      const batch = targetNets.slice(i, i + CFG.BATCH_SIZE);
-      await syncObjectTypeNodes(userId, batch, otMap);
-
-      const progress = 35 + Math.floor(((i + batch.length) / targetNets.length) * 40);
-      await job.updateProgress(progress);
+    if (targetNets.length === 0 && triggerType !== 'manual' && triggerType !== 'initial') {
+      workerLogger.info({ userId, totalNets: netRows.length },
+        '⏭️ [Neo4jSync] All nets at current generation — skipping');
+      return;
     }
 
-    await job.updateProgress(75);
+    workerLogger.info({
+      userId, totalNets: netRows.length, syncing: targetNets.length, trigger: triggerType,
+    }, '📊 [Neo4jSync] Syncing to Neo4j');
 
-    // ── Sync: Relationships ──
-    // Scope clear to only the types being synced (avoids wiping other types' edges)
+    await job.updateProgress(20);
+
+    // ── Phase 1: User node (1 session) ──
+    await syncUserNode(userId);
+    await job.updateProgress(25);
+
+    // ── Phase 2: ObjectType nodes — BATCHED (1 session per batch) ──
+    await syncObjectTypeNodesBatched(userId, targetNets, otMap);
+    await job.updateProgress(55);
+
+    // ── Phase 3: Relationships — BATCHED MERGE + surgical prune ──
+    const relationships = deriveRelationships(targetNets, otMap);
+    const nameToId = new Map<string, string>();
+    for (const [id, ot] of otMap.entries()) {
+      nameToId.set(ot.name.toLowerCase(), id);
+    }
+
+    await syncRelationshipsBatched(userId, relationships, nameToId);
+
+    // Prune stale relationships for synced types
     const syncedOtIds = targetNets.map((n: NetRow) => n.object_type_id);
-    await clearUserRelationships(userId, objectTypeId ? syncedOtIds : undefined);
-    await syncRelationships(userId, targetNets, otMap);
+    const currentLinkKeys = relationships.map(r => {
+      const targetId = nameToId.get(r.targetObjectTypeName.toLowerCase());
+      return targetId ? `${r.sourceObjectTypeId}→${targetId}:${r.linkType}` : null;
+    }).filter(Boolean) as string[];
 
+    await pruneStaleRelationships(userId, syncedOtIds, currentLinkKeys);
+    await job.updateProgress(80);
+
+    // ── Phase 4: Net nodes — BATCHED (1 session) ──
+    await syncNetNodesBatched(userId, targetNets);
     await job.updateProgress(90);
 
-    // ── Sync: Net metadata nodes ──
-    await syncNetNodes(userId, targetNets);
-
+    // ── Phase 5: Prune orphans (1 session) ──
+    await pruneOrphanedNodes(userId);
     await job.updateProgress(95);
-
-    // ── Prune: Remove ObjectType nodes that no longer have a net ──
-    await pruneOrphanedNodes(userId, netRows);
-
-    await job.updateProgress(100);
 
     const durationMs = Date.now() - t0;
     workerLogger.info({
-      userId,
-      netsSynced: targetNets.length,
-      totalNets: netRows.length,
-      durationMs,
+      userId, netsSynced: targetNets.length, relationships: relationships.length, durationMs,
     }, '✅ [Neo4jSync] Done');
 
-    // ── Chain → Digital Twin Worker ──
+    // ── Chain → Digital Twin ──
     try {
       await enqueueDigitalTwinJob({ userId, triggerType: 'sync_complete' });
       workerLogger.info({ userId }, '🔗 [Neo4jSync] Chained → DigitalTwin');
     } catch (chainErr: any) {
       workerLogger.warn({ userId, err: chainErr.message },
-        '⚠️ [Neo4jSync] DigitalTwin chain failed — twin will catch up on next trigger');
+        '⚠️ [Neo4jSync] DigitalTwin chain failed');
     }
+
+    await job.updateProgress(100);
 
   } catch (err: any) {
     workerLogger.error({ userId, err: err.message }, '❌ [Neo4jSync] Failed');
@@ -275,12 +276,9 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
 }
 
 // ============================================================================
-// SYNC FUNCTIONS
+// GENERATION FILTER (unchanged logic, single session)
 // ============================================================================
 
-/**
- * Filter nets that have a newer generation than what's in Neo4j.
- */
 async function filterByGeneration(userId: string, netRows: NetRow[]): Promise<NetRow[]> {
   const session = getNeo4jSession('READ');
   try {
@@ -292,12 +290,14 @@ async function filterByGeneration(userId: string, netRows: NetRow[]): Promise<Ne
 
     const neo4jGenerations = new Map<string, number>();
     for (const record of result.records) {
-      neo4jGenerations.set(record.get('id'), record.get('generation')?.toNumber?.() ?? record.get('generation') ?? 0);
+      neo4jGenerations.set(
+        record.get('id'),
+        record.get('generation')?.toNumber?.() ?? record.get('generation') ?? 0,
+      );
     }
 
     return netRows.filter((net: NetRow) => {
       const neo4jGen = neo4jGenerations.get(net.object_type_id);
-      // Sync if: not in Neo4j yet, or generation is newer
       return neo4jGen === undefined || net.generation > neo4jGen;
     });
   } finally {
@@ -305,9 +305,10 @@ async function filterByGeneration(userId: string, netRows: NetRow[]): Promise<Ne
   }
 }
 
-/**
- * MERGE the User node.
- */
+// ============================================================================
+// SYNC: User node (unchanged — already 1 session)
+// ============================================================================
+
 async function syncUserNode(userId: string): Promise<void> {
   const session = getNeo4jSession('WRITE');
   try {
@@ -322,27 +323,34 @@ async function syncUserNode(userId: string): Promise<void> {
   }
 }
 
-/**
- * MERGE ObjectType nodes with all facets from net rows.
- */
-async function syncObjectTypeNodes(
+// ============================================================================
+// SYNC: ObjectType nodes — v2.0 BATCHED WITH UNWIND
+//
+// v1.0: for (net of nets) { session = open(); session.run(MERGE...); close(); }
+//       → 100 types = 100 session cycles
+//
+// v2.0: 1 session per batch. UNWIND $batch AS item → MERGE per item.
+//       Neo4j processes the UNWIND server-side as a single transaction.
+//       50 types/batch → 100 types = 2 batches = 2 session cycles.
+// ============================================================================
+
+async function syncObjectTypeNodesBatched(
   userId: string,
   netRows: NetRow[],
   otMap: Map<string, any>,
 ): Promise<void> {
   let synced = 0;
 
-  for (const net of netRows) {
-    const ot = otMap.get(net.object_type_id);
-    if (!ot) continue;
+  for (let i = 0; i < netRows.length; i += CFG.BATCH_SIZE) {
+    const batch = netRows.slice(i, i + CFG.BATCH_SIZE);
 
-    const session = getNeo4jSession('WRITE');
-    try {
-      // Flatten facets for Neo4j properties
-      // Neo4j only accepts primitives — all complex data stored as JSON strings
-      const params = sanitizeParams({
+    // Build parameter array for UNWIND
+    const batchParams = batch.map(net => {
+      const ot = otMap.get(net.object_type_id);
+      if (!ot) return null;
+
+      return sanitizeParams({
         id: net.object_type_id,
-        userId,
         netId: net.id,
         name: ot.name || 'Unknown',
         pluralName: ot.plural_name || `${ot.name}s`,
@@ -360,7 +368,7 @@ async function syncObjectTypeNodes(
         dataFingerprint: safeJsonString(net.data_fingerprint),
         generation: net.generation,
         status: net.status,
-        lastAnalyzedAt: net.last_analyzed_at || null,
+        lastAnalyzedAt: net.last_analyzed_at ? String(net.last_analyzed_at) : null,
         totalObjects: safeExtract(net.population_analysis, 'totalActive',
           safeExtract(net.data_fingerprint, 'objectCount', 0)),
         totalLinks: safeExtract(net.data_fingerprint, 'linkCount', 0),
@@ -370,249 +378,300 @@ async function syncObjectTypeNodes(
         centralityScore: safeExtract(net.cross_type_context, 'centralityScore', null),
         workspaceRole: safeExtract(net.cross_type_context, 'workspaceRole', null),
       });
+    }).filter(Boolean);
 
-      // Debug: verify all params are primitives
-      for (const [k, v] of Object.entries(params)) {
-        if (v !== null && typeof v === 'object') {
-          workerLogger.error({ key: k, type: typeof v, constructor: v?.constructor?.name },
-            '🚨 [Neo4jSync] Non-primitive param detected after sanitize!');
-          params[k] = JSON.stringify(v);
-        }
-      }
+    if (batchParams.length === 0) continue;
 
+    const session = getNeo4jSession('WRITE');
+    try {
       await session.run(
-        `MERGE (ot:ObjectType {id: $id})
+        `UNWIND $batch AS item
+         MERGE (ot:ObjectType {id: item.id})
          ON CREATE SET ot.createdAt = datetime()
          SET ot.userId = $userId,
-             ot.netId = $netId,
-             ot.name = $name,
-             ot.pluralName = $pluralName,
-             ot.description = $description,
-             ot.sourceService = $sourceService,
-             ot.datasetName = $datasetName,
-             ot.primaryKeyColumn = $primaryKeyColumn,
-             ot.titleColumn = $titleColumn,
-             ot.schemaAnalysis = $schemaAnalysis,
-             ot.relationshipTopology = $relationshipTopology,
-             ot.populationAnalysis = $populationAnalysis,
-             ot.crossTypeContext = $crossTypeContext,
-             ot.dataLineage = $dataLineage,
-             ot.synthesis = $synthesis,
-             ot.dataFingerprint = $dataFingerprint,
-             ot.generation = $generation,
-             ot.status = $status,
-             ot.lastAnalyzedAt = $lastAnalyzedAt,
-             ot.totalObjects = $totalObjects,
-             ot.totalLinks = $totalLinks,
-             ot.propertyCount = $propertyCount,
-             ot.dataQualityScore = $dataQualityScore,
-             ot.graphPosition = $graphPosition,
-             ot.centralityScore = $centralityScore,
-             ot.workspaceRole = $workspaceRole,
+             ot.netId = item.netId,
+             ot.name = item.name,
+             ot.pluralName = item.pluralName,
+             ot.description = item.description,
+             ot.sourceService = item.sourceService,
+             ot.datasetName = item.datasetName,
+             ot.primaryKeyColumn = item.primaryKeyColumn,
+             ot.titleColumn = item.titleColumn,
+             ot.schemaAnalysis = item.schemaAnalysis,
+             ot.relationshipTopology = item.relationshipTopology,
+             ot.populationAnalysis = item.populationAnalysis,
+             ot.crossTypeContext = item.crossTypeContext,
+             ot.dataLineage = item.dataLineage,
+             ot.synthesis = item.synthesis,
+             ot.dataFingerprint = item.dataFingerprint,
+             ot.generation = item.generation,
+             ot.status = item.status,
+             ot.lastAnalyzedAt = item.lastAnalyzedAt,
+             ot.totalObjects = item.totalObjects,
+             ot.totalLinks = item.totalLinks,
+             ot.propertyCount = item.propertyCount,
+             ot.dataQualityScore = item.dataQualityScore,
+             ot.graphPosition = item.graphPosition,
+             ot.centralityScore = item.centralityScore,
+             ot.workspaceRole = item.workspaceRole,
              ot.lastSyncAt = datetime()
-
          WITH ot
          MERGE (u:User {id: $userId})
          MERGE (u)-[:OWNS]->(ot)`,
-        params,
+        { userId, batch: batchParams },
       );
 
-      synced++;
+      synced += batchParams.length;
     } catch (err: any) {
-      workerLogger.error({
-        userId,
-        objectTypeId: net.object_type_id,
-        otName: ot.name,
-        err: err.message,
-      }, '❌ [Neo4jSync] Failed to sync ObjectType — skipping');
-      // Continue with next net row instead of failing the whole batch
+      workerLogger.error({ userId, batchStart: i, batchSize: batch.length, err: err.message },
+        '❌ [Neo4jSync] ObjectType batch failed — falling back to individual');
+
+      // Fallback: try one by one so partial failure doesn't lose everything
+      for (const params of batchParams) {
+        const singleSession = getNeo4jSession('WRITE');
+        try {
+          await singleSession.run(
+            `MERGE (ot:ObjectType {id: $id})
+             ON CREATE SET ot.createdAt = datetime()
+             SET ot.userId = $userId, ot.name = $name, ot.generation = $generation,
+                 ot.synthesis = $synthesis, ot.lastSyncAt = datetime()
+             WITH ot
+             MERGE (u:User {id: $userId})
+             MERGE (u)-[:OWNS]->(ot)`,
+            { userId, ...params },
+          );
+          synced++;
+        } catch (innerErr: any) {
+          workerLogger.error({ id: (params as any).id, err: innerErr.message },
+            '❌ [Neo4jSync] Individual ObjectType sync failed — skipping');
+        } finally {
+          await singleSession.close();
+        }
+      }
     } finally {
       await session.close();
     }
   }
 
   workerLogger.info({ userId, synced, total: netRows.length },
-    `🔵 [Neo4jSync] ObjectType nodes synced: ${synced}/${netRows.length}`);
+    `🔵 [Neo4jSync] ObjectType nodes: ${synced}/${netRows.length}`);
 }
 
-/**
- * Clear all RELATES_TO relationships for a user before rebuilding.
- * This ensures stale relationships are removed.
- */
-async function clearUserRelationships(userId: string, scopedOtIds?: string[]): Promise<void> {
-  const session = getNeo4jSession('WRITE');
-  try {
-    if (scopedOtIds && scopedOtIds.length > 0) {
-      // Scoped clear: only delete relationships involving the synced types
-      await session.run(
-        `MATCH (a:ObjectType {userId: $userId})-[r:RELATES_TO]-(b:ObjectType {userId: $userId})
-         WHERE a.id IN $ids OR b.id IN $ids
-         DELETE r`,
-        { userId, ids: scopedOtIds },
-      );
-    } else {
-      // Full clear: delete all
-      await session.run(
-        `MATCH (a:ObjectType {userId: $userId})-[r:RELATES_TO]->(b:ObjectType {userId: $userId})
-         DELETE r`,
-        { userId },
-      );
-    }
-  } finally {
-    await session.close();
-  }
-}
+// ============================================================================
+// SYNC: Relationships — v2.0 BATCHED MERGE (no delete-all)
+//
+// v1.0: clearUserRelationships() deletes ALL RELATES_TO for user,
+//       then syncRelationships() creates them one by one in a transaction.
+//       Problem: O(edges) delete + N individual writes.
+//
+// v2.0: syncRelationshipsBatched() does UNWIND + MERGE (upsert).
+//       pruneStaleRelationships() only deletes edges no longer in current set.
+//       No wipe-all, no lock window.
+// ============================================================================
 
-/**
- * Derive and create RELATES_TO relationships from relationship_topology
- * and cross_type_context facets.
- */
-async function syncRelationships(
+async function syncRelationshipsBatched(
   userId: string,
-  netRows: NetRow[],
-  otMap: Map<string, any>,
+  relationships: DerivedRelationship[],
+  nameToId: Map<string, string>,
 ): Promise<void> {
-  const relationships = deriveRelationships(netRows, otMap);
-
   if (relationships.length === 0) {
     workerLogger.info({ userId }, '🔵 [Neo4jSync] No relationships to sync');
     return;
   }
 
-  // Build a name→id lookup for resolving target types by name
-  const nameToId = new Map<string, string>();
-  for (const [id, ot] of otMap.entries()) {
-    nameToId.set(ot.name.toLowerCase(), id);
+  // Resolve target IDs and build batch params
+  const batchParams = relationships.map(rel => {
+    const targetId = nameToId.get(rel.targetObjectTypeName.toLowerCase());
+    if (!targetId) return null;
+
+    return sanitizeParams({
+      sourceId: rel.sourceObjectTypeId,
+      targetId,
+      linkType: rel.linkType,
+      displayName: rel.displayName,
+      cardinality: rel.cardinality,
+      linkCount: rel.linkCount,
+      coveragePct: rel.coveragePct,
+      avgLinksPerObject: rel.avgLinksPerObject,
+      meaning: rel.meaning,
+    });
+  }).filter(Boolean);
+
+  if (batchParams.length === 0) return;
+
+  // Process in batches
+  for (let i = 0; i < batchParams.length; i += CFG.BATCH_SIZE) {
+    const batch = batchParams.slice(i, i + CFG.BATCH_SIZE);
+
+    const session = getNeo4jSession('WRITE');
+    try {
+      await session.run(
+        `UNWIND $batch AS rel
+         MATCH (source:ObjectType {id: rel.sourceId, userId: $userId})
+         MATCH (target:ObjectType {id: rel.targetId, userId: $userId})
+         MERGE (source)-[r:RELATES_TO {linkType: rel.linkType}]->(target)
+         SET r.displayName = rel.displayName,
+             r.cardinality = rel.cardinality,
+             r.linkCount = rel.linkCount,
+             r.coveragePct = rel.coveragePct,
+             r.avgLinksPerObject = rel.avgLinksPerObject,
+             r.meaning = rel.meaning,
+             r.lastSyncAt = datetime()`,
+        { userId, batch },
+      );
+    } finally {
+      await session.close();
+    }
   }
+
+  workerLogger.info({ userId, relationships: batchParams.length },
+    '🔵 [Neo4jSync] Relationships synced (MERGE)');
+}
+
+/**
+ * Prune RELATES_TO edges that are no longer in the current derived set.
+ * Only affects edges involving the synced ObjectType IDs.
+ *
+ * v1.0: deleted ALL RELATES_TO for the user → O(all edges)
+ * v2.0: deletes only stale edges for synced types → O(stale edges only)
+ */
+async function pruneStaleRelationships(
+  userId: string,
+  syncedOtIds: string[],
+  currentLinkKeys: string[],
+): Promise<void> {
+  if (syncedOtIds.length === 0) return;
 
   const session = getNeo4jSession('WRITE');
   try {
-    const tx = session.beginTransaction();
+    // Get all current RELATES_TO edges involving synced types
+    const result = await session.run(
+      `MATCH (a:ObjectType {userId: $userId})-[r:RELATES_TO]->(b:ObjectType {userId: $userId})
+       WHERE a.id IN $ids OR b.id IN $ids
+       RETURN a.id AS sourceId, b.id AS targetId, r.linkType AS linkType`,
+      { userId, ids: syncedOtIds },
+    );
 
-    for (const rel of relationships) {
-      // Resolve target by name
-      const targetId = nameToId.get(rel.targetObjectTypeName.toLowerCase());
-      if (!targetId) continue; // Target type not in this user's nets
+    // Find edges that should be deleted
+    const currentSet = new Set(currentLinkKeys);
+    const toDelete: Array<{ sourceId: string; targetId: string; linkType: string }> = [];
 
-      await tx.run(
-        `MATCH (source:ObjectType {id: $sourceId, userId: $userId})
-         MATCH (target:ObjectType {id: $targetId, userId: $userId})
-         MERGE (source)-[r:RELATES_TO {linkType: $linkType}]->(target)
-         SET r.displayName = $displayName,
-             r.cardinality = $cardinality,
-             r.linkCount = $linkCount,
-             r.coveragePct = $coveragePct,
-             r.avgLinksPerObject = $avgLinksPerObject,
-             r.meaning = $meaning,
-             r.lastSyncAt = datetime()`,
-        sanitizeParams({
-          userId,
-          sourceId: rel.sourceObjectTypeId,
-          targetId,
-          linkType: rel.linkType,
-          displayName: rel.displayName,
-          cardinality: rel.cardinality,
-          linkCount: rel.linkCount,
-          coveragePct: rel.coveragePct,
-          avgLinksPerObject: rel.avgLinksPerObject,
-          meaning: rel.meaning,
-        }),
-      );
+    for (const record of result.records) {
+      const key = `${record.get('sourceId')}→${record.get('targetId')}:${record.get('linkType')}`;
+      if (!currentSet.has(key)) {
+        toDelete.push({
+          sourceId: record.get('sourceId'),
+          targetId: record.get('targetId'),
+          linkType: record.get('linkType'),
+        });
+      }
     }
 
-    await tx.commit();
-    workerLogger.info({ userId, relationships: relationships.length },
-      '🔵 [Neo4jSync] Relationships synced');
+    if (toDelete.length > 0) {
+      await session.run(
+        `UNWIND $edges AS edge
+         MATCH (a:ObjectType {id: edge.sourceId, userId: $userId})
+               -[r:RELATES_TO {linkType: edge.linkType}]->
+               (b:ObjectType {id: edge.targetId, userId: $userId})
+         DELETE r`,
+        { userId, edges: toDelete },
+      );
+
+      workerLogger.info({ userId, pruned: toDelete.length },
+        '🧹 [Neo4jSync] Pruned stale relationships');
+    }
   } finally {
     await session.close();
   }
 }
 
-/**
- * Sync lightweight :Net metadata nodes linked to :ObjectType.
- */
-async function syncNetNodes(userId: string, netRows: NetRow[]): Promise<void> {
-  for (const net of netRows) {
+// ============================================================================
+// SYNC: Net nodes — v2.0 BATCHED WITH UNWIND
+//
+// v1.0: for (net of nets) { session = open(); run(MERGE...); close(); }
+// v2.0: 1 session, UNWIND $batch, all nets in one query
+// ============================================================================
+
+async function syncNetNodesBatched(userId: string, netRows: NetRow[]): Promise<void> {
+  for (let i = 0; i < netRows.length; i += CFG.BATCH_SIZE) {
+    const batch = netRows.slice(i, i + CFG.BATCH_SIZE);
+
+    const batchParams = batch.map(net => sanitizeParams({
+      netId: net.id,
+      objectTypeId: net.object_type_id,
+      generation: net.generation,
+      status: net.status,
+      lastAnalyzedAt: net.last_analyzed_at ? String(net.last_analyzed_at) : null,
+    }));
+
     const session = getNeo4jSession('WRITE');
     try {
-      const params = sanitizeParams({
-        netId: net.id,
-        userId,
-        objectTypeId: net.object_type_id,
-        generation: net.generation,
-        status: net.status,
-        lastAnalyzedAt: net.last_analyzed_at ? String(net.last_analyzed_at) : null,
-      });
-
       await session.run(
-        `MERGE (n:Net {id: $netId})
+        `UNWIND $batch AS item
+         MERGE (n:Net {id: item.netId})
          ON CREATE SET n.createdAt = datetime()
          SET n.userId = $userId,
-             n.objectTypeId = $objectTypeId,
-             n.generation = $generation,
-             n.status = $status,
-             n.lastAnalyzedAt = $lastAnalyzedAt,
+             n.objectTypeId = item.objectTypeId,
+             n.generation = item.generation,
+             n.status = item.status,
+             n.lastAnalyzedAt = item.lastAnalyzedAt,
              n.lastSyncAt = datetime()
-
-         WITH n
-         MATCH (ot:ObjectType {id: $objectTypeId, userId: $userId})
+         WITH n, item
+         MATCH (ot:ObjectType {id: item.objectTypeId, userId: $userId})
          MERGE (n)-[:REPRESENTS]->(ot)`,
-        params,
+        { userId, batch: batchParams },
       );
     } catch (err: any) {
-      workerLogger.error({ userId, netId: net.id, err: err.message },
-        '❌ [Neo4jSync] Failed to sync Net node — skipping');
+      workerLogger.error({ userId, batchStart: i, err: err.message },
+        '❌ [Neo4jSync] Net batch failed — skipping');
     } finally {
       await session.close();
     }
   }
 }
 
-/**
- * Remove ObjectType and Net nodes that no longer exist in Supabase.
- */
-async function pruneOrphanedNodes(userId: string, _currentNetRows: NetRow[]): Promise<void> {
-  // ── CRITICAL: Always fetch ALL ready net IDs for this user ──
-  // The sync job may be scoped to a single objectTypeId, but prune
-  // must compare against the FULL set of ready nets to avoid deleting
-  // valid ObjectType nodes that aren't in the current batch.
+// ============================================================================
+// PRUNE: Orphaned nodes — v2.0 single combined query
+//
+// v1.0: 2 separate queries (ObjectType prune + Net prune)
+// v2.0: 1 combined query that prunes both in a single session
+// ============================================================================
+
+async function pruneOrphanedNodes(userId: string): Promise<void> {
+  // Fetch ALL ready nets for this user (full set, not just current batch)
   const { rows: allReadyNets } = await workerDb.query(
     `SELECT id, object_type_id FROM net WHERE user_id = $1 AND status = 'ready'`,
     [userId],
   );
+
   const allOtIds = allReadyNets.map((r: any) => r.object_type_id);
   const allNetIds = allReadyNets.map((r: any) => r.id);
 
-  if (allOtIds.length === 0) {
-    workerLogger.debug({ userId }, '🧹 [Neo4jSync] No ready nets — skipping prune');
-    return;
-  }
+  if (allOtIds.length === 0) return;
 
   const session = getNeo4jSession('WRITE');
   try {
-    // Prune orphaned ObjectType nodes
-    const pruneResult = await session.run(
-      `MATCH (ot:ObjectType {userId: $userId})
-       WHERE NOT ot.id IN $currentIds
+    const result = await session.run(
+      `// Prune orphaned ObjectTypes
+       OPTIONAL MATCH (ot:ObjectType {userId: $userId})
+       WHERE NOT ot.id IN $otIds
        DETACH DELETE ot
-       RETURN count(ot) AS pruned`,
-      { userId, currentIds: allOtIds },
-    );
-    const prunedOt = pruneResult.records[0]?.get('pruned')?.toNumber?.() ?? 0;
+       WITH count(ot) AS prunedOt
 
-    // Prune orphaned Net nodes
-    const pruneNetResult = await session.run(
-      `MATCH (n:Net {userId: $userId})
-       WHERE NOT n.id IN $currentIds
+       // Prune orphaned Nets
+       OPTIONAL MATCH (n:Net {userId: $userId})
+       WHERE NOT n.id IN $netIds
        DETACH DELETE n
-       RETURN count(n) AS pruned`,
-      { userId, currentIds: allNetIds },
+
+       RETURN prunedOt, count(n) AS prunedNet`,
+      { userId, otIds: allOtIds, netIds: allNetIds },
     );
-    const prunedNet = pruneNetResult.records[0]?.get('pruned')?.toNumber?.() ?? 0;
+
+    const prunedOt = result.records[0]?.get('prunedOt')?.toNumber?.() ?? 0;
+    const prunedNet = result.records[0]?.get('prunedNet')?.toNumber?.() ?? 0;
 
     if (prunedOt > 0 || prunedNet > 0) {
-      workerLogger.info({ userId, prunedObjectTypes: prunedOt, prunedNets: prunedNet,
-        keptObjectTypes: allOtIds.length },
+      workerLogger.info({ userId, prunedObjectTypes: prunedOt, prunedNets: prunedNet },
         '🧹 [Neo4jSync] Pruned orphaned nodes');
     }
   } finally {
@@ -621,12 +680,9 @@ async function pruneOrphanedNodes(userId: string, _currentNetRows: NetRow[]): Pr
 }
 
 // ============================================================================
-// RELATIONSHIP DERIVATION
+// RELATIONSHIP DERIVATION (unchanged)
 // ============================================================================
 
-/**
- * Extract relationships from relationship_topology and cross_type_context.
- */
 function deriveRelationships(
   netRows: NetRow[],
   otMap: Map<string, any>,
@@ -638,7 +694,6 @@ function deriveRelationships(
     const ot = otMap.get(net.object_type_id);
     if (!ot) continue;
 
-    // ── From relationship_topology.linkTypes ──
     const topology = net.relationship_topology;
     if (topology && Array.isArray(topology.linkTypes)) {
       for (const lt of topology.linkTypes) {
@@ -652,15 +707,12 @@ function deriveRelationships(
           linkType: lt.name,
           displayName: lt.name,
           cardinality: lt.coverage || 'unknown',
-          linkCount: 0,
-          coveragePct: 0,
-          avgLinksPerObject: 0,
+          linkCount: 0, coveragePct: 0, avgLinksPerObject: 0,
           meaning: lt.meaning || lt.patterns || '',
         });
       }
     }
 
-    // ── From cross_type_context.relatedTypes ──
     const crossCtx = net.cross_type_context;
     if (crossCtx && Array.isArray(crossCtx.relatedTypes)) {
       for (const rt of crossCtx.relatedTypes) {
@@ -674,9 +726,7 @@ function deriveRelationships(
           linkType: `cross_${rt.relationship || 'related'}`,
           displayName: rt.relationship || 'related',
           cardinality: rt.strength || 'moderate',
-          linkCount: 0,
-          coveragePct: 0,
-          avgLinksPerObject: 0,
+          linkCount: 0, coveragePct: 0, avgLinksPerObject: 0,
           meaning: rt.relationship || '',
         });
       }
@@ -687,84 +737,47 @@ function deriveRelationships(
 }
 
 // ============================================================================
-// HELPERS
+// HELPERS (unchanged)
 // ============================================================================
 
-/**
- * Convert any value to a JSON string safe for Neo4j.
- * Neo4j only accepts primitives (string, number, boolean, null)
- * and arrays of primitives as property values.
- */
 function safeJsonString(value: any): string {
   if (value === null || value === undefined) return '{}';
   if (typeof value === 'string') return value;
   try {
-    // Handle Map objects (pg driver can return these)
-    if (value instanceof Map) {
-      return JSON.stringify(Object.fromEntries(value));
-    }
-    if (typeof value === 'object' && Object.keys(value).length === 0) {
-      return '{}';
-    }
+    if (value instanceof Map) return JSON.stringify(Object.fromEntries(value));
+    if (typeof value === 'object' && Object.keys(value).length === 0) return '{}';
     return JSON.stringify(value);
   } catch {
     return '{}';
   }
 }
 
-/**
- * Safely extract a nested primitive from a JSONB field.
- * Returns the value only if it's a Neo4j-compatible primitive.
- * Handles cases where the field is a string (needs parsing), an object, or a Map.
- */
 function safeExtract(obj: any, key: string, fallback: any = null): string | number | boolean | null {
   if (obj === null || obj === undefined) return fallback;
-
-  // If it's a string, try to parse as JSON first
   let source = obj;
   if (typeof obj === 'string') {
     try { source = JSON.parse(obj); } catch { return fallback; }
   }
-
-  // Handle Map
-  if (source instanceof Map) {
-    source = Object.fromEntries(source);
-  }
-
+  if (source instanceof Map) source = Object.fromEntries(source);
   if (typeof source !== 'object') return fallback;
-
   const val = source[key];
   if (val === null || val === undefined) return fallback;
   if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') return val;
   return fallback;
 }
 
-/**
- * Sanitize all params to ensure Neo4j compatibility.
- * Neo4j driver throws "Property values can only be of primitive types or arrays thereof"
- * if any value is an object/Map.
- *
- * NUCLEAR APPROACH: JSON roundtrip everything to break Map/Proxy/custom-object references
- * that the pg driver may return for JSONB columns.
- */
 function sanitizeParams(params: Record<string, any>): Record<string, any> {
-  // First: JSON roundtrip the entire params to break any Map/Proxy references
   let plain: Record<string, any>;
   try {
     plain = JSON.parse(JSON.stringify(params));
   } catch {
-    // If even this fails, stringify each value individually
     plain = {};
     for (const [key, value] of Object.entries(params)) {
-      try {
-        plain[key] = JSON.parse(JSON.stringify(value));
-      } catch {
-        plain[key] = String(value);
-      }
+      try { plain[key] = JSON.parse(JSON.stringify(value)); }
+      catch { plain[key] = String(value); }
     }
   }
 
-  // Second: ensure every value is a Neo4j-safe primitive
   const clean: Record<string, any> = {};
   for (const [key, value] of Object.entries(plain)) {
     if (value === null || value === undefined) {
@@ -772,17 +785,14 @@ function sanitizeParams(params: Record<string, any>): Record<string, any> {
     } else if (typeof value === 'string') {
       clean[key] = value;
     } else if (typeof value === 'number') {
-      // Neo4j doesn't like NaN or Infinity
       clean[key] = Number.isFinite(value) ? value : null;
     } else if (typeof value === 'boolean') {
       clean[key] = value;
     } else if (Array.isArray(value)) {
-      // Neo4j accepts arrays of primitives only
       clean[key] = value
         .map(v => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') ? v : String(v))
         .filter(v => v !== null && v !== undefined);
     } else if (typeof value === 'object') {
-      // Any remaining object → JSON string
       clean[key] = JSON.stringify(value);
     } else {
       clean[key] = String(value);
@@ -792,7 +802,7 @@ function sanitizeParams(params: Record<string, any>): Record<string, any> {
 }
 
 // ============================================================================
-// WORKER LIFECYCLE
+// WORKER LIFECYCLE (unchanged)
 // ============================================================================
 
 export function startNeo4jSyncWorker(): Worker {
@@ -808,7 +818,7 @@ export function startNeo4jSyncWorker(): Worker {
   worker.on('error', (err) =>
     workerLogger.error({ err }, '[Neo4jSync] Worker error'));
 
-  workerLogger.info('🔵 [Neo4jSync] Worker started');
+  workerLogger.info(`🔵 [Neo4jSync] Worker v2.0 started (concurrency=${CFG.CONCURRENCY}, batch=${CFG.BATCH_SIZE})`);
   return worker;
 }
 

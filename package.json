@@ -120,6 +120,7 @@
     "lucide-react": "^0.507.0",
     "mammoth": "^1.11.0",
     "maplibre-gl": "^5.18.0",
+    "mermaid": "^11.12.3",
     "mitt": "^3.0.1",
     "module-alias": "^2.2.3",
     "mongodb": "^7.0.0",

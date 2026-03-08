@@ -1,6 +1,8 @@
-// components/workspace/tabs/twin/TwinTab.tsx — v6.0
-// Two-phase render: TwinTab loads config → TwinTabReady has it from first render
-// No useEffect-based restore. No flash. No race conditions.
+// components/workspace/tabs/twin/TwinTab.tsx — v7.0
+// v7.0: Knowledge Filesystem integration.
+//        New "Knowledge" button in toolbar opens DeepWiki-style view.
+//        Foundry-style navigation: Graph ↔ Knowledge with persistent toolbar.
+//        All v6.1 warm-path logic preserved.
 
 'use client';
 
@@ -17,7 +19,10 @@ import type { TwinGraphNode, TwinGraphEdge, NodeLabelStyle, RelTypeStyle } from 
 import { useTwinViewConfig, type TwinViewConfig } from './hooks/useTwinViewConfig';
 import TwinNodeMenu, { type TwinMenuPosition } from './TwinNodeMenu';
 import { NodeStyleEditor, RelStyleEditor } from './TwinStyleEditor';
+import TwinOnboarding from './project/TwinOnboarding';
+import TwinKnowledgeView from './folders/TwinKnowledgeView';
 import styles from './twin.module.css';
+import ks from './folders/twinKnowledge.module.css';
 
 const WEBGL_THRESHOLD = 300;
 
@@ -27,7 +32,7 @@ const WEBGL_THRESHOLD = 300;
 
 export default function TwinTab() {
   const { userId } = useAuth();
-  const { config, loaded, save } = useTwinViewConfig(userId ?? null);
+  const { config, loaded, save, saveNow } = useTwinViewConfig(userId ?? null);
 
   if (!loaded) {
     return (
@@ -40,7 +45,26 @@ export default function TwinTab() {
     );
   }
 
-  // Config is now available synchronously for TwinTabReady
+  if (!config?.twinProjectId) {
+    return (
+      <TwinOnboarding
+        userId={userId!}
+        onComplete={async (projectId, projectName) => {
+          const newConfig: TwinViewConfig = {
+            twinProjectId: projectId,
+            twinProjectName: projectName,
+            labelStyles: config?.labelStyles ?? {},
+            relTypeStyles: config?.relTypeStyles ?? {},
+            expandedNodes: config?.expandedNodes ?? [],
+            layout: config?.layout ?? 'forceDirected',
+            sidebarOpen: config?.sidebarOpen ?? true,
+          };
+          await saveNow(newConfig);
+        }}
+      />
+    );
+  }
+
   return <TwinTabReady initialConfig={config} saveConfig={save} />;
 }
 
@@ -60,7 +84,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
   const graph = useTwinGraph({ userId: userId ?? null, isDark: darkMode, initialConfig });
   const {
     visibleNodes, visibleRels, allRels, dataMap, edgeDataMap, meta,
-    isLoading, error, refetch,
+    isLoading, error, refetch, silentRefresh,
     filters, toggleFilter, clearFilters,
     expanded, expandNode, collapseNode, expandAll, collapseAll,
     neighborCount, isExpandable, showCaptions, setShowCaptions,
@@ -73,13 +97,75 @@ function TwinTabReady({ initialConfig, saveConfig }: {
   const [ctx, setCtx] = useState<{ nodeId: string; position: TwinMenuPosition } | null>(null);
   const [nodeEditor, setNodeEditor] = useState<{ label: string; rect: DOMRect } | null>(null);
   const [relEditor, setRelEditor] = useState<{ relType: string; rect: DOMRect } | null>(null);
+  const [warmStatus, setWarmStatus] = useState<'idle' | 'enriching' | 'done'>('idle');
 
-  // ── Auto-save: fires on every state change (debounced in the hook) ──
+  // v7.0: Knowledge view toggle
+  const [showKnowledge, setShowKnowledge] = useState(false);
+
+  // ══════════════════════════════════════════════════════════════
+  // v6.1: WARM PATH TRIGGER ON MOUNT
+  // ══════════════════════════════════════════════════════════════
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+
+    const trigger = async () => {
+      try {
+        const res = await fetch('/api/model/net/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId }),
+        });
+        if (!res.ok || cancelled) return;
+
+        const data = await res.json();
+        const didFire = typeof data.fired === 'number' ? data.fired > 0 : data.fired === true;
+
+        if (!didFire || cancelled) return;
+
+        setWarmStatus('enriching');
+
+        const pollInterval = 8_000;
+        const maxAttempts = 5;
+        let attempt = 0;
+
+        const poll = async () => {
+          if (cancelled) return;
+          attempt++;
+
+          const result = await silentRefresh();
+
+          if (result.updated) {
+            setWarmStatus('done');
+            setTimeout(() => { if (!cancelled) setWarmStatus('idle'); }, 3000);
+            return;
+          }
+
+          if (attempt < maxAttempts) {
+            setTimeout(poll, pollInterval);
+          } else {
+            setWarmStatus('idle');
+          }
+        };
+
+        setTimeout(poll, 15_000);
+
+      } catch {
+        // Non-fatal: twin already works with hot-path data
+      }
+    };
+
+    trigger();
+    return () => { cancelled = true; };
+  }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Auto-save ──
   const readyRef = useRef(false);
   useEffect(() => {
-    // Skip the very first render (mount) to avoid saving the initial state right back
     if (!readyRef.current) { readyRef.current = true; return; }
     saveConfig({
+      twinProjectId: initialConfig?.twinProjectId,
+      twinProjectName: initialConfig?.twinProjectName,
       labelStyles: Object.fromEntries(labelStyles),
       relTypeStyles: Object.fromEntries(relStyles),
       expandedNodes: [...expanded],
@@ -134,6 +220,82 @@ function TwinTabReady({ initialConfig, saveConfig }: {
   const hasExpanded = expanded.size > 0;
   const isEmpty = visibleNodes.length === 0 && !isLoading && !error;
 
+  // ══════════════════════════════════════════════════════════════
+  // v7.0: KNOWLEDGE VIEW — Foundry-style navigation
+  //
+  // When showKnowledge is true, we replace the graph body with
+  // the TwinKnowledgeView but keep the container + toolbar shell.
+  // The toolbar swaps graph controls for knowledge navigation.
+  // ══════════════════════════════════════════════════════════════
+
+  if (showKnowledge) {
+    return (
+      <div className={styles.container}>
+        {/* Knowledge toolbar */}
+        <div className={styles.toolbar}>
+          <button
+            className={styles.toolbarBtn}
+            onClick={() => setShowKnowledge(false)}
+            style={{ display: 'flex', alignItems: 'center', gap: 5 }}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <path d="M10 3L5 8l5 5" />
+            </svg>
+            Graph
+          </button>
+          <div className={styles.toolbarDivider} />
+          <div className={styles.toolbarTitle}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d="M2 3h5l1.5 1.5H14v9.5H2z" />
+              <path d="M5 8h6M5 10.5h4" />
+            </svg>
+            Knowledge
+          </div>
+          <span className={styles.toolbarSpacer} />
+
+          {/* Warm status persists across views */}
+          {warmStatus === 'enriching' && (
+            <span className={styles.rendererBadge} style={{ color: '#f59e0b', borderColor: '#f59e0b40', background: 'rgba(245,158,11,0.08)' }}>
+              <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', backgroundColor: '#f59e0b', marginRight: 5, animation: 'twinSpin 1s linear infinite' }} />
+              Enriching…
+            </span>
+          )}
+          {warmStatus === 'done' && (
+            <span className={styles.rendererBadge} style={{ color: '#10b981', borderColor: '#10b98140', background: 'rgba(16,185,129,0.08)' }}>
+              ✓ Updated
+            </span>
+          )}
+        </div>
+
+        {/* Knowledge view fills the body */}
+        <div style={{ flex: 1, overflow: 'hidden' }}>
+         <TwinKnowledgeView 
+  onBack={() => setShowKnowledge(false)} 
+  projectId={initialConfig!.twinProjectId!}
+  warmStatus={warmStatus}
+/>
+        </div>
+
+        {/* Stats bar — knowledge context */}
+        <div className={styles.statsBar}>
+          <span className={styles.statsBarItem}>Knowledge View</span>
+          <span className={styles.statsBarSpacer} />
+          <span
+            className={styles.statsBarItem}
+            style={{ cursor: 'pointer' }}
+            onClick={() => setShowKnowledge(false)}
+          >
+            <span className={styles.statsBarValue}>← Back to graph</span>
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  // GRAPH VIEW — Original NVL visualization (unchanged)
+  // ══════════════════════════════════════════════════════════════
+
   return (
     <div className={styles.container}>
       {/* Toolbar */}
@@ -143,6 +305,20 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           Digital Twin
         </div>
         <div className={styles.toolbarDivider} />
+
+        {/* v6.1: Warm path status */}
+        {warmStatus === 'enriching' && (
+          <span className={styles.rendererBadge} style={{ color: '#f59e0b', borderColor: '#f59e0b40', background: 'rgba(245,158,11,0.08)' }}>
+            <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', backgroundColor: '#f59e0b', marginRight: 5, animation: 'twinSpin 1s linear infinite' }} />
+            Enriching…
+          </span>
+        )}
+        {warmStatus === 'done' && (
+          <span className={styles.rendererBadge} style={{ color: '#10b981', borderColor: '#10b98140', background: 'rgba(16,185,129,0.08)' }}>
+            ✓ Updated
+          </span>
+        )}
+
         {meta.nodeCount > 0 && (
           <div className={styles.toolbarStats}>
             <span><span className={styles.toolbarStatValue}>{visibleNodes.length}</span>/<span style={{ opacity: 0.5 }}>{meta.nodeCount}</span> nodes</span>
@@ -157,6 +333,22 @@ function TwinTabReady({ initialConfig, saveConfig }: {
         <button className={styles.toolbarBtn} onClick={handleRefresh}>Refresh</button>
         <button className={styles.toolbarBtn} onClick={handleFit}>Fit</button>
         {pinned.size > 0 && <button className={styles.toolbarBtn} onClick={handleUnpinAll}>Unpin ({pinned.size})</button>}
+
+        {/* v7.0: Knowledge button */}
+        <button
+          className={ks.knowledgeBtn}
+          onClick={() => setShowKnowledge(true)}
+          title="Open Knowledge view"
+        >
+          <span className={ks.knowledgeBtnIcon}>
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d="M2 3h5l1.5 1.5H14v9.5H2z" />
+              <path d="M5 8h6M5 10.5h4" />
+            </svg>
+          </span>
+          Knowledge
+        </button>
+
         <div className={styles.toolbarDivider} />
         <button className={styles.sidebarToggle} onClick={() => setSidebarOpen(v => !v)}>
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -187,7 +379,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
             </div>
           )}
 
-          {/* NVL — ALWAYS mounted if we have data (never conditional on visibleNodes.length) */}
+          {/* NVL — ALWAYS mounted if we have data */}
           <InteractiveNvlWrapper
             ref={nvlRef}
             nodes={visibleNodes}
@@ -200,10 +392,8 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
           <div ref={minimapRef} className={styles.minimapContainer} />
 
-          {/* Detail panel */}
           <DetailPanel nodeId={selected} dataMap={dataMap} edgeDataMap={edgeDataMap} allRels={allRels} labelStyles={labelStyles} relStyles={relStyles} onClose={() => setSelected(null)} />
 
-          {/* Context menu */}
           {ctx && (
             <TwinNodeMenu
               nodeId={ctx.nodeId} position={ctx.position} dataMap={dataMap} allRelationships={allRels}
@@ -217,7 +407,6 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           )}
         </div>
 
-        {/* Sidebar */}
         {sidebarOpen && (
           <StyledSidebar
             labelCounts={meta.labelCounts} relTypeCounts={meta.relTypeCounts}
@@ -229,7 +418,6 @@ function TwinTabReady({ initialConfig, saveConfig }: {
         )}
       </div>
 
-      {/* Style editor popups */}
       {nodeEditor && (
         <NodeStyleEditor label={nodeEditor.label}
           currentStyle={labelStyles.get(nodeEditor.label) || { color: getDefaultLabelColor(nodeEditor.label), size: 30 }}
@@ -243,7 +431,6 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           onClose={() => setRelEditor(null)} anchorRect={relEditor.rect} />
       )}
 
-      {/* Stats bar */}
       <div className={styles.statsBar}>
         <span className={styles.statsBarItem}>All (<span className={styles.statsBarValue}>{meta.nodeCount}</span>)</span>
         <span className={styles.statsBarItem}>Visible (<span className={styles.statsBarValue}>{visibleNodes.length}</span>)</span>
@@ -257,7 +444,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 }
 
 // ════════════════════════════════════════════════════════════════
-// DETAIL PANEL (expandable properties)
+// DETAIL PANEL
 // ════════════════════════════════════════════════════════════════
 
 function DetailPanel({ nodeId, dataMap, edgeDataMap, allRels, labelStyles, relStyles, onClose }: {
