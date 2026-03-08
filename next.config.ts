@@ -32,7 +32,7 @@ const nextConfig: NextConfig = {
         // Fix: mermaid → @iconify/utils emoji parse import error
         config.resolve.alias = {
             ...config.resolve.alias,
-            '@iconify/utils/lib/emoji/parse': false,
+           '@iconify/utils': false,
         };
         return config;
     },
