@@ -675,7 +675,7 @@ async function syncObjectInstancesBatched(
     const { rows } = await workerDb.query(
       `SELECT o.id, o.name, o.object_type_id, o.primary_key,
               o.properties, o.metadata, o.confidence
-       FROM objects o
+       FROM public.objects o
        WHERE o.user_id = $1 AND o.status = 'active'
        ORDER BY o.id
        LIMIT $2 OFFSET $3`,
@@ -807,8 +807,8 @@ async function syncObjectLinksBatched(
               ol.confidence,
               lt.name AS link_type_name,
               lt.display_name AS link_display_name
-       FROM object_links ol
-       JOIN link_types lt ON ol.link_type_id = lt.id
+       FROM public.object_links ol
+       JOIN public.link_types lt ON ol.link_type_id = lt.id
        WHERE ol.user_id = $1
        ORDER BY ol.id
        LIMIT $2 OFFSET $3`,
