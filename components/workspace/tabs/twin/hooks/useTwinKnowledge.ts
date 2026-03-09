@@ -1,7 +1,10 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/twin/hooks/useTwinKnowledge.ts
-// Twin Knowledge Filesystem Hook v2.1 — project_files paradigm
+// Twin Knowledge Filesystem Hook v2.2
 //
+// v2.2: Added hasLoaded + maxTwinGen for scaffold-completion detection.
+//       isLoading starts as true to prevent empty-state flash.
+//       Removed diagnostic console.logs.
 // v2.1: Diagnostic logs to trace data flow
 // ═══════════════════════════════════════════════════════════════════
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
@@ -131,48 +134,35 @@ function mapItem(raw: any): KnowledgeItem {
 
 export function useTwinKnowledge(userId: string | null, projectId: string | null) {
   const [items, setItems] = useState<KnowledgeItem[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  // v2.2: Start as true to prevent empty-state flash before first fetch
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [activeSnippetId, setActiveSnippetId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  // v2.2: Track max twin_gen for scaffold-completion detection
+  const [maxTwinGen, setMaxTwinGen] = useState<number>(0);
+  // v2.2: Distinguish "never loaded" from "loaded but empty"
+  const [hasLoaded, setHasLoaded] = useState(false);
 
   const allItemsCache = useRef<Map<string, KnowledgeItem>>(new Map());
   const parentChain = useRef<Map<string, string | null>>(new Map());
 
   // ── Fetch all knowledge items ──
   const fetchAll = useCallback(async () => {
-    if (!userId || !projectId) {
-      console.log('[useTwinKnowledge] SKIP: no userId or projectId', { userId, projectId });
-      return;
-    }
+    if (!userId || !projectId) return;
+
     setIsLoading(true);
     setError(null);
     try {
       // Step 1: Fetch root files in the project
       const data = await apiFetch('GET', { userId, projectId });
-
-      // ── DIAGNOSTIC BLOCK ──
-      console.log('[TK] Step 1 — API response keys:', Object.keys(data));
       const rootFiles = (data.files || []) as any[];
-      console.log('[TK] Step 1 — root files:', rootFiles.length);
-      if (rootFiles.length > 0) {
-        console.log('[TK] Step 1 — types:', rootFiles.map((f: any) => `${f.name}(${f.type})`));
-      } else {
-        // Maybe the data is under a different key?
-        console.log('[TK] Step 1 — NO files key. Checking alternatives...');
-        console.log('[TK] data.items?', data.items?.length);
-        console.log('[TK] data.project?', !!data.project);
-        console.log('[TK] data.totalFiles?', data.totalFiles);
-        console.log('[TK] raw response (first 600 chars):', JSON.stringify(data).slice(0, 600));
-      }
-      // ── END DIAGNOSTIC ──
 
       // Step 2: Find root folders
       const knowledgeFolders = rootFiles.filter(
         (f: any) => f.type === 'folder'
       );
-      console.log('[TK] Step 2 — root folders:', knowledgeFolders.length);
 
       // Step 3: Fetch children of each folder
       const allFiles: any[] = [...rootFiles];
@@ -184,24 +174,18 @@ export function useTwinKnowledge(userId: string | null, projectId: string | null
             parentId: folder.id,
           });
           const children = (childData.files || []) as any[];
-          console.log(`[TK] Step 3 — "${folder.name}" → ${children.length} children:`,
-            children.map((c: any) => `${c.name}(${c.type})`));
           allFiles.push(...children);
-        } catch (err) {
-          console.warn(`[TK] Step 3 — fetch children of "${folder.name}" failed:`, err);
+        } catch {
+          // Non-fatal: folder children fetch failed, continue with others
         }
       }
 
-      // Step 4: Filter
+      // Step 4: Filter to knowledge items only
       const knowledgeItems = allFiles.filter(
         (f: any) => f.type === 'folder' || f.type === 'knowledge'
       );
-      console.log('[TK] Step 4 — filtered:', knowledgeItems.length, 'items');
 
       const mapped = knowledgeItems.map(mapItem);
-      console.log('[TK] Step 5 — mapped:', mapped.length,
-        'folders:', mapped.filter(m => m.type === 'folder').length,
-        'knowledge:', mapped.filter(m => m.type === 'knowledge').length);
 
       // Rebuild cache
       allItemsCache.current.clear();
@@ -212,11 +196,15 @@ export function useTwinKnowledge(userId: string | null, projectId: string | null
       }
 
       setItems(mapped);
+
+      // v2.2: Track max twin_gen for scaffold-completion detection
+      const maxGen = mapped.reduce((max, item) => Math.max(max, item.twinGen || 0), 0);
+      setMaxTwinGen(maxGen);
     } catch (err: any) {
       setError(err.message);
-      console.error('[TK] FATAL fetch error:', err);
     } finally {
       setIsLoading(false);
+      setHasLoaded(true);
     }
   }, [userId, projectId]);
 
@@ -254,9 +242,6 @@ export function useTwinKnowledge(userId: string | null, projectId: string | null
         children: childrenMap.get(folder.id) || [],
       });
     }
-
-    console.log('[TK] Tree:', rootFolders.length, 'root folders →',
-      rootFolders.map(f => `${f.name}(${f.children.length} children)`));
 
     return rootFolders;
   }, [items]);
@@ -335,7 +320,6 @@ export function useTwinKnowledge(userId: string | null, projectId: string | null
       }
     } catch (err: any) {
       setError(err.message);
-      console.error('[useTwinKnowledge] Create failed:', err);
     }
     return null;
   }, [userId, projectId, currentFolderId]);
@@ -444,6 +428,8 @@ export function useTwinKnowledge(userId: string | null, projectId: string | null
     searchResults,
     stats,
     isLoading,
+    // v2.2: true after first fetchAll completes (success or error)
+    hasLoaded,
     error,
     currentFolderId,
     searchQuery,
@@ -455,6 +441,9 @@ export function useTwinKnowledge(userId: string | null, projectId: string | null
     updateItem,
     deleteItem,
     updateSnippetMeta,
+    // v2.2: Max twin_gen across all items — used by TwinKnowledgeView
+    // to detect when the scaffold writes fresh data
+    maxTwinGen,
     refetch: fetchAll,
   };
 }

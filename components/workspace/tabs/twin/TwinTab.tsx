@@ -1,4 +1,6 @@
-// components/workspace/tabs/twin/TwinTab.tsx — v7.0
+// components/workspace/tabs/twin/TwinTab.tsx — v7.1
+// v7.1: Branding refresh — twin.png logo, red accent, "Twin" label,
+//        Foundry-style toolbar title badge.
 // v7.0: Knowledge Filesystem integration.
 //        New "Knowledge" button in toolbar opens DeepWiki-style view.
 //        Foundry-style navigation: Graph ↔ Knowledge with persistent toolbar.
@@ -25,6 +27,51 @@ import styles from './twin.module.css';
 import ks from './folders/twinKnowledge.module.css';
 
 const WEBGL_THRESHOLD = 300;
+
+/* ═══════════════════════════════════════════════════════════════
+   Foundry-style toolbar title — icon in a red-tinted box,
+   "Twin" label sits outside as plain toolbar text.
+   Mirrors Palantir's Data Connection / Vertex toolbar pattern.
+   ═══════════════════════════════════════════════════════════════ */
+
+/** Wrapper: icon-box + label side by side */
+const twinTitleWrapStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 9,
+  userSelect: 'none',
+};
+
+/** The icon box — red tinted, rounded, with presence */
+const twinIconBoxStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  width: 30,
+  height: 30,
+  borderRadius: 7,
+  border: '1px solid rgba(200, 45, 45, 0.22)',
+  background: 'linear-gradient(135deg, rgba(200, 45, 45, 0.10) 0%, rgba(200, 45, 45, 0.05) 100%)',
+  boxShadow: '0 1px 4px rgba(200, 45, 45, 0.10)',
+  flexShrink: 0,
+};
+
+/** The logo image inside the box */
+const twinLogoStyle: React.CSSProperties = {
+  width: 20,
+  height: 20,
+  objectFit: 'contain',
+  flexShrink: 0,
+  filter: 'drop-shadow(0 0 2px rgba(200, 45, 45, 0.25))',
+};
+
+/** "Twin" label — outside the box, clean toolbar text */
+const twinLabelStyle: React.CSSProperties = {
+  fontSize: 14,
+  fontWeight: 700,
+  letterSpacing: '-0.3px',
+  color: 'inherit',
+};
 
 // ════════════════════════════════════════════════════════════════
 // OUTER: loads config, gates render
@@ -222,10 +269,6 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
   // ══════════════════════════════════════════════════════════════
   // v7.0: KNOWLEDGE VIEW — Foundry-style navigation
-  //
-  // When showKnowledge is true, we replace the graph body with
-  // the TwinKnowledgeView but keep the container + toolbar shell.
-  // The toolbar swaps graph controls for knowledge navigation.
   // ══════════════════════════════════════════════════════════════
 
   if (showKnowledge) {
@@ -293,16 +336,25 @@ function TwinTabReady({ initialConfig, saveConfig }: {
   }
 
   // ══════════════════════════════════════════════════════════════
-  // GRAPH VIEW — Original NVL visualization (unchanged)
+  // GRAPH VIEW — Original NVL visualization
+  // v7.1: Updated toolbar title with twin.png + red Foundry badge
   // ══════════════════════════════════════════════════════════════
 
   return (
     <div className={styles.container}>
       {/* Toolbar */}
       <div className={styles.toolbar}>
-        <div className={styles.toolbarTitle}>
-          <svg className={styles.toolbarIcon} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="10" cy="10" r="7" /><circle cx="10" cy="10" r="3" /><circle cx="10" cy="10" r="1" fill="currentColor" /></svg>
-          Digital Twin
+        {/* v7.1: Foundry-style — icon in red box, "Twin" label outside */}
+        <div style={twinTitleWrapStyle}>
+          <div style={twinIconBoxStyle}>
+            <img
+              src="/icons/twin.png"
+              alt="Twin"
+              style={twinLogoStyle}
+              draggable={false}
+            />
+          </div>
+          <span style={twinLabelStyle}>Twin</span>
         </div>
         <div className={styles.toolbarDivider} />
 
@@ -363,7 +415,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           {isLoading && (
             <div className={styles.loadingOverlay}>
               <div className={styles.loadingSpinner} />
-              <span className={styles.loadingText}>Loading digital twin…</span>
+              <span className={styles.loadingText}>Loading twin…</span>
             </div>
           )}
           {error && !isLoading && (
@@ -374,7 +426,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           )}
           {isEmpty && (
             <div className={styles.emptyState}>
-              <div className={styles.emptyStateTitle}>Digital Twin</div>
+              <div className={styles.emptyStateTitle}>Twin</div>
               <div className={styles.emptyStateDesc}>No graph data. Run a weave to populate.</div>
             </div>
           )}

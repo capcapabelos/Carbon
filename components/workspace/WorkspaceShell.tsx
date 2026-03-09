@@ -199,7 +199,7 @@ const C: Record<string, string> = {
   settings: '#8E8E93', files: '#4FC3F7', model: '#FF6B6B',
   search: '#6366f1', notifications: '#f59e0b',
   recents: '#78909C', ciro: '#10B981',
-  twin: '#10B981',
+  twin: '#c82d2d',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -213,7 +213,7 @@ const VIEW_LABELS: Record<TabType, string> = {
   analysis: 'Analysis', workflows: 'Canvas',
   integrations: 'Data Connection', 'ai-studio': 'AI Studio',
   settings: 'Settings', files: 'Files', model: 'Model Manager',
-  twin: 'Digital Twin',
+  twin: 'Twin',
 };
 
 // ============================================================================
@@ -238,13 +238,19 @@ function ModelManagerIcon({ size = 18, style }: { size?: number; style?: React.C
   );
 }
 
-function DigitalTwinIcon({ size = 18, style }: { size?: number; style?: React.CSSProperties }) {
+function TwinIcon({ size = 18 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" style={style}>
-      <circle cx="9" cy="9" r="7" />
-      <circle cx="9" cy="9" r="4" />
-      <circle cx="9" cy="9" r="1.2" fill="currentColor" stroke="none" />
-    </svg>
+    <img
+      src="/icons/twin.png"
+      alt="Twin"
+      width={size}
+      height={size}
+      draggable={false}
+      style={{
+        objectFit: 'contain',
+        filter: 'drop-shadow(0 0 2px rgba(200, 45, 45, 0.20))',
+      }}
+    />
   );
 }
 
@@ -278,7 +284,7 @@ function RecentItemIcon({ iconType, color, size = 14 }: { iconType: RecentIconTy
   if (iconType === 'search') return <Search size={size} style={{ color }} />;
   if (iconType === 'model') return <Cuboid size={size} style={{ color }} />;
   if (iconType === 'settings') return <Settings size={size} style={{ color }} />;
-  if (iconType === 'twin') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.3"><circle cx="9" cy="9" r="6" /><circle cx="9" cy="9" r="3" /><circle cx="9" cy="9" r="1" fill={color} stroke="none" /></svg>;
+  if (iconType === 'twin') return <img src="/icons/twin.png" alt="Twin" width={size} height={size} style={{ objectFit: 'contain' }} draggable={false} />;
   return <Box size={size} style={{ color }} />;
 }
 
@@ -287,7 +293,7 @@ const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
   source: '#FF9500', object: '#06B6D4', link: '#6366f1', app: '#26A69A',
   file: '#78909C', workflow: '#BF5AF2', graph: '#06B6D4',
   search: '#6366f1', model: '#FF6B6B', settings: '#8E8E93',
-  twin: '#10B981',
+  twin: '#c82d2d',
 };
 
 function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
@@ -397,7 +403,7 @@ function ToolRail({
         <Btn icon={FolderOpen} label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} />
         <Btn label="Model Manager" active={currentView.type === 'model'} color={C.model} onClick={onOpenModel} customIcon={<ModelManagerIcon size={18} />} />
         <Btn label="Node" active={currentView.type === 'graph'} color={C.graph} onClick={onOpenGraph} customIcon={<NodeGraphIcon size={18} />} />
-        <Btn label="Digital Twin" active={currentView.type === 'twin'} color={C.twin} onClick={onOpenTwin} customIcon={<DigitalTwinIcon size={18} />} />
+        <Btn label="Twin" active={currentView.type === 'twin'} color={C.twin} onClick={onOpenTwin} customIcon={<TwinIcon size={18} />} />
         <Btn label="Canvas" active={currentView.type === 'workflows'} color={C.workflows} onClick={onOpenWorkflows} customIcon={<CanvasIcon size={18} />} />
         <Btn icon={Database} label="Data Connection" active={currentView.type === 'integrations'} color={C.integrations} onClick={onOpenIntegrations} />
         <Div /><Label text="Tools" />
@@ -570,7 +576,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openIntegrations = useCallback(() => navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' }), [navigateTo]);
   const openFiles        = useCallback(() => navigateTo({ id: 'files', type: 'files', label: 'Files' }), [navigateTo]);
   const openModel        = useCallback(() => navigateTo({ id: 'model', type: 'model', label: 'Model Manager' }), [navigateTo]);
-  const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Digital Twin' }), [navigateTo]);
+  const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Twin' }), [navigateTo]);
   const openHome = useCallback(() => {
   setCurrentView({ ...HOME_VIEW });
   setActivePanel(null);

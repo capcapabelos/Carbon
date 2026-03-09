@@ -411,7 +411,8 @@ For each object, you receive raw properties from a CSV/dataset. Your job:
 5. If a raw property matches a schema property by column_name, keep column_name as key
 6. FLATTEN NESTED JSON: If a value is a JSON array of objects, convert it into a human-readable string.
 7. DETECT COORDINATES: If properties contain lat/lon, merge them into "Coordinates" and add "_geo" key.
-8. Add a "_display" map with clean display names for UI rendering
+8. INFER COORDINATES: If the entity is inherently locatable (a place, city, building, landmark, organization with a known HQ) and no coordinates exist yet, add a "_geo" key with your best-knowledge { "lat": <number>, "lon": <number> }. Only when reasonably confident.
+9. Add a "_display" map with clean display names for UI rendering
 
 Output JSON array: [{ "id": "<object_id>", "properties": { ... cleaned ... } }]
 
@@ -1015,6 +1016,8 @@ Property schema:
 ${propertyLines}
 
 If geo_latitude and geo_longitude are in the schema, populate them with best coordinates.
+
+If an entity is inherently locatable (a place, city, building, landmark, address, organization with a known headquarters, geographic region, etc.), include a "_geo" key in its properties with your best-knowledge coordinates: { "lat": <number>, "lon": <number> }. Only do this when you are reasonably confident about the location — known places, addresses, and landmarks are good candidates. Do not guess for abstract concepts or entities without a clear physical location.
 
 ${schema.linkTypes.length > 0 ? `Relationships:\n${linkLines}` : 'No relationships defined yet.'}
 

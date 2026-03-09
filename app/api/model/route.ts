@@ -1,4 +1,10 @@
-// app/api/model/route.ts — v3.2
+// app/api/model/route.ts — v3.3
+//
+// v3.3: Neo4j-aware deletes
+//   - DELETE object_type: enqueues Neo4j cleanup with explicit deletedTypeIds
+//     so Neo4j cleans up the :ObjectType node + all extracted children
+//     regardless of FK cascade behavior in Postgres
+//   - DELETE link_type: unchanged (netSync chain handles RELATES_TO refresh)
 //
 // v3.2: Two-path sync
 //   - DELETE link_type: netSync.linkTypeDeleted(userId, sourceTypeId, targetTypeId, name)
@@ -9,6 +15,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { netSync } from '@/lib/canvas/helper/sync-triggers';
+import { enqueueNeo4jSyncJob } from '@/lib/workers/neo4j-sync';
 
 const DEFAULT_ACTIONS = ['create', 'modify', 'delete'];
 
@@ -343,10 +350,8 @@ export async function PUT(request: NextRequest) {
     const { data, error } = await supabaseAdmin.from('object_types').update(safe).eq('id', id).eq('user_id', userId).select().single();
     if (error) throw error;
 
-    // ── v3.2: Schema change → hot path updates + warm evaluation ──
     const changedSchemaFields = Object.keys(updates).filter(k => SCHEMA_CHANGE_FIELDS.has(k));
     if (changedSchemaFields.length > 0) {
-      // Build the updates object for the hot path with camelCase keys
       const hotUpdates: Record<string, string> = {};
       if (updates.name !== undefined) hotUpdates.name = updates.name;
       if (updates.plural_name !== undefined) hotUpdates.pluralName = updates.plural_name;
@@ -365,7 +370,21 @@ export async function PUT(request: NextRequest) {
 }
 
 // ============================================================================
-// DELETE — v3.2: hot path + net cleanup for object types and link types
+// DELETE — v3.3: Neo4j-aware cleanup for ObjectType deletes
+//
+// ObjectType delete flow:
+//   1. Mark net as 'deleted' (before Supabase cascade can destroy it)
+//   2. Clean Supabase (project_files, object_types with FK cascade)
+//   3. Hot path sync (netSync.objectTypeDeleted for instant state)
+//   4. Enqueue Neo4j cleanup with explicit deletedTypeIds
+//      → Neo4j removes :ObjectType + all extracted children
+//      → Works regardless of FK cascade behavior
+//
+// LinkType delete flow (unchanged):
+//   1. Delete from Supabase
+//   2. netSync.linkTypeDeleted triggers Networker → Neo4j chain
+//      → Networker updates relationship_topology for both types
+//      → Neo4j sync prunes stale RELATES_TO edges
 // ============================================================================
 
 export async function DELETE(request: NextRequest) {
@@ -377,7 +396,6 @@ export async function DELETE(request: NextRequest) {
   if (!userId || !id) return NextResponse.json({ error: 'userId and id required' }, { status: 400 });
 
   if (resource === 'link_type') {
-    // ── v3.2: Fetch link type BEFORE deleting for hot path context ──
     const { data: ltData } = await supabaseAdmin
       .from('link_types')
       .select('name, source_type_id, target_type_id')
@@ -386,7 +404,6 @@ export async function DELETE(request: NextRequest) {
     const { error } = await supabaseAdmin.from('link_types').delete().eq('id', id).eq('user_id', userId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-    // ── v3.2: Hot + Warm sync for both types ──
     if (ltData) {
       await netSync.linkTypeDeleted(userId, ltData.source_type_id, ltData.target_type_id, ltData.name);
     }
@@ -394,17 +411,45 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ success: true, deleted: id });
   }
 
+  // ── ObjectType delete ──
+
   const { data: otData } = await supabaseAdmin.from('object_types').select('id').eq('id', id).eq('user_id', userId).single();
   if (!otData) return NextResponse.json({ error: 'Object type not found' }, { status: 404 });
 
+  // v3.3 Step 1: Mark net as 'deleted' BEFORE any Supabase cascade.
+  // If the FK cascade deletes the net row, that's fine — the job data
+  // carries the deletedTypeIds independently.
+  await supabaseAdmin.from('net').delete().eq('object_type_id', id).eq('user_id', userId);
+
+  // Step 2: Clean Supabase
   await supabaseAdmin.from('project_files').delete().eq('user_id', userId).eq('type', 'object_type').filter('metadata->>objectTypeId', 'eq', id);
   await supabaseAdmin.from('project_files').delete().eq('user_id', userId).eq('type', 'object').filter('metadata->>objectTypeId', 'eq', id);
 
   const { error } = await supabaseAdmin.from('object_types').delete().eq('id', id).eq('user_id', userId);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  // ── v3.2: Hot path + net cleanup + Neo4j prune ──
+  // Step 3: Hot path sync (existing behavior)
   await netSync.objectTypeDeleted(userId, id);
+
+  // v3.3 Step 4: Enqueue Neo4j cleanup with explicit ID.
+  // The ID is in the job data (Redis), not dependent on the net row
+  // surviving Postgres FK cascades. Neo4j will clean up:
+  //   - :ObjectType node
+  //   - All :Segment, :Property, :LinkPattern, :Anomaly, :CrossBridge, :DataSource children
+  //   - All OWNS, RELATES_TO, REPRESENTS edges
+  //   - Associated :Net node
+  try {
+    if (process.env.NEO4J_URI) {
+      await enqueueNeo4jSyncJob({
+        userId,
+        triggerType: 'type_deleted',
+        deletedTypeIds: [id],
+      });
+    }
+  } catch (syncErr: any) {
+    // Non-fatal: Neo4j cleanup will happen on next sync
+    console.warn(`[Model API] Neo4j cleanup enqueue failed for ${id}:`, syncErr.message);
+  }
 
   return NextResponse.json({ success: true, deleted: id });
 }
