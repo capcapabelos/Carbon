@@ -1,49 +1,29 @@
 // lib/neo4j/twin-graph-download.ts
 // ═══════════════════════════════════════════════════════════════════
-// Twin Graph Download v3.0 — CONSOLIDATED QUERIES + PAGINATION SUPPORT
+// Twin Graph Download v4.0 — REAL TWIN: Instances + Links
 // ═══════════════════════════════════════════════════════════════════
 //
-// v3.0 CHANGES (from v2.1):
+// v4.0 CHANGES (from v3.0):
 // ─────────────────────────────────────────────────────────────────
-// REMOVED:
-//   - 5 sequential queries (backbone, extracted, segments, pulses, excluded)
-//     → 2 consolidated queries (all nodes + edges)
-//   - Edge query with IN $ids for ALL neoIds (O(n) scan)
-//     → edges fetched inline with nodes via pattern matching
-//   - Unbounded full download as only option
-//     → optional typeIds[] param for paginated downloads
-//   - serializeProperties called per-node after collection
-//     → serialization integrated into node processing (single pass)
-//
 // ADDED:
-//   - downloadTwinGraph(userId, typeIds?) — optional scoping
-//     When typeIds provided: only ObjectTypes in that set + their
-//     directly connected extracted nodes + edges. For pagination.
-//     When omitted: full download (backward compatible).
-//   - Consolidated node query: single UNION ALL fetches all tiers
-//   - Consolidated edge query: fetches edges only between included nodes
-//     using collected neoIds from the node query (single roundtrip)
-//   - Size guard: if total nodes > MAX_DOWNLOAD_NODES, truncates
-//     extracted layer and warns in response
-//   - Edge batching: if neoIds > 500, splits edge query into batches
+//   - includeInstances option: when true, downloads :Object nodes
+//     and [:LINKED_TO] / [:INSTANCE_OF] edges alongside the schema graph.
+//   - Tier 3 in node UNION ALL: :Object nodes, optionally scoped by typeIds.
+//     Limited to MAX_INSTANCES_PER_TYPE per ObjectType to avoid
+//     downloading 50K nodes for visualization.
+//   - Edge query includes LINKED_TO and INSTANCE_OF rel types.
+//   - generateNodeId / generateDisplayName extended for :Object label.
+//   - TwinGraphDownload now includes instanceNodeCount in response.
+//   - Options interface: TwinGraphOptions { typeIds?, includeInstances? }
 //
 // UNCHANGED:
-//   - TwinGraphDownload interface (backward compatible)
-//   - Node ID generation, display name generation
-//   - serializeNeo4jValue recursive converter
-//   - serializeProperties helper
-//   - All type definitions
+//   - Tiers 1-2 (ObjectType, Net, Canvas, Lens, extracted nodes)
+//   - Consolidation strategy (UNION ALL + batched edges)
+//   - Size guard, serialization, ID generation for all other labels
+//   - Edge batching, EXCLUDED_REL_TYPES
+//   - Backward compatible: omitting includeInstances = v3.0 behavior
 //
-// BOTTLENECKS RESOLVED:
-//   B98 — 5 sequential queries → 2 (nodes + edges)
-//   B99 — IN $ids with all neoIds → batched edge queries of 500
-//   B100 — Full graph in one response → typeIds scoping + size guard
-//   B101 — serializeProperties per node → same but now single pass
-//          (serialization cost is inherent; reduced by processing fewer nodes)
-//
-// QUERY COUNT:
-//   v2.1: 5 node queries + 1 edge query + 1 count = 7 roundtrips
-//   v3.0: 1 node query + 1-N edge queries (batched) = 2-3 roundtrips
+// v3.0 (retained): Consolidated queries, pagination support, size guard
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -74,11 +54,21 @@ export interface TwinGraphDownload {
   edges: TwinGraphEdge[];
   nodeCount: number;
   edgeCount: number;
+  /** v4.0: How many of nodeCount are :Object instance nodes */
+  instanceNodeCount: number;
   labelCounts: Record<string, number>;
   relTypeCounts: Record<string, number>;
   excludedCount: number;
   truncated: boolean;
   downloadedAt: string;
+}
+
+/** v4.0: Options for downloadTwinGraph */
+export interface TwinGraphOptions {
+  /** Scope to specific ObjectType IDs (for pagination) */
+  typeIds?: string[];
+  /** Include :Object instance nodes and LINKED_TO edges */
+  includeInstances?: boolean;
 }
 
 // ============================================================================
@@ -92,15 +82,23 @@ const CFG = {
   /** Max total nodes before truncating extracted layer */
   MAX_DOWNLOAD_NODES: 2_000,
 
-  /** Max neoIds per edge query batch (avoid huge IN arrays) */
+  /** Max neoIds per edge query batch */
   EDGE_BATCH_SIZE: 500,
+
+  /** v4.0: Max :Object instances per ObjectType in download.
+   *  Prevents downloading 50K contacts for a graph visualization.
+   *  Top instances by degree are prioritized. */
+  MAX_INSTANCES_PER_TYPE: 50,
+
+  /** v4.0: Absolute max instance nodes in a single download */
+  MAX_TOTAL_INSTANCES: 500,
 
   /** Relationship types to exclude from download */
   EXCLUDED_REL_TYPES: ['COMPOSES_WITH', 'POWERED_BY', 'HAS_NODE', 'HAS_ACTION', 'HAS_SIGNATURE'],
 };
 
 // ============================================================================
-// NEO4J TYPE SERIALIZATION (unchanged from v2.1)
+// NEO4J TYPE SERIALIZATION (unchanged from v3.0)
 // ============================================================================
 
 function serializeNeo4jValue(val: any): any {
@@ -170,7 +168,7 @@ function serializeProperties(props: Record<string, any>): Record<string, any> {
 }
 
 // ============================================================================
-// NODE ID + DISPLAY NAME (unchanged)
+// NODE ID + DISPLAY NAME — v4.0: Extended for :Object
 // ============================================================================
 
 function generateNodeId(labels: string[], props: Record<string, any>): string {
@@ -179,6 +177,8 @@ function generateNodeId(labels: string[], props: Record<string, any>): string {
       labels.includes('CanvasPulse') || labels.includes('Lens'))) {
     return props.id;
   }
+  // v4.0: Object instances use their Supabase UUID
+  if (labels.includes('Object') && props.id)   return `obj:${props.id}`;
   if (labels.includes('Segment'))     return `seg:${props.parentTypeId || ''}:${props.slug || props.name || ''}`;
   if (labels.includes('Property'))    return `prop:${props.parentTypeId || ''}:${props.name || ''}`;
   if (labels.includes('LinkPattern')) return `lp:${props.sourceTypeId || ''}:${props.linkName || ''}`;
@@ -191,6 +191,7 @@ function generateNodeId(labels: string[], props: Record<string, any>): string {
 function generateDisplayName(labels: string[], props: Record<string, any>): string {
   if (labels.includes('User'))        return 'User';
   if (labels.includes('ObjectType'))  return props.name || 'ObjectType';
+  if (labels.includes('Object'))      return props.name || 'Instance';  // v4.0
   if (labels.includes('Net'))         return `Net: ${(props.objectTypeId || '').slice(0, 8)}`;
   if (labels.includes('Canvas'))      return props.name || 'Canvas';
   if (labels.includes('CanvasPulse')) return `Pulse`;
@@ -204,40 +205,45 @@ function generateDisplayName(labels: string[], props: Record<string, any>): stri
 }
 
 // ============================================================================
-// MAIN DOWNLOAD — v3.0: Consolidated queries + optional scoping
+// MAIN DOWNLOAD — v4.0: +includeInstances
 // ============================================================================
 
 /**
  * Download the twin graph for visualization.
  *
  * @param userId — user whose twin to download
- * @param typeIds — optional: only include these ObjectTypes and their
- *   directly connected extracted nodes. Used by paginated twin-graph.
- *   When omitted, downloads the full graph (backward compatible).
+ * @param typeIdsOrOptions — backward compatible:
+ *   - string[] → typeIds only (v3.0 compat)
+ *   - TwinGraphOptions → full options (v4.0)
+ *   - undefined → full download
  */
 export async function downloadTwinGraph(
   userId: string,
-  typeIds?: string[],
+  typeIdsOrOptions?: string[] | TwinGraphOptions,
 ): Promise<TwinGraphDownload> {
 
+  // ── Parse options (backward compatible) ──
+  let typeIds: string[] | undefined;
+  let includeInstances = false;
+
+  if (Array.isArray(typeIdsOrOptions)) {
+    typeIds = typeIdsOrOptions;
+  } else if (typeIdsOrOptions && typeof typeIdsOrOptions === 'object') {
+    typeIds = typeIdsOrOptions.typeIds;
+    includeInstances = typeIdsOrOptions.includeInstances ?? false;
+  }
+
   const isScoped = typeIds && typeIds.length > 0;
-
-  // ══════════════════════════════════════════════════════════════════
-  // QUERY 1: ALL NODES — Single consolidated UNION ALL
-  //
-  // v2.1: 5 separate queries (backbone, extracted, segments, pulses, count)
-  // v3.0: 1 query with UNION ALL, optional WHERE filter on typeIds
-  // ══════════════════════════════════════════════════════════════════
-
-  const scopeFilter = isScoped
-    ? `AND n.id IN $typeIds`
-    : '';
 
   const extractedScopeFilter = isScoped
     ? `AND (n.parentTypeId IN $typeIds OR n.sourceTypeId IN $typeIds)`
     : '';
 
-  const nodeQuery = `
+  // ══════════════════════════════════════════════════════════════════
+  // QUERY 1: ALL NODES — Tiers 1-2 + optional Tier 3 (instances)
+  // ══════════════════════════════════════════════════════════════════
+
+  let nodeQuery = `
     // Tier 1: User node
     MATCH (n:User {id: $userId})
     RETURN labels(n) AS labels, properties(n) AS props, id(n) AS neoId
@@ -294,9 +300,27 @@ export async function downloadTwinGraph(
     RETURN pulse.labels AS labels, pulse.props AS props, pulse.neoId AS neoId
   `;
 
+  // ── v4.0: Tier 3 — Object instances (optional) ──
+  if (includeInstances) {
+    nodeQuery += `
+
+    UNION ALL
+
+    // Tier 3: Object instances (top N per type by degree, capped globally)
+    MATCH (o:Object {userId: $userId})
+    ${isScoped ? 'WHERE o.objectTypeId IN $typeIds' : ''}
+    WITH o, o.objectTypeId AS otId
+    ORDER BY COALESCE(o.degree, 0) DESC
+    WITH otId, collect({labels: labels(o), props: properties(o), neoId: id(o)}) AS instances
+    UNWIND instances[0..$instanceLimit] AS inst
+    RETURN inst.labels AS labels, inst.props AS props, inst.neoId AS neoId
+    `;
+  }
+
   const nodeParams: Record<string, any> = {
     userId,
     segLimit: CFG.MAX_SEGMENTS_PER_TYPE,
+    instanceLimit: CFG.MAX_INSTANCES_PER_TYPE,
     ...(isScoped ? { typeIds } : {}),
   };
 
@@ -308,14 +332,26 @@ export async function downloadTwinGraph(
   const nodeMap = new Map<number, TwinGraphNode>();
   const neoIdToNodeId = new Map<number, string>();
   let truncated = false;
+  let instanceNodeCount = 0;
+  let instanceNodesSeen = 0;
 
   for (const raw of allRawNodes) {
     const neoId = toPlainNum(raw.neoId);
     if (nodeMap.has(neoId)) continue;
 
+    const isInstance = raw.labels.includes('Object');
+
+    // v4.0: Global instance cap
+    if (isInstance) {
+      instanceNodesSeen++;
+      if (instanceNodesSeen > CFG.MAX_TOTAL_INSTANCES) {
+        truncated = true;
+        continue;
+      }
+    }
+
     // Size guard: if we exceed MAX_DOWNLOAD_NODES, stop adding extracted nodes
     if (nodeMap.size >= CFG.MAX_DOWNLOAD_NODES) {
-      // Only truncate extracted layer — keep backbone
       const isBackbone = raw.labels.some(l =>
         ['User', 'ObjectType', 'Net', 'Canvas', 'Lens'].includes(l));
       if (!isBackbone) {
@@ -332,6 +368,12 @@ export async function downloadTwinGraph(
 
     const { _neoId, ...clientProps } = cleanProps;
 
+    // v4.0: Strip heavy properties from Object nodes for lighter download
+    if (isInstance) {
+      delete clientProps.propertiesJson;  // Full properties JSON is too heavy for graph viz
+      instanceNodeCount++;
+    }
+
     neoIdToNodeId.set(neoId, nodeId);
     nodeMap.set(neoId, {
       nodeId,
@@ -343,11 +385,7 @@ export async function downloadTwinGraph(
   }
 
   // ══════════════════════════════════════════════════════════════════
-  // QUERY 2: EDGES — Batched to avoid huge IN arrays
-  //
-  // v2.1: MATCH (a)-[r]->(b) WHERE id(a) IN $allIds AND id(b) IN $allIds
-  //       With 1000+ nodes, $allIds is a massive array → scan
-  // v3.0: Split into batches of EDGE_BATCH_SIZE neoIds
+  // QUERY 2: EDGES — Batched, v4.0: +LINKED_TO, +INSTANCE_OF
   // ══════════════════════════════════════════════════════════════════
 
   const includedNeoIds = Array.from(nodeMap.keys());
@@ -355,10 +393,8 @@ export async function downloadTwinGraph(
   const edgeSeen = new Set<string>();
 
   if (includedNeoIds.length > 0) {
-    // Build excluded rel types string for query
     const excludedTypes = CFG.EXCLUDED_REL_TYPES;
 
-    // Batch edge queries
     for (let i = 0; i < includedNeoIds.length; i += CFG.EDGE_BATCH_SIZE) {
       const batchIds = includedNeoIds.slice(i, i + CFG.EDGE_BATCH_SIZE);
 
@@ -410,7 +446,6 @@ export async function downloadTwinGraph(
     relTypeCounts[edge.relType] = (relTypeCounts[edge.relType] || 0) + 1;
   }
 
-  // Excluded count: total raw nodes received minus what we included
   const excludedCount = allRawNodes.length - nodeMap.size;
 
   return {
@@ -418,6 +453,7 @@ export async function downloadTwinGraph(
     edges,
     nodeCount: nodes.length,
     edgeCount: edges.length,
+    instanceNodeCount,
     labelCounts,
     relTypeCounts,
     excludedCount: Math.max(0, excludedCount),

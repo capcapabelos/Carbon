@@ -1,14 +1,13 @@
 // components/workspace/tabs/twin/folders/TwinKnowledgeView.tsx
 // ═══════════════════════════════════════════════════════════════════
-// Twin Knowledge View v4.2 — Live Scaffold Sync
+// Twin Knowledge View v4.3 — Charts in Knowledge Sections
+//
+// v4.3: SectionRenderer handles 'chart' ContentSections from the
+//       twin-scaffolder. buildSections maps type='chart' to the new
+//       section type. ChartRenderer (same component used by CiroChat)
+//       renders interactive Recharts visualizations inline in snippets.
 //
 // v4.2: Scaffold-aware polling replaces warmStatus dependency.
-//       - Existing data loads INSTANTLY on mount (last scaffold)
-//       - Heartbeat polls every 20s while view is open
-//       - Detects scaffold completion via twin_gen change
-//       - Auto-stops when fresh data arrives or after 3 minutes
-//       - warmStatus only used for visual indicator, not for data
-//
 // v4.1: Sidebar shows recent chats when chatMode is active.
 // v4.0: Ciro chat is LIVE. Floating input works.
 // v3.1: Auto-refresh when twin pipeline completes.
@@ -20,6 +19,8 @@ import { useAuth } from '@clerk/nextjs';
 import { useTwinKnowledge, type KnowledgeItem, type KnowledgeTree } from '../hooks/useTwinKnowledge';
 import { useCiroChat } from '../hooks/useCiroChat';
 import MermaidDiagram from './MermaidDiagram';
+import ChartRenderer from './utils/ChartRenderer';
+import type { ChartSpec } from './utils/ChartRenderer';
 import CiroChat from '../chat/CiroChat';
 import s from './twinKnowledge.module.css';
 import c from '../chat/ciroChat.module.css';
@@ -31,7 +32,7 @@ import c from '../chat/ciroChat.module.css';
 interface SnippetSection {
   id: string;
   title: string;
-  type: 'text' | 'metrics' | 'schema' | 'segments' | 'connections' | 'health_bar' | 'diagram' | 'table';
+  type: 'text' | 'metrics' | 'schema' | 'segments' | 'connections' | 'health_bar' | 'diagram' | 'table' | 'chart';
   content: any;
 }
 
@@ -44,11 +45,14 @@ function buildSections(item: KnowledgeItem): SnippetSection[] {
       type: sec.type === 'prose' ? 'text'
            : sec.type === 'diagram' ? 'diagram'
            : sec.type === 'table' ? 'table'
+           : sec.type === 'chart' ? 'chart'
            : sec.type === 'keyvalue' ? 'schema'
            : sec.type === 'list' ? 'text'
            : 'text',
       content: sec.type === 'table'
         ? { headers: sec.headers || [], rows: sec.tableRows || [] }
+        : sec.type === 'chart'
+        ? sec.chartSpec
         : (sec.body || sec.items?.join('\n') || ''),
     }));
   }
@@ -58,7 +62,7 @@ function buildSections(item: KnowledgeItem): SnippetSection[] {
   }
   if (meta.focusEntities && meta.focusEntities.length > 0) {
     sections.push({ id: 'focus', title: 'Focus', type: 'text', content: meta.focusEntities.join(', ') });
-}
+  }
   if (sections.length === 0) {
     sections.push({ id: 'default', title: 'Summary', type: 'text', content: meta.reason || 'This snippet will be populated when the twin pipeline runs.' });
   }
@@ -156,26 +160,6 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
 
   // ════════════════════════════════════════════════════════════
   // SCAFFOLD-AWARE LIVE SYNC
-  //
-  // TWO MECHANISMS work together:
-  //
-  // 1. HEARTBEAT (always runs while view is open)
-  //    Polls project_files every 20s. Catches scaffold completions
-  //    regardless of warmStatus timing. Lightweight — just reads
-  //    existing Supabase rows. Auto-stops after detecting fresh
-  //    data or after 3 minutes.
-  //
-  // 2. FAST POLL (runs when pipeline is active)
-  //    When warmStatus='enriching' or 'done', polls faster (12s)
-  //    to catch the scaffold sooner. Supplements the heartbeat.
-  //
-  // Both detect freshness via twin_gen — the timestamp the scaffold
-  // writes to every project_file it touches. When twin_gen increases,
-  // data is fresh and polling stops.
-  //
-  // INITIAL LOAD: useTwinKnowledge.fetchAll runs on mount and loads
-  // existing data from project_files INSTANTLY. The user sees the
-  // last scaffold's content immediately — no waiting.
   // ════════════════════════════════════════════════════════════
 
   const baselineGenRef = useRef<number>(0);
@@ -184,72 +168,43 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
   const fastPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const fastPollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Capture baseline twin_gen from initial load
   useEffect(() => {
     if (knowledge.maxTwinGen > 0 && baselineGenRef.current === 0) {
       baselineGenRef.current = knowledge.maxTwinGen;
     }
   }, [knowledge.maxTwinGen]);
 
-  // ── Detect scaffold completion: twin_gen increased ──
-  // This effect fires for BOTH heartbeat and fast poll refetches.
-  // When scaffold writes new data, twin_gen jumps → we stop all polling.
   useEffect(() => {
     if (baselineGenRef.current > 0 && knowledge.maxTwinGen > baselineGenRef.current) {
-      // Fresh data arrived — stop all polling
       if (heartbeatRef.current) { clearInterval(heartbeatRef.current); heartbeatRef.current = null; }
       if (heartbeatTimeoutRef.current) { clearTimeout(heartbeatTimeoutRef.current); heartbeatTimeoutRef.current = null; }
       if (fastPollRef.current) { clearInterval(fastPollRef.current); fastPollRef.current = null; }
       if (fastPollTimeoutRef.current) { clearTimeout(fastPollTimeoutRef.current); fastPollTimeoutRef.current = null; }
-
-      // Update baseline for next cycle
       baselineGenRef.current = knowledge.maxTwinGen;
-
-      // Visual feedback
       setJustRefreshed(true);
       setTimeout(() => setJustRefreshed(false), 3000);
     }
   }, [knowledge.maxTwinGen]);
 
-  // ── HEARTBEAT: Always-on background poll while view is mounted ──
-  // Catches scaffold completions that happen at any time, including
-  // cases where warmStatus already transitioned to 'idle' before
-  // the user opened Knowledge view.
   useEffect(() => {
     if (!userId || !projectId) return;
-
-    // Start heartbeat — polls every 20s
-    heartbeatRef.current = setInterval(() => {
-      knowledge.refetch();
-    }, 20_000);
-
-    // Safety: stop after 3 minutes to avoid infinite polling
+    heartbeatRef.current = setInterval(() => { knowledge.refetch(); }, 20_000);
     heartbeatTimeoutRef.current = setTimeout(() => {
       if (heartbeatRef.current) { clearInterval(heartbeatRef.current); heartbeatRef.current = null; }
     }, 180_000);
-
     return () => {
       if (heartbeatRef.current) { clearInterval(heartbeatRef.current); heartbeatRef.current = null; }
       if (heartbeatTimeoutRef.current) { clearTimeout(heartbeatTimeoutRef.current); heartbeatTimeoutRef.current = null; }
     };
   }, [userId, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── FAST POLL: Accelerated polling when pipeline is active ──
-  // warmStatus='enriching' or 'done' means the pipeline is running.
-  // Poll faster (12s) to catch the scaffold sooner.
   useEffect(() => {
     if (warmStatus !== 'enriching' && warmStatus !== 'done') return;
-    if (fastPollRef.current) return; // Already fast-polling
-
-    fastPollRef.current = setInterval(() => {
-      knowledge.refetch();
-    }, 12_000);
-
-    // Safety: stop fast poll after 3 minutes
+    if (fastPollRef.current) return;
+    fastPollRef.current = setInterval(() => { knowledge.refetch(); }, 12_000);
     fastPollTimeoutRef.current = setTimeout(() => {
       if (fastPollRef.current) { clearInterval(fastPollRef.current); fastPollRef.current = null; }
     }, 180_000);
-
     return () => {
       if (fastPollRef.current) { clearInterval(fastPollRef.current); fastPollRef.current = null; }
       if (fastPollTimeoutRef.current) { clearTimeout(fastPollTimeoutRef.current); fastPollTimeoutRef.current = null; }
@@ -275,7 +230,6 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
     }
   }, [scaffolding, knowledge, projectId]);
 
-  // Auto-expand first folder + select first snippet on initial load
   useEffect(() => {
     if (tree.length > 0 && expandedFolders.size === 0) {
       setExpandedFolders(new Set([tree[0].id]));
@@ -285,7 +239,6 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
     }
   }, [tree]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Auto-expand new folders that appear after scaffold
   useEffect(() => {
     if (tree.length > prevTreeLenRef.current && prevTreeLenRef.current > 0) {
       const newIds = tree.filter(f => !expandedFolders.has(f.id)).map(f => f.id);
@@ -366,11 +319,7 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
           )}
         </div>
 
-        {/* ════════════════════════════════════════════════════════
-            SIDEBAR CONTENT: Recent Chats (chat mode) OR Snippet Tree
-            ════════════════════════════════════════════════════════ */}
         {chatMode ? (
-          /* ── RECENT CHATS SIDEBAR ── */
           <div className={s.treeContainer}>
             <div className={c.recentChatsHeader}>
               <span>Recent</span>
@@ -394,10 +343,7 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
               <button
                 key={rc.id}
                 className={`${c.chatItem} ${rc.id === chat.chatId ? c.chatItemActive : ''}`}
-                onClick={() => {
-                  chat.resumeChat(rc.id);
-                  setChatMode(true);
-                }}
+                onClick={() => { chat.resumeChat(rc.id); setChatMode(true); }}
               >
                 <span className={c.chatItemTitle}>{rc.title || 'Untitled chat'}</span>
                 <span className={c.chatItemMeta}>
@@ -407,7 +353,6 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
               </button>
             ))}
 
-            {/* Link back to Knowledge tree */}
             <div style={{ padding: '12px', borderTop: '1px solid var(--ws-border)', marginTop: 8 }}>
               <button
                 className={c.newChatBtn}
@@ -422,7 +367,6 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
             </div>
           </div>
         ) : (
-          /* ── SNIPPET TREE SIDEBAR ── */
           <>
             <div className={s.searchWrap}>
               <svg className={s.searchIcon} width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -549,7 +493,6 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
               )}
             </div>
 
-            {/* Functional floating input */}
             {activeSnippet && (
               <div className={s.floatingInput}>
                 <div className={s.floatingInputInner}>
@@ -626,6 +569,17 @@ function SectionRenderer({ section }: { section: SnippetSection }) {
   switch (section.type) {
     case 'text': return <p className={s.bodyText}>{section.content}</p>;
     case 'diagram': return <MermaidDiagram chart={section.content} title={section.title} />;
+
+    case 'chart': {
+      const spec = section.content as ChartSpec | null;
+      if (!spec || !spec.type || !spec.data) return null;
+      return (
+        <div className={s.knowledgeChartSection}>
+          <ChartRenderer spec={spec} showTable={true} styles={s} />
+        </div>
+      );
+    }
+
     case 'table': {
       const { headers, rows } = section.content as { headers: string[]; rows: string[][] };
       if (!headers?.length || !rows?.length) return null;

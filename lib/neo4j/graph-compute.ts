@@ -1,27 +1,45 @@
 // lib/neo4j/graph-compute.ts
 // ═══════════════════════════════════════════════════════════════════
-// Graph Compute Engine v1.0 — Core Metrics & Algorithms
+// Graph Compute Engine v2.0 — Type + Instance Metrics
 // ═══════════════════════════════════════════════════════════════════
 //
-// Pure Cypher algorithms that compute properties directly on Neo4j
-// nodes. No AI, no GDS plugin, no external dependencies.
-// Compatible with any Neo4j Aura tier.
+// v2.0 CHANGES (from v1.0):
+// ─────────────────────────────────────────────────────────────────────
+// ADDED:
+//   - Instance-level compute on :Object nodes via [:LINKED_TO]:
+//     8.  Instance Degree       → degree, hubScore on :Object
+//     9.  Instance Communities  → communityId on :Object (LP)
+//     10. Instance PageRank     → pageRank on :Object (iterative Cypher)
+//     11. Instance Aggregates   → roll up :Object metrics to :ObjectType
+//         (avgInstanceDegree, maxInstanceDegree, instanceCommunityCount,
+//          avgInstancePageRank, realLinkCount, instanceCount)
 //
-// ALGORITHMS:
+//   - Graph Vitals (step 7) extended with instance-level counts:
+//     vitalInstanceCount, vitalRealLinkCount on :User
 //
-//   1. Degree Centrality       → hubScore on :ObjectType
-//   2. Community Detection     → communityId on :ObjectType (Label Propagation)
-//   3. Bridge Detection        → bridgeScore on :ObjectType
-//   4. Health Propagation      → healthScore on :ObjectType (weighted cascade)
-//   5. Influence Scoring       → influenceScore on :ObjectType
-//   6. Risk Scoring            → riskScore on :ObjectType
-//   7. Graph Vitals            → global metrics on :User node
+//   - computeAllMetrics now returns instanceDegree, instanceCommunities,
+//     instancePageRank, instanceAggregates in result.
 //
-// All computed properties are written directly to nodes.
-// Subsequent queries can filter/sort by these properties natively.
+//   - Instance compute is SAFE when zero :Object nodes exist —
+//     all queries return 0 gracefully.
 //
-// USAGE:
-//   await computeAllMetrics(userId);  // runs all 7 in sequence
+// UNCHANGED:
+//   - Steps 1–6 (type-level) are identical to v1.0
+//   - All type-level properties preserved
+//   - Zero AI, zero GDS, pure Cypher
+//
+// EXECUTION ORDER:
+//   1. Degree Centrality       (ObjectType)
+//   2. Community Detection     (ObjectType)
+//   3. Bridge Detection        (ObjectType)
+//   4. Health Propagation      (ObjectType)
+//   5. Influence Scoring       (ObjectType)
+//   6. Risk Scoring            (ObjectType)
+//   7. Graph Vitals            (User — includes instance counts)
+//   8. Instance Degree         (Object)
+//   9. Instance Communities    (Object)
+//   10. Instance PageRank      (Object)
+//   11. Instance Aggregates    (Object → ObjectType rollup)
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -40,8 +58,30 @@ export interface ComputeResult {
   influenceScored: number;     // nodes with influence scores
   riskScored: number;          // nodes with risk scores
   graphVitals: boolean;        // vitals persisted on User
+  /** v2.0: Instance-level metrics */
+  instanceDegree: number;      // Object nodes scored
+  instanceCommunities: number; // distinct instance communities
+  instancePageRank: number;    // Object nodes with pageRank
+  instanceAggregates: number;  // ObjectTypes with aggregated instance metrics
   durationMs: number;
 }
+
+// ============================================================================
+// CONFIG
+// ============================================================================
+
+const INSTANCE_CFG = {
+  /** Max LP iterations for instance-level community detection */
+  LP_MAX_ITERATIONS: 8,
+  /** Max PageRank iterations */
+  PR_MAX_ITERATIONS: 20,
+  /** PageRank damping factor */
+  PR_DAMPING: 0.85,
+  /** PageRank convergence threshold */
+  PR_TOLERANCE: 0.001,
+  /** Skip instance compute if more than this many Objects (perf guard) */
+  MAX_INSTANCE_COMPUTE: 50_000,
+};
 
 // ============================================================================
 // MAIN ENTRY: RUN ALL METRICS
@@ -52,8 +92,13 @@ export async function computeAllMetrics(userId: string): Promise<ComputeResult> 
   const result: ComputeResult = {
     degreeCentrality: 0, communities: 0, bridges: 0,
     healthPropagation: 0, influenceScored: 0, riskScored: 0,
-    graphVitals: false, durationMs: 0,
+    graphVitals: false,
+    instanceDegree: 0, instanceCommunities: 0,
+    instancePageRank: 0, instanceAggregates: 0,
+    durationMs: 0,
   };
+
+  // ══════════ TYPE-LEVEL (steps 1–6, unchanged) ══════════
 
   // ── 1. Degree Centrality ──
   result.degreeCentrality = await computeDegreeCentrality(userId);
@@ -73,7 +118,33 @@ export async function computeAllMetrics(userId: string): Promise<ComputeResult> 
   // ── 6. Risk Scoring ──
   result.riskScored = await computeRiskScores(userId);
 
-  // ── 7. Graph Vitals ──
+  // ══════════ INSTANCE-LEVEL (steps 8–11, v2.0) ══════════
+
+  const instanceCount = await countInstances(userId);
+
+  if (instanceCount > 0 && instanceCount <= INSTANCE_CFG.MAX_INSTANCE_COMPUTE) {
+    workerLogger.info({ userId, instanceCount },
+      '📐 [Compute] Running instance-level metrics');
+
+    // ── 8. Instance Degree ──
+    result.instanceDegree = await computeInstanceDegree(userId);
+
+    // ── 9. Instance Communities ──
+    result.instanceCommunities = await computeInstanceCommunities(userId);
+
+    // ── 10. Instance PageRank ──
+    result.instancePageRank = await computeInstancePageRank(userId);
+
+    // ── 11. Instance Aggregates → ObjectType rollup ──
+    result.instanceAggregates = await computeInstanceAggregates(userId);
+  } else if (instanceCount > INSTANCE_CFG.MAX_INSTANCE_COMPUTE) {
+    workerLogger.warn({ userId, instanceCount, max: INSTANCE_CFG.MAX_INSTANCE_COMPUTE },
+      '⚠️ [Compute] Skipping instance-level metrics (too many objects)');
+    // Still compute aggregates (counts only, no graph algos)
+    result.instanceAggregates = await computeInstanceAggregates(userId);
+  }
+
+  // ── 7. Graph Vitals (runs last to capture instance metrics) ──
   result.graphVitals = await computeGraphVitals(userId);
 
   result.durationMs = Date.now() - t0;
@@ -82,22 +153,29 @@ export async function computeAllMetrics(userId: string): Promise<ComputeResult> 
 }
 
 // ============================================================================
-// 1. DEGREE CENTRALITY
+// INSTANCE COUNT HELPER
 // ============================================================================
-//
-// Counts ALL connections per ObjectType (backbone + extracted layer).
-// Normalized to 0-1 range relative to the most connected node.
-//
-// hubScore: How central is this type in the overall graph?
-// A type with many segments, link patterns, cross-bridges, and
-// RELATES_TO connections scores high.
+
+async function countInstances(userId: string): Promise<number> {
+  const session = getNeo4jSession('READ');
+  try {
+    const result = await session.run(
+      `MATCH (o:Object {userId: $userId}) RETURN count(o) AS cnt`,
+      { userId },
+    );
+    return toNum(result.records[0]?.get('cnt'));
+  } finally {
+    await session.close();
+  }
+}
+
+// ============================================================================
+// 1. DEGREE CENTRALITY (unchanged)
+// ============================================================================
 
 async function computeDegreeCentrality(userId: string): Promise<number> {
   const session = getNeo4jSession('WRITE');
   try {
-    // Count all relationships touching each ObjectType
-    // This includes: OWNS, RELATES_TO, SEGMENT_OF, PROPERTY_OF,
-    // LINKS, ANOMALY_IN, BRIDGES, FEEDS, REPRESENTS
     const result = await session.run(
       `MATCH (ot:ObjectType {userId: $userId})
        OPTIONAL MATCH (ot)-[r]-()
@@ -120,52 +198,25 @@ async function computeDegreeCentrality(userId: string): Promise<number> {
 }
 
 // ============================================================================
-// 2. COMMUNITY DETECTION — Label Propagation (Pure Cypher)
+// 2. COMMUNITY DETECTION — Label Propagation (unchanged)
 // ============================================================================
-//
-// Iterative Label Propagation implemented in pure Cypher.
-// Each ObjectType starts with its own id as communityId.
-// Each iteration, every node adopts the most frequent communityId
-// among its neighbors (weighted by relationship strength).
-// Converges when no more changes happen, or after MAX_ITERATIONS.
-//
-// This is the same algorithm used by Neo4j GDS, implemented without GDS.
-//
-// Communities are detected across the FULL graph topology:
-// ObjectType-to-ObjectType via RELATES_TO, and via shared extracted
-// nodes (two types connected to the same CrossBridge or LinkPattern
-// end up in the same community).
 
 const LP_MAX_ITERATIONS = 10;
 
 async function computeCommunities(userId: string): Promise<number> {
   const session = getNeo4jSession('WRITE');
   try {
-    // ── Initialize: each node = its own community ──
     await session.run(
       `MATCH (ot:ObjectType {userId: $userId})
        SET ot.communityId = ot.id`,
       { userId },
     );
 
-    // ── Iterate Label Propagation ──
     let changed = true;
     let iteration = 0;
 
     while (changed && iteration < LP_MAX_ITERATIONS) {
       iteration++;
-
-      // For each ObjectType, find the most common communityId
-      // among its RELATES_TO neighbors and shared-node neighbors.
-      //
-      // Neighbor via RELATES_TO (direct backbone link)
-      // Neighbor via shared extracted nodes:
-      //   (ot1)<-[:LINKS]-(lp)-[:LINKS]->(ot2) = same LinkPattern
-      //   (ot1)<-[:BRIDGES]-(cb)-[:BRIDGES]->(ot2) = same CrossBridge
-      //
-      // We collect all neighbor communityIds, count occurrences,
-      // and pick the most frequent. On tie, pick lexicographically smallest
-      // (deterministic convergence).
 
       const iterResult = await session.run(
         `MATCH (ot:ObjectType {userId: $userId})
@@ -181,17 +232,14 @@ async function computeCommunities(userId: string): Promise<number> {
          OPTIONAL MATCH (ot)<-[:BRIDGES]-(cb:CrossBridge {userId: $userId})-[:BRIDGES]->(cb_neighbor:ObjectType {userId: $userId})
          WHERE cb_neighbor <> ot
 
-         // Collect all neighbor community IDs
          WITH ot,
               collect(neighbor.communityId) +
               collect(lp_neighbor.communityId) +
               collect(cb_neighbor.communityId) AS allNeighborCommunities
 
-         // Filter nulls and empty
          WITH ot, [c IN allNeighborCommunities WHERE c IS NOT NULL] AS communities
          WHERE size(communities) > 0
 
-         // Find most frequent community
          UNWIND communities AS comm
          WITH ot, comm, count(comm) AS freq
          ORDER BY freq DESC, comm ASC
@@ -210,7 +258,6 @@ async function computeCommunities(userId: string): Promise<number> {
         `📐 [Compute] LP iteration ${iteration}: ${changes} changes`);
     }
 
-    // ── Count distinct communities ──
     const commResult = await session.run(
       `MATCH (ot:ObjectType {userId: $userId})
        RETURN count(DISTINCT ot.communityId) AS communities`,
@@ -218,7 +265,6 @@ async function computeCommunities(userId: string): Promise<number> {
     );
     const communities = toNum(commResult.records[0]?.get('communities'));
 
-    // ── Assign numeric community labels (0, 1, 2...) for cleaner queries ──
     await session.run(
       `MATCH (ot:ObjectType {userId: $userId})
        WITH DISTINCT ot.communityId AS rawId
@@ -240,16 +286,8 @@ async function computeCommunities(userId: string): Promise<number> {
 }
 
 // ============================================================================
-// 3. BRIDGE DETECTION
+// 3. BRIDGE DETECTION (unchanged)
 // ============================================================================
-//
-// Bridges are nodes that connect different communities.
-// bridgeScore = (number of distinct neighbor communities - 1) / (total communities - 1)
-//
-// A node that connects to 3 out of 4 communities is a strong bridge (0.67).
-// A node whose neighbors are all in the same community is not a bridge (0.0).
-//
-// Bridge detection runs AFTER community detection.
 
 async function computeBridgeScores(userId: string): Promise<number> {
   const session = getNeo4jSession('WRITE');
@@ -291,26 +329,12 @@ async function computeBridgeScores(userId: string): Promise<number> {
 }
 
 // ============================================================================
-// 4. HEALTH PROPAGATION
+// 4. HEALTH PROPAGATION (unchanged)
 // ============================================================================
-//
-// Base health = dataQualityScore from population analysis (0-1).
-// Propagated health considers neighbors' health with decay.
-//
-// Formula:
-//   healthScore = 0.6 * ownHealth + 0.4 * avg(neighborHealth)
-//
-// Where neighborHealth considers:
-//   - Connected ObjectTypes (via RELATES_TO)
-//   - Anomaly penalty: each anomaly reduces health by its weight
-//
-// This creates "health clusters" — if one type has bad data quality,
-// connected types' health scores drop too.
 
 async function computeHealthPropagation(userId: string): Promise<number> {
   const session = getNeo4jSession('WRITE');
   try {
-    // ── Base health from dataQualityScore ──
     await session.run(
       `MATCH (ot:ObjectType {userId: $userId})
        SET ot.baseHealth = CASE
@@ -321,7 +345,6 @@ async function computeHealthPropagation(userId: string): Promise<number> {
       { userId },
     );
 
-    // ── Anomaly penalty: reduce health by anomaly severity ──
     await session.run(
       `MATCH (ot:ObjectType {userId: $userId})
        OPTIONAL MATCH (a:Anomaly {userId: $userId, parentTypeId: ot.id})
@@ -333,7 +356,6 @@ async function computeHealthPropagation(userId: string): Promise<number> {
       { userId },
     );
 
-    // ── Propagate: own health + neighbor influence ──
     const result = await session.run(
       `MATCH (ot:ObjectType {userId: $userId})
        OPTIONAL MATCH (ot)-[:RELATES_TO]-(neighbor:ObjectType {userId: $userId})
@@ -359,15 +381,8 @@ async function computeHealthPropagation(userId: string): Promise<number> {
 }
 
 // ============================================================================
-// 5. INFLUENCE SCORING
+// 5. INFLUENCE SCORING (unchanged)
 // ============================================================================
-//
-// Measures how much impact a type has across the workspace.
-//
-// influenceScore = objectCount × (1 + degree/10) × healthScore × (1 + segmentCount/5)
-//
-// Types with many objects, many connections, good health, and
-// rich segmentation are the most influential.
 
 async function computeInfluenceScores(userId: string): Promise<number> {
   const session = getNeo4jSession('WRITE');
@@ -393,21 +408,8 @@ async function computeInfluenceScores(userId: string): Promise<number> {
 }
 
 // ============================================================================
-// 6. RISK SCORING
+// 6. RISK SCORING (unchanged)
 // ============================================================================
-//
-// Identifies types at risk based on multiple signals:
-//   - Low health score (data quality issues)
-//   - High anomaly count
-//   - Low connectivity (isolated types are risky)
-//   - Zero objects (empty types)
-//
-// riskScore = (1 - healthScore) * 0.4
-//           + anomalyFactor * 0.3
-//           + isolationFactor * 0.2
-//           + emptyFactor * 0.1
-//
-// Result: 0 (no risk) to 1 (critical risk)
 
 async function computeRiskScores(userId: string): Promise<number> {
   const session = getNeo4jSession('WRITE');
@@ -424,16 +426,12 @@ async function computeRiskScores(userId: string): Promise<number> {
        WITH ot, anomCount, max(all.degree) AS maxDeg
 
        WITH ot, anomCount,
-            // Health component (inverted: low health = high risk)
             (1.0 - COALESCE(ot.healthScore, 0.5)) AS healthRisk,
-            // Anomaly component (normalized, cap at 1.0)
             CASE WHEN anomCount >= 5 THEN 1.0
                  ELSE toFloat(anomCount) / 5.0 END AS anomalyRisk,
-            // Isolation component (low degree = high isolation risk)
             CASE WHEN maxDeg > 0
                  THEN 1.0 - (COALESCE(toFloat(ot.degree), 0.0) / maxDeg)
                  ELSE 0.5 END AS isolationRisk,
-            // Empty type component
             CASE WHEN COALESCE(ot.totalObjects, 0) = 0
                  THEN 1.0 ELSE 0.0 END AS emptyRisk
 
@@ -443,7 +441,6 @@ async function computeRiskScores(userId: string): Promise<number> {
             isolationRisk * 0.2 +
             emptyRisk * 0.1,
 
-           // Risk category for fast filtering
            ot.riskCategory = CASE
              WHEN healthRisk * 0.4 + anomalyRisk * 0.3 + isolationRisk * 0.2 + emptyRisk * 0.1 >= 0.7
                THEN 'critical'
@@ -464,11 +461,8 @@ async function computeRiskScores(userId: string): Promise<number> {
 }
 
 // ============================================================================
-// 7. GRAPH VITALS — Global metrics persisted on User node
+// 7. GRAPH VITALS — v2.0: includes instance counts
 // ============================================================================
-//
-// Aggregates all computed metrics into a summary on the User node.
-// This powers the dashboard: "your digital twin at a glance."
 
 async function computeGraphVitals(userId: string): Promise<boolean> {
   const session = getNeo4jSession('WRITE');
@@ -531,7 +525,7 @@ async function computeGraphVitals(userId: string): Promise<boolean> {
       { userId },
     );
 
-    // ── Graph density: edges / (nodes * (nodes - 1)) ──
+    // ── Graph density ──
     await session.run(
       `MATCH (u:User {id: $userId})
        OPTIONAL MATCH (ot:ObjectType {userId: $userId})
@@ -545,8 +539,323 @@ async function computeGraphVitals(userId: string): Promise<boolean> {
       { userId },
     );
 
+    // ── v2.0: Instance-level vitals ──
+    await session.run(
+      `MATCH (u:User {id: $userId})
+       OPTIONAL MATCH (o:Object {userId: $userId})
+       WITH u, count(o) AS instanceCount
+       OPTIONAL MATCH (:Object {userId: $userId})-[r:LINKED_TO]->(:Object {userId: $userId})
+       WITH u, instanceCount, count(r) AS realLinkCount
+       SET u.vitalInstanceCount = instanceCount,
+           u.vitalRealLinkCount = realLinkCount`,
+      { userId },
+    );
+
     workerLogger.info({ userId }, '📐 [Compute] Graph vitals persisted on User node');
     return true;
+  } finally {
+    await session.close();
+  }
+}
+
+// ════════════════════════════════════════════════════════════════
+// INSTANCE-LEVEL COMPUTE — v2.0
+//
+// These algorithms operate on :Object nodes connected via [:LINKED_TO].
+// They mirror the type-level algorithms but at instance granularity.
+//
+// Results are written to :Object node properties AND aggregated
+// back up to :ObjectType nodes for the twin scaffolder/intelligence.
+//
+// All pure Cypher, no GDS required. Safe on any Neo4j Aura tier.
+// ════════════════════════════════════════════════════════════════
+
+// ============================================================================
+// 8. INSTANCE DEGREE — Connections per Object
+// ============================================================================
+//
+// Counts [:LINKED_TO] edges per :Object (both directions).
+// Normalized to 0-1 relative to the most connected instance.
+// Identifies hub instances (e.g., a customer with 500 orders).
+
+async function computeInstanceDegree(userId: string): Promise<number> {
+  const session = getNeo4jSession('WRITE');
+  try {
+    const result = await session.run(
+      `MATCH (o:Object {userId: $userId})
+       OPTIONAL MATCH (o)-[r:LINKED_TO]-()
+       WITH o, count(r) AS degree
+       WITH max(degree) AS maxDeg, collect({o: o, deg: degree}) AS nodes
+       UNWIND nodes AS n
+       SET n.o.degree = n.deg,
+           n.o.hubScore = CASE WHEN maxDeg > 0
+                          THEN toFloat(n.deg) / maxDeg
+                          ELSE 0.0 END
+       RETURN count(n.o) AS scored`,
+      { userId },
+    );
+    const scored = toNum(result.records[0]?.get('scored'));
+    workerLogger.info({ userId, scored }, '📐 [Compute] Instance degree');
+    return scored;
+  } finally {
+    await session.close();
+  }
+}
+
+// ============================================================================
+// 9. INSTANCE COMMUNITIES — Label Propagation on Objects
+// ============================================================================
+//
+// Finds clusters of tightly connected instances. E.g., a group of
+// contacts + companies + deals that all reference each other forms
+// a community = a "deal cluster" or "account ecosystem."
+//
+// Uses the same LP algorithm as type-level, but over LINKED_TO edges.
+// Fewer iterations (8 vs 10) as instance graphs are typically larger
+// and converge faster due to higher connectivity.
+
+async function computeInstanceCommunities(userId: string): Promise<number> {
+  const session = getNeo4jSession('WRITE');
+  try {
+    // ── Initialize: each object = its own community ──
+    await session.run(
+      `MATCH (o:Object {userId: $userId})
+       SET o.communityId = o.id`,
+      { userId },
+    );
+
+    let changed = true;
+    let iteration = 0;
+
+    while (changed && iteration < INSTANCE_CFG.LP_MAX_ITERATIONS) {
+      iteration++;
+
+      const iterResult = await session.run(
+        `MATCH (o:Object {userId: $userId})
+         OPTIONAL MATCH (o)-[:LINKED_TO]-(neighbor:Object {userId: $userId})
+         WITH o, collect(neighbor.communityId) AS neighborComms
+         WITH o, [c IN neighborComms WHERE c IS NOT NULL] AS comms
+         WHERE size(comms) > 0
+
+         UNWIND comms AS comm
+         WITH o, comm, count(comm) AS freq
+         ORDER BY freq DESC, comm ASC
+         WITH o, collect(comm)[0] AS bestCommunity
+         WHERE bestCommunity <> o.communityId
+
+         SET o.communityId = bestCommunity
+         RETURN count(o) AS changes`,
+        { userId },
+      );
+
+      const changes = toNum(iterResult.records[0]?.get('changes'));
+      changed = changes > 0;
+
+      workerLogger.debug({ userId, iteration, changes },
+        `📐 [Compute] Instance LP iteration ${iteration}: ${changes} changes`);
+    }
+
+    // ── Count distinct communities ──
+    const commResult = await session.run(
+      `MATCH (o:Object {userId: $userId})
+       WHERE o.degree > 0
+       RETURN count(DISTINCT o.communityId) AS communities`,
+      { userId },
+    );
+    const communities = toNum(commResult.records[0]?.get('communities'));
+
+    // ── Assign numeric labels ──
+    await session.run(
+      `MATCH (o:Object {userId: $userId})
+       WHERE o.degree > 0
+       WITH DISTINCT o.communityId AS rawId
+       ORDER BY rawId
+       WITH collect(rawId) AS ids
+       UNWIND range(0, size(ids)-1) AS idx
+       WITH ids[idx] AS rawId, idx AS numericId
+       MATCH (o:Object {userId: $userId, communityId: rawId})
+       SET o.communityLabel = numericId`,
+      { userId },
+    );
+
+    workerLogger.info({ userId, communities, iterations: iteration },
+      '📐 [Compute] Instance communities');
+    return communities;
+  } finally {
+    await session.close();
+  }
+}
+
+// ============================================================================
+// 10. INSTANCE PAGERANK — Iterative Cypher (no GDS)
+// ============================================================================
+//
+// PageRank identifies the most "important" instances — objects that
+// are referenced by many other objects, or by objects that are
+// themselves highly referenced.
+//
+// Implementation: Power iteration in pure Cypher.
+// Each iteration: PR(o) = (1-d)/N + d * SUM(PR(neighbor)/outDeg(neighbor))
+//
+// This is the EXACT same algorithm as GDS PageRank, just expressed
+// in Cypher for compatibility with all Neo4j Aura tiers.
+//
+// Convergence: stops when max delta < tolerance or after max iterations.
+
+async function computeInstancePageRank(userId: string): Promise<number> {
+  const session = getNeo4jSession('WRITE');
+  try {
+    // ── Count total nodes with links ──
+    const countResult = await session.run(
+      `MATCH (o:Object {userId: $userId})
+       WHERE o.degree > 0
+       RETURN count(o) AS n`,
+      { userId },
+    );
+    const n = toNum(countResult.records[0]?.get('n'));
+    if (n === 0) return 0;
+
+    const damping = INSTANCE_CFG.PR_DAMPING;
+    const tolerance = INSTANCE_CFG.PR_TOLERANCE;
+    const initRank = 1.0 / n;
+
+    // ── Initialize ──
+    await session.run(
+      `MATCH (o:Object {userId: $userId})
+       SET o.pageRank = CASE WHEN o.degree > 0 THEN $initRank ELSE 0.0 END,
+           o.pageRankPrev = CASE WHEN o.degree > 0 THEN $initRank ELSE 0.0 END`,
+      { userId, initRank },
+    );
+
+    // ── Iterate ──
+    let converged = false;
+    let iteration = 0;
+
+    while (!converged && iteration < INSTANCE_CFG.PR_MAX_ITERATIONS) {
+      iteration++;
+
+      // Copy current to prev
+      await session.run(
+        `MATCH (o:Object {userId: $userId})
+         WHERE o.degree > 0
+         SET o.pageRankPrev = o.pageRank`,
+        { userId },
+      );
+
+      // Compute new PageRank
+      const iterResult = await session.run(
+        `MATCH (o:Object {userId: $userId})
+         WHERE o.degree > 0
+         OPTIONAL MATCH (neighbor:Object {userId: $userId})-[r:LINKED_TO]-(o)
+         WHERE neighbor.degree > 0
+         WITH o,
+              sum(CASE WHEN neighbor.degree > 0
+                  THEN neighbor.pageRankPrev / toFloat(neighbor.degree)
+                  ELSE 0.0 END) AS incoming
+         SET o.pageRank = (1.0 - $damping) / $n + $damping * incoming
+         WITH o, abs(o.pageRank - o.pageRankPrev) AS delta
+         RETURN max(delta) AS maxDelta`,
+        { userId, damping, n: toFloat(n) },
+      );
+
+      const maxDelta = iterResult.records[0]?.get('maxDelta');
+      const deltaVal = typeof maxDelta === 'number' ? maxDelta
+        : typeof maxDelta?.toNumber === 'function' ? maxDelta.toNumber()
+        : 1.0;
+
+      converged = deltaVal < tolerance;
+
+      workerLogger.debug({ userId, iteration, maxDelta: deltaVal },
+        `📐 [Compute] Instance PR iteration ${iteration}: maxDelta=${deltaVal.toFixed(6)}`);
+    }
+
+    // ── Clean up temp property ──
+    await session.run(
+      `MATCH (o:Object {userId: $userId})
+       REMOVE o.pageRankPrev`,
+      { userId },
+    );
+
+    workerLogger.info({ userId, n, iterations: iteration, converged },
+      '📐 [Compute] Instance PageRank');
+    return n;
+  } finally {
+    await session.close();
+  }
+}
+
+// ============================================================================
+// 11. INSTANCE AGGREGATES — Roll up to ObjectType
+// ============================================================================
+//
+// Aggregates instance-level metrics back to ObjectType nodes.
+// This bridges the gap: the twin scaffolder and intelligence layer
+// operate on ObjectType, but now they get REAL instance metrics
+// instead of inferred estimates.
+//
+// Properties set on ObjectType:
+//   instanceCount       — real count of :Object nodes (vs totalObjects from net)
+//   realLinkCount       — actual LINKED_TO edges involving this type's instances
+//   avgInstanceDegree   — average connections per instance
+//   maxInstanceDegree   — most connected instance
+//   medianInstanceDegree — median for distribution analysis
+//   instanceCommunityCount — distinct communities among instances
+//   avgInstancePageRank — average PageRank of instances
+//   maxInstancePageRank — highest PageRank instance
+//   topInstanceNames    — names of top-5 instances by PageRank
+
+async function computeInstanceAggregates(userId: string): Promise<number> {
+  const session = getNeo4jSession('WRITE');
+  try {
+    const result = await session.run(
+      `MATCH (ot:ObjectType {userId: $userId})
+       OPTIONAL MATCH (o:Object {userId: $userId, objectTypeId: ot.id})
+
+       WITH ot,
+            count(o) AS instanceCount,
+            avg(COALESCE(o.degree, 0)) AS avgDegree,
+            max(COALESCE(o.degree, 0)) AS maxDegree,
+            count(DISTINCT o.communityId) AS commCount,
+            avg(COALESCE(o.pageRank, 0)) AS avgPR,
+            max(COALESCE(o.pageRank, 0)) AS maxPR,
+            // Collect top instances by PageRank for context
+            [x IN collect({name: o.name, pr: o.pageRank, deg: o.degree})
+             WHERE x.name IS NOT NULL | x] AS allInstances
+
+       // Count real links involving this type's instances
+       OPTIONAL MATCH (o2:Object {userId: $userId, objectTypeId: ot.id})-[r:LINKED_TO]-()
+       WITH ot, instanceCount, avgDegree, maxDegree, commCount, avgPR, maxPR,
+            allInstances, count(r) AS realLinks
+
+       // Sort instances by PageRank descending, take top 5
+       WITH ot, instanceCount, avgDegree, maxDegree, commCount, avgPR, maxPR,
+            realLinks,
+            [x IN allInstances WHERE x.pr IS NOT NULL | x] AS ranked
+
+       // We can't sort inside a list expression in pure Cypher,
+       // so we just take the names that have non-zero PR
+       WITH ot, instanceCount, avgDegree, maxDegree, commCount, avgPR, maxPR,
+            realLinks,
+            [x IN ranked WHERE x.pr > 0 | x.name][0..5] AS topNames
+
+       SET ot.instanceCount = instanceCount,
+           ot.realLinkCount = realLinks,
+           ot.avgInstanceDegree = avgDegree,
+           ot.maxInstanceDegree = maxDegree,
+           ot.instanceCommunityCount = commCount,
+           ot.avgInstancePageRank = avgPR,
+           ot.maxInstancePageRank = maxPR,
+           ot.topInstanceNames = CASE WHEN size(topNames) > 0
+                                  THEN reduce(s = '', n IN topNames | s + CASE WHEN s = '' THEN '' ELSE ', ' END + COALESCE(n, ''))
+                                  ELSE null END
+
+       RETURN count(ot) AS aggregated`,
+      { userId },
+    );
+
+    const aggregated = toNum(result.records[0]?.get('aggregated'));
+    workerLogger.info({ userId, aggregated }, '📐 [Compute] Instance aggregates → ObjectType');
+    return aggregated;
   } finally {
     await session.close();
   }
@@ -561,4 +870,8 @@ function toNum(val: any): number {
   if (typeof val === 'number') return val;
   if (typeof val?.toNumber === 'function') return val.toNumber();
   return Number(val) || 0;
+}
+
+function toFloat(val: number): number {
+  return val + 0.0;
 }

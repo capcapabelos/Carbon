@@ -1,10 +1,34 @@
-// components/workspace/tabs/twin/hooks/useTwinGraph.ts — v4.1
-// v4.1: Added silentRefresh() — updates node/edge properties and meta
-//        without triggering NVL layout recalculation. Falls back to full
-//        refetch only if structural changes (new/removed nodes) detected.
+// components/workspace/tabs/twin/hooks/useTwinGraph.ts — v5.0
 //
-// This enables the warm path to enrich the twin in background while the
-// user is already navigating — no jumps, no flashes, no lost positions.
+// v5.0 CHANGES (from v4.1):
+// ─────────────────────────────────────────────────────────────────
+// FIXED:
+//   - BACKBONE filter was hiding ALL extracted nodes (Segments,
+//     Anomalies, Properties, etc.) by default. User had to manually
+//     expand each ObjectType to see its children. This is why the
+//     twin showed 3 nodes when Neo4j had 12+.
+//
+//   - NEW DEFAULT: ALL nodes are visible. The sidebar filters let
+//     users HIDE labels they don't want — not the other way around.
+//     This matches the mental model: "twin = mirror of Neo4j."
+//
+// ADDED:
+//   - Object label in PASTEL colors (salmon pink)
+//   - LINKED_TO and INSTANCE_OF in relationship colors
+//   - Collapse mode: users can still collapse to backbone-only via
+//     the "Collapse All" button, and expand back with "Expand All"
+//   - collapseToBackbone(): shows only User + ObjectType (old behavior)
+//   - expandAll(): shows everything (new default)
+//
+// v4.1 (retained): silentRefresh(), structural comparison
+//
+// VISIBILITY MODEL (v5.0):
+//   Default state:  ALL nodes visible (expanded = null sentinel)
+//   "Collapse All":  Only BACKBONE visible (expanded = empty Set)
+//   "Expand All":   ALL nodes visible again (expanded = null)
+//   Sidebar filter: Hides/shows specific labels across all states
+//
+// ─────────────────────────────────────────────────────────────────
 
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type { Node as NvlNode, Relationship as NvlRelationship } from '@neo4j-nvl/base';
@@ -23,10 +47,11 @@ export interface TwinGraphEdge {
 export interface NodeLabelStyle { color: string; size: number; icon?: string; }
 export interface RelTypeStyle { color: string; width: number; }
 
-// ── Colors ──
+// ── Colors (v5.0: +Object, +instance-level labels) ──
 
 const PASTEL: Record<string, string> = {
   User: '#8b9dc3', ObjectType: '#8ecda2', Net: '#f0c987',
+  Object: '#f0a888',  // v5.0: Instance nodes — warm salmon
   Segment: '#b8a9e8', Property: '#c4b5fd', LinkPattern: '#7ecce6',
   Anomaly: '#f0a0a8', CrossBridge: '#f0a0d0', DataSource: '#7ec8b8',
   Canvas: '#e8a8f0', CanvasPulse: '#c8b0f0', Lens: '#f0b888',
@@ -39,16 +64,29 @@ export function getRelColor(rt: string) {
   const M: Record<string, string> = {
     OWNS: '#6366f1', RELATES_TO: '#22c55e', LINKS: '#06b6d4',
     ANOMALY_IN: '#f43f5e', BRIDGES: '#ec4899', FEEDS: '#14b8a6',
+    LINKED_TO: '#f59e0b',    // v5.0: Real instance links
+    INSTANCE_OF: '#8b5cf6',  // v5.0: Instance → Type membership
+    REAL_LINK: '#10b981',    // v5.0: Aggregated real link stats
+    CO_PATH: '#06b6d4',      // v5.0: Co-path discovery
   };
   return M[rt] || '#475569';
 }
 
 // ── Constants ──
 
+/** Labels that form the "backbone" — shown when user collapses the view */
 const BACKBONE = new Set(['User', 'ObjectType']);
+
 const NODE_SIZE = 30;
 const EDGE_DARK = 'rgba(160,170,185,0.35)';
 const EDGE_LIGHT = 'rgba(100,110,125,0.3)';
+
+/**
+ * Sentinel: when `expanded` is null, ALL nodes are visible (default).
+ * When `expanded` is a Set, only BACKBONE + expanded neighbors are visible.
+ * This inverts the v4.1 model where the default was "collapsed."
+ */
+type ExpandState = Set<string> | null;
 
 // ── Hook ──
 
@@ -72,10 +110,23 @@ export function useTwinGraph(o: {
   const nodeIdsRef = useRef<Set<string>>(new Set());
   const edgeIdsRef = useRef<Set<string>>(new Set());
 
-  // ══ Persisted state — lazy initializers read initialConfig ONCE ══
-  const [expanded, setExpanded] = useState<Set<string>>(
-    () => new Set(initialConfig?.expandedNodes ?? [])
-  );
+  // ══════════════════════════════════════════════════════════════
+  // v5.0: EXPAND STATE — null = show everything (default)
+  //
+  // v4.1 had: expanded = Set<string> starting empty → only BACKBONE visible
+  // v5.0 has: expanded = null → everything visible (twin = Neo4j mirror)
+  //           expanded = Set<string> → selective (after user collapses)
+  //
+  // If initialConfig has expandedNodes, we honor it for backward compat.
+  // But if it's empty (no prior config), default to null (show all).
+  // ══════════════════════════════════════════════════════════════
+  const [expanded, setExpanded] = useState<ExpandState>(() => {
+    const saved = initialConfig?.expandedNodes;
+    if (saved && saved.length > 0) return new Set(saved);
+    // v5.0: Default to null = show everything
+    return null;
+  });
+
   const [labelStyles, setLS] = useState<Map<string, NodeLabelStyle>>(
     () => new Map(Object.entries(initialConfig?.labelStyles ?? {}))
   );
@@ -94,7 +145,7 @@ export function useTwinGraph(o: {
     try {
       const r = await fetch('/api/model/twin', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'twin-graph' }),
+        body: JSON.stringify({ action: 'twin-graph', includeInstances: true }),
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
@@ -111,7 +162,6 @@ export function useTwinGraph(o: {
       }
       adj.current = a;
 
-      // Track IDs for structural comparison
       nodeIdsRef.current = new Set(d.nodes.map((n: TwinGraphNode) => n.nodeId));
       edgeIdsRef.current = new Set(d.edges.map((e: TwinGraphEdge) => e.edgeId));
 
@@ -123,15 +173,7 @@ export function useTwinGraph(o: {
   useEffect(() => { if (userId) refetch(); }, [userId, refetch]);
 
   // ══════════════════════════════════════════════════════════════
-  // v4.1: SILENT REFRESH
-  //
-  // Fetches fresh data from the API, then:
-  //   - Same node/edge IDs → update dMap, eMap, meta ONLY
-  //     (NVL layout untouched, no jumps, no flashes)
-  //   - Different IDs → fall back to full refetch
-  //     (structural change needs layout recalculation)
-  //
-  // Returns: { updated: boolean, structural: boolean }
+  // v4.1: SILENT REFRESH (unchanged)
   // ══════════════════════════════════════════════════════════════
   const silentRefresh = useCallback(async (): Promise<{
     updated: boolean;
@@ -142,7 +184,7 @@ export function useTwinGraph(o: {
     try {
       const r = await fetch('/api/model/twin', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'twin-graph' }),
+        body: JSON.stringify({ action: 'twin-graph', includeInstances: true }),
       });
       if (!r.ok) return { updated: false, structural: false };
 
@@ -150,7 +192,6 @@ export function useTwinGraph(o: {
       const newNodeIds = new Set<string>((d.nodes as TwinGraphNode[]).map(n => n.nodeId));
       const newEdgeIds = new Set<string>((d.edges as TwinGraphEdge[]).map(e => e.edgeId));
 
-      // ── Structural comparison ──
       const sameStructure =
         newNodeIds.size === nodeIdsRef.current.size &&
         newEdgeIds.size === edgeIdsRef.current.size &&
@@ -158,15 +199,10 @@ export function useTwinGraph(o: {
         [...newEdgeIds].every(id => edgeIdsRef.current.has(id));
 
       if (!sameStructure) {
-        // Structural change detected — new/removed nodes or edges.
-        // Fall back to full refetch (which will trigger layout).
-        // This is rare: only when DigitalTwin creates new extracted nodes.
         await refetch();
         return { updated: true, structural: true };
       }
 
-      // ── Same structure: silent property update ──
-      // Update data maps (feeds DetailPanel, context menus, etc.)
       const dm = new Map<string, TwinGraphNode>();
       for (const n of d.nodes) dm.set(n.nodeId, n);
       setDMap(dm);
@@ -175,7 +211,6 @@ export function useTwinGraph(o: {
       for (const e of d.edges) em.set(e.edgeId, e);
       setEMap(em);
 
-      // Update meta (feeds stats bar, sidebar counts)
       setMeta({
         nodeCount: d.nodeCount,
         edgeCount: d.edgeCount,
@@ -183,9 +218,6 @@ export function useTwinGraph(o: {
         relTypeCounts: d.relTypeCounts,
         downloadedAt: d.downloadedAt,
       });
-
-      // rawN and rawE are NOT updated — NVL keeps its layout intact.
-      // The user's pinned positions, expanded nodes, zoom level — all preserved.
 
       return { updated: true, structural: false };
     } catch {
@@ -201,11 +233,26 @@ export function useTwinGraph(o: {
     setRS(prev => { const m = new Map(prev); m.set(rt, { ...(m.get(rt) || { color: isDark ? EDGE_DARK : EDGE_LIGHT, width: 1 }), ...p }); return m; });
   }, [isDark]);
 
-  // ── Visible IDs ──
+  // ══════════════════════════════════════════════════════════════
+  // v5.0: VISIBILITY — null = all, Set = selective
+  // ══════════════════════════════════════════════════════════════
+
   const visIds = useMemo(() => {
+    // null = show everything (default, twin = mirror of Neo4j)
+    if (expanded === null) {
+      return new Set(rawN.map(n => n.nodeId));
+    }
+
+    // Set = selective mode (user collapsed, then selectively expanding)
     const s = new Set<string>();
-    for (const n of rawN) if (BACKBONE.has(n.label)) s.add(n.nodeId);
-    for (const eid of expanded) { s.add(eid); const nb = adj.current.get(eid); if (nb) for (const x of nb) s.add(x); }
+    for (const n of rawN) {
+      if (BACKBONE.has(n.label)) s.add(n.nodeId);
+    }
+    for (const eid of expanded) {
+      s.add(eid);
+      const nb = adj.current.get(eid);
+      if (nb) for (const x of nb) s.add(x);
+    }
     return s;
   }, [rawN, expanded]);
 
@@ -222,34 +269,106 @@ export function useTwinGraph(o: {
   const visibleNodes = useMemo(() =>
     rawN.filter(n => filtIds.has(n.nodeId)).map(n => {
       const s = labelStyles.get(n.label);
-      return { id: n.nodeId, caption: n.displayName, color: s?.color || getDefaultLabelColor(n.label), size: s?.size || NODE_SIZE, pinned: false, ...(s?.icon ? { icon: s.icon } : {}) } as NvlNode;
+      return {
+        id: n.nodeId,
+        caption: n.displayName,
+        color: s?.color || getDefaultLabelColor(n.label),
+        size: s?.size || NODE_SIZE,
+        pinned: false,
+        ...(s?.icon ? { icon: s.icon } : {}),
+      } as NvlNode;
     }), [rawN, filtIds, labelStyles]);
 
   const allRels = useMemo(() =>
-    rawE.map(e => ({ id: e.edgeId, from: e.sourceId, to: e.targetId, color: relStyles.get(e.relType)?.color || defEdge, width: relStyles.get(e.relType)?.width || 1 } as NvlRelationship)),
+    rawE.map(e => ({
+      id: e.edgeId,
+      from: e.sourceId,
+      to: e.targetId,
+      color: relStyles.get(e.relType)?.color || defEdge,
+      width: relStyles.get(e.relType)?.width || 1,
+    } as NvlRelationship)),
   [rawE, relStyles, defEdge]);
 
   const visibleRels = useMemo(() =>
     rawE.filter(e => filtIds.has(e.sourceId) && filtIds.has(e.targetId)).map(e => {
       const s = relStyles.get(e.relType); const c = s?.color || defEdge;
-      return { id: e.edgeId, from: e.sourceId, to: e.targetId, caption: showCaptions ? e.relType : undefined, captionColor: showCaptions ? c : undefined, color: c, width: s?.width || 1 } as NvlRelationship;
+      return {
+        id: e.edgeId,
+        from: e.sourceId,
+        to: e.targetId,
+        caption: showCaptions ? e.relType : undefined,
+        captionColor: showCaptions ? c : undefined,
+        color: c,
+        width: s?.width || 1,
+      } as NvlRelationship;
     }), [rawE, filtIds, showCaptions, relStyles, defEdge]);
 
-  // ── Expand/collapse ──
-  const expandNode = useCallback((id: string) => setExpanded(p => new Set(p).add(id)), []);
-  const collapseNode = useCallback((id: string) => setExpanded(p => { const n = new Set(p); n.delete(id); return n; }), []);
-  const expandAll = useCallback(() => { const a = new Set<string>(); for (const n of rawN) if (BACKBONE.has(n.label)) a.add(n.nodeId); setExpanded(a); }, [rawN]);
+  // ══════════════════════════════════════════════════════════════
+  // v5.0: EXPAND/COLLAPSE — revised semantics
+  //
+  // expandAll:  set expanded = null (show everything)
+  // collapseAll: set expanded = empty Set (backbone only)
+  // expandNode: if in selective mode, add to expanded set
+  //             if in show-all mode, no-op (already visible)
+  // collapseNode: switch to selective mode, expand all EXCEPT this
+  // ══════════════════════════════════════════════════════════════
+
+  const expandNode = useCallback((id: string) => {
+    setExpanded(prev => {
+      if (prev === null) return null; // Already showing everything
+      return new Set(prev).add(id);
+    });
+  }, []);
+
+  const collapseNode = useCallback((id: string) => {
+    setExpanded(prev => {
+      if (prev === null) {
+        // Was showing everything — switch to selective mode with all backbone expanded EXCEPT this one
+        const allBackbone = new Set<string>();
+        for (const n of rawN) {
+          if (BACKBONE.has(n.label)) allBackbone.add(n.nodeId);
+        }
+        allBackbone.delete(id);
+        return allBackbone;
+      }
+      const n = new Set(prev);
+      n.delete(id);
+      return n;
+    });
+  }, [rawN]);
+
+  /** Show everything — twin = Neo4j mirror */
+  const expandAll = useCallback(() => setExpanded(null), []);
+
+  /** Collapse to backbone only */
   const collapseAll = useCallback(() => setExpanded(new Set()), []);
+
   const neighborCount = useCallback((id: string) => adj.current.get(id)?.size || 0, []);
-  const isExpandable = useCallback((id: string) => { const nb = adj.current.get(id); if (!nb?.size) return false; for (const x of nb) if (!visIds.has(x)) return true; return false; }, [visIds]);
+
+  const isExpandable = useCallback((id: string) => {
+    // In show-all mode, nothing needs expanding (everything visible)
+    if (expanded === null) return false;
+    const nb = adj.current.get(id);
+    if (!nb?.size) return false;
+    for (const x of nb) if (!visIds.has(x)) return true;
+    return false;
+  }, [expanded, visIds]);
+
   const toggleFilter = useCallback((l: string) => setFilters(p => { const n = new Set(p); n.has(l) ? n.delete(l) : n.add(l); return n; }), []);
   const clearFilters = useCallback(() => setFilters(new Set()), []);
+
+  // v5.0: For config persistence, convert null → empty array
+  const expandedForConfig = expanded === null ? [] : [...expanded];
+  // v5.0: Expose whether we're in "show all" mode for the toolbar button logic
+  const isShowAll = expanded === null;
 
   return {
     visibleNodes, visibleRels, allRels, dataMap: dMap, edgeDataMap: eMap, meta,
     isLoading: loading, error, refetch, silentRefresh,
     filters, toggleFilter, clearFilters,
-    expanded, expandNode, collapseNode, expandAll, collapseAll,
+    expanded: expanded ?? new Set<string>(), expandNode, collapseNode, expandAll, collapseAll,
+    expandedForConfig,
+    isShowAll,
     neighborCount, isExpandable, showCaptions, setShowCaptions,
     labelStyles, setLabelStyle, relStyles, setRelStyle,
   };

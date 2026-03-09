@@ -1,14 +1,21 @@
 // components/workspace/tabs/twin/hooks/useCiroChat.ts
 // ═══════════════════════════════════════════════════════════════════
-// Ciro Knowledge Chat Hook v2.0 — With Persistence
+// Ciro Knowledge Chat Hook v3.0 — With Charts + Persistence
 // ═══════════════════════════════════════════════════════════════════
 //
+// v3.0: Handles `chart` SSE events from the backend tool-use pipeline.
+//   When the backend emits { type: 'chart', spec: {...} }, this hook
+//   injects a ```chart JSON block into the accumulated content string.
+//   CiroChat.tsx's parser then renders it as an interactive Recharts chart.
+//   No changes needed to the parser — the bridge is seamless.
+//
 // v2.0: Chats persist to `ciro_chats` table in Supabase.
-//   - On first message: creates a new chat row
-//   - On each completed response: updates messages + usage
-//   - On snippet change: loads existing chat if one exists
-//   - Lists recent chats for sidebar navigation
-//   - Supports resuming any previous chat by ID
+//
+// SSE EVENT TYPES:
+//   delta  — text token from Claude → appended to content
+//   chart  — render_chart tool result → injected as ```chart block
+//   done   — stream complete → finalize message + persist
+//   error  — stream error → show error state
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -100,7 +107,6 @@ export function useCiroChat({
   const abortRef = useRef<AbortController | null>(null);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
-  // Refs for persist closure freshness
   const chatIdRef = useRef<string | null>(null);
   chatIdRef.current = chatId;
 
@@ -120,9 +126,7 @@ export function useCiroChat({
 
   useEffect(() => { refreshRecent(); }, [refreshRecent]);
 
-  // ── Reset when snippet changes — ALWAYS start clean ──
-  // The user gets a fresh chat every time they navigate to a snippet.
-  // To resume a previous chat, they use the sidebar's recent chats list.
+  // ── Reset when snippet changes ──
   useEffect(() => {
     if (snippetId !== boundSnippetRef.current) {
       if (abortRef.current) { abortRef.current.abort(); abortRef.current = null; }
@@ -212,7 +216,6 @@ export function useCiroChat({
     const assistantId = `assistant-${Date.now()}`;
     const assistantMsg: ChatMessage = { id: assistantId, role: 'assistant', content: '', timestamp: Date.now(), streaming: true };
 
-    // Capture current messages BEFORE updating state
     const prevMessages = [...messages];
 
     setMessages(prev => [...prev, userMsg, assistantMsg]);
@@ -246,8 +249,6 @@ export function useCiroChat({
       let waitingCleared = false;
 
       // ── Throttled UI update ──
-      // Accumulate content in local var, flush to React at ~16ms intervals (1 frame).
-      // This prevents hundreds of setMessages calls per second from freezing the page.
       let pendingFlush = false;
       const flushContent = () => {
         pendingFlush = false;
@@ -272,20 +273,36 @@ export function useCiroChat({
           if (!t || !t.startsWith('data: ')) continue;
           try {
             const event = JSON.parse(t.slice(6));
+
             if (event.type === 'delta' && event.text) {
+              // ── Text delta — standard prose streaming ──
               if (!waitingCleared) { setIsWaiting(false); waitingCleared = true; }
               fullContent += event.text;
               scheduleFlush();
+
+            } else if (event.type === 'chart' && event.spec) {
+              // ── Chart event — inject as ```chart block ──
+              // The backend's tool-use pipeline emits this when Claude calls
+              // render_chart. We bridge it into the content string as a fenced
+              // code block that CiroChat.tsx's parser knows how to render.
+              if (!waitingCleared) { setIsWaiting(false); waitingCleared = true; }
+              const chartBlock = '\n\n```chart\n' + JSON.stringify(event.spec, null, 2) + '\n```\n\n';
+              fullContent += chartBlock;
+              scheduleFlush();
+
             } else if (event.type === 'done') {
               usage = event.usage;
+
             } else if (event.type === 'error') {
               throw new Error(event.error || 'Stream error');
             }
-          } catch (e: any) { if (e.message?.includes('Stream')) throw e; }
+          } catch (e: any) {
+            if (e.message?.includes('Stream')) throw e;
+          }
         }
       }
 
-      // Final flush — ensure last content is rendered
+      // Final flush
       if (pendingFlush) flushContent();
 
       const completedMsg: ChatMessage = { id: assistantId, role: 'assistant', content: fullContent, timestamp: Date.now(), streaming: false, usage };

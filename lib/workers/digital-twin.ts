@@ -1,61 +1,55 @@
 // lib/workers/digital-twin.ts
 // ═══════════════════════════════════════════════════════════════════
-// Digital Twin Worker v5.0 — RESILIENT ENGINE PIPELINE
+// Digital Twin Worker v6.0 — RESILIENT ENGINE PIPELINE + REAL TWIN
 // ═══════════════════════════════════════════════════════════════════
 //
-// v5.0 CHANGES (from v4.0):
+// v6.0 CHANGES (from v5.0):
 // ─────────────────────────────────────────────────────────────────
-// REMOVED:
-//   - All-or-nothing engine execution → if Analytics fails, Synthesis
-//     still runs with whatever data is available
-//   - Strictly sequential engines → independent pairs run in parallel
-//     where safe (Extraction must be first, Synthesis must be last,
-//     but Connections + Compute can overlap)
-//
 // ADDED:
-//   - runEngineResilient(): wraps each engine in independent try/catch.
-//     A failed engine logs error + records partial result, but does NOT
-//     throw. Pipeline continues with remaining engines.
-//   - Parallel-safe grouping: after Extraction, Connections and Compute
-//     run concurrently (they read from Neo4j but don't conflict).
-//     Analytics runs after both complete. Synthesis always last.
-//   - Engine results collected in EngineReport with success/failure status
-//   - Configurable concurrency via env var
-//   - persistTwinState now includes per-engine status for observability
+//   - Instance-aware fingerprint: buildFingerprint() now includes
+//     :Object count and :LINKED_TO count per ObjectType. When users
+//     add/remove/edit objects or links (via Population Worker, manual
+//     CRUD, or pending link resolution), the fingerprint changes and
+//     the twin pipeline re-runs.
+//
+//   - Engines v2.0 integration: graph-compute v2.0 runs instance
+//     degree, communities, PageRank, and aggregates automatically.
+//     graph-connections v2.0 runs real link stats and co-path
+//     discovery automatically. No orchestration changes needed —
+//     the engines handle instance-level compute internally.
+//
+//   - persistTwinState extended with instanceCount and realLinkCount
+//     for observability.
 //
 // UNCHANGED:
-//   - Public API: enqueueDigitalTwinJob()
-//   - Job data format (DigitalTwinJobData)
-//   - Fingerprint check logic
+//   - Engine execution order (Extract → Connect||Compute → Analytics → Synthesis → Scaffold)
+//   - Resilient engine runner (independent try/catch per engine)
+//   - Public API (enqueueDigitalTwinJob)
 //   - Knowledge scaffold (Step 6)
-//   - Twin state persistence structure
 //   - Worker lifecycle
 //
-// BOTTLENECKS RESOLVED:
-//   B60 — 5 engines strictly sequential → parallel-safe pairs (saves ~30%)
-//   B61 — One engine failure kills pipeline → resilient independent execution
-//   B62 — CONCURRENCY=1 hardcoded → configurable via env
+// v5.0 (retained): Resilient engine execution, parallel-safe grouping
+// v4.0 (retained): UNWIND batched, Aura-tier-aware
 //
 // ENGINE EXECUTION ORDER:
-//   ┌─────────────────────────────────────────────────────┐
-//   │ v4.0: Extract → Connect → Compute → Analyt → Synth │
-//   │       (serial, any failure = total failure)          │
-//   │                                                     │
-//   │ v5.0: Extract                                       │
-//   │         ↓                                           │
-//   │       ┌─┴─┐                                         │
-//   │       ↓   ↓                                         │
-//   │    Connect  Compute   (parallel — no conflicts)     │
-//   │       └─┬─┘                                         │
-//   │         ↓                                           │
-//   │      Analytics                                      │
-//   │         ↓                                           │
-//   │      Synthesis (only if changes detected)           │
-//   │         ↓                                           │
-//   │      Scaffold (non-blocking)                        │
-//   │                                                     │
-//   │  Each engine: independent try/catch, partial OK     │
-//   └─────────────────────────────────────────────────────┘
+//   ┌─────────────────────────────────────────────────────────────┐
+//   │  Extract (Segments, Properties, Anomalies from ObjectType) │
+//   │    ↓                                                       │
+//   │  ┌─┴──────────────────────┐                                │
+//   │  ↓                        ↓                                │
+//   │  Connect v2.0             Compute v2.0                     │
+//   │  (Real Link Stats,        (Type metrics +                  │
+//   │   FK, Gravity,             Instance Degree,                │
+//   │   Co-Paths, ...)           Communities, PageRank,           │
+//   │                            Aggregates → ObjectType)         │
+//   │  └─┬──────────────────────┘                                │
+//   │    ↓                                                       │
+//   │  Analytics (GDS or fallback)                               │
+//   │    ↓                                                       │
+//   │  Synthesis (AI narrative — if changes detected)            │
+//   │    ↓                                                       │
+//   │  Scaffold (Knowledge folders — non-blocking)               │
+//   └─────────────────────────────────────────────────────────────┘
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -136,14 +130,9 @@ export async function enqueueDigitalTwinJob(data: DigitalTwinJobData): Promise<s
 }
 
 // ============================================================================
-// RESILIENT ENGINE RUNNER
+// RESILIENT ENGINE RUNNER (unchanged)
 // ============================================================================
 
-/**
- * Runs an engine function with independent error handling.
- * If the engine throws, the error is logged and a failed result returned.
- * The pipeline continues regardless.
- */
 async function runEngine<T>(
   name: string,
   userId: string,
@@ -165,7 +154,7 @@ async function runEngine<T>(
 }
 
 // ============================================================================
-// HELPER: Resolve twinProjectId
+// HELPER: Resolve twinProjectId (unchanged)
 // ============================================================================
 
 async function getTwinProjectId(userId: string): Promise<string | null> {
@@ -182,7 +171,7 @@ async function getTwinProjectId(userId: string): Promise<string | null> {
 }
 
 // ============================================================================
-// JOB PROCESSOR — v5.0: Resilient + Parallel-safe
+// JOB PROCESSOR — v6.0: Instance-aware fingerprint
 // ============================================================================
 
 async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
@@ -207,7 +196,7 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
       return;
     }
 
-    // ── Fingerprint check ──
+    // ── Fingerprint check (v6.0: includes instance counts) ──
     const currentFingerprint = await buildFingerprint(userId);
     const prevFingerprint = await getPreviousFingerprint(userId);
 
@@ -237,10 +226,13 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
     await job.updateProgress(20);
 
     // ══════════════════════════════════════════════════════════════
-    // STEP 2+3: CONNECTIONS + COMPUTE (parallel — no conflicts)
+    // STEP 2+3: CONNECTIONS v2.0 + COMPUTE v2.0 (parallel)
     //
-    // Both read from the backbone (:ObjectType nodes) and write to
-    // different properties/edges. Safe to run concurrently.
+    // Connections v2.0: Real link stats + FK + Co-paths + all inference
+    // Compute v2.0: Type metrics + Instance degree/communities/PR/aggregates
+    //
+    // Both read from Neo4j backbone and instance layers.
+    // They write to different properties/edges — safe to run concurrently.
     // ══════════════════════════════════════════════════════════════
 
     const [connectionsResult, computeResult] = await Promise.all([
@@ -283,11 +275,19 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
     await job.updateProgress(78);
 
     // ══════════════════════════════════════════════════════════════
-    // PERSIST TWIN STATE
+    // PERSIST TWIN STATE — v6.0: includes instance metrics
     // ══════════════════════════════════════════════════════════════
 
     const successCount = engineResults.filter(e => e.success).length;
     const failCount = engineResults.filter(e => !e.success).length;
+
+    // Read instance counts for state persistence
+    const instanceStats = await neo4jQuery<{ instances: number; links: number }>(
+      `MATCH (u:User {id: $userId})
+       RETURN COALESCE(u.vitalInstanceCount, 0) AS instances,
+              COALESCE(u.vitalRealLinkCount, 0) AS links`,
+      { userId }, 'READ',
+    );
 
     await persistTwinState(userId, {
       fingerprint: currentFingerprint,
@@ -306,6 +306,11 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
       triggerType,
       enginesSucceeded: successCount,
       enginesFailed: failCount,
+      instanceCount: toNum(instanceStats[0]?.instances),
+      realLinkCount: toNum(instanceStats[0]?.links),
+      instanceDegreeComputed: computeResult.data?.instanceDegree || 0,
+      instanceCommunitiesFound: computeResult.data?.instanceCommunities || 0,
+      instancePageRankComputed: computeResult.data?.instancePageRank || 0,
     });
 
     await job.updateProgress(82);
@@ -342,6 +347,8 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
     const durationMs = Date.now() - t0;
     workerLogger.info({
       userId, durationMs, typeCount,
+      instanceCount: toNum(instanceStats[0]?.instances),
+      realLinkCount: toNum(instanceStats[0]?.links),
       engines: engineResults.map(e => `${e.name}:${e.success ? '✓' : '✗'}(${e.durationMs}ms)`).join(', '),
       enginesOk: successCount,
       enginesFailed: failCount,
@@ -349,8 +356,6 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
     }, `✅ [Twin] Digital twin alive — ${successCount}/${engineResults.length} engines succeeded`);
 
   } catch (err: any) {
-    // This only triggers for infrastructure failures (Neo4j down, etc.)
-    // Individual engine failures are caught by runEngine
     workerLogger.error({ userId, err: err.message }, '❌ [Twin] Failed (infrastructure)');
     await persistTwinError(userId, err.message);
     throw err;
@@ -358,18 +363,43 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
 }
 
 // ============================================================================
-// FINGERPRINT (unchanged)
+// FINGERPRINT — v6.0: Instance-aware
+//
+// The fingerprint now captures THREE layers:
+//   1. ObjectType count + generations (type-level changes)
+//   2. Object instance count per type (instance additions/deletions)
+//   3. LINKED_TO edge count (relationship changes)
+//
+// Any change in objects, links, or type generations triggers a rebuild.
+// This is cheap — 2 Cypher queries that use indexes.
 // ============================================================================
 
 async function buildFingerprint(userId: string): Promise<string> {
-  const result = await neo4jQuery<{ id: string; gen: number }>(
+  // ── Type-level: id + generation ──
+  const typeResult = await neo4jQuery<{ id: string; gen: number }>(
     `MATCH (ot:ObjectType {userId: $userId})
      RETURN ot.id AS id, ot.generation AS gen
      ORDER BY ot.id`,
     { userId }, 'READ',
   );
-  const gens = result.map(r => `${r.id}:${toNum(r.gen)}`).join(',');
-  return `twin:${result.length}|${gens}`;
+  const typeGens = typeResult.map(r => `${r.id}:${toNum(r.gen)}`).join(',');
+
+  // ── Instance-level: count of objects + links per type ──
+  const instanceResult = await neo4jQuery<{ typeId: string; objCount: number; linkCount: number }>(
+    `MATCH (ot:ObjectType {userId: $userId})
+     OPTIONAL MATCH (o:Object {userId: $userId, objectTypeId: ot.id})
+     WITH ot, count(o) AS objCount
+     OPTIONAL MATCH (o2:Object {userId: $userId, objectTypeId: ot.id})-[r:LINKED_TO]->()
+     WITH ot, objCount, count(r) AS linkCount
+     RETURN ot.id AS typeId, objCount, linkCount
+     ORDER BY ot.id`,
+    { userId }, 'READ',
+  );
+  const instanceGens = instanceResult.map(r =>
+    `${r.typeId}:${toNum(r.objCount)}o${toNum(r.linkCount)}l`
+  ).join(',');
+
+  return `twin:${typeResult.length}|${typeGens}|inst:${instanceGens}`;
 }
 
 async function getPreviousFingerprint(userId: string): Promise<string | null> {
@@ -389,7 +419,7 @@ async function hasSynthesis(userId: string): Promise<boolean> {
 }
 
 // ============================================================================
-// TWIN STATE PERSISTENCE — v5.0: includes engine status
+// TWIN STATE PERSISTENCE — v6.0: includes instance metrics
 // ============================================================================
 
 async function persistTwinState(userId: string, state: {
@@ -405,6 +435,11 @@ async function persistTwinState(userId: string, state: {
   triggerType: string;
   enginesSucceeded: number;
   enginesFailed: number;
+  instanceCount: number;
+  realLinkCount: number;
+  instanceDegreeComputed: number;
+  instanceCommunitiesFound: number;
+  instancePageRankComputed: number;
 }): Promise<void> {
   const session = getNeo4jSession('WRITE');
   try {
@@ -423,6 +458,11 @@ async function persistTwinState(userId: string, state: {
            u.twinTrigger = $triggerType,
            u.twinEnginesOk = $enginesSucceeded,
            u.twinEnginesFailed = $enginesFailed,
+           u.twinInstanceCount = $instanceCount,
+           u.twinRealLinkCount = $realLinkCount,
+           u.twinInstanceDegreeComputed = $instanceDegreeComputed,
+           u.twinInstanceCommunitiesFound = $instanceCommunitiesFound,
+           u.twinInstancePageRankComputed = $instancePageRankComputed,
            u.lastTwinAt = datetime()`,
       {
         userId,
@@ -439,6 +479,11 @@ async function persistTwinState(userId: string, state: {
         triggerType: state.triggerType,
         enginesSucceeded: state.enginesSucceeded,
         enginesFailed: state.enginesFailed,
+        instanceCount: state.instanceCount,
+        realLinkCount: state.realLinkCount,
+        instanceDegreeComputed: state.instanceDegreeComputed,
+        instanceCommunitiesFound: state.instanceCommunitiesFound,
+        instancePageRankComputed: state.instancePageRankComputed,
       },
     );
   } finally {
@@ -479,7 +524,7 @@ export function startDigitalTwinWorker(): Worker {
   worker.on('error', (err) =>
     workerLogger.error({ err }, '[Twin] Worker error'));
 
-  workerLogger.info(`🧬 [Twin] Digital Twin Worker v5.0 started (resilient, concurrency=${CFG.CONCURRENCY})`);
+  workerLogger.info(`🧬 [Twin] Digital Twin Worker v6.0 started (resilient, instance-aware, concurrency=${CFG.CONCURRENCY})`);
   return worker;
 }
 

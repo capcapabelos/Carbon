@@ -1,4 +1,8 @@
-// components/workspace/tabs/twin/TwinTab.tsx — v7.1
+// components/workspace/tabs/twin/TwinTab.tsx — v8.0
+// v8.0: Real Twin integration — all nodes visible by default.
+//        Uses useTwinGraph v5.0 (isShowAll, expandedForConfig).
+//        "Collapse All" reduces to backbone, "Expand All" shows everything.
+//        Twin is now a true mirror of Neo4j on first render.
 // v7.1: Branding refresh — twin.png logo, red accent, "Twin" label,
 //        Foundry-style toolbar title badge.
 // v7.0: Knowledge Filesystem integration.
@@ -134,6 +138,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
     isLoading, error, refetch, silentRefresh,
     filters, toggleFilter, clearFilters,
     expanded, expandNode, collapseNode, expandAll, collapseAll,
+    expandedForConfig, isShowAll,  // v8.0: new from useTwinGraph v5.0
     neighborCount, isExpandable, showCaptions, setShowCaptions,
     labelStyles, setLabelStyle, relStyles, setRelStyle,
   } = graph;
@@ -206,7 +211,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
     return () => { cancelled = true; };
   }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── Auto-save ──
+  // ── Auto-save (v8.0: uses expandedForConfig) ──
   const readyRef = useRef(false);
   useEffect(() => {
     if (!readyRef.current) { readyRef.current = true; return; }
@@ -215,11 +220,11 @@ function TwinTabReady({ initialConfig, saveConfig }: {
       twinProjectName: initialConfig?.twinProjectName,
       labelStyles: Object.fromEntries(labelStyles),
       relTypeStyles: Object.fromEntries(relStyles),
-      expandedNodes: [...expanded],
+      expandedNodes: expandedForConfig,  // v8.0: was [...expanded]
       layout: 'forceDirected',
       sidebarOpen,
     });
-  }, [labelStyles, relStyles, expanded, sidebarOpen, saveConfig]);
+  }, [labelStyles, relStyles, expandedForConfig, sidebarOpen, saveConfig]);
 
   // ── NVL config ──
   const renderer = visibleNodes.length > WEBGL_THRESHOLD ? 'webgl' : 'canvas';
@@ -264,7 +269,6 @@ function TwinTabReady({ initialConfig, saveConfig }: {
   const handleFitTo = useCallback((ids: string[]) => nvlRef.current?.fit(ids), []);
   const handleSelectRelated = useCallback((ids: string[]) => nvlRef.current?.addAndUpdateElementsInGraph(ids.map(id => ({ id, selected: true })), []), []);
 
-  const hasExpanded = expanded.size > 0;
   const isEmpty = visibleNodes.length === 0 && !isLoading && !error;
 
   // ══════════════════════════════════════════════════════════════
@@ -337,7 +341,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
   // ══════════════════════════════════════════════════════════════
   // GRAPH VIEW — Original NVL visualization
-  // v7.1: Updated toolbar title with twin.png + red Foundry badge
+  // v8.0: Expand/Collapse button uses isShowAll (not hasExpanded)
   // ══════════════════════════════════════════════════════════════
 
   return (
@@ -379,9 +383,12 @@ function TwinTabReady({ initialConfig, saveConfig }: {
         )}
         <span className={styles.toolbarSpacer} />
         {renderer === 'webgl' && <span className={styles.rendererBadge}>WebGL</span>}
-        {!hasExpanded
-          ? <button className={styles.toolbarBtn} onClick={expandAll}>Expand All</button>
-          : <button className={styles.toolbarBtn} onClick={collapseAll}>Collapse All</button>}
+
+        {/* v8.0: isShowAll drives the button — Expand All = show everything, Collapse All = backbone only */}
+        {isShowAll
+          ? <button className={styles.toolbarBtn} onClick={collapseAll}>Collapse All</button>
+          : <button className={styles.toolbarBtn} onClick={expandAll}>Expand All</button>}
+
         <button className={styles.toolbarBtn} onClick={handleRefresh}>Refresh</button>
         <button className={styles.toolbarBtn} onClick={handleFit}>Fit</button>
         {pinned.size > 0 && <button className={styles.toolbarBtn} onClick={handleUnpinAll}>Unpin ({pinned.size})</button>}
@@ -486,7 +493,8 @@ function TwinTabReady({ initialConfig, saveConfig }: {
       <div className={styles.statsBar}>
         <span className={styles.statsBarItem}>All (<span className={styles.statsBarValue}>{meta.nodeCount}</span>)</span>
         <span className={styles.statsBarItem}>Visible (<span className={styles.statsBarValue}>{visibleNodes.length}</span>)</span>
-        {expanded.size > 0 && <span className={styles.statsBarItem}>Expanded (<span className={styles.statsBarValue}>{expanded.size}</span>)</span>}
+        {/* v8.0: Only show "Expanded" count in selective mode */}
+        {!isShowAll && expanded.size > 0 && <span className={styles.statsBarItem}>Expanded (<span className={styles.statsBarValue}>{expanded.size}</span>)</span>}
         {pinned.size > 0 && <span className={styles.statsBarItem}>Pinned (<span className={styles.statsBarValue}>{pinned.size}</span>)</span>}
         <span className={styles.statsBarSpacer} />
         {meta.downloadedAt && <span className={styles.statsBarItem}>Fetched <span className={styles.statsBarValue}>{new Date(meta.downloadedAt).toLocaleTimeString()}</span></span>}
@@ -496,7 +504,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 }
 
 // ════════════════════════════════════════════════════════════════
-// DETAIL PANEL
+// DETAIL PANEL (unchanged)
 // ════════════════════════════════════════════════════════════════
 
 function DetailPanel({ nodeId, dataMap, edgeDataMap, allRels, labelStyles, relStyles, onClose }: {
@@ -594,7 +602,7 @@ function DetailPanel({ nodeId, dataMap, edgeDataMap, allRels, labelStyles, relSt
 }
 
 // ════════════════════════════════════════════════════════════════
-// SIDEBAR
+// SIDEBAR (unchanged)
 // ════════════════════════════════════════════════════════════════
 
 function StyledSidebar({ labelCounts, relTypeCounts, filters, onToggleFilter, onClearFilters, labelStyles, relStyles, onOpenNodeEditor, onOpenRelEditor }: {

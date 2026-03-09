@@ -767,3 +767,11 @@
   font-weight: 500;
   vertical-align: top;
 }
+
+.knowledgeChartSection {
+  margin: 16px 0;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border);
+  border-radius: 10px;
+  overflow: hidden;
+}

@@ -1,35 +1,40 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/neo4j/twin-intelligence.ts — Twin Intelligence Engine v1.0
+// lib/neo4j/twin-intelligence.ts — Twin Intelligence Engine v2.0
 // ═══════════════════════════════════════════════════════════════════
 //
-// THE AI DOESN'T READ THE GRAPH — IT INHABITS THE TWIN.
+// v2.0 CHANGES (from v1.0):
+// ─────────────────────────────────────────────────────────────────
+// ADDED:
+//   - Query 2 extended: reads instance-level aggregates from ObjectType
+//     (instanceCount, realLinkCount, avgInstanceDegree, maxInstanceDegree,
+//      instanceCommunityCount, avgInstancePageRank, topInstanceNames)
+//     These come from graph-compute v2.0's Instance Aggregates step.
 //
-// buildGlobalIntelligence() is the twin-level equivalent of
-// canvas-intelligence.ts's buildLiveContext(). The key difference:
+//   - Query 9 (NEW): Instance-level cross-type link statistics.
+//     Reads :REAL_LINK edges between ObjectTypes (from graph-connections v2.0)
+//     to provide ground-truth relationship data.
 //
-//   canvas-intelligence.ts:
-//     MATCH (c:Canvas)-[:CANVAS_SCOPE]->(ot:ObjectType) ...
-//     → Only sees types scoped to a specific canvas via lens
+//   - TypeIntelligence extended with `instanceMetrics` field:
+//     Real counts, degree stats, community count, PageRank, top instances.
 //
-//   twin-intelligence.ts (THIS):
-//     MATCH (ot:ObjectType {userId: $userId}) ...
-//     → Sees the ENTIRE graph of the user — every type, every
-//       segment, every anomaly, every connection, every community.
+//   - TwinIntelligence extended with `instanceStats` field:
+//     Global instance count, link count, cross-type link summary,
+//     top hub instances across all types.
 //
-// This is the data source for:
-//   1. twin-scaffolder.ts (planGlobalStructure)
-//   2. twin-pattern-detector.ts (detectGlobalPatterns)
-//   3. Ciro system prompts in twin-level snippets
+//   - Vitals extended: totalRealInstances, totalRealLinks from User node.
 //
-// INTELLIGENCE LAYERS (same as canvas-intelligence, scoped globally):
-//   1. IDENTITY   — The twin itself: vitals, status, synthesis
-//   2. SCOPE      — All types, properties, segments, anomalies, links
-//   3. PULSE      — Global health/risk from User node vitals
-//   4. TOPOLOGY   — Full relationship graph, communities, flow
-//   5. NARRATIVE  — Multi-section structured text built from 1-4
+//   - Narrative enriched with instance insights:
+//     "Contacts has 1,247 real instances with avg 3.2 connections each"
+//     "Top hub: 'Acme Corp' (Company) with 47 connections"
 //
-// COST: ~8 Cypher queries. Zero AI calls. Zero tokens.
-// Every call produces FRESH intelligence from live graph state.
+//   - renderForAI includes <instances> section with real data.
+//
+// UNCHANGED:
+//   - Queries 1, 3–8 (twin identity, relationships, properties,
+//     segments, anomalies, link patterns, communities) are identical.
+//   - All types and interfaces backward-compatible (new fields optional).
+//   - synthesizeNarrative structure (5 sections).
+//   - Facet digesters, anomaly translator, helpers.
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -37,16 +42,14 @@ import { neo4jQuery } from '@/lib/db/neo4j';
 import { logger } from '@/lib/logger';
 
 // ============================================================================
-// TYPES — The shape of global intelligence
+// TYPES
 // ============================================================================
 
 /** Full intelligence field for the entire digital twin. */
 export interface TwinIntelligence {
-  /** When this intelligence was computed. */
   computedAt: string;
   computeMs: number;
 
-  /** Twin identity — from User node. */
   twin: {
     status: string;
     lastTwinAt: string | null;
@@ -54,7 +57,6 @@ export interface TwinIntelligence {
     synthesisAt: string | null;
   };
 
-  /** Full scope — every type, relationship, property, segment, anomaly. */
   scope: {
     types: TypeIntelligence[];
     relationships: RelationshipEdge[];
@@ -72,7 +74,6 @@ export interface TwinIntelligence {
     };
   };
 
-  /** Global vitals — aggregated metrics from User node + computed. */
   vitals: {
     health: number;
     risk: number;
@@ -85,15 +86,17 @@ export interface TwinIntelligence {
     graphDensity: number;
     criticalTypes: number;
     warningTypes: number;
+    /** v2.0: Real instance counts from Neo4j :Object nodes */
+    totalRealInstances: number;
+    totalRealLinks: number;
   };
 
-  /** Community topology. */
   communities: CommunityProfile[];
-
-  /** Critical data path. */
   criticalPath: Array<{ from: string; to: string }>;
 
-  /** Structured narrative — 5 sections for AI consumption. */
+  /** v2.0: Global instance-level statistics */
+  instanceStats: InstanceStats;
+
   narrative: {
     identity: string;
     state: string;
@@ -125,6 +128,41 @@ export interface TypeIntelligence {
   schemaDigest: SchemaDigest | null;
   populationDigest: PopulationDigest | null;
   relationshipDigest: RelationshipDigest | null;
+  /** v2.0: Real instance-level metrics from graph-compute aggregates */
+  instanceMetrics: InstanceMetrics | null;
+}
+
+/** v2.0: Instance-level metrics per ObjectType */
+export interface InstanceMetrics {
+  instanceCount: number;
+  realLinkCount: number;
+  avgDegree: number;
+  maxDegree: number;
+  communityCount: number;
+  avgPageRank: number;
+  maxPageRank: number;
+  topInstances: string | null;
+}
+
+/** v2.0: Global instance statistics */
+export interface InstanceStats {
+  totalInstances: number;
+  totalLinks: number;
+  /** Cross-type link summaries from :REAL_LINK edges */
+  crossTypeLinks: Array<{
+    sourceName: string;
+    targetName: string;
+    linkCount: number;
+    avgConfidence: number;
+    linkTypeNames: string;
+  }>;
+  /** Top hub instances across all types */
+  topHubs: Array<{
+    name: string;
+    typeName: string;
+    degree: number;
+    pageRank: number;
+  }>;
 }
 
 export interface SchemaDigest {
@@ -210,24 +248,15 @@ export interface CommunityProfile {
 }
 
 // ============================================================================
-// BUILD GLOBAL INTELLIGENCE — The core function
+// BUILD GLOBAL INTELLIGENCE — v2.0: Instance-aware
 // ============================================================================
 
-/**
- * Build a complete live intelligence field for the ENTIRE digital twin.
- *
- * This is the global equivalent of canvas-intelligence.ts's buildLiveContext().
- * Instead of querying through :CANVAS_SCOPE, it reads ALL graph data for the user.
- *
- * @param userId - The tenant
- * @returns Full TwinIntelligence or null if no graph data
- */
 export async function buildGlobalIntelligence(
   userId: string,
 ): Promise<TwinIntelligence | null> {
   const t0 = Date.now();
 
-  // ── QUERY 1: Twin identity from User node ──
+  // ── QUERY 1: Twin identity from User node (v2.0: +instance vitals) ──
   const twinMeta = await neo4jQuery<any>(
     `MATCH (u:User {id: $userId})
      RETURN u.twinStatus AS status,
@@ -244,7 +273,9 @@ export async function buildGlobalIntelligence(
             u.vitalAvgRisk AS avgRisk,
             u.vitalGraphDensity AS graphDensity,
             u.vitalCriticalTypes AS criticalTypes,
-            u.vitalWarningTypes AS warningTypes`,
+            u.vitalWarningTypes AS warningTypes,
+            COALESCE(u.vitalInstanceCount, 0) AS instanceCount,
+            COALESCE(u.vitalRealLinkCount, 0) AS realLinkCount`,
     { userId },
     'READ',
   );
@@ -252,7 +283,7 @@ export async function buildGlobalIntelligence(
   if (twinMeta.length === 0) return null;
   const u = twinMeta[0];
 
-  // ── QUERY 2: All ObjectTypes with full intelligence ──
+  // ── QUERY 2: All ObjectTypes with full intelligence (v2.0: +instance metrics) ──
   const types = await neo4jQuery<any>(
     `MATCH (ot:ObjectType {userId: $userId})
      RETURN ot.id AS id, ot.name AS name,
@@ -274,7 +305,15 @@ export async function buildGlobalIntelligence(
             ot.synthesis AS synthesis,
             ot.schemaAnalysis AS schemaAnalysis,
             ot.populationAnalysis AS populationAnalysis,
-            ot.relationshipTopology AS relationshipTopology
+            ot.relationshipTopology AS relationshipTopology,
+            COALESCE(ot.instanceCount, 0) AS instanceCount,
+            COALESCE(ot.realLinkCount, 0) AS realLinkCount,
+            COALESCE(ot.avgInstanceDegree, 0) AS avgInstanceDegree,
+            COALESCE(ot.maxInstanceDegree, 0) AS maxInstanceDegree,
+            COALESCE(ot.instanceCommunityCount, 0) AS instanceCommunityCount,
+            COALESCE(ot.avgInstancePageRank, 0) AS avgInstancePageRank,
+            COALESCE(ot.maxInstancePageRank, 0) AS maxInstancePageRank,
+            ot.topInstanceNames AS topInstanceNames
      ORDER BY ot.influenceScore DESC`,
     { userId },
     'READ',
@@ -282,12 +321,12 @@ export async function buildGlobalIntelligence(
 
   if (types.length === 0) return null;
 
-  // ── QUERY 3: All cross-type relationships ──
+  // ── QUERY 3: All cross-type relationships (v2.0: +REAL_LINK, +CO_PATH) ──
   const rels = await neo4jQuery<any>(
     `MATCH (a:ObjectType {userId: $userId})-[r]->(b:ObjectType {userId: $userId})
      WHERE type(r) IN ['RELATES_TO', 'DEPENDS_ON', 'INFERRED_FK',
                         'SHARED_KEY', 'GRAVITATIONAL_PULL', 'TEMPORAL_COHORT',
-                        'STRUCTURALLY_SIMILAR']
+                        'STRUCTURALLY_SIMILAR', 'REAL_LINK', 'CO_PATH']
      RETURN a.id AS sourceId, a.name AS sourceName,
             b.id AS targetId, b.name AS targetName,
             type(r) AS relType,
@@ -297,7 +336,7 @@ export async function buildGlobalIntelligence(
     'READ',
   );
 
-  // ── QUERY 4: All properties (key columns only for efficiency) ──
+  // ── QUERY 4: All properties ──
   const props = await neo4jQuery<any>(
     `MATCH (p:Property {userId: $userId})
      MATCH (ot:ObjectType {id: p.parentTypeId, userId: $userId})
@@ -378,30 +417,70 @@ export async function buildGlobalIntelligence(
     'READ',
   );
 
-  // ── ASSEMBLE TYPES WITH DIGESTS ──
-  const typeIntel: TypeIntelligence[] = types.map((t: any) => ({
-    id: t.id,
-    name: t.name,
-    totalObjects: toNum(t.totalObjects),
-    healthScore: toNum(t.healthScore),
-    riskScore: toNum(t.riskScore),
-    riskCategory: t.riskCategory || 'healthy',
-    hubScore: toNum(t.hubScore),
-    bridgeScore: toNum(t.bridgeScore),
-    influenceScore: toNum(t.influenceScore),
-    pageRank: toNum(t.pageRank),
-    flowRole: t.flowRole || 'isolated',
-    flowDepth: toNum(t.flowDepth),
-    communityId: t.communityId || '',
-    communityLabel: toNum(t.communityLabel),
-    cascadeImpact: toNum(t.cascadeImpact),
-    contagionRisk: toNum(t.contagionRisk),
-    degree: toNum(t.degree),
-    synthesis: t.synthesis || '',
-    schemaDigest: digestSchema(t.schemaAnalysis),
-    populationDigest: digestPopulation(t.populationAnalysis),
-    relationshipDigest: digestRelationships(t.relationshipTopology),
-  }));
+  // ── QUERY 9 (v2.0 NEW): Instance-level cross-type link stats ──
+  const crossTypeLinksRaw = await neo4jQuery<any>(
+    `MATCH (a:ObjectType {userId: $userId})-[r:REAL_LINK]->(b:ObjectType {userId: $userId})
+     RETURN a.name AS sourceName, b.name AS targetName,
+            r.realLinkCount AS linkCount,
+            r.avgConfidence AS avgConfidence,
+            COALESCE(r.linkTypeNames, '') AS linkTypeNames
+     ORDER BY r.realLinkCount DESC
+     LIMIT 20`,
+    { userId },
+    'READ',
+  );
+
+  // ── QUERY 10 (v2.0 NEW): Top hub instances across all types ──
+  const topHubsRaw = await neo4jQuery<any>(
+    `MATCH (o:Object {userId: $userId})
+     WHERE o.degree > 0
+     MATCH (ot:ObjectType {id: o.objectTypeId, userId: $userId})
+     RETURN o.name AS name, ot.name AS typeName,
+            COALESCE(o.degree, 0) AS degree,
+            COALESCE(o.pageRank, 0) AS pageRank
+     ORDER BY o.degree DESC
+     LIMIT 10`,
+    { userId },
+    'READ',
+  );
+
+  // ── ASSEMBLE TYPES WITH DIGESTS + INSTANCE METRICS ──
+  const typeIntel: TypeIntelligence[] = types.map((t: any) => {
+    const instCount = toNum(t.instanceCount);
+    return {
+      id: t.id,
+      name: t.name,
+      totalObjects: toNum(t.totalObjects),
+      healthScore: toNum(t.healthScore),
+      riskScore: toNum(t.riskScore),
+      riskCategory: t.riskCategory || 'healthy',
+      hubScore: toNum(t.hubScore),
+      bridgeScore: toNum(t.bridgeScore),
+      influenceScore: toNum(t.influenceScore),
+      pageRank: toNum(t.pageRank),
+      flowRole: t.flowRole || 'isolated',
+      flowDepth: toNum(t.flowDepth),
+      communityId: t.communityId || '',
+      communityLabel: toNum(t.communityLabel),
+      cascadeImpact: toNum(t.cascadeImpact),
+      contagionRisk: toNum(t.contagionRisk),
+      degree: toNum(t.degree),
+      synthesis: t.synthesis || '',
+      schemaDigest: digestSchema(t.schemaAnalysis),
+      populationDigest: digestPopulation(t.populationAnalysis),
+      relationshipDigest: digestRelationships(t.relationshipTopology),
+      instanceMetrics: instCount > 0 ? {
+        instanceCount: instCount,
+        realLinkCount: toNum(t.realLinkCount),
+        avgDegree: toNum(t.avgInstanceDegree),
+        maxDegree: toNum(t.maxInstanceDegree),
+        communityCount: toNum(t.instanceCommunityCount),
+        avgPageRank: toNum(t.avgInstancePageRank),
+        maxPageRank: toNum(t.maxInstancePageRank),
+        topInstances: t.topInstanceNames || null,
+      } : null,
+    };
+  });
 
   const relationships: RelationshipEdge[] = rels.map((r: any) => ({
     sourceId: r.sourceId,
@@ -459,11 +538,34 @@ export async function buildGlobalIntelligence(
 
   const criticalPath = critPathRaw.map((p: any) => ({ from: p.from, to: p.to }));
 
-  // ── BUILD NARRATIVE ──
-  const narrative = synthesizeNarrative(
+  // ── v2.0: Instance stats ──
+  const crossTypeLinks = crossTypeLinksRaw.map((r: any) => ({
+    sourceName: r.sourceName,
+    targetName: r.targetName,
+    linkCount: toNum(r.linkCount),
+    avgConfidence: toNum(r.avgConfidence),
+    linkTypeNames: r.linkTypeNames || '',
+  }));
+
+  const topHubs = topHubsRaw.map((h: any) => ({
+    name: h.name || 'Unknown',
+    typeName: h.typeName || 'Unknown',
+    degree: toNum(h.degree),
+    pageRank: toNum(h.pageRank),
+  }));
+
+  const instanceStats: InstanceStats = {
+    totalInstances: toNum(u.instanceCount),
+    totalLinks: toNum(u.realLinkCount),
+    crossTypeLinks,
+    topHubs,
+  };
+
+  // ── BUILD NARRATIVE (v2.0: enriched with instance data) ──
+  const narrative = buildNarrative(
     typeIntel, relationships, segmentProfiles,
     anomalyProfiles, linkPatternProfiles, communityProfiles,
-    criticalPath,
+    criticalPath, instanceStats,
     { health: toNum(u.avgHealth), risk: toNum(u.avgRisk) },
   );
 
@@ -509,27 +611,34 @@ export async function buildGlobalIntelligence(
       graphDensity: toNum(u.graphDensity),
       criticalTypes: toNum(u.criticalTypes),
       warningTypes: toNum(u.warningTypes),
+      totalRealInstances: toNum(u.instanceCount),
+      totalRealLinks: toNum(u.realLinkCount),
     },
 
     communities: communityProfiles,
     criticalPath,
+    instanceStats,
     narrative,
   };
 
   logger.info({
     userId, types: typeIntel.length, rels: relationships.length,
     props: propertyProfiles.length, anomalies: anomalyProfiles.length,
-    communities: communityProfiles.length, computeMs,
-  }, '🧠 [TwinIntelligence] Global intelligence built');
+    communities: communityProfiles.length,
+    instances: instanceStats.totalInstances,
+    realLinks: instanceStats.totalLinks,
+    topHubs: topHubs.length,
+    computeMs,
+  }, '🧠 [TwinIntelligence] Global intelligence built (v2.0, instance-aware)');
 
   return intelligence;
 }
 
 // ============================================================================
-// SYNTHESIZE NARRATIVE — Multi-section prose from live metrics
+// SYNTHESIZE NARRATIVE — v2.0: Enriched with instance insights
 // ============================================================================
 
-function synthesizeNarrative(
+function buildNarrative(
   types: TypeIntelligence[],
   rels: RelationshipEdge[],
   segments: SegmentProfile[],
@@ -537,19 +646,28 @@ function synthesizeNarrative(
   linkPatterns: LinkPatternProfile[],
   communities: CommunityProfile[],
   criticalPath: Array<{ from: string; to: string }>,
+  instanceStats: InstanceStats,
   pulse: { health: number; risk: number },
 ): { identity: string; state: string; topology: string; intelligence: string; risks: string } {
   const totalObj = types.reduce((s, t) => s + t.totalObjects, 0);
   const typeNames = types.map(t => t.name);
 
-  // ── IDENTITY ──
+  // ── IDENTITY (v2.0: includes instance counts) ──
   let identity = `This digital twin tracks ${typeNames.join(', ')}`;
   identity += ` — ${totalObj.toLocaleString()} records across ${types.length} entity types.`;
+  if (instanceStats.totalInstances > 0) {
+    identity += ` ${instanceStats.totalInstances.toLocaleString()} real instances in the graph`;
+    if (instanceStats.totalLinks > 0) {
+      identity += ` connected by ${instanceStats.totalLinks.toLocaleString()} relationships.`;
+    } else {
+      identity += '.';
+    }
+  }
   if (communities.length > 0) {
     identity += ` Organized into ${communities.length} communit${communities.length === 1 ? 'y' : 'ies'}.`;
   }
 
-  // ── STATE ──
+  // ── STATE (v2.0: includes per-type instance stats) ──
   const qualitative = pulse.health >= 0.8 ? 'strong'
     : pulse.health >= 0.6 ? 'reasonable'
     : pulse.health >= 0.4 ? 'incomplete'
@@ -564,12 +682,18 @@ function synthesizeNarrative(
       : t.healthScore >= 0.3 ? 'has significant gaps'
       : 'largely undocumented';
     state += ` ${t.name} (${t.totalObjects.toLocaleString()}): ${tQual}`;
+    if (t.instanceMetrics && t.instanceMetrics.instanceCount > 0) {
+      state += `, ${t.instanceMetrics.instanceCount.toLocaleString()} instances`;
+      if (t.instanceMetrics.avgDegree > 0) {
+        state += ` avg ${t.instanceMetrics.avgDegree.toFixed(1)} connections`;
+      }
+    }
     if (t.cascadeImpact > 0.5) state += `, central to ecosystem`;
     if (t.hubScore > 0.7) state += `, many dependencies`;
     state += '.';
   }
 
-  // ── TOPOLOGY ──
+  // ── TOPOLOGY (v2.0: includes real link data) ──
   let topology = '';
   if (rels.length === 0 && linkPatterns.length === 0) {
     topology = 'These entities appear to operate independently — no connections detected yet.';
@@ -579,6 +703,14 @@ function synthesizeNarrative(
       connStrs.push(`${r.sourceName} → ${r.targetName} (${r.type})`);
     }
     topology = `${rels.length} relationships: ${connStrs.join('; ')}.`;
+  }
+
+  // Real link summary
+  if (instanceStats.crossTypeLinks.length > 0) {
+    const topLinks = instanceStats.crossTypeLinks.slice(0, 5);
+    topology += ` Real data connections: ${topLinks.map(l =>
+      `${l.sourceName}→${l.targetName}: ${l.linkCount.toLocaleString()} links`
+    ).join('; ')}.`;
   }
 
   if (communities.length > 0) {
@@ -599,7 +731,7 @@ function synthesizeNarrative(
     topology += ` Critical path: ${pathStr}.`;
   }
 
-  // ── INTELLIGENCE ──
+  // ── INTELLIGENCE (v2.0: includes instance insights) ──
   let intelligence = '';
 
   for (const t of types) {
@@ -619,6 +751,24 @@ function synthesizeNarrative(
     ).join(', ')}.`;
   }
 
+  // v2.0: Top hub instances
+  if (instanceStats.topHubs.length > 0) {
+    intelligence += ` Most connected instances:`;
+    for (const h of instanceStats.topHubs.slice(0, 5)) {
+      intelligence += ` ${h.name} (${h.typeName}, ${h.degree} connections)`;
+    }
+    intelligence += '.';
+  }
+
+  // v2.0: Instance community insights
+  const typesWithCommunities = types.filter(t => t.instanceMetrics && t.instanceMetrics.communityCount > 1);
+  if (typesWithCommunities.length > 0) {
+    intelligence += ` Instance clusters detected:`;
+    for (const t of typesWithCommunities.slice(0, 3)) {
+      intelligence += ` ${t.name} has ${t.instanceMetrics!.communityCount} distinct clusters.`;
+    }
+  }
+
   // ── RISKS ──
   let risks = '';
   const critAnomalies = anomalies.filter(a => a.severity === 'critical' || a.severity === 'high');
@@ -634,19 +784,26 @@ function synthesizeNarrative(
     risks += ` Cascade risk: ${cascadeRisks.map(t => `${t.name} (${(t.contagionRisk * 100).toFixed(0)}% contagion)`).join(', ')}.`;
   }
 
+  // v2.0: Instance-level risk — types with high max degree (concentration risk)
+  const concentrationRisks = types.filter(t =>
+    t.instanceMetrics && t.instanceMetrics.maxDegree > 20 &&
+    t.instanceMetrics.avgDegree < t.instanceMetrics.maxDegree * 0.1
+  );
+  if (concentrationRisks.length > 0) {
+    risks += ` Concentration risk: ${concentrationRisks.map(t =>
+      `${t.name} has extreme hub dependency (max ${t.instanceMetrics!.maxDegree} vs avg ${t.instanceMetrics!.avgDegree.toFixed(1)})`
+    ).join('; ')}.`;
+  }
+
   if (!risks) risks = 'No critical risks detected.';
 
   return { identity, state, topology, intelligence, risks };
 }
 
 // ============================================================================
-// RENDER FOR AI — Compact prompt-ready format
+// RENDER FOR AI — v2.0: Includes instance data
 // ============================================================================
 
-/**
- * Render the full intelligence as a structured text block for AI prompts.
- * Used when Ciro operates inside twin-level snippets.
- */
 export function renderForAI(intel: TwinIntelligence): string {
   const sections: string[] = [];
 
@@ -680,9 +837,34 @@ export function renderForAI(intel: TwinIntelligence): string {
 
   sections.push(`<scope types="${intel.scope.totals.types}" objects="${intel.scope.totals.objects}" properties="${intel.scope.totals.properties}" segments="${intel.scope.totals.segments}" anomalies="${intel.scope.totals.anomalies}">`);
   for (const t of intel.scope.types) {
-    sections.push(`  ${t.name}: ${t.totalObjects}obj, ${(t.healthScore * 100).toFixed(0)}%hp, hub=${t.hubScore.toFixed(2)}, flow=${t.flowRole}, risk=${t.riskCategory}, community=${t.communityLabel}`);
+    let line = `  ${t.name}: ${t.totalObjects}obj, ${(t.healthScore * 100).toFixed(0)}%hp, hub=${t.hubScore.toFixed(2)}, flow=${t.flowRole}, risk=${t.riskCategory}, community=${t.communityLabel}`;
+    if (t.instanceMetrics) {
+      line += `, instances=${t.instanceMetrics.instanceCount}, avgDeg=${t.instanceMetrics.avgDegree.toFixed(1)}, communities=${t.instanceMetrics.communityCount}`;
+    }
+    sections.push(line);
   }
   sections.push(`</scope>`);
+
+  // v2.0: Instance section
+  if (intel.instanceStats.totalInstances > 0) {
+    sections.push(`<instances total="${intel.instanceStats.totalInstances}" links="${intel.instanceStats.totalLinks}">`);
+
+    if (intel.instanceStats.crossTypeLinks.length > 0) {
+      sections.push(`  Cross-type links:`);
+      for (const l of intel.instanceStats.crossTypeLinks.slice(0, 10)) {
+        sections.push(`    ${l.sourceName} → ${l.targetName}: ${l.linkCount} links (${l.linkTypeNames})`);
+      }
+    }
+
+    if (intel.instanceStats.topHubs.length > 0) {
+      sections.push(`  Top hub instances:`);
+      for (const h of intel.instanceStats.topHubs) {
+        sections.push(`    ${h.name} (${h.typeName}): degree=${h.degree}, pr=${h.pageRank.toFixed(4)}`);
+      }
+    }
+
+    sections.push(`</instances>`);
+  }
 
   if (intel.communities.length > 0) {
     sections.push(`<communities count="${intel.communities.length}">`);
@@ -698,7 +880,7 @@ export function renderForAI(intel: TwinIntelligence): string {
 }
 
 // ============================================================================
-// ANOMALY TRANSLATOR (shared logic from canvas-intelligence)
+// ANOMALY TRANSLATOR (unchanged)
 // ============================================================================
 
 function translateAnomaly(a: AnomalyProfile): string {
@@ -723,7 +905,7 @@ function translateAnomaly(a: AnomalyProfile): string {
 }
 
 // ============================================================================
-// FACET DIGESTERS
+// FACET DIGESTERS (unchanged)
 // ============================================================================
 
 function digestSchema(raw: string | null): SchemaDigest | null {

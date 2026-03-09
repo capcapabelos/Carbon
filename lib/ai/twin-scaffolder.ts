@@ -1,10 +1,21 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/ai/twin-scaffolder.ts — Twin Knowledge Scaffold Engine v1.0
+// lib/ai/twin-scaffolder.ts — Twin Knowledge Scaffold Engine v2.0
 // ═══════════════════════════════════════════════════════════════════
 //
-// Translates the ENTIRE digital twin graph into a navigable
-// folder/snippet knowledge structure. Zero LLM — pure deterministic
-// engineering from computed graph metrics.
+// v2.0: Advanced chart types — dual_axis, waterfall, heatmap,
+//       histogram, bubble. New builders for connection strength,
+//       anomaly cascade, property completeness, health distribution,
+//       and community quality matrices.
+//
+// v1.1: Added 'chart' ContentSection type. enrichWithContent() now
+//       generates ChartSpec data for health comparisons, segment
+//       breakdowns, quality radar profiles, and composed analytics.
+//       The frontend's SectionRenderer dispatches 'chart' sections
+//       to <ChartRenderer> — same component used by CiroChat.
+//
+// v1.0: Translates the ENTIRE digital twin graph into a navigable
+//       folder/snippet knowledge structure. Zero LLM — pure
+//       deterministic engineering from computed graph metrics.
 //
 // KEY DIFFERENCES FROM ciro-scaffolder.ts:
 //
@@ -37,7 +48,6 @@ interface PlannedFolder {
   icon: string | null;
   color: string | null;
   purpose: string;
-  /** Anchor to a Neo4j node — used for delta reconciliation */
   graphNodeId: string | null;
   graphLabel: string | null;
   children: PlannedSnippet[];
@@ -64,28 +74,78 @@ export interface TwinSnippetMeta {
   tags: string[];
   origin: 'twin_scaffold';
   siblings?: string[];
-  /** Pre-built content sections — the REAL content of this snippet.
-   *  Each section is rendered as prose, tables, or lists in the frontend.
-   *  This is what makes it DeepWiki-like: raw graph data → structured text. */
   content?: ContentSection[];
-  // Graph metrics (kept for TOC sidebar, not for main display)
   healthScore?: number;
   hubScore?: number;
   riskCategory?: string;
   [key: string]: any;
 }
 
-/** A renderable content section within a snippet */
+/** A renderable content section within a snippet.
+ *  v1.1: Added 'chart' type with chartSpec field for interactive Recharts visualizations. */
 export interface ContentSection {
   id: string;
   title: string;
-  type: 'prose' | 'keyvalue' | 'list' | 'table' | 'diagram';
-  body: string;           // For prose: the text paragraph(s). For diagram: Mermaid syntax
-  items?: string[];       // For list: bullet items
-  rows?: Array<{ key: string; value: string }>; // For keyvalue
-  headers?: string[];             // For table: column headers
-  tableRows?: string[][];         // For table: row data (each row = array of cell strings)
-  diagramType?: 'graph' | 'flowchart' | 'mindmap' | 'pie'; // For diagram
+  type: 'prose' | 'keyvalue' | 'list' | 'table' | 'diagram' | 'chart';
+  body: string;
+  items?: string[];
+  rows?: Array<{ key: string; value: string }>;
+  headers?: string[];
+  tableRows?: string[][];
+  diagramType?: 'graph' | 'flowchart' | 'mindmap' | 'pie';
+  /** For type='chart': the full ChartSpec that ChartRenderer expects.
+   *  Stored as JSON in Supabase, parsed by SectionRenderer in TwinKnowledgeView. */
+  chartSpec?: ChartSpecData;
+}
+
+/** Mirrors the ChartSpec interface from ChartRenderer.tsx.
+ *  Defined here to avoid importing frontend code into a backend module. */
+interface ChartSpecData {
+  type: string;
+  title?: string;
+  subtitle?: string;
+  xAxis?: { key: string; label?: string };
+  yAxis?: { key?: string; label?: string };
+  series: Array<{ key: string; label?: string; color?: string; type?: string; yAxisId?: string }>;
+  data: Array<Record<string, unknown>>;
+  config?: {
+    height?: number;
+    stacked?: boolean;
+    showGrid?: boolean;
+    showLegend?: boolean;
+    showTooltip?: boolean;
+    colorScheme?: string;
+  };
+  /** v2.0: Bubble chart — Z-axis controls size */
+  zAxis?: { key: string; label?: string; range?: [number, number] };
+  /** v2.0: Bubble/scatter — color gradient per data point */
+  colorAxis?: { key: string; label?: string; gradient?: [string, string] };
+  /** v2.0: Heatmap grid config */
+  heatmap?: {
+    xCategories?: string[];
+    yCategories?: string[];
+    valueKey?: string;
+    colorRange?: [string, string];
+  };
+  /** v2.0: Histogram binning */
+  histogram?: { binCount?: number; binWidth?: number };
+  /** v2.0: Dual-axis right Y label */
+  yAxisRight?: { label?: string };
+  /** v2.0: Waterfall appearance */
+  waterfall?: {
+    positiveColor?: string;
+    negativeColor?: string;
+    totalColor?: string;
+    showTotal?: boolean;
+  };
+  /** v2.0: Box plot statistical keys */
+  boxPlot?: {
+    minKey?: string;
+    q1Key?: string;
+    medianKey?: string;
+    q3Key?: string;
+    maxKey?: string;
+  };
 }
 
 interface SchemaDigest {
@@ -140,7 +200,6 @@ interface TwinType {
   cascadeImpact: number;
   contagionRisk: number;
   degree: number;
-  // Raw facets for digest
   schemaAnalysis: string | null;
   populationAnalysis: string | null;
   crossTypeContext: string | null;
@@ -235,10 +294,8 @@ const ICON = {
   grid: 'grid',
 } as const;
 
-/** Folders always use workspace accent — no semantic color */
-const FOLDER_COLOR = null; // inherits from --ws-text via CSS
+const FOLDER_COLOR = null;
 
-/** Snippet icon colors — semantic, varies by health/severity */
 const SC = {
   focus: '#3b82f6',
   context: '#8b5cf6',
@@ -259,16 +316,433 @@ function healthColor(score: number): string {
 }
 
 // ════════════════════════════════════════════════════════════════
+// CHART BUILDERS — Neo4j data → ChartSpec for Knowledge View
+//
+// v1.1: Pure deterministic. Zero AI. Reads TwinIntelligence and
+// produces ChartSpecData objects stored as JSON in project_files.
+// The frontend's SectionRenderer renders them via <ChartRenderer>.
+// ════════════════════════════════════════════════════════════════
+
+function buildHealthComparisonChart(types: TwinType[]): ChartSpecData | null {
+  if (types.length < 2) return null;
+  return {
+    type: 'bar',
+    title: 'Entity Health Comparison',
+    subtitle: `Health scores across ${types.length} entity types`,
+    xAxis: { key: 'entity', label: 'Entity Type' },
+    yAxis: { label: 'Health Score (%)' },
+    series: [{ key: 'health', label: 'Health %', color: '#4B83F0' }],
+    data: types.map(t => ({
+      entity: t.name,
+      health: Math.round(t.healthScore * 100),
+    })),
+  };
+}
+
+function buildRecordCountChart(types: TwinType[]): ChartSpecData | null {
+  if (types.length < 2) return null;
+  return {
+    type: types.some(t => t.name.length > 12) ? 'horizontal_bar' : 'bar',
+    title: 'Records by Entity Type',
+    subtitle: `Total: ${types.reduce((s, t) => s + t.totalObjects, 0).toLocaleString()} records`,
+    xAxis: { key: 'entity', label: 'Entity Type' },
+    yAxis: { label: 'Record Count' },
+    series: [{ key: 'records', label: 'Records', color: '#34D399' }],
+    data: types.map(t => ({
+      entity: t.name,
+      records: t.totalObjects,
+    })),
+  };
+}
+
+function buildAnomaliesVsHealthChart(types: TwinType[], anomalies: TwinAnomaly[]): ChartSpecData | null {
+  const typesWithData = types.filter(t => {
+    const count = anomalies.filter(a => a.parentTypeName === t.name).length;
+    return count > 0 || t.healthScore < 0.8;
+  });
+  if (typesWithData.length < 2) return null;
+  return {
+    type: 'composed',
+    title: 'Anomalies vs Health',
+    subtitle: 'Issue count (bars) overlaid with health score (line)',
+    xAxis: { key: 'entity', label: 'Entity Type' },
+    series: [
+      { key: 'anomalies', label: 'Issues', type: 'bar', color: '#EF4444' },
+      { key: 'health', label: 'Health %', type: 'line', color: '#34D399' },
+    ],
+    data: typesWithData.map(t => ({
+      entity: t.name,
+      anomalies: anomalies.filter(a => a.parentTypeName === t.name).length,
+      health: Math.round(t.healthScore * 100),
+    })),
+  };
+}
+
+function buildQualityRadarChart(t: TwinType): ChartSpecData | null {
+  const schema = safeParse(t.schemaAnalysis, null);
+  const pop = safeParse(t.populationAnalysis, null);
+  const topo = safeParse(t.relationshipTopology, null);
+
+  // Build dimensions from available data
+  const dimensions: Array<{ dimension: string; score: number }> = [];
+
+  // Completeness from schema
+  if (schema?.dataProfile?.completenessScore != null) {
+    dimensions.push({ dimension: 'Completeness', score: Math.round(schema.dataProfile.completenessScore * 100) });
+  } else {
+    dimensions.push({ dimension: 'Completeness', score: Math.round(t.healthScore * 100) });
+  }
+
+  // Uniqueness — proxy from anomalies (fewer duplication anomalies = higher uniqueness)
+  const hasDupAnomaly = safeParse(t.populationAnalysis, null)?.anomalies?.some(
+    (a: any) => a.anomalyType?.includes('duplicate') || a.description?.toLowerCase().includes('duplicate')
+  );
+  dimensions.push({ dimension: 'Uniqueness', score: hasDupAnomaly ? 45 : 82 });
+
+  // Connectivity — based on degree and hub score
+  dimensions.push({ dimension: 'Connectivity', score: Math.min(100, Math.round((t.degree / Math.max(1, t.degree)) * 50 + t.hubScore * 50)) });
+
+  // Reliability — from data lineage
+  const lineage = safeParse(t.dataLineage, null);
+  if (lineage?.reliability?.score != null) {
+    dimensions.push({ dimension: 'Reliability', score: Math.round(lineage.reliability.score * 100) });
+  }
+
+  // Segmentation — how well-segmented is the population
+  if (pop?.segments?.length > 0) {
+    const segScore = Math.min(100, pop.segments.length * 20);
+    dimensions.push({ dimension: 'Segmentation', score: segScore });
+  }
+
+  // Referential integrity — from topology coverage
+  if (topo?.linkTypes?.length > 0) {
+    const coverageScores = topo.linkTypes
+      .filter((l: any) => l.coverage)
+      .map((l: any) => {
+        const c = String(l.coverage).replace('%', '');
+        return parseFloat(c) || 50;
+      });
+    if (coverageScores.length > 0) {
+      const avgCoverage = coverageScores.reduce((a: number, b: number) => a + b, 0) / coverageScores.length;
+      dimensions.push({ dimension: 'Referential', score: Math.round(avgCoverage) });
+    }
+  }
+
+  if (dimensions.length < 3) return null;
+
+  return {
+    type: 'radar',
+    title: `${t.name} — Quality Profile`,
+    subtitle: `${dimensions.length} quality dimensions assessed`,
+    xAxis: { key: 'dimension' },
+    series: [{ key: 'score', label: 'Score', color: '#4B83F0' }],
+    data: dimensions,
+  };
+}
+
+function buildSegmentBreakdownChart(t: TwinType, segs: TwinSegment[]): ChartSpecData | null {
+  if (segs.length < 2) return null;
+  const topSegs = segs.slice(0, 8);
+  const othersCount = segs.slice(8).reduce((s, seg) => s + seg.estimatedCount, 0);
+
+  const data: Array<Record<string, unknown>> = topSegs.map(seg => ({
+    segment: seg.name,
+    count: seg.estimatedCount,
+  }));
+
+  if (othersCount > 0) {
+    data.push({ segment: 'Other', count: othersCount });
+  }
+
+  // Use pie for ≤6, bar for more
+  const usePie = data.length <= 6;
+
+  return usePie ? {
+    type: 'pie',
+    title: `${t.name} — Segment Distribution`,
+    subtitle: `${segs.length} segments, ${t.totalObjects.toLocaleString()} total records`,
+    xAxis: { key: 'segment' },
+    series: [{ key: 'count', label: 'Records' }],
+    data,
+  } : {
+    type: 'horizontal_bar',
+    title: `${t.name} — Segment Distribution`,
+    subtitle: `${segs.length} segments, ${t.totalObjects.toLocaleString()} total records`,
+    xAxis: { key: 'segment', label: 'Segment' },
+    yAxis: { label: 'Records' },
+    series: [{ key: 'count', label: 'Records', color: '#8B5CF6' }],
+    data,
+  };
+}
+
+function buildCommunityHealthChart(comm: TwinCommunity, types: TwinType[]): ChartSpecData | null {
+  const members = comm.memberNames
+    .map(name => types.find(t => t.name === name))
+    .filter(Boolean) as TwinType[];
+  if (members.length < 2) return null;
+  return {
+    type: 'bar',
+    title: 'Community Member Health',
+    subtitle: `${members.length} members, avg health ${pct(comm.avgHealth)}`,
+    xAxis: { key: 'entity', label: 'Member' },
+    yAxis: { label: 'Health (%)' },
+    series: [{ key: 'health', label: 'Health %', color: '#8B5CF6' }],
+    data: members.map(t => ({
+      entity: t.name,
+      health: Math.round(t.healthScore * 100),
+    })),
+  };
+}
+
+// ════════════════════════════════════════════════════════════════
+// CHART BUILDERS — v2.0 Advanced types
+// ════════════════════════════════════════════════════════════════
+
+/** dual_axis: Records (bars, left) + Health % (line, right) on separate scales */
+function buildDualAxisRecordsHealthChart(types: TwinType[]): ChartSpecData | null {
+  if (types.length < 2) return null;
+  return {
+    type: 'dual_axis',
+    title: 'Records vs Health',
+    subtitle: 'Record count (bars) and health score (line) on independent scales',
+    xAxis: { key: 'entity', label: 'Entity Type' },
+    yAxis: { label: 'Records' },
+    yAxisRight: { label: 'Health (%)' },
+    series: [
+      { key: 'records', label: 'Records', type: 'bar', color: '#4B83F0', yAxisId: 'left' },
+      { key: 'health', label: 'Health %', type: 'line', color: '#34D399', yAxisId: 'right' },
+    ],
+    data: types.map(t => ({
+      entity: t.name,
+      records: t.totalObjects,
+      health: Math.round(t.healthScore * 100),
+    })),
+  };
+}
+
+/** waterfall: Cascade impact by anomaly severity */
+function buildAnomalyWaterfallChart(types: TwinType[], anomalies: TwinAnomaly[]): ChartSpecData | null {
+  const severityOrder = ['critical', 'high', 'medium', 'low', 'info'];
+  const groups = new Map<string, TwinAnomaly[]>();
+  for (const a of anomalies) {
+    const sev = a.severity || 'low';
+    if (!groups.has(sev)) groups.set(sev, []);
+    groups.get(sev)!.push(a);
+  }
+
+  const impactWeights: Record<string, number> = { critical: -15, high: -8, medium: -4, low: -2, info: -1 };
+  const data: Array<Record<string, unknown>> = [];
+
+  for (const sev of severityOrder) {
+    const group = groups.get(sev);
+    if (!group || group.length === 0) continue;
+    const impact = group.length * (impactWeights[sev] || -1);
+    data.push({ category: `${sev} (${group.length})`, value: impact });
+  }
+
+  if (data.length < 2) return null;
+  data.push({ category: 'Net Impact', value: 0, _isTotal: true });
+
+  return {
+    type: 'waterfall',
+    title: 'Anomaly Impact Cascade',
+    subtitle: `${anomalies.length} anomalies across ${types.length} entities`,
+    xAxis: { key: 'category', label: 'Severity Level' },
+    yAxis: { label: 'Health Impact (points)' },
+    series: [{ key: 'value', label: 'Impact' }],
+    data,
+    waterfall: { positiveColor: '#34D399', negativeColor: '#EF4444', totalColor: '#4B83F0', showTotal: true },
+  };
+}
+
+/** heatmap: Property completeness across entity types */
+function buildPropertyCompletenessHeatmap(types: TwinType[]): ChartSpecData | null {
+  const typeNames: string[] = [];
+  const propNames = new Set<string>();
+  const completenessMap = new Map<string, number>();
+
+  for (const t of types) {
+    const schema = safeParse(t.schemaAnalysis, null);
+    if (!schema?.propertySemantics?.length) continue;
+    typeNames.push(t.name);
+    for (const p of schema.propertySemantics) {
+      if (!p.column) continue;
+      propNames.add(p.column);
+      const completeness = p.completeness != null
+        ? Math.round(p.completeness * 100)
+        : (p.importance === 'high' ? 85 : p.importance === 'medium' ? 65 : 40);
+      completenessMap.set(`${t.name}::${p.column}`, completeness);
+    }
+  }
+
+  if (typeNames.length < 2 || propNames.size < 2) return null;
+
+  // Top 10 most common properties
+  const propFreq = new Map<string, number>();
+  for (const p of propNames) {
+    const freq = typeNames.filter(tn => completenessMap.has(`${tn}::${p}`)).length;
+    propFreq.set(p, freq);
+  }
+  const topProps = [...propFreq.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([p]) => p);
+
+  const data: Array<Record<string, unknown>> = [];
+  for (const tn of typeNames) {
+    for (const prop of topProps) {
+      const val = completenessMap.get(`${tn}::${prop}`);
+      if (val !== undefined) {
+        data.push({ entity: tn, property: prop, completeness: val });
+      }
+    }
+  }
+
+  if (data.length < 4) return null;
+
+  return {
+    type: 'heatmap',
+    title: 'Property Completeness Map',
+    subtitle: `${topProps.length} properties across ${typeNames.length} entity types`,
+    xAxis: { key: 'property', label: 'Property' },
+    yAxis: { label: 'Entity Type' },
+    series: [{ key: 'completeness', label: 'Completeness %' }],
+    data,
+    heatmap: {
+      xCategories: topProps,
+      yCategories: typeNames,
+      valueKey: 'completeness',
+      colorRange: ['#1e293b', '#3B82F6'],
+    },
+  };
+}
+
+/** histogram: Health score distribution across entity types */
+function buildHealthHistogram(types: TwinType[]): ChartSpecData | null {
+  if (types.length < 3) return null;
+
+  const bins = [
+    '0–10', '10–20', '20–30', '30–40', '40–50',
+    '50–60', '60–70', '70–80', '80–90', '90–100',
+  ];
+  const counts = new Array(10).fill(0);
+
+  for (const t of types) {
+    const pctVal = Math.round(t.healthScore * 100);
+    const idx = Math.min(9, Math.floor(pctVal / 10));
+    counts[idx]++;
+  }
+
+  // Include bins with data + neighboring bins for context
+  const data: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < 10; i++) {
+    if (counts[i] > 0 || (i > 0 && counts[i - 1] > 0) || (i < 9 && counts[i + 1] > 0)) {
+      data.push({ bin: bins[i], count: counts[i] });
+    }
+  }
+
+  if (data.length < 2) return null;
+
+  return {
+    type: 'histogram',
+    title: 'Health Score Distribution',
+    subtitle: `${types.length} entity types distributed by health percentage`,
+    xAxis: { key: 'bin', label: 'Health Score Range (%)' },
+    yAxis: { label: 'Number of Entities' },
+    series: [{ key: 'count', label: 'Entities', color: '#4B83F0' }],
+    data,
+  };
+}
+
+/** bubble: Connection analysis — weight × confidence × degree × health */
+function buildConnectionBubbleChart(connections: TwinConnection[], types: TwinType[]): ChartSpecData | null {
+  if (connections.length < 3) return null;
+
+  const typeMap = new Map(types.map(t => [t.name, t]));
+  const seen = new Set<string>();
+  const data: Array<Record<string, unknown>> = [];
+
+  for (const c of connections) {
+    const key = [c.fromName, c.toName].sort().join('↔');
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const fromType = typeMap.get(c.fromName);
+    const toType = typeMap.get(c.toName);
+    const avgDegree = ((fromType?.degree || 0) + (toType?.degree || 0)) / 2;
+    const avgHealth = ((fromType?.healthScore || 0) + (toType?.healthScore || 0)) / 2;
+
+    data.push({
+      label: `${c.fromName} ↔ ${c.toName}`,
+      weight: Math.round(c.weight * 100) / 100,
+      confidence: Math.round(c.confidence * 100) / 100,
+      degree: Math.max(1, Math.round(avgDegree)),
+      health: Math.round(avgHealth * 100),
+    });
+  }
+
+  if (data.length < 3) return null;
+
+  return {
+    type: 'bubble',
+    title: 'Connection Strength Analysis',
+    subtitle: `${data.length} relationships — size = degree, color = health`,
+    xAxis: { key: 'weight', label: 'Connection Weight' },
+    yAxis: { label: 'Confidence' },
+    series: [{ key: 'confidence', label: 'Confidence' }],
+    data,
+    zAxis: { key: 'degree', label: 'Avg Degree', range: [30, 300] },
+    colorAxis: { key: 'health', label: 'Avg Health %', gradient: ['#EF4444', '#34D399'] },
+  };
+}
+
+/** heatmap: Community members × quality dimensions */
+function buildCommunityHeatmap(comm: TwinCommunity, types: TwinType[]): ChartSpecData | null {
+  const members = comm.memberNames
+    .map(n => types.find(t => t.name === n))
+    .filter(Boolean) as TwinType[];
+  if (members.length < 2) return null;
+
+  const dimensions = ['Health', 'Hub Score', 'Records (norm)', 'Risk', 'Connectivity'];
+  const data: Array<Record<string, unknown>> = [];
+
+  for (const t of members) {
+    const maxRecords = Math.max(...members.map(m => m.totalObjects), 1);
+    data.push(
+      { member: t.name, dimension: 'Health', value: Math.round(t.healthScore * 100) },
+      { member: t.name, dimension: 'Hub Score', value: Math.round(t.hubScore * 100) },
+      { member: t.name, dimension: 'Records (norm)', value: Math.round((t.totalObjects / maxRecords) * 100) },
+      { member: t.name, dimension: 'Risk', value: Math.round((1 - t.riskScore) * 100) },
+      { member: t.name, dimension: 'Connectivity', value: Math.min(100, t.degree * 25) },
+    );
+  }
+
+  return {
+    type: 'heatmap',
+    title: 'Community Quality Matrix',
+    subtitle: `${members.length} members across ${dimensions.length} dimensions`,
+    xAxis: { key: 'dimension', label: 'Quality Dimension' },
+    yAxis: { label: 'Member' },
+    series: [{ key: 'value', label: 'Score (0-100)' }],
+    data,
+    heatmap: {
+      xCategories: dimensions,
+      yCategories: members.map(t => t.name),
+      valueKey: 'value',
+      colorRange: ['#1e293b', '#8B5CF6'],
+    },
+  };
+}
+
+/** Helper to create a ContentSection of type 'chart' */
+function chartSection(id: string, title: string, spec: ChartSpecData): ContentSection {
+  return { id, title, type: 'chart', body: '', chartSpec: spec };
+}
+
+// ════════════════════════════════════════════════════════════════
 // MAIN ENTRY
 // ════════════════════════════════════════════════════════════════
 
-/**
- * Scaffold the entire twin knowledge structure.
- * Called by digital-twin.ts after the 5-step pipeline completes.
- *
- * @param userId          - The tenant
- * @param extractionChanged - Whether extraction processed new types (affects delta strategy)
- */
 export async function scaffoldTwinKnowledge(
   userId: string,
   projectId: string,
@@ -276,7 +750,6 @@ export async function scaffoldTwinKnowledge(
 ): Promise<TwinScaffoldResult> {
   const t0 = Date.now();
 
-  // ── Step 1: Build full twin intelligence from Neo4j ──
   const intel = await buildTwinIntelligence(userId);
 
   if (intel.types.length === 0) {
@@ -284,12 +757,9 @@ export async function scaffoldTwinKnowledge(
     return emptyResult(t0);
   }
 
-  // ── Step 2: Detect patterns (optional, non-blocking) ──
   let patterns: any[] = [];
   try {
     const { detectGlobalPatterns } = await import('@/lib/neo4j/twin-pattern-detector');
-    // The pattern detector expects TwinIntelligence from twin-intelligence.ts
-    // which has scope.types, scope.anomalies, etc. We bridge the shapes here.
     const detectorInput = {
       computedAt: new Date().toISOString(),
       computeMs: 0,
@@ -308,7 +778,7 @@ export async function scaffoldTwinKnowledge(
           targetId: c.toId, targetName: c.toName,
           type: c.relType, weight: c.weight, properties: {},
         })),
-        properties: [], // Not needed for pattern detection
+        properties: [],
         segments: intel.segments.map(seg => ({
           name: seg.name, parentTypeName: seg.parentTypeName,
           memberCount: seg.estimatedCount, percentage: seg.percentage, criteria: '',
@@ -354,15 +824,10 @@ export async function scaffoldTwinKnowledge(
     logger.warn({ userId, err }, '📁 [TwinScaffold] Pattern detection failed — continuing without');
   }
 
-  // ── Step 3: Plan the ideal structure ──
   const plan = planGlobalStructure(intel, patterns);
 
-  // ── Step 3b: Enrich with prose content ──
-  // This is the DeepWiki step: transform raw graph data into
-  // structured text sections that a human can read and understand.
   enrichWithContent(plan, intel);
 
-  // Inject sibling names into metadata
   for (const folder of plan) {
     const siblingNames = folder.children.map(c => c.name);
     for (const child of folder.children) {
@@ -370,7 +835,6 @@ export async function scaffoldTwinKnowledge(
     }
   }
 
-  // ── Step 4: Reconcile with existing items + persist ──
   const result = await reconcileAndPersist(userId, projectId, plan, intel.vitals);
 
   logger.info({
@@ -389,32 +853,22 @@ export async function scaffoldTwinKnowledge(
 // ════════════════════════════════════════════════════════════════
 
 async function buildTwinIntelligence(userId: string): Promise<TwinIntelligence> {
-  // ── Vitals from User node ──
   const vitalsRaw = await neo4jQuery<any>(
     `MATCH (u:User {id: $userId})
-     RETURN u.vitalTypeCount AS typeCount,
-            u.vitalTotalObjects AS totalObjects,
-            u.vitalTotalLinks AS totalLinks,
-            u.vitalSegmentCount AS segmentCount,
-            u.vitalAnomalyCount AS anomalyCount,
-            u.vitalCommunityCount AS communityCount,
-            u.vitalAvgHealth AS avgHealth,
-            u.vitalAvgRisk AS avgRisk,
-            u.vitalGraphDensity AS graphDensity,
-            u.vitalCriticalTypes AS criticalTypes,
-            u.vitalWarningTypes AS warningTypes,
-            u.twinSynthesis AS synthesis`,
+     RETURN u.vitalTypeCount AS typeCount, u.vitalTotalObjects AS totalObjects,
+            u.vitalTotalLinks AS totalLinks, u.vitalSegmentCount AS segmentCount,
+            u.vitalAnomalyCount AS anomalyCount, u.vitalCommunityCount AS communityCount,
+            u.vitalAvgHealth AS avgHealth, u.vitalAvgRisk AS avgRisk,
+            u.vitalGraphDensity AS graphDensity, u.vitalCriticalTypes AS criticalTypes,
+            u.vitalWarningTypes AS warningTypes, u.twinSynthesis AS synthesis`,
     { userId }, 'READ',
   );
   const v = vitalsRaw[0] || {};
 
-  // ── All ObjectTypes with full metrics + prose ──
   const typesRaw = await neo4jQuery<any>(
     `MATCH (ot:ObjectType {userId: $userId})
-     RETURN ot.id AS id, ot.name AS name,
-            ot.description AS description,
-            ot.pluralName AS pluralName,
-            ot.synthesis AS synthesis,
+     RETURN ot.id AS id, ot.name AS name, ot.description AS description,
+            ot.pluralName AS pluralName, ot.synthesis AS synthesis,
             ot.sourceService AS sourceService,
             COALESCE(ot.totalObjects, 0) AS totalObjects,
             COALESCE(ot.healthScore, 0) AS healthScore,
@@ -431,101 +885,74 @@ async function buildTwinIntelligence(userId: string): Promise<TwinIntelligence> 
             COALESCE(ot.cascadeImpact, 0) AS cascadeImpact,
             COALESCE(ot.contagionRisk, 0) AS contagionRisk,
             COALESCE(ot.degree, 0) AS degree,
-            ot.schemaAnalysis AS schemaAnalysis,
-            ot.populationAnalysis AS populationAnalysis,
-            ot.crossTypeContext AS crossTypeContext,
-            ot.dataLineage AS dataLineage,
+            ot.schemaAnalysis AS schemaAnalysis, ot.populationAnalysis AS populationAnalysis,
+            ot.crossTypeContext AS crossTypeContext, ot.dataLineage AS dataLineage,
             ot.relationshipTopology AS relationshipTopology
      ORDER BY ot.influenceScore DESC`,
     { userId }, 'READ',
   );
 
-  // ── Segments ──
   const segmentsRaw = await neo4jQuery<any>(
     `MATCH (seg:Segment {userId: $userId})
      MATCH (ot:ObjectType {id: seg.parentTypeId, userId: $userId})
-     RETURN seg.id AS id, seg.name AS name,
-            seg.parentTypeId AS parentTypeId, ot.name AS parentTypeName,
-            COALESCE(seg.estimatedCount, 0) AS estimatedCount,
-            COALESCE(seg.percentage, 0) AS percentage,
-            seg.description AS segDescription
+     RETURN seg.id AS id, seg.name AS name, seg.parentTypeId AS parentTypeId,
+            ot.name AS parentTypeName, COALESCE(seg.estimatedCount, 0) AS estimatedCount,
+            COALESCE(seg.percentage, 0) AS percentage, seg.description AS segDescription
      ORDER BY seg.estimatedCount DESC`,
     { userId }, 'READ',
   );
 
-  // ── Anomalies ──
   const anomaliesRaw = await neo4jQuery<any>(
     `MATCH (a:Anomaly {userId: $userId})
      MATCH (ot:ObjectType {id: a.parentTypeId, userId: $userId})
-     RETURN a.id AS id, a.anomalyType AS anomalyType,
-            a.severity AS severity, a.description AS description,
-            a.parentTypeId AS parentTypeId, ot.name AS parentTypeName,
-            COALESCE(a.weight, 0) AS weight
+     RETURN a.id AS id, a.anomalyType AS anomalyType, a.severity AS severity,
+            a.description AS description, a.parentTypeId AS parentTypeId,
+            ot.name AS parentTypeName, COALESCE(a.weight, 0) AS weight
      ORDER BY a.weight DESC`,
     { userId }, 'READ',
   );
 
-  // ── Cross-type connections ──
   const connectionsRaw = await neo4jQuery<any>(
     `MATCH (a:ObjectType {userId: $userId})-[r]->(b:ObjectType {userId: $userId})
      WHERE type(r) IN ['INFERRED_FK', 'DEPENDS_ON', 'GRAVITATIONAL_PULL',
                         'TEMPORAL_COHORT', 'SHARED_KEY', 'STRUCTURALLY_SIMILAR']
-     RETURN a.id AS fromId, a.name AS fromName,
-            b.id AS toId, b.name AS toName,
-            type(r) AS relType,
-            COALESCE(r.weight, 0.5) AS weight,
-            COALESCE(r.confidence, 0.5) AS confidence,
-            COALESCE(r.meaning, '') AS meaning,
+     RETURN a.id AS fromId, a.name AS fromName, b.id AS toId, b.name AS toName,
+            type(r) AS relType, COALESCE(r.weight, 0.5) AS weight,
+            COALESCE(r.confidence, 0.5) AS confidence, COALESCE(r.meaning, '') AS meaning,
             COALESCE(r.fkProperty, '') AS fkProperty
      ORDER BY r.weight DESC`,
     { userId }, 'READ',
   );
 
-  // ── Communities ──
   const communitiesRaw = await neo4jQuery<any>(
     `MATCH (ot:ObjectType {userId: $userId})
-     WITH ot.communityLabel AS label,
-          collect(ot.name) AS names,
-          collect(ot.id) AS ids,
-          count(ot) AS cnt,
-          avg(ot.healthScore) AS avgHealth,
+     WITH ot.communityLabel AS label, collect(ot.name) AS names, collect(ot.id) AS ids,
+          count(ot) AS cnt, avg(ot.healthScore) AS avgHealth,
           sum(COALESCE(ot.totalObjects, 0)) AS totalObjects
      WHERE label IS NOT NULL
-     RETURN label, cnt AS memberCount, names AS memberNames,
-            ids AS memberIds, avgHealth, totalObjects
+     RETURN label, cnt AS memberCount, names AS memberNames, ids AS memberIds, avgHealth, totalObjects
      ORDER BY cnt DESC`,
     { userId }, 'READ',
   );
 
-  // ── Critical path ──
   const critPathRaw = await neo4jQuery<any>(
     `MATCH (a:ObjectType {userId: $userId})-[:CRITICAL_PATH]->(b:ObjectType {userId: $userId})
-     RETURN a.name AS from, b.name AS to
-     ORDER BY a.flowDepth ASC`,
+     RETURN a.name AS from, b.name AS to ORDER BY a.flowDepth ASC`,
     { userId }, 'READ',
   );
 
   return {
     vitals: {
-      typeCount: num(v.typeCount),
-      totalObjects: num(v.totalObjects),
-      totalLinks: num(v.totalLinks),
-      segmentCount: num(v.segmentCount),
-      anomalyCount: num(v.anomalyCount),
-      communityCount: num(v.communityCount),
-      avgHealth: num(v.avgHealth),
-      avgRisk: num(v.avgRisk),
-      graphDensity: num(v.graphDensity),
-      criticalTypes: num(v.criticalTypes),
-      warningTypes: num(v.warningTypes),
-      synthesis: v.synthesis || null,
+      typeCount: num(v.typeCount), totalObjects: num(v.totalObjects),
+      totalLinks: num(v.totalLinks), segmentCount: num(v.segmentCount),
+      anomalyCount: num(v.anomalyCount), communityCount: num(v.communityCount),
+      avgHealth: num(v.avgHealth), avgRisk: num(v.avgRisk),
+      graphDensity: num(v.graphDensity), criticalTypes: num(v.criticalTypes),
+      warningTypes: num(v.warningTypes), synthesis: v.synthesis || null,
     },
     types: typesRaw.map((t: any) => ({
-      id: t.id, name: t.name,
-      description: t.description || '',
-      pluralName: t.pluralName || '',
-      synthesis: t.synthesis || '',
-      sourceService: t.sourceService || '',
+      id: t.id, name: t.name, description: t.description || '', pluralName: t.pluralName || '',
+      synthesis: t.synthesis || '', sourceService: t.sourceService || '',
       totalObjects: num(t.totalObjects), healthScore: num(t.healthScore),
       riskScore: num(t.riskScore), riskCategory: t.riskCategory || 'healthy',
       hubScore: num(t.hubScore), pageRank: num(t.pageRank),
@@ -533,31 +960,23 @@ async function buildTwinIntelligence(userId: string): Promise<TwinIntelligence> 
       flowRole: t.flowRole || 'isolated', flowDepth: num(t.flowDepth),
       communityId: t.communityId, communityLabel: num(t.communityLabel),
       cascadeImpact: num(t.cascadeImpact), contagionRisk: num(t.contagionRisk),
-      degree: num(t.degree),
-      schemaAnalysis: t.schemaAnalysis || null,
-      populationAnalysis: t.populationAnalysis || null,
-      crossTypeContext: t.crossTypeContext || null,
-      dataLineage: t.dataLineage || null,
-      relationshipTopology: t.relationshipTopology || null,
+      degree: num(t.degree), schemaAnalysis: t.schemaAnalysis || null,
+      populationAnalysis: t.populationAnalysis || null, crossTypeContext: t.crossTypeContext || null,
+      dataLineage: t.dataLineage || null, relationshipTopology: t.relationshipTopology || null,
     })),
     segments: segmentsRaw.map((s: any) => ({
-      id: s.id, name: s.name,
-      parentTypeId: s.parentTypeId, parentTypeName: s.parentTypeName,
-      estimatedCount: num(s.estimatedCount), percentage: num(s.percentage),
-      description: s.segDescription || '',
+      id: s.id, name: s.name, parentTypeId: s.parentTypeId, parentTypeName: s.parentTypeName,
+      estimatedCount: num(s.estimatedCount), percentage: num(s.percentage), description: s.segDescription || '',
     })),
     anomalies: anomaliesRaw.map((a: any) => ({
-      id: a.id, anomalyType: a.anomalyType || 'unknown',
-      severity: a.severity || 'low', description: a.description || '',
-      parentTypeId: a.parentTypeId, parentTypeName: a.parentTypeName,
-      weight: num(a.weight),
+      id: a.id, anomalyType: a.anomalyType || 'unknown', severity: a.severity || 'low',
+      description: a.description || '', parentTypeId: a.parentTypeId,
+      parentTypeName: a.parentTypeName, weight: num(a.weight),
     })),
     connections: connectionsRaw.map((c: any) => ({
-      fromId: c.fromId, fromName: c.fromName,
-      toId: c.toId, toName: c.toName,
-      relType: c.relType, weight: num(c.weight),
-      confidence: num(c.confidence), meaning: c.meaning || '',
-      fkProperty: c.fkProperty || '',
+      fromId: c.fromId, fromName: c.fromName, toId: c.toId, toName: c.toName,
+      relType: c.relType, weight: num(c.weight), confidence: num(c.confidence),
+      meaning: c.meaning || '', fkProperty: c.fkProperty || '',
     })),
     communities: communitiesRaw.map((c: any) => ({
       label: num(c.label), memberCount: num(c.memberCount),
@@ -580,106 +999,77 @@ function planGlobalStructure(
   const { vitals, types, segments, anomalies, connections, communities, criticalPath } = intel;
   const allNames = types.map(t => t.name);
 
-  // ════════════════════════════════════════════
-  // 1. OVERVIEW — Always created
-  // ════════════════════════════════════════════
+  // ═══════ 1. OVERVIEW ═══════
 
   const overviewSnippets: PlannedSnippet[] = [];
 
   overviewSnippets.push({
-    name: 'Twin Overview',
-    icon: ICON.overview, color: SC.focus,
+    name: 'Twin Overview', icon: ICON.overview, color: SC.focus,
     graphNodeId: null, graphLabel: null,
     metadata: {
       description: `${vitals.typeCount} entity types with ${vitals.totalObjects.toLocaleString()} total objects across ${vitals.communityCount} communities`,
-      category: 'overview',
-      focusEntities: allNames,
-      relatedEntities: [],
+      category: 'overview', focusEntities: allNames, relatedEntities: [],
       reason: 'Root-level awareness of the entire digital twin',
       suggestedPrompt: 'Give me a complete overview of my data ecosystem. What are the key entities, how healthy are they, and what should I focus on first?',
-      sourcePatterns: [],
-      autoPopulate: true,
-      tags: ['overview', 'twin', 'health', 'scope'],
-      origin: 'twin_scaffold',
-      objectCount: vitals.totalObjects,
-      healthScore: vitals.avgHealth,
-      riskScore: vitals.avgRisk,
+      sourcePatterns: [], autoPopulate: true,
+      tags: ['overview', 'twin', 'health', 'scope'], origin: 'twin_scaffold',
+      objectCount: vitals.totalObjects, healthScore: vitals.avgHealth, riskScore: vitals.avgRisk,
     },
   });
 
   if (vitals.synthesis) {
     overviewSnippets.push({
-      name: 'AI Narrative',
-      icon: ICON.report, color: SC.neutral,
+      name: 'AI Narrative', icon: ICON.report, color: SC.neutral,
       graphNodeId: null, graphLabel: null,
       metadata: {
         description: 'AI-synthesized briefing on current data state',
-        category: 'overview',
-        focusEntities: allNames,
-        relatedEntities: [],
+        category: 'overview', focusEntities: allNames, relatedEntities: [],
         reason: 'Twin narrative available from synthesis engine',
         suggestedPrompt: 'What are the most important things I should know about my data ecosystem right now?',
-        sourcePatterns: [],
-        autoPopulate: false,
-        tags: ['narrative', 'briefing', 'synthesis'],
-        origin: 'twin_scaffold',
+        sourcePatterns: [], autoPopulate: false,
+        tags: ['narrative', 'briefing', 'synthesis'], origin: 'twin_scaffold',
       },
     });
   }
 
-  // Health Map — always if there are types
   overviewSnippets.push({
-    name: 'Health Map',
-    icon: ICON.health, color: healthColor(vitals.avgHealth),
+    name: 'Health Map', icon: ICON.health, color: healthColor(vitals.avgHealth),
     graphNodeId: null, graphLabel: null,
     metadata: {
       description: `${vitals.typeCount} types assessed, avg ${pct(vitals.avgHealth)} health`,
-      category: 'monitoring',
-      focusEntities: allNames,
-      relatedEntities: [],
+      category: 'monitoring', focusEntities: allNames, relatedEntities: [],
       reason: `Average health ${pct(vitals.avgHealth)}`,
       suggestedPrompt: 'Show me the health of every entity type. Which ones need attention?',
-      sourcePatterns: [],
-      autoPopulate: true,
-      tags: ['health', 'map', 'all-types'],
-      origin: 'twin_scaffold',
+      sourcePatterns: [], autoPopulate: true,
+      tags: ['health', 'map', 'all-types'], origin: 'twin_scaffold',
       healthScore: vitals.avgHealth,
     },
   });
 
-  // Risk Assessment — if any critical/warning types
   if (vitals.criticalTypes > 0 || vitals.warningTypes > 0) {
     overviewSnippets.push({
-      name: 'Risk Assessment',
-      icon: ICON.alert, color: vitals.criticalTypes > 0 ? SC.risk : SC.warning,
+      name: 'Risk Assessment', icon: ICON.alert, color: vitals.criticalTypes > 0 ? SC.risk : SC.warning,
       graphNodeId: null, graphLabel: null,
       metadata: {
         description: `${vitals.criticalTypes} critical, ${vitals.warningTypes} warning types`,
-        category: 'investigation',
-        focusEntities: types.filter(t => t.riskCategory !== 'healthy').map(t => t.name),
+        category: 'investigation', focusEntities: types.filter(t => t.riskCategory !== 'healthy').map(t => t.name),
         relatedEntities: allNames,
         reason: `${vitals.criticalTypes + vitals.warningTypes} types at risk`,
         suggestedPrompt: 'Which entity types are at risk? What are the root causes and how do they cascade?',
-        sourcePatterns: [],
-        autoPopulate: false,
-        tags: ['risk', 'critical', 'assessment'],
-        origin: 'twin_scaffold',
+        sourcePatterns: [], autoPopulate: false,
+        tags: ['risk', 'critical', 'assessment'], origin: 'twin_scaffold',
         riskScore: vitals.avgRisk,
       },
     });
   }
 
   folders.push({
-    name: 'Overview',
-    icon: null, color: FOLDER_COLOR,
+    name: 'Overview', icon: null, color: FOLDER_COLOR,
     purpose: 'Global awareness and strategic view of the digital twin',
-    graphNodeId: null, graphLabel: null,
-    children: overviewSnippets,
+    graphNodeId: null, graphLabel: null, children: overviewSnippets,
   });
 
-  // ════════════════════════════════════════════
-  // 2. ENTITY PROFILES — One folder per ObjectType
-  // ════════════════════════════════════════════
+  // ═══════ 2. ENTITY PROFILES ═══════
 
   for (const t of types) {
     const typeAnomalies = anomalies.filter(a => a.parentTypeName === t.name);
@@ -693,142 +1083,98 @@ function planGlobalStructure(
 
     const children: PlannedSnippet[] = [];
 
-    // Profile — always
     children.push({
-      name: `${t.name} Profile`,
-      icon: ICON.entity, color: healthColor(t.healthScore),
+      name: `${t.name} Profile`, icon: ICON.entity, color: healthColor(t.healthScore),
       graphNodeId: t.id, graphLabel: 'ObjectType',
       metadata: {
         description: `${t.totalObjects.toLocaleString()} records, ${pct(t.healthScore)} health, hub=${t.hubScore.toFixed(2)}`,
-        category: 'entity_profile',
-        focusEntities: [t.name],
-        relatedEntities: [...relatedNames],
+        category: 'entity_profile', focusEntities: [t.name], relatedEntities: [...relatedNames],
         reason: `Entity with ${t.totalObjects.toLocaleString()} objects and influence score ${t.influenceScore.toFixed(0)}`,
         suggestedPrompt: `Tell me everything about ${t.name}. Health, anomalies, relationships, role in the ecosystem?`,
-        sourcePatterns: [],
-        autoPopulate: true,
-        tags: ['entity', 'profile', t.name.toLowerCase()],
-        origin: 'twin_scaffold',
-        hubScore: t.hubScore,
-        pageRank: t.pageRank,
-        healthScore: t.healthScore,
-        riskScore: t.riskScore,
-        riskCategory: t.riskCategory,
-        flowRole: t.flowRole,
-        flowDepth: t.flowDepth,
-        cascadeImpact: t.cascadeImpact,
-        contagionRisk: t.contagionRisk,
-        bridgeScore: t.bridgeScore,
-        objectCount: t.totalObjects,
-        anomalyCount: typeAnomalies.length,
-        segmentCount: typeSegments.length,
+        sourcePatterns: [], autoPopulate: true,
+        tags: ['entity', 'profile', t.name.toLowerCase()], origin: 'twin_scaffold',
+        hubScore: t.hubScore, pageRank: t.pageRank, healthScore: t.healthScore,
+        riskScore: t.riskScore, riskCategory: t.riskCategory, flowRole: t.flowRole,
+        flowDepth: t.flowDepth, cascadeImpact: t.cascadeImpact, contagionRisk: t.contagionRisk,
+        bridgeScore: t.bridgeScore, objectCount: t.totalObjects,
+        anomalyCount: typeAnomalies.length, segmentCount: typeSegments.length,
       },
     });
 
-    // Schema — if schemaAnalysis exists
     const schemaDig = digestSchema(t.schemaAnalysis);
     if (schemaDig && schemaDig.columnCount > 0) {
       children.push({
-        name: `${t.name} Schema`,
-        icon: ICON.schema, color: SC.focus,
+        name: `${t.name} Schema`, icon: ICON.schema, color: SC.focus,
         graphNodeId: t.id, graphLabel: 'ObjectType',
         metadata: {
           description: `${schemaDig.columnCount} columns${schemaDig.primaryKey ? `, PK: ${schemaDig.primaryKey}` : ''}, ${pct(schemaDig.completeness)} complete`,
-          category: 'schema',
-          focusEntities: [t.name],
-          relatedEntities: [...relatedNames],
+          category: 'schema', focusEntities: [t.name], relatedEntities: [...relatedNames],
           reason: `Schema with ${schemaDig.columnCount} columns`,
           suggestedPrompt: `Analyze the schema of ${t.name}. Key columns, data types, completeness, foreign keys?`,
-          sourcePatterns: [],
-          autoPopulate: false,
-          tags: ['schema', 'columns', t.name.toLowerCase()],
-          origin: 'twin_scaffold',
+          sourcePatterns: [], autoPopulate: false,
+          tags: ['schema', 'columns', t.name.toLowerCase()], origin: 'twin_scaffold',
           schemaDigest: schemaDig,
         },
       });
     }
 
-    // Population — if segments exist (≥2)
-    const popDig = digestPopulation(t.populationAnalysis);
     if (typeSegments.length >= 2) {
       const segNames = typeSegments.slice(0, 4).map(seg => seg.name).join(', ');
       children.push({
-        name: `${t.name} Population`,
-        icon: ICON.population, color: SC.community,
+        name: `${t.name} Population`, icon: ICON.population, color: SC.community,
         graphNodeId: t.id, graphLabel: 'ObjectType',
         metadata: {
           description: `${typeSegments.length} segments: ${segNames}`,
-          category: 'population',
-          focusEntities: [t.name],
-          relatedEntities: [...relatedNames],
+          category: 'population', focusEntities: [t.name], relatedEntities: [...relatedNames],
           reason: `${typeSegments.length} population segments`,
           suggestedPrompt: `Break down ${t.name} by segments. Distribution, growth, imbalances?`,
-          sourcePatterns: [],
-          autoPopulate: false,
-          tags: ['population', 'segments', t.name.toLowerCase()],
-          origin: 'twin_scaffold',
-          segmentCount: typeSegments.length,
-          populationDigest: popDig,
+          sourcePatterns: [], autoPopulate: false,
+          tags: ['population', 'segments', t.name.toLowerCase()], origin: 'twin_scaffold',
+          segmentCount: typeSegments.length, populationDigest: digestPopulation(t.populationAnalysis),
         },
       });
     }
 
-    // Quality Issues — if critical/high anomalies
     const critAnomalies = typeAnomalies.filter(a => a.severity === 'critical' || a.severity === 'high');
     if (critAnomalies.length > 0) {
       children.push({
-        name: `${t.name} Quality Issues`,
-        icon: ICON.alert, color: SC.risk,
+        name: `${t.name} Quality Issues`, icon: ICON.alert, color: SC.risk,
         graphNodeId: t.id, graphLabel: 'ObjectType',
         metadata: {
           description: `${critAnomalies.length} critical/high anomalies`,
-          category: 'investigation',
-          focusEntities: [t.name],
-          relatedEntities: [...relatedNames],
+          category: 'investigation', focusEntities: [t.name], relatedEntities: [...relatedNames],
           reason: `${critAnomalies.length} high-severity anomalies need attention`,
           suggestedPrompt: `Diagnose the critical issues in ${t.name}. Root causes, impact, and recommended fixes?`,
-          sourcePatterns: [],
-          autoPopulate: false,
-          tags: ['quality', 'anomalies', 'urgent', t.name.toLowerCase()],
-          origin: 'twin_scaffold',
+          sourcePatterns: [], autoPopulate: false,
+          tags: ['quality', 'anomalies', 'urgent', t.name.toLowerCase()], origin: 'twin_scaffold',
           anomalyCount: critAnomalies.length,
         },
       });
     }
 
-    // Relationships — if connected to other types
     if (typeConnections.length > 0) {
       children.push({
-        name: `${t.name} Relationships`,
-        icon: ICON.relationship, color: SC.relationship,
+        name: `${t.name} Relationships`, icon: ICON.relationship, color: SC.relationship,
         graphNodeId: t.id, graphLabel: 'ObjectType',
         metadata: {
           description: `${typeConnections.length} connections to ${relatedNames.size} types`,
-          category: 'relationship',
-          focusEntities: [t.name],
-          relatedEntities: [...relatedNames],
+          category: 'relationship', focusEntities: [t.name], relatedEntities: [...relatedNames],
           reason: `${typeConnections.length} inferred relationships`,
           suggestedPrompt: `Analyze all relationships of ${t.name}. Data flow, integrity, dependencies?`,
-          sourcePatterns: [],
-          autoPopulate: false,
-          tags: ['relationships', 'connections', t.name.toLowerCase()],
-          origin: 'twin_scaffold',
+          sourcePatterns: [], autoPopulate: false,
+          tags: ['relationships', 'connections', t.name.toLowerCase()], origin: 'twin_scaffold',
         },
       });
     }
 
     folders.push({
-      name: t.name,
-      icon: null, color: FOLDER_COLOR,
+      name: t.name, icon: null, color: FOLDER_COLOR,
       purpose: `Deep analysis of ${t.name} (${t.totalObjects.toLocaleString()} records)`,
-      graphNodeId: t.id, graphLabel: 'ObjectType',
-      children,
+      graphNodeId: t.id, graphLabel: 'ObjectType', children,
     });
   }
 
-  // ════════════════════════════════════════════
-  // 3. COMMUNITIES — One folder per community (if >1 member)
-  // ════════════════════════════════════════════
+  // ═══════ 3. COMMUNITIES ═══════
 
   const multiMemberComms = communities.filter(c => c.memberCount > 1);
   for (const comm of multiMemberComms) {
@@ -836,28 +1182,21 @@ function planGlobalStructure(
     const commChildren: PlannedSnippet[] = [];
 
     commChildren.push({
-      name: 'Community Overview',
-      icon: ICON.community, color: SC.community,
+      name: 'Community Overview', icon: ICON.community, color: SC.community,
       graphNodeId: null, graphLabel: null,
       metadata: {
         description: `${comm.memberCount} types: ${comm.memberNames.join(', ')} — avg health ${pct(comm.avgHealth)}`,
-        category: 'community',
-        focusEntities: comm.memberNames,
+        category: 'community', focusEntities: comm.memberNames,
         relatedEntities: allNames.filter(n => !comm.memberNames.includes(n)),
         reason: `Community with ${comm.memberCount} members and ${comm.totalObjects.toLocaleString()} total objects`,
-        suggestedPrompt: `Analyze this community cluster. Why are these types grouped? Cohesion, inter-dependencies, shared health patterns?`,
-        sourcePatterns: [],
-        autoPopulate: false,
-        tags: ['community', 'cluster'],
-        origin: 'twin_scaffold',
-        communityId: comm.label,
-        communityMembers: comm.memberNames,
-        healthScore: comm.avgHealth,
-        objectCount: comm.totalObjects,
+        suggestedPrompt: 'Analyze this community cluster. Why are these types grouped? Cohesion, inter-dependencies, shared health patterns?',
+        sourcePatterns: [], autoPopulate: false,
+        tags: ['community', 'cluster'], origin: 'twin_scaffold',
+        communityId: comm.label, communityMembers: comm.memberNames,
+        healthScore: comm.avgHealth, objectCount: comm.totalObjects,
       },
     });
 
-    // One snippet per member with their role
     for (const memberName of comm.memberNames) {
       const memberType = types.find(t => t.name === memberName);
       if (!memberType) continue;
@@ -869,19 +1208,14 @@ function planGlobalStructure(
         graphNodeId: memberType.id, graphLabel: 'ObjectType',
         metadata: {
           description: `${role} — ${memberType.totalObjects.toLocaleString()} records, ${pct(memberType.healthScore)} health`,
-          category: 'community',
-          focusEntities: [memberName],
+          category: 'community', focusEntities: [memberName],
           relatedEntities: comm.memberNames.filter(n => n !== memberName),
           reason: `${role} in community ${comm.label}`,
           suggestedPrompt: `What is ${memberName}'s role in this community? How does it connect to other members?`,
-          sourcePatterns: [],
-          autoPopulate: false,
-          tags: ['community', role.toLowerCase(), memberName.toLowerCase()],
-          origin: 'twin_scaffold',
-          communityId: comm.label,
-          hubScore: memberType.hubScore,
-          bridgeScore: memberType.bridgeScore,
-          healthScore: memberType.healthScore,
+          sourcePatterns: [], autoPopulate: false,
+          tags: ['community', role.toLowerCase(), memberName.toLowerCase()], origin: 'twin_scaffold',
+          communityId: comm.label, hubScore: memberType.hubScore,
+          bridgeScore: memberType.bridgeScore, healthScore: memberType.healthScore,
         },
       });
     }
@@ -890,14 +1224,11 @@ function planGlobalStructure(
       name: `Community: ${commName}${comm.memberCount > 3 ? ` +${comm.memberCount - 3}` : ''}`,
       icon: null, color: FOLDER_COLOR,
       purpose: `Community cluster with ${comm.memberCount} types`,
-      graphNodeId: null, graphLabel: null,
-      children: commChildren,
+      graphNodeId: null, graphLabel: null, children: commChildren,
     });
   }
 
-  // ════════════════════════════════════════════
-  // 4. DATA FLOW — If types have flow roles
-  // ════════════════════════════════════════════
+  // ═══════ 4. DATA FLOW ═══════
 
   const sources = types.filter(t => t.flowRole === 'source');
   const transforms = types.filter(t => t.flowRole === 'transform');
@@ -908,100 +1239,74 @@ function planGlobalStructure(
     const flowChildren: PlannedSnippet[] = [];
 
     flowChildren.push({
-      name: 'Flow Overview',
-      icon: ICON.flow, color: SC.flow,
+      name: 'Flow Overview', icon: ICON.flow, color: SC.flow,
       graphNodeId: null, graphLabel: null,
       metadata: {
         description: `${sources.length} source${sources.length !== 1 ? 's' : ''} → ${transforms.length} transform${transforms.length !== 1 ? 's' : ''} → ${sinks.length} sink${sinks.length !== 1 ? 's' : ''}`,
-        category: 'flow',
-        focusEntities: [...sources, ...transforms, ...sinks].map(t => t.name),
-        relatedEntities: allNames,
-        reason: 'Data flow topology detected',
+        category: 'flow', focusEntities: [...sources, ...transforms, ...sinks].map(t => t.name),
+        relatedEntities: allNames, reason: 'Data flow topology detected',
         suggestedPrompt: 'Map the data flow. Where does data originate, how is it transformed, and where does it land?',
-        sourcePatterns: [],
-        autoPopulate: true,
-        tags: ['flow', 'sources', 'sinks'],
-        origin: 'twin_scaffold',
+        sourcePatterns: [], autoPopulate: true,
+        tags: ['flow', 'sources', 'sinks'], origin: 'twin_scaffold',
       },
     });
 
     if (criticalPath.length > 0) {
       const pathStr = criticalPath.map(p => p.from).concat(criticalPath[criticalPath.length - 1]?.to || '').filter(Boolean).join(' → ');
       flowChildren.push({
-        name: 'Critical Path',
-        icon: ICON.action, color: SC.risk,
+        name: 'Critical Path', icon: ICON.action, color: SC.risk,
         graphNodeId: null, graphLabel: null,
         metadata: {
-          description: pathStr,
-          category: 'flow',
-          focusEntities: criticalPath.flatMap(p => [p.from, p.to]),
-          relatedEntities: allNames,
+          description: pathStr, category: 'flow',
+          focusEntities: criticalPath.flatMap(p => [p.from, p.to]), relatedEntities: allNames,
           reason: `Critical path: ${pathStr}`,
           suggestedPrompt: 'Analyze the critical data path. What happens if any node in this chain degrades?',
-          sourcePatterns: [],
-          autoPopulate: false,
-          tags: ['critical-path', 'cascade'],
-          origin: 'twin_scaffold',
+          sourcePatterns: [], autoPopulate: false,
+          tags: ['critical-path', 'cascade'], origin: 'twin_scaffold',
         },
       });
     }
 
-    // Individual source/sink snippets
     for (const src of sources.slice(0, 4)) {
       flowChildren.push({
-        name: `Source: ${src.name}`,
-        icon: ICON.entity, color: SC.flow,
+        name: `Source: ${src.name}`, icon: ICON.entity, color: SC.flow,
         graphNodeId: src.id, graphLabel: 'ObjectType',
         metadata: {
           description: `Data origin — ${src.totalObjects.toLocaleString()} records, chain length ${src.flowDepth}`,
-          category: 'flow',
-          focusEntities: [src.name],
-          relatedEntities: allNames,
+          category: 'flow', focusEntities: [src.name], relatedEntities: allNames,
           reason: `Data source with flow depth ${src.flowDepth}`,
           suggestedPrompt: `How does data flow from ${src.name}? What depends on it downstream?`,
-          sourcePatterns: [],
-          autoPopulate: false,
-          tags: ['source', 'flow', src.name.toLowerCase()],
-          origin: 'twin_scaffold',
-          flowRole: 'source',
-          flowDepth: src.flowDepth,
+          sourcePatterns: [], autoPopulate: false,
+          tags: ['source', 'flow', src.name.toLowerCase()], origin: 'twin_scaffold',
+          flowRole: 'source', flowDepth: src.flowDepth,
         },
       });
     }
 
     for (const sink of sinks.slice(0, 4)) {
       flowChildren.push({
-        name: `Sink: ${sink.name}`,
-        icon: ICON.entity, color: SC.neutral,
+        name: `Sink: ${sink.name}`, icon: ICON.entity, color: SC.neutral,
         graphNodeId: sink.id, graphLabel: 'ObjectType',
         metadata: {
           description: `Data destination — ${sink.totalObjects.toLocaleString()} records`,
-          category: 'flow',
-          focusEntities: [sink.name],
-          relatedEntities: allNames,
-          reason: `Data sink at end of flow`,
+          category: 'flow', focusEntities: [sink.name], relatedEntities: allNames,
+          reason: 'Data sink at end of flow',
           suggestedPrompt: `What feeds into ${sink.name}? Is the data arriving complete and healthy?`,
-          sourcePatterns: [],
-          autoPopulate: false,
-          tags: ['sink', 'flow', sink.name.toLowerCase()],
-          origin: 'twin_scaffold',
+          sourcePatterns: [], autoPopulate: false,
+          tags: ['sink', 'flow', sink.name.toLowerCase()], origin: 'twin_scaffold',
           flowRole: 'sink',
         },
       });
     }
 
     folders.push({
-      name: 'Data Flow',
-      icon: null, color: FOLDER_COLOR,
+      name: 'Data Flow', icon: null, color: FOLDER_COLOR,
       purpose: 'Data flow analysis: sources, transforms, sinks, critical path',
-      graphNodeId: null, graphLabel: null,
-      children: flowChildren,
+      graphNodeId: null, graphLabel: null, children: flowChildren,
     });
   }
 
-  // ════════════════════════════════════════════
-  // 5. CONNECTIONS — Cross-type relationships
-  // ════════════════════════════════════════════
+  // ═══════ 5. CONNECTIONS ═══════
 
   if (connections.length > 0) {
     const seen = new Set<string>();
@@ -1011,48 +1316,34 @@ function planGlobalStructure(
       const key = [conn.fromName, conn.toName].sort().join('↔');
       if (seen.has(key)) continue;
       seen.add(key);
-
-      const desc = conn.fkProperty
-        ? `${conn.relType}: ${conn.fkProperty}`
-        : `${conn.relType}${conn.meaning ? ` — ${conn.meaning}` : ''}`;
-
+      const desc = conn.fkProperty ? `${conn.relType}: ${conn.fkProperty}` : `${conn.relType}${conn.meaning ? ` — ${conn.meaning}` : ''}`;
       connChildren.push({
-        name: `${conn.fromName} ↔ ${conn.toName}`,
-        icon: ICON.relationship, color: SC.relationship,
+        name: `${conn.fromName} ↔ ${conn.toName}`, icon: ICON.relationship, color: SC.relationship,
         graphNodeId: null, graphLabel: null,
         metadata: {
-          description: desc,
-          category: 'relationship',
+          description: desc, category: 'relationship',
           focusEntities: [conn.fromName, conn.toName],
           relatedEntities: allNames.filter(n => n !== conn.fromName && n !== conn.toName),
           reason: `${conn.relType} relationship (weight: ${conn.weight.toFixed(2)})`,
           suggestedPrompt: `Analyze the relationship between ${conn.fromName} and ${conn.toName}. Data integrity, coverage, dependency direction?`,
-          sourcePatterns: [],
-          autoPopulate: false,
-          tags: ['relationship', conn.relType.toLowerCase()],
-          origin: 'twin_scaffold',
+          sourcePatterns: [], autoPopulate: false,
+          tags: ['relationship', conn.relType.toLowerCase()], origin: 'twin_scaffold',
         },
       });
     }
 
     if (connChildren.length > 0) {
       folders.push({
-        name: 'Connections',
-        icon: null, color: FOLDER_COLOR,
+        name: 'Connections', icon: null, color: FOLDER_COLOR,
         purpose: `${connChildren.length} cross-type relationships`,
-        graphNodeId: null, graphLabel: null,
-        children: connChildren,
+        graphNodeId: null, graphLabel: null, children: connChildren,
       });
     }
   }
 
-  // ════════════════════════════════════════════
-  // 6. INVESTIGATIONS — Detected patterns
-  // ════════════════════════════════════════════
+  // ═══════ 6. INVESTIGATIONS ═══════
 
-  const actionable = patterns.filter(p =>
-    (p.severity === 'critical' || p.severity === 'warning') && p.confidence > 0.6
-  );
+  const actionable = patterns.filter(p => (p.severity === 'critical' || p.severity === 'warning') && p.confidence > 0.6);
 
   if (actionable.length > 0) {
     const invChildren: PlannedSnippet[] = [];
@@ -1065,23 +1356,18 @@ function planGlobalStructure(
 
       invChildren.push({
         name: top.title.length > 45 ? top.title.slice(0, 42) + '…' : top.title,
-        icon: ICON.investigation,
-        color: isCrit ? SC.risk : SC.warning,
+        icon: ICON.investigation, color: isCrit ? SC.risk : SC.warning,
         graphNodeId: null, graphLabel: null,
         metadata: {
           description: `${entityPatterns.length} pattern(s) — ${top.severity}`,
           category: 'investigation',
           focusEntities: entityPatterns.flatMap((p: any) =>
-            (p.affectedEntities || [])
-              .filter((e: any) => e.type === 'ObjectType')
-              .map((e: any) => e.name)
+            (p.affectedEntities || []).filter((e: any) => e.type === 'ObjectType').map((e: any) => e.name)
           ),
-          relatedEntities: allNames,
-          reason: top.description,
+          relatedEntities: allNames, reason: top.description,
           suggestedPrompt: `Investigate: ${top.title}. Root cause, impact, and recommended fix?`,
           sourcePatterns: entityPatterns.map((p: any) => p.patternId),
-          autoPopulate: false,
-          tags: ['investigation', 'pattern', top.severity],
+          autoPopulate: false, tags: ['investigation', 'pattern', top.severity],
           origin: 'twin_scaffold',
         },
       });
@@ -1089,73 +1375,54 @@ function planGlobalStructure(
 
     if (invChildren.length > 0) {
       folders.push({
-        name: 'Investigations',
-        icon: null, color: FOLDER_COLOR,
+        name: 'Investigations', icon: null, color: FOLDER_COLOR,
         purpose: `${invChildren.length} detected patterns needing investigation`,
-        graphNodeId: null, graphLabel: null,
-        children: invChildren,
+        graphNodeId: null, graphLabel: null, children: invChildren,
       });
     }
   }
 
-  // ════════════════════════════════════════════
-  // 7. MONITORING — Health tracking
-  // ════════════════════════════════════════════
+  // ═══════ 7. MONITORING ═══════
 
   if (vitals.avgHealth < 0.7 || vitals.anomalyCount > 5 || vitals.criticalTypes > 0) {
     const monChildren: PlannedSnippet[] = [];
 
     monChildren.push({
-      name: 'Health Dashboard',
-      icon: ICON.monitoring,
+      name: 'Health Dashboard', icon: ICON.monitoring,
       color: vitals.avgHealth < 0.5 ? SC.risk : SC.health,
       graphNodeId: null, graphLabel: null,
       metadata: {
         description: `Health: ${pct(vitals.avgHealth)}, Risk: ${pct(vitals.avgRisk)}, ${vitals.anomalyCount} anomalies`,
-        category: 'monitoring',
-        focusEntities: allNames,
-        relatedEntities: [],
+        category: 'monitoring', focusEntities: allNames, relatedEntities: [],
         reason: `Overall health at ${pct(vitals.avgHealth)}`,
         suggestedPrompt: 'Run a full health check across all entity types. What changed, trends, what needs attention?',
-        sourcePatterns: [],
-        autoPopulate: true,
-        tags: ['monitoring', 'health', 'dashboard'],
-        origin: 'twin_scaffold',
-        healthScore: vitals.avgHealth,
-        riskScore: vitals.avgRisk,
-        anomalyCount: vitals.anomalyCount,
+        sourcePatterns: [], autoPopulate: true,
+        tags: ['monitoring', 'health', 'dashboard'], origin: 'twin_scaffold',
+        healthScore: vitals.avgHealth, riskScore: vitals.avgRisk, anomalyCount: vitals.anomalyCount,
       },
     });
 
-    // Monitor per unhealthy entity
     for (const t of types.filter(t => t.healthScore < 0.6)) {
       monChildren.push({
-        name: `Monitor: ${t.name}`,
-        icon: ICON.monitoring, color: SC.risk,
+        name: `Monitor: ${t.name}`, icon: ICON.monitoring, color: SC.risk,
         graphNodeId: t.id, graphLabel: 'ObjectType',
         metadata: {
           description: `Health: ${pct(t.healthScore)}, ${anomalies.filter(a => a.parentTypeName === t.name).length} anomalies`,
-          category: 'monitoring',
-          focusEntities: [t.name],
+          category: 'monitoring', focusEntities: [t.name],
           relatedEntities: allNames.filter(n => n !== t.name),
           reason: `${t.name} health below 60%`,
           suggestedPrompt: `What's the latest on ${t.name}? Has health improved? What's still broken?`,
-          sourcePatterns: [],
-          autoPopulate: false,
-          tags: ['monitoring', 'entity', t.name.toLowerCase()],
-          origin: 'twin_scaffold',
-          healthScore: t.healthScore,
-          objectCount: t.totalObjects,
+          sourcePatterns: [], autoPopulate: false,
+          tags: ['monitoring', 'entity', t.name.toLowerCase()], origin: 'twin_scaffold',
+          healthScore: t.healthScore, objectCount: t.totalObjects,
         },
       });
     }
 
     folders.push({
-      name: 'Monitoring',
-      icon: null, color: FOLDER_COLOR,
+      name: 'Monitoring', icon: null, color: FOLDER_COLOR,
       purpose: 'Health tracking, anomaly monitoring, drift detection',
-      graphNodeId: null, graphLabel: null,
-      children: monChildren,
+      graphNodeId: null, graphLabel: null, children: monChildren,
     });
   }
 
@@ -1163,34 +1430,12 @@ function planGlobalStructure(
 }
 
 // ════════════════════════════════════════════════════════════════
-// CONTENT ENRICHMENT — Raw graph → DeepWiki-style prose sections
-//
-// This is the core transformation: takes the planned structure
-// with its numeric metadata and enriches each snippet with
-// readable, structured content sections derived from the actual
-// twin data (synthesis narratives, parsed facets, anomaly
-// descriptions, relationship meanings, segment breakdowns).
-//
-// Like DeepWiki transforms raw code into structured documentation,
-// this transforms raw graph metrics into structured knowledge.
-// ════════════════════════════════════════════════════════════════
-
-// ════════════════════════════════════════════════════════════════
-// HUMANIZE PROSE — Transform robotic "I am a digital twin" into
-// third-person, Ciro-voiced, actionable prose.
-//
-// The graph-synthesis.ts generates text in first person ("I am...",
-// "My types..."). This function transforms it into helpful third-
-// person language that gives real value, not raw metrics.
-//
-// ZERO AI CALLS. Pure deterministic text transformation.
+// CONTENT ENRICHMENT — Raw graph → DeepWiki-style prose + charts
 // ════════════════════════════════════════════════════════════════
 
 function humanizeProse(text: string): string {
   if (!text) return text;
   let out = text;
-
-  // ── First person → Third person (clean replacements) ──
   out = out.replace(/\bI am a digital twin representing\b/gi, 'This twin represents');
   out = out.replace(/\bI am a digital twin\b/gi, 'This twin is');
   out = out.replace(/\bI represent\b/gi, 'This twin represents');
@@ -1208,9 +1453,6 @@ function humanizeProse(text: string): string {
   out = out.replace(/\bMy data\b/gi, 'The data');
   out = out.replace(/\bMy ecosystem\b/gi, 'The ecosystem');
   out = out.replace(/\bMy \b/gi, 'The ');
-
-  // ── Strip raw metric variable names — replace with nothing,
-  //    the surrounding prose already gives context ──
   out = out.replace(/\s*(?:with\s+)?hubScore\s*[\d.]+/gi, '');
   out = out.replace(/\s*(?:and\s+)?pageRank\s*[\d.]+/gi, '');
   out = out.replace(/\s*bridgeScore\s*[\d.]+/gi, '');
@@ -1218,8 +1460,6 @@ function humanizeProse(text: string): string {
   out = out.replace(/\s*structuralHoleScore\s*[\d.]+/gi, '');
   out = out.replace(/\s*contagionRisk\s*[\d.]+/gi, '');
   out = out.replace(/\s*healthScore\s*[\d.]+/gi, '');
-
-  // ── Soften dramatic/robotic phrasing ──
   out = out.replace(/commands absolute dominance/gi, 'is the primary type');
   out = out.replace(/not through network influence but by default,?\s*/gi, '');
   out = out.replace(/being the only actor in this disconnected ecosystem\.?\s*/gi, '');
@@ -1232,14 +1472,9 @@ function humanizeProse(text: string): string {
   out = out.replace(/lurk within/gi, 'exist within');
   out = out.replace(/paint a concerning picture:?\s*/gi, 'indicate: ');
   out = out.replace(/a? ?density of\s*[\d.]+/gi, '');
-
-  // ── Simplify "The complete absence of links..." pattern ──
-  out = out.replace(/The complete absence of links.*?\./gi,
-    'No cross-type connections have been established yet.');
+  out = out.replace(/The complete absence of links.*?\./gi, 'No cross-type connections have been established yet.');
   out = out.replace(/complete isolation means no data enters from external sources,?\s*/gi, '');
   out = out.replace(/no transformations occur between entities,? ?and no downstream systems receive enriched.*?intelligence\.?\s*/gi, '');
-
-  // ── Clean up artifacts ──
   out = out.replace(/ {2,}/g, ' ');
   out = out.replace(/,\s*,/g, ',');
   out = out.replace(/\.\s*\./g, '.');
@@ -1247,23 +1482,15 @@ function humanizeProse(text: string): string {
   out = out.replace(/\s+,/g, ',');
   out = out.replace(/— —/g, '—');
   out = out.replace(/\s*—\s*—\s*/g, ' — ');
-
   return out.trim();
 }
 
-// ════════════════════════════════════════════════════════════════
-// DIAGRAM GENERATORS — Graph data → Mermaid syntax
-//
-// Deterministic: no AI, pure data transformation.
-// Each function reads the TwinIntelligence and produces valid
-// Mermaid syntax that the frontend renders as SVG.
-// ════════════════════════════════════════════════════════════════
+// ── Diagram generators (unchanged from v1.0) ──
 
 function generateEcosystemDiagram(intel: TwinIntelligence): string {
   const { types, connections, communities, segments, anomalies } = intel;
   if (types.length === 0) return '';
   const safe = (n: string) => n.replace(/[^a-zA-Z0-9_]/g, '_');
-
   const lines: string[] = ['graph TB'];
   lines.push('  classDef core fill:#3b82f6,stroke:#2563eb,color:#fff,stroke-width:2px');
   lines.push('  classDef healthy fill:#059669,stroke:#047857,color:#fff');
@@ -1273,10 +1500,8 @@ function generateEcosystemDiagram(intel: TwinIntelligence): string {
   lines.push('  classDef segment fill:#0f172a20,stroke:#475569,color:#cbd5e1');
   lines.push('  classDef anomaly fill:#ef444420,stroke:#ef4444,color:#ef4444');
 
-  // Collect all potential types from crossTypeContext
   const potentialTypes = new Set<string>();
   const potentialRels: Array<{ from: string; to: string; label: string; strength: string }> = [];
-
   for (const t of types) {
     const ctx = safeParse(t.crossTypeContext, null);
     if (ctx?.relatedTypes) {
@@ -1289,9 +1514,7 @@ function generateEcosystemDiagram(intel: TwinIntelligence): string {
     }
   }
 
-  // Subgraph per community (or just "Twin" if only 1 community)
   const hasCommunities = communities.length > 1;
-
   if (hasCommunities) {
     for (const comm of communities) {
       lines.push(`  subgraph Community_${comm.label}["${comm.memberNames.join(' + ')}"]`);
@@ -1305,14 +1528,12 @@ function generateEcosystemDiagram(intel: TwinIntelligence): string {
       lines.push('  end');
     }
   } else {
-    // Single subgraph for current types
     lines.push('  subgraph Current["Current Ecosystem"]');
     lines.push('    direction LR');
     for (const t of types) {
       const cls = t.healthScore >= 0.7 ? 'healthy' : t.healthScore >= 0.4 ? 'moderate' : 'degraded';
       const role = t.hubScore > 0.7 ? ' ⬡' : t.bridgeScore > 0.3 ? ' ⬢' : '';
       lines.push(`    ${safe(t.name)}["${t.name}${role}<br/>${t.totalObjects.toLocaleString()} records"]:::${cls}`);
-      // Add segments as child nodes (max 4)
       const typeSegs = segments.filter(s => s.parentTypeName === t.name).slice(0, 4);
       for (const seg of typeSegs) {
         const segId = `seg_${safe(t.name)}_${safe(seg.name)}`;
@@ -1323,56 +1544,42 @@ function generateEcosystemDiagram(intel: TwinIntelligence): string {
     lines.push('  end');
   }
 
-  // Potential types subgraph
   if (potentialTypes.size > 0) {
     lines.push('  subgraph Potential["Potential Connections"]');
     lines.push('    direction LR');
-    for (const name of potentialTypes) {
-      lines.push(`    ${safe(name)}["${name}<br/>not yet connected"]:::potential`);
-    }
+    for (const name of potentialTypes) lines.push(`    ${safe(name)}["${name}<br/>not yet connected"]:::potential`);
     lines.push('  end');
   }
 
-  // Real connections
   const seen = new Set<string>();
   for (const c of connections) {
     const key = `${safe(c.fromName)}-${safe(c.toName)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (seen.has(key)) continue; seen.add(key);
     lines.push(`  ${safe(c.fromName)} -->|${c.relType.replace(/_/g, ' ')}| ${safe(c.toName)}`);
   }
-
-  // Potential connections (dashed)
   for (const r of potentialRels) {
     const key = `${safe(r.from)}-${safe(r.to)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (seen.has(key)) continue; seen.add(key);
     const arrow = r.strength === 'strong' ? '==>' : r.strength === 'moderate' ? '-->' : '-.->';
     lines.push(`  ${safe(r.from)} ${arrow}|${r.label}| ${safe(r.to)}`);
   }
 
-  // Anomaly indicators
   const critAnomalies = anomalies.filter(a => a.severity === 'critical' || a.severity === 'high');
   if (critAnomalies.length > 0) {
     const anomByType = new Map<string, number>();
-    for (const a of critAnomalies) {
-      anomByType.set(a.parentTypeName, (anomByType.get(a.parentTypeName) || 0) + 1);
-    }
+    for (const a of critAnomalies) anomByType.set(a.parentTypeName, (anomByType.get(a.parentTypeName) || 0) + 1);
     for (const [typeName, count] of anomByType) {
       const anomId = `anom_${safe(typeName)}`;
       lines.push(`  ${anomId}["⚠ ${count} issue${count > 1 ? 's' : ''}"]:::anomaly`);
       lines.push(`  ${safe(typeName)} -.- ${anomId}`);
     }
   }
-
   return lines.join('\n');
 }
 
 function generateFlowDiagram(intel: TwinIntelligence): string {
   const { types, criticalPath } = intel;
   const safe = (n: string) => n.replace(/[^a-zA-Z0-9_]/g, '_');
-
-  // Even without explicit flow roles, show the data architecture
   const lines: string[] = ['graph TB'];
   lines.push('  classDef source fill:#0ea5e9,stroke:#0284c7,color:#fff');
   lines.push('  classDef transform fill:#8b5cf6,stroke:#7c3aed,color:#fff');
@@ -1380,75 +1587,31 @@ function generateFlowDiagram(intel: TwinIntelligence): string {
   lines.push('  classDef hub fill:#3b82f6,stroke:#2563eb,color:#fff,stroke-width:3px');
   lines.push('  classDef default fill:#64748b,stroke:#475569,color:#fff');
 
-  // Group by flow role
   const sources = types.filter(t => t.flowRole === 'source');
   const transforms = types.filter(t => t.flowRole === 'transform');
   const sinks = types.filter(t => t.flowRole === 'sink');
   const hubs = types.filter(t => t.hubScore > 0.7 && t.flowRole === 'isolated');
   const rest = types.filter(t => !sources.includes(t) && !transforms.includes(t) && !sinks.includes(t) && !hubs.includes(t));
 
-  if (sources.length > 0) {
-    lines.push('  subgraph Sources["Data Sources"]');
-    for (const t of sources) lines.push(`    ${safe(t.name)}(["${t.name}<br/>${t.totalObjects.toLocaleString()}"]):::source`);
-    lines.push('  end');
-  }
-  if (transforms.length > 0) {
-    lines.push('  subgraph Processing["Processing"]');
-    for (const t of transforms) lines.push(`    ${safe(t.name)}["${t.name}<br/>${t.totalObjects.toLocaleString()}"]:::transform`);
-    lines.push('  end');
-  }
-  if (hubs.length > 0) {
-    lines.push('  subgraph Core["Core Entities"]');
-    for (const t of hubs) lines.push(`    ${safe(t.name)}(("${t.name}<br/>${t.totalObjects.toLocaleString()}")):::hub`);
-    lines.push('  end');
-  }
-  if (sinks.length > 0) {
-    lines.push('  subgraph Outputs["Data Outputs"]');
-    for (const t of sinks) lines.push(`    ${safe(t.name)}(["${t.name}<br/>${t.totalObjects.toLocaleString()}"]):::sink`);
-    lines.push('  end');
-  }
-  if (rest.length > 0) {
-    lines.push('  subgraph Entities["Entities"]');
-    for (const t of rest) lines.push(`    ${safe(t.name)}["${t.name}<br/>${t.totalObjects.toLocaleString()}"]:::default`);
-    lines.push('  end');
-  }
+  if (sources.length > 0) { lines.push('  subgraph Sources["Data Sources"]'); for (const t of sources) lines.push(`    ${safe(t.name)}(["${t.name}<br/>${t.totalObjects.toLocaleString()}"]):::source`); lines.push('  end'); }
+  if (transforms.length > 0) { lines.push('  subgraph Processing["Processing"]'); for (const t of transforms) lines.push(`    ${safe(t.name)}["${t.name}<br/>${t.totalObjects.toLocaleString()}"]:::transform`); lines.push('  end'); }
+  if (hubs.length > 0) { lines.push('  subgraph Core["Core Entities"]'); for (const t of hubs) lines.push(`    ${safe(t.name)}(("${t.name}<br/>${t.totalObjects.toLocaleString()}")):::hub`); lines.push('  end'); }
+  if (sinks.length > 0) { lines.push('  subgraph Outputs["Data Outputs"]'); for (const t of sinks) lines.push(`    ${safe(t.name)}(["${t.name}<br/>${t.totalObjects.toLocaleString()}"]):::sink`); lines.push('  end'); }
+  if (rest.length > 0) { lines.push('  subgraph Entities["Entities"]'); for (const t of rest) lines.push(`    ${safe(t.name)}["${t.name}<br/>${t.totalObjects.toLocaleString()}"]:::default`); lines.push('  end'); }
 
-  // Critical path
-  for (const p of criticalPath) {
-    lines.push(`  ${safe(p.from)} ==>|critical| ${safe(p.to)}`);
-  }
-
-  // If no critical path, connect sources → transforms → sinks
+  for (const p of criticalPath) lines.push(`  ${safe(p.from)} ==>|critical| ${safe(p.to)}`);
   if (criticalPath.length === 0) {
-    for (const s of sources) {
-      for (const tr of transforms.length > 0 ? transforms : hubs.length > 0 ? hubs : rest) {
-        lines.push(`  ${safe(s.name)} --> ${safe(tr.name)}`);
-      }
-    }
-    for (const tr of transforms) {
-      for (const sk of sinks.length > 0 ? sinks : rest.slice(0, 2)) {
-        lines.push(`  ${safe(tr.name)} --> ${safe(sk.name)}`);
-      }
-    }
+    for (const s of sources) { for (const tr of transforms.length > 0 ? transforms : hubs.length > 0 ? hubs : rest) lines.push(`  ${safe(s.name)} --> ${safe(tr.name)}`); }
+    for (const tr of transforms) { for (const sk of sinks.length > 0 ? sinks : rest.slice(0, 2)) lines.push(`  ${safe(tr.name)} --> ${safe(sk.name)}`); }
   }
-
-  // Only return if we have meaningful content (more than just styles)
   return lines.length > 6 ? lines.join('\n') : '';
 }
 
-function generatePopulationPie(t: TwinType, intel: TwinIntelligence): string {
+function generatePopulationPie(t: TwinType, _intel: TwinIntelligence): string {
   const pop = safeParse(t.populationAnalysis, null);
   if (!pop?.segments?.length) return '';
-
-  const lines: string[] = ['pie showData'];
-  lines.push(`  title ${t.name} Segments`);
-  for (const seg of pop.segments) {
-    const count = seg.estimatedCount || 0;
-    if (count > 0) {
-      lines.push(`  "${seg.name}" : ${count}`);
-    }
-  }
-
+  const lines: string[] = ['pie showData', `  title ${t.name} Segments`];
+  for (const seg of pop.segments) { if (seg.estimatedCount > 0) lines.push(`  "${seg.name}" : ${seg.estimatedCount}`); }
   return lines.length > 2 ? lines.join('\n') : '';
 }
 
@@ -1456,7 +1619,6 @@ function generateRelationshipDiagram(t: TwinType): string {
   const ctx = safeParse(t.crossTypeContext, null);
   const topo = safeParse(t.relationshipTopology, null);
   if (!ctx?.relatedTypes?.length && !topo?.linkTypes?.length) return '';
-
   const safe = (n: string) => n.replace(/[^a-zA-Z0-9_]/g, '_');
   const lines: string[] = ['graph LR'];
   lines.push('  classDef center fill:#3b82f6,stroke:#2563eb,color:#fff,stroke-width:3px');
@@ -1464,82 +1626,63 @@ function generateRelationshipDiagram(t: TwinType): string {
   lines.push('  classDef moderate fill:#d97706,stroke:#b45309,color:#fff');
   lines.push('  classDef weak fill:#94a3b8,stroke:#64748b,color:#fff');
   lines.push('  classDef missing fill:#ef444430,stroke:#ef4444,color:#ef4444,stroke-dasharray:5 5');
-
-  // Center node
-  const centerLabel = `${t.name}<br/>${t.totalObjects.toLocaleString()} records`;
-  lines.push(`  ${safe(t.name)}(("${centerLabel}")):::center`);
-
+  lines.push(`  ${safe(t.name)}(("${t.name}<br/>${t.totalObjects.toLocaleString()} records")):::center`);
   const added = new Set<string>();
-
-  // Related types from crossTypeContext (rich data)
   if (ctx?.relatedTypes) {
     for (const r of ctx.relatedTypes) {
-      const target = safe(r.name);
-      if (added.has(target)) continue;
-      added.add(target);
+      const target = safe(r.name); if (added.has(target)) continue; added.add(target);
       const cls = r.strength === 'strong' ? 'strong' : r.strength === 'moderate' ? 'moderate' : 'weak';
       const arrow = r.strength === 'strong' ? '==>' : r.strength === 'moderate' ? '-->' : '-.->';
       lines.push(`  ${target}["${r.name}"]:::${cls}`);
       lines.push(`  ${safe(t.name)} ${arrow}|"${r.relationship || r.name}"| ${target}`);
     }
   }
-
-  // Link types from topology (may have types not in crossTypeContext)
   if (topo?.linkTypes) {
     for (const l of topo.linkTypes) {
-      if (!l.targetType) continue;
-      const target = safe(l.targetType);
-      if (added.has(target)) continue;
-      added.add(target);
+      if (!l.targetType) continue; const target = safe(l.targetType);
+      if (added.has(target)) continue; added.add(target);
       lines.push(`  ${target}["${l.targetType}"]:::weak`);
       lines.push(`  ${safe(t.name)} -.->|"${l.name || 'link'}"| ${target}`);
     }
   }
-
-  // Missing relationships as warning nodes
   if (topo?.missingRelationships?.length > 0) {
     for (let i = 0; i < Math.min(topo.missingRelationships.length, 3); i++) {
       const desc = topo.missingRelationships[i];
-      // Extract a short label (first ~40 chars)
       const shortDesc = desc.length > 45 ? desc.slice(0, 42) + '...' : desc;
-      const missId = `miss_${i}`;
-      lines.push(`  ${missId}>"${shortDesc}"]:::missing`);
-      lines.push(`  ${safe(t.name)} -.- ${missId}`);
+      lines.push(`  miss_${i}>"${shortDesc}"]:::missing`);
+      lines.push(`  ${safe(t.name)} -.- miss_${i}`);
     }
   }
-
   return lines.length > 6 ? lines.join('\n') : '';
 }
+
+// ── enrichWithContent — the DeepWiki transformation ──
 
 function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void {
   const { vitals, types, segments, anomalies, connections, communities, criticalPath } = intel;
   const typeMap = new Map(types.map(t => [t.name, t]));
-
-  // Pre-humanize all synthesis text — transform "I am a digital twin..." into Ciro voice
   const globalSynthesis = humanizeProse(vitals.synthesis || '');
   const typeSynthesis = new Map(types.map(t => [t.name, humanizeProse(t.synthesis || '')]));
-
-  /** Parse a JSON-string property from Neo4j safely */
-  const jp = (raw: string | null | undefined): any => {
-    if (!raw) return null;
-    try { return JSON.parse(raw); } catch { return null; }
-  };
+  const jp = (raw: string | null | undefined): any => { if (!raw) return null; try { return JSON.parse(raw); } catch { return null; } };
 
   for (const folder of plan) {
     for (const snippet of folder.children) {
       const meta = snippet.metadata;
       const sections: ContentSection[] = [];
 
-      // ══════════════════════════════════════════════════════════
-      // OVERVIEW SNIPPETS
-      // ══════════════════════════════════════════════════════════
+      // ══════════ OVERVIEW SNIPPETS ══════════
 
       if (meta.category === 'overview' && snippet.name === 'Twin Overview') {
-        // AI synthesis — the global twin narrative
-        if (globalSynthesis) {
-          sections.push({ id: 'narrative', title: 'Twin Narrative', type: 'prose', body: globalSynthesis });
-        }
-        // Rich ecosystem description from crossTypeContext of each type
+        if (globalSynthesis) sections.push({ id: 'narrative', title: 'Twin Narrative', type: 'prose', body: globalSynthesis });
+
+        // ── CHART: Record counts by entity ──
+        const recordChart = buildRecordCountChart(types);
+        if (recordChart) sections.push(chartSection('chart-records', 'Records by Entity', recordChart));
+
+        // ── v2.0: dual_axis records vs health ──
+        const dualChart = buildDualAxisRecordsHealthChart(types);
+        if (dualChart) sections.push(chartSection('chart-dual-overview', 'Records vs Health', dualChart));
+
         for (const t of types) {
           const ctx = jp(t.crossTypeContext);
           let typeText = `**${t.name}**`;
@@ -1551,58 +1694,41 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
           if (ctx?.dataFlow) typeText += `\n${ctx.dataFlow}`;
           sections.push({ id: `type-${t.name}`, title: t.name, type: 'prose', body: typeText });
         }
-        // Communities
         if (communities.length > 0) {
-          const commTexts = communities.map(c =>
-            `**${c.memberNames.join(', ')}** — ${c.memberCount} types, ${c.totalObjects.toLocaleString()} records`
-          );
+          const commTexts = communities.map(c => `**${c.memberNames.join(', ')}** — ${c.memberCount} types, ${c.totalObjects.toLocaleString()} records`);
           sections.push({ id: 'communities', title: 'Community Structure', type: 'prose', body: commTexts.join('\n\n') });
         }
-
-        // Ecosystem diagram — visual map of the twin
         const ecosystemDiagram = generateEcosystemDiagram(intel);
-        if (ecosystemDiagram) {
-          sections.push({ id: 'diagram-ecosystem', title: 'Ecosystem Map', type: 'diagram', body: ecosystemDiagram, diagramType: 'graph' });
-        }
+        if (ecosystemDiagram) sections.push({ id: 'diagram-ecosystem', title: 'Ecosystem Map', type: 'diagram', body: ecosystemDiagram, diagramType: 'graph' });
       }
 
-      // AI Narrative
       if (meta.category === 'overview' && snippet.name === 'AI Narrative') {
-        if (globalSynthesis) {
-          sections.push({ id: 'synthesis', title: 'AI Synthesis', type: 'prose', body: globalSynthesis });
-        }
-        // Also pull each type's synthesis
+        if (globalSynthesis) sections.push({ id: 'synthesis', title: 'AI Synthesis', type: 'prose', body: globalSynthesis });
         for (const t of types) {
-          if (typeSynthesis.get(t.name)) {
-            sections.push({ id: `syn-${t.name}`, title: t.name, type: 'prose', body: typeSynthesis.get(t.name) || "" });
-          }
+          if (typeSynthesis.get(t.name)) sections.push({ id: `syn-${t.name}`, title: t.name, type: 'prose', body: typeSynthesis.get(t.name) || '' });
         }
       }
 
-      // Health Map
+      // ══════════ HEALTH MAP ══════════
+
       if (meta.category === 'monitoring' && snippet.name === 'Health Map') {
-        // Summary table — all types at a glance
+        // ── CHART: Health comparison across all entities ──
+        const healthChart = buildHealthComparisonChart(types);
+        if (healthChart) sections.push(chartSection('chart-health', 'Health Overview', healthChart));
+
+        // ── v2.0: histogram of health distribution ──
+        const histChart = buildHealthHistogram(types);
+        if (histChart) sections.push(chartSection('chart-health-dist', 'Health Distribution', histChart));
+
         if (types.length >= 2) {
           const healthRows = types.map(t => {
             const qual = t.healthScore >= 0.8 ? 'Healthy' : t.healthScore >= 0.6 ? 'Moderate' : t.healthScore >= 0.4 ? 'Degraded' : 'Critical';
             const typeAnoms = anomalies.filter(a => a.parentTypeName === t.name);
-            return [
-              t.name,
-              t.totalObjects.toLocaleString(),
-              `${(t.healthScore * 100).toFixed(0)}%`,
-              qual,
-              typeAnoms.length > 0 ? `${typeAnoms.length}` : '—',
-              t.riskCategory || 'healthy',
-            ];
+            return [t.name, t.totalObjects.toLocaleString(), `${(t.healthScore * 100).toFixed(0)}%`, qual, typeAnoms.length > 0 ? `${typeAnoms.length}` : '—', t.riskCategory || 'healthy'];
           });
-          sections.push({
-            id: 'health-table', title: 'Health Overview', type: 'table', body: '',
-            headers: ['Entity', 'Records', 'Health', 'Status', 'Issues', 'Risk'],
-            tableRows: healthRows,
-          });
+          sections.push({ id: 'health-table', title: 'Health Detail', type: 'table', body: '', headers: ['Entity', 'Records', 'Health', 'Status', 'Issues', 'Risk'], tableRows: healthRows });
         }
 
-        // Per-type detail prose
         for (const t of types) {
           const lineage = jp(t.dataLineage);
           let text = `**${t.name}** — ${t.totalObjects.toLocaleString()} records`;
@@ -1610,336 +1736,239 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
           text += `, ${qual} (${(t.healthScore * 100).toFixed(0)}%)`;
           const typeAnoms = anomalies.filter(a => a.parentTypeName === t.name);
           if (typeAnoms.length > 0) text += `\n${typeAnoms.length} issues: ${typeAnoms.map(a => a.description).filter(Boolean).join('; ')}`;
-          if (lineage?.reliability?.concerns?.length > 0) {
-            text += `\nReliability concerns: ${lineage.reliability.concerns.join('; ')}`;
-          }
+          if (lineage?.reliability?.concerns?.length > 0) text += `\nReliability concerns: ${lineage.reliability.concerns.join('; ')}`;
           sections.push({ id: `health-${t.name}`, title: t.name, type: 'prose', body: text });
         }
       }
 
       // Risk Assessment
       if (meta.category === 'investigation' && snippet.name === 'Risk Assessment') {
+        // ── CHART: Anomalies vs health composed ──
+        const riskChart = buildAnomaliesVsHealthChart(types, anomalies);
+        if (riskChart) sections.push(chartSection('chart-risk', 'Risk Overview', riskChart));
+
+        // ── v2.0: waterfall of anomaly impact ──
+        const wf = buildAnomalyWaterfallChart(types, anomalies);
+        if (wf) sections.push(chartSection('chart-waterfall', 'Anomaly Impact Cascade', wf));
+
         const atRisk = types.filter(t => t.riskCategory !== 'healthy');
         if (atRisk.length > 0) {
           for (const t of atRisk) {
             const pop = jp(t.populationAnalysis);
             let text = `**${t.name}** — ${t.riskCategory}`;
             const typeAnoms = anomalies.filter(a => a.parentTypeName === t.name);
-            if (typeAnoms.length > 0) {
-              text += `\n${typeAnoms.map(a => `${a.severity}: ${a.description}`).join('\n')}`;
-            }
-            if (pop?.dataQualityIssues?.length > 0) {
-              text += `\nQuality issues: ${pop.dataQualityIssues.join(', ')}`;
-            }
-            if (t.contagionRisk > 0.5) {
-              text += `\nCascade risk: ${(t.contagionRisk * 100).toFixed(0)}% — problems here affect connected types`;
-            }
+            if (typeAnoms.length > 0) text += `\n${typeAnoms.map(a => `${a.severity}: ${a.description}`).join('\n')}`;
+            if (pop?.dataQualityIssues?.length > 0) text += `\nQuality issues: ${pop.dataQualityIssues.join(', ')}`;
+            if (t.contagionRisk > 0.5) text += `\nCascade risk: ${(t.contagionRisk * 100).toFixed(0)}% — problems here affect connected types`;
             sections.push({ id: `risk-${t.name}`, title: t.name, type: 'prose', body: text });
           }
         }
       }
 
-      // ══════════════════════════════════════════════════════════
-      // ENTITY PROFILE — Parse ALL facets for maximum richness
-      // ══════════════════════════════════════════════════════════
+      // ══════════ ENTITY PROFILE ══════════
 
       if (meta.category === 'entity_profile' && snippet.name.endsWith('Profile')) {
         const entityName = meta.focusEntities?.[0];
         const t = entityName ? typeMap.get(entityName) : null;
         if (t) {
-          // 1. Synthesis — AI-generated prose (richest source)
-          if (typeSynthesis.get(t.name)) {
-            sections.push({ id: 'about', title: 'About', type: 'prose', body: typeSynthesis.get(t.name) || "" });
-          } else if (t.description) {
-            sections.push({ id: 'about', title: 'About', type: 'prose', body: t.description });
-          }
+          if (typeSynthesis.get(t.name)) sections.push({ id: 'about', title: 'About', type: 'prose', body: typeSynthesis.get(t.name) || '' });
+          else if (t.description) sections.push({ id: 'about', title: 'About', type: 'prose', body: t.description });
 
-          // 2. Schema Analysis — parse FULL JSON
+          // ── CHART: Quality radar profile ──
+          const radarChart = buildQualityRadarChart(t);
+          if (radarChart) sections.push(chartSection('chart-quality', 'Quality Profile', radarChart));
+
           const schema = jp(t.schemaAnalysis);
           if (schema) {
             let text = '';
             if (schema.purpose) text += schema.purpose + '\n\n';
-            if (schema.domainInsights?.length > 0) {
-              text += schema.domainInsights.join('\n\n') + '\n\n';
-            }
-            if (schema.identitySignature) {
-              text += `**Identity**: ${schema.identitySignature}\n\n`;
-            }
+            if (schema.domainInsights?.length > 0) text += schema.domainInsights.join('\n\n') + '\n\n';
+            if (schema.identitySignature) text += `**Identity**: ${schema.identitySignature}\n\n`;
             if (schema.propertySemantics?.length > 0) {
-              const props = schema.propertySemantics
-                .filter((p: any) => p.meaning)
-                .map((p: any) => `**${p.column}** (${p.category}): ${p.meaning}`);
+              const props = schema.propertySemantics.filter((p: any) => p.meaning).map((p: any) => `**${p.column}** (${p.category}): ${p.meaning}`);
               if (props.length > 0) text += 'Properties:\n' + props.join('\n') + '\n\n';
             }
             if (schema.dataProfile) {
-              const dp = schema.dataProfile;
-              const parts: string[] = [];
+              const dp = schema.dataProfile; const parts: string[] = [];
               if (dp.completenessScore != null) parts.push(`Completeness: ${(dp.completenessScore * 100).toFixed(0)}%`);
               if (dp.mostPopulated) parts.push(`Most populated: ${dp.mostPopulated}`);
               if (dp.leastPopulated) parts.push(`Least populated: ${dp.leastPopulated}`);
               if (parts.length > 0) text += parts.join(' · ');
             }
-            if (text.trim()) {
-              sections.push({ id: 'schema', title: 'Schema & Properties', type: 'prose', body: text.trim() });
-            }
-
-            // Schema properties as TABLE — when there are enough properties
+            if (text.trim()) sections.push({ id: 'schema', title: 'Schema & Properties', type: 'prose', body: text.trim() });
             if (schema.propertySemantics?.length >= 3) {
-              const propRows = schema.propertySemantics
-                .filter((p: any) => p.column && p.meaning)
-                .map((p: any) => [
-                  p.column,
-                  p.category || '—',
-                  p.meaning,
-                  p.importance || '—',
-                ]);
-              if (propRows.length >= 3) {
-                sections.push({
-                  id: 'schema-table', title: 'Property Reference', type: 'table', body: '',
-                  headers: ['Column', 'Category', 'Meaning', 'Importance'],
-                  tableRows: propRows,
-                });
-              }
+              const propRows = schema.propertySemantics.filter((p: any) => p.column && p.meaning).map((p: any) => [p.column, p.category || '—', p.meaning, p.importance || '—']);
+              if (propRows.length >= 3) sections.push({ id: 'schema-table', title: 'Property Reference', type: 'table', body: '', headers: ['Column', 'Category', 'Meaning', 'Importance'], tableRows: propRows });
             }
           }
 
-          // 3. Population Analysis — parse FULL JSON
           const pop = jp(t.populationAnalysis);
           if (pop) {
+            // ── CHART: Segment breakdown ──
+            const typeSegs = segments.filter(seg => seg.parentTypeName === t.name);
+            const segChart = buildSegmentBreakdownChart(t, typeSegs);
+            if (segChart) sections.push(chartSection('chart-segments', 'Segment Distribution', segChart));
+
             let text = '';
             if (pop.segments?.length > 0) {
-              const segs = pop.segments.map((seg: any) => {
-                let s = `**${seg.name}**`;
-                if (seg.estimatedCount) s += ` — ${seg.estimatedCount} records`;
-                if (seg.criteria) s += `\n${seg.criteria}`;
-                if (seg.significance) s += `\n*${seg.significance}*`;
-                return s;
-              });
-              text += segs.join('\n\n');
+              text += pop.segments.map((seg: any) => {
+                let s = `**${seg.name}**`; if (seg.estimatedCount) s += ` — ${seg.estimatedCount} records`;
+                if (seg.criteria) s += `\n${seg.criteria}`; if (seg.significance) s += `\n*${seg.significance}*`; return s;
+              }).join('\n\n');
             }
             if (pop.temporalPatterns) text += `\n\n**Temporal patterns**: ${pop.temporalPatterns}`;
-            if (pop.anomalies?.length > 0) {
-              text += '\n\n**Issues detected**:\n' + pop.anomalies.map((a: any) => {
-                let s = `${a.severity}: ${a.description}`;
-                if (a.affectedCount) s += ` (${a.affectedCount} affected)`;
-                return s;
-              }).join('\n');
-            }
-            if (pop.dataQualityIssues?.length > 0) {
-              text += `\n\n**Quality concerns**: ${pop.dataQualityIssues.join(', ')}`;
-            }
-            if (text.trim()) {
-              sections.push({ id: 'population', title: 'Population & Segments', type: 'prose', body: text.trim() });
-            }
-
-            // Population segments as TABLE — when there are defined segments
+            if (pop.anomalies?.length > 0) text += '\n\n**Issues detected**:\n' + pop.anomalies.map((a: any) => { let s = `${a.severity}: ${a.description}`; if (a.affectedCount) s += ` (${a.affectedCount} affected)`; return s; }).join('\n');
+            if (pop.dataQualityIssues?.length > 0) text += `\n\n**Quality concerns**: ${pop.dataQualityIssues.join(', ')}`;
+            if (text.trim()) sections.push({ id: 'population', title: 'Population & Segments', type: 'prose', body: text.trim() });
             if (pop.segments?.length >= 2) {
-              const segRows = pop.segments.map((seg: any) => [
-                seg.name,
-                seg.estimatedCount ? seg.estimatedCount.toLocaleString() : '—',
-                seg.percentage != null ? `${seg.percentage}%` : '—',
-                seg.significance || seg.criteria || '—',
-              ]);
-              sections.push({
-                id: 'segments-table', title: 'Segment Breakdown', type: 'table', body: '',
-                headers: ['Segment', 'Records', '%', 'Description'],
-                tableRows: segRows,
-              });
+              const segRows = pop.segments.map((seg: any) => [seg.name, seg.estimatedCount ? seg.estimatedCount.toLocaleString() : '—', seg.percentage != null ? `${seg.percentage}%` : '—', seg.significance || seg.criteria || '—']);
+              sections.push({ id: 'segments-table', title: 'Segment Breakdown', type: 'table', body: '', headers: ['Segment', 'Records', '%', 'Description'], tableRows: segRows });
             }
           }
 
-          // 4. Cross-Type Context — parse FULL JSON
           const ctx = jp(t.crossTypeContext);
           if (ctx) {
             let text = '';
             if (ctx.dataFlow) text += ctx.dataFlow + '\n\n';
             if (ctx.workspaceRole) text += `**Role**: ${ctx.workspaceRole}\n\n`;
-            if (ctx.relatedTypes?.length > 0) {
-              text += '**Related entities**:\n' + ctx.relatedTypes.map((r: any) =>
-                `**${r.name}** (${r.strength}): ${r.relationship}`
-              ).join('\n') + '\n\n';
-            }
-            if (ctx.crossTypeInsights?.length > 0) {
-              text += '**Insights**:\n' + ctx.crossTypeInsights.join('\n');
-            }
-            if (text.trim()) {
-              sections.push({ id: 'context', title: 'Ecosystem Context', type: 'prose', body: text.trim() });
-            }
+            if (ctx.relatedTypes?.length > 0) text += '**Related entities**:\n' + ctx.relatedTypes.map((r: any) => `**${r.name}** (${r.strength}): ${r.relationship}`).join('\n') + '\n\n';
+            if (ctx.crossTypeInsights?.length > 0) text += '**Insights**:\n' + ctx.crossTypeInsights.join('\n');
+            if (text.trim()) sections.push({ id: 'context', title: 'Ecosystem Context', type: 'prose', body: text.trim() });
           }
 
-          // 5. Relationship Topology — parse FULL JSON
           const topo = jp(t.relationshipTopology);
           if (topo) {
             let text = '';
-            if (topo.linkTypes?.length > 0) {
-              text += topo.linkTypes.map((l: any) => {
-                let s = `**${l.name}** → ${l.targetType || 'unknown'}`;
-                if (l.meaning) s += `: ${l.meaning}`;
-                if (l.coverage) s += ` (coverage: ${l.coverage})`;
-                if (l.patterns) s += `\n${l.patterns}`;
-                return s;
-              }).join('\n\n') + '\n\n';
-            }
-            if (topo.topologyInsights?.length > 0) {
-              text += topo.topologyInsights.join('\n') + '\n\n';
-            }
-            if (topo.missingRelationships?.length > 0) {
-              text += '**Missing relationships**:\n' + topo.missingRelationships.join('\n');
-            }
-            if (text.trim()) {
-              sections.push({ id: 'topology', title: 'Relationships & Topology', type: 'prose', body: text.trim() });
-            }
+            if (topo.linkTypes?.length > 0) text += topo.linkTypes.map((l: any) => { let s = `**${l.name}** → ${l.targetType || 'unknown'}`; if (l.meaning) s += `: ${l.meaning}`; if (l.coverage) s += ` (coverage: ${l.coverage})`; if (l.patterns) s += `\n${l.patterns}`; return s; }).join('\n\n') + '\n\n';
+            if (topo.topologyInsights?.length > 0) text += topo.topologyInsights.join('\n') + '\n\n';
+            if (topo.missingRelationships?.length > 0) text += '**Missing relationships**:\n' + topo.missingRelationships.join('\n');
+            if (text.trim()) sections.push({ id: 'topology', title: 'Relationships & Topology', type: 'prose', body: text.trim() });
           }
 
-          // 6. Data Lineage — parse FULL JSON
           const lineage = jp(t.dataLineage);
           if (lineage) {
             let text = '';
             if (lineage.source?.description) text += lineage.source.description;
             else if (lineage.source?.service) text += `Sourced from ${lineage.source.service}`;
             if (lineage.source?.dataset) text += ` (dataset: ${lineage.source.dataset})`;
-            if (lineage.freshness) {
-              if (lineage.freshness.updatePattern) text += `\n\n**Freshness**: ${lineage.freshness.updatePattern}`;
-              if (lineage.freshness.staleness) text += ` (staleness: ${lineage.freshness.staleness})`;
-            }
-            if (lineage.reliability) {
-              if (lineage.reliability.score != null) text += `\n\n**Reliability**: ${(lineage.reliability.score * 100).toFixed(0)}%`;
-              if (lineage.reliability.concerns?.length > 0) {
-                text += '\n' + lineage.reliability.concerns.join('\n');
-              }
-            }
-            if (text.trim()) {
-              sections.push({ id: 'lineage', title: 'Data Lineage', type: 'prose', body: text.trim() });
-            }
+            if (lineage.freshness) { if (lineage.freshness.updatePattern) text += `\n\n**Freshness**: ${lineage.freshness.updatePattern}`; if (lineage.freshness.staleness) text += ` (staleness: ${lineage.freshness.staleness})`; }
+            if (lineage.reliability) { if (lineage.reliability.score != null) text += `\n\n**Reliability**: ${(lineage.reliability.score * 100).toFixed(0)}%`; if (lineage.reliability.concerns?.length > 0) text += '\n' + lineage.reliability.concerns.join('\n'); }
+            if (text.trim()) sections.push({ id: 'lineage', title: 'Data Lineage', type: 'prose', body: text.trim() });
           }
 
-          // Relationship diagram — visual map of this entity's connections
           const relDiagram = generateRelationshipDiagram(t);
-          if (relDiagram) {
-            sections.push({ id: 'diagram-rels', title: 'Relationship Map', type: 'diagram', body: relDiagram, diagramType: 'graph' });
-          }
-
-          // Population pie chart
+          if (relDiagram) sections.push({ id: 'diagram-rels', title: 'Relationship Map', type: 'diagram', body: relDiagram, diagramType: 'graph' });
           const pieDiagram = generatePopulationPie(t, intel);
-          if (pieDiagram) {
-            sections.push({ id: 'diagram-pop', title: 'Population Distribution', type: 'diagram', body: pieDiagram, diagramType: 'pie' });
-          }
+          if (pieDiagram) sections.push({ id: 'diagram-pop', title: 'Population Distribution', type: 'diagram', body: pieDiagram, diagramType: 'pie' });
         }
       }
 
-      // ══════════════════════════════════════════════════════════
-      // SCHEMA SNIPPETS
-      // ══════════════════════════════════════════════════════════
+      // ══════════ SCHEMA SNIPPETS ══════════
 
       if (meta.category === 'schema') {
-        const entityName = meta.focusEntities?.[0];
-        const t = entityName ? typeMap.get(entityName) : null;
+        const entityName = meta.focusEntities?.[0]; const t = entityName ? typeMap.get(entityName) : null;
         if (t) {
           const schema = jp(t.schemaAnalysis);
           if (schema) {
             if (schema.purpose) sections.push({ id: 'purpose', title: 'Purpose', type: 'prose', body: schema.purpose });
-            if (schema.domainInsights?.length > 0) {
-              sections.push({ id: 'insights', title: 'Domain Insights', type: 'prose', body: schema.domainInsights.join('\n\n') });
-            }
+            if (schema.domainInsights?.length > 0) sections.push({ id: 'insights', title: 'Domain Insights', type: 'prose', body: schema.domainInsights.join('\n\n') });
             if (schema.propertySemantics?.length > 0) {
-              const props = schema.propertySemantics.map((p: any) =>
-                `**${p.column}** (${p.category}, importance: ${p.importance}): ${p.meaning}`
-              );
+              const props = schema.propertySemantics.map((p: any) => `**${p.column}** (${p.category}, importance: ${p.importance}): ${p.meaning}`);
               sections.push({ id: 'properties', title: 'Property Definitions', type: 'prose', body: props.join('\n\n') });
             }
-            if (schema.identitySignature) {
-              sections.push({ id: 'identity', title: 'Identity Signature', type: 'prose', body: schema.identitySignature });
-            }
+            if (schema.identitySignature) sections.push({ id: 'identity', title: 'Identity Signature', type: 'prose', body: schema.identitySignature });
           }
+
+          // ── v2.0: heatmap of property completeness across entities ──
+          const hm = buildPropertyCompletenessHeatmap(types);
+          if (hm) sections.push(chartSection('chart-completeness-heatmap', 'Property Completeness Map', hm));
         }
       }
 
-      // ══════════════════════════════════════════════════════════
-      // POPULATION SNIPPETS
-      // ══════════════════════════════════════════════════════════
+      // ══════════ POPULATION SNIPPETS ══════════
 
       if (meta.category === 'population') {
-        const entityName = meta.focusEntities?.[0];
-        const t = entityName ? typeMap.get(entityName) : null;
+        const entityName = meta.focusEntities?.[0]; const t = entityName ? typeMap.get(entityName) : null;
         if (t) {
+          // ── CHART: Segment breakdown ──
+          const typeSegs = segments.filter(seg => seg.parentTypeName === t.name);
+          const segChart = buildSegmentBreakdownChart(t, typeSegs);
+          if (segChart) sections.push(chartSection('chart-pop-segments', 'Segment Distribution', segChart));
+
           const pop = jp(t.populationAnalysis);
           if (pop?.segments?.length > 0) {
-            const segs = pop.segments.map((seg: any) => {
-              let s = `**${seg.name}** — ${seg.estimatedCount || '?'} records`;
-              if (seg.criteria) s += `\n${seg.criteria}`;
-              if (seg.significance) s += `\n*${seg.significance}*`;
-              return s;
-            });
+            const segs = pop.segments.map((seg: any) => { let s = `**${seg.name}** — ${seg.estimatedCount || '?'} records`; if (seg.criteria) s += `\n${seg.criteria}`; if (seg.significance) s += `\n*${seg.significance}*`; return s; });
             sections.push({ id: 'segments', title: 'Segments', type: 'prose', body: segs.join('\n\n') });
           }
-          if (pop?.temporalPatterns) {
-            sections.push({ id: 'temporal', title: 'Temporal Patterns', type: 'prose', body: pop.temporalPatterns });
-          }
+          if (pop?.temporalPatterns) sections.push({ id: 'temporal', title: 'Temporal Patterns', type: 'prose', body: pop.temporalPatterns });
         }
       }
 
-      // ══════════════════════════════════════════════════════════
-      // QUALITY ISSUES SNIPPETS
-      // ══════════════════════════════════════════════════════════
+      // ══════════ QUALITY ISSUES SNIPPETS ══════════
 
       if (meta.category === 'investigation' && snippet.name.includes('Quality')) {
-        const entityName = meta.focusEntities?.[0];
-        const t = entityName ? typeMap.get(entityName) : null;
+        const entityName = meta.focusEntities?.[0]; const t = entityName ? typeMap.get(entityName) : null;
         if (t) {
+          // ── v2.0: waterfall for this entity's anomalies ──
+          const typeAnoms = anomalies.filter(a => a.parentTypeName === t.name);
+          if (typeAnoms.length >= 2) {
+            const wf = buildAnomalyWaterfallChart([t], typeAnoms);
+            if (wf) sections.push(chartSection('chart-quality-waterfall', 'Issue Impact', wf));
+          }
+
           const pop = jp(t.populationAnalysis);
           if (pop?.anomalies?.length > 0) {
-            const texts = pop.anomalies.map((a: any) => {
-              let s = `**${a.severity}**: ${a.description}`;
-              if (a.affectedCount) s += ` — ${a.affectedCount} records affected`;
-              return s;
-            });
+            const texts = pop.anomalies.map((a: any) => { let s = `**${a.severity}**: ${a.description}`; if (a.affectedCount) s += ` — ${a.affectedCount} records affected`; return s; });
             sections.push({ id: 'anomalies', title: 'Detected Anomalies', type: 'prose', body: texts.join('\n\n') });
           }
-          if (pop?.dataQualityIssues?.length > 0) {
-            sections.push({ id: 'quality', title: 'Quality Concerns', type: 'prose', body: pop.dataQualityIssues.join('\n\n') });
-          }
+          if (pop?.dataQualityIssues?.length > 0) sections.push({ id: 'quality', title: 'Quality Concerns', type: 'prose', body: pop.dataQualityIssues.join('\n\n') });
         }
       }
 
-      // ══════════════════════════════════════════════════════════
-      // RELATIONSHIP SNIPPETS
-      // ══════════════════════════════════════════════════════════
+      // ══════════ RELATIONSHIP SNIPPETS ══════════
 
       if (meta.category === 'relationship') {
-        const entities = meta.focusEntities || [];
-        // Try to get topology from the primary entity
-        for (const name of entities) {
-          const t = typeMap.get(name);
-          if (!t) continue;
-          const topo = jp(t.relationshipTopology);
-          const ctx = jp(t.crossTypeContext);
+        // ── v2.0: bubble chart for connection strength ──
+        if (connections.length >= 3) {
+          const bc = buildConnectionBubbleChart(connections, types);
+          if (bc) sections.push(chartSection('chart-bubble-connections', 'Connection Strength', bc));
+        }
+
+        for (const name of (meta.focusEntities || [])) {
+          const t = typeMap.get(name); if (!t) continue;
+          const topo = jp(t.relationshipTopology); const ctx = jp(t.crossTypeContext);
           if (topo?.linkTypes?.length > 0) {
-            const texts = topo.linkTypes.map((l: any) => {
-              let s = `**${l.name}** → ${l.targetType || 'unknown'}`;
-              if (l.meaning) s += `: ${l.meaning}`;
-              if (l.coverage) s += ` (coverage: ${l.coverage})`;
-              return s;
-            });
+            const texts = topo.linkTypes.map((l: any) => { let s = `**${l.name}** → ${l.targetType || 'unknown'}`; if (l.meaning) s += `: ${l.meaning}`; if (l.coverage) s += ` (coverage: ${l.coverage})`; return s; });
             sections.push({ id: `links-${name}`, title: `${name} Link Types`, type: 'prose', body: texts.join('\n\n') });
           }
           if (ctx?.relatedTypes?.length > 0) {
-            const texts = ctx.relatedTypes.map((r: any) =>
-              `**${r.name}** (${r.strength}): ${r.relationship}`
-            );
+            const texts = ctx.relatedTypes.map((r: any) => `**${r.name}** (${r.strength}): ${r.relationship}`);
             sections.push({ id: `related-${name}`, title: `${name} Related Types`, type: 'prose', body: texts.join('\n\n') });
           }
         }
       }
 
-      // ══════════════════════════════════════════════════════════
-      // COMMUNITY SNIPPETS
-      // ══════════════════════════════════════════════════════════
+      // ══════════ COMMUNITY SNIPPETS ══════════
 
       if (meta.category === 'community') {
         const members = meta.communityMembers || meta.focusEntities || [];
+
+        // ── CHART: Community member health comparison ──
+        if (snippet.name === 'Community Overview') {
+          const commLabel = meta.communityId;
+          const comm = communities.find(c => c.label === commLabel);
+          if (comm) {
+            const commChart = buildCommunityHealthChart(comm, types);
+            if (commChart) sections.push(chartSection('chart-community', 'Member Health', commChart));
+
+            // ── v2.0: heatmap of community quality dimensions ──
+            const chm = buildCommunityHeatmap(comm, types);
+            if (chm) sections.push(chartSection('chart-community-heatmap', 'Quality Matrix', chm));
+          }
+        }
+
         for (const name of members) {
-          const t = typeMap.get(name);
-          if (!t) continue;
+          const t = typeMap.get(name); if (!t) continue;
           const ctx = jp(t.crossTypeContext);
           let text = `**${t.name}** — ${t.totalObjects.toLocaleString()} records`;
           if (t.description) text += `\n${t.description}`;
@@ -1948,29 +1977,28 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
         }
       }
 
-      // ══════════════════════════════════════════════════════════
-      // MONITORING SNIPPETS
-      // ══════════════════════════════════════════════════════════
+      // ══════════ MONITORING SNIPPETS ══════════
 
       if (meta.category === 'monitoring' && snippet.name.startsWith('Monitor:')) {
-        const entityName = meta.focusEntities?.[0];
-        const t = entityName ? typeMap.get(entityName) : null;
+        const entityName = meta.focusEntities?.[0]; const t = entityName ? typeMap.get(entityName) : null;
         if (t) {
-          if (typeSynthesis.get(t.name)) sections.push({ id: 'about', title: 'About', type: 'prose', body: typeSynthesis.get(t.name) || "" });
+          if (typeSynthesis.get(t.name)) sections.push({ id: 'about', title: 'About', type: 'prose', body: typeSynthesis.get(t.name) || '' });
           const typeAnoms = anomalies.filter(a => a.parentTypeName === t.name);
-          if (typeAnoms.length > 0) {
-            const texts = typeAnoms.map(a => `**${a.severity}**: ${a.description}`);
-            sections.push({ id: 'issues', title: 'Active Issues', type: 'prose', body: texts.join('\n\n') });
-          }
+          if (typeAnoms.length > 0) sections.push({ id: 'issues', title: 'Active Issues', type: 'prose', body: typeAnoms.map(a => `**${a.severity}**: ${a.description}`).join('\n\n') });
           const lineage = jp(t.dataLineage);
-          if (lineage?.reliability?.concerns?.length > 0) {
-            sections.push({ id: 'reliability', title: 'Reliability Concerns', type: 'prose', body: lineage.reliability.concerns.join('\n\n') });
-          }
+          if (lineage?.reliability?.concerns?.length > 0) sections.push({ id: 'reliability', title: 'Reliability Concerns', type: 'prose', body: lineage.reliability.concerns.join('\n\n') });
         }
       }
 
-      // Health Dashboard
       if (meta.category === 'monitoring' && snippet.name === 'Health Dashboard') {
+        // ── CHART: Health dashboard — composed anomalies + health ──
+        const dashChart = buildAnomaliesVsHealthChart(types, anomalies);
+        if (dashChart) sections.push(chartSection('chart-dashboard', 'Health & Issues', dashChart));
+
+        // ── v2.0: dual_axis for dashboard ──
+        const da = buildDualAxisRecordsHealthChart(types);
+        if (da) sections.push(chartSection('chart-dash-dual', 'Records vs Health', da));
+
         for (const t of types) {
           const qual = t.healthScore >= 0.8 ? 'Healthy' : t.healthScore >= 0.6 ? 'Moderate' : t.healthScore >= 0.4 ? 'Degraded' : 'Critical';
           let text = `**${t.name}** — ${qual}, ${t.totalObjects.toLocaleString()} records`;
@@ -1980,22 +2008,15 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
         }
       }
 
-      // ══════════════════════════════════════════════════════════
-      // FLOW SNIPPETS
-      // ══════════════════════════════════════════════════════════
+      // ══════════ FLOW SNIPPETS ══════════
 
       if (meta.category === 'flow') {
-        const sources = types.filter(t => t.flowRole === 'source');
-        const transforms = types.filter(t => t.flowRole === 'transform');
-        const sinks = types.filter(t => t.flowRole === 'sink');
-
         if (snippet.name.includes('Overview') || snippet.name.includes('Flow')) {
-          // Flow diagram
           const flowDiagram = generateFlowDiagram(intel);
-          if (flowDiagram) {
-            sections.push({ id: 'diagram-flow', title: 'Data Flow', type: 'diagram', body: flowDiagram, diagramType: 'flowchart' });
-          }
-
+          if (flowDiagram) sections.push({ id: 'diagram-flow', title: 'Data Flow', type: 'diagram', body: flowDiagram, diagramType: 'flowchart' });
+          const sources = types.filter(t => t.flowRole === 'source');
+          const transforms = types.filter(t => t.flowRole === 'transform');
+          const sinks = types.filter(t => t.flowRole === 'sink');
           let text = '';
           if (sources.length > 0) text += `**Sources**: ${sources.map(t => `${t.name} (${t.totalObjects.toLocaleString()} records)`).join(', ')}`;
           if (transforms.length > 0) text += `\n\n**Transforms**: ${transforms.map(t => `${t.name} (${t.totalObjects.toLocaleString()} records)`).join(', ')}`;
@@ -2008,135 +2029,59 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
         }
       }
 
-      // ══════════════════════════════════════════════════════════
-      // INVESTIGATION (pattern-based)
-      // ══════════════════════════════════════════════════════════
+      // ══════════ INVESTIGATION (pattern-based) ══════════
 
       if (meta.category === 'investigation' && !snippet.name.includes('Quality') && snippet.name !== 'Risk Assessment') {
         if (meta.reason) sections.push({ id: 'reason', title: 'Investigation', type: 'prose', body: meta.reason });
         for (const name of (meta.focusEntities || []).slice(0, 3)) {
-          const t = typeMap.get(name);
-          if (typeSynthesis.get(name)) sections.push({ id: `ctx-${name}`, title: `${name} Context`, type: 'prose', body: typeSynthesis.get(name) || "" });
+          if (typeSynthesis.get(name)) sections.push({ id: `ctx-${name}`, title: `${name} Context`, type: 'prose', body: typeSynthesis.get(name) || '' });
         }
       }
 
-      if (sections.length > 0) {
-        meta.content = sections;
-      }
+      if (sections.length > 0) meta.content = sections;
     }
   }
 }
-
 
 // ════════════════════════════════════════════════════════════════
 // STEP 4: RECONCILE + PERSIST (delta-aware)
 // ════════════════════════════════════════════════════════════════
 
-async function reconcileAndPersist(
-  userId: string,
-  projectId: string,
-  plan: PlannedFolder[],
-  vitals: TwinVitals,
-): Promise<TwinScaffoldResult> {
+async function reconcileAndPersist(userId: string, projectId: string, plan: PlannedFolder[], vitals: TwinVitals): Promise<TwinScaffoldResult> {
   const { default: supabaseAdmin } = await import('@/lib/db/client');
+  const result: TwinScaffoldResult = { foldersCreated: 0, foldersUpdated: 0, snippetsCreated: 0, snippetsUpdated: 0, itemsMarkedStale: 0, totalItems: 0, structure: [], durationMs: 0 };
 
-  const result: TwinScaffoldResult = {
-    foldersCreated: 0, foldersUpdated: 0,
-    snippetsCreated: 0, snippetsUpdated: 0,
-    itemsMarkedStale: 0, totalItems: 0,
-    structure: [], durationMs: 0,
-  };
-
-  // ── Load existing knowledge items in this project ──
-  // We identify knowledge items by auto_managed = true OR metadata->origin = 'twin_scaffold'
-  const { data: existing } = await supabaseAdmin
-    .from('project_files')
-    .select('id, name, type, parent_id, graph_node_id, graph_label, auto_managed, trash_status, metadata, twin_gen')
-    .eq('project_id', projectId)
-    .eq('user_id', userId)
-    .eq('trash_status', 'active')
-    .eq('auto_managed', true);
-
+  const { data: existing } = await supabaseAdmin.from('project_files').select('id, name, type, parent_id, graph_node_id, graph_label, auto_managed, trash_status, metadata, twin_gen').eq('project_id', projectId).eq('user_id', userId).eq('trash_status', 'active').eq('auto_managed', true);
   const existingItems = existing || [];
 
-  // Build lookup maps
   const folderByName = new Map<string, any>();
   const snippetByKey = new Map<string, any>();
   for (const item of existingItems) {
-    if (item.type === 'folder') {
-      folderByName.set(item.name, item);
-    } else {
-      // Key: parentId + name (unique within folder)
-      const key = `${item.parent_id || 'root'}::${item.name}`;
-      snippetByKey.set(key, item);
-    }
+    if (item.type === 'folder') folderByName.set(item.name, item);
+    else snippetByKey.set(`${item.parent_id || 'root'}::${item.name}`, item);
   }
 
   const currentTwinGen = Date.now();
   const touchedIds = new Set<string>();
 
-  // ── Process each planned folder ──
   for (let fi = 0; fi < plan.length; fi++) {
     const folder = plan[fi];
     let folderId: string;
-
     const existingFolder = folderByName.get(folder.name);
 
     if (existingFolder) {
-      folderId = existingFolder.id;
-      touchedIds.add(folderId);
-
-      // Update metadata if auto_managed
+      folderId = existingFolder.id; touchedIds.add(folderId);
       if (existingFolder.auto_managed) {
-        await supabaseAdmin
-          .from('project_files')
-          .update({
-            metadata: { purpose: folder.purpose, origin: 'twin_scaffold' },
-            graph_node_id: folder.graphNodeId,
-            graph_label: folder.graphLabel,
-            twin_gen: currentTwinGen,
-            sort_order: fi,
-            source_id: folder.graphNodeId || '',
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', folderId);
+        await supabaseAdmin.from('project_files').update({ metadata: { purpose: folder.purpose, origin: 'twin_scaffold' }, graph_node_id: folder.graphNodeId, graph_label: folder.graphLabel, twin_gen: currentTwinGen, sort_order: fi, source_id: folder.graphNodeId || '', updated_at: new Date().toISOString() }).eq('id', folderId);
         result.foldersUpdated++;
       }
     } else {
-      // Create new folder
-      const { data: folderRow, error: folderErr } = await supabaseAdmin
-        .from('project_files')
-        .insert({
-          project_id: projectId,
-          user_id: userId,
-          parent_id: null,
-          name: folder.name,
-          type: 'folder',
-          pinned: fi === 0,
-          sort_order: fi,
-          metadata: { purpose: folder.purpose, origin: 'twin_scaffold' },
-          source_id: folder.graphNodeId || '',
-          graph_node_id: folder.graphNodeId,
-          graph_label: folder.graphLabel,
-          twin_gen: currentTwinGen,
-          auto_managed: true,
-          trash_status: 'active',
-        })
-        .select('id')
-        .single();
-
-      if (folderErr || !folderRow) {
-        logger.warn({ userId, folder: folder.name, error: folderErr }, '📁 [TwinScaffold] Folder create failed');
-        continue;
-      }
-      folderId = folderRow.id;
-      touchedIds.add(folderId);
-      result.foldersCreated++;
+      const { data: folderRow, error: folderErr } = await supabaseAdmin.from('project_files').insert({ project_id: projectId, user_id: userId, parent_id: null, name: folder.name, type: 'folder', pinned: fi === 0, sort_order: fi, metadata: { purpose: folder.purpose, origin: 'twin_scaffold' }, source_id: folder.graphNodeId || '', graph_node_id: folder.graphNodeId, graph_label: folder.graphLabel, twin_gen: currentTwinGen, auto_managed: true, trash_status: 'active' }).select('id').single();
+      if (folderErr || !folderRow) { logger.warn({ userId, folder: folder.name, error: folderErr }, '📁 [TwinScaffold] Folder create failed'); continue; }
+      folderId = folderRow.id; touchedIds.add(folderId); result.foldersCreated++;
     }
 
-    // ── Process children (knowledge snippets) ──
     const snippetNames: string[] = [];
-
     for (let si = 0; si < folder.children.length; si++) {
       const snippet = folder.children[si];
       const snippetKey = `${folderId}::${snippet.name}`;
@@ -2144,67 +2089,22 @@ async function reconcileAndPersist(
 
       if (existingSnippet) {
         touchedIds.add(existingSnippet.id);
-
-        // Update metadata only if auto_managed
         if (existingSnippet.auto_managed) {
-          await supabaseAdmin
-            .from('project_files')
-            .update({
-              metadata: snippet.metadata,
-              graph_node_id: snippet.graphNodeId,
-              graph_label: snippet.graphLabel,
-              twin_gen: currentTwinGen,
-              sort_order: si,
-              source_id: snippet.graphNodeId || '',
-              trash_status: 'active', // Revive if was trashed
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', existingSnippet.id);
+          await supabaseAdmin.from('project_files').update({ metadata: snippet.metadata, graph_node_id: snippet.graphNodeId, graph_label: snippet.graphLabel, twin_gen: currentTwinGen, sort_order: si, source_id: snippet.graphNodeId || '', trash_status: 'active', updated_at: new Date().toISOString() }).eq('id', existingSnippet.id);
           result.snippetsUpdated++;
         }
         snippetNames.push(snippet.name);
       } else {
-        // Create new knowledge file
-        const { data: snippetRow, error: sErr } = await supabaseAdmin
-          .from('project_files')
-          .insert({
-            project_id: projectId,
-            user_id: userId,
-            parent_id: folderId,
-            name: snippet.name,
-            type: 'knowledge',
-            pinned: snippet.metadata.autoPopulate || false,
-            sort_order: si,
-            metadata: snippet.metadata,
-            source_id: snippet.graphNodeId || '',
-            graph_node_id: snippet.graphNodeId,
-            graph_label: snippet.graphLabel,
-            twin_gen: currentTwinGen,
-            auto_managed: true,
-            trash_status: 'active',
-          })
-          .select('id')
-          .single();
-
-        if (!sErr && snippetRow) {
-          touchedIds.add(snippetRow.id);
-          result.snippetsCreated++;
-          snippetNames.push(snippet.name);
-        }
+        const { data: snippetRow, error: sErr } = await supabaseAdmin.from('project_files').insert({ project_id: projectId, user_id: userId, parent_id: folderId, name: snippet.name, type: 'knowledge', pinned: snippet.metadata.autoPopulate || false, sort_order: si, metadata: snippet.metadata, source_id: snippet.graphNodeId || '', graph_node_id: snippet.graphNodeId, graph_label: snippet.graphLabel, twin_gen: currentTwinGen, auto_managed: true, trash_status: 'active' }).select('id').single();
+        if (!sErr && snippetRow) { touchedIds.add(snippetRow.id); result.snippetsCreated++; snippetNames.push(snippet.name); }
       }
     }
-
     result.structure.push({ folder: folder.name, snippets: snippetNames });
   }
 
-  // ── Mark untouched auto_managed items as trashed ──
-  // Only touch items that are auto_managed and in this project
   for (const item of existingItems) {
     if (!touchedIds.has(item.id) && item.auto_managed && item.trash_status === 'active') {
-      await supabaseAdmin
-        .from('project_files')
-        .update({ trash_status: 'trashed', trashed_at: new Date().toISOString() })
-        .eq('id', item.id);
+      await supabaseAdmin.from('project_files').update({ trash_status: 'trashed', trashed_at: new Date().toISOString() }).eq('id', item.id);
       result.itemsMarkedStale++;
     }
   }
@@ -2218,51 +2118,25 @@ async function reconcileAndPersist(
 // ════════════════════════════════════════════════════════════════
 
 function digestSchema(raw: string | null): SchemaDigest | null {
-  const data = safeParse(raw, null);
-  if (!data) return null;
-
+  const data = safeParse(raw, null); if (!data) return null;
   const columns = data.columns || data.properties || data.fields || [];
   if (!Array.isArray(columns)) return null;
-
   const pk = columns.find((c: any) => c.role === 'primary' || c.role === 'identifier');
-  const fks = columns
-    .filter((c: any) => c.role === 'foreign_key' || c.role === 'fk' || String(c.name || '').endsWith('_id'))
-    .map((c: any) => String(c.name));
-  const ids = columns
-    .filter((c: any) => c.role === 'identifier' || c.role === 'primary')
-    .map((c: any) => String(c.name));
-
-  const completenessArr = columns
-    .filter((c: any) => typeof c.completeness === 'number')
-    .map((c: any) => c.completeness);
-  const avgCompleteness = completenessArr.length > 0
-    ? completenessArr.reduce((a: number, b: number) => a + b, 0) / completenessArr.length
-    : 0;
-
-  return {
-    columnCount: columns.length,
-    primaryKey: pk ? String(pk.name) : null,
-    foreignKeys: fks,
-    identifiers: ids,
-    completeness: avgCompleteness,
-  };
+  const fks = columns.filter((c: any) => c.role === 'foreign_key' || c.role === 'fk' || String(c.name || '').endsWith('_id')).map((c: any) => String(c.name));
+  const ids = columns.filter((c: any) => c.role === 'identifier' || c.role === 'primary').map((c: any) => String(c.name));
+  const completenessArr = columns.filter((c: any) => typeof c.completeness === 'number').map((c: any) => c.completeness);
+  const avgCompleteness = completenessArr.length > 0 ? completenessArr.reduce((a: number, b: number) => a + b, 0) / completenessArr.length : 0;
+  return { columnCount: columns.length, primaryKey: pk ? String(pk.name) : null, foreignKeys: fks, identifiers: ids, completeness: avgCompleteness };
 }
 
 function digestPopulation(raw: string | null): PopulationDigest | null {
-  const data = safeParse(raw, null);
-  if (!data) return null;
-
+  const data = safeParse(raw, null); if (!data) return null;
   const segs = Array.isArray(data.segments) ? data.segments : [];
-
   return {
     totalActive: num(data.totalActive || data.total || data.count),
     totalInactive: num(data.totalInactive || data.inactive),
     growthRate: num(data.growthRate || data.growth),
-    topSegments: segs.slice(0, 5).map((s: any) => ({
-      name: s.name || 'Unknown',
-      count: num(s.count || s.memberCount),
-      percentage: num(s.percentage || s.pct),
-    })),
+    topSegments: segs.slice(0, 5).map((s: any) => ({ name: s.name || 'Unknown', count: num(s.count || s.memberCount), percentage: num(s.percentage || s.pct) })),
   };
 }
 
@@ -2274,13 +2148,10 @@ function num(val: any): number {
   if (val == null) return 0;
   if (typeof val === 'number') return val;
   if (typeof val === 'object' && typeof val.toNumber === 'function') return val.toNumber();
-  const n = Number(val);
-  return isNaN(n) ? 0 : n;
+  const n = Number(val); return isNaN(n) ? 0 : n;
 }
 
-function pct(score: number): string {
-  return `${(score * 100).toFixed(0)}%`;
-}
+function pct(score: number): string { return `${(score * 100).toFixed(0)}%`; }
 
 function safeParse(json: string | null | undefined, fallback: any): any {
   if (!json) return fallback;
@@ -2291,20 +2162,12 @@ function groupPatternsByEntity(patterns: any[]): Map<string, any[]> {
   const g = new Map<string, any[]>();
   for (const p of patterns) {
     const e = p.affectedEntities?.find((e: any) => e.type === 'ObjectType')?.name || 'global';
-    if (!g.has(e)) g.set(e, []);
-    g.get(e)!.push(p);
+    if (!g.has(e)) g.set(e, []); g.get(e)!.push(p);
   }
-  for (const [, pats] of g) {
-    pats.sort((a: any, b: any) => (b.impact * b.confidence) - (a.impact * a.confidence));
-  }
+  for (const [, pats] of g) pats.sort((a: any, b: any) => (b.impact * b.confidence) - (a.impact * a.confidence));
   return g;
 }
 
 function emptyResult(t0: number): TwinScaffoldResult {
-  return {
-    foldersCreated: 0, foldersUpdated: 0,
-    snippetsCreated: 0, snippetsUpdated: 0,
-    itemsMarkedStale: 0, totalItems: 0,
-    structure: [], durationMs: Date.now() - t0,
-  };
+  return { foldersCreated: 0, foldersUpdated: 0, snippetsCreated: 0, snippetsUpdated: 0, itemsMarkedStale: 0, totalItems: 0, structure: [], durationMs: Date.now() - t0 };
 }

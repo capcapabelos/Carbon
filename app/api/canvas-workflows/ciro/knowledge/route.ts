@@ -1,37 +1,27 @@
 // app/api/canvas-workflows/ciro/knowledge/route.ts
 // ═══════════════════════════════════════════════════════════════════
-// Ciro Knowledge Chat — SSE Streaming Endpoint v1.0
+// Ciro Knowledge Chat — SSE Streaming Endpoint v3.0
 // ═══════════════════════════════════════════════════════════════════
 //
-// THE ADVANTAGE: We don't need embeddings or vector search.
-// Our context is already structured in Neo4j as a rich graph with
-// synthesis narratives, schema analyses, population breakdowns,
-// relationship topologies, and community structures.
+// v3.0: Dynamic tool schema per category. ZERO chart prose in prompt.
 //
-// This route packages that structured context into a system prompt
-// and streams Claude's response token-by-token via SSE.
+//   ARCHITECTURE:
+//   - System prompt contains ONLY: persona, context, output rules
+//     for prose/table/mermaid. NO chart mentions, NO modality defaults
+//     for charts, NO analytical lens chart suggestions.
+//   - Chart guidance lives ENTIRELY in the tool schema, built
+//     dynamically per snippet category via buildChartTool().
+//   - Each category gets a focused tool with:
+//     · Filtered type enum (only relevant chart types)
+//     · Category-specific 1-sentence description
+//     · Only the schema fields those types need
+//   - Claude sees 3-6 relevant options, not 18 + a wall of text.
 //
-// FLOW:
-//   1. Auth (Clerk)
-//   2. Read active snippet metadata from project_files (Supabase)
-//   3. Read parent folder metadata for category context
-//   4. Build global twin intelligence (8 Cypher queries, 0 AI)
-//   5. Construct system prompt: Ciro persona + snippet + twin context
-//   6. Stream response via Anthropic SDK → ReadableStream SSE
+//   BEFORE (v2.1): ~400 tokens of chart prose in prompt per call.
+//   NOW (v3.0):    0 tokens. Schema teaches everything.
 //
-// COST PER QUESTION:
-//   Context: ~2-4K tokens (snippet + twin vitals + entity data)
-//   Response: ~500-1500 tokens
-//   Model: claude-sonnet-4-20250514 (fast, cheap)
-//   ~$0.01-0.03 per question
-//
-// CONTEXT BUDGET:
-//   - Snippet metadata:  ~500-1500 tokens (content sections, description)
-//   - Parent folder:     ~100-200 tokens  (category, purpose)
-//   - Twin intelligence: ~1000-2500 tokens (renderForAI compact XML)
-//   - Conversation:      ~500-2000 tokens (last 5 exchanges)
-//   - System prompt:     ~400 tokens
-//   Total: ~2500-6000 tokens input
+// v2.0: Single render_chart tool with all 18 types.
+// v1.0: Chart rules stuffed into system prompt (~1500 tokens).
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -52,6 +42,241 @@ const MAX_TOKENS = 2048;
 const MAX_HISTORY_TURNS = 5;
 const MAX_SNIPPET_CONTENT_CHARS = 8000;
 const MAX_INTEL_CHARS = 6000;
+const MAX_TOOL_ROUNDS = 3;
+
+// ============================================================================
+// DYNAMIC TOOL BUILDER — The core engineering innovation
+// ============================================================================
+//
+// Instead of one monolithic tool with 18 chart types and verbose descriptions,
+// we build a FOCUSED tool per snippet category. Claude sees only the 3-6 chart
+// types that make analytical sense for the current context.
+//
+// The tool description is 1 sentence — the analytical intent for this category.
+// The type enum descriptions explain WHAT each answers, not HOW to render.
+// Optional fields (zAxis, heatmap, etc.) only appear when their types are included.
+//
+// This is the same principle as giving a surgeon 4 specific instruments for
+// the procedure, not a tray of 40 tools "just in case."
+
+interface ChartTypeConfig {
+  value: string;
+  when: string;  // 1-line: when to pick this type
+}
+
+/** Registry: every chart type with its analytical use case */
+const CHART_REGISTRY: Record<string, ChartTypeConfig> = {
+  bar:            { value: 'bar',            when: 'comparing quantities across categories' },
+  horizontal_bar: { value: 'horizontal_bar', when: 'comparing quantities when labels are long' },
+  stacked_bar:    { value: 'stacked_bar',    when: 'showing composition within each category' },
+  grouped_bar:    { value: 'grouped_bar',    when: 'side-by-side comparison of multiple metrics per category' },
+  line:           { value: 'line',           when: 'showing trend over time or ordered sequence' },
+  area:           { value: 'area',           when: 'showing volume trend over time' },
+  stacked_area:   { value: 'stacked_area',   when: 'showing cumulative volume trends across multiple series' },
+  scatter:        { value: 'scatter',        when: 'showing correlation between two numeric variables' },
+  pie:            { value: 'pie',            when: 'showing part-of-whole proportions (max 8 slices)' },
+  donut:          { value: 'donut',          when: 'part-of-whole with a key metric in center' },
+  radar:          { value: 'radar',          when: 'comparing multiple quality dimensions of one entity' },
+  composed:       { value: 'composed',       when: 'overlaying bars and lines on the same axis' },
+  bubble:         { value: 'bubble',         when: 'analyzing 3-4 variables: x, y, size, and optional color' },
+  heatmap:        { value: 'heatmap',        when: 'cross-tabulating two categories with color-coded intensity' },
+  histogram:      { value: 'histogram',      when: 'showing frequency distribution of values across bins' },
+  dual_axis:      { value: 'dual_axis',      when: 'comparing two metrics with different scales on separate Y-axes' },
+  waterfall:      { value: 'waterfall',      when: 'showing sequential cumulative impact (positive and negative steps)' },
+  box:            { value: 'box',            when: 'comparing statistical distributions (min, Q1, median, Q3, max)' },
+};
+
+/** Category → which chart types are analytically relevant */
+const CATEGORY_CHART_MAP: Record<string, string[]> = {
+  overview:       ['bar', 'dual_axis', 'stacked_bar', 'radar', 'heatmap', 'horizontal_bar', 'bubble', 'scatter'],
+  entity_profile: ['radar', 'histogram', 'bar', 'horizontal_bar', 'bubble', 'pie', 'heatmap'],
+  schema:         ['horizontal_bar', 'heatmap', 'bar', 'histogram'],
+  population:     ['histogram', 'pie', 'donut', 'stacked_bar', 'box', 'bar', 'scatter'],
+  relationship:   ['bubble', 'heatmap', 'bar', 'scatter', 'radar'],
+  community:      ['bar', 'radar', 'heatmap', 'bubble', 'dual_axis'],
+  flow:           ['dual_axis', 'waterfall', 'stacked_area', 'bar', 'composed', 'scatter'],
+  investigation:  ['waterfall', 'composed', 'dual_axis', 'bar', 'heatmap', 'bubble'],
+  monitoring:     ['bar', 'dual_axis', 'heatmap', 'line', 'area', 'waterfall', 'histogram'],
+  action:         ['bar', 'waterfall', 'dual_axis', 'composed'],
+};
+
+/** Category → 1-sentence analytical intent for the tool description */
+const CATEGORY_INTENT: Record<string, string> = {
+  overview:       'Visualize comparative metrics across all entity types in the ecosystem.',
+  entity_profile: 'Visualize quality dimensions, property distributions, and structural metrics for this entity.',
+  schema:         'Visualize schema completeness, property fill rates, and structural patterns.',
+  population:     'Visualize segment distributions, population breakdowns, and demographic patterns.',
+  relationship:   'Visualize connection strength, coverage, and multi-dimensional link analysis.',
+  community:      'Visualize community member comparisons, cohesion metrics, and inter-cluster patterns.',
+  flow:           'Visualize data pipeline stages, cascade impacts, and throughput metrics.',
+  investigation:  'Visualize impact cascades, anomaly distributions, and root cause analysis.',
+  monitoring:     'Visualize health trends, alert distributions, and operational dashboards.',
+  action:         'Visualize action priorities, impact estimates, and remediation progress.',
+};
+
+/** Which optional schema fields each chart type needs */
+const TYPE_REQUIRES_FIELDS: Record<string, string[]> = {
+  bubble:     ['zAxis', 'colorAxis'],
+  heatmap:    ['heatmap'],
+  histogram:  ['histogram'],
+  dual_axis:  ['yAxisRight'],
+  waterfall:  ['waterfall'],
+  box:        ['boxPlot'],
+};
+
+/** Build a focused render_chart tool for the given snippet category */
+function buildChartTool(category: string): Anthropic.Tool {
+  const chartTypes = CATEGORY_CHART_MAP[category] || Object.keys(CHART_REGISTRY);
+  const intent = CATEGORY_INTENT[category] || 'Visualize data patterns from the current context.';
+
+  // Build type enum with descriptions
+  const typeEnum = chartTypes.map(t => CHART_REGISTRY[t]?.value).filter(Boolean);
+  const typeDescParts = chartTypes
+    .map(t => CHART_REGISTRY[t])
+    .filter(Boolean)
+    .map(cfg => `${cfg.value}: ${cfg.when}`);
+  const typeDescription = typeDescParts.join('. ') + '.';
+
+  // Determine which optional fields are needed
+  const neededFields = new Set<string>();
+  for (const t of chartTypes) {
+    const fields = TYPE_REQUIRES_FIELDS[t];
+    if (fields) fields.forEach(f => neededFields.add(f));
+  }
+
+  // Build properties object — always include core fields
+  const properties: Record<string, any> = {
+    type: { type: 'string', enum: typeEnum, description: typeDescription },
+    title: { type: 'string', description: 'Chart title.' },
+    subtitle: { type: 'string', description: 'Brief context subtitle.' },
+    xAxis: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: 'Field name in data for X axis.' },
+        label: { type: 'string', description: 'X axis label.' },
+      },
+      required: ['key'],
+    },
+    yAxis: {
+      type: 'object',
+      properties: { label: { type: 'string', description: 'Y axis label.' } },
+    },
+    series: {
+      type: 'array',
+      description: 'Data series to plot.',
+      items: {
+        type: 'object',
+        required: ['key'],
+        properties: {
+          key: { type: 'string', description: 'Field name in data.' },
+          label: { type: 'string', description: 'Display name.' },
+          color: { type: 'string', description: 'Hex color.' },
+          type: { type: 'string', enum: ['bar', 'line', 'area'], description: 'For composed/dual_axis charts.' },
+          ...(neededFields.has('yAxisRight') ? {
+            yAxisId: { type: 'string', enum: ['left', 'right'], description: 'For dual_axis: which Y axis.' },
+          } : {}),
+        },
+      },
+    },
+    data: {
+      type: 'array',
+      description: 'Data records (max ~50 rows). Every value must come from context.',
+      items: { type: 'object' },
+    },
+    config: {
+      type: 'object',
+      properties: {
+        height: { type: 'number', description: 'Height in px. Default: 320.' },
+        stacked: { type: 'boolean' },
+        showGrid: { type: 'boolean' },
+        showLegend: { type: 'boolean' },
+        showTooltip: { type: 'boolean' },
+        colorScheme: { type: 'string', enum: ['default', 'cool', 'warm', 'mono', 'teal', 'spectrum'] },
+      },
+    },
+  };
+
+  // Conditionally add optional fields
+  if (neededFields.has('zAxis')) {
+    properties.zAxis = {
+      type: 'object', required: ['key'],
+      properties: {
+        key: { type: 'string', description: 'Field for bubble size.' },
+        label: { type: 'string' },
+        range: { type: 'array', items: { type: 'number' }, description: '[minPx, maxPx]. Default: [40, 400].' },
+      },
+    };
+  }
+  if (neededFields.has('colorAxis')) {
+    properties.colorAxis = {
+      type: 'object', required: ['key'],
+      properties: {
+        key: { type: 'string', description: 'Field for color gradient.' },
+        label: { type: 'string' },
+        gradient: { type: 'array', items: { type: 'string' }, description: '[lowHex, highHex].' },
+      },
+    };
+  }
+  if (neededFields.has('heatmap')) {
+    properties.heatmap = {
+      type: 'object',
+      properties: {
+        xCategories: { type: 'array', items: { type: 'string' } },
+        yCategories: { type: 'array', items: { type: 'string' } },
+        valueKey: { type: 'string' },
+        colorRange: { type: 'array', items: { type: 'string' }, description: '[lowHex, highHex].' },
+      },
+    };
+  }
+  if (neededFields.has('histogram')) {
+    properties.histogram = {
+      type: 'object',
+      properties: {
+        binCount: { type: 'number' },
+        binWidth: { type: 'number' },
+      },
+    };
+  }
+  if (neededFields.has('yAxisRight')) {
+    properties.yAxisRight = {
+      type: 'object',
+      properties: { label: { type: 'string', description: 'Right Y-axis label.' } },
+    };
+  }
+  if (neededFields.has('waterfall')) {
+    properties.waterfall = {
+      type: 'object',
+      properties: {
+        positiveColor: { type: 'string' },
+        negativeColor: { type: 'string' },
+        totalColor: { type: 'string' },
+        showTotal: { type: 'boolean' },
+      },
+    };
+  }
+  if (neededFields.has('boxPlot')) {
+    properties.boxPlot = {
+      type: 'object',
+      properties: {
+        minKey: { type: 'string' }, q1Key: { type: 'string' },
+        medianKey: { type: 'string' }, q3Key: { type: 'string' }, maxKey: { type: 'string' },
+      },
+    };
+  }
+
+  return {
+    name: 'render_chart',
+    description:
+      `${intent} ` +
+      'Render an interactive chart inline. All data must come from context — never fabricate. ' +
+      'Write prose before and after the chart for interpretation.',
+    input_schema: {
+      type: 'object' as const,
+      required: ['type', 'series', 'data'],
+      properties,
+    },
+  };
+}
 
 // ============================================================================
 // TYPES
@@ -67,20 +292,18 @@ interface RequestBody {
   snippetId: string;
   projectId: string;
   history?: ChatMessage[];
-  /** Optional: pre-loaded snippet metadata (saves a DB call if frontend sends it) */
   snippetMeta?: Record<string, any>;
 }
 
 // ============================================================================
-// POST — SSE Streaming Chat
+// POST — SSE Streaming Chat with Tool Use
 // ============================================================================
 
 export async function POST(req: NextRequest) {
   const { userId } = await auth();
   if (!userId) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-      status: 401,
-      headers: { 'Content-Type': 'application/json' },
+      status: 401, headers: { 'Content-Type': 'application/json' },
     });
   }
 
@@ -89,8 +312,7 @@ export async function POST(req: NextRequest) {
     body = await req.json();
   } catch {
     return new Response(JSON.stringify({ error: 'Invalid JSON' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
+      status: 400, headers: { 'Content-Type': 'application/json' },
     });
   }
 
@@ -98,86 +320,51 @@ export async function POST(req: NextRequest) {
 
   if (!question?.trim()) {
     return new Response(JSON.stringify({ error: 'question is required' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
+      status: 400, headers: { 'Content-Type': 'application/json' },
     });
   }
 
   if (!snippetId || !projectId) {
     return new Response(JSON.stringify({ error: 'snippetId and projectId are required' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
+      status: 400, headers: { 'Content-Type': 'application/json' },
     });
   }
 
   try {
-    // ── Step 1: Read snippet + parent from Supabase ──
     const { snippet, parentFolder } = await loadSnippetContext(userId, snippetId, projectId);
 
     if (!snippet) {
       return new Response(JSON.stringify({ error: 'Snippet not found' }), {
-        status: 404,
-        headers: { 'Content-Type': 'application/json' },
+        status: 404, headers: { 'Content-Type': 'application/json' },
       });
     }
 
-    // ── Step 2: Build twin intelligence ──
+    const category = snippet.metadata?.category || 'general';
     const intelContext = await buildIntelContext(userId);
-
-    // ── Step 3: Construct system prompt ──
     const systemPrompt = buildSystemPrompt(snippet, parentFolder, intelContext);
 
-    // ── Step 4: Build conversation messages ──
+    // ── Build category-focused chart tool ──
+    const chartTool = buildChartTool(category);
+    const tools: Anthropic.Tool[] = [chartTool];
+
     const messages = buildMessages(history, question);
 
-    // ── Step 5: Stream via Anthropic SDK ──
-    const anthropic = new Anthropic();
-
-    const stream = anthropic.messages.stream({
-      model: MODEL,
-      max_tokens: MAX_TOKENS,
-      system: systemPrompt,
-      messages,
-    });
-
     logger.info({
-      userId,
-      snippetId,
-      snippetName: snippet.name,
-      category: snippet.metadata?.category,
-      historyTurns: history.length,
-      questionLen: question.length,
-    }, '💬 [CiroChat] Streaming response');
+      userId, snippetId, snippetName: snippet.name, category,
+      chartTypes: (chartTool.input_schema as any).properties?.type?.enum?.length || 0,
+      historyTurns: history.length, questionLen: question.length,
+    }, '💬 [CiroChat] Streaming (v3.0 dynamic tool)');
 
-    // ── Step 6: Convert Anthropic stream → SSE ReadableStream ──
+    const anthropic = new Anthropic();
     const encoder = new TextEncoder();
 
     const readable = new ReadableStream({
       async start(controller) {
         try {
-          // Stream text deltas
-          stream.on('text', (text) => {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', text })}\n\n`));
-          });
-
-          // Final message with usage stats
-          const finalMessage = await stream.finalMessage();
-
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({
-            type: 'done',
-            usage: {
-              inputTokens: finalMessage.usage?.input_tokens ?? 0,
-              outputTokens: finalMessage.usage?.output_tokens ?? 0,
-            },
-          })}\n\n`));
-
-          controller.close();
+          await streamWithToolRounds(anthropic, systemPrompt, messages, tools, controller, encoder, userId, snippetId);
         } catch (err: any) {
           logger.error({ userId, snippetId, err: err.message }, '💬 [CiroChat] Stream error');
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({
-            type: 'error',
-            error: 'Stream interrupted',
-          })}\n\n`));
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', error: 'Stream interrupted' })}\n\n`));
           controller.close();
         }
       },
@@ -194,99 +381,134 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     logger.error({ userId, snippetId, err: err.message }, '💬 [CiroChat] Error');
     return new Response(JSON.stringify({ error: err.message }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
+      status: 500, headers: { 'Content-Type': 'application/json' },
     });
   }
+}
+
+// ============================================================================
+// STREAM WITH TOOL ROUNDS
+// ============================================================================
+
+async function streamWithToolRounds(
+  anthropic: Anthropic,
+  systemPrompt: string,
+  initialMessages: Anthropic.MessageParam[],
+  tools: Anthropic.Tool[],
+  controller: ReadableStreamDefaultController,
+  encoder: TextEncoder,
+  userId: string,
+  snippetId: string,
+): Promise<void> {
+  let currentMessages = [...initialMessages];
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const stream = anthropic.messages.stream({
+      model: MODEL,
+      max_tokens: MAX_TOKENS,
+      system: systemPrompt,
+      messages: currentMessages,
+      tools,
+    });
+
+    stream.on('text', (text) => {
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', text })}\n\n`));
+    });
+
+    const finalMsg = await stream.finalMessage();
+    totalInputTokens += finalMsg.usage?.input_tokens ?? 0;
+    totalOutputTokens += finalMsg.usage?.output_tokens ?? 0;
+
+    const toolCalls = finalMsg.content.filter(
+      (block): block is Anthropic.ContentBlock & { type: 'tool_use' } => block.type === 'tool_use',
+    );
+
+    if (toolCalls.length === 0 || finalMsg.stop_reason !== 'tool_use') break;
+
+    for (const tc of toolCalls) {
+      if (tc.name === 'render_chart') {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'chart', spec: tc.input })}\n\n`));
+        logger.info({ userId, snippetId, chartType: (tc.input as any)?.type }, '📊 [CiroChat] Chart emitted');
+      }
+    }
+
+    const toolResults: Anthropic.ToolResultBlockParam[] = toolCalls.map(tc => ({
+      type: 'tool_result' as const,
+      tool_use_id: tc.id,
+      content: tc.name === 'render_chart'
+        ? 'Chart rendered successfully. The user can see it. Continue with interpretation — do not re-describe the data.'
+        : 'Done.',
+    }));
+
+    currentMessages = [
+      ...currentMessages,
+      { role: 'assistant' as const, content: finalMsg.content },
+      { role: 'user' as const, content: toolResults },
+    ];
+  }
+
+  controller.enqueue(encoder.encode(`data: ${JSON.stringify({
+    type: 'done',
+    usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens },
+  })}\n\n`));
+
+  controller.close();
 }
 
 // ============================================================================
 // CONTEXT LOADERS
 // ============================================================================
 
-/**
- * Load the active snippet and its parent folder from project_files.
- * Two queries: one for the snippet, one for the parent.
- */
 async function loadSnippetContext(
-  userId: string,
-  snippetId: string,
-  projectId: string,
+  userId: string, snippetId: string, projectId: string,
 ): Promise<{ snippet: any | null; parentFolder: any | null }> {
   const supabaseAdmin = (await import('@/lib/db/client')).default;
 
-  // Fetch snippet
   const { data: snippet, error: sErr } = await supabaseAdmin
     .from('project_files')
     .select('id, name, type, parent_id, metadata, graph_node_id, graph_label, sort_order')
-    .eq('id', snippetId)
-    .eq('project_id', projectId)
-    .eq('user_id', userId)
-    .single();
+    .eq('id', snippetId).eq('project_id', projectId).eq('user_id', userId).single();
 
   if (sErr || !snippet) return { snippet: null, parentFolder: null };
 
-  // Fetch parent folder for category context
   let parentFolder = null;
   if (snippet.parent_id) {
     const { data: folder } = await supabaseAdmin
       .from('project_files')
       .select('id, name, metadata, graph_node_id, graph_label')
-      .eq('id', snippet.parent_id)
-      .eq('project_id', projectId)
-      .eq('user_id', userId)
-      .single();
+      .eq('id', snippet.parent_id).eq('project_id', projectId).eq('user_id', userId).single();
     parentFolder = folder;
   }
 
   return { snippet, parentFolder };
 }
 
-/**
- * Build twin intelligence context for the system prompt.
- * Uses renderForAI() for compact XML — optimized for token budget.
- * Falls back to a minimal stub if intelligence isn't available.
- */
 async function buildIntelContext(userId: string): Promise<string> {
   try {
     const { buildGlobalIntelligence, renderForAI } = await import('@/lib/neo4j/twin-intelligence');
     const intel = await buildGlobalIntelligence(userId);
-
     if (!intel) return '<twin_intelligence>No twin data available yet.</twin_intelligence>';
-
     const rendered = renderForAI(intel);
-
-    // Budget cap: truncate if too large (preserve structure)
     if (rendered.length > MAX_INTEL_CHARS) {
-      // Keep the opening tags + identity + state + scope summary, trim the rest
       const closingTag = '</twin_intelligence>';
       const truncated = rendered.slice(0, MAX_INTEL_CHARS - closingTag.length - 50);
       const lastCloseTag = truncated.lastIndexOf('</');
       const clean = lastCloseTag > 0 ? truncated.slice(0, lastCloseTag) : truncated;
       return clean + '\n<!-- truncated for context budget -->\n' + closingTag;
     }
-
     return rendered;
   } catch (err: any) {
-    logger.warn({ userId, err: err.message }, '💬 [CiroChat] Intelligence build failed — continuing with minimal context');
+    logger.warn({ userId, err: err.message }, '💬 [CiroChat] Intelligence build failed');
     return '<twin_intelligence>Intelligence temporarily unavailable.</twin_intelligence>';
   }
 }
 
 // ============================================================================
-// SYSTEM PROMPT BUILDER
+// SYSTEM PROMPT BUILDER — ZERO chart mentions
 // ============================================================================
 
-/**
- * Build the full system prompt for Ciro.
- *
- * Structure:
- *   1. Persona + role definition
- *   2. Active snippet context (metadata, content sections)
- *   3. Parent folder context (category, purpose)
- *   4. Twin intelligence (compact XML from renderForAI)
- *   5. Response formatting rules
- */
 function buildSystemPrompt(
   snippet: any,
   parentFolder: any | null,
@@ -297,50 +519,35 @@ function buildSystemPrompt(
   const focusEntities = meta.focusEntities || [];
   const relatedEntities = meta.relatedEntities || [];
 
-  // ── Serialize snippet content sections (the rich data) ──
   let snippetContent = '';
   if (meta.content && Array.isArray(meta.content)) {
     snippetContent = meta.content
       .map((sec: any) => {
         let block = `### ${sec.title}\n`;
-        if (sec.type === 'prose' && sec.body) {
-          block += sec.body;
-        } else if (sec.type === 'table' && sec.headers && sec.tableRows) {
-          block += `| ${sec.headers.join(' | ')} |\n`;
-          block += `| ${sec.headers.map(() => '---').join(' | ')} |\n`;
-          for (const row of sec.tableRows.slice(0, 20)) {
-            block += `| ${row.join(' | ')} |\n`;
-          }
-        } else if (sec.type === 'list' && sec.items) {
-          block += sec.items.map((item: string) => `- ${item}`).join('\n');
-        } else if (sec.type === 'diagram' && sec.body) {
-          block += `[Mermaid diagram: ${sec.diagramType || 'graph'}]\n${sec.body.slice(0, 500)}`;
-        } else if (sec.type === 'keyvalue' && sec.rows) {
-          for (const row of sec.rows) {
-            block += `${row.key}: ${row.value}\n`;
-          }
-        }
+        if (sec.type === 'prose' && sec.body) block += sec.body;
+        else if (sec.type === 'table' && sec.headers && sec.tableRows) {
+          block += `| ${sec.headers.join(' | ')} |\n| ${sec.headers.map(() => '---').join(' | ')} |\n`;
+          for (const row of sec.tableRows.slice(0, 20)) block += `| ${row.join(' | ')} |\n`;
+        } else if (sec.type === 'list' && sec.items) block += sec.items.map((item: string) => `- ${item}`).join('\n');
+        else if (sec.type === 'diagram' && sec.body) block += `[Mermaid diagram: ${sec.diagramType || 'graph'}]\n${sec.body.slice(0, 500)}`;
+        else if (sec.type === 'keyvalue' && sec.rows) { for (const row of sec.rows) block += `${row.key}: ${row.value}\n`; }
         return block;
       })
       .join('\n\n')
       .slice(0, MAX_SNIPPET_CONTENT_CHARS);
   }
 
-  // ── Parent folder context ──
   const folderContext = parentFolder
     ? `Folder: "${parentFolder.name}"${parentFolder.metadata?.purpose ? ` — ${parentFolder.metadata.purpose}` : ''}`
     : '';
 
-  // ── Sibling context (other snippets in the same folder) ──
   const siblings = meta.siblings?.length > 0
     ? `Related snippets in this folder: ${meta.siblings.join(', ')}`
     : '';
 
-  // ── Build category-specific analytical lens ──
-  const analyticalLens = buildAnalyticalLens(category, meta);
+  const analyticalLens = buildAnalyticalLens(category);
 
-  // ── Build the prompt ──
-  return `<identity>
+    return `<identity>
 You are Ciro — a sharp, friendly data engineer who works alongside the user. You know their data ecosystem intimately because you have direct access to their digital twin graph: every entity type, every schema, every anomaly, every relationship.
 
 You're a colleague, not a report generator. When someone asks you something, you respond the way a knowledgeable teammate would — direct, warm, specific, and helpful. You use the user's name if you know it. You acknowledge what they're working on. You anticipate follow-up questions. You're allowed to have a point of view ("I'd prioritize fixing X before Y because…").
@@ -386,164 +593,62 @@ ${intelContext}
 
 ${analyticalLens}
 
-<output_architecture>
-
-CONVERSATIONAL TONE:
-- You are talking to a person. Greet them naturally if they greet you. Acknowledge their question before diving in.
-- Open with the key insight or your take — not a restatement of their question, but also not a bare data dump. "That health score is concerning — here's what's happening…" is better than both "Great question!" and "Location has 44% health."
-- It's fine to use first person: "I see 3 critical anomalies here", "Looking at the relationships, I'd say…", "What worries me is the cascade impact."
-- If the user asks something casual or off-topic, be human about it. Don't force data analysis into every response.
-- End with a direction when useful: a suggestion, a follow-up question, or a pointer to another snippet. Don't end with "Let me know if you have more questions."
-
-PROSE:
-- Quantify every analytical claim: numbers, percentages, record counts. Never "some issues" — always "3 critical anomalies."
-- Use **bold** for entity names on first mention and for the most important metric in a paragraph.
-- Translate scores to impact: "44% health → more than half the records have gaps, which breaks joins downstream."
-- Paragraphs advance the analysis. If a paragraph doesn't add new insight, cut it.
-
-TABLE — Use proactively. Tables are one of your best tools for making data tangible. Rules:
-- Use a table when comparing 3+ items OR listing attributes of something structured (schema columns, anomalies, segments, relationships).
-- Default to including a table in most analytical responses — it gives the user something concrete to scan.
-- First column: identifier (# or name). Other columns: measurable attributes with real values.
-- Every cell: concrete value or — for absence. Never vague text in table cells.
-- Header row MUST be followed by | --- | separator.
-- Don't repeat table content in prose. The prose interprets; the table presents.
-
-MERMAID — Use generously. Diagrams make relationships and flow instantly clear. Rules:
-- Use a diagram whenever the answer touches on: how entities connect, data flow, dependency chains, community structure, cascade paths, or any topological concept.
-- Default to including a diagram when the snippet is about relationships, flow, or overview topics.
-- graph TB for hierarchies/flow, graph LR for lateral relationships/pipelines.
-- Nodes: ID["Label\\nmetric"] — always include a number (records, health %, role).
-- Edges: label with the actual relationship type from context.
-- classDef required: healthy fill:#059669,color:#fff — degraded fill:#d97706,color:#fff — critical fill:#dc2626,color:#fff — hub fill:#3b82f6,color:#fff
-- Apply classes to every node. Scope to 3-10 nodes.
-- subgraph for grouping by community, flow stage, or theme.
-
-MODALITY DEFAULTS (use unless the question clearly needs only one):
-- Overview / status questions → TABLE (health scorecard) + PROSE (interpretation)
-- Relationship / connection questions → MERMAID (topology) + PROSE (analysis)
-- Schema / property questions → TABLE (column audit) + PROSE (assessment)
-- Anomaly / quality questions → TABLE (issue inventory) + PROSE (root cause) + optional MERMAID (cascade)
-- Simple factual lookups → PROSE only
-- Casual / greeting → PROSE only, conversational
-
-</output_architecture>
-
-<constraints>
-GROUNDING: Every factual claim traces to <primary_context> or <secondary_context>. If neither has the data, say so naturally: "I don't have that data in the twin right now" — not a formal disclaimer.
-NO HALLUCINATED METRICS: Never invent a health score, record count, or relationship that isn't in the context.
-NO WRAPPER CODE BLOCKS: Your response renders as prose with embedded tables and diagrams. Never wrap everything in a code fence.
-SPECIFICITY: "Location has 44% health with 3 critical anomalies including null contamination in geo_coordinates" beats "Location has some data quality issues" every time.
-LENGTH: 100-500 words for most questions. Up to 800 for deep multi-entity analysis. Casual exchanges can be 1-3 sentences.
-</constraints>`;
+<output_rules>
+TONE:  You are talking to a person. Greet them naturally if they greet you. Acknowledge their question before diving in. If the user asks something casual or off-topic, be human about it. Don't force data analysis into every response.
+PROSE: Every claim has a number. **Bold** entity names and key metrics. Translate scores to impact.
+TABLE: Use when comparing 3+ structured items. Header + | --- | separator. Concrete values only.
+MERMAID: Use for relationship topology, data flow, cascade paths. classDef: healthy/degraded/critical/hub.
+GROUNDING: Every fact traces to context. If data is missing, say so naturally.
+NO HALLUCINATION: Never invent metrics or data points.
+LENGTH: 100-500 words typical. Up to 800 for deep analysis. 1-3 sentences for casual.
+</output_rules>`;
 }
 
 // ============================================================================
-// ANALYTICAL LENS — Category-specific reasoning guidance
+// ANALYTICAL LENS — Category-specific reasoning (NO chart mentions)
 // ============================================================================
 
-/**
- * Build a category-specific analytical lens that primes the model
- * for the RIGHT kind of reasoning based on what the user is looking at.
- *
- * This is not "examples" — it's cognitive priming. We tell the model
- * what analytical dimensions matter for each category, what questions
- * to anticipate, and what output modalities are most useful.
- */
-function buildAnalyticalLens(category: string, meta: any): string {
+function buildAnalyticalLens(category: string): string {
   const lenses: Record<string, string> = {
-    overview: `<analytical_lens category="overview">
-You are analyzing the FULL ecosystem. Prioritize:
-- Comparative health across all entity types — surface the weakest links first.
-- Structural topology — which entities are hubs (high hub_score), which are isolated (degree=0), which bridge communities.
-- Scale asymmetries — if one type has 100K records and another has 50, that ratio matters for join coverage.
-- Anticipate questions about: "what should I focus on first?", "what's my biggest risk?", "how healthy is my data?"
-- Preferred modalities: TABLE for health scorecards, MERMAID for ecosystem topology, PROSE for strategic interpretation.
+    overview: `<analytical_lens>
+Full ecosystem analysis. Prioritize: comparative health across types, structural topology (hubs, bridges, isolated), scale asymmetries (record count ratios), risk surface.
 </analytical_lens>`,
 
-    entity_profile: `<analytical_lens category="entity_profile">
-You are analyzing a SINGLE entity type in depth. Prioritize:
-- Schema completeness — which properties have low fill rates, which are identifiers, which are foreign keys.
-- Population distribution — segment imbalances, dominant segments, edge-case segments with <5% representation.
-- Anomaly diagnosis — not just listing anomalies, but explaining root cause chains (e.g., null foreign key → orphan records → broken joins).
-- Relational context — how this entity connects to others, whether those connections are healthy (coverage %), and cascade implications.
-- Anticipate questions about: "what's wrong with this entity?", "how does it connect?", "what should I fix?", "explain the schema"
-- Preferred modalities: TABLE for property/schema audits, MERMAID for relationship maps, PROSE for diagnostic narratives.
+    entity_profile: `<analytical_lens>
+Single entity deep dive. Prioritize: schema completeness, population distribution, anomaly root causes, relational context, cascade implications.
 </analytical_lens>`,
 
-    schema: `<analytical_lens category="schema">
-You are analyzing DATA STRUCTURE. Prioritize:
-- Column semantics — what each property means in business context, not just its data type.
-- Identity architecture — primary keys, composite identifiers, foreign key chains, referential integrity gaps.
-- Completeness profile — which columns are sparsely populated and what that means for downstream analysis.
-- Type coercion risks — string IDs that should be UUIDs, numeric fields stored as text, date formats.
-- Anticipate questions about: "what columns matter?", "where are the gaps?", "how does this schema connect to others?"
-- Preferred modalities: TABLE for column-by-column audits, PROSE for architectural assessment.
+    schema: `<analytical_lens>
+Data structure analysis. Prioritize: column semantics, identity architecture, completeness profile, type coercion risks, foreign key integrity.
 </analytical_lens>`,
 
-    population: `<analytical_lens category="population">
-You are analyzing DEMOGRAPHIC DISTRIBUTION of records. Prioritize:
-- Segment proportionality — dominant segments vs. underrepresented cohorts.
-- Growth dynamics — expanding vs. shrinking segments, temporal clustering.
-- Anomalous populations — segments that defy expected distributions, outlier clusters.
-- Sampling bias signals — if 80% of records fall in one segment, downstream ML or analytics will be skewed.
-- Anticipate questions about: "how are records distributed?", "is this balanced?", "which segments grow?"
-- Preferred modalities: TABLE for segment breakdown, PROSE for distribution analysis.
+    population: `<analytical_lens>
+Demographic distribution analysis. Prioritize: segment proportionality, growth dynamics, anomalous populations, sampling bias signals.
 </analytical_lens>`,
 
-    relationship: `<analytical_lens category="relationship">
-You are analyzing CONNECTIONS between entity types. Prioritize:
-- Link quality — coverage percentage (what % of source records have a valid target), confidence scores.
-- Directionality — which entity is the source vs. target, what the FK property is, cardinality (1:1, 1:N, N:M).
-- Missing links — expected connections that don't exist yet, orphan records without valid references.
-- Cascade topology — if entity A links to B links to C, a quality problem in A propagates through the chain.
-- Anticipate questions about: "how are these connected?", "what's the join quality?", "what's missing?"
-- Preferred modalities: MERMAID for relationship maps, TABLE for link inventories, PROSE for integrity analysis.
+    relationship: `<analytical_lens>
+Connection analysis. Prioritize: link quality (coverage %), directionality, missing links, cascade topology, orphan records.
 </analytical_lens>`,
 
-    community: `<analytical_lens category="community">
-You are analyzing a CLUSTER of related entity types. Prioritize:
-- Cohesion analysis — why are these types in the same community? Shared foreign keys? Similar schemas? Temporal cohort?
-- Intra-community roles — which member is the hub, which is the bridge to other communities, which is peripheral.
-- Collective health — does the community have uniform health or a gradient? One sick member can degrade the cluster.
-- Inter-community bridges — entities that connect this community to others, and the risk of those bridges failing.
-- Anticipate questions about: "why are these grouped?", "what's the health of this cluster?", "how does it connect to the rest?"
-- Preferred modalities: MERMAID for community topology, TABLE for member comparison, PROSE for cohesion narrative.
+    community: `<analytical_lens>
+Cluster analysis. Prioritize: cohesion (why grouped), intra-community roles (hub/bridge/peripheral), collective health gradients, inter-community bridges.
 </analytical_lens>`,
 
-    flow: `<analytical_lens category="flow">
-You are analyzing DATA FLOW topology. Prioritize:
-- Pipeline stages — source → transform → sink chain, which entities originate data vs. consume it.
-- Critical path — the longest dependency chain; if any node in it fails, downstream systems are impacted.
-- Bottleneck identification — entities with high inbound degree but low health (processing overload + quality debt).
-- Freshness propagation — if a source is stale, every downstream entity inherits that staleness.
-- Anticipate questions about: "where does data come from?", "what's the critical path?", "what happens if X fails?"
-- Preferred modalities: MERMAID for flow diagrams, TABLE for stage inventories, PROSE for dependency analysis.
+    flow: `<analytical_lens>
+Data flow analysis. Prioritize: pipeline stages (source→transform→sink), critical path, bottleneck identification, freshness propagation.
 </analytical_lens>`,
 
-    investigation: `<analytical_lens category="investigation">
-You are performing DIAGNOSTIC ANALYSIS on a detected pattern. Prioritize:
-- Root cause chain — trace the problem to its origin. Don't just describe symptoms.
-- Impact radius — which other entities, segments, or relationships are affected by this issue?
-- Severity triage — is this a data-blocking critical or a cosmetic info? Quantify the blast radius.
-- Remediation path — what concrete steps would fix this? Be specific: "increase completeness of geo_coordinates from 34% to >80%".
-- Anticipate questions about: "what's causing this?", "how bad is it?", "what should I do?", "what else is affected?"
-- Preferred modalities: PROSE for root cause narrative, TABLE for affected entity inventory, MERMAID for cascade diagram.
+    investigation: `<analytical_lens>
+Diagnostic analysis. Prioritize: root cause chains (not symptoms), impact radius, severity triage, concrete remediation steps.
 </analytical_lens>`,
 
-    monitoring: `<analytical_lens category="monitoring">
-You are assessing OPERATIONAL HEALTH. Prioritize:
-- Current state vs. threshold — which metrics are below acceptable levels, and by how much.
-- Trend inference — is health improving, degrading, or stable? Use record counts and anomaly counts as proxy signals.
-- Alert prioritization — rank issues by (severity × blast_radius). A critical anomaly in a hub entity trumps a warning in an isolated one.
-- Operational impact — translate health scores to user-facing consequences: "31% health means 69% of queries joining through this entity will return incomplete results."
-- Anticipate questions about: "what needs attention?", "has health improved?", "what's still broken?"
-- Preferred modalities: TABLE for health dashboard, PROSE for operational interpretation, MERMAID for risk cascade.
+    monitoring: `<analytical_lens>
+Operational health assessment. Prioritize: current state vs thresholds, trend inference, alert prioritization (severity × blast radius), impact translation.
 </analytical_lens>`,
   };
 
-  return lenses[category] || `<analytical_lens category="${category}">
-Analyze the data context thoroughly. Prioritize concrete metrics, operational impact, and actionable insight. Use tables for multi-entity comparisons, diagrams for structural relationships, and prose for interpretive analysis.
+  return lenses[category] || `<analytical_lens>
+Analyze thoroughly. Prioritize concrete metrics, operational impact, and actionable insight.
 </analytical_lens>`;
 }
 
@@ -551,32 +656,21 @@ Analyze the data context thoroughly. Prioritize concrete metrics, operational im
 // MESSAGE BUILDER
 // ============================================================================
 
-/**
- * Build the messages array for the Anthropic API.
- * Trims history to MAX_HISTORY_TURNS to stay within context budget.
- */
 function buildMessages(
   history: ChatMessage[],
   question: string,
-): Array<{ role: 'user' | 'assistant'; content: string }> {
-  // Take last N turns (each turn = 1 user + 1 assistant message)
+): Anthropic.MessageParam[] {
   const trimmed = history.slice(-(MAX_HISTORY_TURNS * 2));
-
-  // Ensure history alternates correctly and starts with 'user'
   const clean: ChatMessage[] = [];
   for (const msg of trimmed) {
     if (clean.length === 0 && msg.role !== 'user') continue;
     if (clean.length > 0 && clean[clean.length - 1].role === msg.role) continue;
     clean.push(msg);
   }
-
-  // Ensure it doesn't end with 'user' (the new question is about to be added)
-  if (clean.length > 0 && clean[clean.length - 1].role === 'user') {
-    clean.pop();
-  }
+  if (clean.length > 0 && clean[clean.length - 1].role === 'user') clean.pop();
 
   return [
-    ...clean.map(m => ({ role: m.role, content: m.content })),
+    ...clean.map(m => ({ role: m.role as 'user' | 'assistant', content: m.content })),
     { role: 'user' as const, content: question },
   ];
 }

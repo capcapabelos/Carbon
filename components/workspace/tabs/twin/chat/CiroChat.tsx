@@ -1,11 +1,20 @@
 // components/workspace/tabs/twin/chat/CiroChat.tsx
 // ═══════════════════════════════════════════════════════════════════
-// Ciro Knowledge Chat — UI Component v2.1
+// Ciro Knowledge Chat — UI Component v3.1
 // ═══════════════════════════════════════════════════════════════════
 //
-// v2.1: Fix mermaid streaming — incomplete code blocks during streaming
-//       show a loading placeholder instead of erroring in MermaidDiagram.
-//       Incomplete tables also render gracefully.
+// v3.1: Streaming chart fix — completed ```chart blocks (those with a
+//       closing fence) render as interactive charts IMMEDIATELY during
+//       streaming, rather than waiting for the full message to complete.
+//       Incomplete chart blocks still show the "Generating visualization…"
+//       placeholder. This matters because the hook injects chart blocks
+//       mid-stream from SSE `chart` events — they arrive complete and
+//       should render instantly.
+//
+// v3.0: Chart visualization blocks via Recharts. New block types:
+//       'chart' and 'chart_pending'.
+//
+// v2.1: Fix mermaid streaming — incomplete code blocks show placeholder.
 //
 // v2.0: Enhanced MarkdownRenderer with headings, input bar centered.
 // ═══════════════════════════════════════════════════════════════════
@@ -14,6 +23,8 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import type { ChatMessage, UseCiroChatReturn } from '../hooks/useCiroChat';
 import MermaidDiagram from '../folders/MermaidDiagram';
+import ChartRenderer, { parseChartSpec } from '../folders/utils/ChartRenderer';
+import type { ChartSpec } from '../folders/utils/ChartRenderer';
 import c from './ciroChat.module.css';
 
 // ════════════════════════════════════════════════════════════════
@@ -166,13 +177,11 @@ type MarkdownBlock =
   | { type: 'mermaid_pending' }
   | { type: 'code_pending'; lang: string; code: string }
   | { type: 'table'; headers: string[]; rows: string[][] }
-  | { type: 'list'; ordered: boolean; items: string[] };
+  | { type: 'list'; ordered: boolean; items: string[] }
+  | { type: 'chart'; spec: ChartSpec }
+  | { type: 'chart_pending' };
 
 function MarkdownRenderer({ content, isStreaming }: { content: string; isStreaming: boolean }) {
-  // During streaming: lightweight parse — only prose, headings, lists, inline formatting.
-  // Skip tables, mermaid, code blocks entirely. They render as raw text until stream ends.
-  // This prevents: (a) parsing incomplete blocks, (b) hundreds of expensive parses per second.
-  // On completion: full parse with tables, mermaid, code blocks.
   const blocks = useMemo(() => {
     if (!content) return [];
     return isStreaming ? parseBlocksLight(content) : parseBlocksFull(content);
@@ -199,6 +208,28 @@ function MarkdownRenderer({ content, isStreaming }: { content: string; isStreami
                   <rect x="1" y="1" width="14" height="14" rx="3" /><path d="M4 8h8M8 4v8" />
                 </svg>
                 <span>Generating diagram…</span>
+              </div>
+            );
+
+          case 'chart':
+            return (
+              <ChartRenderer
+                key={i}
+                spec={block.spec}
+                showTable={true}
+                styles={c}
+              />
+            );
+
+          case 'chart_pending':
+            return (
+              <div key={i} className={c.chartPending}>
+                <div className={c.chartPendingIcon}>
+                  <span className={c.chartPendingBar} />
+                  <span className={c.chartPendingBar} />
+                  <span className={c.chartPendingBar} />
+                </div>
+                <span>Generating visualization…</span>
               </div>
             );
 
@@ -235,9 +266,13 @@ function MarkdownRenderer({ content, isStreaming }: { content: string; isStreami
 }
 
 // ════════════════════════════════════════════════════════════════
-// LIGHT PARSER — For streaming. Fast. Prose + headings + lists only.
-// Skips tables, mermaid, code blocks. They appear as raw text
-// during streaming, then pop in formatted when the message completes.
+// LIGHT PARSER — For streaming. Fast. Prose + headings + lists +
+// completed charts/mermaid. Incomplete blocks show placeholders.
+//
+// KEY FIX (v3.1): Chart blocks injected by useCiroChat arrive
+// fully formed (with closing ```) mid-stream. The light parser
+// now detects closed fences and renders them immediately instead
+// of always deferring to parseBlocksFull on completion.
 // ════════════════════════════════════════════════════════════════
 
 function parseBlocksLight(text: string): MarkdownBlock[] {
@@ -256,19 +291,51 @@ function parseBlocksLight(text: string): MarkdownBlock[] {
       i++; continue;
     }
 
-    // Code fence — show as pending placeholder, don't parse content
+    // Code fence — detect language, collect content, check if fence is closed
     if (line.match(/^```/)) {
-      const lang = line.replace(/^```/, '').trim();
-      // Skip to closing fence or end
+      const lang = line.replace(/^```/, '').trim().toLowerCase();
       i++;
       const codeLines: string[] = [];
-      while (i < lines.length && !lines[i].match(/^```\s*$/)) { codeLines.push(lines[i]); i++; }
-      if (i < lines.length) i++; // skip closing fence
+      let closed = false;
+      while (i < lines.length) {
+        if (lines[i].match(/^```\s*$/)) {
+          closed = true;
+          i++; // skip closing fence
+          break;
+        }
+        codeLines.push(lines[i]);
+        i++;
+      }
+
+      const code = codeLines.join('\n');
 
       if (lang === 'mermaid') {
-        blocks.push({ type: 'mermaid_pending' });
+        if (closed) {
+          // Mermaid block is complete — render it now
+          blocks.push({ type: 'mermaid', code });
+        } else {
+          blocks.push({ type: 'mermaid_pending' });
+        }
+      } else if (lang === 'chart') {
+        if (closed) {
+          // Chart block is complete — parse and render immediately
+          const spec = parseChartSpec(code);
+          if (spec) {
+            blocks.push({ type: 'chart', spec });
+          } else {
+            // Invalid JSON but block is closed — show as code
+            blocks.push({ type: 'code', lang: 'json', code });
+          }
+        } else {
+          // Still streaming the chart JSON — show placeholder
+          blocks.push({ type: 'chart_pending' });
+        }
       } else {
-        blocks.push({ type: 'code_pending', lang, code: codeLines.join('\n') });
+        if (closed) {
+          blocks.push({ type: 'code', lang, code });
+        } else {
+          blocks.push({ type: 'code_pending', lang, code });
+        }
       }
       continue;
     }
@@ -324,13 +391,25 @@ function parseBlocksFull(text: string): MarkdownBlock[] {
     // Code fence
     const fenceMatch = line.match(/^```(\w*)\s*$/);
     if (fenceMatch) {
-      const lang = fenceMatch[1] || '';
+      const lang = (fenceMatch[1] || '').toLowerCase();
       const codeLines: string[] = [];
       i++;
       while (i < lines.length && !lines[i].match(/^```\s*$/)) { codeLines.push(lines[i]); i++; }
       if (i < lines.length) i++; // skip closing ```
       const code = codeLines.join('\n');
-      blocks.push(lang === 'mermaid' ? { type: 'mermaid', code } : { type: 'code', lang, code });
+
+      if (lang === 'mermaid') {
+        blocks.push({ type: 'mermaid', code });
+      } else if (lang === 'chart') {
+        const spec = parseChartSpec(code);
+        if (spec) {
+          blocks.push({ type: 'chart', spec });
+        } else {
+          blocks.push({ type: 'code', lang: 'json', code });
+        }
+      } else {
+        blocks.push({ type: 'code', lang, code });
+      }
       continue;
     }
 

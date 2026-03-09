@@ -1,49 +1,38 @@
 // lib/neo4j/graph-analytics.ts
 // ═══════════════════════════════════════════════════════════════════
-// Graph Analytics Engine v2.0 — GDS-READY + OPTIMIZED CYPHER
+// Graph Analytics Engine v3.0 — GDS-READY + INSTANCE-AWARE
 // ═══════════════════════════════════════════════════════════════════
 //
-// v2.0 CHANGES (from v1.0):
+// v3.0 CHANGES (from v2.0):
 // ─────────────────────────────────────────────────────────────────
-// REMOVED:
-//   - 1 session per algorithm (7 algorithms = 7 session cycles)
-//     → single session reused across all algorithms
-//   - O(n^2) similarity scoring (MATCH ot1, ot2 WHERE id(ot1) < id(ot2))
-//     → bounded: only compares types that share at least 1 CrossBridge
-//     or are in the same community (pre-filtered candidate pairs)
-//   - PageRank iteration opens/closes session per iteration
-//     → single session for entire PageRank computation
-//
 // ADDED:
-//   - GDS_AVAILABLE flag: when true, algorithms delegate to Neo4j GDS
-//     projections (PageRank, community detection, similarity).
-//     When false (Aura Free), falls back to optimized Cypher.
-//     Set via NEO4J_GDS_AVAILABLE env var.
-//   - Bounded similarity: pre-filters candidate pairs using community
-//     membership and CrossBridge connections. O(n × avg_community_size)
-//     instead of O(n^2).
-//   - Session reuse: algorithms receive session as parameter instead
-//     of opening their own.
-//   - computeAllAnalytics runs all algorithms in a single session.
+//   - Anomaly Contagion (step 5): now also propagates via REAL_LINK
+//     edges between ObjectTypes. Real links carry HIGHER weight than
+//     inferred RELATES_TO (1.0 vs 0.5 decay) because data actually
+//     flows through them.
+//
+//   - Similarity (step 6): REAL_LINK between ObjectTypes is a strong
+//     similarity signal (0.4 weight) alongside property Jaccard and
+//     CrossBridge. Types with actual instance-level connections are
+//     fundamentally related.
+//
+//   - Dependency Chains (step 7): Critical path computation now
+//     traverses REAL_LINK in addition to RELATES_TO. Real links
+//     represent confirmed data flow, not just inferred.
+//
+//   - On-demand functions: simulateCascadeImpact and findShortestPath
+//     now traverse both RELATES_TO and REAL_LINK for more accurate
+//     path finding across the real twin graph.
 //
 // UNCHANGED:
-//   - Public API: computeAllAnalytics(), all individual algorithm exports
-//   - On-demand functions: simulateCascadeImpact, findShortestPath, getCommunityReport
-//   - AnalyticsResult interface
-//   - Algorithm semantics (same metrics computed, same properties set)
+//   - Steps 1-4 (PageRank, Clustering, Structural Holes, Flow Depth)
+//     — these operate on RELATES_TO topology which is correct
+//   - GDS detection and fallback strategy
+//   - Session reuse pattern
+//   - All type definitions and public API
+//   - getCommunityReport
 //
-// BOTTLENECKS RESOLVED:
-//   B66 — Pure Cypher without GDS → GDS-ready with auto-detection
-//   B67 — O(n^2) similarity → bounded by community + CrossBridge pre-filter
-//
-// GDS STRATEGY:
-//   When GDS is available (Aura Pro / Enterprise / self-hosted):
-//     - PageRank: gds.pageRank.write (native, ~100x faster)
-//     - Community: gds.labelPropagation.write
-//     - Similarity: gds.nodeSimilarity.write
-//   When GDS is NOT available (Aura Free):
-//     - Optimized Cypher fallback (current implementation, improved)
-//   Detection: tries CALL gds.version() on startup
+// v2.0 (retained): GDS-ready, bounded similarity, session reuse
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -64,7 +53,7 @@ export interface AnalyticsResult {
 }
 
 // ============================================================================
-// GDS DETECTION
+// GDS DETECTION (unchanged)
 // ============================================================================
 
 let gdsAvailable: boolean | null = null;
@@ -72,7 +61,6 @@ let gdsAvailable: boolean | null = null;
 async function isGdsAvailable(): Promise<boolean> {
   if (gdsAvailable !== null) return gdsAvailable;
 
-  // Allow explicit override via env
   if (process.env.NEO4J_GDS_AVAILABLE === 'true') {
     gdsAvailable = true;
     return true;
@@ -82,7 +70,6 @@ async function isGdsAvailable(): Promise<boolean> {
     return false;
   }
 
-  // Auto-detect
   const session = getNeo4jSession('READ');
   try {
     await session.run('RETURN gds.version() AS v');
@@ -98,7 +85,7 @@ async function isGdsAvailable(): Promise<boolean> {
 }
 
 // ============================================================================
-// MAIN: RUN ALL — v2.0: Single session, GDS-aware
+// MAIN: RUN ALL (unchanged orchestration)
 // ============================================================================
 
 export async function computeAllAnalytics(userId: string): Promise<AnalyticsResult[]> {
@@ -124,7 +111,7 @@ export async function computeAllAnalytics(userId: string): Promise<AnalyticsResu
 }
 
 // ============================================================================
-// 1. PAGERANK — GDS-native or optimized Cypher
+// 1. PAGERANK (unchanged)
 // ============================================================================
 
 const PR_DAMPING = 0.85;
@@ -136,7 +123,6 @@ async function computePageRank(
 ): Promise<AnalyticsResult> {
   const t0 = Date.now();
 
-  // Count nodes
   const countResult = await session.run(
     `MATCH (ot:ObjectType {userId: $userId}) RETURN count(ot) AS n`,
     { userId },
@@ -145,9 +131,7 @@ async function computePageRank(
   if (n === 0) return { algorithm: 'pageRank', nodesProcessed: 0, durationMs: Date.now() - t0 };
 
   if (useGds) {
-    // ── GDS native PageRank ──
     try {
-      // Project graph
       await session.run(
         `CALL gds.graph.project.cypher(
            'pr_${userId}',
@@ -167,7 +151,6 @@ async function computePageRank(
         {},
       );
 
-      // Normalize 0-1
       await session.run(
         `MATCH (ot:ObjectType {userId: $userId})
          WITH max(ot.pageRank) AS maxPR
@@ -176,17 +159,15 @@ async function computePageRank(
         { userId },
       );
 
-      // Drop projection
       await session.run(`CALL gds.graph.drop('pr_${userId}', false)`, {});
 
       return { algorithm: 'pageRank', nodesProcessed: n, durationMs: Date.now() - t0, details: { method: 'gds' } };
     } catch (err: any) {
       workerLogger.warn({ err: err.message }, '⚠️ [Analytics] GDS PageRank failed, falling back to Cypher');
-      // Fall through to Cypher
     }
   }
 
-  // ── Cypher fallback (optimized: single session) ──
+  // Cypher fallback
   const initRank = 1.0 / n;
   await session.run(
     `MATCH (ot:ObjectType {userId: $userId})
@@ -245,7 +226,7 @@ async function computePageRank(
 }
 
 // ============================================================================
-// 2. CLUSTERING COEFFICIENT (session reuse)
+// 2. CLUSTERING COEFFICIENT (unchanged)
 // ============================================================================
 
 async function computeClusteringCoefficient(userId: string, session: Session): Promise<AnalyticsResult> {
@@ -273,7 +254,7 @@ async function computeClusteringCoefficient(userId: string, session: Session): P
 }
 
 // ============================================================================
-// 3. STRUCTURAL HOLES (session reuse)
+// 3. STRUCTURAL HOLES (unchanged)
 // ============================================================================
 
 async function computeStructuralHoles(userId: string, session: Session): Promise<AnalyticsResult> {
@@ -290,7 +271,7 @@ async function computeStructuralHoles(userId: string, session: Session): Promise
 }
 
 // ============================================================================
-// 4. DATA FLOW DEPTH (session reuse)
+// 4. DATA FLOW DEPTH (unchanged)
 // ============================================================================
 
 async function computeDataFlowDepth(userId: string, session: Session): Promise<AnalyticsResult> {
@@ -351,42 +332,74 @@ async function computeDataFlowDepth(userId: string, session: Session): Promise<A
 }
 
 // ============================================================================
-// 5. ANOMALY CONTAGION (session reuse)
+// 5. ANOMALY CONTAGION — v3.0: +REAL_LINK propagation
+//
+// v2.0: Propagated anomaly weight via RELATES_TO (inferred edges).
+// v3.0: ALSO propagates via REAL_LINK edges between ObjectTypes.
+//       REAL_LINK contagion uses LOWER decay (0.7 vs 0.5) because
+//       real data connections transmit data quality issues more
+//       reliably than inferred schema connections.
+//
+// Formula:
+//   contagionRisk = ownAnomalyWeight
+//     + hop1_relates_to * 0.5     (inferred, less certain)
+//     + hop1_real_link * 0.7      (real data, more certain)
+//     + hop2_relates_to * 0.25    (2-hop inferred)
 // ============================================================================
 
-const CONTAGION_DECAY = 0.5;
+const CONTAGION_DECAY_INFERRED = 0.5;
+const CONTAGION_DECAY_REAL = 0.7;
 
 async function computeAnomalyContagion(userId: string, session: Session): Promise<AnalyticsResult> {
   const t0 = Date.now();
   const result = await session.run(
     `MATCH (ot:ObjectType {userId: $userId})
+
+     // Own anomaly weight
      OPTIONAL MATCH (a:Anomaly {userId: $userId, parentTypeId: ot.id})
      WITH ot, sum(COALESCE(a.weight, 0)) AS ownAnomalyWeight
+
+     // Hop-1 via RELATES_TO (inferred)
      OPTIONAL MATCH (ot)-[:RELATES_TO]-(n1:ObjectType {userId: $userId})
      OPTIONAL MATCH (a1:Anomaly {userId: $userId, parentTypeId: n1.id})
      WITH ot, ownAnomalyWeight,
-          sum(COALESCE(a1.weight, 0)) * $decay AS hop1Weight
+          sum(COALESCE(a1.weight, 0)) * $decayInferred AS hop1InferredWeight
+
+     // Hop-1 via REAL_LINK (real data connections — higher weight)
+     OPTIONAL MATCH (ot)-[:REAL_LINK]-(n1r:ObjectType {userId: $userId})
+     OPTIONAL MATCH (a1r:Anomaly {userId: $userId, parentTypeId: n1r.id})
+     WITH ot, ownAnomalyWeight, hop1InferredWeight,
+          sum(COALESCE(a1r.weight, 0)) * $decayReal AS hop1RealWeight
+
+     // Hop-2 via RELATES_TO (inferred, 2 hops = squared decay)
      OPTIONAL MATCH (ot)-[:RELATES_TO]-(:ObjectType {userId: $userId})-[:RELATES_TO]-(n2:ObjectType {userId: $userId})
      WHERE n2 <> ot
      OPTIONAL MATCH (a2:Anomaly {userId: $userId, parentTypeId: n2.id})
-     WITH ot, ownAnomalyWeight, hop1Weight,
-          sum(COALESCE(a2.weight, 0)) * $decaySq AS hop2Weight
-     SET ot.contagionRisk = ownAnomalyWeight + hop1Weight + hop2Weight,
+     WITH ot, ownAnomalyWeight, hop1InferredWeight, hop1RealWeight,
+          sum(COALESCE(a2.weight, 0)) * $decayInferredSq AS hop2Weight
+
+     SET ot.contagionRisk = ownAnomalyWeight + hop1InferredWeight + hop1RealWeight + hop2Weight,
          ot.ownAnomalyWeight = ownAnomalyWeight
      RETURN count(ot) AS scored`,
-    { userId, decay: CONTAGION_DECAY, decaySq: CONTAGION_DECAY * CONTAGION_DECAY },
+    {
+      userId,
+      decayInferred: CONTAGION_DECAY_INFERRED,
+      decayReal: CONTAGION_DECAY_REAL,
+      decayInferredSq: CONTAGION_DECAY_INFERRED * CONTAGION_DECAY_INFERRED,
+    },
   );
   const scored = toNum(result.records[0]?.get('scored'));
   return { algorithm: 'anomalyContagion', nodesProcessed: scored, durationMs: Date.now() - t0 };
 }
 
 // ============================================================================
-// 6. SIMILARITY — v2.0: BOUNDED (pre-filtered candidate pairs)
+// 6. SIMILARITY — v3.0: +REAL_LINK signal
 //
-// v1.0: MATCH (ot1), (ot2) WHERE id(ot1) < id(ot2) → O(n^2) pairs
-// v2.0: Only compare pairs that share a community OR a CrossBridge.
-//       Pre-filter reduces candidate pairs dramatically.
-//       With 100 types in 5 communities: ~100 pairs vs ~5000 pairs.
+// v2.0: Similarity based on property Jaccard + CrossBridge + community.
+// v3.0: REAL_LINK between ObjectTypes is a powerful similarity signal.
+//       If instances of type A actually link to instances of type B,
+//       they are fundamentally related (0.4 weight — strongest signal).
+//       Also adds REAL_LINK as a candidate pair source.
 // ============================================================================
 
 const SIMILARITY_THRESHOLD = 0.2;
@@ -401,10 +414,8 @@ async function computeSimilarityEdges(userId: string, session: Session): Promise
     { userId },
   );
 
-  // v2.0: Bounded similarity — only compare candidate pairs
-  // Candidates: same community OR connected via CrossBridge
   const result = await session.run(
-    `// Candidate pairs: same community
+    `// Candidate pairs: same community OR CrossBridge OR REAL_LINK
      MATCH (ot1:ObjectType {userId: $userId})
      MATCH (ot2:ObjectType {userId: $userId})
      WHERE id(ot1) < id(ot2)
@@ -415,6 +426,11 @@ async function computeSimilarityEdges(userId: string, session: Session): Promise
          // Shared CrossBridge
          EXISTS {
            MATCH (ot1)<-[:BRIDGES]-(cb:CrossBridge {userId: $userId})-[:BRIDGES]->(ot2)
+         }
+         OR
+         // v3.0: Real link between their instances
+         EXISTS {
+           MATCH (ot1)-[:REAL_LINK]-(ot2)
          }
        )
 
@@ -430,8 +446,13 @@ async function computeSimilarityEdges(userId: string, session: Session): Promise
      OPTIONAL MATCH (ot1)<-[:BRIDGES]-(cb:CrossBridge {userId: $userId})-[:BRIDGES]->(ot2)
      WITH ot1, ot2, props1, props2, count(cb) AS sharedBridges
 
-     // Jaccard on properties
+     // v3.0: Real link signal
+     OPTIONAL MATCH (ot1)-[rl:REAL_LINK]-(ot2)
      WITH ot1, ot2, props1, props2, sharedBridges,
+          CASE WHEN rl IS NOT NULL THEN 0.4 ELSE 0.0 END AS realLinkBonus
+
+     // Jaccard on properties
+     WITH ot1, ot2, props1, props2, sharedBridges, realLinkBonus,
           [p IN props1 WHERE p IN props2] AS shared,
           props1 + [p IN props2 WHERE NOT p IN props1] AS allProps
 
@@ -440,10 +461,14 @@ async function computeSimilarityEdges(userId: string, session: Session): Promise
                THEN toFloat(size(shared)) / size(allProps)
                ELSE 0.0 END AS propSimilarity,
           sharedBridges,
+          realLinkBonus,
           CASE WHEN ot1.communityId = ot2.communityId THEN 0.1 ELSE 0.0 END AS communityBonus
 
      WITH ot1, ot2,
-          propSimilarity * 0.5 + (CASE WHEN sharedBridges > 0 THEN 0.3 ELSE 0.0 END) + communityBonus AS similarity
+          propSimilarity * 0.4
+          + (CASE WHEN sharedBridges > 0 THEN 0.2 ELSE 0.0 END)
+          + communityBonus
+          + realLinkBonus AS similarity
 
      WHERE similarity >= $threshold
 
@@ -462,7 +487,12 @@ async function computeSimilarityEdges(userId: string, session: Session): Promise
 }
 
 // ============================================================================
-// 7. DEPENDENCY CHAINS (session reuse)
+// 7. DEPENDENCY CHAINS — v3.0: +REAL_LINK traversal
+//
+// v2.0: Only traversed RELATES_TO for chain length and critical path.
+// v3.0: Also traverses REAL_LINK. Real links represent confirmed data
+//       flow (instances actually reference each other), so they're
+//       equally valid for dependency chain analysis.
 // ============================================================================
 
 async function computeDependencyChains(userId: string, session: Session): Promise<AnalyticsResult> {
@@ -474,10 +504,12 @@ async function computeDependencyChains(userId: string, session: Session): Promis
     { userId },
   );
 
+  // v3.0: chainLength traverses both RELATES_TO and REAL_LINK
   const result = await session.run(
     `MATCH (source:ObjectType {userId: $userId})
      WHERE NOT ()-[:RELATES_TO]->(source)
-     MATCH path = (source)-[:RELATES_TO*1..10]->(target:ObjectType {userId: $userId})
+       AND NOT ()-[:REAL_LINK]->(source)
+     MATCH path = (source)-[:RELATES_TO|REAL_LINK*1..10]->(target:ObjectType {userId: $userId})
      WHERE target <> source
      WITH target, max(length(path)) AS maxChain
      SET target.chainLength = maxChain
@@ -488,6 +520,7 @@ async function computeDependencyChains(userId: string, session: Session): Promis
   await session.run(
     `MATCH (ot:ObjectType {userId: $userId})
      WHERE NOT ()-[:RELATES_TO]->(ot)
+       AND NOT ()-[:REAL_LINK]->(ot)
      SET ot.chainLength = 0`,
     { userId },
   );
@@ -499,13 +532,15 @@ async function computeDependencyChains(userId: string, session: Session): Promis
     { userId },
   );
 
+  // v3.0: Critical path traverses both edge types
   await session.run(
     `MATCH (ot:ObjectType {userId: $userId})
      WITH max(ot.chainLength) AS maxChain
      WHERE maxChain > 0
      MATCH path = (source:ObjectType {userId: $userId})
-           -[:RELATES_TO*]->(target:ObjectType {userId: $userId, chainLength: maxChain})
+           -[:RELATES_TO|REAL_LINK*]->(target:ObjectType {userId: $userId, chainLength: maxChain})
      WHERE NOT ()-[:RELATES_TO]->(source)
+       AND NOT ()-[:REAL_LINK]->(source)
        AND length(path) = maxChain
      WITH relationships(path) AS rels
      LIMIT 1
@@ -520,15 +555,17 @@ async function computeDependencyChains(userId: string, session: Session): Promis
 }
 
 // ============================================================================
-// ON-DEMAND FUNCTIONS (unchanged — these open their own sessions)
+// ON-DEMAND FUNCTIONS — v3.0: traverse REAL_LINK alongside RELATES_TO
 // ============================================================================
 
 export async function simulateCascadeImpact(
   userId: string, sourceTypeId: string, maxHops: number = 5,
 ): Promise<Array<{ typeId: string; typeName: string; hop: number; impact: number }>> {
+  const clampedHops = Math.min(maxHops, 10);
+  // v3.0: traverse both RELATES_TO and REAL_LINK
   const results = await neo4jQuery<any>(
     `MATCH (source:ObjectType {id: $sourceTypeId, userId: $userId})
-     MATCH path = (source)-[:RELATES_TO*1..${Math.min(maxHops, 10)}]-(reached:ObjectType {userId: $userId})
+     MATCH path = (source)-[:RELATES_TO|REAL_LINK*1..${clampedHops}]-(reached:ObjectType {userId: $userId})
      WHERE reached <> source
      WITH reached, min(length(path)) AS shortestHop
      WITH reached, shortestHop, 1.0 / (2.0 * shortestHop) AS impact
@@ -543,10 +580,11 @@ export async function simulateCascadeImpact(
 export async function findShortestPath(
   userId: string, fromTypeId: string, toTypeId: string,
 ): Promise<Array<{ nodeId: string; nodeName: string; step: number }>> {
+  // v3.0: traverse both RELATES_TO and REAL_LINK
   const results = await neo4jQuery<any>(
     `MATCH (from:ObjectType {id: $fromId, userId: $userId})
      MATCH (to:ObjectType {id: $toId, userId: $userId})
-     MATCH path = shortestPath((from)-[*..10]-(to))
+     MATCH path = shortestPath((from)-[:RELATES_TO|REAL_LINK*..10]-(to))
      WITH nodes(path) AS pathNodes
      UNWIND range(0, size(pathNodes)-1) AS idx
      WITH pathNodes[idx] AS node, idx AS step
@@ -574,9 +612,11 @@ export async function getCommunityReport(
     { userId, communityId }, 'READ',
   );
 
+  // v3.0: Count both RELATES_TO and REAL_LINK edges
   const edgeStats = await neo4jQuery<any>(
     `MATCH (ot:ObjectType {userId: $userId, communityId: $communityId})
-     OPTIONAL MATCH (ot)-[r:RELATES_TO]-(other:ObjectType {userId: $userId})
+     OPTIONAL MATCH (ot)-[r]-(other:ObjectType {userId: $userId})
+     WHERE type(r) IN ['RELATES_TO', 'REAL_LINK']
      WITH ot, other, r,
           CASE WHEN other.communityId = $communityId THEN 'internal' ELSE 'external' END AS edgeClass
      RETURN count(CASE WHEN edgeClass = 'internal' THEN 1 END) AS internal,

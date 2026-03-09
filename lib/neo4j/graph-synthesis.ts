@@ -1,45 +1,33 @@
 // lib/neo4j/graph-synthesis.ts
 // ═══════════════════════════════════════════════════════════════════
-// Graph Synthesis Engine v2.0 — SCALABLE NARRATIVE
+// Graph Synthesis Engine v3.0 — SCALABLE NARRATIVE + REAL INSTANCES
 // ═══════════════════════════════════════════════════════════════════
 //
-// v2.0 CHANGES (from v1.0):
+// v3.0 CHANGES (from v2.0):
 // ─────────────────────────────────────────────────────────────────
-// REMOVED:
-//   - buildGraphSnapshot reads ALL ObjectTypes unbounded
-//     → capped at 200 types with intelligent selection
-//   - Single AI call for everything → tiered strategy:
-//     Small graphs (≤30 types): single call (same as v1.0)
-//     Medium graphs (31-100): summary + top types detail
-//     Large graphs (101+): community-level synthesis with
-//     per-community representative types
-//   - 7 separate Neo4j queries for snapshot → 4 consolidated queries
-//
 // ADDED:
-//   - buildGraphSnapshotScaled(): reads top N types by influence,
-//     aggregates the rest at community level
-//   - Tiered narrative generation: adapts prompt strategy to graph size
-//   - Community-level aggregation for large graphs: each community
-//     becomes a "paragraph topic" with its top members highlighted
-//   - MAX_TYPES_IN_SNAPSHOT = 200 (safety cap for Neo4j reads)
-//   - MAX_TYPES_DETAILED = 50 (types that get individual lines in prompt)
+//   - TypeMetrics extended with instance-level fields:
+//     instanceCount, realLinkCount, avgInstanceDegree,
+//     maxInstanceDegree, topInstanceNames
+//   - GraphSnapshot extended with instanceStats:
+//     totalInstances, totalRealLinks, crossTypeLinks
+//   - Query 2 reads instance aggregates from ObjectType nodes
+//     (populated by graph-compute v2.0's Instance Aggregates step)
+//   - Query 4 (NEW): Reads REAL_LINK edges between ObjectTypes
+//     for cross-type link summary
+//   - buildMetricsBlock includes INSTANCES section when present
+//   - System prompt updated: Claude knows about real instances and
+//     their graph properties (degree, PageRank, communities)
+//   - Vitals query reads instance counts from User node
 //
 // UNCHANGED:
 //   - Public API: synthesizeNarrative()
+//   - Tiered strategy (small/medium/large)
+//   - Community aggregation for large graphs
 //   - AI model and token budget
 //   - Narrative persistence on :User node
-//   - System prompt style and language matching
 //
-// BOTTLENECKS RESOLVED:
-//   B68 — buildGraphSnapshot reads ALL types → capped + aggregated
-//   B69 — Single ~4K call loses detail at scale → tiered strategy
-//         that maintains density regardless of graph size
-//
-// PROMPT SIZE (by graph size):
-//   ≤30 types:  ~500 tokens (same as v1.0)
-//   31-100:     ~800 tokens (summary + top 50 detail)
-//   101-200:    ~1000 tokens (community summaries + top 30 detail)
-//   200+:       ~1000 tokens (capped at 200 types read, community-aggregated)
+// v2.0 (retained): Scalable tiered approach, community aggregation
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -54,14 +42,8 @@ import Anthropic from '@anthropic-ai/sdk';
 const CFG = {
   AI_MODEL: 'claude-sonnet-4-20250514',
   MAX_TOKENS: 4_000,
-
-  /** Max types to read from Neo4j for snapshot */
   MAX_TYPES_IN_SNAPSHOT: 200,
-
-  /** Types that get individual detail lines in the prompt */
   MAX_TYPES_DETAILED: 50,
-
-  /** Graph size tiers */
   TIER_SMALL: 30,
   TIER_MEDIUM: 100,
 };
@@ -92,6 +74,18 @@ interface GraphSnapshot {
   criticalPath: Array<{ from: string; to: string }>;
   topRisks: Array<{ typeName: string; riskScore: number; category: string }>;
   topAnomalies: Array<{ typeName: string; anomalyType: string; severity: string; count: number }>;
+
+  /** v3.0: Instance-level statistics */
+  instanceStats: {
+    totalInstances: number;
+    totalRealLinks: number;
+    crossTypeLinks: Array<{
+      sourceName: string;
+      targetName: string;
+      linkCount: number;
+      linkTypeNames: string;
+    }>;
+  };
 }
 
 interface TypeMetrics {
@@ -111,6 +105,12 @@ interface TypeMetrics {
   segmentCount: number;
   anomalyCount: number;
   contagionRisk: number;
+  /** v3.0: Instance-level metrics */
+  instanceCount: number;
+  realLinkCount: number;
+  avgInstanceDegree: number;
+  maxInstanceDegree: number;
+  topInstanceNames: string | null;
 }
 
 interface CommunityAggregate {
@@ -162,12 +162,12 @@ export async function synthesizeNarrative(userId: string): Promise<boolean> {
 }
 
 // ============================================================================
-// BUILD SNAPSHOT — v2.0: Scaled with caps and community aggregation
+// BUILD SNAPSHOT — v3.0: +instance metrics + cross-type links
 // ============================================================================
 
 async function buildGraphSnapshotScaled(userId: string): Promise<GraphSnapshot> {
 
-  // ── Query 1: Vitals from User node ──
+  // ── Query 1: Vitals from User node (v3.0: +instance counts) ──
   const vitals = await neo4jQuery<any>(
     `MATCH (u:User {id: $userId})
      RETURN u.vitalTypeCount AS typeCount,
@@ -180,13 +180,14 @@ async function buildGraphSnapshotScaled(userId: string): Promise<GraphSnapshot> 
             u.vitalAvgRisk AS avgRisk,
             u.vitalGraphDensity AS graphDensity,
             u.vitalCriticalTypes AS criticalTypes,
-            u.vitalWarningTypes AS warningTypes`,
+            u.vitalWarningTypes AS warningTypes,
+            COALESCE(u.vitalInstanceCount, 0) AS instanceCount,
+            COALESCE(u.vitalRealLinkCount, 0) AS realLinkCount`,
     { userId }, 'READ',
   );
   const v = vitals[0] || {};
 
-  // ── Query 2: Top types by influence (capped) + community aggregates ──
-  // Single query returns both individual types and community summaries
+  // ── Query 2: Top types by influence (v3.0: +instance fields) ──
   const typeMetrics = await neo4jQuery<any>(
     `MATCH (ot:ObjectType {userId: $userId})
      OPTIONAL MATCH (s:Segment {userId: $userId, parentTypeId: ot.id})
@@ -207,7 +208,12 @@ async function buildGraphSnapshotScaled(userId: string): Promise<GraphSnapshot> 
             ot.chainLength AS chainLength,
             ot.contagionRisk AS contagionRisk,
             segs AS segmentCount,
-            anoms AS anomalyCount
+            anoms AS anomalyCount,
+            COALESCE(ot.instanceCount, 0) AS instanceCount,
+            COALESCE(ot.realLinkCount, 0) AS realLinkCount,
+            COALESCE(ot.avgInstanceDegree, 0) AS avgInstanceDegree,
+            COALESCE(ot.maxInstanceDegree, 0) AS maxInstanceDegree,
+            ot.topInstanceNames AS topInstanceNames
      ORDER BY ot.influenceScore DESC
      LIMIT $maxTypes`,
     { userId, maxTypes: CFG.MAX_TYPES_IN_SNAPSHOT }, 'READ',
@@ -230,6 +236,11 @@ async function buildGraphSnapshotScaled(userId: string): Promise<GraphSnapshot> 
     segmentCount: toNum(t.segmentCount),
     anomalyCount: toNum(t.anomalyCount),
     contagionRisk: toNum(t.contagionRisk),
+    instanceCount: toNum(t.instanceCount),
+    realLinkCount: toNum(t.realLinkCount),
+    avgInstanceDegree: toNum(t.avgInstanceDegree),
+    maxInstanceDegree: toNum(t.maxInstanceDegree),
+    topInstanceNames: t.topInstanceNames || null,
   }));
 
   // Split: top N detailed + rest aggregated by community
@@ -263,14 +274,14 @@ async function buildGraphSnapshotScaled(userId: string): Promise<GraphSnapshot> 
   const communityAggregates: CommunityAggregate[] = Array.from(communityMap.entries()).map(([label, data]) => ({
     label,
     memberCount: data.count,
-    memberNames: data.members.slice(0, 10), // Cap names for prompt
+    memberNames: data.members.slice(0, 10),
     totalObjects: data.totalObjects,
     avgHealth: data.count > 0 ? data.healthSum / data.count : 0,
     avgInfluence: data.count > 0 ? data.influenceSum / data.count : 0,
     topMember: data.topMember,
   }));
 
-  // ── Query 3: Critical path + top risks + top anomalies (combined) ──
+  // ── Query 3: Critical path + top risks + top anomalies ──
   const critPath = await neo4jQuery<any>(
     `MATCH (a:ObjectType {userId: $userId})-[:CRITICAL_PATH]->(b:ObjectType {userId: $userId})
      RETURN a.name AS \`from\`, b.name AS \`to\``,
@@ -293,6 +304,17 @@ async function buildGraphSnapshotScaled(userId: string): Promise<GraphSnapshot> 
     { userId }, 'READ',
   );
 
+  // ── Query 4 (v3.0 NEW): Cross-type real link stats ──
+  const crossTypeLinks = await neo4jQuery<any>(
+    `MATCH (a:ObjectType {userId: $userId})-[r:REAL_LINK]->(b:ObjectType {userId: $userId})
+     RETURN a.name AS sourceName, b.name AS targetName,
+            r.realLinkCount AS linkCount,
+            COALESCE(r.linkTypeNames, '') AS linkTypeNames
+     ORDER BY r.realLinkCount DESC
+     LIMIT 15`,
+    { userId }, 'READ',
+  );
+
   return {
     typeCount: toNum(v.typeCount) || allTypes.length,
     totalObjects: toNum(v.totalObjects),
@@ -310,16 +332,28 @@ async function buildGraphSnapshotScaled(userId: string): Promise<GraphSnapshot> 
     criticalPath: critPath.map((p: any) => ({ from: p.from, to: p.to })),
     topRisks: topRisks.map((r: any) => ({ typeName: r.typeName, riskScore: toNum(r.riskScore), category: r.category })),
     topAnomalies: topAnomalies.map((a: any) => ({ typeName: a.typeName, anomalyType: a.anomalyType || '', severity: a.severity || '', count: toNum(a.count) })),
+    instanceStats: {
+      totalInstances: toNum(v.instanceCount),
+      totalRealLinks: toNum(v.realLinkCount),
+      crossTypeLinks: crossTypeLinks.map((l: any) => ({
+        sourceName: l.sourceName,
+        targetName: l.targetName,
+        linkCount: toNum(l.linkCount),
+        linkTypeNames: l.linkTypeNames || '',
+      })),
+    },
   };
 }
 
 // ============================================================================
-// GENERATE NARRATIVE — v2.0: Tiered by graph size
+// GENERATE NARRATIVE — v3.0: Instance-aware prompt
 // ============================================================================
 
 async function generateNarrative(snap: GraphSnapshot): Promise<string> {
   const anthropic = new Anthropic();
   const metricsBlock = buildMetricsBlock(snap);
+
+  const hasInstances = snap.instanceStats.totalInstances > 0;
 
   const system = `You are the voice of a digital twin — a living graph representation of a user's data ecosystem. You receive COMPUTED graph metrics (all numbers are real, calculated by graph algorithms — not estimates) and produce a dense, insightful narrative.
 
@@ -330,6 +364,7 @@ Rules:
 - Highlight the critical path and what it means operationally
 - Call out risks with specifics, not generalities
 - Describe data flow: where data enters (sources), transforms, and lands (sinks)
+${hasInstances ? `- This twin contains REAL INSTANCES (individual records) with computed graph metrics (degree, PageRank, communities). Reference instance-level insights: "The top Contact hub 'Acme Corp' connects to 47 other instances, acting as a central node." Mention concentration risks if max degree >> avg degree.` : ''}
 - Match the language of the type names (if Spanish names → write in Spanish)
 - No markdown. No headers. Pure prose. This IS the twin speaking.
 ${snap.typeCount > CFG.TIER_MEDIUM
@@ -348,13 +383,12 @@ ${snap.typeCount > CFG.TIER_MEDIUM
 }
 
 /**
- * Build compressed metrics block adapted to graph size.
- * Small: all types detailed. Medium: top 50 + summaries. Large: community aggregates.
+ * Build compressed metrics block — v3.0: +INSTANCES section
  */
 function buildMetricsBlock(snap: GraphSnapshot): string {
   const lines: (string | null)[] = [];
 
-  // Header (always)
+  // Header
   lines.push(`GRAPH: ${snap.typeCount} types, ${snap.totalObjects} objects, ${snap.totalLinks} links`);
   lines.push(`DENSITY: ${snap.graphDensity.toFixed(3)} | COMMUNITIES: ${snap.communityCount}`);
   lines.push(`HEALTH: avg ${(snap.avgHealth * 100).toFixed(0)}% | RISK: avg ${(snap.avgRisk * 100).toFixed(0)}%`);
@@ -362,23 +396,48 @@ function buildMetricsBlock(snap: GraphSnapshot): string {
     lines.push(`⚠️ ${snap.criticalTypes} critical, ${snap.warningTypes} warning types`);
   }
   lines.push(`SEGMENTS: ${snap.segmentCount} | ANOMALIES: ${snap.anomalyCount}`);
+
+  // v3.0: Instance summary
+  if (snap.instanceStats.totalInstances > 0) {
+    lines.push(`INSTANCES: ${snap.instanceStats.totalInstances} real objects, ${snap.instanceStats.totalRealLinks} real links`);
+  }
   lines.push('');
 
-  // Top types (detailed — up to MAX_TYPES_DETAILED)
+  // Top types (v3.0: +instance columns)
   if (snap.topTypes.length > 0) {
     lines.push(`TOP TYPES (${snap.topTypes.length} by influence):`);
     for (const t of snap.topTypes) {
-      lines.push(
-        `  ${t.name}: ${t.objectCount} obj, hub=${t.hubScore.toFixed(2)}, ` +
+      let line = `  ${t.name}: ${t.objectCount} obj, hub=${t.hubScore.toFixed(2)}, ` +
         `pr=${t.pageRank.toFixed(2)}, health=${(t.healthScore * 100).toFixed(0)}%, ` +
         `risk=${t.riskCategory}, flow=${t.flowRole}, ` +
-        `community=${t.communityLabel}, segs=${t.segmentCount}, anoms=${t.anomalyCount}`
-      );
+        `community=${t.communityLabel}, segs=${t.segmentCount}, anoms=${t.anomalyCount}`;
+
+      // v3.0: Append instance metrics when present
+      if (t.instanceCount > 0) {
+        line += `, instances=${t.instanceCount}, avgDeg=${t.avgInstanceDegree.toFixed(1)}`;
+        if (t.maxInstanceDegree > 0) {
+          line += `, maxDeg=${t.maxInstanceDegree}`;
+        }
+        if (t.topInstanceNames) {
+          line += `, topInstances=[${t.topInstanceNames}]`;
+        }
+      }
+
+      lines.push(line);
     }
     lines.push('');
   }
 
-  // Community aggregates (for types beyond the top N)
+  // v3.0: Cross-type real links
+  if (snap.instanceStats.crossTypeLinks.length > 0) {
+    lines.push(`REAL CONNECTIONS (instance-level):`);
+    for (const l of snap.instanceStats.crossTypeLinks.slice(0, 10)) {
+      lines.push(`  ${l.sourceName} → ${l.targetName}: ${l.linkCount} links (${l.linkTypeNames || 'various'})`);
+    }
+    lines.push('');
+  }
+
+  // Community aggregates
   if (snap.communityAggregates.length > 0) {
     lines.push(`COMMUNITY CLUSTERS (${snap.communityAggregates.reduce((s, c) => s + c.memberCount, 0)} additional types):`);
     for (const c of snap.communityAggregates) {
@@ -394,7 +453,7 @@ function buildMetricsBlock(snap: GraphSnapshot): string {
     lines.push('');
   }
 
-  // Hub, bridges, flow (from top types)
+  // Hub, bridges, flow
   const hub = snap.topTypes.length > 0 ? snap.topTypes[0] : null;
   const bridges = snap.topTypes.filter(t => t.bridgeScore > 0.3);
   const sources = snap.topTypes.filter(t => t.flowRole === 'source');

@@ -1,29 +1,30 @@
 // app/api/model/twin/route.ts
 // ═══════════════════════════════════════════════════════════════════
-// Digital Twin API v5.0 — SAFE AT SCALE
+// Digital Twin API v6.0 — REAL TWIN: Instances + Links
 // ═══════════════════════════════════════════════════════════════════
 //
-// v5.0 CHANGES (from v4.0):
+// v6.0 CHANGES (from v5.0):
 // ─────────────────────────────────────────────────────────────────
-// REMOVED:
-//   - `query` action allows unbounded Cypher → enforced LIMIT
-//   - `twin-graph` downloads entire graph in one shot → paginated
-//
 // ADDED:
-//   - LIMIT enforcement: custom queries get LIMIT injected if missing
-//   - MAX_QUERY_LIMIT = 1000 (configurable via env)
-//   - Paginated twin-graph: accepts `page` and `pageSize` params
-//     Default page size 50, max 200. Returns pagination metadata.
-//   - Timeout guard: custom queries wrapped in tx with timeout
+//   - GET: vitals includes instanceCount, realLinkCount from User node
+//   - GET: types include instanceCount, avgInstanceDegree
+//   - graph action: accepts includeInstances body param. When true,
+//     includes :Object nodes and LINKED_TO/INSTANCE_OF edges.
+//   - twin-graph action: passes includeInstances to downloadTwinGraph
+//   - connections action: includes REAL_LINK and CO_PATH in query
+//   - clear action: also deletes :Object nodes, LINKED_TO edges,
+//     REAL_LINK/CO_PATH edges, and instance-level ObjectType properties
+//   - New action: 'instances' — query instances of a specific ObjectType
+//     with pagination, degree filter, and community filter
 //
 // UNCHANGED:
-//   - All other actions (weave, rebuild, graph, metrics, etc.)
-//   - Auth (Clerk)
-//   - Response contracts
+//   - weave, rebuild, scaffold-knowledge, knowledge-status
+//   - metrics, communities, health, flow, risks, cascade, path,
+//     community, similarity
+//   - query (with LIMIT enforcement + timeout)
+//   - Auth (Clerk), response contracts
 //
-// BOTTLENECKS RESOLVED:
-//   B70 — query allows unbounded Cypher → LIMIT injected + timeout
-//   B71 — twin-graph full download → paginated with metadata
+// v5.0 (retained): LIMIT enforcement, paginated twin-graph, timeout
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -43,14 +44,9 @@ export const fetchCache = 'force-no-store';
 // CONFIG
 // ============================================================================
 
-/** Max rows returned by custom `query` action */
 const MAX_QUERY_LIMIT = parseInt(process.env.TWIN_MAX_QUERY_LIMIT || '1000', 10);
-
-/** Default page size for twin-graph pagination */
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
-
-/** Timeout for custom queries (ms) */
 const QUERY_TIMEOUT_MS = 15_000;
 
 // ============================================================================
@@ -77,29 +73,18 @@ function toNum(val: any): number {
   return Number(val) || 0;
 }
 
-/**
- * Inject LIMIT into a Cypher query if it doesn't already have one.
- * Prevents unbounded queries from saturating Neo4j.
- */
 function enforceLimit(cypher: string, maxLimit: number): string {
-  const upper = cypher.toUpperCase().trim();
-
-  // Check if query already has a LIMIT clause
-  // Match LIMIT at word boundary, not inside a string or function
   if (/\bLIMIT\s+\d+/i.test(cypher)) {
-    // Extract existing limit and cap it
     return cypher.replace(
       /\bLIMIT\s+(\d+)/i,
       (match, num) => `LIMIT ${Math.min(parseInt(num, 10), maxLimit)}`,
     );
   }
-
-  // No LIMIT found — append one
   return `${cypher.trimEnd()}\nLIMIT ${maxLimit}`;
 }
 
 // ============================================================================
-// GET: Full twin overview (unchanged)
+// GET: Twin overview — v6.0: +instance vitals
 // ============================================================================
 
 export async function GET(req: NextRequest) {
@@ -135,7 +120,9 @@ export async function GET(req: NextRequest) {
               u.vitalWarningTypes AS warningTypes,
               u.vitalTotalNodes AS totalNodes,
               u.vitalBackboneEdges AS backboneEdges,
-              u.vitalMaxInfluence AS maxInfluence`,
+              u.vitalMaxInfluence AS maxInfluence,
+              COALESCE(u.vitalInstanceCount, 0) AS instanceCount,
+              COALESCE(u.vitalRealLinkCount, 0) AS realLinkCount`,
       { userId }, 'READ',
     );
 
@@ -149,7 +136,10 @@ export async function GET(req: NextRequest) {
               ot.healthScore AS healthScore,
               ot.riskCategory AS riskCategory,
               ot.communityLabel AS community,
-              ot.flowRole AS flowRole
+              ot.flowRole AS flowRole,
+              COALESCE(ot.instanceCount, 0) AS instanceCount,
+              COALESCE(ot.avgInstanceDegree, 0) AS avgInstanceDegree,
+              COALESCE(ot.realLinkCount, 0) AS realLinkCount
        ORDER BY ot.influenceScore DESC`,
       { userId }, 'READ',
     );
@@ -186,6 +176,9 @@ export async function GET(req: NextRequest) {
         criticalTypes: toNum(u.criticalTypes),
         warningTypes: toNum(u.warningTypes),
         maxInfluence: toNum(u.maxInfluence),
+        /** v6.0: Real instance counts from Neo4j */
+        instanceCount: toNum(u.instanceCount),
+        realLinkCount: toNum(u.realLinkCount),
       },
 
       types: types.map((t: any) => ({
@@ -196,6 +189,10 @@ export async function GET(req: NextRequest) {
         riskCategory: t.riskCategory || 'healthy',
         community: toNum(t.community),
         flowRole: t.flowRole || 'isolated',
+        /** v6.0 */
+        instanceCount: toNum(t.instanceCount),
+        avgInstanceDegree: toNum(t.avgInstanceDegree),
+        realLinkCount: toNum(t.realLinkCount),
       })),
     });
 
@@ -279,49 +276,94 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
-      // GRAPH (unchanged)
+      // GRAPH — v6.0: +includeInstances option
       // ════════════════════════════════════════════════════════════
 
       case 'graph': {
+        const includeInstances = body.includeInstances === true;
+
+        // Schema-level nodes (always included)
+        const nodeLabels = 'n:ObjectType OR n:Segment OR n:Property OR n:LinkPattern OR n:Anomaly OR n:CrossBridge OR n:DataSource';
+        const instanceUnion = includeInstances ? `
+          UNION ALL
+          MATCH (n:Object {userId: $userId})
+          RETURN labels(n) AS labels,
+            n { .id, .name, .objectTypeId, .primaryKey, .degree, .hubScore, .pageRank, .communityId, .communityLabel, .confidence, nodeType: 'Object' } AS node
+        ` : '';
+
         const nodes = await neo4jQuery<any>(
           `MATCH (n {userId: $userId})
-           WHERE n:ObjectType OR n:Segment OR n:Property OR n:LinkPattern
-                 OR n:Anomaly OR n:CrossBridge OR n:DataSource
+           WHERE ${nodeLabels}
            RETURN labels(n) AS labels,
              CASE
-               WHEN n:ObjectType THEN n { .id, .name, .pluralName, .description, .sourceService, .totalObjects, .totalLinks, .propertyCount, .hubScore, .pageRank, .bridgeScore, .healthScore, .riskScore, .riskCategory, .influenceScore, .communityId, .communityLabel, .clusteringCoeff, .structuralHoleScore, .flowRole, .flowDepth, .chainLength, .contagionRisk, .degree, .generation, nodeType: 'ObjectType' }
+               WHEN n:ObjectType THEN n { .id, .name, .pluralName, .description, .sourceService, .totalObjects, .totalLinks, .propertyCount, .hubScore, .pageRank, .bridgeScore, .healthScore, .riskScore, .riskCategory, .influenceScore, .communityId, .communityLabel, .clusteringCoeff, .structuralHoleScore, .flowRole, .flowDepth, .chainLength, .contagionRisk, .degree, .generation, .instanceCount, .realLinkCount, .avgInstanceDegree, .maxInstanceDegree, .instanceCommunityCount, nodeType: 'ObjectType' }
                WHEN n:Segment THEN n { .parentTypeId, .parentTypeName, .name, .slug, .estimatedCount, .percentage, .description, nodeType: 'Segment' }
                WHEN n:Property THEN n { .parentTypeId, .parentTypeName, .name, .dataType, .role, .uniqueness, .completeness, nodeType: 'Property' }
                WHEN n:LinkPattern THEN n { .sourceTypeId, .sourceTypeName, .targetTypeId, .targetTypeName, .linkName, .cardinality, .linkCount, .coverage, .meaning, .weight, nodeType: 'LinkPattern' }
                WHEN n:Anomaly THEN n { .parentTypeId, .parentTypeName, .anomalyType, .field, .count, .severity, .description, .weight, nodeType: 'Anomaly' }
                WHEN n:CrossBridge THEN n { .sourceTypeId, .sourceTypeName, .targetTypeId, .targetTypeName, .relationship, .strength, .weight, nodeType: 'CrossBridge' }
                WHEN n:DataSource THEN n { .parentTypeId, .parentTypeName, .sourceName, .sourceService, .ingestionPath, .freshness, nodeType: 'DataSource' }
-             END AS node`,
+             END AS node
+           ${instanceUnion}`,
           { userId }, 'READ',
         );
 
+        // Edge types — v6.0: +REAL_LINK, +CO_PATH, +LINKED_TO, +INSTANCE_OF
+        const edgeTypes = [
+          'OWNS', 'RELATES_TO', 'SEGMENT_OF', 'PROPERTY_OF', 'LINKS', 'ANOMALY_IN',
+          'BRIDGES', 'FEEDS', 'SIMILAR_TO', 'CRITICAL_PATH',
+          'INFERRED_FK', 'SHARED_KEY', 'SEGMENT_CORRELATION', 'ANOMALY_RESONANCE',
+          'GRAVITATIONAL_PULL', 'TEMPORAL_COHORT', 'DEPENDS_ON', 'STRUCTURALLY_SIMILAR',
+          'REAL_LINK', 'CO_PATH',
+          ...(includeInstances ? ['LINKED_TO', 'INSTANCE_OF'] : []),
+        ];
+
         const edges = await neo4jQuery<any>(
           `MATCH (a {userId: $userId})-[r]->(b {userId: $userId})
-           WHERE type(r) IN ['OWNS','RELATES_TO','SEGMENT_OF','PROPERTY_OF','LINKS','ANOMALY_IN','BRIDGES','FEEDS','SIMILAR_TO','CRITICAL_PATH','INFERRED_FK','SHARED_KEY','SEGMENT_CORRELATION','ANOMALY_RESONANCE','GRAVITATIONAL_PULL','TEMPORAL_COHORT','DEPENDS_ON','STRUCTURALLY_SIMILAR']
+           WHERE type(r) IN $edgeTypes
            RETURN type(r) AS relType, r.weight AS weight, r.linkType AS linkType, r.label AS label, r.similarity AS similarity,
-                  CASE WHEN a:ObjectType THEN a.id WHEN a:Segment THEN 'seg:'+a.slug+':'+a.parentTypeId WHEN a:LinkPattern THEN 'lp:'+a.linkName+':'+a.sourceTypeId WHEN a:Anomaly THEN 'anom:'+a.anomalyType+':'+a.parentTypeId WHEN a:CrossBridge THEN 'cb:'+a.sourceTypeId+':'+a.targetTypeId WHEN a:DataSource THEN 'ds:'+a.sourceName+':'+a.parentTypeId WHEN a:Property THEN 'prop:'+a.name+':'+a.parentTypeId ELSE toString(id(a)) END AS sourceId,
-                  CASE WHEN b:ObjectType THEN b.id WHEN b:Segment THEN 'seg:'+b.slug+':'+b.parentTypeId WHEN b:LinkPattern THEN 'lp:'+b.linkName+':'+b.sourceTypeId WHEN b:Anomaly THEN 'anom:'+b.anomalyType+':'+b.parentTypeId WHEN b:CrossBridge THEN 'cb:'+b.sourceTypeId+':'+b.targetTypeId WHEN b:DataSource THEN 'ds:'+b.sourceName+':'+b.parentTypeId WHEN b:Property THEN 'prop:'+b.name+':'+b.parentTypeId ELSE toString(id(b)) END AS targetId`,
-          { userId }, 'READ',
+                  r.realLinkCount AS realLinkCount, r.linkTypeName AS linkTypeName, r.confidence AS confidence,
+                  CASE
+                    WHEN a:ObjectType THEN a.id
+                    WHEN a:Object THEN 'obj:'+a.id
+                    WHEN a:Segment THEN 'seg:'+a.slug+':'+a.parentTypeId
+                    WHEN a:LinkPattern THEN 'lp:'+a.linkName+':'+a.sourceTypeId
+                    WHEN a:Anomaly THEN 'anom:'+a.anomalyType+':'+a.parentTypeId
+                    WHEN a:CrossBridge THEN 'cb:'+a.sourceTypeId+':'+a.targetTypeId
+                    WHEN a:DataSource THEN 'ds:'+a.sourceName+':'+a.parentTypeId
+                    WHEN a:Property THEN 'prop:'+a.name+':'+a.parentTypeId
+                    ELSE toString(id(a))
+                  END AS sourceId,
+                  CASE
+                    WHEN b:ObjectType THEN b.id
+                    WHEN b:Object THEN 'obj:'+b.id
+                    WHEN b:Segment THEN 'seg:'+b.slug+':'+b.parentTypeId
+                    WHEN b:LinkPattern THEN 'lp:'+b.linkName+':'+b.sourceTypeId
+                    WHEN b:Anomaly THEN 'anom:'+b.anomalyType+':'+b.parentTypeId
+                    WHEN b:CrossBridge THEN 'cb:'+b.sourceTypeId+':'+b.targetTypeId
+                    WHEN b:DataSource THEN 'ds:'+b.sourceName+':'+b.parentTypeId
+                    WHEN b:Property THEN 'prop:'+b.name+':'+b.parentTypeId
+                    ELSE toString(id(b))
+                  END AS targetId`,
+          { userId, edgeTypes }, 'READ',
         );
 
         return NextResponse.json({
           nodes: nodes.map((r: any) => ({ ...r.node, labels: r.labels })),
-          edges: edges.map((r: any) => ({ source: r.sourceId, target: r.targetId, relType: r.relType, weight: r.weight ?? null, linkType: r.linkType || null, label: r.label || r.relType, similarity: r.similarity ?? null })),
+          edges: edges.map((r: any) => ({
+            source: r.sourceId, target: r.targetId, relType: r.relType,
+            weight: r.weight ?? null, linkType: r.linkType || null,
+            label: r.label || r.relType, similarity: r.similarity ?? null,
+            realLinkCount: r.realLinkCount ?? null, linkTypeName: r.linkTypeName || null,
+            confidence: r.confidence ?? null,
+          })),
           nodeCount: nodes.length, edgeCount: edges.length,
+          includeInstances,
         });
       }
 
       // ════════════════════════════════════════════════════════════
-      // TWIN-GRAPH — v5.0: PAGINATED
-      //
-      // v4.0: downloadTwinGraph(userId) → entire graph in one shot
-      // v5.0: accepts page/pageSize, returns pagination metadata
-      //       If no page param, returns full graph (backward compatible)
+      // TWIN-GRAPH — v6.0: +includeInstances
       // ════════════════════════════════════════════════════════════
 
       case 'twin-graph': {
@@ -330,20 +372,18 @@ export async function POST(req: NextRequest) {
           Math.max(1, parseInt(body.pageSize, 10) || DEFAULT_PAGE_SIZE),
           MAX_PAGE_SIZE,
         );
+        const includeInstances = body.includeInstances === true;
 
         if (page === null) {
-          // Backward compatible: full download (but log a warning for large graphs)
-          const twinGraph = await downloadTwinGraph(userId);
+          const twinGraph = await downloadTwinGraph(userId, { includeInstances });
           if (twinGraph.nodes && twinGraph.nodes.length > 500) {
             console.warn(`[twin] twin-graph full download: ${twinGraph.nodes.length} nodes for user ${userId}. Consider using pagination.`);
           }
           return NextResponse.json(twinGraph);
         }
 
-        // Paginated: fetch ObjectTypes page + their related nodes
         const offset = (page - 1) * pageSize;
 
-        // Get total count
         const countResult = await neo4jQuery<{ count: number }>(
           `MATCH (ot:ObjectType {userId: $userId}) RETURN count(ot) AS count`,
           { userId }, 'READ',
@@ -351,7 +391,6 @@ export async function POST(req: NextRequest) {
         const totalTypes = toNum(countResult[0]?.count);
         const totalPages = Math.ceil(totalTypes / pageSize);
 
-        // Fetch ObjectTypes for this page
         const pageTypes = await neo4jQuery<any>(
           `MATCH (ot:ObjectType {userId: $userId})
            RETURN ot.id AS id
@@ -362,8 +401,7 @@ export async function POST(req: NextRequest) {
 
         const typeIds = pageTypes.map((t: any) => t.id);
 
-        // Fetch full graph data only for these types
-        const twinGraph = await downloadTwinGraph(userId, typeIds);
+        const twinGraph = await downloadTwinGraph(userId, { typeIds, includeInstances });
 
         return NextResponse.json({
           ...twinGraph,
@@ -378,18 +416,77 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
+      // INSTANCES — v6.0 NEW: Query instances of a specific type
+      // ════════════════════════════════════════════════════════════
+
+      case 'instances': {
+        const { objectTypeId, page: instPage, pageSize: instPageSize, minDegree, communityId: instCommunityId } = body;
+        if (!objectTypeId) return NextResponse.json({ error: 'objectTypeId is required' }, { status: 400 });
+
+        const pg = Math.max(1, parseInt(instPage, 10) || 1);
+        const ps = Math.min(Math.max(1, parseInt(instPageSize, 10) || 50), MAX_PAGE_SIZE);
+        const offset = (pg - 1) * ps;
+
+        let whereClause = 'o.objectTypeId = $objectTypeId AND o.userId = $userId';
+        const params: Record<string, any> = { userId, objectTypeId, offset, limit: ps };
+
+        if (minDegree !== undefined && minDegree > 0) {
+          whereClause += ' AND COALESCE(o.degree, 0) >= $minDegree';
+          params.minDegree = parseInt(minDegree, 10) || 0;
+        }
+        if (instCommunityId !== undefined) {
+          whereClause += ' AND o.communityId = $communityId';
+          params.communityId = String(instCommunityId);
+        }
+
+        const countResult = await neo4jQuery<{ count: number }>(
+          `MATCH (o:Object) WHERE ${whereClause} RETURN count(o) AS count`,
+          params, 'READ',
+        );
+        const totalInstances = toNum(countResult[0]?.count);
+
+        const instances = await neo4jQuery<any>(
+          `MATCH (o:Object) WHERE ${whereClause}
+           RETURN o.id AS id, o.name AS name, o.primaryKey AS primaryKey,
+                  COALESCE(o.degree, 0) AS degree,
+                  COALESCE(o.hubScore, 0) AS hubScore,
+                  COALESCE(o.pageRank, 0) AS pageRank,
+                  o.communityId AS communityId,
+                  COALESCE(o.communityLabel, 0) AS communityLabel,
+                  COALESCE(o.confidence, 1) AS confidence
+           ORDER BY o.degree DESC
+           SKIP $offset LIMIT $limit`,
+          params, 'READ',
+        );
+
+        return NextResponse.json({
+          instances: instances.map((i: any) => ({
+            id: i.id, name: i.name, primaryKey: i.primaryKey,
+            degree: toNum(i.degree), hubScore: toNum(i.hubScore),
+            pageRank: toNum(i.pageRank), communityId: i.communityId,
+            communityLabel: toNum(i.communityLabel), confidence: toNum(i.confidence),
+          })),
+          pagination: {
+            page: pg, pageSize: ps,
+            totalInstances, totalPages: Math.ceil(totalInstances / ps),
+            hasMore: pg < Math.ceil(totalInstances / ps),
+          },
+        });
+      }
+
+      // ════════════════════════════════════════════════════════════
       // METRICS, COMMUNITIES, HEALTH, FLOW, RISKS, CONNECTIONS
-      // (all unchanged from v4.0)
       // ════════════════════════════════════════════════════════════
 
       case 'metrics': {
         const types = await neo4jQuery<any>(
           `MATCH (ot:ObjectType {userId: $userId})
-           RETURN ot.name AS name, ot.id AS id, ot.totalObjects AS objectCount, ot.degree AS degree, ot.hubScore AS hubScore, ot.pageRank AS pageRank, ot.bridgeScore AS bridgeScore, ot.clusteringCoeff AS clusteringCoeff, ot.structuralHoleScore AS structuralHoleScore, ot.healthScore AS healthScore, ot.riskScore AS riskScore, ot.riskCategory AS riskCategory, ot.influenceScore AS influenceScore, ot.communityLabel AS communityLabel, ot.flowRole AS flowRole, ot.flowDepth AS flowDepth, ot.chainLength AS chainLength, ot.contagionRisk AS contagionRisk
+           RETURN ot.name AS name, ot.id AS id, ot.totalObjects AS objectCount, ot.degree AS degree, ot.hubScore AS hubScore, ot.pageRank AS pageRank, ot.bridgeScore AS bridgeScore, ot.clusteringCoeff AS clusteringCoeff, ot.structuralHoleScore AS structuralHoleScore, ot.healthScore AS healthScore, ot.riskScore AS riskScore, ot.riskCategory AS riskCategory, ot.influenceScore AS influenceScore, ot.communityLabel AS communityLabel, ot.flowRole AS flowRole, ot.flowDepth AS flowDepth, ot.chainLength AS chainLength, ot.contagionRisk AS contagionRisk,
+                  COALESCE(ot.instanceCount, 0) AS instanceCount, COALESCE(ot.realLinkCount, 0) AS realLinkCount, COALESCE(ot.avgInstanceDegree, 0) AS avgInstanceDegree, COALESCE(ot.maxInstanceDegree, 0) AS maxInstanceDegree, COALESCE(ot.instanceCommunityCount, 0) AS instanceCommunityCount, COALESCE(ot.avgInstancePageRank, 0) AS avgInstancePageRank
            ORDER BY ot.influenceScore DESC`,
           { userId }, 'READ',
         );
-        return NextResponse.json({ types: types.map((t: any) => ({ ...t, objectCount: toNum(t.objectCount), degree: toNum(t.degree), hubScore: toNum(t.hubScore), pageRank: toNum(t.pageRank), bridgeScore: toNum(t.bridgeScore), clusteringCoeff: toNum(t.clusteringCoeff), structuralHoleScore: toNum(t.structuralHoleScore), healthScore: toNum(t.healthScore), riskScore: toNum(t.riskScore), influenceScore: toNum(t.influenceScore), communityLabel: toNum(t.communityLabel), flowDepth: toNum(t.flowDepth), chainLength: toNum(t.chainLength), contagionRisk: toNum(t.contagionRisk) })) });
+        return NextResponse.json({ types: types.map((t: any) => ({ ...t, objectCount: toNum(t.objectCount), degree: toNum(t.degree), hubScore: toNum(t.hubScore), pageRank: toNum(t.pageRank), bridgeScore: toNum(t.bridgeScore), clusteringCoeff: toNum(t.clusteringCoeff), structuralHoleScore: toNum(t.structuralHoleScore), healthScore: toNum(t.healthScore), riskScore: toNum(t.riskScore), influenceScore: toNum(t.influenceScore), communityLabel: toNum(t.communityLabel), flowDepth: toNum(t.flowDepth), chainLength: toNum(t.chainLength), contagionRisk: toNum(t.contagionRisk), instanceCount: toNum(t.instanceCount), realLinkCount: toNum(t.realLinkCount), avgInstanceDegree: toNum(t.avgInstanceDegree), maxInstanceDegree: toNum(t.maxInstanceDegree), instanceCommunityCount: toNum(t.instanceCommunityCount), avgInstancePageRank: toNum(t.avgInstancePageRank) })) });
       }
 
       case 'communities': {
@@ -467,11 +564,21 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(report);
       }
 
+      // ════════════════════════════════════════════════════════════
+      // CONNECTIONS — v6.0: +REAL_LINK, +CO_PATH
+      // ════════════════════════════════════════════════════════════
+
       case 'connections': {
         const inferred = await neo4jQuery<any>(
           `MATCH (a:ObjectType {userId: $userId})-[r]->(b:ObjectType {userId: $userId})
-           WHERE type(r) IN ['INFERRED_FK','SHARED_KEY','GRAVITATIONAL_PULL','TEMPORAL_COHORT','DEPENDS_ON','STRUCTURALLY_SIMILAR']
-           RETURN type(r) AS relType, a.name AS \`from\`, a.id AS fromId, b.name AS \`to\`, b.id AS toId, r.weight AS weight, r.confidence AS confidence, r.fkProperty AS fkProperty, r.matchType AS matchType, r.reason AS reason, r.gravity AS gravity, r.similarity AS similarity, r.meaning AS meaning, r.sharedProperties AS sharedProperties
+           WHERE type(r) IN ['INFERRED_FK','SHARED_KEY','GRAVITATIONAL_PULL','TEMPORAL_COHORT','DEPENDS_ON','STRUCTURALLY_SIMILAR','REAL_LINK','CO_PATH']
+           RETURN type(r) AS relType, a.name AS \`from\`, a.id AS fromId, b.name AS \`to\`, b.id AS toId,
+                  r.weight AS weight, r.confidence AS confidence, r.fkProperty AS fkProperty,
+                  r.matchType AS matchType, r.reason AS reason, r.gravity AS gravity,
+                  r.similarity AS similarity, r.meaning AS meaning, r.sharedProperties AS sharedProperties,
+                  r.realLinkCount AS realLinkCount, r.avgConfidence AS avgConfidence,
+                  r.linkTypeNames AS linkTypeNames, r.coPathScore AS coPathScore,
+                  r.sharedNeighborCount AS sharedNeighborCount
            ORDER BY r.weight DESC`,
           { userId }, 'READ',
         );
@@ -503,11 +610,7 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
-      // QUERY — v5.0: LIMIT ENFORCED + TIMEOUT
-      //
-      // v4.0: user could run MATCH (n) RETURN n → entire DB
-      // v5.0: LIMIT injected if missing, existing LIMIT capped,
-      //       query wrapped in timeout transaction
+      // QUERY — v5.0: LIMIT enforced + timeout (unchanged)
       // ════════════════════════════════════════════════════════════
 
       case 'query': {
@@ -520,10 +623,8 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: 'Only read queries allowed' }, { status: 403 });
         }
 
-        // Enforce LIMIT
         const safeCypher = enforceLimit(cypher, MAX_QUERY_LIMIT);
 
-        // Execute with timeout
         const session = getNeo4jSession('READ');
         try {
           const tx = session.beginTransaction();
@@ -556,22 +657,80 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
-      // CLEAR (unchanged)
+      // CLEAR — v6.0: +Object nodes, +LINKED_TO, +instance properties
       // ════════════════════════════════════════════════════════════
 
       case 'clear': {
         if (body.confirm !== true) return NextResponse.json({ error: 'Set confirm: true to clear' }, { status: 400 });
+
         const cleared = await clearAllExtracted(userId);
-        await neo4jQuery(`MATCH (ot:ObjectType {userId: $userId}) REMOVE ot.hubScore, ot.degree, ot.communityId, ot.communityLabel, ot.bridgeScore, ot.healthScore, ot.baseHealth, ot.influenceScore, ot.riskScore, ot.riskCategory, ot.pageRank, ot.clusteringCoeff, ot.structuralHoleScore, ot.flowRole, ot.flowDepth, ot.inboundDegree, ot.outboundDegree, ot.chainLength, ot.contagionRisk, ot.ownAnomalyWeight, ot.lastExtractedGen`, { userId });
-        await neo4jQuery(`MATCH (u:User {id: $userId}) SET u.twinStatus = 'cleared' REMOVE u.twinFingerprint, u.twinSynthesis, u.synthesisGeneratedAt, u.twinExtractedNodes, u.twinCommunities, u.twinAnalyticsRun, u.twinConnectionsDiscovered, u.vitalTypeCount, u.vitalTotalObjects, u.vitalTotalLinks, u.vitalSegmentCount, u.vitalAnomalyCount, u.vitalCommunityCount, u.vitalAvgHealth, u.vitalAvgRisk, u.vitalGraphDensity, u.vitalCriticalTypes, u.vitalWarningTypes, u.vitalTotalNodes, u.vitalBackboneEdges, u.vitalMaxInfluence`, { userId });
-        await neo4jQuery(`MATCH (a {userId: $userId})-[r]-(b {userId: $userId}) WHERE type(r) IN ['SIMILAR_TO','CRITICAL_PATH','INFERRED_FK','SHARED_KEY','SEGMENT_CORRELATION','ANOMALY_RESONANCE','GRAVITATIONAL_PULL','TEMPORAL_COHORT','DEPENDS_ON','STRUCTURALLY_SIMILAR'] DELETE r`, { userId });
-        return NextResponse.json({ success: true, cleared, message: `Cleared ${cleared} extracted nodes + computed properties` });
+
+        // v6.0: Delete Object instances and their edges
+        await neo4jQuery(
+          `MATCH (o:Object {userId: $userId}) DETACH DELETE o`,
+          { userId },
+        );
+
+        // Remove type-level computed properties
+        await neo4jQuery(
+          `MATCH (ot:ObjectType {userId: $userId})
+           REMOVE ot.hubScore, ot.degree, ot.communityId, ot.communityLabel, ot.bridgeScore,
+                  ot.healthScore, ot.baseHealth, ot.influenceScore, ot.riskScore, ot.riskCategory,
+                  ot.pageRank, ot.clusteringCoeff, ot.structuralHoleScore,
+                  ot.flowRole, ot.flowDepth, ot.inboundDegree, ot.outboundDegree,
+                  ot.chainLength, ot.contagionRisk, ot.ownAnomalyWeight, ot.lastExtractedGen,
+                  ot.instanceCount, ot.realLinkCount, ot.avgInstanceDegree, ot.maxInstanceDegree,
+                  ot.instanceCommunityCount, ot.avgInstancePageRank, ot.maxInstancePageRank,
+                  ot.topInstanceNames`,
+          { userId },
+        );
+
+        // Remove user vitals (v6.0: +instance vitals)
+        await neo4jQuery(
+          `MATCH (u:User {id: $userId})
+           SET u.twinStatus = 'cleared'
+           REMOVE u.twinFingerprint, u.twinSynthesis, u.synthesisGeneratedAt,
+                  u.twinExtractedNodes, u.twinCommunities, u.twinAnalyticsRun,
+                  u.twinConnectionsDiscovered,
+                  u.vitalTypeCount, u.vitalTotalObjects, u.vitalTotalLinks,
+                  u.vitalSegmentCount, u.vitalAnomalyCount, u.vitalCommunityCount,
+                  u.vitalAvgHealth, u.vitalAvgRisk, u.vitalGraphDensity,
+                  u.vitalCriticalTypes, u.vitalWarningTypes, u.vitalTotalNodes,
+                  u.vitalBackboneEdges, u.vitalMaxInfluence,
+                  u.vitalInstanceCount, u.vitalRealLinkCount,
+                  u.twinInstanceCount, u.twinRealLinkCount,
+                  u.twinInstanceDegreeComputed, u.twinInstanceCommunitiesFound,
+                  u.twinInstancePageRankComputed`,
+          { userId },
+        );
+
+        // Remove inferred edges (v6.0: +REAL_LINK, +CO_PATH)
+        await neo4jQuery(
+          `MATCH (a {userId: $userId})-[r]-(b {userId: $userId})
+           WHERE type(r) IN ['SIMILAR_TO','CRITICAL_PATH','INFERRED_FK','SHARED_KEY',
+                              'SEGMENT_CORRELATION','ANOMALY_RESONANCE','GRAVITATIONAL_PULL',
+                              'TEMPORAL_COHORT','DEPENDS_ON','STRUCTURALLY_SIMILAR',
+                              'REAL_LINK','CO_PATH']
+           DELETE r`,
+          { userId },
+        );
+
+        return NextResponse.json({
+          success: true, cleared,
+          message: `Cleared ${cleared} extracted nodes + computed properties + Object instances`,
+        });
       }
 
       default:
         return NextResponse.json({
           error: `Unknown action: ${action}`,
-          validActions: ['weave', 'rebuild', 'scaffold-knowledge', 'knowledge-status', 'graph', 'twin-graph', 'metrics', 'communities', 'health', 'flow', 'risks', 'connections', 'cascade', 'path', 'community', 'similarity', 'query', 'clear'],
+          validActions: [
+            'weave', 'rebuild', 'scaffold-knowledge', 'knowledge-status',
+            'graph', 'twin-graph', 'instances',
+            'metrics', 'communities', 'health', 'flow', 'risks',
+            'connections', 'cascade', 'path', 'community', 'similarity',
+            'query', 'clear',
+          ],
         }, { status: 400 });
     }
   } catch (err: any) {

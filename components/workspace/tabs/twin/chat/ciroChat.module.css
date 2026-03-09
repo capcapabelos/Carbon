@@ -1,7 +1,10 @@
 /* components/workspace/tabs/twin/chat/ciroChat.module.css */
 /* ═══════════════════════════════════════════════════════════════════
-   Ciro Knowledge Chat — Styles v2.0
+   Ciro Knowledge Chat — Styles v3.0
    
+   v3.0: Chart visualization blocks (bar, line, scatter, pie, radar,
+         composed, area). Collapsible data tables under charts.
+         Chart pending state during streaming.
    v2.0: Input bar shorter horizontally (max-width centered).
          Text containment in input field.
          Recent chats sidebar styles.
@@ -299,6 +302,224 @@
 }
 
 /* ════════════════════════════════════════════════════════════════
+   CHART VISUALIZATION BLOCKS — v3.0
+   ════════════════════════════════════════════════════════════════ */
+
+.chartBlock {
+  margin: 14px 0;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border);
+  border-radius: 10px;
+  overflow: hidden;
+  transition: border-color 0.15s;
+}
+
+.chartBlock:hover {
+  border-color: var(--ws-border-strong);
+}
+
+/* ── Chart header (title + subtitle) ── */
+
+.chartHeader {
+  padding: 14px 18px 2px;
+}
+
+.chartTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ws-text);
+  margin: 0 0 2px;
+  line-height: 1.3;
+}
+
+.chartSubtitle {
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+  margin: 0;
+  line-height: 1.4;
+}
+
+/* ── Chart canvas (Recharts container) ── */
+
+.chartCanvas {
+  padding: 8px 12px 12px;
+  min-height: 200px;
+}
+
+/* Recharts dark theme overrides via parent scope */
+.chartCanvas :global(.recharts-cartesian-grid-horizontal) line,
+.chartCanvas :global(.recharts-cartesian-grid-vertical) line {
+  stroke: var(--ws-border);
+  opacity: 0.5;
+}
+
+.chartCanvas :global(.recharts-tooltip-cursor) {
+  fill: var(--ws-bg-elevated);
+  opacity: 0.5;
+}
+
+.chartCanvas :global(.recharts-legend-item-text) {
+  color: var(--ws-text-secondary) !important;
+  font-size: 11.5px !important;
+}
+
+.chartCanvas :global(.recharts-default-tooltip) {
+  background: var(--ws-bg-elevated) !important;
+  border: 1px solid var(--ws-border-strong) !important;
+  border-radius: 8px !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
+}
+
+.chartCanvas :global(.recharts-tooltip-label) {
+  color: var(--ws-text) !important;
+  font-weight: 600 !important;
+  font-size: 12px !important;
+  margin-bottom: 4px !important;
+}
+
+.chartCanvas :global(.recharts-tooltip-item) {
+  color: var(--ws-text-secondary) !important;
+  font-size: 11.5px !important;
+  padding: 1px 0 !important;
+}
+
+.chartCanvas :global(.recharts-pie-label-text) {
+  fill: var(--ws-text-secondary);
+  font-size: 11px;
+}
+
+/* ── Collapsible data table under chart ── */
+
+.chartTableWrap {
+  border-top: 1px solid var(--ws-border);
+}
+
+.chartTableToggle {
+  padding: 8px 18px;
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: color 0.12s;
+}
+
+.chartTableToggle::-webkit-details-marker {
+  display: none;
+}
+
+.chartTableToggle::before {
+  content: '▸';
+  display: inline-block;
+  font-size: 10px;
+  transition: transform 0.15s ease;
+}
+
+details[open] > .chartTableToggle::before {
+  transform: rotate(90deg);
+}
+
+.chartTableToggle:hover {
+  color: var(--ws-text-secondary);
+}
+
+.chartTableScroll {
+  max-height: 260px;
+  overflow: auto;
+  padding: 0 18px 12px;
+}
+
+.chartDataTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.chartDataTable th {
+  text-align: left;
+  padding: 6px 12px;
+  color: var(--ws-text-tertiary);
+  font-weight: 600;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--ws-border);
+  position: sticky;
+  top: 0;
+  background: var(--ws-bg-subtle);
+  white-space: nowrap;
+}
+
+.chartDataTable td {
+  padding: 5px 12px;
+  color: var(--ws-text-secondary);
+  border-bottom: 1px solid var(--ws-border);
+  font-variant-numeric: tabular-nums;
+}
+
+.chartDataTable tr:last-child td {
+  border-bottom: none;
+}
+
+.chartDataTable tr:hover td {
+  background: var(--ws-bg-elevated);
+}
+
+.chartDataTable td:first-child {
+  color: var(--ws-text-tertiary);
+  font-size: 10.5px;
+  width: 32px;
+}
+
+/* ── Chart pending state (during streaming) ── */
+
+.chartPending {
+  margin: 14px 0;
+  padding: 28px 20px;
+  border-radius: 10px;
+  border: 1px dashed var(--ws-border);
+  background: var(--ws-bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  animation: pendingPulse 1.5s ease-in-out infinite;
+}
+
+.chartPendingIcon {
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.chartPendingBar {
+  width: 3px;
+  border-radius: 1.5px;
+  background: var(--ws-text-tertiary);
+  position: absolute;
+  bottom: 2px;
+  animation: chartBarGrow 1.2s ease-in-out infinite;
+}
+
+.chartPendingBar:nth-child(1) { left: 2px; height: 8px; animation-delay: 0s; }
+.chartPendingBar:nth-child(2) { left: 7px; height: 12px; animation-delay: 0.15s; }
+.chartPendingBar:nth-child(3) { left: 12px; height: 6px; animation-delay: 0.3s; }
+
+@keyframes chartBarGrow {
+  0%, 100% { opacity: 0.3; transform: scaleY(0.6); }
+  50% { opacity: 1; transform: scaleY(1); }
+}
+
+/* ════════════════════════════════════════════════════════════════
    STREAMING / TYPING INDICATORS
    ════════════════════════════════════════════════════════════════ */
 
@@ -430,7 +651,6 @@
   border: none;
   outline: none;
   min-width: 0;
-  /* Prevent text from overflowing */
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
