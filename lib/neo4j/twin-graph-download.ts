@@ -368,9 +368,32 @@ export async function downloadTwinGraph(
 
     const { _neoId, ...clientProps } = cleanProps;
 
-    // v4.0: Strip heavy properties from Object nodes for lighter download
+    // v4.0: Object nodes — parse propertiesJson into real properties,
+    // remove internal Neo4j metadata that users don't need to see
     if (isInstance) {
-      delete clientProps.propertiesJson;  // Full properties JSON is too heavy for graph viz
+      // Parse the real object properties from the JSON string
+      if (clientProps.propertiesJson) {
+        try {
+          const realProps = typeof clientProps.propertiesJson === 'string'
+            ? JSON.parse(clientProps.propertiesJson)
+            : clientProps.propertiesJson;
+          if (realProps && typeof realProps === 'object') {
+            // Merge real properties into the node, prefixed for clarity
+            for (const [k, v] of Object.entries(realProps)) {
+              if (v !== null && v !== undefined && v !== '') {
+                clientProps[k] = v;
+              }
+            }
+          }
+        } catch { /* malformed JSON — skip */ }
+      }
+      // Remove internal graph metadata — users want to see their data, not ours
+      delete clientProps.propertiesJson;
+      delete clientProps.syncGen;
+      delete clientProps.objectTypeId;
+      delete clientProps.userId;
+      delete clientProps.lastSyncAt;
+      delete clientProps.createdAt;
       instanceNodeCount++;
     }
 

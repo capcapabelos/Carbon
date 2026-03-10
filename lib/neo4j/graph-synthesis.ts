@@ -373,7 +373,7 @@ ${snap.typeCount > CFG.TIER_MEDIUM
 
   const res = await anthropic.messages.create({
     model: CFG.AI_MODEL,
-    max_tokens: CFG.MAX_TOKENS,
+    max_tokens: Math.round(CFG.MAX_TOKENS),
     system,
     messages: [{ role: 'user', content: metricsBlock }],
   });
