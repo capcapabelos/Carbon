@@ -39,8 +39,8 @@ export const QUEUE_NAMES = {
   NEO4J_SYNC: 'neo4j-sync',
   DIGITAL_TWIN: 'digital-twin',
   CIRO_COGNITION: 'ciro-cognition',
-  STUDIO_DIGEST: 'studio:digest',
-  STUDIO_TRAINING_PAIRS: 'studio:training-pairs',
+  STUDIO_DIGEST: 'studio-digest',
+  STUDIO_TRAINING_PAIRS: 'studio-training-pairs',
 } as const;
 
 export enum JobPriority { CRITICAL = 1, HIGH = 2, NORMAL = 3, LOW = 4 }

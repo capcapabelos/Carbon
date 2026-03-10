@@ -108,7 +108,7 @@ const DEFAULTS = {
 // QUEUE
 // ============================================================================
 
-const QUEUE_NAME = 'studio:training-pairs';
+const QUEUE_NAME = 'studio-training-pairs';
 
 let pairQueue: Queue | null = null;
 

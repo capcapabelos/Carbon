@@ -250,7 +250,7 @@ function ModelManagerIcon({ size = 18, style }: { size?: number; style?: React.C
   );
 }
 
-function TwinIcon({ size = 18 }: { size?: number }) {
+function TwinIcon({ size = 22 }: { size?: number }) {
   return (
     <img
       src="/icons/twin.png"
@@ -266,25 +266,67 @@ function TwinIcon({ size = 18 }: { size?: number }) {
   );
 }
 
-function CanvasIcon({ size = 18, style }: { size?: number; style?: React.CSSProperties }) {
+function CanvasIcon({ size = 22 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" style={style}>
-      <rect x="2" y="3" width="5" height="4" rx="1" />
-      <rect x="11" y="11" width="5" height="4" rx="1" />
-      <path d="M7 5h2.5a1.5 1.5 0 011.5 1.5V11" />
-      <circle cx="11" cy="11" r="0.5" fill="currentColor" stroke="none" />
-    </svg>
+    <img
+      src="/icons/canvas.png"
+      alt="Canvas"
+      width={size}
+      height={size}
+      draggable={false}
+      style={{
+        objectFit: 'contain',
+        filter: 'drop-shadow(0 0 2px rgba(191, 90, 242, 0.20))',
+      }}
+    />
   );
 }
 
-function StudioIcon({ size = 18, style }: { size?: number; style?: React.CSSProperties }) {
+function DataConnectionIcon({ size = 22 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" style={style}>
-      <path d="M9 2l6 3.5v7L9 16l-6-3.5v-7L9 2z" />
-      <path d="M3 5.5L9 9l6-3.5" />
-      <path d="M9 16V9" />
-      <circle cx="9" cy="9" r="1.5" fill="rgba(167,139,250,0.2)" stroke="currentColor" strokeWidth="1.2" />
-    </svg>
+    <img
+      src="/icons/data.png"
+      alt="Data Connection"
+      width={size}
+      height={size}
+      draggable={false}
+      style={{
+        objectFit: 'contain',
+        filter: 'drop-shadow(0 0 2px rgba(255, 149, 0, 0.20))',
+      }}
+    />
+  );
+}
+
+function FolderIcon({ size = 22 }: { size?: number }) {
+  return (
+    <img
+      src="/icons/folder.png"
+      alt="Files"
+      width={size}
+      height={size}
+      draggable={false}
+      style={{
+        objectFit: 'contain',
+        filter: 'drop-shadow(0 0 2px rgba(79, 195, 247, 0.20))',
+      }}
+    />
+  );
+}
+
+function StudioIcon({ size = 22 }: { size?: number }) {
+  return (
+    <img
+      src="/icons/studio.webp"
+      alt="Training Studio"
+      width={size}
+      height={size}
+      draggable={false}
+      style={{
+        objectFit: 'contain',
+        filter: 'drop-shadow(0 0 2px rgba(167, 139, 250, 0.20))',
+      }}
+    />
   );
 }
 
@@ -405,7 +447,7 @@ function ToolRail({
         style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '11px', width: expanded ? 'calc(100% - 12px)' : '38px', height: '38px', borderRadius: '10px', border: 'none', cursor: 'pointer', padding: expanded ? '0 12px' : '0px', fontFamily: 'inherit', justifyContent: expanded ? 'flex-start' : 'center', background: active ? `${ac}20` : h ? 'rgba(255,255,255,0.07)' : 'transparent', transition: `all 0.2s ${EASE}`, margin: expanded ? '0 6px' : '0px' }}>
         {active && <div style={{ position: 'absolute', left: expanded ? '-6px' : '-8px', width: '3px', height: '18px', borderRadius: '0 3px 3px 0', background: ac, boxShadow: `0 0 10px ${ac}60` }} />}
         {customIcon ? (
-          <div style={{ width: 18, height: 18, flexShrink: 0, color: active ? ac : h ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)', transition: `color 0.15s ${EASE}` }}>{customIcon}</div>
+          <div style={{ width: 22, height: 22, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: active ? ac : h ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)', transition: `color 0.15s ${EASE}` }}>{customIcon}</div>
         ) : Icon ? (
           <Icon size={18} style={{ color: active ? ac : h ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)', transition: `color 0.15s ${EASE}`, flexShrink: 0 }} />
         ) : null}
@@ -427,14 +469,14 @@ function ToolRail({
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2, flex: 1, paddingTop: 4, overflowY: 'auto', overflowX: 'hidden' }}>
         <Btn icon={Home} label="Home" active={currentView.type === 'home'} color={C.home} onClick={onOpenHome} />
         <Div /><Label text="Workspace" />
-        <Btn icon={FolderOpen} label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} />
+        <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} customIcon={<FolderIcon size={22} />} />
         <Btn label="Model Manager" active={currentView.type === 'model'} color={C.model} onClick={onOpenModel} customIcon={<ModelManagerIcon size={18} />} />
         <Btn label="Node" active={currentView.type === 'graph'} color={C.graph} onClick={onOpenGraph} customIcon={<NodeGraphIcon size={18} />} />
-        <Btn label="Twin" active={currentView.type === 'twin'} color={C.twin} onClick={onOpenTwin} customIcon={<TwinIcon size={18} />} />
-        <Btn label="Canvas" active={currentView.type === 'workflows'} color={C.workflows} onClick={onOpenWorkflows} customIcon={<CanvasIcon size={18} />} />
-        <Btn icon={Database} label="Data Connection" active={currentView.type === 'integrations'} color={C.integrations} onClick={onOpenIntegrations} />
+        <Btn label="Twin" active={currentView.type === 'twin'} color={C.twin} onClick={onOpenTwin} customIcon={<TwinIcon size={22} />} />
+        <Btn label="Canvas" active={currentView.type === 'workflows'} color={C.workflows} onClick={onOpenWorkflows} customIcon={<CanvasIcon size={22} />} />
+        <Btn label="Data Connection" active={currentView.type === 'integrations'} color={C.integrations} onClick={onOpenIntegrations} customIcon={<DataConnectionIcon size={22} />} />
         <Div /><Label text="AI / ML" />
-        <Btn label="Training Studio" active={currentView.type === 'studio'} color={C.studio} onClick={onOpenStudio} customIcon={<StudioIcon size={18} />} />
+        <Btn label="Training Studio" active={currentView.type === 'studio'} color={C.studio} onClick={onOpenStudio} customIcon={<StudioIcon size={22} />} />
         <Div /><Label text="Tools" />
         <Btn icon={Clock} label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} />
         <Btn icon={Search} label="Search" active={false} color={C.search} onClick={onOpenGlobalSearch} />

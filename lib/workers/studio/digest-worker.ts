@@ -15,7 +15,7 @@
  *                            │ POST /api/studio/analyze
  *                            ▼
  * ┌─────────────────────────────────────────────────────────────────┐
- * │  This worker: studio:generate-digest                            │
+ * │  This worker: studio-generate-digest                             │
  * │                                                                 │
  * │  For each source type:                                          │
  * │    DATASETS:   SQL aggregations via workerDb (no row-level read)│
@@ -124,7 +124,7 @@ export interface DigestResult {
 // QUEUE
 // ============================================================================
 
-const QUEUE_NAME = 'studio:digest';
+const QUEUE_NAME = 'studio-digest';
 
 let digestQueue: Queue | null = null;
 

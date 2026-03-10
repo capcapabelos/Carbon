@@ -1,34 +1,19 @@
-// components/workspace/tabs/studio/outputfolder/PurposeConfigurator.tsx
+// components/workspace/tabs/studio/outputfolder/PurposeConfigurator.tsx — v4
 /**
- * Purpose Configurator — Capa 2 UI
+ * Purpose Configurator — State lifted to parent wizard.
  *
- * Fetches the digest (Capa 1), sends it to the Purpose Engine (Capa 2),
- * and displays intelligent purpose suggestions as editable cards.
- *
- * The user can:
- *  - Select one or more purposes
- *  - Edit any field (title, description, system prompt, etc.)
- *  - See which data sources are relevant to each purpose
- *  - See confidence scores and estimated training examples
- *  - View data quality notes
- *
- * Props:
- *   userId       — Clerk user id
- *   digest       — The digest text from Capa 1 (already fetched)
- *   baseModel    — Selected base model name
- *   modelType    — 'llm-finetune' | 'classical' | 'extraction'
- *   provider     — 'openai' | 'google' | 'anthropic' | etc.
- *   selected     — Currently selected purposes
- *   onSelectionChange(purposes) — Callback
+ * All persistent state (suggestions, manualPurposes) lives in TrainingWizard.
+ * This component receives it via props and calls setters to update.
+ * When the user navigates away and back, data is preserved.
  */
 
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import styles from './outputfolder.module.css';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import styles from './PurposeConfigurator.module.css';
 
 // ============================================================================
-// TYPES
+// TYPES (exported for parent)
 // ============================================================================
 
 export interface PurposeSuggestion {
@@ -43,6 +28,14 @@ export interface PurposeSuggestion {
   estimatedExamples: number;
   confidence: number;
   tags: string[];
+  source: 'auto' | 'manual';
+}
+
+export interface PurposeAPIResponse {
+  purposes: PurposeSuggestion[];
+  globalContext: string;
+  suggestedEpochs: number;
+  dataQualityNotes: string[];
 }
 
 interface PurposeConfiguratorProps {
@@ -51,15 +44,45 @@ interface PurposeConfiguratorProps {
   baseModel: string;
   modelType: string;
   provider: string;
+
+  // ── Selection (parent-owned) ──
   selected: PurposeSuggestion[];
   onSelectionChange: (purposes: PurposeSuggestion[]) => void;
+
+  // ── Lifted state (parent-owned, survives unmount) ──
+  suggestions: PurposeAPIResponse | null;
+  onSuggestionsChange: (data: PurposeAPIResponse | null) => void;
+  manualPurposes: PurposeSuggestion[];
+  onManualPurposesChange: (purposes: PurposeSuggestion[]) => void;
 }
 
-interface PurposeAPIResponse {
-  purposes: PurposeSuggestion[];
-  globalContext: string;
-  suggestedEpochs: number;
-  dataQualityNotes: string[];
+type View = 'list' | 'builder';
+
+// ── Task types ──
+const TASK_TYPES = [
+  { id: 'classification', label: 'Classification', desc: 'Categorize inputs into classes' },
+  { id: 'generation', label: 'Generation', desc: 'Produce text, code, or content' },
+  { id: 'extraction', label: 'Extraction', desc: 'Pull fields or entities from input' },
+  { id: 'question-answering', label: 'Q&A', desc: 'Answer questions from context' },
+  { id: 'summarization', label: 'Summarization', desc: 'Condense into key points' },
+  { id: 'regression', label: 'Regression', desc: 'Predict numerical values' },
+  { id: 'anomaly-detection', label: 'Anomaly Detection', desc: 'Identify outliers' },
+  { id: 'recommendation', label: 'Recommendation', desc: 'Suggest items or actions' },
+];
+
+const KNOWN_TASK_IDS = new Set(TASK_TYPES.map(t => t.id));
+const TASK_LABELS: Record<string, string> = {};
+TASK_TYPES.forEach(t => { TASK_LABELS[t.id] = t.label; });
+function getTaskLabel(t: string) { return TASK_LABELS[t] || t; }
+
+function createEmptyPurpose(): PurposeSuggestion {
+  return {
+    id: `manual_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: '', description: '', taskType: 'generation',
+    systemPrompt: '', inputTemplate: '', outputFormat: '',
+    relevantSources: [], estimatedExamples: 0, confidence: 1.0,
+    tags: [], source: 'manual',
+  };
 }
 
 // ============================================================================
@@ -69,245 +92,311 @@ interface PurposeAPIResponse {
 export default function PurposeConfigurator({
   userId, digest, baseModel, modelType, provider,
   selected, onSelectionChange,
+  suggestions, onSuggestionsChange,
+  manualPurposes, onManualPurposesChange,
 }: PurposeConfiguratorProps) {
-  const [suggestions, setSuggestions] = useState<PurposeAPIResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<View>('list');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [editingField, setEditingField] = useState<{ id: string; field: string } | null>(null);
+  const [editingPurpose, setEditingPurpose] = useState<PurposeSuggestion>(createEmptyPurpose());
+  const [editingExistingId, setEditingExistingId] = useState<string | null>(null);
+  const [customTaskType, setCustomTaskType] = useState('');
+  const fetchingRef = useRef(false);
 
-  // ── Fetch purposes on mount ──
-  const fetchPurposes = useCallback(async () => {
-    if (!digest || isLoading) return;
-    setIsLoading(true);
-    setError(null);
+  const allPurposes = [
+    ...(suggestions?.purposes || []).map(p => ({ ...p, source: 'auto' as const })),
+    ...manualPurposes,
+  ];
+  const hasAnalysis = suggestions !== null;
 
-    try {
-      const resp = await fetch('/api/studio/purpose', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ digest, baseModel, modelType, provider }),
-      });
-
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${resp.status})`);
-      }
-
-      const data: PurposeAPIResponse = await resp.json();
-      setSuggestions(data);
-
-      // Auto-select the highest confidence purpose
-      if (data.purposes.length > 0 && selected.length === 0) {
-        const best = data.purposes.reduce((a, b) => a.confidence > b.confidence ? a : b);
-        onSelectionChange([best]);
-      }
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [digest, baseModel, modelType, provider, isLoading, selected.length, onSelectionChange]);
+  // ══════════════════════════════════════════════════════════════
+  // FETCH — only if parent has no suggestions yet
+  // ══════════════════════════════════════════════════════════════
 
   useEffect(() => {
-    if (digest && !suggestions && !isLoading) {
-      fetchPurposes();
-    }
-  }, [digest, suggestions, isLoading, fetchPurposes]);
+    if (!digest || suggestions || isLoading || fetchingRef.current) return;
+    fetchingRef.current = true;
 
-  // ── Toggle selection ──
+    (async () => {
+      setIsLoading(true);
+      setError(null);
+      try {
+        const resp = await fetch('/api/studio/purpose', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ digest, baseModel, modelType, provider }),
+        });
+        if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `Failed (${resp.status})`);
+        const data: PurposeAPIResponse = await resp.json();
+
+        // Store in parent — survives unmount
+        onSuggestionsChange(data);
+
+        if (data.purposes.length > 0 && selected.length === 0) {
+          const best = data.purposes.reduce((a, b) => a.confidence > b.confidence ? a : b);
+          onSelectionChange([{ ...best, source: 'auto' }]);
+        }
+      } catch (err: any) {
+        setError(err.message);
+        fetchingRef.current = false; // allow retry
+      } finally {
+        setIsLoading(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [digest, suggestions]);
+
+  // ══════════════════════════════════════════════════════════════
+  // SELECTION
+  // ══════════════════════════════════════════════════════════════
+
   const togglePurpose = useCallback((purpose: PurposeSuggestion) => {
     const exists = selected.find(p => p.id === purpose.id);
-    if (exists) {
-      onSelectionChange(selected.filter(p => p.id !== purpose.id));
-    } else {
-      onSelectionChange([...selected, purpose]);
-    }
+    if (exists) onSelectionChange(selected.filter(p => p.id !== purpose.id));
+    else onSelectionChange([...selected, purpose]);
   }, [selected, onSelectionChange]);
-
-  // ── Edit a field on a selected purpose ──
-  const updatePurposeField = useCallback((purposeId: string, field: string, value: string) => {
-    // Update in suggestions
-    if (suggestions) {
-      setSuggestions({
-        ...suggestions,
-        purposes: suggestions.purposes.map(p =>
-          p.id === purposeId ? { ...p, [field]: value } : p
-        ),
-      });
-    }
-    // Update in selected
-    onSelectionChange(
-      selected.map(p => p.id === purposeId ? { ...p, [field]: value } : p)
-    );
-  }, [suggestions, selected, onSelectionChange]);
 
   const isSelected = (id: string) => selected.some(p => p.id === id);
 
-  // ── Task type labels ──
-  const taskLabels: Record<string, string> = {
-    'classification': 'Classification',
-    'extraction': 'Extraction',
-    'generation': 'Generation',
-    'question-answering': 'Q&A',
-    'summarization': 'Summarization',
-    'regression': 'Regression',
-    'anomaly-detection': 'Anomaly Detection',
-    'recommendation': 'Recommendation',
+  const updatePurposeField = useCallback((purposeId: string, field: string, value: string) => {
+    // Update in parent suggestions
+    if (suggestions) {
+      onSuggestionsChange({
+        ...suggestions,
+        purposes: suggestions.purposes.map(p => p.id === purposeId ? { ...p, [field]: value } : p),
+      });
+    }
+    // Update in parent manualPurposes
+    onManualPurposesChange(manualPurposes.map(p => p.id === purposeId ? { ...p, [field]: value } : p));
+    // Update in selection
+    onSelectionChange(selected.map(p => p.id === purposeId ? { ...p, [field]: value } : p));
+  }, [suggestions, manualPurposes, selected, onSuggestionsChange, onManualPurposesChange, onSelectionChange]);
+
+  // ══════════════════════════════════════════════════════════════
+  // BUILDER
+  // ══════════════════════════════════════════════════════════════
+
+  const openBuilder = (existing?: PurposeSuggestion) => {
+    if (existing) {
+      setEditingPurpose({ ...existing });
+      setEditingExistingId(existing.id);
+      setCustomTaskType(KNOWN_TASK_IDS.has(existing.taskType) ? '' : existing.taskType);
+    } else {
+      setEditingPurpose(createEmptyPurpose());
+      setEditingExistingId(null);
+      setCustomTaskType('');
+    }
+    setView('builder');
   };
 
-  // ════════════════════════════════════════════════════════════════
-  // RENDER
-  // ════════════════════════════════════════════════════════════════
+  const isCustomTaskSelected = !KNOWN_TASK_IDS.has(editingPurpose.taskType) && editingPurpose.taskType !== 'generation';
+
+  const setTaskType = (id: string) => {
+    setEditingPurpose(p => ({ ...p, taskType: id }));
+    if (KNOWN_TASK_IDS.has(id)) setCustomTaskType('');
+  };
+
+  const setCustomTask = (value: string) => {
+    setCustomTaskType(value);
+    setEditingPurpose(p => ({ ...p, taskType: value || 'custom' }));
+  };
+
+  const saveManualPurpose = () => {
+    if (!editingPurpose.title.trim() || !editingPurpose.systemPrompt.trim()) return;
+    const purpose: PurposeSuggestion = { ...editingPurpose, title: editingPurpose.title.trim(), confidence: 1.0, source: 'manual' };
+
+    if (editingExistingId) {
+      onManualPurposesChange(manualPurposes.map(p => p.id === editingExistingId ? purpose : p));
+      onSelectionChange(selected.map(p => p.id === editingExistingId ? purpose : p));
+    } else {
+      onManualPurposesChange([...manualPurposes, purpose]);
+      onSelectionChange([...selected, purpose]);
+    }
+    setView('list');
+  };
+
+  const deleteManualPurpose = (id: string) => {
+    onManualPurposesChange(manualPurposes.filter(p => p.id !== id));
+    onSelectionChange(selected.filter(p => p.id !== id));
+  };
+
+  const canSaveBuilder = editingPurpose.title.trim().length > 0 && editingPurpose.systemPrompt.trim().length > 0;
+
+  // ══════════════════════════════════════════════════════════════
+  // RENDER: BUILDER
+  // ══════════════════════════════════════════════════════════════
+
+  if (view === 'builder') {
+    return (
+      <div className={styles.container}>
+        <button className={styles.builderBack} onClick={() => setView('list')}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
+          Back to purposes
+        </button>
+
+        <div className={styles.builderTitle}>{editingExistingId ? 'Edit custom purpose' : 'Create custom purpose'}</div>
+        <div className={styles.builderHint}>Define exactly what your fine-tuned model should do. The system prompt and structure directly shape training data.</div>
+
+        {/* Title */}
+        <div className={styles.builderField}>
+          <label className={styles.builderLabel}>Purpose name</label>
+          <input className={styles.builderInput} placeholder="e.g. Customer Sentiment Analyzer" value={editingPurpose.title}
+            onChange={e => setEditingPurpose(p => ({ ...p, title: e.target.value }))} autoFocus />
+        </div>
+
+        {/* Task type */}
+        <div className={styles.builderField}>
+          <label className={styles.builderLabel}>Task type</label>
+          <div className={styles.taskGrid}>
+            {TASK_TYPES.map(t => (
+              <div key={t.id} className={`${styles.taskCard} ${editingPurpose.taskType === t.id ? styles.taskCardActive : ''}`}
+                onClick={() => setTaskType(t.id)}>
+                <span className={styles.taskCardLabel}>{t.label}</span>
+                <span className={styles.taskCardDesc}>{t.desc}</span>
+              </div>
+            ))}
+            <div className={`${styles.taskCard} ${styles.taskCardCustom} ${isCustomTaskSelected || customTaskType ? styles.taskCardActive : ''}`}
+              onClick={() => { if (!isCustomTaskSelected && !customTaskType) setCustomTask(''); }}>
+              <span className={styles.taskCardLabel}>Custom</span>
+              <span className={styles.taskCardDesc}>Define your own task type</span>
+            </div>
+          </div>
+          {(isCustomTaskSelected || customTaskType !== '') && (
+            <input className={styles.builderInput} placeholder="e.g. entity-linking, code-review, translation…"
+              value={customTaskType} onChange={e => setCustomTask(e.target.value)} style={{ marginTop: 6 }} />
+          )}
+        </div>
+
+        {/* Description */}
+        <div className={styles.builderField}>
+          <label className={styles.builderLabel}>Description <span className={styles.builderOptional}>optional</span></label>
+          <textarea className={styles.builderTextarea} placeholder="What business problem does this solve?" value={editingPurpose.description}
+            onChange={e => setEditingPurpose(p => ({ ...p, description: e.target.value }))} rows={2} />
+        </div>
+
+        {/* System prompt */}
+        <div className={styles.builderField}>
+          <label className={styles.builderLabel}>System prompt</label>
+          <span className={styles.builderFieldHint}>The instructions your model will follow in production.</span>
+          <textarea className={styles.builderCode} placeholder="You are a customer service quality analyst. Analyze the following…"
+            value={editingPurpose.systemPrompt} onChange={e => setEditingPurpose(p => ({ ...p, systemPrompt: e.target.value }))} rows={5} />
+        </div>
+
+        {/* Input */}
+        <div className={styles.builderField}>
+          <label className={styles.builderLabel}>Input structure <span className={styles.builderOptional}>optional</span></label>
+          <span className={styles.builderFieldHint}>How each training example is shaped. Use actual field names.</span>
+          <textarea className={styles.builderCode} placeholder={'Customer: {customer_name}\nIssue: {issue_category}\nConversation: {transcript}'}
+            value={editingPurpose.inputTemplate} onChange={e => setEditingPurpose(p => ({ ...p, inputTemplate: e.target.value }))} rows={3} />
+        </div>
+
+        {/* Output */}
+        <div className={styles.builderField}>
+          <label className={styles.builderLabel}>Expected output <span className={styles.builderOptional}>optional</span></label>
+          <span className={styles.builderFieldHint}>What the model should produce.</span>
+          <textarea className={styles.builderCode} placeholder={'{ "sentiment": "positive|negative|neutral", "confidence": 0.95 }'}
+            value={editingPurpose.outputFormat} onChange={e => setEditingPurpose(p => ({ ...p, outputFormat: e.target.value }))} rows={3} />
+        </div>
+
+        <div className={styles.builderActions}>
+          <button className={styles.builderCancelBtn} onClick={() => setView('list')}>Cancel</button>
+          <button className={styles.builderSaveBtn} onClick={saveManualPurpose} disabled={!canSaveBuilder}>
+            {editingExistingId ? 'Save changes' : 'Add purpose'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  // RENDER: LIST
+  // ══════════════════════════════════════════════════════════════
 
   return (
     <div className={styles.container}>
-      {/* ── Loading state ── */}
       {isLoading && (
         <div className={styles.loading}>
           <div className={styles.spinner} />
           <div className={styles.loadingText}>
             <span className={styles.loadingTitle}>Analyzing your data…</span>
-            <span className={styles.loadingHint}>Generating purpose suggestions based on your {baseModel} configuration</span>
+            <span className={styles.loadingHint}>Generating purpose suggestions for {baseModel}</span>
           </div>
         </div>
       )}
 
-      {/* ── Error state ── */}
       {error && !isLoading && (
         <div className={styles.error}>
           <span className={styles.errorText}>{error}</span>
-          <button className={styles.retryBtn} onClick={() => { setSuggestions(null); fetchPurposes(); }}>Retry</button>
+          <button className={styles.retryBtn} onClick={() => { fetchingRef.current = false; onSuggestionsChange(null); setError(null); }}>Retry</button>
         </div>
       )}
 
-      {/* ── Results ── */}
-      {suggestions && !isLoading && (
+      {!isLoading && (hasAnalysis || manualPurposes.length > 0) && (
         <>
-          {/* Global context */}
-          {suggestions.globalContext && (
+          {suggestions?.globalContext && (
             <div className={styles.context}>
               <span className={styles.contextIcon}>◈</span>
               <span className={styles.contextText}>{suggestions.globalContext}</span>
             </div>
           )}
 
-          {/* Data quality notes */}
-          {suggestions.dataQualityNotes.length > 0 && (
+          {suggestions && suggestions.dataQualityNotes.length > 0 && (
             <div className={styles.notes}>
               {suggestions.dataQualityNotes.map((note, i) => (
-                <div key={i} className={styles.note}>
-                  <span className={styles.noteIcon}>⚠</span>
-                  <span>{note}</span>
-                </div>
+                <div key={i} className={styles.note}><span className={styles.noteIcon}>⚠</span><span>{note}</span></div>
               ))}
             </div>
           )}
 
-          {/* Purpose cards */}
           <div className={styles.purposeList}>
-            {suggestions.purposes.map(purpose => {
+            {allPurposes.map(purpose => {
               const sel = isSelected(purpose.id);
               const expanded = expandedId === purpose.id;
-
+              const isManual = purpose.source === 'manual';
               return (
-                <div
-                  key={purpose.id}
-                  className={`${styles.purposeCard} ${sel ? styles.purposeCardSelected : ''}`}
-                >
-                  {/* Header — click to select */}
+                <div key={purpose.id} className={`${styles.purposeCard} ${sel ? styles.purposeCardSelected : ''}`}>
                   <div className={styles.purposeHeader} onClick={() => togglePurpose(purpose)}>
                     <div className={`${styles.check} ${sel ? styles.checkActive : ''}`}>
                       {sel && <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="#fff" strokeWidth="2.5"><path d="M4 8l3 3 5-6" /></svg>}
                     </div>
                     <div className={styles.purposeHeaderInfo}>
-                      <div className={styles.purposeTitle}>{purpose.title}</div>
+                      <div className={styles.purposeTitleRow}>
+                        <span className={styles.purposeTitle}>{purpose.title}</span>
+                        {isManual && <span className={styles.manualBadge}>Custom</span>}
+                      </div>
                       <div className={styles.purposeMeta}>
-                        <span className={styles.taskBadge}>{taskLabels[purpose.taskType] || purpose.taskType}</span>
-                        <span className={styles.confidenceBadge} style={{ opacity: 0.4 + purpose.confidence * 0.6 }}>
-                          {Math.round(purpose.confidence * 100)}% match
-                        </span>
-                        <span className={styles.exampleCount}>~{purpose.estimatedExamples.toLocaleString()} examples</span>
+                        <span className={styles.taskBadge}>{getTaskLabel(purpose.taskType)}</span>
+                        {!isManual && <span className={styles.confidenceBadge} style={{ opacity: 0.4 + purpose.confidence * 0.6 }}>{Math.round(purpose.confidence * 100)}% match</span>}
+                        {purpose.estimatedExamples > 0 && <span className={styles.exampleCount}>~{purpose.estimatedExamples.toLocaleString()} examples</span>}
                       </div>
                     </div>
-                    <button
-                      className={styles.expandBtn}
-                      onClick={(e) => { e.stopPropagation(); setExpandedId(expanded ? null : purpose.id); }}
-                    >
-                      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ transform: expanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}>
-                        <path d="M3 5l3 3 3-3" />
-                      </svg>
-                    </button>
-                  </div>
-
-                  {/* Description */}
-                  <div className={styles.purposeDesc}>{purpose.description}</div>
-
-                  {/* Tags */}
-                  {purpose.tags.length > 0 && (
-                    <div className={styles.tags}>
-                      {purpose.tags.map(tag => (
-                        <span key={tag} className={styles.tag}>{tag}</span>
-                      ))}
+                    <div className={styles.purposeActions}>
+                      {isManual && (
+                        <button className={styles.purposeActionBtn} onClick={e => { e.stopPropagation(); openBuilder(purpose); }} title="Edit">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+                        </button>
+                      )}
+                      <button className={styles.expandBtn} onClick={e => { e.stopPropagation(); setExpandedId(expanded ? null : purpose.id); }}>
+                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ transform: expanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}><path d="M3 5l3 3 3-3" /></svg>
+                      </button>
                     </div>
-                  )}
-
-                  {/* Expanded: editable fields */}
+                  </div>
+                  {purpose.description && <div className={styles.purposeDesc}>{purpose.description}</div>}
+                  {purpose.tags.length > 0 && <div className={styles.tags}>{purpose.tags.map(tag => <span key={tag} className={styles.tag}>{tag}</span>)}</div>}
                   {expanded && (
                     <div className={styles.purposeExpanded}>
-                      {/* System Prompt */}
-                      <div className={styles.editField}>
-                        <div className={styles.editFieldHeader}>
-                          <label className={styles.editLabel}>System Prompt</label>
-                          <span className={styles.editHint}>The base instructions for your fine-tuned model</span>
-                        </div>
-                        <textarea
-                          className={styles.editTextarea}
-                          value={purpose.systemPrompt}
-                          onChange={e => updatePurposeField(purpose.id, 'systemPrompt', e.target.value)}
-                          rows={4}
-                        />
-                      </div>
-
-                      {/* Input Template */}
-                      <div className={styles.editField}>
-                        <div className={styles.editFieldHeader}>
-                          <label className={styles.editLabel}>Input Template</label>
-                          <span className={styles.editHint}>How each training example input is structured</span>
-                        </div>
-                        <textarea
-                          className={styles.editTextarea}
-                          value={purpose.inputTemplate}
-                          onChange={e => updatePurposeField(purpose.id, 'inputTemplate', e.target.value)}
-                          rows={3}
-                        />
-                      </div>
-
-                      {/* Output Format */}
-                      <div className={styles.editField}>
-                        <div className={styles.editFieldHeader}>
-                          <label className={styles.editLabel}>Expected Output</label>
-                          <span className={styles.editHint}>What the model should produce</span>
-                        </div>
-                        <textarea
-                          className={styles.editTextarea}
-                          value={purpose.outputFormat}
-                          onChange={e => updatePurposeField(purpose.id, 'outputFormat', e.target.value)}
-                          rows={2}
-                        />
-                      </div>
-
-                      {/* Relevant Sources */}
-                      {purpose.relevantSources.length > 0 && (
-                        <div className={styles.editField}>
-                          <label className={styles.editLabel}>Relevant Data Sources</label>
-                          <div className={styles.sourceList}>
-                            {purpose.relevantSources.map(src => (
-                              <span key={src} className={styles.sourceChip}>{src}</span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
+                      <div className={styles.editField}><div className={styles.editFieldHeader}><label className={styles.editLabel}>System Prompt</label><span className={styles.editHint}>Production instructions</span></div>
+                        <textarea className={styles.editTextarea} value={purpose.systemPrompt} onChange={e => updatePurposeField(purpose.id, 'systemPrompt', e.target.value)} rows={4} /></div>
+                      <div className={styles.editField}><label className={styles.editLabel}>Input Template</label>
+                        <textarea className={styles.editTextarea} value={purpose.inputTemplate} onChange={e => updatePurposeField(purpose.id, 'inputTemplate', e.target.value)} rows={3} /></div>
+                      <div className={styles.editField}><label className={styles.editLabel}>Expected Output</label>
+                        <textarea className={styles.editTextarea} value={purpose.outputFormat} onChange={e => updatePurposeField(purpose.id, 'outputFormat', e.target.value)} rows={2} /></div>
+                      {purpose.relevantSources.length > 0 && <div className={styles.editField}><label className={styles.editLabel}>Sources</label><div className={styles.sourceList}>{purpose.relevantSources.map(src => <span key={src} className={styles.sourceChip}>{src}</span>)}</div></div>}
+                      {isManual && <button className={styles.deleteBtn} onClick={() => deleteManualPurpose(purpose.id)}>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" /></svg>
+                        Delete custom purpose
+                      </button>}
                     </div>
                   )}
                 </div>
@@ -315,17 +404,32 @@ export default function PurposeConfigurator({
             })}
           </div>
 
-          {/* Selection summary */}
+          {hasAnalysis && (
+            <button className={styles.createCustomBtn} onClick={() => openBuilder()}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+              Create custom purpose
+            </button>
+          )}
+
           {selected.length > 0 && (
             <div className={styles.summary}>
               <span>{selected.length} purpose{selected.length > 1 ? 's' : ''} selected</span>
               <span className={styles.summaryDetail}>
-                ~{selected.reduce((s, p) => s + p.estimatedExamples, 0).toLocaleString()} training examples
-                {suggestions.suggestedEpochs && ` · ${suggestions.suggestedEpochs} epochs recommended`}
+                {[selected.filter(p => p.source === 'auto').length > 0 && `${selected.filter(p => p.source === 'auto').length} AI`,
+                  selected.filter(p => p.source === 'manual').length > 0 && `${selected.filter(p => p.source === 'manual').length} custom`].filter(Boolean).join(' + ')}
+                {suggestions?.suggestedEpochs ? ` · ${suggestions.suggestedEpochs} epochs` : ''}
               </span>
             </div>
           )}
         </>
+      )}
+
+      {!isLoading && !hasAnalysis && manualPurposes.length === 0 && !error && !digest && (
+        <div className={styles.emptyState}>
+          <div className={styles.emptyIcon}><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg></div>
+          <div className={styles.emptyTitle}>Waiting for data analysis</div>
+          <div className={styles.emptyHint}>Go back and select data sources. AI will suggest training purposes based on your data.</div>
+        </div>
       )}
     </div>
   );
