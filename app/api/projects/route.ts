@@ -11,6 +11,7 @@
  * GET  /api/projects?userId=X&projectId=Y&filter=file_ref        → file references
  * GET  /api/projects?userId=X&projectId=Y&filter=ext_ref         → external references
  * GET  /api/projects?userId=X&scope=my_files                     → all files created by user
+ * GET  /api/projects?userId=X&scope=training_runs                → all training runs across projects
  * POST /api/projects                                             → create project or file
  * PUT  /api/projects                                             → update project or file
  * DELETE /api/projects?userId=X&id=Y&type=project|file           → soft delete (trash)
@@ -30,10 +31,37 @@ export async function GET(request: NextRequest) {
   const projectId = sp.get('projectId');
   const parentId = sp.get('parentId');
   const filter = sp.get('filter'); // trashed | pinned | autosaved | file_ref | ext_ref
-  const scope = sp.get('scope');   // my_files | shared
+  const scope = sp.get('scope');   // my_files | shared | training_runs
 
   if (!userId) {
     return NextResponse.json({ error: 'userId required' }, { status: 400 });
+  }
+
+  // ── Scope: training_runs — all training runs across projects ──
+  if (scope === 'training_runs') {
+    const statusFilter = sp.get('status'); // queued | training | ready | failed
+
+    let query = supabaseAdmin
+      .from('project_files')
+      .select('*, user_projects!inner(name, space)')
+      .eq('user_id', userId)
+      .eq('trash_status', 'active')
+      .eq('type', 'training_run')
+      .order('updated_at', { ascending: false });
+
+    // Optionally filter by status in metadata
+    // Note: Supabase supports jsonb filtering with ->>'key'
+    if (statusFilter) {
+      query = query.filter('metadata->>status', 'eq', statusFilter);
+    }
+
+    const { data, error } = await query.limit(100);
+
+    if (error) {
+      console.error('[Projects API] training_runs error:', error);
+      return NextResponse.json({ runs: [] });
+    }
+    return NextResponse.json({ runs: data || [] });
   }
 
   // ── Scope: "Your files" — all files created by user across projects ──
@@ -321,7 +349,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'projectId, name, fileType required' }, { status: 400 });
   }
 
-  const validTypes = ['folder', 'file', 'dataset', 'link', 'notebook', 'object_type', 'object', 'graph'];
+  const validTypes = ['folder', 'file', 'dataset', 'link', 'notebook', 'object_type', 'object', 'graph', 'training_run', 'trained_model'];
   if (!validTypes.includes(fileType)) {
     return NextResponse.json({ error: `Invalid fileType. Must be: ${validTypes.join(', ')}` }, { status: 400 });
   }

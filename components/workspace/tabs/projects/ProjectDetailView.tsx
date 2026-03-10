@@ -55,7 +55,7 @@ export interface ProjectFile {
   user_id: string;
   parent_id: string | null;
   name: string;
-  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'notebook' | 'object_type' | 'object' | 'graph';
+  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'notebook' | 'object_type' | 'object' | 'graph' | 'training_run' | 'trained_model';
   size_bytes: number;
   tags: string[];
   url: string;

@@ -1,0 +1,1241 @@
+/* ============================================================================
+   studio/outputfolder/outputfolder.module.css
+   
+   Unified stylesheet — Palantir Foundry aesthetic.
+   Dark glass, sharp geometry, industrial precision.
+   
+   Sections:
+     1. FOUNDATIONS (shared tokens, animations, primitives)
+     2. WIZARD (overlay, modal, steps, header, body, footer, fields)
+     3. WIZARD: Folder selector
+     4. WIZARD: Type grid + Model list + Review
+     5. DATA SOURCE SELECTOR (tabs, search, breadcrumb, items)
+     6. PURPOSE CONFIGURATOR (cards, editor, quality notes)
+   ============================================================================ */
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   1. FOUNDATIONS
+   ════════════════════════════════════════════════════════════════════════════ */
+
+@keyframes overlayIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modalIn {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes expandIn {
+  from { opacity: 0; max-height: 0; }
+  to { opacity: 1; max-height: 600px; }
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.08);
+  border-top-color: #2d72d2;
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+  flex-shrink: 0;
+}
+
+.spinnerLg {
+  composes: spinner;
+  width: 18px;
+  height: 18px;
+}
+
+.check {
+  width: 16px;
+  height: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.1s;
+}
+
+.checkActive {
+  background: #2d72d2;
+  border-color: #2d72d2;
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   2. WIZARD — Overlay, modal shell, steps, header, body, footer
+   ════════════════════════════════════════════════════════════════════════════ */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+  animation: overlayIn 0.18s ease;
+}
+
+.modal {
+  width: 620px;
+  max-width: 94vw;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  background: #1a1c20;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 4px;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.4),
+    0 32px 80px rgba(0, 0, 0, 0.55),
+    0 2px 12px rgba(0, 0, 0, 0.3);
+  animation: modalIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+}
+
+/* ── Step bar ── */
+
+.topBar {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 0 20px;
+  height: 44px;
+  min-height: 44px;
+  background: #15171a;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 14px;
+  height: 100%;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.22);
+  cursor: default;
+  position: relative;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.stepActive { color: #fff; }
+.stepDone { color: rgba(82, 196, 141, 0.7); }
+
+.stepNumber {
+  width: 20px;
+  height: 20px;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.stepNumberActive {
+  background: #2d72d2;
+  border-color: #2d72d2;
+  color: #fff;
+}
+
+.stepNumberDone {
+  background: rgba(82, 196, 141, 0.12);
+  border-color: rgba(82, 196, 141, 0.3);
+  color: #52c48d;
+}
+
+.stepSeparator {
+  width: 20px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+/* ── Header ── */
+
+.header {
+  padding: 20px 24px 0;
+}
+
+.title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #e8e8e8;
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.subtitle {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.35);
+  margin: 5px 0 0 0;
+  line-height: 1.5;
+}
+
+/* ── Body ── */
+
+.body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 24px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ── Fields ── */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.4);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.input {
+  padding: 8px 11px;
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  color: #e0e0e0;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.12s;
+}
+
+.input:focus { border-color: #2d72d2; }
+.input::placeholder { color: rgba(255, 255, 255, 0.2); }
+
+.textarea {
+  padding: 8px 11px;
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  color: #e0e0e0;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  resize: vertical;
+  min-height: 52px;
+  transition: border-color 0.12s;
+}
+
+.textarea:focus { border-color: #2d72d2; }
+.textarea::placeholder { color: rgba(255, 255, 255, 0.2); }
+
+/* ── Footer ── */
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  background: #15171a;
+}
+
+.backBtn {
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.35);
+  background: none;
+  border: none;
+  cursor: pointer;
+  margin-right: auto;
+  font-family: inherit;
+}
+
+.backBtn:hover { color: rgba(255, 255, 255, 0.6); }
+
+.cancelBtn {
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.4);
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.1s;
+}
+
+.cancelBtn:hover {
+  color: rgba(255, 255, 255, 0.6);
+  border-color: rgba(255, 255, 255, 0.15);
+}
+
+.nextBtn {
+  padding: 6px 18px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: #2d72d2;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.12s;
+  letter-spacing: 0.01em;
+}
+
+.nextBtn:hover:not(:disabled) { background: #2563b8; }
+.nextBtn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* ── Empty / Loading (wizard-level) ── */
+
+.emptyData {
+  text-align: center;
+  padding: 24px 16px;
+  color: rgba(255, 255, 255, 0.25);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.loadingData {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  gap: 8px;
+  color: rgba(255, 255, 255, 0.3);
+  font-size: 12px;
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   3. WIZARD — Folder selector
+   ════════════════════════════════════════════════════════════════════════════ */
+
+.folderSelector {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.folderSelector:hover {
+  border-color: rgba(255, 255, 255, 0.15);
+  background: #13151a;
+}
+
+.folderSelectorActive {
+  border-color: #2d72d2;
+  background: rgba(45, 114, 210, 0.06);
+}
+
+.folderSelectorEmpty {
+  border-style: dashed;
+  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  padding: 18px 12px;
+  gap: 6px;
+}
+
+.folderIcon { width: 20px; height: 20px; flex-shrink: 0; }
+
+.folderInfo { flex: 1; min-width: 0; }
+
+.folderPath {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #d0d0d0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folderProject { font-size: 11px; color: rgba(255, 255, 255, 0.3); }
+
+.folderChange {
+  font-size: 11px;
+  font-weight: 600;
+  color: #2d72d2;
+  letter-spacing: 0.02em;
+}
+
+.folderEmptyText {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.folderEmptyHint { font-size: 11px; color: rgba(255, 255, 255, 0.18); }
+
+.folderPreview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  border-radius: 3px;
+  font-size: 11px;
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  color: rgba(255, 255, 255, 0.35);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   4. WIZARD — Type grid, Base model list, Review section
+   ════════════════════════════════════════════════════════════════════════════ */
+
+.typeGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+
+.typeCard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.typeCard:hover {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: #13151a;
+}
+
+.typeCardActive {
+  border-color: #2d72d2;
+  background: rgba(45, 114, 210, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(45, 114, 210, 0.2);
+}
+
+.typeCardTitle { font-size: 12px; font-weight: 600; color: #d0d0d0; }
+.typeCardDesc { font-size: 10.5px; color: rgba(255, 255, 255, 0.25); line-height: 1.4; }
+
+/* ── Base model list ── */
+
+.modelList { display: flex; flex-direction: column; gap: 3px; }
+
+.modelItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.modelItem:hover { border-color: rgba(255, 255, 255, 0.12); }
+
+.modelItemActive {
+  border-color: #2d72d2;
+  background: rgba(45, 114, 210, 0.06);
+}
+
+.modelItemName { font-size: 12.5px; font-weight: 500; color: #d0d0d0; }
+.modelItemMeta { font-size: 11px; color: rgba(255, 255, 255, 0.25); }
+
+.modelItemProvider {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.2);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* ── Review section ── */
+
+.reviewSection {
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.reviewRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 9px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.reviewRow:last-child { border-bottom: none; }
+.reviewLabel { font-size: 11.5px; color: rgba(255, 255, 255, 0.35); }
+.reviewValue { font-size: 12px; color: #d0d0d0; font-weight: 500; text-align: right; }
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   5. DATA SOURCE SELECTOR
+   ════════════════════════════════════════════════════════════════════════════ */
+
+.dsContainer { display: flex; flex-direction: column; gap: 0; }
+
+/* ── Tabs ── */
+
+.dsTabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.dsTab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.3);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.12s;
+  white-space: nowrap;
+}
+
+.dsTab:hover { color: rgba(255, 255, 255, 0.55); }
+.dsTabActive { color: #e0e0e0; border-bottom-color: #2d72d2; }
+.dsTabIcon { font-size: 12px; opacity: 0.6; }
+
+.dsTabBadge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #2d72d2;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ── Content ── */
+
+.dsContent { display: flex; flex-direction: column; gap: 0; }
+
+/* ── Search ── */
+
+.dsSearchBar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.dsSearchInput {
+  flex: 1;
+  background: none;
+  border: none;
+  outline: none;
+  color: #d0d0d0;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.dsSearchInput::placeholder { color: rgba(255, 255, 255, 0.18); }
+
+/* ── Status bar ── */
+
+.dsStatusBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.02);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.dsStatusHint { color: rgba(255, 255, 255, 0.2); font-style: italic; }
+
+/* ── Breadcrumb ── */
+
+.dsBreadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 12px;
+  font-size: 11px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.25);
+  flex-wrap: wrap;
+}
+
+.dsBreadcrumbLink { color: #2d72d2; cursor: pointer; }
+.dsBreadcrumbLink:hover { text-decoration: underline; }
+.dsBreadcrumbCurrent { color: rgba(255, 255, 255, 0.5); }
+.dsBreadcrumbSep { color: rgba(255, 255, 255, 0.12); }
+
+.dsBreadcrumbBack {
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.3);
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.dsBreadcrumbBack:hover {
+  color: rgba(255, 255, 255, 0.5);
+  border-color: rgba(255, 255, 255, 0.15);
+}
+
+/* ── List ── */
+
+.dsList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+/* ── Item ── */
+
+.dsItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.dsItem:hover { background: rgba(255, 255, 255, 0.03); }
+.dsItemActive { background: rgba(45, 114, 210, 0.06); }
+
+.dsItemIcon {
+  font-size: 14px;
+  width: 18px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.dsItemInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dsItemName {
+  font-size: 12px;
+  font-weight: 500;
+  color: #d0d0d0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsItemMeta { font-size: 10.5px; color: rgba(255, 255, 255, 0.22); }
+
+.dsBrowseBtn {
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  color: rgba(255, 255, 255, 0.2);
+  border-radius: 3px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.dsBrowseBtn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.5);
+}
+
+/* ── Loading / Empty ── */
+
+.dsLoading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  gap: 8px;
+  color: rgba(255, 255, 255, 0.25);
+  font-size: 11.5px;
+}
+
+.dsEmpty {
+  text-align: center;
+  padding: 24px 16px;
+  color: rgba(255, 255, 255, 0.2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* ── Summary ── */
+
+.dsSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(45, 114, 210, 0.06);
+  border-top: 1px solid rgba(45, 114, 210, 0.1);
+  border-radius: 0 0 3px 3px;
+}
+
+.dsSummaryCount {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.dsSummaryDetail { font-size: 11px; color: rgba(255, 255, 255, 0.25); }
+
+.dsSummaryClear {
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.3);
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.dsSummaryClear:hover {
+  color: rgba(255, 255, 255, 0.5);
+  border-color: rgba(255, 255, 255, 0.15);
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   6. PURPOSE CONFIGURATOR
+   ════════════════════════════════════════════════════════════════════════════ */
+
+.pcContainer { display: flex; flex-direction: column; gap: 12px; }
+
+/* ── Loading ── */
+
+.pcLoading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 28px 16px;
+}
+
+.pcLoadingText { display: flex; flex-direction: column; gap: 3px; }
+.pcLoadingTitle { font-size: 12.5px; font-weight: 500; color: rgba(255, 255, 255, 0.5); }
+.pcLoadingHint { font-size: 11px; color: rgba(255, 255, 255, 0.2); }
+
+/* ── Error ── */
+
+.pcError {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  background: rgba(239, 68, 68, 0.06);
+  border: 1px solid rgba(239, 68, 68, 0.12);
+  border-radius: 3px;
+}
+
+.pcErrorText { flex: 1; font-size: 12px; color: rgba(248, 113, 113, 0.8); }
+
+.pcRetryBtn {
+  padding: 4px 12px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #f87171;
+  background: none;
+  border: 1px solid rgba(248, 113, 113, 0.2);
+  border-radius: 3px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.pcRetryBtn:hover { background: rgba(248, 113, 113, 0.06); }
+
+/* ── Context bar ── */
+
+.pcContext {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(45, 114, 210, 0.04);
+  border: 1px solid rgba(45, 114, 210, 0.08);
+  border-radius: 3px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.pcContextIcon { color: #2d72d2; font-size: 13px; flex-shrink: 0; margin-top: 1px; }
+.pcContextText { flex: 1; }
+
+/* ── Data quality notes ── */
+
+.pcNotes { display: flex; flex-direction: column; gap: 4px; }
+
+.pcNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 10px;
+  background: rgba(251, 191, 36, 0.04);
+  border: 1px solid rgba(251, 191, 36, 0.08);
+  border-radius: 3px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.35);
+  line-height: 1.5;
+}
+
+.pcNoteIcon { color: #fbbf24; font-size: 11px; flex-shrink: 0; }
+
+/* ── Purpose cards ── */
+
+.pcList { display: flex; flex-direction: column; gap: 6px; }
+
+.pcCard {
+  background: #111317;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  overflow: hidden;
+  transition: border-color 0.12s;
+}
+
+.pcCard:hover { border-color: rgba(255, 255, 255, 0.1); }
+
+.pcCardSelected {
+  border-color: #2d72d2;
+  background: rgba(45, 114, 210, 0.04);
+}
+
+.pcHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.pcHeaderInfo { flex: 1; min-width: 0; }
+
+.pcTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #d0d0d0;
+  margin-bottom: 4px;
+}
+
+.pcMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pcTaskBadge {
+  padding: 1px 7px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #2d72d2;
+  background: rgba(45, 114, 210, 0.1);
+  border-radius: 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.pcConfidence { font-size: 10.5px; font-weight: 500; color: #52c48d; }
+.pcExamples { font-size: 10.5px; color: rgba(255, 255, 255, 0.2); }
+
+.pcExpandBtn {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.pcExpandBtn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.4);
+}
+
+/* ── Description ── */
+
+.pcDesc {
+  padding: 0 12px 10px 38px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.3);
+  line-height: 1.55;
+}
+
+/* ── Tags ── */
+
+.pcTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 12px 10px 38px;
+}
+
+.pcTag {
+  padding: 1px 7px;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 2px;
+}
+
+/* ── Expanded editor ── */
+
+.pcExpanded {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 12px 14px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(0, 0, 0, 0.15);
+  animation: expandIn 0.15s ease;
+}
+
+.pcEditField { display: flex; flex-direction: column; gap: 5px; }
+
+.pcEditFieldHeader {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pcEditLabel {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.35);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.pcEditHint { font-size: 10px; color: rgba(255, 255, 255, 0.15); font-style: italic; }
+
+.pcEditTextarea {
+  padding: 8px 10px;
+  background: #0d0f13;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  color: #c0c0c0;
+  font-size: 12px;
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.12s;
+}
+
+.pcEditTextarea:focus { border-color: #2d72d2; }
+
+/* ── Source chips ── */
+
+.pcSourceList { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.pcSourceChip {
+  padding: 2px 8px;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+}
+
+/* ── Purpose summary ── */
+
+.pcSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(45, 114, 210, 0.06);
+  border: 1px solid rgba(45, 114, 210, 0.1);
+  border-radius: 3px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.pcSummaryDetail { font-weight: 400; color: rgba(255, 255, 255, 0.25); }
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   7. PAIR GENERATION PROGRESS
+   ════════════════════════════════════════════════════════════════════════════ */
+
+.pgpCenter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40px 20px;
+  text-align: center;
+  gap: 14px;
+}
+
+/* ── Spinner ── */
+
+.pgpSpinner {
+  width: 40px;
+  height: 40px;
+  border: 3px solid rgba(255, 255, 255, 0.06);
+  border-top-color: #2d72d2;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+/* ── Title / Subtitle ── */
+
+.pgpTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: #e0e0e0;
+}
+
+.pgpSubtitle {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.35);
+  max-width: 360px;
+  line-height: 1.5;
+}
+
+/* ── Progress bar ── */
+
+.pgpProgressBar {
+  width: 100%;
+  max-width: 300px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.pgpProgressFill {
+  height: 100%;
+  background: #2d72d2;
+  border-radius: 2px;
+  transition: width 0.5s ease;
+}
+
+.pgpProgressLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.25);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Phase indicators ── */
+
+.pgpPhases {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 300px;
+  margin-top: 8px;
+}
+
+.pgpPhase {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.pgpPhaseDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.08);
+  transition: background 0.2s;
+}
+
+.pgpPhaseDotActive {
+  background: #2d72d2;
+  animation: pgpPulse 1.2s ease infinite;
+}
+
+.pgpPhaseDotDone {
+  background: #52c48d;
+}
+
+@keyframes pgpPulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(45, 114, 210, 0.3); }
+  50% { opacity: 0.6; box-shadow: 0 0 0 4px rgba(45, 114, 210, 0); }
+}
+
+.pgpPhaseLabel {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.2);
+  text-align: left;
+  flex: 1;
+  transition: color 0.15s;
+}
+
+.pgpPhaseLabelActive {
+  color: #e0e0e0;
+  font-weight: 500;
+}
+
+.pgpPhaseLabelDone {
+  color: #52c48d;
+}
+
+/* ── Success state ── */
+
+.pgpSuccessIcon {
+  width: 56px;
+  height: 56px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pgpSuccessCircleSvg {
+  position: absolute;
+}
+
+.pgpSuccessCircle {
+  animation: pgpCircleDraw 0.5s ease forwards;
+}
+
+@keyframes pgpCircleDraw {
+  to { stroke-dashoffset: 0; }
+}
+
+.pgpSuccessCheck {
+  opacity: 0;
+  animation: pgpCheckPop 0.3s ease 0.4s forwards;
+}
+
+@keyframes pgpCheckPop {
+  0% { opacity: 0; transform: scale(0.5); }
+  50% { opacity: 1; transform: scale(1.15); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+.pgpSuccessTitle {
+  font-size: 16px;
+  font-weight: 600;
+  color: #2d72d2;
+  margin-top: 12px;
+  opacity: 0;
+  animation: pgpFadeUp 0.3s ease 0.3s forwards;
+}
+
+@keyframes pgpFadeUp {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Success stats ── */
+
+.pgpSuccessStats {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  opacity: 0;
+  animation: pgpFadeUp 0.3s ease 0.6s forwards;
+}
+
+.pgpStat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0 20px;
+}
+
+.pgpStatValue {
+  font-size: 20px;
+  font-weight: 700;
+  color: #e0e0e0;
+  font-variant-numeric: tabular-nums;
+}
+
+.pgpStatLabel {
+  font-size: 10px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.25);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.pgpStatDivider {
+  width: 1px;
+  height: 28px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.pgpSuccessTime {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.18);
+  opacity: 0;
+  animation: pgpFadeUp 0.3s ease 0.8s forwards;
+}

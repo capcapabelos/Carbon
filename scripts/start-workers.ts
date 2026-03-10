@@ -2,6 +2,8 @@
 /**
  * Worker Process Launcher - UNIFIED
  *
+ * v8.0: Studio Workers — Digest + Training Pair Generation
+ *       Removed: Opportunity Evaluator, Orchestrator Batch, Cortex Pipeline (deprecated)
  * v7.0: Ciro Cognition Worker — single unified worker replaces consciousness-loop,
  *       action-executor, and intent-evolution (Deep Inhabitation paradigm)
  * v6.0: [DEPRECATED] Ciro Intelligence Workers (consciousness, actions, intent) — REMOVED
@@ -12,7 +14,6 @@
  * v4.2: Added Object Population Worker
  * v4.1: Added Entity Extraction Worker
  * v4.0: Added Reactive Computation Engine
- * v3.0: Added Cortex Pipeline Worker
  * v2.5: Added workerDb pool lifecycle
  */
 
@@ -57,16 +58,9 @@ import { default as startDriveWorker } from '../lib/workers/drive-worker';
 // INTELLIGENCE & SYSTEM WORKERS
 // ============================================================================
 import { createPersistenceWorker, shutdownPersistenceWorker } from '../lib/workers/persistence-worker';
-import { startDataIngestionWorker as createOpportunityWorker } from '../lib/workers/opportunity-worker';
-import { createBusinessProfileWorker } from '../lib/workers/business-profile-worker';
-import { startOrchestratorWorker } from '../lib/workers/orchestrator-worker';
-import { startWorkflowExecutionWorker } from '../lib/workers/execution-worker';
 import { startDataIngestionWorker } from '../lib/workers/data-ingestion-worker';
-
-// ============================================================================
-// CORTEX PIPELINE (v3.0)
-// ============================================================================
-import { default as startPipelineWorker, stopPipelineWorker } from '../lib/workers/pipeline-worker';
+import { startWorkflowExecutionWorker } from '../lib/workers/execution-worker';
+import { createBusinessProfileWorker } from '../lib/workers/business-profile-worker';
 
 // ============================================================================
 // ENTITY EXTRACTION (v4.1)
@@ -117,13 +111,25 @@ import {
 } from '../lib/workers/digital-twin';
 
 // ============================================================================
-// CIRO COGNITION (v7.0) — Unified thinking worker (replaces v6.0 trio)
-// FIX: renamed startCognitionWorker → startCognitionLoop, stopCognitionWorker → stopCognitionLoop
+// CIRO COGNITION (v7.0) — Unified thinking worker
 // ============================================================================
 import {
   startCognitionLoop,
   stopCognitionLoop,
 } from '../lib/workers/ciro-cognition';
+
+// ============================================================================
+// STUDIO WORKERS (v8.0) — Training data digest + pair generation
+// ============================================================================
+import {
+  startDigestWorker,
+  stopDigestWorker,
+} from '../lib/workers/studio/digest-worker';
+
+import {
+  startPairGenerationWorker,
+  stopPairGenerationWorker,
+} from '../lib/workers/studio/training-pair-worker';
 
 // ============================================================================
 // REACTIVE COMPUTATION ENGINE (v4.0)
@@ -179,9 +185,6 @@ const CONFIG = {
   ENABLE_NOTION_WORKER: process.env.ENABLE_NOTION_WORKER !== 'false',
   ENABLE_DRIVE_WORKER: process.env.ENABLE_DRIVE_WORKER !== 'false',
 
-  // Cortex Pipeline (ON by default)
-  ENABLE_PIPELINE: process.env.ENABLE_PIPELINE !== 'false',
-
   // Entity Extraction (ON by default)
   ENABLE_ENTITY_EXTRACTION: process.env.ENABLE_ENTITY_EXTRACTION !== 'false',
 
@@ -203,8 +206,12 @@ const CONFIG = {
   // Reactive Computation Engine (ON by default)
   ENABLE_REACTIVE: process.env.ENABLE_REACTIVE !== 'false',
 
-  // Ciro Cognition Worker (v7.0 — single unified worker, ON by default)
+  // Ciro Cognition Worker (v7.0)
   ENABLE_CIRO_COGNITION: process.env.ENABLE_CIRO_COGNITION !== 'false',
+
+  // Studio Workers (v8.0 — ON by default)
+  ENABLE_STUDIO_DIGEST: process.env.ENABLE_STUDIO_DIGEST !== 'false',
+  ENABLE_STUDIO_PAIRS: process.env.ENABLE_STUDIO_PAIRS !== 'false',
 
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
@@ -219,7 +226,6 @@ const workers: Worker[] = [];
 const pollingWorkers: any[] = [];
 const cloudApiWorkers: Worker[] = [];
 const oauthContentWorkers: Worker[] = [];
-let pipelineWorkerInstance: Worker | null = null;
 let entityExtractionWorkerInstance: Worker | null = null;
 let objectPopulationWorkerInstance: Worker | null = null;
 let networkerWorkerInstance: Worker | null = null;
@@ -228,13 +234,12 @@ let digitalTwinWorkerInstance: Worker | null = null;
 let cognitionLoopRunning = false;
 // let positionResolutionRunning = false; // no borrar
 let reactiveEngineRunning = false;
+let studioDigestWorkerInstance: Worker | null = null;
+let studioPairWorkerInstance: Worker | null = null;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
 // ── Cognition loop canvas registry ──
-// startCognitionLoop is per-canvas; here we start a system-level heartbeat
-// for all active canvases. The actual per-canvas loops are started from
-// canvas-graph.ts when a canvas is opened.
 const SYSTEM_CANVAS_ID = 'system';
 const SYSTEM_USER_ID = 'system';
 
@@ -307,20 +312,7 @@ async function startWorkers(): Promise<void> {
     console.log('\n🧠 Starting Intelligence Workers...');
     workers.push(createPersistenceWorker());
     workers.push(startDataIngestionWorker());
-    workers.push(createOpportunityWorker());
-    workers.push(startOrchestratorWorker());
     workers.push(startWorkflowExecutionWorker());
-
-    // ── CORTEX PIPELINE WORKER (v3.0) ──
-    if (CONFIG.ENABLE_PIPELINE) {
-      console.log('\n⚡ Starting Cortex Pipeline Worker...');
-      try {
-        pipelineWorkerInstance = startPipelineWorker();
-        workerLogger.info('Cortex Pipeline Worker started (AI-driven, event-reactive, Postgres LISTEN)');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, 'Failed to start Cortex Pipeline Worker');
-      }
-    }
 
     // ── ENTITY EXTRACTION WORKER (v4.1) ──
     if (CONFIG.ENABLE_ENTITY_EXTRACTION) {
@@ -390,9 +382,6 @@ async function startWorkers(): Promise<void> {
     }
 
     // ── 🧠 CIRO COGNITION WORKER (v7.0) ──
-    // FIX: startCognitionLoop is per-canvas (canvasId, userId, cadenceMs).
-    // At the system level we start it for the system canvas; per-canvas loops
-    // are kicked off individually from canvas-graph.ts on canvas open/activate.
     if (CONFIG.ENABLE_CIRO_COGNITION) {
       console.log('\n🧠 Starting Ciro Cognition Worker...');
       try {
@@ -401,6 +390,25 @@ async function startWorkers(): Promise<void> {
         workerLogger.info('Ciro Cognition Loop started (unified thinking: perception, hypotheses, investigations, proactive)');
       } catch (err: any) {
         workerLogger.error({ error: err.message }, 'Failed to start Ciro Cognition Loop');
+      }
+    }
+
+    // ── 🏋️ STUDIO WORKERS (v8.0) ──
+    console.log('\n🏋️  Starting Studio Workers...');
+    if (CONFIG.ENABLE_STUDIO_DIGEST) {
+      try {
+        studioDigestWorkerInstance = startDigestWorker();
+        workerLogger.info('Studio Digest Worker started (data analysis for purpose engine)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start Studio Digest Worker');
+      }
+    }
+    if (CONFIG.ENABLE_STUDIO_PAIRS) {
+      try {
+        studioPairWorkerInstance = startPairGenerationWorker();
+        workerLogger.info('Studio Training Pair Worker started (fine-tuning data generation)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start Studio Training Pair Worker');
       }
     }
 
@@ -422,18 +430,18 @@ async function startWorkers(): Promise<void> {
 
     // ── SUMMARY ──
     const totalWorkers = workers.length + pollingWorkers.length + cloudApiWorkers.length
-      + oauthContentWorkers.length + (pipelineWorkerInstance ? 1 : 0)
+      + oauthContentWorkers.length
       + (entityExtractionWorkerInstance ? 1 : 0) + (objectPopulationWorkerInstance ? 1 : 0)
       // + (positionResolutionRunning ? 1 : 0) // no borrar
       + (networkerWorkerInstance ? 1 : 0)
       + (neo4jSyncWorkerInstance ? 1 : 0) + (digitalTwinWorkerInstance ? 1 : 0)
       + (cognitionLoopRunning ? 1 : 0)
-      + (reactiveEngineRunning ? 1 : 0);
+      + (reactiveEngineRunning ? 1 : 0)
+      + (studioDigestWorkerInstance ? 1 : 0) + (studioPairWorkerInstance ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
       cloudApiWorkers: cloudApiWorkers.length, oauthContentWorkers: oauthContentWorkers.length,
-      pipelineWorker: pipelineWorkerInstance ? 1 : 0,
       entityExtraction: entityExtractionWorkerInstance ? 1 : 0,
       objectPopulation: objectPopulationWorkerInstance ? 1 : 0,
       // positionResolution: positionResolutionRunning ? 1 : 0, // no borrar
@@ -442,6 +450,8 @@ async function startWorkers(): Promise<void> {
       digitalTwin: digitalTwinWorkerInstance ? 1 : 0,
       ciroCognition: cognitionLoopRunning ? 1 : 0,
       reactiveEngine: reactiveEngineRunning ? 1 : 0,
+      studioDigest: studioDigestWorkerInstance ? 1 : 0,
+      studioPairs: studioPairWorkerInstance ? 1 : 0,
       total: totalWorkers,
     }, 'All workers started successfully');
 
@@ -450,7 +460,6 @@ async function startWorkers(): Promise<void> {
         workerLogger.info({
           webhook: workers.length, polling: pollingWorkers.length,
           cloudApi: cloudApiWorkers.length, oauthContent: oauthContentWorkers.length,
-          pipeline: pipelineWorkerInstance ? 'active' : 'disabled',
           entityExtraction: entityExtractionWorkerInstance ? 'active' : 'disabled',
           objectPopulation: objectPopulationWorkerInstance ? 'active' : 'disabled',
           // positionResolution: positionResolutionRunning ? 'active' : 'disabled', // no borrar
@@ -459,6 +468,8 @@ async function startWorkers(): Promise<void> {
           digitalTwin: digitalTwinWorkerInstance ? 'active' : 'disabled',
           ciroCognition: cognitionLoopRunning ? 'active' : 'disabled',
           reactive: reactiveEngineRunning ? 'active' : 'disabled',
+          studioDigest: studioDigestWorkerInstance ? 'active' : 'disabled',
+          studioPairs: studioPairWorkerInstance ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, 'Workers heartbeat');
       }, CONFIG.STATUS_CHECK_INTERVAL_MS);
@@ -491,12 +502,25 @@ async function shutdown(): Promise<void> {
     }
 
     // Ciro Cognition Loop (v7.0)
-    // FIX: stopCognitionLoop is synchronous and takes canvasId (no Worker instance)
     if (cognitionLoopRunning) {
       workerLogger.info('Shutting down Ciro Cognition Loop...');
       stopCognitionLoop(SYSTEM_CANVAS_ID);
       cognitionLoopRunning = false;
       workerLogger.info('Ciro Cognition Loop stopped');
+    }
+
+    // Studio Workers (v8.0)
+    if (studioDigestWorkerInstance) {
+      workerLogger.info('Shutting down Studio Digest Worker...');
+      await stopDigestWorker();
+      studioDigestWorkerInstance = null;
+      workerLogger.info('Studio Digest Worker stopped');
+    }
+    if (studioPairWorkerInstance) {
+      workerLogger.info('Shutting down Studio Training Pair Worker...');
+      await stopPairGenerationWorker();
+      studioPairWorkerInstance = null;
+      workerLogger.info('Studio Training Pair Worker stopped');
     }
 
     // Digital Twin Worker (v5.1)
@@ -530,14 +554,6 @@ async function shutdown(): Promise<void> {
     //   positionResolutionRunning = false; // no borrar
     //   workerLogger.info('Position Resolution Worker stopped'); // no borrar
     // } // no borrar
-
-    // Cortex Pipeline Worker (v3.0)
-    if (pipelineWorkerInstance) {
-      workerLogger.info('Shutting down Cortex Pipeline Worker...');
-      await stopPipelineWorker(pipelineWorkerInstance);
-      pipelineWorkerInstance = null;
-      workerLogger.info('Cortex Pipeline Worker stopped');
-    }
 
     // Entity Extraction Worker (v4.1)
     if (entityExtractionWorkerInstance) {
@@ -609,7 +625,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v7.0');
+console.log('🚀 Starting StorelyAI Worker Cluster v8.0');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -632,18 +648,17 @@ console.log(`   - Notion:     ${CONFIG.ENABLE_NOTION_WORKER ? '✅' : '❌'}`);
 console.log(`   - Drive:      ${CONFIG.ENABLE_DRIVE_WORKER ? '✅' : '❌'}`);
 console.log('\nIntelligence:');
 console.log('   - Data Ingestion (Palantir)');
-console.log('   - Opportunity Evaluator');
-console.log('   - Orchestrator Batch');
 console.log('   - Workflow Execution');
-console.log(`\n🧠 Cortex Pipeline:     ${CONFIG.ENABLE_PIPELINE ? '✅ (AI-driven, event-reactive)' : '❌'}`);
-console.log(`🔬 Entity Extraction:   ${CONFIG.ENABLE_ENTITY_EXTRACTION ? '✅ (semantic model auto-detect)' : '❌'}`);
+console.log(`\n🔬 Entity Extraction:   ${CONFIG.ENABLE_ENTITY_EXTRACTION ? '✅ (semantic model auto-detect)' : '❌'}`);
 console.log(`🏭 Object Population:   ${CONFIG.ENABLE_OBJECT_POPULATION ? '✅ (instance extraction)' : '❌'}`);
 // console.log(`📡 Position Resolution: ${CONFIG.ENABLE_POSITION_RESOLUTION ? '✅' : '❌'}`); // no borrar
 console.log(`🕸️  Networker:           ${CONFIG.ENABLE_NETWORKER ? '✅ (per-type neural net)' : '❌'}`);
 console.log(`🔵 Neo4j Sync:          ${CONFIG.ENABLE_NEO4J_SYNC ? '✅ (graph materialization)' : '❌ (NEO4J_URI not set)'}`);
 console.log(`🧬 Digital Twin:        ${CONFIG.ENABLE_DIGITAL_TWIN ? '✅ (neural graph architect)' : '❌ (NEO4J_URI not set)'}`);
 console.log(`🔄 Reactive Engine:     ${CONFIG.ENABLE_REACTIVE ? '✅ (computed properties, cascading)' : '❌'}`);
-console.log(`\n🧠 Ciro Cognition:      ${CONFIG.ENABLE_CIRO_COGNITION ? '✅ (unified thinking: perception, hypotheses, investigations, proactive)' : '❌'}`);
+console.log(`\n🧠 Ciro Cognition:      ${CONFIG.ENABLE_CIRO_COGNITION ? '✅ (unified thinking)' : '❌'}`);
+console.log(`\n🏋️  Studio Digest:       ${CONFIG.ENABLE_STUDIO_DIGEST ? '✅ (data analysis for purpose engine)' : '❌'}`);
+console.log(`🏋️  Studio Pairs:        ${CONFIG.ENABLE_STUDIO_PAIRS ? '✅ (training pair generation)' : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');
 console.log(`\n⏰ Polling Scheduler: ${CONFIG.ENABLE_POLLING_SCHEDULER ? '✅' : '❌'}`);
