@@ -1,6 +1,11 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/ai/twin-scaffolder.ts — Twin Knowledge Scaffold Engine v2.0
+// lib/ai/twin-scaffolder.ts — Twin Knowledge Scaffold Engine v3.0
 // ═══════════════════════════════════════════════════════════════════
+//
+// v3.0: Geo Map visualizations — point_map, choropleth, geo_heatmap.
+//       Reads :Object nodes with location spatial index from Neo4j.
+//       New MapSpecData interface, map builders, enrichWithContent
+//       injections for entity profiles, overview, community, population.
 //
 // v2.0: Advanced chart types — dual_axis, waterfall, heatmap,
 //       histogram, bubble. New builders for connection strength,
@@ -82,11 +87,12 @@ export interface TwinSnippetMeta {
 }
 
 /** A renderable content section within a snippet.
- *  v1.1: Added 'chart' type with chartSpec field for interactive Recharts visualizations. */
+ *  v1.1: Added 'chart' type with chartSpec field for interactive Recharts visualizations.
+ *  v3.0: Added 'map' type with mapSpec field for geographic visualizations. */
 export interface ContentSection {
   id: string;
   title: string;
-  type: 'prose' | 'keyvalue' | 'list' | 'table' | 'diagram' | 'chart';
+  type: 'prose' | 'keyvalue' | 'list' | 'table' | 'diagram' | 'chart' | 'map';
   body: string;
   items?: string[];
   rows?: Array<{ key: string; value: string }>;
@@ -96,6 +102,8 @@ export interface ContentSection {
   /** For type='chart': the full ChartSpec that ChartRenderer expects.
    *  Stored as JSON in Supabase, parsed by SectionRenderer in TwinKnowledgeView. */
   chartSpec?: ChartSpecData;
+  /** v3.0: For type='map': the full MapSpec that MapRenderer expects. */
+  mapSpec?: MapSpecData;
 }
 
 /** Mirrors the ChartSpec interface from ChartRenderer.tsx.
@@ -145,6 +153,48 @@ interface ChartSpecData {
     medianKey?: string;
     q3Key?: string;
     maxKey?: string;
+  };
+}
+
+interface MapSpecData {
+  type: 'point_map' | 'choropleth' | 'geo_heatmap';
+  title?: string;
+  subtitle?: string;
+  points?: Array<{
+    id: string;
+    name: string;
+    lat: number;
+    lng: number;
+    value?: number;
+    category?: string;
+    color?: string;
+    size?: number;
+    properties?: Record<string, unknown>;
+  }>;
+  choropleth?: {
+    level?: 'country' | 'state';
+    regionKey?: string;
+    valueLabel?: string;
+    regions: Array<{ name: string; value: number; code?: string }>;
+    colorRange?: [string, string];
+  };
+  config?: {
+    height?: number;
+    colorField?: string;
+    sizeField?: string;
+    colorRange?: [string, string];
+    sizeRange?: [number, number];
+    showLegend?: boolean;
+    clustering?: boolean;
+    globe?: boolean;
+    zoom?: number;
+    heatmapRadius?: number;
+    heatmapIntensity?: number;
+  };
+  legend?: {
+    title: string;
+    items?: Array<{ label: string; color: string; count?: number }>;
+    gradient?: { label: string; min: number; max: number; colorRange: [string, string] };
   };
 }
 
@@ -263,6 +313,17 @@ interface TwinVitals {
   synthesis: string | null;
 }
 
+/** v3.0: A locatable object with coordinates from Neo4j spatial index */
+interface TwinLocatableObject {
+  id: string;
+  name: string;
+  objectTypeId: string;
+  objectTypeName: string;
+  lat: number;
+  lng: number;
+  propertiesJson: string | null;
+}
+
 interface TwinIntelligence {
   vitals: TwinVitals;
   types: TwinType[];
@@ -271,6 +332,8 @@ interface TwinIntelligence {
   connections: TwinConnection[];
   communities: TwinCommunity[];
   criticalPath: Array<{ from: string; to: string }>;
+  /** v3.0: All objects with geo coordinates */
+  locatableObjects: TwinLocatableObject[];
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -308,6 +371,15 @@ const SC = {
   flow: '#06b6d4',
   action: '#eab308',
 } as const;
+
+/** v3.0: Color palette for entity types on multi-type maps */
+const GEO_TYPE_COLORS = [
+  '#4B83F0', '#34D399', '#F59E0B', '#EF4444', '#8B5CF6',
+  '#EC4899', '#06B6D4', '#F97316', '#14B8A6', '#A78BFA',
+];
+
+/** v3.0: Max objects per map spec (avoid huge JSON in Supabase) */
+const MAX_MAP_POINTS = 500;
 
 function healthColor(score: number): string {
   if (score < 0.4) return SC.risk;
@@ -734,9 +806,284 @@ function buildCommunityHeatmap(comm: TwinCommunity, types: TwinType[]): ChartSpe
   };
 }
 
+// ════════════════════════════════════════════════════════════════
+// MAP BUILDERS — v3.0: Neo4j :Object nodes → MapSpec
+// ════════════════════════════════════════════════════════════════
+
+/** v3.0: Ecosystem point map — all locatable objects, colored by type */
+function buildEcosystemPointMap(locatable: TwinLocatableObject[], types: TwinType[]): MapSpecData | null {
+  if (locatable.length < 2) return null;
+  const typeColorMap = new Map<string, string>();
+  const typeNames = [...new Set(locatable.map(o => o.objectTypeName))];
+  typeNames.forEach((name, i) => typeColorMap.set(name, GEO_TYPE_COLORS[i % GEO_TYPE_COLORS.length]));
+  const sampled = locatable.length > MAX_MAP_POINTS ? sampleObjects(locatable, MAX_MAP_POINTS) : locatable;
+  const points = sampled.map(o => {
+    const props = safeParse(o.propertiesJson, {});
+    return { id: o.id, name: o.name, lat: o.lat, lng: o.lng, category: o.objectTypeName, color: typeColorMap.get(o.objectTypeName), properties: extractDisplayProps(props) };
+  });
+  const legendItems = typeNames.map(name => ({ label: name, color: typeColorMap.get(name) || '#4B83F0', count: locatable.filter(o => o.objectTypeName === name).length }));
+  return { type: 'point_map', title: 'Entity Locations', subtitle: `${locatable.length} locatable entities across ${typeNames.length} types`, points, config: { showLegend: true, globe: typeNames.length > 1 }, legend: { title: 'Entity Types', items: legendItems } };
+}
+
+/** v3.1: Enhanced entity point map — auto-detects numeric fields for bubble size
+ *  and continuous color gradient (like Databricks bubble maps), plus category coloring.
+ *  Produces Databricks-style maps: size = one metric, color = another or category. */
+function buildEntityPointMap(t: TwinType, objects: TwinLocatableObject[], segments?: TwinSegment[]): MapSpecData | null {
+  if (objects.length < 2) return null;
+  const sampled = objects.length > MAX_MAP_POINTS ? sampleObjects(objects, MAX_MAP_POINTS) : objects;
+
+  // ── Auto-detect fields from propertiesJson ──
+  const sampleProps = sampled.slice(0, 30).map(o => safeParse(o.propertiesJson, {}));
+
+  // Detect numeric fields (candidates for size/color gradient)
+  const numericKeys = ['price', 'amount', 'revenue', 'total', 'count', 'score', 'value', 'size', 'quantity', 'cost', 'balance', 'weight', 'rating', 'salary', 'budget', 'sales', 'income', 'population', 'area', 'volume'];
+  let sizeField: string | null = null;
+  let valueField: string | null = null;
+  const detectedNumericFields: string[] = [];
+
+  for (const props of sampleProps) {
+    for (const [key, val] of Object.entries(props)) {
+      if (typeof val === 'number' && val > 0 && !key.toLowerCase().includes('latitude') && !key.toLowerCase().includes('longitude') && !key.toLowerCase().includes('id')) {
+        if (!detectedNumericFields.includes(key)) detectedNumericFields.push(key);
+      }
+    }
+  }
+
+  // Prioritize well-known numeric field names, then use first detected
+  for (const candidate of numericKeys) {
+    const match = detectedNumericFields.find(k => k.toLowerCase().includes(candidate));
+    if (match && !sizeField) { sizeField = match; continue; }
+    if (match && !valueField) { valueField = match; break; }
+  }
+  if (!sizeField && detectedNumericFields.length > 0) sizeField = detectedNumericFields[0];
+  if (!valueField && detectedNumericFields.length > 1) valueField = detectedNumericFields[1];
+
+  // Detect category field (string with 2-20 unique values)
+  let colorCategory: string | null = null;
+  const categoryKeys = ['category', 'type', 'status', 'segment', 'class', 'group', 'region', 'country', 'state', 'sector', 'industry', 'tier', 'plan', 'stage'];
+  const firstProps = sampleProps[0] || {};
+  for (const key of categoryKeys) {
+    const actualKey = Object.keys(firstProps).find(k => k.toLowerCase() === key || k.toLowerCase().includes(key));
+    if (actualKey && typeof firstProps[actualKey] === 'string') {
+      const vals = new Set(sampleProps.map(p => p[actualKey]).filter(Boolean));
+      if (vals.size >= 2 && vals.size <= 20) { colorCategory = actualKey; break; }
+    }
+  }
+
+  // ── Build points with size, value, category ──
+  const points = sampled.map(o => {
+    const props = safeParse(o.propertiesJson, {});
+    const point: any = {
+      id: o.id, name: o.name, lat: o.lat, lng: o.lng,
+      properties: extractDisplayProps(props),
+    };
+    if (sizeField && typeof props[sizeField] === 'number') {
+      point.value = props[sizeField];
+    }
+    if (colorCategory) {
+      point.category = String(props[colorCategory] || '');
+    }
+    return point;
+  });
+
+  // ── Build legend and config ──
+  let legend: MapSpecData['legend'] = undefined;
+  const config: MapSpecData['config'] = { showLegend: true };
+
+  if (sizeField) {
+    const vals = points.map((p: any) => p.value).filter((v: any) => typeof v === 'number' && v > 0);
+    if (vals.length > 0) {
+      config.sizeField = sizeField;
+      config.sizeRange = [5, 32];
+    }
+  }
+
+  if (colorCategory) {
+    // Category coloring (discrete)
+    const cats = new Map<string, number>();
+    for (const p of points) { if (p.category) cats.set(p.category, (cats.get(p.category) || 0) + 1); }
+    const items = [...cats.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([label, count], i) => ({
+      label, count, color: GEO_TYPE_COLORS[i % GEO_TYPE_COLORS.length],
+    }));
+    legend = { title: colorCategory.replace(/_/g, ' '), items };
+    const colorMap = new Map(items.map(it => [it.label, it.color]));
+    for (const p of points) { if (p.category && colorMap.has(p.category)) p.color = colorMap.get(p.category); }
+  } else if (valueField && !sizeField) {
+    // Continuous color gradient (no category available)
+    config.colorField = valueField;
+    config.colorRange = ['#3B82F6', '#EF4444'];
+    const vals = points.map((p: any) => {
+      const props = safeParse(sampled.find(o => o.id === p.id)?.propertiesJson, {});
+      const v = typeof props[valueField!] === 'number' ? props[valueField!] : 0;
+      p.value = v;
+      return v;
+    }).filter(v => v > 0);
+    if (vals.length > 0) {
+      legend = { title: valueField.replace(/_/g, ' '), gradient: { label: valueField.replace(/_/g, ' '), min: Math.min(...vals), max: Math.max(...vals), colorRange: ['#3B82F6', '#EF4444'] } };
+    }
+  }
+
+  // ── Build subtitle ──
+  const subtitleParts = [`${objects.length} ${t.pluralName || t.name}`];
+  if (sizeField) subtitleParts.push(`size = ${sizeField.replace(/_/g, ' ')}`);
+  if (colorCategory) subtitleParts.push(`color = ${colorCategory.replace(/_/g, ' ')}`);
+  else if (valueField && !sizeField) subtitleParts.push(`color = ${valueField.replace(/_/g, ' ')}`);
+
+  return {
+    type: 'point_map',
+    title: `${t.name} — Geographic Distribution`,
+    subtitle: subtitleParts.join(' · '),
+    points,
+    config,
+    legend,
+  };
+}
+
+/** v3.0: Geo density heatmap */
+function buildGeoHeatmap(objects: TwinLocatableObject[], title: string, subtitle: string): MapSpecData | null {
+  if (objects.length < 5) return null;
+  const points = objects.slice(0, MAX_MAP_POINTS).map(o => ({ id: o.id, name: o.name, lat: o.lat, lng: o.lng, value: 1 }));
+  return { type: 'geo_heatmap', title, subtitle, points, config: { heatmapRadius: Math.max(15, Math.min(40, 300 / Math.sqrt(objects.length))) }, legend: { title: 'Concentration' } };
+}
+
+/** v3.1: Enhanced choropleth — aggregates a numeric field per region (sum/avg),
+ *  falls back to count if no numeric field found. Like Databricks choropleth. */
+function buildChoroplethByRegion(objects: TwinLocatableObject[], regionField: string, title: string, subtitle: string): MapSpecData | null {
+  // Detect best numeric field to aggregate
+  const sampleProps = objects.slice(0, 30).map(o => safeParse(o.propertiesJson, {}));
+  let aggregateField: string | null = null;
+  const numericCandidates = ['revenue', 'amount', 'total', 'price', 'sales', 'value', 'count', 'score', 'population', 'balance', 'income', 'budget', 'cost'];
+  for (const candidate of numericCandidates) {
+    const match = Object.keys(sampleProps[0] || {}).find(k => k.toLowerCase().includes(candidate));
+    if (match && sampleProps.filter(p => typeof p[match] === 'number').length >= sampleProps.length * 0.3) {
+      aggregateField = match;
+      break;
+    }
+  }
+
+  // Aggregate by region
+  const regionData = new Map<string, { sum: number; count: number }>();
+  for (const o of objects) {
+    const props = safeParse(o.propertiesJson, {});
+    const region = props[regionField];
+    if (!region || typeof region !== 'string') continue;
+    if (!regionData.has(region)) regionData.set(region, { sum: 0, count: 0 });
+    const entry = regionData.get(region)!;
+    entry.count++;
+    if (aggregateField && typeof props[aggregateField] === 'number') {
+      entry.sum += props[aggregateField];
+    }
+  }
+
+  if (regionData.size < 2) return null;
+
+  const useSum = aggregateField && [...regionData.values()].some(v => v.sum > 0);
+  const valueLabel = useSum ? `Total ${aggregateField!.replace(/_/g, ' ')}` : 'Objects';
+  const regions = [...regionData.entries()]
+    .map(([name, data]) => ({ name, value: useSum ? Math.round(data.sum) : data.count }))
+    .sort((a, b) => b.value - a.value);
+
+  return {
+    type: 'choropleth',
+    title: useSum ? `${title} — ${valueLabel}` : title,
+    subtitle: `${regions.length} regions · ${useSum ? 'aggregated by ' + aggregateField!.replace(/_/g, ' ') : subtitle}`,
+    choropleth: { level: 'country', valueLabel, regions, colorRange: ['#1e293b', '#4B83F0'] },
+    config: { showLegend: true },
+  };
+}
+
+/** v3.0: Community geo map — members' objects colored by type */
+function buildCommunityGeoMap(comm: TwinCommunity, locatable: TwinLocatableObject[]): MapSpecData | null {
+  const memberObjs = locatable.filter(o => comm.memberNames.includes(o.objectTypeName));
+  if (memberObjs.length < 3) return null;
+  const typeColorMap = new Map<string, string>();
+  comm.memberNames.forEach((name, i) => typeColorMap.set(name, GEO_TYPE_COLORS[i % GEO_TYPE_COLORS.length]));
+  const sampled = memberObjs.length > MAX_MAP_POINTS ? sampleObjects(memberObjs, MAX_MAP_POINTS) : memberObjs;
+  const points = sampled.map(o => ({ id: o.id, name: o.name, lat: o.lat, lng: o.lng, category: o.objectTypeName, color: typeColorMap.get(o.objectTypeName), properties: extractDisplayProps(safeParse(o.propertiesJson, {})) }));
+  return { type: 'point_map', title: 'Community Geographic Spread', subtitle: `${memberObjs.length} locatable objects across ${comm.memberNames.length} types`, points, config: { showLegend: true }, legend: { title: 'Community Members', items: comm.memberNames.map((name, i) => ({ label: name, color: GEO_TYPE_COLORS[i % GEO_TYPE_COLORS.length], count: memberObjs.filter(o => o.objectTypeName === name).length })).filter(it => it.count > 0) } };
+}
+
+/** v3.1: Relationship geo map — plots objects from two connected types on the same map
+ *  showing geographic overlap/separation between related entity types.
+ *  Useful for visualizing patterns like "customers near warehouses" or "deals by office". */
+function buildRelationshipGeoMap(
+  conn: TwinConnection, locatable: TwinLocatableObject[], types: TwinType[],
+): MapSpecData | null {
+  const fromObjs = locatable.filter(o => o.objectTypeName === conn.fromName);
+  const toObjs = locatable.filter(o => o.objectTypeName === conn.toName);
+  if (fromObjs.length < 2 && toObjs.length < 2) return null;
+  if (fromObjs.length + toObjs.length < 4) return null;
+
+  const allObjs = [...fromObjs, ...toObjs];
+  const sampled = allObjs.length > MAX_MAP_POINTS ? sampleObjects(allObjs, MAX_MAP_POINTS) : allObjs;
+
+  const fromColor = GEO_TYPE_COLORS[0];
+  const toColor = GEO_TYPE_COLORS[1];
+
+  const points = sampled.map(o => ({
+    id: o.id, name: o.name, lat: o.lat, lng: o.lng,
+    category: o.objectTypeName,
+    color: o.objectTypeName === conn.fromName ? fromColor : toColor,
+    properties: extractDisplayProps(safeParse(o.propertiesJson, {})),
+  }));
+
+  return {
+    type: 'point_map',
+    title: `${conn.fromName} ↔ ${conn.toName} — Geographic Overlap`,
+    subtitle: `${fromObjs.length} ${conn.fromName} + ${toObjs.length} ${conn.toName} · ${conn.relType.replace(/_/g, ' ')}`,
+    points,
+    config: { showLegend: true },
+    legend: {
+      title: 'Entity Types',
+      items: [
+        { label: conn.fromName, color: fromColor, count: fromObjs.length },
+        { label: conn.toName, color: toColor, count: toObjs.length },
+      ].filter(it => it.count > 0),
+    },
+  };
+}
+
+/** v3.0: Helper — sample objects evenly */
+function sampleObjects(objects: TwinLocatableObject[], target: number): TwinLocatableObject[] {
+  if (objects.length <= target) return objects;
+  const first = objects.slice(0, Math.floor(target * 0.3));
+  const last = objects.slice(-Math.floor(target * 0.1));
+  const middleTarget = target - first.length - last.length;
+  const middle: TwinLocatableObject[] = [];
+  const step = Math.max(1, Math.floor((objects.length - first.length - last.length) / middleTarget));
+  for (let i = first.length; i < objects.length - last.length && middle.length < middleTarget; i += step) middle.push(objects[i]);
+  return [...first, ...middle, ...last];
+}
+
+/** v3.0: Helper — extract clean display properties */
+function extractDisplayProps(props: Record<string, any>): Record<string, unknown> {
+  const skip = new Set(['geo_latitude', 'geo_longitude', '_geo', '_display', 'id', 'object_type_id', 'user_id', 'created_at', 'updated_at', 'extraction_id', 'primary_key']);
+  const result: Record<string, unknown> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(props)) { if (skip.has(k.toLowerCase()) || v == null || v === '' || typeof v === 'object') continue; result[k] = v; count++; if (count >= 6) break; }
+  return result;
+}
+
+/** v3.0: Helper — detect region field for choropleth */
+function detectRegionField(objects: TwinLocatableObject[]): string | null {
+  const candidates = ['country', 'state', 'region', 'province', 'territory', 'nation', 'pais', 'estado', 'continent'];
+  const sample = objects.slice(0, 50);
+  for (const field of candidates) {
+    let hits = 0;
+    for (const o of sample) { const props = safeParse(o.propertiesJson, {}); const key = Object.keys(props).find(k => k.toLowerCase() === field); if (key && props[key] && typeof props[key] === 'string') hits++; }
+    if (hits >= sample.length * 0.3) { const props = safeParse(sample[0].propertiesJson, {}); return Object.keys(props).find(k => k.toLowerCase() === field) || field; }
+  }
+  return null;
+}
+
 /** Helper to create a ContentSection of type 'chart' */
 function chartSection(id: string, title: string, spec: ChartSpecData): ContentSection {
   return { id, title, type: 'chart', body: '', chartSpec: spec };
+}
+
+/** v3.0: Helper to create a ContentSection of type 'map' */
+function mapSection(id: string, title: string, spec: MapSpecData): ContentSection {
+  return { id, title, type: 'map', body: '', mapSpec: spec };
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -842,6 +1189,7 @@ export async function scaffoldTwinKnowledge(
     folders: result.foldersCreated + result.foldersUpdated,
     snippets: result.snippetsCreated + result.snippetsUpdated,
     stale: result.itemsMarkedStale,
+    locatableObjects: intel.locatableObjects.length,
     durationMs: Date.now() - t0,
   }, '📁 [TwinScaffold] Knowledge structure synced');
 
@@ -941,6 +1289,52 @@ async function buildTwinIntelligence(userId: string): Promise<TwinIntelligence> 
     { userId }, 'READ',
   );
 
+  // ── v3.0: Load locatable objects from Neo4j spatial index ──
+  // Strategy: primary query uses spatial `o.location`, fallback parses propertiesJson
+  let locatableRaw: any[] = [];
+  try {
+    locatableRaw = await neo4jQuery<any>(
+      `MATCH (o:Object {userId: $userId})
+       WHERE o.location IS NOT NULL
+       MATCH (ot:ObjectType {id: o.objectTypeId, userId: $userId})
+       RETURN o.id AS id, o.name AS name,
+              o.objectTypeId AS objectTypeId, ot.name AS objectTypeName,
+              o.location.latitude AS lat, o.location.longitude AS lng,
+              o.propertiesJson AS propertiesJson
+       ORDER BY ot.name, o.name
+       LIMIT 5000`,
+      { userId }, 'READ',
+    );
+  } catch (err) {
+    logger.warn({ userId, err }, '📁 [TwinScaffold] Spatial index query failed — trying propertiesJson fallback');
+  }
+
+  // v3.0 fix: Fallback — if spatial index returned 0, search propertiesJson for geo fields
+  if (locatableRaw.length === 0) {
+    try {
+      locatableRaw = await neo4jQuery<any>(
+        `MATCH (o:Object {userId: $userId})
+         WHERE o.propertiesJson CONTAINS 'geo_latitude'
+            OR o.propertiesJson CONTAINS '"latitude"'
+            OR o.propertiesJson CONTAINS '"lat"'
+         MATCH (ot:ObjectType {id: o.objectTypeId, userId: $userId})
+         RETURN o.id AS id, o.name AS name,
+                o.objectTypeId AS objectTypeId, ot.name AS objectTypeName,
+                0.0 AS lat, 0.0 AS lng,
+                o.propertiesJson AS propertiesJson
+         ORDER BY ot.name, o.name
+         LIMIT 5000`,
+        { userId }, 'READ',
+      );
+      if (locatableRaw.length > 0) {
+        logger.info({ userId, count: locatableRaw.length }, '🌍 [TwinScaffold] Locatable objects found via propertiesJson fallback');
+      }
+    } catch (err) {
+      logger.warn({ userId, err }, '📁 [TwinScaffold] propertiesJson fallback query also failed — continuing without geo');
+    }
+  }
+  logger.info({ userId, locatable: locatableRaw.length }, '🌍 [TwinScaffold] Locatable objects loaded');
+
   return {
     vitals: {
       typeCount: num(v.typeCount), totalObjects: num(v.totalObjects),
@@ -984,6 +1378,27 @@ async function buildTwinIntelligence(userId: string): Promise<TwinIntelligence> 
       avgHealth: num(c.avgHealth), totalObjects: num(c.totalObjects),
     })),
     criticalPath: critPathRaw.map((p: any) => ({ from: p.from, to: p.to })),
+    locatableObjects: locatableRaw.map((o: any) => {
+      let lat = num(o.lat);
+      let lng = num(o.lng);
+
+      // v3.0 fix: If lat/lng are 0 (fallback query or missing spatial), parse from propertiesJson
+      if (lat === 0 && lng === 0 && o.propertiesJson) {
+        const props = safeParse(o.propertiesJson, null);
+        if (props) {
+          lat = num(props.geo_latitude ?? props.latitude ?? props.lat ?? 0);
+          lng = num(props.geo_longitude ?? props.longitude ?? props.lng ?? props.lon ?? 0);
+        }
+      }
+
+      return {
+        id: o.id, name: o.name || '',
+        objectTypeId: o.objectTypeId, objectTypeName: o.objectTypeName || '',
+        lat, lng,
+        propertiesJson: o.propertiesJson || null,
+      };
+    // v3.0 fix: Validate non-zero AND within valid geographic range
+    }).filter(o => o.lat !== 0 && o.lng !== 0 && o.lat >= -90 && o.lat <= 90 && o.lng >= -180 && o.lng <= 180),
   };
 }
 
@@ -1491,14 +1906,15 @@ function generateEcosystemDiagram(intel: TwinIntelligence): string {
   const { types, connections, communities, segments, anomalies } = intel;
   if (types.length === 0) return '';
   const safe = (n: string) => n.replace(/[^a-zA-Z0-9_]/g, '_');
+  const safeLabel = (n: string) => n.replace(/["[\]{}()<>#&|]/g, '').replace(/\\/g, '').trim();
   const lines: string[] = ['graph TB'];
   lines.push('  classDef core fill:#3b82f6,stroke:#2563eb,color:#fff,stroke-width:2px');
   lines.push('  classDef healthy fill:#059669,stroke:#047857,color:#fff');
   lines.push('  classDef moderate fill:#d97706,stroke:#b45309,color:#fff');
   lines.push('  classDef degraded fill:#dc2626,stroke:#b91c1c,color:#fff');
   lines.push('  classDef potential fill:#6366f1,stroke:#4f46e5,color:#fff,stroke-dasharray:5 5');
-  lines.push('  classDef segment fill:#0f172a20,stroke:#475569,color:#cbd5e1');
-  lines.push('  classDef anomaly fill:#ef444420,stroke:#ef4444,color:#ef4444');
+  lines.push('  classDef segment fill:rgba(15,23,42,0.13),stroke:#475569,color:#cbd5e1');
+  lines.push('  classDef anomalyStyle fill:rgba(239,68,68,0.13),stroke:#ef4444,color:#ef4444');
 
   const potentialTypes = new Set<string>();
   const potentialRels: Array<{ from: string; to: string; label: string; strength: string }> = [];
@@ -1508,7 +1924,7 @@ function generateEcosystemDiagram(intel: TwinIntelligence): string {
       for (const r of ctx.relatedTypes) {
         if (!types.some(tt => tt.name === r.name)) {
           potentialTypes.add(r.name);
-          potentialRels.push({ from: t.name, to: r.name, label: r.relationship || 'related', strength: r.strength });
+          potentialRels.push({ from: t.name, to: r.name, label: safeLabel(r.relationship || 'related'), strength: r.strength });
         }
       }
     }
@@ -1517,13 +1933,14 @@ function generateEcosystemDiagram(intel: TwinIntelligence): string {
   const hasCommunities = communities.length > 1;
   if (hasCommunities) {
     for (const comm of communities) {
-      lines.push(`  subgraph Community_${comm.label}["${comm.memberNames.join(' + ')}"]`);
+      const commLabel = safeLabel(comm.memberNames.join(' + '));
+      lines.push(`  subgraph Community_${comm.label}["${commLabel}"]`);
       lines.push('    direction LR');
       for (const name of comm.memberNames) {
         const t = types.find(tt => tt.name === name);
         if (!t) continue;
         const cls = t.healthScore >= 0.7 ? 'healthy' : t.healthScore >= 0.4 ? 'moderate' : 'degraded';
-        lines.push(`    ${safe(t.name)}["${t.name}<br/>${t.totalObjects.toLocaleString()} records"]:::${cls}`);
+        lines.push(`    ${safe(t.name)}["${safeLabel(t.name)} - ${t.totalObjects.toLocaleString()} records"]:::${cls}`);
       }
       lines.push('  end');
     }
@@ -1532,12 +1949,12 @@ function generateEcosystemDiagram(intel: TwinIntelligence): string {
     lines.push('    direction LR');
     for (const t of types) {
       const cls = t.healthScore >= 0.7 ? 'healthy' : t.healthScore >= 0.4 ? 'moderate' : 'degraded';
-      const role = t.hubScore > 0.7 ? ' ⬡' : t.bridgeScore > 0.3 ? ' ⬢' : '';
-      lines.push(`    ${safe(t.name)}["${t.name}${role}<br/>${t.totalObjects.toLocaleString()} records"]:::${cls}`);
-      const typeSegs = segments.filter(s => s.parentTypeName === t.name).slice(0, 4);
+      const role = t.hubScore > 0.7 ? ' Hub' : t.bridgeScore > 0.3 ? ' Bridge' : '';
+      lines.push(`    ${safe(t.name)}["${safeLabel(t.name)}${role} - ${t.totalObjects.toLocaleString()} records"]:::${cls}`);
+      const typeSegs = segments.filter(seg => seg.parentTypeName === t.name).slice(0, 4);
       for (const seg of typeSegs) {
         const segId = `seg_${safe(t.name)}_${safe(seg.name)}`;
-        lines.push(`    ${segId}["${seg.name}<br/>${seg.estimatedCount}"]:::segment`);
+        lines.push(`    ${segId}["${safeLabel(seg.name)} - ${seg.estimatedCount}"]:::segment`);
         lines.push(`    ${safe(t.name)} --- ${segId}`);
       }
     }
@@ -1547,7 +1964,7 @@ function generateEcosystemDiagram(intel: TwinIntelligence): string {
   if (potentialTypes.size > 0) {
     lines.push('  subgraph Potential["Potential Connections"]');
     lines.push('    direction LR');
-    for (const name of potentialTypes) lines.push(`    ${safe(name)}["${name}<br/>not yet connected"]:::potential`);
+    for (const name of potentialTypes) lines.push(`    ${safe(name)}["${safeLabel(name)} - not yet connected"]:::potential`);
     lines.push('  end');
   }
 
@@ -1555,13 +1972,13 @@ function generateEcosystemDiagram(intel: TwinIntelligence): string {
   for (const c of connections) {
     const key = `${safe(c.fromName)}-${safe(c.toName)}`;
     if (seen.has(key)) continue; seen.add(key);
-    lines.push(`  ${safe(c.fromName)} -->|${c.relType.replace(/_/g, ' ')}| ${safe(c.toName)}`);
+    lines.push(`  ${safe(c.fromName)} -->|${safeLabel(c.relType.replace(/_/g, ' '))}| ${safe(c.toName)}`);
   }
   for (const r of potentialRels) {
     const key = `${safe(r.from)}-${safe(r.to)}`;
     if (seen.has(key)) continue; seen.add(key);
     const arrow = r.strength === 'strong' ? '==>' : r.strength === 'moderate' ? '-->' : '-.->';
-    lines.push(`  ${safe(r.from)} ${arrow}|${r.label}| ${safe(r.to)}`);
+    lines.push(`  ${safe(r.from)} ${arrow}|${safeLabel(r.label)}| ${safe(r.to)}`);
   }
 
   const critAnomalies = anomalies.filter(a => a.severity === 'critical' || a.severity === 'high');
@@ -1570,7 +1987,7 @@ function generateEcosystemDiagram(intel: TwinIntelligence): string {
     for (const a of critAnomalies) anomByType.set(a.parentTypeName, (anomByType.get(a.parentTypeName) || 0) + 1);
     for (const [typeName, count] of anomByType) {
       const anomId = `anom_${safe(typeName)}`;
-      lines.push(`  ${anomId}["⚠ ${count} issue${count > 1 ? 's' : ''}"]:::anomaly`);
+      lines.push(`  ${anomId}["${count} issue${count > 1 ? 's' : ''}"]:::anomalyStyle`);
       lines.push(`  ${safe(typeName)} -.- ${anomId}`);
     }
   }
@@ -1580,12 +1997,13 @@ function generateEcosystemDiagram(intel: TwinIntelligence): string {
 function generateFlowDiagram(intel: TwinIntelligence): string {
   const { types, criticalPath } = intel;
   const safe = (n: string) => n.replace(/[^a-zA-Z0-9_]/g, '_');
+  const safeLabel = (n: string) => n.replace(/["[\]{}()<>#&|]/g, '').replace(/\\/g, '').trim();
   const lines: string[] = ['graph TB'];
   lines.push('  classDef source fill:#0ea5e9,stroke:#0284c7,color:#fff');
   lines.push('  classDef transform fill:#8b5cf6,stroke:#7c3aed,color:#fff');
   lines.push('  classDef sink fill:#f97316,stroke:#ea580c,color:#fff');
   lines.push('  classDef hub fill:#3b82f6,stroke:#2563eb,color:#fff,stroke-width:3px');
-  lines.push('  classDef default fill:#64748b,stroke:#475569,color:#fff');
+  lines.push('  classDef neutral fill:#64748b,stroke:#475569,color:#fff');
 
   const sources = types.filter(t => t.flowRole === 'source');
   const transforms = types.filter(t => t.flowRole === 'transform');
@@ -1593,11 +2011,11 @@ function generateFlowDiagram(intel: TwinIntelligence): string {
   const hubs = types.filter(t => t.hubScore > 0.7 && t.flowRole === 'isolated');
   const rest = types.filter(t => !sources.includes(t) && !transforms.includes(t) && !sinks.includes(t) && !hubs.includes(t));
 
-  if (sources.length > 0) { lines.push('  subgraph Sources["Data Sources"]'); for (const t of sources) lines.push(`    ${safe(t.name)}(["${t.name}<br/>${t.totalObjects.toLocaleString()}"]):::source`); lines.push('  end'); }
-  if (transforms.length > 0) { lines.push('  subgraph Processing["Processing"]'); for (const t of transforms) lines.push(`    ${safe(t.name)}["${t.name}<br/>${t.totalObjects.toLocaleString()}"]:::transform`); lines.push('  end'); }
-  if (hubs.length > 0) { lines.push('  subgraph Core["Core Entities"]'); for (const t of hubs) lines.push(`    ${safe(t.name)}(("${t.name}<br/>${t.totalObjects.toLocaleString()}")):::hub`); lines.push('  end'); }
-  if (sinks.length > 0) { lines.push('  subgraph Outputs["Data Outputs"]'); for (const t of sinks) lines.push(`    ${safe(t.name)}(["${t.name}<br/>${t.totalObjects.toLocaleString()}"]):::sink`); lines.push('  end'); }
-  if (rest.length > 0) { lines.push('  subgraph Entities["Entities"]'); for (const t of rest) lines.push(`    ${safe(t.name)}["${t.name}<br/>${t.totalObjects.toLocaleString()}"]:::default`); lines.push('  end'); }
+  if (sources.length > 0) { lines.push('  subgraph Sources["Data Sources"]'); for (const t of sources) lines.push(`    ${safe(t.name)}(["${safeLabel(t.name)} - ${t.totalObjects.toLocaleString()}"]):::source`); lines.push('  end'); }
+  if (transforms.length > 0) { lines.push('  subgraph Processing["Processing"]'); for (const t of transforms) lines.push(`    ${safe(t.name)}["${safeLabel(t.name)} - ${t.totalObjects.toLocaleString()}"]:::transform`); lines.push('  end'); }
+  if (hubs.length > 0) { lines.push('  subgraph Core["Core Entities"]'); for (const t of hubs) lines.push(`    ${safe(t.name)}(("${safeLabel(t.name)} - ${t.totalObjects.toLocaleString()}")):::hub`); lines.push('  end'); }
+  if (sinks.length > 0) { lines.push('  subgraph Outputs["Data Outputs"]'); for (const t of sinks) lines.push(`    ${safe(t.name)}(["${safeLabel(t.name)} - ${t.totalObjects.toLocaleString()}"]):::sink`); lines.push('  end'); }
+  if (rest.length > 0) { lines.push('  subgraph Entities["Entities"]'); for (const t of rest) lines.push(`    ${safe(t.name)}["${safeLabel(t.name)} - ${t.totalObjects.toLocaleString()}"]:::neutral`); lines.push('  end'); }
 
   for (const p of criticalPath) lines.push(`  ${safe(p.from)} ==>|critical| ${safe(p.to)}`);
   if (criticalPath.length === 0) {
@@ -1610,8 +2028,9 @@ function generateFlowDiagram(intel: TwinIntelligence): string {
 function generatePopulationPie(t: TwinType, _intel: TwinIntelligence): string {
   const pop = safeParse(t.populationAnalysis, null);
   if (!pop?.segments?.length) return '';
-  const lines: string[] = ['pie showData', `  title ${t.name} Segments`];
-  for (const seg of pop.segments) { if (seg.estimatedCount > 0) lines.push(`  "${seg.name}" : ${seg.estimatedCount}`); }
+  const safeLabel = (n: string) => n.replace(/["[\]{}()<>#&|]/g, '').replace(/\\/g, '').trim();
+  const lines: string[] = ['pie showData', `  title ${safeLabel(t.name)} Segments`];
+  for (const seg of pop.segments) { if (seg.estimatedCount > 0) lines.push(`  "${safeLabel(seg.name)}" : ${seg.estimatedCount}`); }
   return lines.length > 2 ? lines.join('\n') : '';
 }
 
@@ -1620,36 +2039,37 @@ function generateRelationshipDiagram(t: TwinType): string {
   const topo = safeParse(t.relationshipTopology, null);
   if (!ctx?.relatedTypes?.length && !topo?.linkTypes?.length) return '';
   const safe = (n: string) => n.replace(/[^a-zA-Z0-9_]/g, '_');
+  const safeLabel = (n: string) => n.replace(/["[\]{}()<>#&|]/g, '').replace(/\\/g, '').trim();
   const lines: string[] = ['graph LR'];
   lines.push('  classDef center fill:#3b82f6,stroke:#2563eb,color:#fff,stroke-width:3px');
   lines.push('  classDef strong fill:#059669,stroke:#047857,color:#fff');
   lines.push('  classDef moderate fill:#d97706,stroke:#b45309,color:#fff');
   lines.push('  classDef weak fill:#94a3b8,stroke:#64748b,color:#fff');
-  lines.push('  classDef missing fill:#ef444430,stroke:#ef4444,color:#ef4444,stroke-dasharray:5 5');
-  lines.push(`  ${safe(t.name)}(("${t.name}<br/>${t.totalObjects.toLocaleString()} records")):::center`);
+  lines.push('  classDef missing fill:rgba(239,68,68,0.19),stroke:#ef4444,color:#ef4444,stroke-dasharray:5 5');
+  lines.push(`  ${safe(t.name)}(("${safeLabel(t.name)} - ${t.totalObjects.toLocaleString()} records")):::center`);
   const added = new Set<string>();
   if (ctx?.relatedTypes) {
     for (const r of ctx.relatedTypes) {
       const target = safe(r.name); if (added.has(target)) continue; added.add(target);
       const cls = r.strength === 'strong' ? 'strong' : r.strength === 'moderate' ? 'moderate' : 'weak';
       const arrow = r.strength === 'strong' ? '==>' : r.strength === 'moderate' ? '-->' : '-.->';
-      lines.push(`  ${target}["${r.name}"]:::${cls}`);
-      lines.push(`  ${safe(t.name)} ${arrow}|"${r.relationship || r.name}"| ${target}`);
+      lines.push(`  ${target}["${safeLabel(r.name)}"]:::${cls}`);
+      lines.push(`  ${safe(t.name)} ${arrow}|${safeLabel(r.relationship || r.name)}| ${target}`);
     }
   }
   if (topo?.linkTypes) {
     for (const l of topo.linkTypes) {
       if (!l.targetType) continue; const target = safe(l.targetType);
       if (added.has(target)) continue; added.add(target);
-      lines.push(`  ${target}["${l.targetType}"]:::weak`);
-      lines.push(`  ${safe(t.name)} -.->|"${l.name || 'link'}"| ${target}`);
+      lines.push(`  ${target}["${safeLabel(l.targetType)}"]:::weak`);
+      lines.push(`  ${safe(t.name)} -.->|${safeLabel(l.name || 'link')}| ${target}`);
     }
   }
   if (topo?.missingRelationships?.length > 0) {
     for (let i = 0; i < Math.min(topo.missingRelationships.length, 3); i++) {
       const desc = topo.missingRelationships[i];
-      const shortDesc = desc.length > 45 ? desc.slice(0, 42) + '...' : desc;
-      lines.push(`  miss_${i}>"${shortDesc}"]:::missing`);
+      const shortDesc = safeLabel(desc.length > 45 ? desc.slice(0, 42) + '...' : desc);
+      lines.push(`  miss_${i}["${shortDesc}"]:::missing`);
       lines.push(`  ${safe(t.name)} -.- miss_${i}`);
     }
   }
@@ -1659,11 +2079,19 @@ function generateRelationshipDiagram(t: TwinType): string {
 // ── enrichWithContent — the DeepWiki transformation ──
 
 function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void {
-  const { vitals, types, segments, anomalies, connections, communities, criticalPath } = intel;
+  const { vitals, types, segments, anomalies, connections, communities, criticalPath, locatableObjects } = intel;
   const typeMap = new Map(types.map(t => [t.name, t]));
   const globalSynthesis = humanizeProse(vitals.synthesis || '');
   const typeSynthesis = new Map(types.map(t => [t.name, humanizeProse(t.synthesis || '')]));
   const jp = (raw: string | null | undefined): any => { if (!raw) return null; try { return JSON.parse(raw); } catch { return null; } };
+
+  // v3.0: Pre-group locatable objects by type
+  const locatableByType = new Map<string, TwinLocatableObject[]>();
+  for (const o of locatableObjects) {
+    if (!locatableByType.has(o.objectTypeName)) locatableByType.set(o.objectTypeName, []);
+    locatableByType.get(o.objectTypeName)!.push(o);
+  }
+  const hasLocatable = locatableObjects.length > 0;
 
   for (const folder of plan) {
     for (const snippet of folder.children) {
@@ -1673,16 +2101,12 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
       // ══════════ OVERVIEW SNIPPETS ══════════
 
       if (meta.category === 'overview' && snippet.name === 'Twin Overview') {
+        // ── DeepWiki pattern: Narrative first, visuals as supporting evidence ──
+
+        // 1. NARRATIVE: What is this ecosystem?
         if (globalSynthesis) sections.push({ id: 'narrative', title: 'Twin Narrative', type: 'prose', body: globalSynthesis });
 
-        // ── CHART: Record counts by entity ──
-        const recordChart = buildRecordCountChart(types);
-        if (recordChart) sections.push(chartSection('chart-records', 'Records by Entity', recordChart));
-
-        // ── v2.0: dual_axis records vs health ──
-        const dualChart = buildDualAxisRecordsHealthChart(types);
-        if (dualChart) sections.push(chartSection('chart-dual-overview', 'Records vs Health', dualChart));
-
+        // 2. ENTITY DESCRIPTIONS: The components of the ecosystem
         for (const t of types) {
           const ctx = jp(t.crossTypeContext);
           let typeText = `**${t.name}**`;
@@ -1694,12 +2118,33 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
           if (ctx?.dataFlow) typeText += `\n${ctx.dataFlow}`;
           sections.push({ id: `type-${t.name}`, title: t.name, type: 'prose', body: typeText });
         }
+
+        // 3. COMMUNITY STRUCTURE: How entities relate
         if (communities.length > 0) {
           const commTexts = communities.map(c => `**${c.memberNames.join(', ')}** — ${c.memberCount} types, ${c.totalObjects.toLocaleString()} records`);
           sections.push({ id: 'communities', title: 'Community Structure', type: 'prose', body: commTexts.join('\n\n') });
         }
+
+        // 4. DIAGRAM: Visual ecosystem map supporting the descriptions above
         const ecosystemDiagram = generateEcosystemDiagram(intel);
         if (ecosystemDiagram) sections.push({ id: 'diagram-ecosystem', title: 'Ecosystem Map', type: 'diagram', body: ecosystemDiagram, diagramType: 'graph' });
+
+        // 5. CHARTS: Quantitative evidence
+        const recordChart = buildRecordCountChart(types);
+        if (recordChart) sections.push(chartSection('chart-records', 'Records by Entity', recordChart));
+
+        const dualChart = buildDualAxisRecordsHealthChart(types);
+        if (dualChart) sections.push(chartSection('chart-dual-overview', 'Records vs Health', dualChart));
+
+        // 6. MAPS: Geographic context (if available)
+        if (hasLocatable) {
+          const ecoMap = buildEcosystemPointMap(locatableObjects, types);
+          if (ecoMap) sections.push(mapSection('map-ecosystem', 'Entity Locations', ecoMap));
+          if (locatableObjects.length >= 20) {
+            const heatmap = buildGeoHeatmap(locatableObjects, 'Geographic Density', `Concentration of ${locatableObjects.length} locatable entities`);
+            if (heatmap) sections.push(mapSection('map-density', 'Geographic Density', heatmap));
+          }
+        }
       }
 
       if (meta.category === 'overview' && snippet.name === 'AI Narrative') {
@@ -1743,14 +2188,9 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
 
       // Risk Assessment
       if (meta.category === 'investigation' && snippet.name === 'Risk Assessment') {
-        // ── CHART: Anomalies vs health composed ──
-        const riskChart = buildAnomaliesVsHealthChart(types, anomalies);
-        if (riskChart) sections.push(chartSection('chart-risk', 'Risk Overview', riskChart));
+        // ── DeepWiki pattern: Describe risks first, then show charts ──
 
-        // ── v2.0: waterfall of anomaly impact ──
-        const wf = buildAnomalyWaterfallChart(types, anomalies);
-        if (wf) sections.push(chartSection('chart-waterfall', 'Anomaly Impact Cascade', wf));
-
+        // 1. PROSE: Risk descriptions per entity
         const atRisk = types.filter(t => t.riskCategory !== 'healthy');
         if (atRisk.length > 0) {
           for (const t of atRisk) {
@@ -1763,6 +2203,13 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
             sections.push({ id: `risk-${t.name}`, title: t.name, type: 'prose', body: text });
           }
         }
+
+        // 2. CHARTS: Visual evidence supporting risk descriptions
+        const riskChart = buildAnomaliesVsHealthChart(types, anomalies);
+        if (riskChart) sections.push(chartSection('chart-risk', 'Risk Overview', riskChart));
+
+        const wf = buildAnomalyWaterfallChart(types, anomalies);
+        if (wf) sections.push(chartSection('chart-waterfall', 'Anomaly Impact Cascade', wf));
       }
 
       // ══════════ ENTITY PROFILE ══════════
@@ -1771,13 +2218,13 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
         const entityName = meta.focusEntities?.[0];
         const t = entityName ? typeMap.get(entityName) : null;
         if (t) {
+          // ── DeepWiki pattern: All prose/narrative first, visuals support the text ──
+
+          // 1. ABOUT: What is this entity?
           if (typeSynthesis.get(t.name)) sections.push({ id: 'about', title: 'About', type: 'prose', body: typeSynthesis.get(t.name) || '' });
           else if (t.description) sections.push({ id: 'about', title: 'About', type: 'prose', body: t.description });
 
-          // ── CHART: Quality radar profile ──
-          const radarChart = buildQualityRadarChart(t);
-          if (radarChart) sections.push(chartSection('chart-quality', 'Quality Profile', radarChart));
-
+          // 2. SCHEMA: Structure and properties (prose)
           const schema = jp(t.schemaAnalysis);
           if (schema) {
             let text = '';
@@ -1802,13 +2249,9 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
             }
           }
 
+          // 3. POPULATION: Who's in it? (prose first, then chart)
           const pop = jp(t.populationAnalysis);
           if (pop) {
-            // ── CHART: Segment breakdown ──
-            const typeSegs = segments.filter(seg => seg.parentTypeName === t.name);
-            const segChart = buildSegmentBreakdownChart(t, typeSegs);
-            if (segChart) sections.push(chartSection('chart-segments', 'Segment Distribution', segChart));
-
             let text = '';
             if (pop.segments?.length > 0) {
               text += pop.segments.map((seg: any) => {
@@ -1824,8 +2267,14 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
               const segRows = pop.segments.map((seg: any) => [seg.name, seg.estimatedCount ? seg.estimatedCount.toLocaleString() : '—', seg.percentage != null ? `${seg.percentage}%` : '—', seg.significance || seg.criteria || '—']);
               sections.push({ id: 'segments-table', title: 'Segment Breakdown', type: 'table', body: '', headers: ['Segment', 'Records', '%', 'Description'], tableRows: segRows });
             }
+
+            // Segment chart — supporting evidence for population prose above
+            const typeSegs = segments.filter(seg => seg.parentTypeName === t.name);
+            const segChart = buildSegmentBreakdownChart(t, typeSegs);
+            if (segChart) sections.push(chartSection('chart-segments', 'Segment Distribution', segChart));
           }
 
+          // 4. ECOSYSTEM CONTEXT: How it fits with other entities
           const ctx = jp(t.crossTypeContext);
           if (ctx) {
             let text = '';
@@ -1836,6 +2285,7 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
             if (text.trim()) sections.push({ id: 'context', title: 'Ecosystem Context', type: 'prose', body: text.trim() });
           }
 
+          // 5. RELATIONSHIPS & TOPOLOGY
           const topo = jp(t.relationshipTopology);
           if (topo) {
             let text = '';
@@ -1845,6 +2295,7 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
             if (text.trim()) sections.push({ id: 'topology', title: 'Relationships & Topology', type: 'prose', body: text.trim() });
           }
 
+          // 6. DATA LINEAGE
           const lineage = jp(t.dataLineage);
           if (lineage) {
             let text = '';
@@ -1856,10 +2307,35 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
             if (text.trim()) sections.push({ id: 'lineage', title: 'Data Lineage', type: 'prose', body: text.trim() });
           }
 
+          // ── VISUALS: Supporting evidence for all prose above ──
+
+          // Quality radar — summarizes schema, population, connectivity quality
+          const radarChart = buildQualityRadarChart(t);
+          if (radarChart) sections.push(chartSection('chart-quality', 'Quality Profile', radarChart));
+
+          // Relationship diagram — visual map of connections described in topology prose
           const relDiagram = generateRelationshipDiagram(t);
           if (relDiagram) sections.push({ id: 'diagram-rels', title: 'Relationship Map', type: 'diagram', body: relDiagram, diagramType: 'graph' });
+
+          // Population pie — visual for segment distribution
           const pieDiagram = generatePopulationPie(t, intel);
           if (pieDiagram) sections.push({ id: 'diagram-pop', title: 'Population Distribution', type: 'diagram', body: pieDiagram, diagramType: 'pie' });
+
+          // Maps — geographic complement (last, most specialized)
+          const typeObjects = locatableByType.get(t.name) || [];
+          if (typeObjects.length >= 2) {
+            const ptMap = buildEntityPointMap(t, typeObjects, segments.filter(seg => seg.parentTypeName === t.name));
+            if (ptMap) sections.push(mapSection('map-entity', 'Geographic Distribution', ptMap));
+            if (typeObjects.length >= 15) {
+              const hm = buildGeoHeatmap(typeObjects, `${t.name} — Density`, `Concentration of ${typeObjects.length} ${t.pluralName || t.name}`);
+              if (hm) sections.push(mapSection('map-entity-density', 'Density Map', hm));
+            }
+            const regionField = detectRegionField(typeObjects);
+            if (regionField) {
+              const choro = buildChoroplethByRegion(typeObjects, regionField, `${t.name} by ${regionField.replace(/_/g, ' ')}`, `Distribution across ${regionField.replace(/_/g, ' ')}s`);
+              if (choro) sections.push(mapSection('map-entity-choropleth', `Distribution by ${regionField.replace(/_/g, ' ')}`, choro));
+            }
+          }
         }
       }
 
@@ -1895,6 +2371,13 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
           const segChart = buildSegmentBreakdownChart(t, typeSegs);
           if (segChart) sections.push(chartSection('chart-pop-segments', 'Segment Distribution', segChart));
 
+          // ── v3.0: Population geo map ──
+          const typeObjectsPop = locatableByType.get(t.name) || [];
+          if (typeObjectsPop.length >= 3) {
+            const ptMap = buildEntityPointMap(t, typeObjectsPop, typeSegs);
+            if (ptMap) sections.push(mapSection('map-pop-geo', 'Geographic Spread', ptMap));
+          }
+
           const pop = jp(t.populationAnalysis);
           if (pop?.segments?.length > 0) {
             const segs = pop.segments.map((seg: any) => { let s = `**${seg.name}** — ${seg.estimatedCount || '?'} records`; if (seg.criteria) s += `\n${seg.criteria}`; if (seg.significance) s += `\n*${seg.significance}*`; return s; });
@@ -1928,12 +2411,7 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
       // ══════════ RELATIONSHIP SNIPPETS ══════════
 
       if (meta.category === 'relationship') {
-        // ── v2.0: bubble chart for connection strength ──
-        if (connections.length >= 3) {
-          const bc = buildConnectionBubbleChart(connections, types);
-          if (bc) sections.push(chartSection('chart-bubble-connections', 'Connection Strength', bc));
-        }
-
+        // ── Prose first: describe connections ──
         for (const name of (meta.focusEntities || [])) {
           const t = typeMap.get(name); if (!t) continue;
           const topo = jp(t.relationshipTopology); const ctx = jp(t.crossTypeContext);
@@ -1944,6 +2422,24 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
           if (ctx?.relatedTypes?.length > 0) {
             const texts = ctx.relatedTypes.map((r: any) => `**${r.name}** (${r.strength}): ${r.relationship}`);
             sections.push({ id: `related-${name}`, title: `${name} Related Types`, type: 'prose', body: texts.join('\n\n') });
+          }
+        }
+
+        // ── Visuals: charts and maps as evidence ──
+        if (connections.length >= 3) {
+          const bc = buildConnectionBubbleChart(connections, types);
+          if (bc) sections.push(chartSection('chart-bubble-connections', 'Connection Strength', bc));
+        }
+
+        // v3.1: Relationship geo map — geographic overlap between connected types
+        if (hasLocatable && meta.focusEntities?.length === 2) {
+          const conn = connections.find(c =>
+            (c.fromName === meta.focusEntities![0] && c.toName === meta.focusEntities![1]) ||
+            (c.fromName === meta.focusEntities![1] && c.toName === meta.focusEntities![0])
+          );
+          if (conn) {
+            const relGeo = buildRelationshipGeoMap(conn, locatableObjects, types);
+            if (relGeo) sections.push(mapSection('map-rel-geo', 'Geographic Overlap', relGeo));
           }
         }
       }
@@ -1964,6 +2460,12 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
             // ── v2.0: heatmap of community quality dimensions ──
             const chm = buildCommunityHeatmap(comm, types);
             if (chm) sections.push(chartSection('chart-community-heatmap', 'Quality Matrix', chm));
+
+            // ── v3.0: Community geo map ──
+            if (hasLocatable) {
+              const commGeo = buildCommunityGeoMap(comm, locatableObjects);
+              if (commGeo) sections.push(mapSection('map-community-geo', 'Geographic Spread', commGeo));
+            }
           }
         }
 
@@ -1985,26 +2487,42 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
           if (typeSynthesis.get(t.name)) sections.push({ id: 'about', title: 'About', type: 'prose', body: typeSynthesis.get(t.name) || '' });
           const typeAnoms = anomalies.filter(a => a.parentTypeName === t.name);
           if (typeAnoms.length > 0) sections.push({ id: 'issues', title: 'Active Issues', type: 'prose', body: typeAnoms.map(a => `**${a.severity}**: ${a.description}`).join('\n\n') });
+
+          // ── v3.0: Monitor entity map ──
+          const typeObjectsMon = locatableByType.get(t.name) || [];
+          if (typeObjectsMon.length >= 3) {
+            const ptMap = buildEntityPointMap(t, typeObjectsMon);
+            if (ptMap) sections.push(mapSection('map-monitor-geo', 'Entity Locations', ptMap));
+          }
+
           const lineage = jp(t.dataLineage);
           if (lineage?.reliability?.concerns?.length > 0) sections.push({ id: 'reliability', title: 'Reliability Concerns', type: 'prose', body: lineage.reliability.concerns.join('\n\n') });
         }
       }
 
       if (meta.category === 'monitoring' && snippet.name === 'Health Dashboard') {
-        // ── CHART: Health dashboard — composed anomalies + health ──
-        const dashChart = buildAnomaliesVsHealthChart(types, anomalies);
-        if (dashChart) sections.push(chartSection('chart-dashboard', 'Health & Issues', dashChart));
+        // ── DeepWiki pattern: Entity status prose first, then visual evidence ──
 
-        // ── v2.0: dual_axis for dashboard ──
-        const da = buildDualAxisRecordsHealthChart(types);
-        if (da) sections.push(chartSection('chart-dash-dual', 'Records vs Health', da));
-
+        // 1. PROSE: Status of each entity
         for (const t of types) {
           const qual = t.healthScore >= 0.8 ? 'Healthy' : t.healthScore >= 0.6 ? 'Moderate' : t.healthScore >= 0.4 ? 'Degraded' : 'Critical';
           let text = `**${t.name}** — ${qual}, ${t.totalObjects.toLocaleString()} records`;
           const typeAnoms = anomalies.filter(a => a.parentTypeName === t.name);
           if (typeAnoms.length > 0) text += `, ${typeAnoms.length} issues`;
           sections.push({ id: `dash-${t.name}`, title: t.name, type: 'prose', body: text });
+        }
+
+        // 2. CHARTS: Visual evidence
+        const dashChart = buildAnomaliesVsHealthChart(types, anomalies);
+        if (dashChart) sections.push(chartSection('chart-dashboard', 'Health & Issues', dashChart));
+
+        const da = buildDualAxisRecordsHealthChart(types);
+        if (da) sections.push(chartSection('chart-dash-dual', 'Records vs Health', da));
+
+        // 3. MAP: Geographic context
+        if (hasLocatable && locatableObjects.length >= 5) {
+          const ecoMap = buildEcosystemPointMap(locatableObjects, types);
+          if (ecoMap) sections.push(mapSection('map-dash-geo', 'Entity Locations', ecoMap));
         }
       }
 

@@ -1,19 +1,21 @@
 // components/workspace/tabs/twin/hooks/useCiroChat.ts
 // ═══════════════════════════════════════════════════════════════════
-// Ciro Knowledge Chat Hook v3.0 — With Charts + Persistence
+// Ciro Knowledge Chat Hook v4.0 — Charts + Maps + Persistence
 // ═══════════════════════════════════════════════════════════════════
 //
-// v3.0: Handles `chart` SSE events from the backend tool-use pipeline.
-//   When the backend emits { type: 'chart', spec: {...} }, this hook
-//   injects a ```chart JSON block into the accumulated content string.
-//   CiroChat.tsx's parser then renders it as an interactive Recharts chart.
-//   No changes needed to the parser — the bridge is seamless.
+// v4.0: Handles `map` SSE events from the backend render_map tool.
+//   When the backend emits { type: 'map', spec: {...} }, this hook
+//   injects a ```map JSON block into the accumulated content string.
+//   CiroChat.tsx's parser then renders it as an interactive MapRenderer.
+//   Same bridge pattern as charts — seamless and invisible to the user.
 //
+// v3.0: Handles `chart` SSE events from the backend tool-use pipeline.
 // v2.0: Chats persist to `ciro_chats` table in Supabase.
 //
 // SSE EVENT TYPES:
 //   delta  — text token from Claude → appended to content
 //   chart  — render_chart tool result → injected as ```chart block
+//   map    — render_map tool result → injected as ```map block
 //   done   — stream complete → finalize message + persist
 //   error  — stream error → show error state
 //
@@ -282,12 +284,20 @@ export function useCiroChat({
 
             } else if (event.type === 'chart' && event.spec) {
               // ── Chart event — inject as ```chart block ──
-              // The backend's tool-use pipeline emits this when Claude calls
-              // render_chart. We bridge it into the content string as a fenced
-              // code block that CiroChat.tsx's parser knows how to render.
               if (!waitingCleared) { setIsWaiting(false); waitingCleared = true; }
               const chartBlock = '\n\n```chart\n' + JSON.stringify(event.spec, null, 2) + '\n```\n\n';
               fullContent += chartBlock;
+              scheduleFlush();
+
+            } else if (event.type === 'map' && event.spec) {
+              // ── v4.0: Map event — inject as ```map block ──
+              // The backend's tool-use pipeline emits this when Claude calls
+              // render_map. We bridge it into the content string as a fenced
+              // code block that CiroChat.tsx's parser knows how to render
+              // via <MapRenderer>. Same pattern as charts.
+              if (!waitingCleared) { setIsWaiting(false); waitingCleared = true; }
+              const mapBlock = '\n\n```map\n' + JSON.stringify(event.spec, null, 2) + '\n```\n\n';
+              fullContent += mapBlock;
               scheduleFlush();
 
             } else if (event.type === 'done') {

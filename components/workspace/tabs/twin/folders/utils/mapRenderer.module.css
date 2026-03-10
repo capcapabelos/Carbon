@@ -1,0 +1,380 @@
+/* ═══════════════════════════════════════════════════════════════════
+ * components/workspace/tabs/twin/folders/utils/mapRenderer.module.css
+ * Map Visualization Renderer — v1.0
+ * ═══════════════════════════════════════════════════════════════════
+ *
+ * Sibling of ciroChat.module.css chart styles. Uses same var(--ws-*)
+ * tokens for dark/light consistency. MapLibre GL overrides via :global().
+ *
+ * Supports: point_map, choropleth, geo_heatmap
+ * ═══════════════════════════════════════════════════════════════════ */
+
+/* ─── Container ────────────────────────────────────────────────── */
+
+.mapBlock {
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ws-bg-subtle, #13151a);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.06));
+  margin: 8px 0;
+}
+
+/* ─── Header (title + subtitle) ────────────────────────────────── */
+
+.mapHeader {
+  padding: 14px 16px 8px;
+}
+
+.mapTitle {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ws-text, #e2e8f0);
+  margin: 0;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.mapSubtitle {
+  font-size: 12px;
+  color: var(--ws-text-tertiary, #64748b);
+  margin: 3px 0 0;
+  line-height: 1.35;
+}
+
+/* ─── Map Canvas ───────────────────────────────────────────────── */
+
+.mapCanvas {
+  position: relative;
+  width: 100%;
+  min-height: 320px;
+  overflow: hidden;
+}
+
+/* MapLibre GL overrides for embedded context */
+.mapCanvas :global(.maplibregl-map) {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.mapCanvas :global(.maplibregl-ctrl-attrib) {
+  display: none !important;
+}
+
+.mapCanvas :global(.maplibregl-ctrl-group) {
+  background: var(--ws-bg-elevated, #1e2028) !important;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08)) !important;
+  border-radius: 6px !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25) !important;
+}
+
+.mapCanvas :global(.maplibregl-ctrl-group button) {
+  width: 28px !important;
+  height: 28px !important;
+}
+
+.mapCanvas :global(.maplibregl-ctrl-group button + button) {
+  border-top: 1px solid var(--ws-border, rgba(255, 255, 255, 0.06)) !important;
+}
+
+.mapCanvas :global(.maplibregl-ctrl-group button span) {
+  filter: invert(0.7);
+}
+
+.mapCanvas :global(.maplibregl-ctrl-bottom-left),
+.mapCanvas :global(.maplibregl-ctrl-bottom-right) {
+  bottom: 4px !important;
+}
+
+.mapCanvas :global(.maplibregl-popup-content) {
+  background: var(--ws-bg-elevated, #1e2028) !important;
+  border: 1px solid var(--ws-border-strong, rgba(255, 255, 255, 0.1)) !important;
+  border-radius: 8px !important;
+  color: var(--ws-text, #e2e8f0) !important;
+  font-size: 12px !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35) !important;
+  padding: 10px 14px !important;
+}
+
+.mapCanvas :global(.maplibregl-popup-tip) {
+  border-top-color: var(--ws-bg-elevated, #1e2028) !important;
+  border-bottom-color: var(--ws-bg-elevated, #1e2028) !important;
+}
+
+.mapCanvas :global(.maplibregl-popup-close-button) {
+  color: var(--ws-text-tertiary, #64748b) !important;
+  font-size: 16px !important;
+  padding: 2px 6px !important;
+}
+
+/* ─── Legend (floating) ────────────────────────────────────────── */
+
+.mapLegend {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 10;
+  background: var(--ws-bg-elevated, #1e2028);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+  padding: 10px 14px;
+  max-width: 220px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+  pointer-events: auto;
+}
+
+.mapLegendTitle {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--ws-text, #e2e8f0);
+  margin-bottom: 8px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.mapLegendItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.mapLegendDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.mapLegendLabel {
+  font-size: 11px;
+  color: var(--ws-text-secondary, #94a3b8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ─── Gradient Legend (for choropleth / heatmap) ───────────────── */
+
+.mapGradientLegend {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 10;
+  background: var(--ws-bg-elevated, #1e2028);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+  padding: 10px 14px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+
+.mapGradientTitle {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--ws-text, #e2e8f0);
+  margin-bottom: 6px;
+}
+
+.mapGradientBar {
+  width: 120px;
+  height: 8px;
+  border-radius: 4px;
+  margin-bottom: 4px;
+}
+
+.mapGradientLabels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--ws-text-tertiary, #64748b);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── Stats Badge (top-right) ──────────────────────────────────── */
+
+.mapStats {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 10;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.mapStatBadge {
+  background: var(--ws-bg-elevated, #1e2028);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 10.5px;
+  font-weight: 550;
+  color: var(--ws-text-secondary, #94a3b8);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── Loading state ────────────────────────────────────────────── */
+
+.mapLoading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  color: var(--ws-text-tertiary, #64748b);
+  font-size: 12px;
+  gap: 8px;
+}
+
+.mapLoadingDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ws-text-tertiary, #64748b);
+  animation: mapPulse 1.2s ease-in-out infinite;
+}
+
+.mapLoadingDot:nth-child(2) { animation-delay: 0.15s; }
+.mapLoadingDot:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes mapPulse {
+  0%, 100% { opacity: 0.3; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+/* ─── Empty / error fallback ───────────────────────────────────── */
+
+.mapEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
+  color: var(--ws-text-tertiary, #64748b);
+  font-size: 12px;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+}
+
+.mapEmptyIcon {
+  width: 32px;
+  height: 32px;
+  opacity: 0.4;
+}
+
+/* ─── Data Table (collapsible, matches chart data table) ───────── */
+
+.mapTableWrap {
+  border-top: 1px solid var(--ws-border, rgba(255, 255, 255, 0.06));
+}
+
+.mapTableToggle {
+  font-size: 11px;
+  color: var(--ws-text-tertiary, #64748b);
+  padding: 8px 16px;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  transition: color 0.15s;
+}
+
+.mapTableToggle:hover {
+  color: var(--ws-text-secondary, #94a3b8);
+}
+
+.mapTableToggle::-webkit-details-marker { display: none; }
+.mapTableToggle::marker { content: ''; }
+
+.mapTableToggle::before {
+  content: '▸ ';
+  font-size: 10px;
+}
+
+details[open] > .mapTableToggle::before {
+  content: '▾ ';
+}
+
+.mapTableScroll {
+  max-height: 220px;
+  overflow: auto;
+  padding: 0 4px 8px;
+}
+
+.mapDataTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mapDataTable th {
+  position: sticky;
+  top: 0;
+  background: var(--ws-bg-subtle, #13151a);
+  color: var(--ws-text-tertiary, #64748b);
+  font-weight: 600;
+  text-align: left;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.06));
+  white-space: nowrap;
+}
+
+.mapDataTable td {
+  padding: 4px 10px;
+  color: var(--ws-text-secondary, #94a3b8);
+  border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.03));
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mapDataTable tr:hover td {
+  background: rgba(75, 131, 240, 0.04);
+}
+
+/* ─── Pending state (for CiroChat streaming) ──────────────────── */
+
+.mapPending {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px;
+  background: var(--ws-bg-subtle, #13151a);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.06));
+  border-radius: 10px;
+  margin: 8px 0;
+}
+
+.mapPendingIcon {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: linear-gradient(135deg, #3B82F6 0%, #14B8A6 100%);
+  opacity: 0.6;
+  animation: mapPendingPulse 1.5s ease-in-out infinite;
+}
+
+.mapPendingBar {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    var(--ws-border, rgba(255, 255, 255, 0.06)) 0%,
+    rgba(59, 130, 246, 0.15) 50%,
+    var(--ws-border, rgba(255, 255, 255, 0.06)) 100%
+  );
+  background-size: 200% 100%;
+  animation: mapPendingSlide 2s ease-in-out infinite;
+}
+
+@keyframes mapPendingPulse {
+  0%, 100% { opacity: 0.4; transform: scale(0.95); }
+  50% { opacity: 0.8; transform: scale(1.05); }
+}
+
+@keyframes mapPendingSlide {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}

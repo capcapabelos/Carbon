@@ -2,6 +2,13 @@
 /**
  * Neo4j Sync Worker v3.0.1 — REAL TWIN: Object Instances + Links
  *
+ * v3.0.2 FIX:
+ *   - extractGeoCoordinates(): multi-source fallback chain for geo coords.
+ *     Priority: source_refs.coordinates → properties.geo_latitude/geo_longitude
+ *     → properties.latitude/longitude → properties.lat/lon/lng
+ *     → nested objects (coordinates, location, geo).
+ *     Supports string coercion via parseFloat.
+ *
  * v3.0.1 FIX:
  *   - syncObjectInstancesBatched: removed reference to non-existent
  *     `o.metadata` column. Geo coordinates are now extracted from
@@ -651,16 +658,18 @@ async function syncNetNodesBatched(userId: string, netRows: NetRow[]): Promise<v
 }
 
 // ============================================================================
-// SYNC: Object Instances — v3.0.1 FIX
+// SYNC: Object Instances — v3.0.2
+//
+// v3.0.2: Multi-source geo extraction via extractGeoCoordinates().
+//   Fallback chain: source_refs.coordinates → properties.geo_latitude →
+//   properties.latitude → properties.lat → properties.coordinates →
+//   properties.location → properties.geo. Supports string coercion.
 //
 // v3.0.1: Removed `o.metadata` from SELECT — column does not exist on
 // public.objects. The actual columns are:
 //   id, object_type_id, user_id, name, primary_key, properties (jsonb),
 //   source_dataset_ids, source_refs (jsonb), confidence (real), status,
 //   version, merged_into_id, created_at, updated_at, created_by
-//
-// Geo coordinates are extracted from `properties` (the main jsonb column)
-// instead of the non-existent `metadata` column.
 //
 // Uses cursor-based pagination to handle arbitrarily large object counts.
 // syncGen marks every touched node — cleanup deletes anything older.
@@ -689,15 +698,20 @@ async function syncObjectInstancesBatched(
     if (rows.length === 0) break;
 
     const batchParams = rows.map((row: any) => {
-      // v3.0.1 FIX: Extract geo coordinates from `properties` (not `metadata`).
-      // Check properties.coordinates, properties.location, properties.geo
-      const props = row.properties || {};
-      const coords = props.coordinates || props.location || props.geo;
-      const lat = coords?.lat ?? coords?.latitude ?? null;
-      const lon = coords?.lon ?? coords?.lng ?? coords?.longitude ?? null;
-      const hasGeo = typeof lat === 'number' && typeof lon === 'number'
-        && isFinite(lat) && isFinite(lon)
-        && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+      // v3.0.2: Multi-source geo extraction with fallback chain.
+      // Each source is tried in priority order; first valid pair wins.
+      //
+      //   1. metadata.coordinates.lat/lon          ← Enrich job
+      //   2. properties.geo_latitude/geo_longitude  ← AI Population
+      //   3. properties.latitude/longitude          ← common formats
+      //   4. properties.lat/lon/lng                 ← abbreviated formats
+      //   5. properties.coordinates.lat/lon         ← nested object
+      //   6. properties.location.lat/lon            ← nested object
+      //   7. properties.geo.lat/lon                 ← nested object
+      //
+      // Each value is coerced via parseFloat to handle string numbers.
+
+      const { lat, lon } = extractGeoCoordinates(row.properties, row.source_refs);
 
       return sanitizeParams({
         id: row.id,
@@ -706,8 +720,8 @@ async function syncObjectInstancesBatched(
         primaryKey: row.primary_key || '',
         propertiesJson: safeJsonString(row.properties),
         confidence: typeof row.confidence === 'number' ? row.confidence : 1.0,
-        lat: hasGeo ? lat : null,
-        lon: hasGeo ? lon : null,
+        lat,
+        lon,
       });
     });
 
@@ -1068,8 +1082,96 @@ function deriveRelationships(
 }
 
 // ============================================================================
-// HELPERS (unchanged)
+// HELPERS
 // ============================================================================
+
+/**
+ * Multi-source geo coordinate extraction with fallback chain.
+ *
+ * Priority order:
+ *   1. source_refs.coordinates.lat/lon         ← Enrich job puts here
+ *   2. properties.geo_latitude/geo_longitude   ← AI Population puts here
+ *   3. properties.latitude/longitude           ← common formats
+ *   4. properties.lat / properties.lon|lng     ← abbreviated formats
+ *   5. properties.coordinates.lat/lon          ← nested object
+ *   6. properties.location.lat/lon             ← nested object
+ *   7. properties.geo.lat/lon                  ← nested object
+ *
+ * Each raw value is coerced via parseFloat so string numbers ("40.7128")
+ * work. The final validation (isFinite + range check) discards NaN from
+ * unparseable strings.
+ *
+ * Returns { lat: number | null, lon: number | null }.
+ */
+function extractGeoCoordinates(
+  properties: any,
+  sourceRefs: any,
+): { lat: number | null; lon: number | null } {
+  const props = properties || {};
+  const refs = sourceRefs || {};
+
+  /** Coerce to number — handles number, string-number, null, undefined */
+  const toNum = (v: any): number | null => {
+    if (v === null || v === undefined) return null;
+    const n = typeof v === 'number' ? v : parseFloat(v);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  /** Validate a lat/lon pair and return it or null/null */
+  const validate = (
+    rawLat: any, rawLon: any,
+  ): { lat: number | null; lon: number | null } => {
+    const lat = toNum(rawLat);
+    const lon = toNum(rawLon);
+    if (lat !== null && lon !== null
+      && lat >= -90 && lat <= 90
+      && lon >= -180 && lon <= 180) {
+      return { lat, lon };
+    }
+    return { lat: null, lon: null };
+  };
+
+  // 1. source_refs.coordinates (Enrich job)
+  const refCoords = refs.coordinates;
+  if (refCoords) {
+    const r = validate(
+      refCoords.lat ?? refCoords.latitude,
+      refCoords.lon ?? refCoords.lng ?? refCoords.longitude,
+    );
+    if (r.lat !== null) return r;
+  }
+
+  // 2. properties.geo_latitude / geo_longitude (AI Population)
+  {
+    const r = validate(props.geo_latitude, props.geo_longitude);
+    if (r.lat !== null) return r;
+  }
+
+  // 3. properties.latitude / longitude (common)
+  {
+    const r = validate(props.latitude, props.longitude);
+    if (r.lat !== null) return r;
+  }
+
+  // 4. properties.lat / lon|lng (abbreviated)
+  {
+    const r = validate(props.lat, props.lon ?? props.lng);
+    if (r.lat !== null) return r;
+  }
+
+  // 5–7. Nested objects: properties.coordinates, .location, .geo
+  for (const nested of [props.coordinates, props.location, props.geo]) {
+    if (nested && typeof nested === 'object') {
+      const r = validate(
+        nested.lat ?? nested.latitude,
+        nested.lon ?? nested.lng ?? nested.longitude,
+      );
+      if (r.lat !== null) return r;
+    }
+  }
+
+  return { lat: null, lon: null };
+}
 
 function safeJsonString(value: any): string {
   if (value === null || value === undefined) return '{}';
@@ -1149,7 +1251,7 @@ export function startNeo4jSyncWorker(): Worker {
   worker.on('error', (err) =>
     workerLogger.error({ err }, '[Neo4jSync] Worker error'));
 
-  workerLogger.info(`🔵 [Neo4jSync] Worker v3.0.1 started (concurrency=${CFG.CONCURRENCY}, typeBatch=${CFG.BATCH_SIZE}, instanceBatch=${CFG.INSTANCE_BATCH_SIZE})`);
+  workerLogger.info(`🔵 [Neo4jSync] Worker v3.0.2 started (concurrency=${CFG.CONCURRENCY}, typeBatch=${CFG.BATCH_SIZE}, instanceBatch=${CFG.INSTANCE_BATCH_SIZE})`);
   return worker;
 }
 

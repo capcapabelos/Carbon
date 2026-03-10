@@ -1,6 +1,13 @@
 // components/workspace/tabs/twin/folders/MermaidDiagram.tsx
 // ═══════════════════════════════════════════════════════════════════
-// Mermaid Diagram Renderer v3.0
+// Mermaid Diagram Renderer v3.1
+//
+// v3.1: Mermaid v11.x compatibility fixes.
+//   - Pre-sanitize chart input: strip BOM, normalize whitespace,
+//     remove zero-width chars, fix common syntax issues.
+//   - Fallback: if render fails, retry with simplified chart
+//     (strip classDef, inline styles, subgraph titles).
+//   - Better error display with raw source toggle.
 //
 // INLINE: Static preview, no interaction. Click anywhere to expand.
 // EXPANDED: Fullscreen overlay with zoom (scroll), pan (drag), controls.
@@ -15,9 +22,111 @@ interface Props {
   title?: string;
 }
 
+/**
+ * Sanitize a Mermaid chart string for v11.x compatibility.
+ * Fixes common issues that cause "Syntax error in text":
+ *  - BOM / zero-width characters
+ *  - Unescaped special chars inside node labels and edge labels
+ *  - <br/> tags (removed in v11 strict mode for some diagram types)
+ *  - Unquoted subgraph titles with special chars
+ *  - Reserved words used as classDef names ('default', 'class', 'end')
+ *  - Asymmetric shapes with unbalanced brackets
+ */
+function sanitizeMermaidChart(raw: string): string {
+  let chart = raw;
+
+  // 1. Strip BOM and zero-width characters
+  chart = chart.replace(/[\uFEFF\u200B\u200C\u200D\u00A0]/g, '');
+
+  // 2. Normalize line endings
+  chart = chart.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+  // 3. Remove empty lines at start (Mermaid v11 is strict about first line being directive)
+  chart = chart.replace(/^\s*\n+/, '');
+
+  // 4. Replace <br/> and <br> with plain separator
+  // Mermaid v11 can fail parsing <br/> inside node labels depending on securityLevel
+  chart = chart.replace(/<br\s*\/?>/gi, ' - ');
+
+  // 5. Fix 8-character hex colors (#RRGGBBAA) → rgba()
+  // Mermaid v11's internal CSS parser does NOT support 8-char hex.
+  // This is the #1 cause of "Syntax error in text" for classDef lines.
+  chart = chart.replace(/#([0-9a-fA-F]{8})\b/g, (_, hex8) => {
+    const r = parseInt(hex8.substring(0, 2), 16);
+    const g = parseInt(hex8.substring(2, 4), 16);
+    const b = parseInt(hex8.substring(4, 6), 16);
+    const a = parseFloat((parseInt(hex8.substring(6, 8), 16) / 255).toFixed(2));
+    return `rgba(${r},${g},${b},${a})`;
+  });
+
+  // 6. Fix reserved classDef names — 'default' is reserved in Mermaid v11
+  chart = chart.replace(/classDef\s+default\b/g, 'classDef neutral');
+  chart = chart.replace(/:::default\b/g, ':::neutral');
+
+  // 7. Remove Unicode symbols that break Mermaid v11 parser
+  chart = chart.replace(/[⬡⬢⚠⚡★☆●○◆◇▲△▼▽♦♣♠♥🔴🟢🟡🔵⭐🔥💀🚀]/g, '');
+
+  // 8. Fix asymmetric flag shapes >"....."] → ["...."]
+  chart = chart.replace(/(\s+\w+)>"([^"]*?)"\]/g, '$1["$2"]');
+
+  // 9. Strip quotes inside pipe-delimited edge labels |"..."| → |...|
+  chart = chart.replace(/\|"([^"]*?)"\|/g, (_, content) => `|${content}|`);
+
+  // 10. Sanitize text inside ["..."] node labels — remove nested quotes and brackets
+  chart = chart.replace(/\["([^"]*?)"\]/g, (match, content) => {
+    const cleaned = content.replace(/"/g, "'").replace(/[[\]{}]/g, '');
+    return `["${cleaned}"]`;
+  });
+
+  // 11. Sanitize text inside (("...")) circle labels
+  chart = chart.replace(/\(\("([^"]*?)"\)\)/g, (match, content) => {
+    const cleaned = content.replace(/"/g, "'").replace(/[[\]{}()]/g, '');
+    return `(("${cleaned}"))`;
+  });
+
+  // 12. Sanitize text inside (["..."]) stadium labels
+  chart = chart.replace(/\(\["([^"]*?)"\]\)/g, (match, content) => {
+    const cleaned = content.replace(/"/g, "'").replace(/[[\]{}()]/g, '');
+    return `(["${cleaned}"])`;
+  });
+
+  // 13. Clean up any double spaces in labels
+  chart = chart.replace(/"([^"]*?)"/g, (match, content) => {
+    return `"${content.replace(/\s{2,}/g, ' ').trim()}"`;
+  });
+
+  return chart;
+}
+
+/**
+ * Simplify a chart for fallback rendering — strip classDefs and complex features
+ */
+function simplifyChart(raw: string): string {
+  const lines = raw.split('\n');
+  const simplified: string[] = [];
+
+  for (const line of lines) {
+    // Keep diagram type declaration
+    if (simplified.length === 0 && /^\s*(graph|flowchart|pie|sequenceDiagram|classDiagram|stateDiagram|gantt|erDiagram)\b/.test(line)) {
+      simplified.push(line);
+      continue;
+    }
+
+    // Skip classDef lines
+    if (/^\s*classDef\s+/.test(line)) continue;
+
+    // Strip :::className from nodes
+    const stripped = line.replace(/:::\w+/g, '');
+    simplified.push(stripped);
+  }
+
+  return simplified.join('\n');
+}
+
 export default function MermaidDiagram({ chart, title }: Props) {
   const [svg, setSvg] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  const [showSource, setShowSource] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
   const [dragging, setDragging] = useState(false);
@@ -29,7 +138,8 @@ export default function MermaidDiagram({ chart, title }: Props) {
   useEffect(() => {
     if (!chart) return;
     let cancelled = false;
-    const render = async () => {
+
+    const renderChart = async (chartSource: string, isRetry: boolean = false) => {
       try {
         const mermaid = (await import('mermaid')).default;
         mermaid.initialize({
@@ -56,12 +166,25 @@ export default function MermaidDiagram({ chart, title }: Props) {
             edgeLabelBackground: '#f1f5f9', nodeTextColor: '#1e293b',
           },
         });
+
         const diagramId = `mermaid_${uniqueId}_${Date.now()}`;
-        const { svg: rendered } = await mermaid.render(diagramId, chart);
+
+        // Validate first (Mermaid v11 supports parse())
+        try {
+          await mermaid.parse(chartSource);
+        } catch (parseErr: any) {
+          // If this is the sanitized version and it still fails, try simplified
+          if (!isRetry) {
+            const simplified = simplifyChart(chartSource);
+            return renderChart(simplified, true);
+          }
+          throw parseErr;
+        }
+
+        const { svg: rendered } = await mermaid.render(diagramId, chartSource);
+
         if (!cancelled) {
-          // Force text color visibility in both modes.
-          // Mermaid sometimes ignores nodeTextColor in subgraphs,
-          // cluster labels, and nodes with inline styles.
+          // Force text color visibility in both modes
           const textColor = darkMode ? '#e2e8f0' : '#1e293b';
           const clusterFill = darkMode ? '#1e293b' : '#f1f5f9';
           const clusterStroke = darkMode ? '#334155' : '#cbd5e1';
@@ -79,10 +202,33 @@ export default function MermaidDiagram({ chart, title }: Props) {
           setError(null);
         }
       } catch (err: any) {
-        if (!cancelled) { setError('Diagram could not be rendered'); setSvg(''); }
+        if (cancelled) return;
+
+        // If first attempt with sanitized chart failed, try simplified
+        if (!isRetry) {
+          try {
+            const simplified = simplifyChart(chartSource);
+            await renderChart(simplified, true);
+            return;
+          } catch {
+            // Fall through to error
+          }
+        }
+
+        const msg = err?.message || 'Diagram could not be rendered';
+        // Extract useful part from mermaid error
+        const shortMsg = msg.includes('Parse error')
+          ? 'Mermaid syntax error — diagram could not be parsed'
+          : msg.length > 120 ? msg.slice(0, 120) + '…' : msg;
+        setError(shortMsg);
+        setSvg('');
       }
     };
-    render();
+
+    // Sanitize before render
+    const sanitized = sanitizeMermaidChart(chart);
+    renderChart(sanitized);
+
     return () => { cancelled = true; };
   }, [chart, darkMode, uniqueId]);
 
@@ -124,8 +270,28 @@ export default function MermaidDiagram({ chart, title }: Props) {
 
   if (error) {
     return (
-      <div style={{ padding: '16px 20px', borderRadius: 10, border: '1px solid var(--ws-border)', background: 'var(--ws-bg-subtle)', color: 'var(--ws-text-tertiary)', fontSize: 12, textAlign: 'center' }}>
-        {error}
+      <div style={{ padding: '16px 20px', borderRadius: 10, border: '1px solid var(--ws-border)', background: 'var(--ws-bg-subtle)', color: 'var(--ws-text-tertiary)', fontSize: 12 }}>
+        <div style={{ textAlign: 'center', marginBottom: showSource ? 8 : 0 }}>{error}</div>
+        <div style={{ textAlign: 'center' }}>
+          <button
+            onClick={() => setShowSource(!showSource)}
+            style={{
+              background: 'none', border: 'none', color: 'var(--ws-text-tertiary)',
+              cursor: 'pointer', fontSize: 11, textDecoration: 'underline', padding: 0, marginTop: 4,
+            }}
+          >
+            {showSource ? 'Hide source' : 'Show source'}
+          </button>
+        </div>
+        {showSource && (
+          <pre style={{
+            marginTop: 8, padding: 10, background: 'var(--ws-bg-elevated)',
+            borderRadius: 6, fontSize: 10, overflow: 'auto', maxHeight: 200,
+            whiteSpace: 'pre-wrap', wordBreak: 'break-all',
+          }}>
+            {chart}
+          </pre>
+        )}
       </div>
     );
   }
@@ -153,7 +319,6 @@ export default function MermaidDiagram({ chart, title }: Props) {
           <div
             style={{ maxWidth: '100%', overflow: 'hidden' }}
             ref={(el) => {
-              // Force SVG to scale to fit container
               if (!el) return;
               const svgEl = el.querySelector('svg');
               if (svgEl) {

@@ -1,21 +1,18 @@
 // components/workspace/tabs/twin/chat/CiroChat.tsx
 // ═══════════════════════════════════════════════════════════════════
-// Ciro Knowledge Chat — UI Component v3.1
+// Ciro Knowledge Chat — UI Component v4.0
 // ═══════════════════════════════════════════════════════════════════
 //
-// v3.1: Streaming chart fix — completed ```chart blocks (those with a
-//       closing fence) render as interactive charts IMMEDIATELY during
-//       streaming, rather than waiting for the full message to complete.
-//       Incomplete chart blocks still show the "Generating visualization…"
-//       placeholder. This matters because the hook injects chart blocks
-//       mid-stream from SSE `chart` events — they arrive complete and
-//       should render instantly.
+// v4.0: Map visualization blocks via MapRenderer. New block types:
+//       'map' and 'map_pending'. Same pattern as charts — the hook
+//       injects ```map JSON blocks from SSE events, both parsers
+//       detect them, and the renderer dispatches to <MapRenderer>.
 //
-// v3.0: Chart visualization blocks via Recharts. New block types:
-//       'chart' and 'chart_pending'.
+// v3.1: Streaming chart fix — completed ```chart blocks render
+//       immediately during streaming.
 //
+// v3.0: Chart visualization blocks via Recharts.
 // v2.1: Fix mermaid streaming — incomplete code blocks show placeholder.
-//
 // v2.0: Enhanced MarkdownRenderer with headings, input bar centered.
 // ═══════════════════════════════════════════════════════════════════
 'use client';
@@ -25,6 +22,8 @@ import type { ChatMessage, UseCiroChatReturn } from '../hooks/useCiroChat';
 import MermaidDiagram from '../folders/MermaidDiagram';
 import ChartRenderer, { parseChartSpec } from '../folders/utils/ChartRenderer';
 import type { ChartSpec } from '../folders/utils/ChartRenderer';
+import MapRenderer, { parseMapSpec } from '../folders/utils/MapRenderer';
+import type { MapSpec } from '../folders/utils/MapRenderer';
 import c from './ciroChat.module.css';
 
 // ════════════════════════════════════════════════════════════════
@@ -179,7 +178,9 @@ type MarkdownBlock =
   | { type: 'table'; headers: string[]; rows: string[][] }
   | { type: 'list'; ordered: boolean; items: string[] }
   | { type: 'chart'; spec: ChartSpec }
-  | { type: 'chart_pending' };
+  | { type: 'chart_pending' }
+  | { type: 'map'; spec: MapSpec }
+  | { type: 'map_pending' };
 
 function MarkdownRenderer({ content, isStreaming }: { content: string; isStreaming: boolean }) {
   const blocks = useMemo(() => {
@@ -233,6 +234,30 @@ function MarkdownRenderer({ content, isStreaming }: { content: string; isStreami
               </div>
             );
 
+          case 'map':
+            return (
+              <MapRenderer
+                key={i}
+                spec={block.spec}
+                showTable={true}
+                styles={c}
+              />
+            );
+
+          case 'map_pending':
+            return (
+              <div key={i} className={c.mapPending || c.chartPending}>
+                <div className={c.mapPendingIcon || c.chartPendingIcon}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ opacity: 0.5 }}>
+                    <circle cx="12" cy="10" r="3" />
+                    <path d="M12 2a8 8 0 018 8c0 5.4-8 12-8 12S4 15.4 4 10a8 8 0 018-8z" />
+                  </svg>
+                </div>
+                <span className={c.mapPendingBar || c.chartPendingBar} />
+                <span>Generating map…</span>
+              </div>
+            );
+
           case 'code':
             return <pre key={i}><code>{block.code}</code></pre>;
 
@@ -267,12 +292,7 @@ function MarkdownRenderer({ content, isStreaming }: { content: string; isStreami
 
 // ════════════════════════════════════════════════════════════════
 // LIGHT PARSER — For streaming. Fast. Prose + headings + lists +
-// completed charts/mermaid. Incomplete blocks show placeholders.
-//
-// KEY FIX (v3.1): Chart blocks injected by useCiroChat arrive
-// fully formed (with closing ```) mid-stream. The light parser
-// now detects closed fences and renders them immediately instead
-// of always deferring to parseBlocksFull on completion.
+// completed charts/maps/mermaid. Incomplete blocks show placeholders.
 // ════════════════════════════════════════════════════════════════
 
 function parseBlocksLight(text: string): MarkdownBlock[] {
@@ -311,24 +331,32 @@ function parseBlocksLight(text: string): MarkdownBlock[] {
 
       if (lang === 'mermaid') {
         if (closed) {
-          // Mermaid block is complete — render it now
           blocks.push({ type: 'mermaid', code });
         } else {
           blocks.push({ type: 'mermaid_pending' });
         }
       } else if (lang === 'chart') {
         if (closed) {
-          // Chart block is complete — parse and render immediately
           const spec = parseChartSpec(code);
           if (spec) {
             blocks.push({ type: 'chart', spec });
           } else {
-            // Invalid JSON but block is closed — show as code
             blocks.push({ type: 'code', lang: 'json', code });
           }
         } else {
-          // Still streaming the chart JSON — show placeholder
           blocks.push({ type: 'chart_pending' });
+        }
+      } else if (lang === 'map') {
+        // v4.0: Map blocks — same pattern as chart blocks
+        if (closed) {
+          const spec = parseMapSpec(code);
+          if (spec) {
+            blocks.push({ type: 'map', spec });
+          } else {
+            blocks.push({ type: 'code', lang: 'json', code });
+          }
+        } else {
+          blocks.push({ type: 'map_pending' });
         }
       } else {
         if (closed) {
@@ -404,6 +432,14 @@ function parseBlocksFull(text: string): MarkdownBlock[] {
         const spec = parseChartSpec(code);
         if (spec) {
           blocks.push({ type: 'chart', spec });
+        } else {
+          blocks.push({ type: 'code', lang: 'json', code });
+        }
+      } else if (lang === 'map') {
+        // v4.0: Map blocks
+        const spec = parseMapSpec(code);
+        if (spec) {
+          blocks.push({ type: 'map', spec });
         } else {
           blocks.push({ type: 'code', lang: 'json', code });
         }

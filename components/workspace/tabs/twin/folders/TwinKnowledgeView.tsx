@@ -1,12 +1,13 @@
 // components/workspace/tabs/twin/folders/TwinKnowledgeView.tsx
 // ═══════════════════════════════════════════════════════════════════
-// Twin Knowledge View v4.3 — Charts in Knowledge Sections
+// Twin Knowledge View v5.0 — Charts + Maps in Knowledge Sections
 //
-// v4.3: SectionRenderer handles 'chart' ContentSections from the
-//       twin-scaffolder. buildSections maps type='chart' to the new
-//       section type. ChartRenderer (same component used by CiroChat)
-//       renders interactive Recharts visualizations inline in snippets.
+// v5.0: SectionRenderer handles 'map' ContentSections from the
+//       twin-scaffolder v3.0. buildSections maps type='map' to the
+//       new section type. MapRenderer renders interactive geo maps
+//       inline in snippets — point_map, choropleth, geo_heatmap.
 //
+// v4.3: SectionRenderer handles 'chart' ContentSections.
 // v4.2: Scaffold-aware polling replaces warmStatus dependency.
 // v4.1: Sidebar shows recent chats when chatMode is active.
 // v4.0: Ciro chat is LIVE. Floating input works.
@@ -21,6 +22,8 @@ import { useCiroChat } from '../hooks/useCiroChat';
 import MermaidDiagram from './MermaidDiagram';
 import ChartRenderer from './utils/ChartRenderer';
 import type { ChartSpec } from './utils/ChartRenderer';
+import MapRenderer from './utils/MapRenderer';
+import type { MapSpec } from './utils/MapRenderer';
 import CiroChat from '../chat/CiroChat';
 import s from './twinKnowledge.module.css';
 import c from '../chat/ciroChat.module.css';
@@ -32,7 +35,7 @@ import c from '../chat/ciroChat.module.css';
 interface SnippetSection {
   id: string;
   title: string;
-  type: 'text' | 'metrics' | 'schema' | 'segments' | 'connections' | 'health_bar' | 'diagram' | 'table' | 'chart';
+  type: 'text' | 'metrics' | 'schema' | 'segments' | 'connections' | 'health_bar' | 'diagram' | 'table' | 'chart' | 'map';
   content: any;
 }
 
@@ -46,6 +49,7 @@ function buildSections(item: KnowledgeItem): SnippetSection[] {
            : sec.type === 'diagram' ? 'diagram'
            : sec.type === 'table' ? 'table'
            : sec.type === 'chart' ? 'chart'
+           : sec.type === 'map' ? 'map'
            : sec.type === 'keyvalue' ? 'schema'
            : sec.type === 'list' ? 'text'
            : 'text',
@@ -53,6 +57,8 @@ function buildSections(item: KnowledgeItem): SnippetSection[] {
         ? { headers: sec.headers || [], rows: sec.tableRows || [] }
         : sec.type === 'chart'
         ? sec.chartSpec
+        : sec.type === 'map'
+        ? sec.mapSpec
         : (sec.body || sec.items?.join('\n') || ''),
     }));
   }
@@ -576,6 +582,20 @@ function SectionRenderer({ section }: { section: SnippetSection }) {
       return (
         <div className={s.knowledgeChartSection}>
           <ChartRenderer spec={spec} showTable={true} styles={s} />
+        </div>
+      );
+    }
+
+    case 'map': {
+      const spec = section.content as MapSpec | null;
+      if (!spec || !spec.type) return null;
+      // Validate: must have points or choropleth regions
+      const hasData = (spec.points && spec.points.length > 0) ||
+                      (spec.choropleth?.regions && spec.choropleth.regions.length > 0);
+      if (!hasData) return null;
+      return (
+        <div className={s.knowledgeMapSection || s.knowledgeChartSection}>
+          <MapRenderer spec={spec} showTable={true} styles={s} />
         </div>
       );
     }
