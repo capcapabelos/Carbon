@@ -92,11 +92,11 @@ export async function GET(request: NextRequest) {
   const stats = sp.get('stats') === 'true';
   const jobId = sp.get('jobId');
 
-  if (!userId) {
+  if (!userId && !jobId) {
     return NextResponse.json({ error: 'userId required' }, { status: 400 });
   }
 
-  // ── Poll job status ──
+  // ── Poll job status (no userId needed) ──
   if (jobId) {
     try {
       const queue = getPairQueue();

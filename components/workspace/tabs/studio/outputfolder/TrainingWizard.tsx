@@ -79,9 +79,10 @@ const BASE_MODELS: Record<ModelType, Array<{ id: string; name: string; provider:
 };
 
 const STEPS: WizardStep[] = ['name', 'model', 'data', 'purpose', 'review'];
+const SIDEBAR_STEPS: WizardStep[] = ['name', 'model', 'data', 'purpose', 'review', 'generating'];
 
 const STEP_LABELS: Record<WizardStep, string> = {
-  name: 'Name & Location', model: 'Base Model', data: 'Training Data', purpose: 'Purpose', review: 'Review & Create', generating: 'Generating',
+  name: 'Name & Location', model: 'Base Model', data: 'Training Data', purpose: 'Purpose', review: 'Review', generating: 'Generating',
 };
 
 const STEP_TITLES: Record<WizardStep, { title: string; desc: string }> = {
@@ -276,12 +277,14 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
 
             {/* Steps sidebar */}
             <div className={wizStyles.wizSteps}>
-              {STEPS.map((s, i) => {
-                const isActive = i === stepIndex;
-                const isDone = i < stepIndex;
+              {SIDEBAR_STEPS.map((s, i) => {
+                const isGenerating = step === 'generating';
+                const isActive = isGenerating ? s === 'generating' : i === stepIndex;
+                const isDone = isGenerating ? s !== 'generating' : i < stepIndex;
+                const canClick = isDone && !isGenerating;
                 return (
                   <div key={s} className={[wizStyles.wizStepItem, isActive ? wizStyles.wizStepItemActive : '', isDone ? wizStyles.wizStepItemDone : ''].filter(Boolean).join(' ')}
-                    onClick={() => isDone && goToStep(s)}>
+                    onClick={() => canClick && goToStep(s)}>
                     <span className={wizStyles.wizStepNumber}>{isDone ? '✓' : i + 1}</span>
                     {STEP_LABELS[s]}
                   </div>
@@ -292,9 +295,14 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
             {/* Content */}
             <div className={wizStyles.wizContent}>
               <div className={wizStyles.wizContentInner}>
-                <div className={wizStyles.wizStepLabel}>STEP {stepIndex + 1}</div>
-                <h2 className={wizStyles.wizStepTitle}>{titleMeta.title}</h2>
-                <p className={wizStyles.wizStepDesc}>{titleMeta.desc}</p>
+                {/* Step header — hide during generating */}
+                {step !== 'generating' && (
+                  <>
+                    <div className={wizStyles.wizStepLabel}>STEP {stepIndex + 1}</div>
+                    <h2 className={wizStyles.wizStepTitle}>{titleMeta.title}</h2>
+                    <p className={wizStyles.wizStepDesc}>{titleMeta.desc}</p>
+                  </>
+                )}
 
                 {/* ═══ STEP 1 ═══ */}
                 {step === 'name' && (
