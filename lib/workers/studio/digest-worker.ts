@@ -66,16 +66,16 @@ export function getDigestQueue(): Queue {
   return digestQueue;
 }
 
-export async function enqueueDigestJob(data: DigestJobData): Promise<string> {
+export async function enqueueDigestJob(data: DigestJobData, jobId?: string): Promise<string> {
   const queue = getDigestQueue();
-  const jobId = `digest_${Date.now()}`;
+  const id = jobId || `digest_${Date.now()}`;
   await queue.add('generate-digest', data, {
-    jobId,
+    jobId: id,
     removeOnComplete: { age: 600 },
     removeOnFail: { age: 300 },
     attempts: 2,
   });
-  return jobId;
+  return id;
 }
 
 // ============================================================================

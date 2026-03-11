@@ -12,7 +12,7 @@ export default function NodeLogo({ className = "" }: NodeLogoProps) {
       <span className="logo-main-text">Node</span>
 
       <span className="logo-dot-ai">
-        AI
+        
       </span>
 
       <style jsx>{`

@@ -64,7 +64,6 @@ export async function POST(request: NextRequest) {
 
   const jobData: DigestJobData = {
     userId,
-    digestId,
     sources: sources.map((s: any) => ({
       id: s.id,
       name: s.name || 'Unknown',
@@ -100,8 +99,8 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // ── Async: enqueue to BullMQ ──
-    await enqueueDigestJob(jobData);
+    // ── Async: enqueue to BullMQ with digestId as jobId ──
+    await enqueueDigestJob(jobData, digestId);
 
     return NextResponse.json({
       digestId,
