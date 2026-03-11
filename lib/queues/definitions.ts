@@ -192,3 +192,11 @@ if (typeof process !== 'undefined') {
   process.on('SIGTERM', async () => { queueLogger.info('SIGTERM received, closing queues...'); await closeAllQueues(); });
   process.on('SIGINT', async () => { queueLogger.info('SIGINT received, closing queues...'); await closeAllQueues(); });
 }
+
+// ── Deprecated stubs (remove after migrating data-ingestion-worker) ──
+/** @deprecated Use direct queue references instead */
+export function getOrchestratorQueue(): Queue { return getDataIngestionQueue(); }
+/** @deprecated */
+export function getOpportunityQueue(): Queue { return getDataIngestionQueue(); }
+/** @deprecated */
+export function getPipelineQueue(): Queue { return getDataIngestionQueue(); }

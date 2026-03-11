@@ -1,32 +1,25 @@
-// lib/workers/data-ingestion-worker.ts
 /**
  * Data Ingestion Worker (The Sensorium v3.1)
- * 
- * FILOSOFÍA: "Everything is Signal, Nothing is Noise"
- * 
- * Recibe data de CUALQUIER fuente:
+ * * FILOSOFÍA: "Everything is Signal, Nothing is Noise"
+ * * Recibe data de CUALQUIER fuente:
  * - Webhooks: Gmail, Slack, Shopify, Outlook, Meta
  * - Polling: Oracle, MySQL, PostgreSQL, Supabase
  * - Manual: Imports, APIs externas
- * 
- * Proceso DINÁMICO según la fuente:
- * 
- * DB SOURCES (oracle_, mysql_, postgresql_, supabase_):
- *   → FAST PATH: No Gemini. El worker de polling ya genera markdown rico.
- *     Se guarda directo con categoría y richness inferidos del metadata.
- *     Ahorro: 0 llamadas LLM, ~50ms vs ~2s.
- * 
- * COMMUNICATION SOURCES (gmail_, slack_, outlook_, etc.):
- *   → FULL PATH: Spam check + Entity extraction con Gemini.
- *     Estos sí necesitan NLP para extraer valor del texto libre.
- * 
- * STRUCTURED SOURCES (shopify_, calendar_, etc.):
- *   → LIGHT PATH: Sin spam check (ya filtrado), entity extraction rápida.
+ * * Proceso DINÁMICO según la fuente:
+ * * DB SOURCES (oracle_, mysql_, postgresql_, supabase_):
+ * → FAST PATH: No Gemini. El worker de polling ya genera markdown rico.
+ * Se guarda directo con categoría y richness inferidos del metadata.
+ * Ahorro: 0 llamadas LLM, ~50ms vs ~2s.
+ * * COMMUNICATION SOURCES (gmail_, slack_, outlook_, etc.):
+ * → FULL PATH: Spam check + Entity extraction con Gemini.
+ * Estos sí necesitan NLP para extraer valor del texto libre.
+ * * STRUCTURED SOURCES (shopify_, calendar_, etc.):
+ * → LIGHT PATH: Sin spam check (ya filtrado), entity extraction rápida.
  */
 
 import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES, getOrchestratorQueue } from '@/lib/queues/definitions';
+import { QUEUE_NAMES } from '@/lib/queues/definitions';
 import { workerLogger } from '@/lib/logger';
 import supabaseAdmin from '@/lib/db/client';
 import { GoogleGenerativeAI } from "@google/generative-ai";
@@ -123,8 +116,7 @@ function classifySource(sourceTable: string): SourceType {
  * - Estadísticas (min/max/avg/sum)
  * - Top values por columna
  * - Sample rows y recent rows
- * 
- * Pasar esto por Gemini es: costoso, lento, y pierde información.
+ * * Pasar esto por Gemini es: costoso, lento, y pierde información.
  * Lo guardamos directo con metadata inteligente inferida.
  */
 function extractFromDatabaseSource(
@@ -401,8 +393,6 @@ function calculateDataRichness(extracted: ExtractedData): number {
 // MAIN WORKER PROCESSOR
 // ============================================================================
 
-const BATCH_THRESHOLD = 20;
-
 async function ingestData(job: Job<IngestJobData>): Promise<void> {
   const { userId, sourceTable, sourceId, content, metadata } = job.data;
   const sourceType = classifySource(sourceTable);
@@ -506,31 +496,6 @@ async function ingestData(job: Job<IngestJobData>): Promise<void> {
     workerLogger.info({
       sourceId, userId, category: extracted.category, richness, sourceType,
     }, '✅ [INGEST] Indexed to data_signals');
-
-    // =========================================================================
-    // NOTIFY ORCHESTRATOR (batch threshold)
-    // =========================================================================
-    const { count, error: countError } = await supabaseAdmin
-      .from('data_signals')
-      .select('*', { count: 'exact', head: true })
-      .eq('user_id', userId)
-      .eq('status', 'indexed')
-      .gte('created_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
-
-    if (countError) throw countError;
-
-    const recentCount = count || 0;
-
-    if (recentCount >= BATCH_THRESHOLD) {
-      workerLogger.info({ userId, recentCount }, `🧠 [INGEST] Batch ready (${recentCount} signals). Notifying Orchestrator.`);
-      
-      const orchestratorQueue = getOrchestratorQueue();
-      await orchestratorQueue.add('analyze-patterns', { 
-        userId, signalCount: recentCount, triggerType: 'batch_threshold',
-      }, { 
-        jobId: `patterns-${userId}-${Date.now()}` 
-      });
-    }
 
   } catch (error: any) {
     workerLogger.error({ 
