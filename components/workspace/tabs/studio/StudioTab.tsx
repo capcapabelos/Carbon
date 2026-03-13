@@ -62,6 +62,7 @@ interface TrainingRunMetrics {
   avg_quality?: number;
   generation_duration_ms?: number;
   phase_breakdown?: { seed: number; expand: number; diversify: number };
+  fine_tuned_model_id?: string;
 }
 
 interface TrainingRunMetadata {
@@ -78,6 +79,11 @@ interface TrainingRunMetadata {
   started_at: string | null;
   completed_at: string | null;
   output_folder: { projectId: string; projectName: string; folderId: string | null; folderPath: string };
+  training_job?: {
+    status?: string;
+    fineTunedModelId?: string;
+    externalJobId?: string;
+  };
 }
 
 interface TrainingRun {
