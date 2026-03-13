@@ -147,8 +147,13 @@ export async function POST(request: NextRequest) {
     }
 
     // ── 7. Create fine-tuning job ──
+    // Resolve the actual API model string:
+    //   - New wizard (v5+): meta.base_model is already the API string (e.g. "gpt-4.1-mini-2025-04-14")
+    //   - Old wizard (v4):  meta.base_model is the display name (e.g. "GPT-4o mini")
+    //   - TrainingPanel config override: config.baseModel
+    const rawModel = config?.baseModel || meta.base_model || 'gpt-4.1-mini';
     const trainingConfig: TrainingConfig = {
-      baseModel: meta.base_model || config?.baseModel || 'gpt-4.1-mini',
+      baseModel: rawModel,
       method: (config?.method as any) || 'sft',
       epochs,
       learningRateMultiplier: config?.learningRateMultiplier || undefined,

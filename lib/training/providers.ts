@@ -170,13 +170,17 @@ export const openaiProvider: TrainingProvider = {
       'GPT-4.1 Mini': 'gpt-4.1-mini-2025-04-14',
       'GPT-4.1': 'gpt-4.1-2025-04-14',
       'GPT-4o Mini': 'gpt-4o-mini-2024-07-18',
+      'GPT-4o mini': 'gpt-4o-mini-2024-07-18',   // wizard v4 casing
       'GPT-4o': 'gpt-4o-2024-08-06',
     };
 
     // If config.baseModel is already an API string (starts with 'gpt-'), use directly
-    const model = config.baseModel.startsWith('gpt-')
-      ? config.baseModel
-      : (modelMap[config.baseModel] || config.baseModel);
+    // Otherwise do case-insensitive lookup in legacy map
+    let model = config.baseModel;
+    if (!model.startsWith('gpt-')) {
+      const key = Object.keys(modelMap).find(k => k.toLowerCase() === model.toLowerCase());
+      model = key ? modelMap[key] : model;
+    }
 
     const body: Record<string, any> = {
       training_file: trainingFileId,
@@ -395,9 +399,12 @@ export const vertexAIProvider: TrainingProvider = {
     };
 
     // If config.baseModel is already an API string (from ModelSelector), use it directly
-    const baseModel = VERTEX_FINETUNE_MODELS.includes(config.baseModel)
-      ? config.baseModel
-      : (modelMap[config.baseModel] || config.baseModel);
+    // Otherwise do case-insensitive lookup in legacy map
+    let baseModel = config.baseModel;
+    if (!VERTEX_FINETUNE_MODELS.includes(baseModel)) {
+      const key = Object.keys(modelMap).find(k => k.toLowerCase() === baseModel.toLowerCase());
+      baseModel = key ? modelMap[key] : baseModel;
+    }
 
     const body = {
       baseModel,
@@ -628,9 +635,12 @@ export const togetherProvider: TrainingProvider = {
     };
 
     // If config.baseModel is already an API string (contains '/'), use directly
-    const model = config.baseModel.includes('/')
-      ? config.baseModel
-      : (modelMap[config.baseModel] || config.baseModel);
+    // Otherwise do case-insensitive lookup in legacy map
+    let model = config.baseModel;
+    if (!model.includes('/')) {
+      const key = Object.keys(modelMap).find(k => k.toLowerCase() === model.toLowerCase());
+      model = key ? modelMap[key] : model;
+    }
 
     const body: Record<string, any> = {
       training_file: trainingFileId,
