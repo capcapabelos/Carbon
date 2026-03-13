@@ -67,7 +67,8 @@ interface TrainingJob {
 }
 
 interface TrainingRunMetadata {
-  base_model: string;
+   base_model: string;
+  base_model_name?: string;
   provider: string;
   model_type: string;
   status: string;
@@ -548,6 +549,13 @@ export default function TrainingPanel({ userId, trainingRunId, metadata, onStatu
   // ══════════════════════════════════════════════════════════════
 
   if (phase === 'training') {
+    // Derive more descriptive status
+    const statusLabel =
+      currentStatus === 'queued' ? 'Queued — waiting for compute…' :
+      currentStatus === 'validating' ? 'Validating — provider is finalizing your model…' :
+      currentStatus === 'running' && currentProgress >= 95 ? 'Finalizing — almost done…' :
+      currentStatus === 'running' ? 'Training…' : currentStatus;
+
     return (
       <div className={styles.container}>
         {/* Header */}
@@ -558,30 +566,53 @@ export default function TrainingPanel({ userId, trainingRunId, metadata, onStatu
           <div className={styles.phaseTitleGroup}>
             <h2 className={styles.phaseTitle}>Training in Progress</h2>
             <span className={styles.phaseSubtitle}>
-              {meta.base_model} on {trainingJob?.provider || 'provider'} — {trainingJob?.pairCount || 0} pairs
+              {meta.base_model_name || meta.base_model} on {trainingJob?.provider || 'provider'} — {trainingJob?.pairCount || 0} pairs
             </span>
           </div>
           <span className={styles.providerBadge}>
-            {trainingJob?.provider} · {currentStatus}
+            {trainingJob?.provider} · {statusLabel}
           </span>
+        </div>
+
+        {/* Safe to leave notice */}
+        <div className={styles.safeToLeave}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <circle cx="8" cy="8" r="6" /><path d="M8 5v3.5M8 10.5v.5" />
+          </svg>
+          <span>Training runs on {trainingJob?.provider === 'openai' ? 'OpenAI' : trainingJob?.provider === 'google' ? 'Google' : 'Together AI'} servers. You can safely leave this page — your model will keep training and we'll track the progress in the background.</span>
         </div>
 
         {/* Progress */}
         <div className={styles.progressSection}>
           <div className={styles.progressHeader}>
             <span className={styles.progressLabel}>
-              {liveStatus?.epochs
-                ? `Epoch ${liveStatus.epochs.completed}/${liveStatus.epochs.total}`
-                : currentStatus === 'queued' ? 'Queued…' : 'Training…'}
+              {currentProgress >= 95 && currentStatus !== 'succeeded'
+                ? 'Finalizing model…'
+                : liveStatus?.epochs
+                  ? `Epoch ${liveStatus.epochs.completed}/${liveStatus.epochs.total}`
+                  : currentStatus === 'queued' ? 'Waiting for compute…'
+                  : currentStatus === 'validating' ? 'Provider is validating…'
+                  : 'Training…'}
             </span>
             <span className={styles.progressPercent}>{Math.round(currentProgress)}%</span>
           </div>
           <div className={styles.progressBar}>
-            <div className={styles.progressFill} style={{ width: `${currentProgress}%` }} />
+            <div
+              className={`${styles.progressFill} ${currentProgress >= 95 && currentStatus !== 'succeeded' ? styles.progressFillPulsing : ''}`}
+              style={{ width: `${currentProgress}%` }}
+            />
           </div>
           <div className={styles.progressMeta}>
-            <span>{liveStatus?.trainedTokens ? `${(liveStatus.trainedTokens / 1000).toFixed(1)}K tokens trained` : ''}</span>
-            <span>{liveStatus?.estimatedFinish ? `Est. finish: ${formatTime(liveStatus.estimatedFinish)}` : ''}</span>
+            <span>
+              {liveStatus?.metrics?.stepNumber && liveStatus?.metrics?.totalSteps
+                ? `Step ${liveStatus.metrics.stepNumber}/${liveStatus.metrics.totalSteps}`
+                : liveStatus?.trainedTokens ? `${(liveStatus.trainedTokens / 1000).toFixed(1)}K tokens trained` : ''}
+            </span>
+            <span>
+              {currentProgress >= 95 && currentStatus !== 'succeeded'
+                ? 'This may take a few minutes…'
+                : liveStatus?.estimatedFinish ? `Est. finish: ${formatTime(liveStatus.estimatedFinish)}` : ''}
+            </span>
           </div>
         </div>
 
@@ -669,7 +700,14 @@ export default function TrainingPanel({ userId, trainingRunId, metadata, onStatu
             ) : (
               <div className={styles.chartEmpty}>
                 <div className={styles.spinner} style={{ marginRight: 8 }} />
-                Waiting for training metrics…
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span>Waiting for training metrics…</span>
+                  <span style={{ fontSize: 11, opacity: 0.6 }}>
+                    {currentStatus === 'queued'
+                      ? 'Job is queued. Metrics will appear once training starts.'
+                      : 'First metrics typically arrive 1–3 minutes after training begins.'}
+                  </span>
+                </div>
               </div>
             )}
           </div>

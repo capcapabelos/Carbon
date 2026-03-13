@@ -356,7 +356,7 @@ async function pollTrainingRun(
   );
 
   // Clean up API key on terminal state
-  if (isTerminal) {
+   if (isTerminal) {
     await clearApiKey(trainingRunId);
     workerLogger.info({
       trainingRunId,

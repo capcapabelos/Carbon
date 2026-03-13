@@ -455,6 +455,36 @@
   color: var(--ws-text-tertiary, #6b7280);
 }
 
+/* Progress bar pulsing variant (for the "finalizing" state at 95%+) */
+.progressFillPulsing {
+  animation: progressPulse 2s ease-in-out infinite;
+}
+
+@keyframes progressPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+/* Safe to leave notice */
+.safeToLeave {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px;
+  background: rgba(59, 130, 246, 0.04);
+  border: 1px solid rgba(59, 130, 246, 0.1);
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ws-text-secondary, #a1a1aa);
+}
+
+.safeToLeave svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: #60a5fa;
+}
+
 /* ── Metric Cards ── */
 .metricsGrid {
   display: grid;

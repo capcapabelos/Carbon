@@ -1,4 +1,4 @@
-// components/workspace/tabs/studio/StudioTab.tsx — v5.0
+// components/workspace/tabs/studio/StudioTab.tsx — v5.1
 /**
  * Training Studio Tab — Complete with fine-tuning command center.
  *
@@ -8,15 +8,17 @@
  *   2. Training Data — Full data explorer (TrainingDataTab)
  *   3. Purposes      — View/edit training purposes
  *   4. Training      — ★ Fine-tuning command center (TrainingPanel) ★
- *   5. Playground    — Test the fine-tuned model
+ *   5. Playground    — Test the fine-tuned model (PlaygroundTab)
  *   6. API & Export  — Endpoints, export, deploy
  *
  * Wizard lives in ./outputfolder/TrainingWizard.tsx
  * Data explorer lives in ./data/TrainingDataTab.tsx
  * Training panel lives in ./training/TrainingPanel.tsx
+ * Playground lives in ./playground/PlaygroundTab.tsx
  *
  * Backend:
  *   POST/GET/DELETE /api/studio/train  → orchestrates fine-tuning jobs
+ *   POST /api/studio/playground        → proxies inference to providers
  *   lib/training/providers.ts          → OpenAI, Vertex AI, Together AI adapters
  *   lib/workers/studio/training-status-worker.ts → background polling
  */
@@ -31,6 +33,7 @@ import TrainingWizard from './outputfolder/TrainingWizard';
 import type { ModelType } from './outputfolder/TrainingWizard';
 import TrainingDataTab from './data/TrainingDataTab';
 import TrainingPanel from './training/TrainingPanel';
+import { PlaygroundTab } from './playground';
 import styles from './studio.module.css';
 
 // ============================================================================
@@ -52,6 +55,20 @@ interface PurposeMetadata {
   source: string;
 }
 
+interface TrainingJobMetadata {
+  externalJobId?: string;
+  fineTunedModelId?: string;
+  provider?: string;
+  status?: string;
+  startedAt?: string;
+  completedAt?: string;
+  config?: { baseModel?: string; [key: string]: any };
+  costEstimate?: number;
+  pairCount?: number;
+  estimatedTokens?: number;
+  metrics?: { trainingLoss?: number; stepNumber?: number; totalSteps?: number };
+}
+
 interface TrainingRunMetrics {
   accuracy?: number;
   loss?: number;
@@ -63,11 +80,15 @@ interface TrainingRunMetrics {
   generation_duration_ms?: number;
   phase_breakdown?: { seed: number; expand: number; diversify: number };
   fine_tuned_model_id?: string;
+  training_loss?: number;
+  validation_loss?: number;
 }
 
 interface TrainingRunMetadata {
   base_model: string;
+  base_model_name?: string;
   provider: string;
+  provider_label?: string;
   model_type: ModelType;
   status: TrainingStatus;
   progress: number;
@@ -79,11 +100,7 @@ interface TrainingRunMetadata {
   started_at: string | null;
   completed_at: string | null;
   output_folder: { projectId: string; projectName: string; folderId: string | null; folderPath: string };
-  training_job?: {
-    status?: string;
-    fineTunedModelId?: string;
-    externalJobId?: string;
-  };
+  training_job?: TrainingJobMetadata;
 }
 
 interface TrainingRun {
@@ -97,8 +114,6 @@ interface TrainingRun {
   updated_at: string;
   user_projects?: { name: string; space: string };
 }
-
-interface PlaygroundMessage { role: 'user' | 'assistant'; content: string; }
 
 // ============================================================================
 // HELPERS
@@ -186,14 +201,11 @@ export default function StudioTab() {
   const [detailTab, setDetailTab] = useState<DetailTab>('overview');
   const [showWizard, setShowWizard] = useState(false);
 
-  // ── Playground ──
-  const [pgMessages, setPgMessages] = useState<PlaygroundMessage[]>([]);
-  const [pgInput, setPgInput] = useState('');
-
   // ── Purpose editing ──
   const [editingPurposeId, setEditingPurposeId] = useState<string | null>(null);
   const [editPurposeData, setEditPurposeData] = useState<Partial<PurposeMetadata>>({});
   const [isSavingPurpose, setIsSavingPurpose] = useState(false);
+
   // ── Fetch ──
   const fetchRuns = useCallback(async () => {
     if (!userId) return;
@@ -208,18 +220,26 @@ export default function StudioTab() {
 
   useEffect(() => { if (isLoaded && userId) fetchRuns(); }, [isLoaded, userId, fetchRuns]);
 
+  // ── Auto-refresh while training is active ──
+  useEffect(() => {
+    if (!selectedRun) return;
+    const tj = selectedRun.metadata?.training_job;
+    const isActive = tj?.status === 'running' || tj?.status === 'queued' || tj?.status === 'validating';
+    if (!isActive) return;
+    const interval = setInterval(() => fetchRuns(), 15000);
+    return () => clearInterval(interval);
+  }, [selectedRun, fetchRuns]);
+
   // ── Handlers ──
   const handleWizardCreated = useCallback((run: any) => {
     setShowWizard(false);
     fetchRuns();
     if (run?.id) {
-      // After wizard completes with pair generation, open detail view on Training Data tab
       const enrichedRun = runs.find(r => r.id === run.id);
       if (enrichedRun) {
         setSelectedRun(enrichedRun);
         setDetailTab('training-data');
       } else {
-        // Run might not be in the list yet — fetch and then select
         setTimeout(async () => {
           const r = await fetch(`/api/projects?userId=${userId}&scope=training_runs`);
           const d = r.ok ? await r.json() : { runs: [] };
@@ -245,18 +265,16 @@ export default function StudioTab() {
 
   const selectRun = useCallback((run: TrainingRun) => {
     setSelectedRun(run);
-    // Smart default tab based on run state
     const tj = run.metadata?.training_job;
     const hasPairs = (run.metadata?.metrics?.total_pairs || 0) > 0;
     const isTraining = tj?.status === 'running' || tj?.status === 'queued' || tj?.status === 'validating';
     const hasModel = tj?.fineTunedModelId || run.metadata?.metrics?.fine_tuned_model_id;
 
     if (isTraining) setDetailTab('training');
-    else if (hasModel) setDetailTab('training');  // show completed results
+    else if (hasModel) setDetailTab('training');
     else if (hasPairs) setDetailTab('training-data');
     else setDetailTab('overview');
 
-    setPgMessages([]);
     trackRecent({
       key: `training:${run.id}`,
       iconType: 'studio',
@@ -266,18 +284,6 @@ export default function StudioTab() {
       nav: { viewType: 'studio', viewLabel: 'Training Studio', deepState: { runId: run.id } },
     });
   }, [trackRecent]);
-
-  const handlePgSend = useCallback(() => {
-    if (!pgInput.trim() || !selectedRun) return;
-    setPgMessages(prev => [...prev, { role: 'user', content: pgInput.trim() }]);
-    setPgInput('');
-    setTimeout(() => {
-      setPgMessages(prev => [...prev, {
-        role: 'assistant',
-        content: `[${selectedRun.metadata.base_model}] Placeholder — fine-tuning API not yet connected. Model "${selectedRun.name}" will respond here once deployed.`,
-      }]);
-    }, 800);
-  }, [pgInput, selectedRun]);
 
   // ── Purpose editing ──
   const startEditPurpose = useCallback((purpose: PurposeMetadata) => {
@@ -300,7 +306,6 @@ export default function StudioTab() {
     if (!selectedRun || !editingPurposeId) return;
     setIsSavingPurpose(true);
     try {
-      // Map camelCase editPurposeData to snake_case for the API
       const updates: Record<string, any> = {};
       if (editPurposeData.title !== undefined) updates.title = editPurposeData.title;
       if (editPurposeData.systemPrompt !== undefined) updates.system_prompt = editPurposeData.systemPrompt;
@@ -324,7 +329,6 @@ export default function StudioTab() {
         throw new Error(err.error || 'Failed to save');
       }
 
-      // Update local state — apply camelCase edits to the run's metadata.purposes
       const m = runs.find(r => r.id === selectedRun.id) || selectedRun;
       const meta = { ...m.metadata };
       meta.purposes = (meta.purposes || []).map(p =>
@@ -369,7 +373,7 @@ export default function StudioTab() {
   }
 
   // ══════════════════════════════════════════════════════════════
-  // DETAIL VIEW — Centro de mando
+  // DETAIL VIEW
   // ══════════════════════════════════════════════════════════════
 
   if (selectedRun) {
@@ -397,14 +401,12 @@ export default function StudioTab() {
             </span>
           </div>
           <div className={styles.detailActions}>
-            {/* Context-aware primary action */}
             {(() => {
               const tj = meta.training_job;
               const hasModel = tj?.fineTunedModelId || meta.metrics?.fine_tuned_model_id;
               const isTraining = tj?.status === 'running' || tj?.status === 'queued' || tj?.status === 'validating';
 
               if (hasModel) {
-                // Post-training: Test Model → Playground
                 return (
                   <button
                     className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`}
@@ -416,7 +418,6 @@ export default function StudioTab() {
                 );
               }
               if (isTraining) {
-                // Active training: pulsing badge → Training tab
                 return (
                   <button
                     className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`}
@@ -433,7 +434,6 @@ export default function StudioTab() {
                 );
               }
               if ((meta.metrics?.total_pairs || 0) > 0 && !tj?.externalJobId) {
-                // Has pairs, not trained yet: Start Training
                 return (
                   <button
                     className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`}
@@ -465,11 +465,9 @@ export default function StudioTab() {
             >
               {tab.icon}
               {tab.label}
-              {/* Badge: pair count on Training Data tab */}
               {tab.id === 'training-data' && metrics.total_pairs ? (
                 <span className={styles.detailTabBadge}>{metrics.total_pairs.toLocaleString()}</span>
               ) : null}
-              {/* Badge: training status */}
               {tab.id === 'training' && meta.training_job?.status === 'running' ? (
                 <span className={styles.detailTabBadge} style={{ background: 'rgba(251,191,36,0.12)', color: '#fbbf24' }}>
                   {Math.round(meta.progress || 0)}%
@@ -486,7 +484,6 @@ export default function StudioTab() {
         {/* ── 1. OVERVIEW ── */}
         {detailTab === 'overview' && (
           <div className={styles.detailContent}>
-            {/* Quick stats row */}
             {metrics.total_pairs !== undefined && (
               <div className={styles.statsBar} style={{ padding: '0 0 20px' }}>
                 <div className={styles.statCard}>
@@ -527,7 +524,6 @@ export default function StudioTab() {
             )}
 
             <div className={styles.overviewGrid}>
-              {/* Left: Configuration */}
               <div className={styles.overviewSection}>
                 <h4 className={styles.overviewSectionTitle}>Configuration</h4>
                 {[
@@ -566,7 +562,6 @@ export default function StudioTab() {
                 )}
               </div>
 
-              {/* Right: Status + Performance */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <div className={styles.overviewSection}>
                   <h4 className={styles.overviewSectionTitle}>Status</h4>
@@ -607,7 +602,6 @@ export default function StudioTab() {
                   )}
                 </div>
 
-                {/* Performance (post-training) */}
                 {metrics.accuracy !== undefined && (
                   <div className={styles.overviewSection}>
                     <h4 className={styles.overviewSectionTitle}>Performance</h4>
@@ -636,7 +630,6 @@ export default function StudioTab() {
                   </div>
                 )}
 
-                {/* CTA buttons */}
                 {metrics.total_pairs !== undefined && metrics.total_pairs > 0 && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {!meta.training_job?.externalJobId && (
@@ -669,7 +662,7 @@ export default function StudioTab() {
           </div>
         )}
 
-        {/* ── 2. TRAINING DATA (full-screen data explorer) ── */}
+        {/* ── 2. TRAINING DATA ── */}
         {detailTab === 'training-data' && (
           <TrainingDataTab
             userId={userId}
@@ -698,7 +691,6 @@ export default function StudioTab() {
                   const isEditing = editingPurposeId === p.id;
                   return (
                     <div key={p.id || i} className={styles.overviewSection}>
-                      {/* Header row */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
                         <h4 className={styles.overviewSectionTitle} style={{ margin: 0, flex: 1, textTransform: 'none', fontSize: 14, letterSpacing: 0 }}>
                           {isEditing ? (
@@ -728,7 +720,6 @@ export default function StudioTab() {
                         }}>
                           {isEditing ? editPurposeData.taskType : p.taskType}
                         </span>
-                        {/* Pencil / Save / Cancel */}
                         {isEditing ? (
                           <div style={{ display: 'flex', gap: 6 }}>
                             <button
@@ -782,7 +773,6 @@ export default function StudioTab() {
                         )}
                       </div>
 
-                      {/* Fields — label on top, value below, left-aligned */}
                       {[
                         { label: 'System prompt', key: 'systemPrompt' as const, value: p.systemPrompt, mono: false },
                         { label: 'Input template', key: 'inputTemplate' as const, value: p.inputTemplate, mono: true },
@@ -830,7 +820,7 @@ export default function StudioTab() {
           </div>
         )}
 
-        {/* ── 4. TRAINING (fine-tuning command center) ── */}
+        {/* ── 4. TRAINING ── */}
         {detailTab === 'training' && (
           <TrainingPanel
             userId={userId}
@@ -843,55 +833,18 @@ export default function StudioTab() {
 
         {/* ── 5. PLAYGROUND ── */}
         {detailTab === 'playground' && (
-          <div className={styles.detailContent}>
-            <div className={styles.playgroundContainer}>
-              <div className={styles.playgroundChat}>
-                <div className={styles.playgroundMessages}>
-                  {pgMessages.length === 0 ? (
-                    <div className={styles.playgroundEmpty}>
-                      <svg width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1" style={{ opacity: 0.4, marginBottom: 8 }}>
-                        <path d="M3 13V3l10 5-10 5z" />
-                      </svg>
-                      <span style={{ fontSize: 14, fontWeight: 500 }}>Test your model</span>
-                      <span>Send a message to <strong>{m.name}</strong></span>
-                      {st !== 'ready' && (
-                        <span style={{ fontSize: 12, marginTop: 4, color: 'var(--ws-text-quaternary)' }}>
-                          Model is {st} — playground available after training completes
-                        </span>
-                      )}
-                    </div>
-                  ) : pgMessages.map((msg, i) => (
-                    <div
-                      key={i}
-                      className={`${styles.playgroundMessage} ${msg.role === 'user' ? styles.playgroundMessageUser : styles.playgroundMessageAssistant}`}
-                    >
-                      {msg.content}
-                    </div>
-                  ))}
-                </div>
-                <div className={styles.playgroundInputBar}>
-                  <input
-                    className={styles.playgroundInput}
-                    placeholder={st === 'ready' ? 'Type a message…' : 'Model not ready…'}
-                    value={pgInput}
-                    onChange={e => setPgInput(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && handlePgSend()}
-                    disabled={st !== 'ready'}
-                  />
-                  <button
-                    className={styles.playgroundSendBtn}
-                    onClick={handlePgSend}
-                    disabled={st !== 'ready' || !pgInput.trim()}
-                  >
-                    Send
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+          <PlaygroundTab
+    metadata={meta as any}
+    trainingRunId={m.id}
+    userId={userId}
+    onSwitchTab={(idx) => {
+              const tabIds: DetailTab[] = ['overview', 'training-data', 'purposes', 'training', 'playground', 'api'];
+              setDetailTab(tabIds[idx] || 'training');
+            }}
+          />
         )}
 
-        {/* ── 5. API & EXPORT ── */}
+        {/* ── 6. API & EXPORT ── */}
         {detailTab === 'api' && (
           <div className={styles.detailContent}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -1112,7 +1065,6 @@ export default function StudioTab() {
                       {typeLabel(runMeta.model_type || 'llm-finetune')}
                     </span>
 
-                    {/* Changed from "Metrics" to "Training Data" — shows pair count + quality */}
                     <div className={styles.metricsCell}>
                       {runMetrics.total_pairs !== undefined ? (
                         <>
