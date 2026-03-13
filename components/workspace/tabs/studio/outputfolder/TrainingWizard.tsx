@@ -1,6 +1,14 @@
-// components/workspace/tabs/studio/outputfolder/TrainingWizard.tsx — FINAL v4
+// components/workspace/tabs/studio/outputfolder/TrainingWizard.tsx — v5.0
 /**
  * Training Wizard — Sidebar steps, lifted purpose state.
+ *
+ * v5.0 Changes:
+ *   - Step 2 extracted to ModelSelector component (27 real models)
+ *   - BASE_MODELS removed — all model data in selectmodel/ModelSelector.tsx
+ *   - selectedModel is now a rich SelectedModel object (id, provider, params, cost, etc.)
+ *   - handleCreate persists full model metadata into training run
+ *   - Review step shows model details (params, context, cost)
+ *   - PurposeConfigurator receives real model name + provider from SelectedModel
  *
  * Key architecture: suggestions + manualPurposes live HERE, not in PurposeConfigurator.
  * When the user navigates step 4 → 5 → 4, data is preserved.
@@ -18,6 +26,8 @@ import type { SelectedDataSource } from './DataSourceSelector';
 import PurposeConfigurator from './PurposeConfigurator';
 import type { PurposeSuggestion, PurposeAPIResponse } from './PurposeConfigurator';
 import PairGenerationProgress from './PairGenerationProgress';
+import ModelSelector from '../selectmodel/ModelSelector';
+import type { SelectedModel } from '../selectmodel/ModelSelector';
 import wizStyles from '../../modelmanager/modelmanager.module.css';
 import styles from './outputfolder.module.css';
 
@@ -29,7 +39,14 @@ export type ModelType = 'llm-finetune' | 'classical' | 'extraction';
 
 interface TrainingRunMetadata {
   base_model: string;
+  base_model_name: string;
   provider: string;
+  provider_label: string;
+  model_family: string;
+  model_params: string;
+  context_window: string;
+  sft_cost: string;
+  inference_cost: string;
   model_type: ModelType;
   status: 'queued';
   progress: 0;
@@ -55,28 +72,13 @@ interface TrainingWizardProps {
 // CONSTANTS
 // ============================================================================
 
-const BASE_MODELS: Record<ModelType, Array<{ id: string; name: string; provider: string; meta: string }>> = {
-  'llm-finetune': [
-    { id: 'gpt-4o-mini', name: 'GPT-4o mini', provider: 'openai', meta: 'OpenAI · Fast · ~$8/M tokens' },
-    { id: 'gpt-4o', name: 'GPT-4o', provider: 'openai', meta: 'OpenAI · Powerful · ~$25/M tokens' },
-    { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash', provider: 'google', meta: 'Google · Fast · Cost-efficient' },
-    { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro', provider: 'google', meta: 'Google · Advanced reasoning' },
-    { id: 'claude-haiku', name: 'Claude Haiku', provider: 'anthropic', meta: 'Anthropic · Fast · Efficient' },
-    { id: 'llama-3.1-8b', name: 'Llama 3.1 8B', provider: 'meta', meta: 'Meta · Open source · Self-hosted' },
-    { id: 'mistral-7b', name: 'Mistral 7B', provider: 'mistral', meta: 'Mistral · Open source · Efficient' },
-  ],
-  classical: [
-    { id: 'xgboost', name: 'XGBoost', provider: 'local', meta: 'Gradient boosting · Tabular data' },
-    { id: 'random-forest', name: 'Random Forest', provider: 'local', meta: 'Ensemble · Robust · Interpretable' },
-    { id: 'lightgbm', name: 'LightGBM', provider: 'local', meta: 'Microsoft · Fast · Large datasets' },
-    { id: 'linear', name: 'Linear / Logistic', provider: 'local', meta: 'Simple · Baseline · Interpretable' },
-  ],
-  extraction: [
-    { id: 'gpt-4o-mini', name: 'GPT-4o mini', provider: 'openai', meta: 'OpenAI · Good for extraction' },
-    { id: 'llama-3.1-8b', name: 'Llama 3.1 8B', provider: 'meta', meta: 'Meta · Good for NER' },
-    { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash', provider: 'google', meta: 'Google · Fast extraction' },
-  ],
-};
+// Classical ML models (not in ModelSelector — these are local/non-LLM)
+const CLASSICAL_MODELS: Array<{ id: string; name: string; provider: string; meta: string }> = [
+  { id: 'xgboost', name: 'XGBoost', provider: 'local', meta: 'Gradient boosting · Tabular data' },
+  { id: 'random-forest', name: 'Random Forest', provider: 'local', meta: 'Ensemble · Robust · Interpretable' },
+  { id: 'lightgbm', name: 'LightGBM', provider: 'local', meta: 'Microsoft · Fast · Large datasets' },
+  { id: 'linear', name: 'Linear / Logistic', provider: 'local', meta: 'Simple · Baseline · Interpretable' },
+];
 
 const STEPS: WizardStep[] = ['name', 'model', 'data', 'purpose', 'review'];
 const SIDEBAR_STEPS: WizardStep[] = ['name', 'model', 'data', 'purpose', 'review', 'generating'];
@@ -95,7 +97,7 @@ const STEP_TITLES: Record<WizardStep, { title: string; desc: string }> = {
 };
 
 function providerLabel(p: string) {
-  return ({ openai: 'OpenAI', google: 'Google', anthropic: 'Anthropic', meta: 'Meta', mistral: 'Mistral', local: 'Local' } as Record<string, string>)[p] || p;
+  return ({ openai: 'OpenAI', google: 'Google Vertex AI', together: 'Together AI', local: 'Local' } as Record<string, string>)[p] || p;
 }
 
 function typeLabel(t: ModelType) {
@@ -117,8 +119,10 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
   const [folderName, setFolderName] = useState('');
   const [showPicker, setShowPicker] = useState(false);
 
-  // ── Step 2 ──
-  const [baseModel, setBaseModel] = useState<string | null>(null);
+  // ── Step 2: Model selection ──
+  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
+  // Classical ML fallback (not in ModelSelector)
+  const [classicalModelId, setClassicalModelId] = useState<string | null>(null);
 
   // ── Step 3 ──
   const [selectedData, setSelectedData] = useState<SelectedDataSource[]>([]);
@@ -138,6 +142,15 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
   const [createdRunId, setCreatedRunId] = useState<string | null>(null);
 
   const stepIndex = STEPS.indexOf(step);
+
+  // ── Derived: is a model selected? ──
+  const hasModel = modelType === 'classical' ? !!classicalModelId : !!selectedModel;
+  const modelDisplayName = modelType === 'classical'
+    ? (CLASSICAL_MODELS.find(m => m.id === classicalModelId)?.name || '—')
+    : (selectedModel?.name || '—');
+  const modelProviderDisplay = modelType === 'classical'
+    ? 'Local'
+    : (selectedModel?.providerLabel || '—');
 
   // ── Fetch digest when entering purpose step ──
   const fetchDigest = useCallback(async () => {
@@ -171,7 +184,7 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
   const canAdvance = () => {
     switch (step) {
       case 'name': return !!name.trim() && !!outputFolder;
-      case 'model': return !!baseModel;
+      case 'model': return hasModel;
       case 'data': return true;
       case 'purpose': return selectedPurposes.length > 0;
       case 'review': return true;
@@ -186,31 +199,77 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
 
   // ── Create ──
   const handleCreate = useCallback(async () => {
-    if (!name.trim() || !baseModel || !outputFolder) return;
+    if (!name.trim() || !hasModel || !outputFolder) return;
     setIsCreating(true);
-    const bm = BASE_MODELS[modelType].find(b => b.id === baseModel);
     const trimmedName = name.trim();
     const actualFolderName = folderName.trim() || trimmedName;
+
     try {
-      const fResp = await fetch('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, projectId: outputFolder.projectId, parentId: outputFolder.folderId, name: actualFolderName, fileType: 'folder', metadata: { is_training_folder: true, model_type: modelType } }) });
+      const fResp = await fetch('/api/projects', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId, projectId: outputFolder.projectId, parentId: outputFolder.folderId,
+          name: actualFolderName, fileType: 'folder',
+          metadata: { is_training_folder: true, model_type: modelType },
+        }),
+      });
       if (!fResp.ok) throw new Error((await fResp.json().catch(() => ({}))).error || 'Failed to create folder');
       const fId = (await fResp.json()).file?.id;
       if (!fId) throw new Error('No folder ID');
 
+      // Build metadata with full model info
       const metadata: TrainingRunMetadata = {
-        base_model: bm?.name || baseModel, provider: bm?.provider || 'unknown', model_type: modelType, status: 'queued', progress: 0,
+        // Model identification — full detail from SelectedModel
+        base_model: modelType === 'classical' ? (classicalModelId || '') : (selectedModel?.id || ''),
+        base_model_name: modelDisplayName,
+        provider: modelType === 'classical' ? 'local' : (selectedModel?.provider || 'unknown'),
+        provider_label: modelProviderDisplay,
+        model_family: modelType === 'classical' ? 'Classical' : (selectedModel?.family || ''),
+        model_params: modelType === 'classical' ? '—' : (selectedModel?.params || ''),
+        context_window: modelType === 'classical' ? '—' : (selectedModel?.contextWindow || ''),
+        sft_cost: modelType === 'classical' ? 'Free (local)' : (selectedModel?.sftCost || ''),
+        inference_cost: modelType === 'classical' ? 'Free (local)' : (selectedModel?.inferenceCost || ''),
+        model_type: modelType,
+        status: 'queued',
+        progress: 0,
         data_sources: selectedData.map(d => ({ id: d.id, name: d.name, type: d.type, sourceType: d.sourceType, rows: d.count })),
-        purposes: selectedPurposes.map(p => ({ id: p.id, title: p.title, taskType: p.taskType, systemPrompt: p.systemPrompt, inputTemplate: p.inputTemplate, outputFormat: p.outputFormat, source: p.source || 'auto' })),
-        config: { epochs: modelType === 'classical' ? 100 : 5, learning_rate: modelType === 'classical' ? '0.1' : '2e-5', batch_size: modelType === 'classical' ? 32 : 16 },
-        metrics: {}, description: desc.trim(), started_at: null, completed_at: null,
+        purposes: selectedPurposes.map(p => ({
+          id: p.id, title: p.title, taskType: p.taskType,
+          systemPrompt: p.systemPrompt, inputTemplate: p.inputTemplate,
+          outputFormat: p.outputFormat, source: p.source || 'auto',
+        })),
+        config: {
+          epochs: modelType === 'classical' ? 100 : 5,
+          learning_rate: modelType === 'classical' ? '0.1' : '2e-5',
+          batch_size: modelType === 'classical' ? 32 : 16,
+        },
+        metrics: {},
+        description: desc.trim(),
+        started_at: null,
+        completed_at: null,
         output_folder: { ...outputFolder, folderId: fId, folderPath: `${outputFolder.folderPath}/${actualFolderName}` },
       };
-      const rResp = await fetch('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, projectId: outputFolder.projectId, parentId: fId, name: trimmedName, fileType: 'training_run', metadata }) });
+
+      const rResp = await fetch('/api/projects', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, projectId: outputFolder.projectId, parentId: fId, name: trimmedName, fileType: 'training_run', metadata }),
+      });
       if (!rResp.ok) throw new Error((await rResp.json().catch(() => ({}))).error || 'Failed');
       const runData = await rResp.json();
       const runId = runData.file?.id;
 
       toast.success(`Training "${trimmedName}" created`);
+
+      // ── Persist purposes to training_purposes table ──
+      if (runId && selectedPurposes.length > 0) {
+        try {
+          await fetch('/api/studio/purpose', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'persist', userId, trainingRunId: runId, purposes: selectedPurposes }),
+          });
+        } catch (e) { console.warn('[TrainingWizard] Purpose persist failed:', e); }
+      }
 
       // ── Trigger pair generation if we have data + purposes ──
       if (runId && selectedData.length > 0 && selectedPurposes.length > 0) {
@@ -246,7 +305,7 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
       onCreated(runData.file);
     } catch (err: any) { toast.error(err.message || 'Failed'); }
     finally { setIsCreating(false); }
-  }, [userId, name, desc, folderName, modelType, baseModel, outputFolder, selectedData, selectedPurposes, onCreated]);
+  }, [userId, name, desc, folderName, modelType, selectedModel, classicalModelId, hasModel, modelDisplayName, modelProviderDisplay, outputFolder, selectedData, selectedPurposes, onCreated]);
 
   const titleMeta = STEP_TITLES[step];
 
@@ -295,8 +354,8 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
             {/* Content */}
             <div className={wizStyles.wizContent}>
               <div className={wizStyles.wizContentInner}>
-                {/* Step header — hide during generating */}
-                {step !== 'generating' && (
+                {/* Step header — hide during generating and model step (ModelSelector has its own) */}
+                {step !== 'generating' && step !== 'model' && (
                   <>
                     <div className={wizStyles.wizStepLabel}>STEP {stepIndex + 1}</div>
                     <h2 className={wizStyles.wizStepTitle}>{titleMeta.title}</h2>
@@ -304,7 +363,7 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                   </>
                 )}
 
-                {/* ═══ STEP 1 ═══ */}
+                {/* ═══ STEP 1: Name & Location ═══ */}
                 {step === 'name' && (
                   <>
                     <div className={wizStyles.defFormGroup}>
@@ -353,7 +412,8 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                           { id: 'classical' as ModelType, title: 'Classical ML', desc: 'Tabular classification / regression' },
                           { id: 'extraction' as ModelType, title: 'Extraction', desc: 'NER & field extraction' },
                         ]).map(opt => (
-                          <div key={opt.id} className={`${styles.typeCard} ${modelType === opt.id ? styles.typeCardActive : ''}`} onClick={() => { setModelType(opt.id); setBaseModel(null); }}>
+                          <div key={opt.id} className={`${styles.typeCard} ${modelType === opt.id ? styles.typeCardActive : ''}`}
+                            onClick={() => { setModelType(opt.id); setSelectedModel(null); setClassicalModelId(null); }}>
                             <span className={styles.typeCardTitle}>{opt.title}</span>
                             <span className={styles.typeCardDesc}>{opt.desc}</span>
                           </div>
@@ -363,22 +423,38 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                   </>
                 )}
 
-                {/* ═══ STEP 2 ═══ */}
+                {/* ═══ STEP 2: Base Model — ModelSelector or Classical fallback ═══ */}
                 {step === 'model' && (
-                  <div className={styles.modelList}>
-                    {BASE_MODELS[modelType].map(bm => (
-                      <div key={bm.id} className={`${styles.modelItem} ${baseModel === bm.id ? styles.modelItemActive : ''}`} onClick={() => setBaseModel(bm.id)}>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
-                          <span className={styles.modelItemName}>{bm.name}</span>
-                          <span className={styles.modelItemMeta}>{bm.meta}</span>
-                        </div>
-                        <span className={styles.modelItemProvider}>{providerLabel(bm.provider)}</span>
+                  modelType === 'classical' ? (
+                    // Classical ML: simple inline list (no ModelSelector needed)
+                    <>
+                      <div className={wizStyles.wizStepLabel}>STEP 2</div>
+                      <h2 className={wizStyles.wizStepTitle}>Select algorithm</h2>
+                      <p className={wizStyles.wizStepDesc}>Choose the ML algorithm for your tabular data.</p>
+                      <div className={styles.modelList}>
+                        {CLASSICAL_MODELS.map(bm => (
+                          <div key={bm.id} className={`${styles.modelItem} ${classicalModelId === bm.id ? styles.modelItemActive : ''}`}
+                            onClick={() => setClassicalModelId(bm.id)}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
+                              <span className={styles.modelItemName}>{bm.name}</span>
+                              <span className={styles.modelItemMeta}>{bm.meta}</span>
+                            </div>
+                            <span className={styles.modelItemProvider}>{bm.provider}</span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
+                    </>
+                  ) : (
+                    // LLM Fine-tune & Extraction: full ModelSelector with 27 models
+                    <ModelSelector
+                      selectedModelId={selectedModel?.id || null}
+                      onSelect={setSelectedModel}
+                      modelType={modelType}
+                    />
+                  )
                 )}
 
-                {/* ═══ STEP 3 ═══ */}
+                {/* ═══ STEP 3: Training Data ═══ */}
                 {step === 'data' && <DataSourceSelector userId={userId} selected={selectedData} onSelectionChange={setSelectedData} />}
 
                 {/* ═══ STEP 4: Purpose (lifted state) ═══ */}
@@ -386,9 +462,9 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                   <PurposeConfigurator
                     userId={userId}
                     digest={digest || ''}
-                    baseModel={BASE_MODELS[modelType].find(b => b.id === baseModel)?.name || baseModel || ''}
+                    baseModel={modelDisplayName}
                     modelType={modelType}
-                    provider={BASE_MODELS[modelType].find(b => b.id === baseModel)?.provider || ''}
+                    provider={modelType === 'classical' ? 'local' : (selectedModel?.provider || '')}
                     selected={selectedPurposes}
                     onSelectionChange={setSelectedPurposes}
                     suggestions={purposeSuggestions}
@@ -398,27 +474,85 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                   />
                 )}
 
-                {/* ═══ STEP 5 ═══ */}
+                {/* ═══ STEP 5: Review ═══ */}
                 {step === 'review' && (
                   <div className={styles.reviewSection}>
-                    <div className={styles.reviewRow}><span className={styles.reviewLabel}>Name</span><span className={styles.reviewValue}>{name}</span></div>
-                    <div className={styles.reviewRow}><span className={styles.reviewLabel}>Type</span><span className={styles.reviewValue}>{typeLabel(modelType)}</span></div>
-                    <div className={styles.reviewRow}><span className={styles.reviewLabel}>Base model</span><span className={styles.reviewValue}>{BASE_MODELS[modelType].find(b => b.id === baseModel)?.name || '—'} · {providerLabel(BASE_MODELS[modelType].find(b => b.id === baseModel)?.provider || '')}</span></div>
-                    <div className={styles.reviewRow}><span className={styles.reviewLabel}>Output</span><span className={styles.reviewValue}>{outputFolder?.folderPath || '—'}/{folderName.trim() || name.trim()}</span></div>
-                    <div className={styles.reviewRow}><span className={styles.reviewLabel}>Data</span><span className={styles.reviewValue}>{selectedData.length > 0 ? [selectedData.filter(s => s.sourceType === 'dataset').length > 0 && `${selectedData.filter(s => s.sourceType === 'dataset').length} datasets`, selectedData.filter(s => s.sourceType === 'knowledge').length > 0 && `${selectedData.filter(s => s.sourceType === 'knowledge').length} knowledge`, selectedData.filter(s => s.sourceType === 'twin').length > 0 && `${selectedData.filter(s => s.sourceType === 'twin').length} twin types`].filter(Boolean).join(' · ') : 'None'}</span></div>
+                    <div className={styles.reviewRow}>
+                      <span className={styles.reviewLabel}>Name</span>
+                      <span className={styles.reviewValue}>{name}</span>
+                    </div>
+                    <div className={styles.reviewRow}>
+                      <span className={styles.reviewLabel}>Type</span>
+                      <span className={styles.reviewValue}>{typeLabel(modelType)}</span>
+                    </div>
+                    <div className={styles.reviewRow}>
+                      <span className={styles.reviewLabel}>Base model</span>
+                      <span className={styles.reviewValue}>
+                        {modelDisplayName} · {modelProviderDisplay}
+                      </span>
+                    </div>
+                    {modelType !== 'classical' && selectedModel && (
+                      <>
+                        <div className={styles.reviewRow}>
+                          <span className={styles.reviewLabel}>Parameters</span>
+                          <span className={styles.reviewValue}>{selectedModel.params}</span>
+                        </div>
+                        <div className={styles.reviewRow}>
+                          <span className={styles.reviewLabel}>Context window</span>
+                          <span className={styles.reviewValue}>{selectedModel.contextWindow}</span>
+                        </div>
+                        <div className={styles.reviewRow}>
+                          <span className={styles.reviewLabel}>SFT cost</span>
+                          <span className={styles.reviewValue}>{selectedModel.sftCost}</span>
+                        </div>
+                        <div className={styles.reviewRow}>
+                          <span className={styles.reviewLabel}>Inference cost</span>
+                          <span className={styles.reviewValue}>{selectedModel.inferenceCost}</span>
+                        </div>
+                      </>
+                    )}
+                    <div className={styles.reviewRow}>
+                      <span className={styles.reviewLabel}>Output</span>
+                      <span className={styles.reviewValue}>{outputFolder?.folderPath || '—'}/{folderName.trim() || name.trim()}</span>
+                    </div>
+                    <div className={styles.reviewRow}>
+                      <span className={styles.reviewLabel}>Data</span>
+                      <span className={styles.reviewValue}>
+                        {selectedData.length > 0
+                          ? [
+                              selectedData.filter(s => s.sourceType === 'dataset').length > 0 && `${selectedData.filter(s => s.sourceType === 'dataset').length} datasets`,
+                              selectedData.filter(s => s.sourceType === 'knowledge').length > 0 && `${selectedData.filter(s => s.sourceType === 'knowledge').length} knowledge`,
+                              selectedData.filter(s => s.sourceType === 'twin').length > 0 && `${selectedData.filter(s => s.sourceType === 'twin').length} twin types`,
+                            ].filter(Boolean).join(' · ')
+                          : 'None'}
+                      </span>
+                    </div>
                     <div className={styles.reviewRow}>
                       <span className={styles.reviewLabel}>Purpose</span>
                       <span className={styles.reviewValue}>
                         {selectedPurposes.length > 0 ? selectedPurposes.map(p => p.title).join(', ') : 'None'}
                         {selectedPurposes.length > 0 && (
                           <span style={{ opacity: 0.5, marginLeft: 6, fontSize: 11 }}>
-                            ({[selectedPurposes.filter(p => p.source === 'auto').length > 0 && `${selectedPurposes.filter(p => p.source === 'auto').length} AI`, selectedPurposes.filter(p => p.source === 'manual').length > 0 && `${selectedPurposes.filter(p => p.source === 'manual').length} custom`].filter(Boolean).join(' + ')})
+                            ({[
+                              selectedPurposes.filter(p => p.source === 'auto').length > 0 && `${selectedPurposes.filter(p => p.source === 'auto').length} AI`,
+                              selectedPurposes.filter(p => p.source === 'manual').length > 0 && `${selectedPurposes.filter(p => p.source === 'manual').length} custom`,
+                            ].filter(Boolean).join(' + ')})
                           </span>
                         )}
                       </span>
                     </div>
-                    {selectedPurposes.length > 0 && <div className={styles.reviewRow}><span className={styles.reviewLabel}>Task</span><span className={styles.reviewValue}>{selectedPurposes.map(p => p.taskType).join(', ')}</span></div>}
-                    {desc && <div className={styles.reviewRow}><span className={styles.reviewLabel}>Description</span><span className={styles.reviewValue}>{desc}</span></div>}
+                    {selectedPurposes.length > 0 && (
+                      <div className={styles.reviewRow}>
+                        <span className={styles.reviewLabel}>Task</span>
+                        <span className={styles.reviewValue}>{selectedPurposes.map(p => p.taskType).join(', ')}</span>
+                      </div>
+                    )}
+                    {desc && (
+                      <div className={styles.reviewRow}>
+                        <span className={styles.reviewLabel}>Description</span>
+                        <span className={styles.reviewValue}>{desc}</span>
+                      </div>
+                    )}
                   </div>
                 )}
 

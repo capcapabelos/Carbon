@@ -48,21 +48,23 @@ interface Props {
 // ============================================================================
 
 const PHASES = [
-  { key: 'sampling', label: 'Sampling data sources' },
-  { key: 'generating', label: 'Generating training pairs' },
-  { key: 'validating', label: 'Scoring quality' },
-  { key: 'persisting', label: 'Writing to database' },
+  { key: 'seeding', label: 'Generating seed patterns' },
+  { key: 'expanding', label: 'Expanding to training pairs' },
+  { key: 'diversifying', label: 'Adding diversity' },
+  { key: 'persisting', label: 'Saving to database' },
   { key: 'complete', label: 'Complete' },
 ];
 
 const PHASE_ORDER: Record<string, number> = {};
 PHASES.forEach((p, i) => { PHASE_ORDER[p.key] = i; });
 
-// Map progress percentage to phase
+// Map progress percentage to phase (matches worker progress updates)
+// Worker: 5→15 preparing, 15→45 seeding, 45→70 expanding, 70→85 diversifying, 85→95 persisting, 100 complete
 function progressToPhase(progress: number): string {
-  if (progress < 5) return 'sampling';
-  if (progress < 85) return 'generating';
-  if (progress < 93) return 'validating';
+  if (progress < 15) return 'seeding';
+  if (progress < 50) return 'seeding';
+  if (progress < 72) return 'expanding';
+  if (progress < 87) return 'diversifying';
   if (progress < 100) return 'persisting';
   return 'complete';
 }
@@ -73,7 +75,7 @@ function progressToPhase(progress: number): string {
 
 export default function PairGenerationProgress({ jobId, trainingName, onComplete, onError }: Props) {
   const [progress, setProgress] = useState(0);
-  const [currentPhase, setCurrentPhase] = useState('sampling');
+  const [currentPhase, setCurrentPhase] = useState('seeding');
   const [pairCount, setPairCount] = useState(0);
   const [showSuccess, setShowSuccess] = useState(false);
   const [successResult, setSuccessResult] = useState<PairGenResult | null>(null);
@@ -210,9 +212,9 @@ export default function PairGenerationProgress({ jobId, trainingName, onComplete
       </div>
 
       <div className={styles.pgpSubtitle}>
-        {currentPhase === 'sampling' && 'Reading and sampling your data sources…'}
-        {currentPhase === 'generating' && `Creating pairs from your data — ${pairCount > 0 ? `${pairCount} so far` : 'starting…'}`}
-        {currentPhase === 'validating' && 'Scoring pair quality and checking diversity…'}
+        {currentPhase === 'seeding' && 'AI is learning patterns from your data…'}
+        {currentPhase === 'expanding' && `Applying patterns to generate pairs${pairCount > 0 ? ` — ${pairCount} so far` : '…'}`}
+        {currentPhase === 'diversifying' && 'Adding question variations and edge cases…'}
         {currentPhase === 'persisting' && 'Writing training pairs to database…'}
       </div>
 

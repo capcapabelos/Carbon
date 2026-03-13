@@ -241,12 +241,19 @@ function NodeGraphIcon({ size = 18, style }: { size?: number; style?: React.CSSP
   );
 }
 
-function ModelManagerIcon({ size = 18, style }: { size?: number; style?: React.CSSProperties }) {
+function ModelManagerIcon({ size = 22 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" style={style}>
-      <path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" />
-      <path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" />
-    </svg>
+    <img
+      src="/icons/model.png"
+      alt="Data Connection"
+      width={size}
+      height={size}
+      draggable={false}
+      style={{
+        objectFit: 'contain',
+        filter: 'drop-shadow(0 0 2px rgba(255, 149, 0, 0.20))',
+      }}
+    />
   );
 }
 

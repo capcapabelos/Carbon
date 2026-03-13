@@ -218,6 +218,9 @@ async function generateSeeds(
     `Row ${i + 1}: ${Object.entries(row).map(([k, v]) => `${k}=${String(v ?? '').substring(0, 80)}`).join(', ')}`
   ).join('\n');
 
+  // List exact column names for the LLM to use
+  const columnNames = schema.columns.map(c => c.name);
+
   const prompt = `You are designing training data patterns for fine-tuning. 
 
 Task: "${purpose.title}" (${purpose.taskType})
@@ -225,22 +228,25 @@ System prompt: ${purpose.systemPrompt}
 ${purpose.inputTemplate ? `Input template: ${purpose.inputTemplate}` : ''}
 ${purpose.outputFormat ? `Output format: ${purpose.outputFormat}` : ''}
 
-Data schema (${schema.rowCount.toLocaleString()} total rows):
+Data columns (use EXACTLY these names in {placeholders}):
+${columnNames.join(', ')}
+
+Column details:
 ${schemaSummary}
 
 Sample rows:
 ${rowSamples}
 
-Generate exactly ${DEFAULTS.SEED_COUNT} seed training pairs. Each pair must be a realistic conversation that could be filled with different data from this schema. Use actual column values from the samples but write them as patterns I can replicate with other rows.
+Generate exactly ${DEFAULTS.SEED_COUNT} seed training pairs.
 
-For each pair, also provide a "userPattern" and "assistantPattern" that use {column_name} placeholders showing how to generate more pairs from other rows.
+CRITICAL: In "userPattern" and "assistantPattern", use {exact_column_name} placeholders from the column list above. Example: if column is "customer_name", use {customer_name} not {name} or {Customer Name}.
 
-Respond with JSON:
+Respond ONLY with valid JSON array:
 [{
-  "user": "actual example user message",
-  "assistant": "actual example assistant response",
-  "userPattern": "template with {column_name} placeholders for user message",
-  "assistantPattern": "template with {column_name} placeholders for assistant response",
+  "user": "concrete example user message using Row 1 values",
+  "assistant": "concrete example assistant response",
+  "userPattern": "same message but with {column_name} placeholders instead of values",
+  "assistantPattern": "same response but with {column_name} placeholders instead of values",
   "usedColumns": ["col1", "col2"]
 }, ...]`;
 
@@ -305,9 +311,11 @@ function expandSeeds(
   if (seeds.length === 0 || rows.length === 0) return [];
 
   const pairs: GeneratedPair[] = [];
+  const seenUsers = new Set<string>();
 
   // First: add the raw seeds themselves as high-quality pairs
   for (const seed of seeds) {
+    seenUsers.add(seed.raw.user);
     pairs.push({
       messages: [
         { role: 'system', content: systemPrompt },
@@ -321,8 +329,59 @@ function expandSeeds(
     if (pairs.length >= maxPairs) return pairs;
   }
 
-  // Then: apply each seed's pattern to every row
-  for (const seed of seeds) {
+  // Fix seeds that don't have {placeholders}: reverse-engineer patterns
+  // by finding column values in the raw seed text and replacing them
+  const fixedSeeds = seeds.map(seed => {
+    const hasUserPlaceholders = seed.userTemplate.includes('{');
+    const hasAssistantPlaceholders = seed.assistantTemplate.includes('{');
+
+    if (hasUserPlaceholders && hasAssistantPlaceholders) return seed;
+
+    // Reverse-engineer: find column values from sample rows in the raw text
+    let userPattern = seed.raw.user;
+    let assistantPattern = seed.raw.assistant;
+    const usedCols: string[] = [];
+
+    // Use first row to detect which values appear in the seed text
+    if (rows.length > 0) {
+      const firstRow = rows[0];
+      for (const [colName, value] of Object.entries(firstRow)) {
+        if (value === null || value === undefined) continue;
+        const strVal = String(value);
+        if (strVal.length < 2 || strVal.length > 200) continue;
+
+        // Escape regex special chars
+        const escaped = strVal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const regex = new RegExp(escaped, 'g');
+
+        if (regex.test(userPattern)) {
+          userPattern = userPattern.replace(regex, `{${colName}}`);
+          usedCols.push(colName);
+        }
+        if (regex.test(assistantPattern)) {
+          assistantPattern = assistantPattern.replace(regex, `{${colName}}`);
+          if (!usedCols.includes(colName)) usedCols.push(colName);
+        }
+      }
+    }
+
+    // Only use fixed pattern if we found at least 1 column replacement
+    if (usedCols.length === 0) return seed;
+
+    return {
+      ...seed,
+      userTemplate: userPattern,
+      assistantTemplate: assistantPattern,
+      usedColumns: usedCols,
+    };
+  });
+
+  // Expand: apply each seed's pattern to every row
+  for (const seed of fixedSeeds) {
+    // Check if pattern has any placeholders at all
+    const hasPlaceholders = seed.userTemplate.includes('{') || seed.assistantTemplate.includes('{');
+    if (!hasPlaceholders) continue;
+
     for (const row of rows) {
       if (pairs.length >= maxPairs) return pairs;
 
@@ -334,12 +393,13 @@ function expandSeeds(
                            (assistantContent.match(/\[[^\]]+\]/g) || []).length;
       if (unfilledCount > 2) continue;
 
-      // Skip if output is too similar to the template (no actual data filled)
-      if (assistantContent === seed.assistantTemplate) continue;
+      // Skip if output didn't change from template (no data filled)
+      if (assistantContent === seed.assistantTemplate && userContent === seed.userTemplate) continue;
       if (userContent.trim().length < 15 || assistantContent.trim().length < 10) continue;
 
-      // Skip duplicates of seed itself
-      if (userContent === seed.raw.user) continue;
+      // Skip duplicates
+      if (seenUsers.has(userContent)) continue;
+      seenUsers.add(userContent);
 
       pairs.push({
         messages: [
@@ -546,8 +606,8 @@ async function processJob(job: Job<PairGenerationJobData>): Promise<{
 
     workerLogger.info({ seeds: seeds.length }, '[Phase 1] Seeds generated');
 
-    await job.updateProgress(40 + Math.round((pi / purposes.length) * 20));
-    await updateRunStatus(userId, trainingRunId, 'training', 40);
+    await job.updateProgress(45);
+    await updateRunStatus(userId, trainingRunId, 'training', 45);
 
     // ══════════════════════════════════════════════════════════════
     // PHASE 2: EXPAND — Fill patterns with data (instant, 0 tokens)
@@ -558,8 +618,8 @@ async function processJob(job: Job<PairGenerationJobData>): Promise<{
 
     workerLogger.info({ expanded: expanded.length }, '[Phase 2] Pairs expanded');
 
-    await job.updateProgress(65 + Math.round((pi / purposes.length) * 15));
-    await updateRunStatus(userId, trainingRunId, 'training', 65);
+    await job.updateProgress(70);
+    await updateRunStatus(userId, trainingRunId, 'training', 70);
 
     // ══════════════════════════════════════════════════════════════
     // PHASE 3: DIVERSIFY — Programmatic augmentation (instant, 0 tokens)
@@ -569,7 +629,8 @@ async function processJob(job: Job<PairGenerationJobData>): Promise<{
 
     workerLogger.info({ diversified: diversified.length }, '[Phase 3] Pairs diversified');
 
-    await job.updateProgress(85 + Math.round((pi / purposes.length) * 10));
+    await job.updateProgress(85);
+    await updateRunStatus(userId, trainingRunId, 'training', 85);
 
     // ── Combine and persist ──
     const allPairs = [...expanded, ...diversified].slice(0, perPurposeMax);

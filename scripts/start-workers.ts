@@ -2,6 +2,7 @@
 /**
  * Worker Process Launcher - UNIFIED
  *
+ * v9.0: Studio Training Status Worker — Fine-tuning job monitor (polls providers every 30s)
  * v8.0: Studio Workers — Digest + Training Pair Generation
  *       Removed: Opportunity Evaluator, Orchestrator Batch, Cortex Pipeline (deprecated)
  * v7.0: Ciro Cognition Worker — single unified worker replaces consciousness-loop,
@@ -132,6 +133,15 @@ import {
 } from '../lib/workers/studio/training-pair-worker';
 
 // ============================================================================
+// STUDIO TRAINING STATUS (v9.0) — Fine-tuning job monitor
+// ============================================================================
+import {
+  startTrainingStatusWorker,
+  stopTrainingStatusWorker,
+  startPollingSchedule,
+} from '../lib/workers/studio/training-status-worker';
+
+// ============================================================================
 // REACTIVE COMPUTATION ENGINE (v4.0)
 // ============================================================================
 import { startReactiveEngine, stopReactiveEngine } from '../lib/reactive/engine';
@@ -213,6 +223,9 @@ const CONFIG = {
   ENABLE_STUDIO_DIGEST: process.env.ENABLE_STUDIO_DIGEST !== 'false',
   ENABLE_STUDIO_PAIRS: process.env.ENABLE_STUDIO_PAIRS !== 'false',
 
+  // Training Status Worker (v9.0 — ON by default)
+  ENABLE_TRAINING_STATUS: process.env.ENABLE_TRAINING_STATUS !== 'false',
+
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
   POLLING_SCHEDULER_CRON: process.env.POLLING_SCHEDULER_CRON || '* * * * *',
@@ -236,6 +249,7 @@ let cognitionLoopRunning = false;
 let reactiveEngineRunning = false;
 let studioDigestWorkerInstance: Worker | null = null;
 let studioPairWorkerInstance: Worker | null = null;
+let trainingStatusWorkerInstance: Worker | null = null;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
@@ -393,7 +407,7 @@ async function startWorkers(): Promise<void> {
       }
     }
 
-    // ── 🏋️ STUDIO WORKERS (v8.0) ──
+    // ── 🏋️ STUDIO WORKERS (v8.0 + v9.0) ──
     console.log('\n🏋️  Starting Studio Workers...');
     if (CONFIG.ENABLE_STUDIO_DIGEST) {
       try {
@@ -409,6 +423,15 @@ async function startWorkers(): Promise<void> {
         workerLogger.info('Studio Training Pair Worker started (fine-tuning data generation)');
       } catch (err: any) {
         workerLogger.error({ error: err.message }, 'Failed to start Studio Training Pair Worker');
+      }
+    }
+    if (CONFIG.ENABLE_TRAINING_STATUS) {
+      try {
+        trainingStatusWorkerInstance = startTrainingStatusWorker();
+        await startPollingSchedule();
+        workerLogger.info('Studio Training Status Worker started (fine-tuning job monitor, polls every 30s)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start Studio Training Status Worker');
       }
     }
 
@@ -437,7 +460,7 @@ async function startWorkers(): Promise<void> {
       + (neo4jSyncWorkerInstance ? 1 : 0) + (digitalTwinWorkerInstance ? 1 : 0)
       + (cognitionLoopRunning ? 1 : 0)
       + (reactiveEngineRunning ? 1 : 0)
-      + (studioDigestWorkerInstance ? 1 : 0) + (studioPairWorkerInstance ? 1 : 0);
+      + (studioDigestWorkerInstance ? 1 : 0) + (studioPairWorkerInstance ? 1 : 0) + (trainingStatusWorkerInstance ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
@@ -452,6 +475,7 @@ async function startWorkers(): Promise<void> {
       reactiveEngine: reactiveEngineRunning ? 1 : 0,
       studioDigest: studioDigestWorkerInstance ? 1 : 0,
       studioPairs: studioPairWorkerInstance ? 1 : 0,
+      trainingStatus: trainingStatusWorkerInstance ? 1 : 0,
       total: totalWorkers,
     }, 'All workers started successfully');
 
@@ -470,6 +494,7 @@ async function startWorkers(): Promise<void> {
           reactive: reactiveEngineRunning ? 'active' : 'disabled',
           studioDigest: studioDigestWorkerInstance ? 'active' : 'disabled',
           studioPairs: studioPairWorkerInstance ? 'active' : 'disabled',
+          trainingStatus: trainingStatusWorkerInstance ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, 'Workers heartbeat');
       }, CONFIG.STATUS_CHECK_INTERVAL_MS);
@@ -521,6 +546,14 @@ async function shutdown(): Promise<void> {
       await stopPairGenerationWorker();
       studioPairWorkerInstance = null;
       workerLogger.info('Studio Training Pair Worker stopped');
+    }
+
+    // Training Status Worker (v9.0)
+    if (trainingStatusWorkerInstance) {
+      workerLogger.info('Shutting down Studio Training Status Worker...');
+      await stopTrainingStatusWorker();
+      trainingStatusWorkerInstance = null;
+      workerLogger.info('Studio Training Status Worker stopped');
     }
 
     // Digital Twin Worker (v5.1)
@@ -625,7 +658,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v8.0');
+console.log('🚀 Starting StorelyAI Worker Cluster v9.0');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -659,6 +692,7 @@ console.log(`🔄 Reactive Engine:     ${CONFIG.ENABLE_REACTIVE ? '✅ (computed
 console.log(`\n🧠 Ciro Cognition:      ${CONFIG.ENABLE_CIRO_COGNITION ? '✅ (unified thinking)' : '❌'}`);
 console.log(`\n🏋️  Studio Digest:       ${CONFIG.ENABLE_STUDIO_DIGEST ? '✅ (data analysis for purpose engine)' : '❌'}`);
 console.log(`🏋️  Studio Pairs:        ${CONFIG.ENABLE_STUDIO_PAIRS ? '✅ (training pair generation)' : '❌'}`);
+console.log(`🏋️  Training Status:     ${CONFIG.ENABLE_TRAINING_STATUS ? '✅ (fine-tuning job monitor, polls every 30s)' : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');
 console.log(`\n⏰ Polling Scheduler: ${CONFIG.ENABLE_POLLING_SCHEDULER ? '✅' : '❌'}`);

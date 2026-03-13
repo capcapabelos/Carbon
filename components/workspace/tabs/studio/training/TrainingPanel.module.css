@@ -1,0 +1,953 @@
+/* ============================================================================
+   TrainingPanel — Fine-tuning Command Center
+   3-phase UI: Config → Live Monitor → Results
+   Dark theme with ws-* tokens. Recharts for loss curves.
+   ============================================================================ */
+
+/* ── Layout ── */
+.container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow-y: auto;
+  padding: 24px;
+  gap: 20px;
+}
+
+/* ── Phase Header ── */
+.phaseHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.phaseIcon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.phaseIconConfig {
+  background: rgba(108, 158, 255, 0.1);
+  color: #6c9eff;
+}
+
+.phaseIconTraining {
+  background: rgba(251, 191, 36, 0.1);
+  color: #fbbf24;
+}
+
+.phaseIconComplete {
+  background: rgba(34, 197, 94, 0.1);
+  color: #4ade80;
+}
+
+.phaseIconFailed {
+  background: rgba(239, 68, 68, 0.1);
+  color: #f87171;
+}
+
+.phaseTitleGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+}
+
+.phaseTitle {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ws-text, #e1e4e8);
+  margin: 0;
+}
+
+.phaseSubtitle {
+  font-size: 12.5px;
+  color: var(--ws-text-tertiary, #6b7280);
+}
+
+/* ============================================================================
+   PHASE A: PRE-TRAINING CONFIG
+   ============================================================================ */
+
+.configGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+@media (max-width: 800px) {
+  .configGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.configSection {
+  background: var(--ws-bg-elevated, rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  border-radius: 10px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.configSectionTitle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary, #6b7280);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin: 0;
+}
+
+/* ── Form fields ── */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fieldRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fieldLabel {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text-secondary, #8b929a);
+}
+
+.fieldHint {
+  font-size: 11px;
+  color: var(--ws-text-quaternary, #4b5563);
+  line-height: 1.4;
+}
+
+.fieldInput {
+  padding: 8px 12px;
+  background: var(--ws-bg, #0e1117);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.1));
+  border-radius: 6px;
+  color: var(--ws-text, #e1e4e8);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.fieldInput:focus {
+  border-color: var(--ws-accent, #6c9eff);
+}
+
+.fieldInputSmall {
+  width: 80px;
+  text-align: center;
+  padding: 6px 10px;
+}
+
+.fieldSelect {
+  padding: 7px 10px;
+  background: var(--ws-bg, #0e1117);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.1));
+  border-radius: 6px;
+  color: var(--ws-text, #e1e4e8);
+  font-size: 13px;
+  outline: none;
+  cursor: pointer;
+  min-width: 100px;
+}
+
+.fieldSelect option {
+  background: #161b22;
+  color: #e1e4e8;
+}
+
+/* ── Slider ── */
+.sliderWrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.slider {
+  flex: 1;
+  accent-color: var(--ws-accent, #6c9eff);
+  cursor: pointer;
+  height: 4px;
+}
+
+.sliderValue {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text, #e1e4e8);
+  min-width: 32px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── API Key Input ── */
+.apiKeyWrap {
+  position: relative;
+}
+
+.apiKeyInput {
+  padding: 9px 12px;
+  padding-right: 40px;
+  background: var(--ws-bg, #0e1117);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.1));
+  border-radius: 6px;
+  color: var(--ws-text, #e1e4e8);
+  font-size: 13px;
+  font-family: monospace;
+  outline: none;
+  width: 100%;
+  box-sizing: border-box;
+  transition: border-color 0.15s;
+}
+
+.apiKeyInput:focus {
+  border-color: var(--ws-accent, #6c9eff);
+}
+
+.apiKeyLock {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ws-text-quaternary, #4b5563);
+  display: flex;
+  align-items: center;
+}
+
+/* ── Cost Estimate Box ── */
+.costBox {
+  background: rgba(139, 92, 246, 0.04);
+  border: 1px solid rgba(139, 92, 246, 0.12);
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.costTitle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #a78bfa;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.costRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.5px;
+}
+
+.costLabel {
+  color: var(--ws-text-tertiary, #6b7280);
+}
+
+.costValue {
+  color: var(--ws-text, #e1e4e8);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.costTotal {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 10px;
+  border-top: 1px solid rgba(139, 92, 246, 0.12);
+}
+
+.costTotalLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: #a78bfa;
+}
+
+.costTotalValue {
+  font-size: 18px;
+  font-weight: 700;
+  color: #a78bfa;
+  font-variant-numeric: tabular-nums;
+}
+
+.costPerPair {
+  font-size: 11px;
+  color: var(--ws-text-quaternary, #4b5563);
+  text-align: right;
+}
+
+/* ── Data Summary ── */
+.dataSummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dataSummaryItem {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.06));
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--ws-text-secondary, #8b929a);
+}
+
+.dataSummaryValue {
+  font-weight: 600;
+  color: var(--ws-text, #e1e4e8);
+}
+
+/* ── Footer actions ── */
+.configFooter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+}
+
+.configFooterSpacer {
+  flex: 1;
+}
+
+.btnCancel {
+  padding: 9px 18px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text-secondary, #8b929a);
+  background: none;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.1));
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.btnCancel:hover {
+  color: var(--ws-text, #e1e4e8);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.btnStart {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 24px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #fff;
+  background: linear-gradient(135deg, #6c9eff 0%, #5a78d4 100%);
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+
+.btnStart:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 16px rgba(108, 158, 255, 0.3);
+}
+
+.btnStart:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.btnStartCost {
+  font-size: 11.5px;
+  font-weight: 500;
+  opacity: 0.8;
+  padding-left: 8px;
+  border-left: 1px solid rgba(255, 255, 255, 0.2);
+  margin-left: 2px;
+}
+
+/* ============================================================================
+   PHASE B: LIVE TRAINING MONITOR
+   ============================================================================ */
+
+/* ── Progress Section ── */
+.progressSection {
+  background: var(--ws-bg-elevated, rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  border-radius: 10px;
+  padding: 20px;
+}
+
+.progressHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.progressLabel {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text-secondary, #8b929a);
+}
+
+.progressPercent {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ws-accent, #6c9eff);
+  font-variant-numeric: tabular-nums;
+}
+
+.progressBar {
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.progressFill {
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #6c9eff, #818cf8);
+  transition: width 1s ease;
+  position: relative;
+}
+
+.progressFill::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 40px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.15));
+  animation: shimmer 1.5s infinite;
+}
+
+@keyframes shimmer {
+  0% { opacity: 0; }
+  50% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.progressMeta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--ws-text-tertiary, #6b7280);
+}
+
+/* ── Metric Cards ── */
+.metricsGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+@media (max-width: 700px) {
+  .metricsGrid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.metricCard {
+  background: var(--ws-bg-elevated, rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  border-radius: 8px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.metricValue {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ws-text, #e1e4e8);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.5px;
+}
+
+.metricValueDown {
+  color: #4ade80;
+}
+
+.metricValueUp {
+  color: #f87171;
+}
+
+.metricLabel {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary, #6b7280);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.metricTrend {
+  font-size: 10.5px;
+  font-weight: 500;
+  margin-left: 4px;
+}
+
+.metricTrendDown { color: #4ade80; }
+.metricTrendUp { color: #f87171; }
+
+/* ── Loss Chart ── */
+.chartSection {
+  background: var(--ws-bg-elevated, rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  border-radius: 10px;
+  padding: 20px;
+}
+
+.chartHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.chartTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text, #e1e4e8);
+}
+
+.chartLegend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.chartLegendItem {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary, #6b7280);
+}
+
+.chartLegendDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.chartWrap {
+  width: 100%;
+  height: 220px;
+}
+
+.chartEmpty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 220px;
+  color: var(--ws-text-quaternary, #4b5563);
+  font-size: 13px;
+}
+
+/* ── Event Log ── */
+.eventLog {
+  background: var(--ws-bg-elevated, rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  border-radius: 10px;
+  padding: 16px 20px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.eventLogTitle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary, #6b7280);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin-bottom: 12px;
+}
+
+.eventItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.03));
+}
+
+.eventItem:last-child {
+  border-bottom: none;
+}
+
+.eventDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  margin-top: 5px;
+}
+
+.eventDotActive {
+  background: var(--ws-accent, #6c9eff);
+  box-shadow: 0 0 6px rgba(108, 158, 255, 0.4);
+}
+
+.eventDotDone {
+  background: #4ade80;
+}
+
+.eventDotError {
+  background: #f87171;
+}
+
+.eventDotPending {
+  background: var(--ws-text-quaternary, #4b5563);
+}
+
+.eventTime {
+  font-size: 11px;
+  color: var(--ws-text-quaternary, #4b5563);
+  font-variant-numeric: tabular-nums;
+  min-width: 44px;
+  flex-shrink: 0;
+}
+
+.eventText {
+  font-size: 12.5px;
+  color: var(--ws-text-secondary, #8b929a);
+  line-height: 1.4;
+}
+
+.eventTextHighlight {
+  color: var(--ws-text, #e1e4e8);
+  font-weight: 500;
+}
+
+/* ── Cancel button (during training) ── */
+.btnCancelTraining {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 16px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.06);
+  border: 1px solid rgba(239, 68, 68, 0.15);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.12s;
+  align-self: flex-start;
+}
+
+.btnCancelTraining:hover {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.25);
+}
+
+/* ============================================================================
+   PHASE C: COMPLETED / FAILED
+   ============================================================================ */
+
+/* ── Success banner ── */
+.completeBanner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+  background: rgba(34, 197, 94, 0.04);
+  border: 1px solid rgba(34, 197, 94, 0.12);
+  border-radius: 10px;
+}
+
+.completeBannerFailed {
+  background: rgba(239, 68, 68, 0.04);
+  border-color: rgba(239, 68, 68, 0.12);
+}
+
+.completeBannerIcon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(34, 197, 94, 0.1);
+  color: #4ade80;
+}
+
+.completeBannerIconFailed {
+  background: rgba(239, 68, 68, 0.1);
+  color: #f87171;
+}
+
+.completeBannerText {
+  flex: 1;
+}
+
+.completeBannerTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ws-text, #e1e4e8);
+  margin: 0;
+}
+
+.completeBannerSub {
+  font-size: 12.5px;
+  color: var(--ws-text-tertiary, #6b7280);
+  margin-top: 2px;
+}
+
+/* ── Model ID box ── */
+.modelIdBox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--ws-bg, #0e1117);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+}
+
+.modelIdLabel {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary, #6b7280);
+  white-space: nowrap;
+}
+
+.modelIdValue {
+  flex: 1;
+  font-size: 13px;
+  font-family: monospace;
+  color: var(--ws-accent, #6c9eff);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modelIdCopy {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: none;
+  color: var(--ws-text-tertiary, #6b7280);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: all 0.1s;
+  flex-shrink: 0;
+}
+
+.modelIdCopy:hover {
+  color: var(--ws-text, #e1e4e8);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* ── Checkpoints ── */
+.checkpointsGrid {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.checkpoint {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px;
+  background: var(--ws-bg-elevated, rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  border-radius: 8px;
+  min-width: 120px;
+  transition: all 0.12s;
+}
+
+.checkpointBest {
+  border-color: rgba(34, 197, 94, 0.2);
+  background: rgba(34, 197, 94, 0.03);
+}
+
+.checkpointLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-text, #e1e4e8);
+}
+
+.checkpointMeta {
+  font-size: 11px;
+  color: var(--ws-text-tertiary, #6b7280);
+}
+
+.checkpointBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(34, 197, 94, 0.1);
+  color: #4ade80;
+}
+
+/* ── Action buttons (post-training) ── */
+.completeActions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btnPrimary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 20px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #fff;
+  background: var(--ws-accent, #6c9eff);
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.btnPrimary:hover {
+  background: var(--ws-accent-hover, #5a8fee);
+}
+
+.btnSecondary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 20px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text-secondary, #8b929a);
+  background: none;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.1));
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.btnSecondary:hover {
+  color: var(--ws-text, #e1e4e8);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* ── Error message ── */
+.errorBox {
+  padding: 14px 18px;
+  background: rgba(239, 68, 68, 0.04);
+  border: 1px solid rgba(239, 68, 68, 0.12);
+  border-radius: 8px;
+  font-size: 13px;
+  color: #f87171;
+  line-height: 1.5;
+}
+
+/* ── Spinner ── */
+.spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--ws-border, rgba(255, 255, 255, 0.1));
+  border-top-color: var(--ws-accent, #6c9eff);
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.spinnerSmall {
+  width: 14px;
+  height: 14px;
+  border-width: 1.5px;
+}
+
+/* ── Not started placeholder ── */
+.notStarted {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 24px;
+  text-align: center;
+  gap: 12px;
+}
+
+.notStartedIcon {
+  width: 48px;
+  height: 48px;
+  color: var(--ws-text-quaternary, #4b5563);
+  opacity: 0.5;
+  margin-bottom: 4px;
+}
+
+.notStartedTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ws-text, #e1e4e8);
+  margin: 0;
+}
+
+.notStartedDesc {
+  font-size: 13px;
+  color: var(--ws-text-tertiary, #6b7280);
+  max-width: 400px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+/* ── Provider badge ── */
+.providerBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ws-text-secondary, #8b929a);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.06));
+}
+
+/* ── Pulsing dot for active training ── */
+.pulsingDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fbbf24;
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.4); }
+  50% { opacity: 0.7; box-shadow: 0 0 0 6px rgba(251, 191, 36, 0); }
+}

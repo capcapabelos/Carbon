@@ -1,4 +1,4 @@
-// app/api/studio/purpose/route.ts
+// app/api/studio/purpose/route.ts — v2.0
 /**
  * Studio Purpose Engine — Capa 2
  *
@@ -7,38 +7,23 @@
  *   → Calls LLM with the compact digest (~2-4KB)
  *   → Returns structured purpose suggestions as JSON
  *
- * The LLM never sees the raw data. It only sees the statistical digest
- * (column names, types, cardinalities, distributions, Twin metadata).
- * This is both cheap (~$0.01-0.03) and fast (3-8s).
+ * GET /api/studio/purpose?userId=X&trainingRunId=Y
+ *   → Returns purposes for a training run from training_purposes table
  *
- * RESPONSE FORMAT:
- *   {
- *     purposes: [
- *       {
- *         id: "purpose_1",
- *         title: "Customer Churn Predictor",
- *         description: "Classify customers by churn risk...",
- *         taskType: "classification",
- *         systemPrompt: "You are a customer analytics expert...",
- *         inputTemplate: "Given customer: {name}, transactions: {count}...",
- *         outputFormat: "Respond with JSON: { risk: high|medium|low, ... }",
- *         relevantSources: ["dataset_id_1", "twin_type_customer"],
- *         estimatedExamples: 5000,
- *         confidence: 0.92,
- *         tags: ["churn", "classification", "customer"]
- *       },
- *       ...
- *     ],
- *     globalContext: "Based on your sales and customer data...",
- *     suggestedEpochs: 3,
- *     dataQualityNotes: ["Column 'status' has 15% nulls — consider filtering"]
- *   }
+ * PUT /api/studio/purpose
+ *   Body: { userId, purposeId, updates: { title?, system_prompt?, input_template?, output_format?, task_type? } }
+ *   → Update a single purpose (for human editing)
+ *   → Persists to training_purposes table
+ *   → Syncs changes back to project_files metadata
  *
- * COST: ~$0.01-0.03 per call (single LLM request with ~3-5K tokens input)
- * LATENCY: 3-8 seconds
+ * POST /api/studio/purpose/persist
+ *   Body: { userId, trainingRunId, purposes: [...] }
+ *   → Bulk insert purposes into training_purposes table
+ *   → Called once when training run is created
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import supabaseAdmin from '@/lib/db/client';
 
 // ============================================================================
 // TYPES
@@ -63,6 +48,316 @@ interface PurposeResponse {
   globalContext: string;
   suggestedEpochs: number;
   dataQualityNotes: string[];
+}
+
+// ============================================================================
+// GET — Fetch purposes for a training run
+// ============================================================================
+
+export async function GET(request: NextRequest) {
+  const sp = request.nextUrl.searchParams;
+  const userId = sp.get('userId');
+  const trainingRunId = sp.get('trainingRunId');
+
+  if (!userId || !trainingRunId) {
+    return NextResponse.json({ error: 'userId and trainingRunId required' }, { status: 400 });
+  }
+
+  // Try training_purposes table first
+  const { data: tablePurposes, error } = await supabaseAdmin
+    .from('training_purposes')
+    .select('*')
+    .eq('training_run_id', trainingRunId)
+    .eq('user_id', userId)
+    .order('sort_order', { ascending: true });
+
+  if (!error && tablePurposes && tablePurposes.length > 0) {
+    return NextResponse.json({ purposes: tablePurposes, source: 'table' });
+  }
+
+  // Fallback: read from project_files metadata
+  const { data: run } = await supabaseAdmin
+    .from('project_files')
+    .select('metadata')
+    .eq('id', trainingRunId)
+    .eq('user_id', userId)
+    .single();
+
+  const metaPurposes = run?.metadata?.purposes || [];
+
+  return NextResponse.json({
+    purposes: metaPurposes.map((p: any, i: number) => ({
+      id: p.id || `purpose_${i}`,
+      training_run_id: trainingRunId,
+      user_id: userId,
+      title: p.title || '',
+      description: p.description || '',
+      task_type: p.taskType || p.task_type || 'generation',
+      system_prompt: p.systemPrompt || p.system_prompt || '',
+      input_template: p.inputTemplate || p.input_template || '',
+      output_format: p.outputFormat || p.output_format || '',
+      relevant_sources: p.relevantSources || p.relevant_sources || [],
+      estimated_examples: p.estimatedExamples || p.estimated_examples || 0,
+      confidence: p.confidence || 0,
+      tags: p.tags || [],
+      source: p.source || 'auto',
+      selected: true,
+      sort_order: i,
+    })),
+    source: 'metadata_fallback',
+  });
+}
+
+// ============================================================================
+// PUT — Update a single purpose
+// ============================================================================
+
+export async function PUT(request: NextRequest) {
+  let body: any;
+  try { body = await request.json(); } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+  }
+
+  const { userId, purposeId, trainingRunId, updates } = body;
+
+  if (!userId || !purposeId || !updates) {
+    return NextResponse.json({ error: 'userId, purposeId, and updates required' }, { status: 400 });
+  }
+
+  // Allowed fields for update
+  const allowed = [
+    'title', 'description', 'task_type', 'system_prompt',
+    'input_template', 'output_format', 'relevant_sources',
+    'estimated_examples', 'confidence', 'tags', 'selected', 'sort_order',
+  ];
+
+  const safe: Record<string, any> = {};
+  for (const key of allowed) {
+    if (updates[key] !== undefined) safe[key] = updates[key];
+  }
+  safe.updated_at = new Date().toISOString();
+
+  if (Object.keys(safe).length <= 1) { // only updated_at
+    return NextResponse.json({ error: 'No valid fields to update' }, { status: 400 });
+  }
+
+  // Check if the purpose exists in training_purposes table
+  const { data: existing } = await supabaseAdmin
+    .from('training_purposes')
+    .select('id')
+    .eq('id', purposeId)
+    .eq('user_id', userId)
+    .single();
+
+  if (existing) {
+    // Update in training_purposes table
+    const { data, error } = await supabaseAdmin
+      .from('training_purposes')
+      .update(safe)
+      .eq('id', purposeId)
+      .eq('user_id', userId)
+      .select()
+      .single();
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    // Sync back to project_files metadata
+    if (trainingRunId) {
+      await syncPurposeToMetadata(userId, trainingRunId, data);
+    }
+
+    return NextResponse.json({ purpose: data });
+  }
+
+  // Purpose not in table yet — update in project_files metadata directly
+  if (!trainingRunId) {
+    return NextResponse.json({ error: 'trainingRunId required when purpose not in table' }, { status: 400 });
+  }
+
+  const { data: run } = await supabaseAdmin
+    .from('project_files')
+    .select('metadata')
+    .eq('id', trainingRunId)
+    .eq('user_id', userId)
+    .single();
+
+  if (!run) {
+    return NextResponse.json({ error: 'Training run not found' }, { status: 404 });
+  }
+
+  const meta = { ...run.metadata };
+  const purposes = meta.purposes || [];
+  const idx = purposes.findIndex((p: any) => p.id === purposeId);
+
+  if (idx === -1) {
+    return NextResponse.json({ error: 'Purpose not found' }, { status: 404 });
+  }
+
+  // Map snake_case updates back to camelCase for metadata
+  const camelUpdates: Record<string, any> = {};
+  if (safe.title !== undefined) camelUpdates.title = safe.title;
+  if (safe.description !== undefined) camelUpdates.description = safe.description;
+  if (safe.task_type !== undefined) camelUpdates.taskType = safe.task_type;
+  if (safe.system_prompt !== undefined) camelUpdates.systemPrompt = safe.system_prompt;
+  if (safe.input_template !== undefined) camelUpdates.inputTemplate = safe.input_template;
+  if (safe.output_format !== undefined) camelUpdates.outputFormat = safe.output_format;
+
+  purposes[idx] = { ...purposes[idx], ...camelUpdates };
+  meta.purposes = purposes;
+
+  const { error: updateErr } = await supabaseAdmin
+    .from('project_files')
+    .update({ metadata: meta })
+    .eq('id', trainingRunId)
+    .eq('user_id', userId);
+
+  if (updateErr) {
+    return NextResponse.json({ error: updateErr.message }, { status: 500 });
+  }
+
+  return NextResponse.json({ purpose: purposes[idx], source: 'metadata' });
+}
+
+// ── Helper: sync a purpose record back to project_files metadata ──
+async function syncPurposeToMetadata(userId: string, trainingRunId: string, purpose: any) {
+  try {
+    const { data: run } = await supabaseAdmin
+      .from('project_files')
+      .select('metadata')
+      .eq('id', trainingRunId)
+      .eq('user_id', userId)
+      .single();
+
+    if (!run) return;
+
+    const meta = { ...run.metadata };
+    const purposes = meta.purposes || [];
+    const idx = purposes.findIndex((p: any) => p.id === purpose.id);
+
+    const synced = {
+      id: purpose.id,
+      title: purpose.title,
+      taskType: purpose.task_type,
+      systemPrompt: purpose.system_prompt,
+      inputTemplate: purpose.input_template,
+      outputFormat: purpose.output_format,
+      source: purpose.source,
+    };
+
+    if (idx >= 0) {
+      purposes[idx] = { ...purposes[idx], ...synced };
+    } else {
+      purposes.push(synced);
+    }
+
+    meta.purposes = purposes;
+
+    await supabaseAdmin
+      .from('project_files')
+      .update({ metadata: meta })
+      .eq('id', trainingRunId)
+      .eq('user_id', userId);
+  } catch (err) {
+    console.error('[Purpose] Sync to metadata failed:', err);
+  }
+}
+
+// ============================================================================
+// POST — Generate purpose suggestions OR persist purposes to table
+// ============================================================================
+
+export async function POST(request: NextRequest) {
+  let body: any;
+  try { body = await request.json(); } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+  }
+
+  // ── Persist mode: save purposes to training_purposes table ──
+  if (body.action === 'persist') {
+    const { userId, trainingRunId, purposes } = body;
+
+    if (!userId || !trainingRunId || !purposes || !Array.isArray(purposes)) {
+      return NextResponse.json({ error: 'userId, trainingRunId, purposes[] required' }, { status: 400 });
+    }
+
+    // Delete existing purposes for this run (replace all)
+    await supabaseAdmin
+      .from('training_purposes')
+      .delete()
+      .eq('training_run_id', trainingRunId)
+      .eq('user_id', userId);
+
+    // Insert new purposes
+    const rows = purposes.map((p: any, i: number) => ({
+      id: p.id || undefined, // Let DB generate if not provided
+      training_run_id: trainingRunId,
+      user_id: userId,
+      title: p.title || '',
+      description: p.description || '',
+      task_type: p.taskType || p.task_type || 'generation',
+      system_prompt: p.systemPrompt || p.system_prompt || '',
+      input_template: p.inputTemplate || p.input_template || '',
+      output_format: p.outputFormat || p.output_format || '',
+      relevant_sources: p.relevantSources || p.relevant_sources || [],
+      estimated_examples: p.estimatedExamples || p.estimated_examples || 0,
+      confidence: p.confidence || 0,
+      tags: p.tags || [],
+      source: p.source || 'auto',
+      selected: true,
+      sort_order: i,
+    }));
+
+    const { data, error } = await supabaseAdmin
+      .from('training_purposes')
+      .insert(rows)
+      .select();
+
+    if (error) {
+      console.error('[Purpose] Persist error:', error);
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    return NextResponse.json({
+      persisted: data?.length || 0,
+      purposes: data || [],
+    }, { status: 201 });
+  }
+
+  // ── Generate mode: call LLM for suggestions ──
+  const { digest, baseModel, modelType, provider } = body;
+
+  if (!digest || typeof digest !== 'string') {
+    return NextResponse.json({ error: 'digest (string) required' }, { status: 400 });
+  }
+
+  if (!baseModel || !modelType) {
+    return NextResponse.json({ error: 'baseModel and modelType required' }, { status: 400 });
+  }
+
+  const startTime = Date.now();
+
+  try {
+    const prompt = buildPurposePrompt(digest, baseModel, modelType, provider || 'unknown');
+    const rawResponse = await callLLM(prompt);
+    const result = parsePurposeResponse(rawResponse);
+    const durationMs = Date.now() - startTime;
+
+    console.log(`[Purpose] Generated ${result.purposes.length} purposes in ${durationMs}ms`);
+
+    return NextResponse.json({
+      ...result,
+      durationMs,
+      generatedAt: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    console.error('[Purpose] POST error:', err);
+    return NextResponse.json({
+      error: err.message,
+      hint: 'Ensure ANTHROPIC_API_KEY is set in your environment variables.',
+    }, { status: 500 });
+  }
 }
 
 // ============================================================================
@@ -114,7 +409,7 @@ Respond only with valid JSON.`;
 }
 
 // ============================================================================
-// LLM CALL — Claude Sonnet (single provider, consistent quality)
+// LLM CALL
 // ============================================================================
 
 async function callLLM(prompt: string): Promise<string> {
@@ -154,11 +449,10 @@ async function callLLM(prompt: string): Promise<string> {
 }
 
 // ============================================================================
-// PARSE LLM RESPONSE
+// PARSE RESPONSE
 // ============================================================================
 
 function parsePurposeResponse(raw: string): PurposeResponse {
-  // Strip markdown fences if present
   let cleaned = raw.trim();
   if (cleaned.startsWith('```')) {
     cleaned = cleaned.replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '');
@@ -167,12 +461,10 @@ function parsePurposeResponse(raw: string): PurposeResponse {
   try {
     const parsed = JSON.parse(cleaned);
 
-    // Validate structure
     if (!parsed.purposes || !Array.isArray(parsed.purposes)) {
       throw new Error('Missing purposes array');
     }
 
-    // Ensure IDs exist and are unique
     parsed.purposes = parsed.purposes.map((p: any, i: number) => ({
       id: p.id || `purpose_${i + 1}`,
       title: p.title || `Purpose ${i + 1}`,
@@ -195,9 +487,7 @@ function parsePurposeResponse(raw: string): PurposeResponse {
     };
   } catch (err: any) {
     console.error('[Purpose] Failed to parse LLM response:', err.message);
-    console.error('[Purpose] Raw response:', cleaned.substring(0, 500));
 
-    // Return a fallback with a generic purpose
     return {
       purposes: [{
         id: 'purpose_fallback',
@@ -214,65 +504,7 @@ function parsePurposeResponse(raw: string): PurposeResponse {
       }],
       globalContext: 'Unable to fully analyze data. Using general-purpose configuration.',
       suggestedEpochs: 3,
-      dataQualityNotes: ['Purpose analysis encountered an error. Consider reviewing the suggested configuration manually.'],
+      dataQualityNotes: ['Purpose analysis encountered an error. Review configuration manually.'],
     };
-  }
-}
-
-// ============================================================================
-// POST HANDLER
-// ============================================================================
-
-export async function POST(request: NextRequest) {
-  let body: any;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
-  }
-
-  const { digest, baseModel, modelType, provider } = body;
-
-  if (!digest || typeof digest !== 'string') {
-    return NextResponse.json({ error: 'digest (string) required' }, { status: 400 });
-  }
-
-  if (!baseModel || !modelType) {
-    return NextResponse.json({ error: 'baseModel and modelType required' }, { status: 400 });
-  }
-
-  const startTime = Date.now();
-
-  try {
-    // Build prompt
-    const prompt = buildPurposePrompt(
-      digest,
-      baseModel,
-      modelType,
-      provider || 'unknown',
-    );
-
-    // Call LLM
-    const rawResponse = await callLLM(prompt);
-
-    // Parse response
-    const result = parsePurposeResponse(rawResponse);
-
-    const durationMs = Date.now() - startTime;
-
-    console.log(`[Purpose] Generated ${result.purposes.length} purposes in ${durationMs}ms`);
-
-    return NextResponse.json({
-      ...result,
-      durationMs,
-      generatedAt: new Date().toISOString(),
-    });
-
-  } catch (err: any) {
-    console.error('[Purpose] POST error:', err);
-    return NextResponse.json({
-      error: err.message,
-      hint: 'Ensure ANTHROPIC_API_KEY is set in your environment variables.',
-    }, { status: 500 });
   }
 }

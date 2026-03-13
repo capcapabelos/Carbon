@@ -1,5 +1,6 @@
 /**
  * BullMQ Queue Definitions
+ * v7.0 - Studio: Added STUDIO_TRAINING_STATUS queue (fine-tuning job monitor)
  * v6.0 - Studio: Added STUDIO_DIGEST, STUDIO_TRAINING_PAIRS queues
  *        Removed: OPPORTUNITY_EVALUATION, ORCHESTRATOR_BATCH, PIPELINE_PROCESSING (deprecated)
  * v5.0 - Ciro Cognition: Replaced CIRO_CONSCIOUSNESS, CIRO_ACTIONS, CIRO_INTENT with single CIRO_COGNITION
@@ -41,6 +42,7 @@ export const QUEUE_NAMES = {
   CIRO_COGNITION: 'ciro-cognition',
   STUDIO_DIGEST: 'studio-digest',
   STUDIO_TRAINING_PAIRS: 'studio-training-pairs',
+  STUDIO_TRAINING_STATUS: 'studio-training-status',
 } as const;
 
 export enum JobPriority { CRITICAL = 1, HIGH = 2, NORMAL = 3, LOW = 4 }
@@ -65,11 +67,12 @@ const digitalTwinQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES
 const ciroCognitionQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.CIRO_COGNITION), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.CIRO_COGNITION).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 3600, count: 200 }, removeOnFail: { age: 86400, count: 500 } } };
 const studioDigestQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_DIGEST), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_DIGEST).defaultJobOptions, attempts: 2, backoff: { type: 'fixed', delay: 2000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 600, count: 200 }, removeOnFail: { age: 300, count: 100 } } };
 const studioTrainingPairsQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_TRAINING_PAIRS), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_TRAINING_PAIRS).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 3600, count: 100 }, removeOnFail: { age: 1800, count: 50 } } };
+const studioTrainingStatusQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_TRAINING_STATUS), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_TRAINING_STATUS).defaultJobOptions, attempts: 1, backoff: { type: 'fixed', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 300, count: 50 }, removeOnFail: { age: 600, count: 50 } } };
 
 // QUEUE SINGLETONS
 let shopifyWebhooksQueue: Queue | null = null; let slackWebhooksQueue: Queue | null = null; let gmailWebhooksQueue: Queue | null = null; let outlookWebhooksQueue: Queue | null = null; let metaWebhooksQueue: Queue | null = null; let persistenceQueue: Queue | null = null; let dataIngestionQueue: Queue | null = null; let workflowExecutionQueue: Queue | null = null; let profileSyncQueue: Queue | null = null; let cloudflarePollingQueue: Queue | null = null; let hubspotPollingQueue: Queue | null = null; let figmaPollingQueue: Queue | null = null; let notionPollingQueue: Queue | null = null; let drivePollingQueue: Queue | null = null; let entityExtractionQueue: Queue | null = null; let objectPopulationQueue: Queue | null = null;
 // let positionIngestionQueue: Queue | null = null; // no borrar
-let networkerQueue: Queue | null = null; let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let ciroCognitionQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null;
+let networkerQueue: Queue | null = null; let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let ciroCognitionQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null;
 
 // QUEUE GETTERS
 export const getProfileSyncQueue = (): Queue => { if (!profileSyncQueue) { profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig); profileSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue initialized'); } return profileSyncQueue; };
@@ -95,6 +98,7 @@ export const getDigitalTwinQueue = (): Queue => { if (!digitalTwinQueue) { digit
 export const getCiroCognitionQueue = (): Queue => { if (!ciroCognitionQueue) { ciroCognitionQueue = new Queue(QUEUE_NAMES.CIRO_COGNITION, ciroCognitionQueueConfig); ciroCognitionQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.CIRO_COGNITION }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.CIRO_COGNITION }, 'Queue initialized (Ciro Cognition)'); } return ciroCognitionQueue; };
 export const getStudioDigestQueue = (): Queue => { if (!studioDigestQueue) { studioDigestQueue = new Queue(QUEUE_NAMES.STUDIO_DIGEST, studioDigestQueueConfig); studioDigestQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.STUDIO_DIGEST }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.STUDIO_DIGEST }, 'Queue initialized (Studio Digest)'); } return studioDigestQueue; };
 export const getStudioTrainingPairsQueue = (): Queue => { if (!studioTrainingPairsQueue) { studioTrainingPairsQueue = new Queue(QUEUE_NAMES.STUDIO_TRAINING_PAIRS, studioTrainingPairsQueueConfig); studioTrainingPairsQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.STUDIO_TRAINING_PAIRS }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.STUDIO_TRAINING_PAIRS }, 'Queue initialized (Studio Training Pairs)'); } return studioTrainingPairsQueue; };
+export const getStudioTrainingStatusQueue = (): Queue => { if (!studioTrainingStatusQueue) { studioTrainingStatusQueue = new Queue(QUEUE_NAMES.STUDIO_TRAINING_STATUS, studioTrainingStatusQueueConfig); studioTrainingStatusQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.STUDIO_TRAINING_STATUS }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.STUDIO_TRAINING_STATUS }, 'Queue initialized (Studio Training Status)'); } return studioTrainingStatusQueue; };
 
 // AGGREGATE
 export const getAllQueues = (): Queue[] => [
@@ -107,7 +111,7 @@ export const getAllQueues = (): Queue[] => [
   // getPositionIngestionQueue(), // no borrar
   getNetworkerQueue(), getNeo4jSyncQueue(), getDigitalTwinQueue(),
   getCiroCognitionQueue(),
-  getStudioDigestQueue(), getStudioTrainingPairsQueue(),
+  getStudioDigestQueue(), getStudioTrainingPairsQueue(), getStudioTrainingStatusQueue(),
 ];
 
 export const closeAllQueues = async (): Promise<void> => {
@@ -121,7 +125,7 @@ export const closeAllQueues = async (): Promise<void> => {
     // positionIngestionQueue, // no borrar
     networkerQueue, neo4jSyncQueue, digitalTwinQueue,
     ciroCognitionQueue,
-    studioDigestQueue, studioTrainingPairsQueue,
+    studioDigestQueue, studioTrainingPairsQueue, studioTrainingStatusQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -140,7 +144,7 @@ export const closeAllQueues = async (): Promise<void> => {
   // positionIngestionQueue = null; // no borrar
   networkerQueue = null; neo4jSyncQueue = null; digitalTwinQueue = null;
   ciroCognitionQueue = null;
-  studioDigestQueue = null; studioTrainingPairsQueue = null;
+  studioDigestQueue = null; studioTrainingPairsQueue = null; studioTrainingStatusQueue = null;
 };
 
 const getQueueMap = (): Record<string, () => Queue> => ({
@@ -167,6 +171,7 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.CIRO_COGNITION]: getCiroCognitionQueue,
   [QUEUE_NAMES.STUDIO_DIGEST]: getStudioDigestQueue,
   [QUEUE_NAMES.STUDIO_TRAINING_PAIRS]: getStudioTrainingPairsQueue,
+  [QUEUE_NAMES.STUDIO_TRAINING_STATUS]: getStudioTrainingStatusQueue,
 });
 
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {
