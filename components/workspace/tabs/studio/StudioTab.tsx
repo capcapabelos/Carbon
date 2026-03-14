@@ -835,6 +835,8 @@ export default function StudioTab() {
         {/* ── 5. PLAYGROUND ── */}
         {detailTab === 'playground' && (
           <PlaygroundTab
+            trainingRunId={m.id}
+            userId={userId}
             metadata={meta as any}
             onSwitchTab={(idx) => {
               const tabIds: DetailTab[] = ['overview', 'training-data', 'purposes', 'training', 'playground', 'api'];

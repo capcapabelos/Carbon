@@ -71,6 +71,11 @@ export interface CanvasWorkflowDB {
   tags: string[];
   created_at: string;
   updated_at: string;
+  // ── Folder binding (v11) ──
+  folder_id: string | null;
+  folder_path: string | null;
+  // ── Project file link (v12) ──
+  file_id: string | null;
 }
 
 /**
@@ -92,6 +97,11 @@ export interface CanvasWorkflow {
   tags: string[];
   createdAt: string;
   updatedAt: string;
+  // ── Folder binding (v11) ──
+  folderId: string | null;
+  folderPath: string | null;
+  // ── Project file link (v12) ──
+  fileId: string | null;
 }
 
 /**
@@ -119,6 +129,11 @@ export interface CreateWorkflowRequest {
   pinData?: Record<string, unknown>;
   meta?: Record<string, unknown>;
   tags?: string[];
+  // ── Folder binding (v11) ──
+  folderId?: string;
+  folderPath?: string;
+  // ── Project file link (v12) ──
+  projectId?: string;
 }
 
 /**
@@ -136,6 +151,9 @@ export interface UpdateWorkflowRequest {
   isActive?: boolean;
   isArchived?: boolean;
   expectedVersionId?: string;
+  // ── Folder binding (v11) ──
+  folderId?: string;
+  folderPath?: string;
 }
 
 /**
@@ -150,6 +168,8 @@ export interface WorkflowListFilters {
   offset?: number;
   sortBy?: 'name' | 'createdAt' | 'updatedAt';
   sortOrder?: 'asc' | 'desc';
+  // ── Folder filter (v11) ──
+  folderId?: string;
 }
 
 // ============================================================================
@@ -176,6 +196,11 @@ export function dbToFrontend(db: CanvasWorkflowDB): CanvasWorkflow {
     tags: db.tags || [],
     createdAt: db.created_at,
     updatedAt: db.updated_at,
+    // ── Folder binding (v11) ──
+    folderId: db.folder_id || null,
+    folderPath: db.folder_path || null,
+    // ── Project file link (v12) ──
+    fileId: db.file_id || null,
   };
 }
 

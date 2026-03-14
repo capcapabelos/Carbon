@@ -1,11 +1,11 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/canvas/WorkflowsTab.tsx — v9.0
+// components/workspace/tabs/canvas/WorkflowsTab.tsx — v12.0
 //
-// Multi-instance canvas management with Palantir Foundry aesthetic.
-// Fully theme-aware (light/dark via ws- design tokens).
-// Home / Explore / Editor views with elevated toolbar.
+// Paradigm: Home shows PROJECTS (folders). Each project opens a
+// Folder View where canvas sheets (CanvasBody instances) live.
+// Cards (Workflows / Templates) are promoted inside the folder view.
 //
-// v10.0: Cleaned up — Lens/Canvas Intelligence stack removed (deprecated).
+// Views: home → folder → editor
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
@@ -15,6 +15,8 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { toast } from 'sonner';
 import CanvasBody from '@/components/dashboard/canvas/body/CanvasBody';
+import WorkflowOutputFolderModal from './outputfolder/WorkflowOutputFolderModal';
+import type { WorkflowFolderResult } from './outputfolder/WorkflowOutputFolderModal';
 import styles from './workflows.module.css';
 
 // ─────────────────────────────────────────────────────────────────
@@ -31,10 +33,24 @@ interface CanvasWorkflow {
   updatedAt: string;
   nodeCount?: number;
   tags?: string[];
+  folderId?: string;
+  folderPath?: string;
 }
 
-type HomeTab = 'recents' | 'active' | 'all' | 'archived';
-type View = 'home' | 'explore' | 'editor';
+/** A project_files folder entry shown on Home */
+interface WorkflowProject {
+  id: string;
+  name: string;
+  projectId: string;
+  projectName: string;
+  folderPath: string;
+  createdAt: string;
+  updatedAt: string;
+  sheetCount: number;
+}
+
+type HomeTab = 'recents' | 'all' | 'archived';
+type View = 'home' | 'folder' | 'editor';
 
 // ─────────────────────────────────────────────────────────────────
 // SESSION PERSISTENCE
@@ -42,7 +58,12 @@ type View = 'home' | 'explore' | 'editor';
 
 const WF_KEY = 'workflows_tab_nav';
 
-interface WfNav { view: View; homeTab: HomeTab; activeWorkflowId: string | null }
+interface WfNav {
+  view: View;
+  homeTab: HomeTab;
+  activeWorkflowId: string | null;
+  activeFolder: WorkflowFolderResult | null;
+}
 
 function saveNav(s: WfNav) { try { sessionStorage.setItem(WF_KEY, JSON.stringify(s)); } catch {} }
 function restoreNav(): WfNav | null {
@@ -79,11 +100,16 @@ const IconTemplate = () => (
   </svg>
 );
 
-const IconSmallWf = () => (
+const IconFolder = () => (
+  <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+    <path d="M2 5.5A1.5 1.5 0 013.5 4h3.172a1 1 0 01.707.293L8.586 5.5H14.5A1.5 1.5 0 0116 7v6.5a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 012 13.5V5.5z" />
+  </svg>
+);
+
+const IconSheet = () => (
   <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-    <rect x="1.5" y="6" width="4.5" height="4.5" rx="1" className={styles.iconRect} />
-    <rect x="12" y="6" width="4.5" height="4.5" rx="1" className={styles.iconRect} />
-    <path d="M6 8.25h6" className={styles.iconPath} />
+    <rect x="3" y="2" width="12" height="14" rx="1.5" className={styles.iconRect} />
+    <path d="M6 6h6M6 9h4M6 12h5" className={styles.iconPath} />
   </svg>
 );
 
@@ -117,12 +143,20 @@ const IconArchive = () => (
   </svg>
 );
 
-const IconEmpty = () => (
+const IconEmptyProjects = () => (
   <svg width="44" height="44" viewBox="0 0 48 48" fill="none" className={styles.emptyIcon}>
-    <rect x="8" y="14" width="12" height="9" rx="2.5" className={styles.iconRect} />
-    <rect x="28" y="14" width="12" height="9" rx="2.5" className={styles.iconRect} />
-    <rect x="18" y="29" width="12" height="9" rx="2.5" className={styles.iconRect} />
-    <path d="M20 19h8M24 23v6" className={styles.iconPath} />
+    <path d="M8 14a3 3 0 013-3h8.686a3 3 0 012.121.879L24.121 14H37a3 3 0 013 3v18a3 3 0 01-3 3H11a3 3 0 01-3-3V14z"
+      className={styles.iconRect} />
+    <path d="M8 18h32" className={styles.iconPath} />
+    <path d="M20 26h8M24 22v8" className={styles.iconPath} />
+  </svg>
+);
+
+const IconEmptySheets = () => (
+  <svg width="44" height="44" viewBox="0 0 48 48" fill="none" className={styles.emptyIcon}>
+    <rect x="10" y="6" width="20" height="26" rx="3" className={styles.iconRect} />
+    <rect x="18" y="16" width="20" height="26" rx="3" className={styles.iconRect} />
+    <path d="M24 26h8M28 22v8" className={styles.iconPath} />
   </svg>
 );
 
@@ -141,11 +175,24 @@ export default function WorkflowsTab() {
   const ds0 = (currentView as any)?.deepState;
   const hasDeepState = !!(ds0?.workflowId);
 
+  // ── View state ──
   const [view, setView] = useState<View>(hasDeepState ? 'home' : (savedNav.current?.view || 'home'));
-  const [workflows, setWorkflows] = useState<CanvasWorkflow[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
   const [homeTab, setHomeTab] = useState<HomeTab>(savedNav.current?.homeTab || 'recents');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // ── Projects (folders) on Home ──
+  const [projects, setProjects] = useState<WorkflowProject[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // ── Output folder modal ──
+  const [showOutputModal, setShowOutputModal] = useState(false);
+
+  // ── Folder view state ──
+  const [activeFolder, setActiveFolder] = useState<WorkflowFolderResult | null>(savedNav.current?.activeFolder || null);
+  const [folderSheets, setFolderSheets] = useState<CanvasWorkflow[]>([]);
+  const [isFolderLoading, setIsFolderLoading] = useState(false);
+
+  // ── Editor state ──
   const [activeWorkflow, setActiveWorkflow] = useState<CanvasWorkflow | null>(null);
   const [workflowName, setWorkflowName] = useState('');
 
@@ -155,42 +202,102 @@ export default function WorkflowsTab() {
 
   // ── Persist ──
   useEffect(() => {
-    saveNav({ view, homeTab, activeWorkflowId: activeWorkflow?.id || null });
-  }, [view, homeTab, activeWorkflow]);
+    saveNav({
+      view,
+      homeTab,
+      activeWorkflowId: activeWorkflow?.id || null,
+      activeFolder,
+    });
+  }, [view, homeTab, activeWorkflow, activeFolder]);
 
-  // ── Fetch ──
-  const loadWorkflows = useCallback(async () => {
+  // ════════════════════════════════════════════════════════════════
+  // DATA FETCHING
+  // ════════════════════════════════════════════════════════════════
+
+  /** Fetch project folders that contain workflows */
+  const loadProjects = useCallback(async () => {
     if (!userId) return;
     setIsLoading(true);
     try {
-      const res = await fetch('/api/canvas-workflows?limit=100&sortBy=updatedAt&sortOrder=desc', {
+      const res = await fetch('/api/canvas-workflows?limit=500&sortBy=updatedAt&sortOrder=desc', {
         headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
       });
       const result = await res.json();
       if (result.success && result.data) {
-        setWorkflows(result.data.map((w: any) => ({
-          id: w.id, name: w.name || 'Untitled Workflow', description: w.description,
+        const allWfs: any[] = result.data;
+
+        // Group by folderId to build project list
+        const folderMap = new Map<string, WorkflowProject>();
+
+        for (const w of allWfs) {
+          if (!w.folderId) continue;
+          if (folderMap.has(w.folderId)) {
+            const p = folderMap.get(w.folderId)!;
+            p.sheetCount++;
+            if (new Date(w.updatedAt) > new Date(p.updatedAt)) p.updatedAt = w.updatedAt;
+          } else {
+            const pathParts = (w.folderPath || '').split('/').filter(Boolean);
+            const folderName = pathParts[pathParts.length - 1] || w.name || 'Untitled';
+
+            folderMap.set(w.folderId, {
+              id: w.folderId,
+              name: folderName,
+              projectId: '',
+              projectName: pathParts.length > 1 ? pathParts[0] : '',
+              folderPath: w.folderPath || `/${folderName}`,
+              createdAt: w.createdAt,
+              updatedAt: w.updatedAt,
+              sheetCount: 1,
+            });
+          }
+        }
+
+        const projectList = Array.from(folderMap.values())
+          .sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt));
+
+        // Merge with existing projects that may have 0 sheets (optimistically inserted)
+        setProjects(prev => {
+          const knownIds = new Set(projectList.map(p => p.id));
+          // Keep previously known projects with 0 sheets that aren't in the new list
+          const emptyKept = prev.filter(p => p.sheetCount === 0 && !knownIds.has(p.id));
+          return [...projectList, ...emptyKept];
+        });
+      }
+    } catch (err) {
+      console.error('[WorkflowsTab] Load projects failed:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [userId]);
+
+  useEffect(() => { loadProjects(); }, [loadProjects]);
+
+  /** Load sheets inside a folder */
+  const loadFolderSheets = useCallback(async (folderId: string) => {
+    if (!userId) return;
+    setIsFolderLoading(true);
+    try {
+      const res = await fetch(`/api/canvas-workflows?limit=100&folderId=${folderId}&sortBy=updatedAt&sortOrder=desc`, {
+        headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+      });
+      const result = await res.json();
+      if (result.success && result.data) {
+        setFolderSheets(result.data.map((w: any) => ({
+          id: w.id, name: w.name || 'Untitled Sheet', description: w.description,
           isActive: w.isActive, isArchived: w.isArchived,
           createdAt: w.createdAt, updatedAt: w.updatedAt,
           nodeCount: w.nodes?.length || 0, tags: w.tags || [],
+          folderId: w.folderId || undefined,
         })));
       }
-    } catch (err) { console.error('[WorkflowsTab] Load failed:', err); }
-    finally { setIsLoading(false); }
+    } catch (err) {
+      console.error('[WorkflowsTab] Load folder sheets failed:', err);
+    } finally {
+      setIsFolderLoading(false);
+    }
   }, [userId]);
 
-  useEffect(() => { loadWorkflows(); }, [loadWorkflows]);
-
-  // ── Restore from session ──
-  useEffect(() => {
-    if (!pendingId.current || isLoading) return;
-    const found = workflows.find(w => w.id === pendingId.current);
-    if (found) { setActiveWorkflow(found); setWorkflowName(found.name); setView('editor'); }
-    else { setView('home'); }
-    pendingId.current = null;
-  }, [isLoading, workflows]);
-
-  // ── Deep navigation ──
+  // ── Deep navigation (external link into specific workflow) ──
   useEffect(() => {
     const ds = (currentView as any)?.deepState; if (ds?.workflowId) pendingDeep.current = ds;
   }, [currentView]);
@@ -206,50 +313,242 @@ export default function WorkflowsTab() {
         const res = await fetch(`/api/canvas-workflows/${ds.workflowId}`, { headers: { 'X-User-Id': userId } });
         const r = await res.json(); if (!r.success) throw new Error(r.error);
         const w = r.data;
-        setActiveWorkflow({ id: w.id, name: w.name, description: w.description, isActive: w.isActive, isArchived: w.isArchived, createdAt: w.createdAt, updatedAt: w.updatedAt, nodeCount: w.nodes?.length || 0 });
+        setActiveWorkflow({ id: w.id, name: w.name, description: w.description, isActive: w.isActive, isArchived: w.isArchived, createdAt: w.createdAt, updatedAt: w.updatedAt, nodeCount: w.nodes?.length || 0, folderId: w.folderId });
         setWorkflowName(w.name); setView('editor');
       } catch (err: any) { toast.error(`Failed: ${err.message}`); setView('home'); }
     })();
   }, [currentView, userId]);
 
-  // ── Handlers ──
-  const handleNew = useCallback(async () => {
-    if (!userId) return;
-    try {
-      const name = `Workflow – ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`;
-      const res = await fetch('/api/canvas-workflows', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
-        body: JSON.stringify({ name, nodes: [], connections: {}, settings: {}, meta: {}, tags: [] }),
-      });
-      const r = await res.json(); if (!r.success) throw new Error(r.error);
-      const w = r.data;
-      const newWf: CanvasWorkflow = { id: w.id, name: w.name, description: w.description, isActive: false, isArchived: false, createdAt: w.createdAt, updatedAt: w.updatedAt, nodeCount: 0 };
-      setActiveWorkflow(newWf);
-      setWorkflowName(w.name);
-      setView('editor');
-      loadWorkflows();
-    } catch (err: any) { toast.error(err.message); }
-  }, [userId, loadWorkflows]);
+  // ── Restore folder view from session ──
+  useEffect(() => {
+    if (savedNav.current?.view === 'folder' && savedNav.current.activeFolder?.folderId) {
+      loadFolderSheets(savedNav.current.activeFolder.folderId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const handleOpen = useCallback((wf: CanvasWorkflow) => {
+  // ════════════════════════════════════════════════════════════════
+  // HANDLERS
+  // ════════════════════════════════════════════════════════════════
+
+  /** "New project" → open output folder modal */
+  const handleNewProject = useCallback(() => {
+    setShowOutputModal(true);
+  }, []);
+
+  /** Fired immediately when folder is created/selected in modal — optimistic insert */
+  const handleProjectCreated = useCallback((folder: WorkflowFolderResult) => {
+    const now = new Date().toISOString();
+    setProjects(prev => {
+      // Avoid duplicates
+      if (prev.some(p => p.id === folder.folderId)) return prev;
+      return [{
+        id: folder.folderId,
+        name: folder.folderName,
+        projectId: folder.projectId,
+        projectName: folder.projectName,
+        folderPath: folder.folderPath,
+        createdAt: now,
+        updatedAt: now,
+        sheetCount: 0,
+      }, ...prev];
+    });
+  }, []);
+
+  /** After user clicks "Abrir proyecto" → open folder view */
+  const handleFolderConfirm = useCallback((folder: WorkflowFolderResult) => {
+    setShowOutputModal(false);
+    setActiveFolder(folder);
+    setView('folder');
+    loadFolderSheets(folder.folderId);
+    loadProjects();
+  }, [loadFolderSheets, loadProjects]);
+
+  /** Open a project from Home → folder view */
+  const handleOpenProject = useCallback((proj: WorkflowProject) => {
+    setActiveFolder({
+      folderId: proj.id,
+      folderName: proj.name,
+      folderPath: proj.folderPath,
+      projectId: proj.projectId,
+      projectName: proj.projectName,
+    });
+    setView('folder');
+    loadFolderSheets(proj.id);
+  }, [loadFolderSheets]);
+
+  // ── Inline rename state ──
+  const [editingSheetId, setEditingSheetId] = useState<string | null>(null);
+  const [editingSheetName, setEditingSheetName] = useState('');
+
+  /** Create a new sheet inside the active folder — stays in folder view for rename */
+  const handleNewSheet = useCallback(async () => {
+    if (!userId || !activeFolder) return;
+    try {
+      const defaultName = `Sheet – ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`;
+
+      // Single call — backend handles dual insert (project_file + canvas_workflow)
+      const res = await fetch('/api/canvas-workflows', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+        body: JSON.stringify({
+          name: defaultName,
+          nodes: [],
+          connections: {},
+          settings: {},
+          meta: {},
+          tags: [],
+          folderId: activeFolder.folderId,
+          folderPath: activeFolder.folderPath,
+          projectId: activeFolder.projectId,
+        }),
+      });
+      const r = await res.json();
+      if (!r.success) throw new Error(r.error);
+      const w = r.data;
+
+      // Add to list and enter inline rename mode
+      const newWf: CanvasWorkflow = {
+        id: w.id, name: w.name, description: w.description,
+        isActive: false, isArchived: false,
+        createdAt: w.createdAt, updatedAt: w.updatedAt, nodeCount: 0,
+        folderId: activeFolder.folderId,
+      };
+      setFolderSheets(prev => [newWf, ...prev]);
+      setEditingSheetId(w.id);
+      setEditingSheetName(w.name);
+    } catch (err: any) { toast.error(err.message); }
+  }, [userId, activeFolder]);
+
+  /** Commit an inline sheet rename — persists to canvas_workflow + project_file mirror */
+  const handleSheetRenameCommit = useCallback(async (sheetId: string, newName: string) => {
+    const finalName = newName.trim();
+    setEditingSheetId(null);
+
+    // Find the sheet
+    const sheet = folderSheets.find(s => s.id === sheetId);
+    if (!sheet) return;
+
+    // If name didn't change or is empty, keep the original
+    if (!finalName || finalName === sheet.name) return;
+
+    // Optimistic update in local state
+    setFolderSheets(prev => prev.map(s => s.id === sheetId ? { ...s, name: finalName } : s));
+
+    try {
+      // 1. Update canvas_workflow name
+      await fetch(`/api/canvas-workflows/${sheetId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+        body: JSON.stringify({ name: finalName }),
+      });
+
+      // 2. Update mirrored project_file name (linked via source_id by backend)
+      if (activeFolder?.projectId) {
+        try {
+          const params = new URLSearchParams({
+            userId,
+            projectId: activeFolder.projectId,
+            parentId: activeFolder.folderId,
+          });
+          const filesRes = await fetch(`/api/projects?${params}`);
+          if (filesRes.ok) {
+            const filesData = await filesRes.json();
+            const mirrorFile = (filesData.files || []).find(
+              (f: any) => f.source_id === sheetId
+            );
+            if (mirrorFile) {
+              await fetch('/api/projects', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  userId,
+                  id: mirrorFile.id,
+                  type: 'file',
+                  updates: { name: finalName },
+                }),
+              });
+            }
+          }
+        } catch {
+          // Non-blocking — rename still works for the workflow
+        }
+      }
+    } catch (err: any) {
+      // Revert on failure
+      setFolderSheets(prev => prev.map(s => s.id === sheetId ? { ...s, name: sheet.name } : s));
+      toast.error('Failed to rename sheet');
+    }
+  }, [userId, activeFolder, folderSheets]);
+
+  /** Open a sheet from folder view → editor */
+  const handleOpenSheet = useCallback((wf: CanvasWorkflow) => {
     setActiveWorkflow(wf); setWorkflowName(wf.name); setView('editor');
   }, []);
 
-  const handleBack = useCallback(() => {
+  /** Back from editor → folder view */
+  const handleBackFromEditor = useCallback(() => {
+    if (activeFolder) {
+      setView('folder');
+      setActiveWorkflow(null);
+      setWorkflowName('');
+      loadFolderSheets(activeFolder.folderId);
+    } else {
+      setView('home');
+      setActiveWorkflow(null);
+      setWorkflowName('');
+      loadProjects();
+    }
+  }, [activeFolder, loadFolderSheets, loadProjects]);
+
+  /** Back from folder → home */
+  const handleBackToHome = useCallback(() => {
     setView('home');
     setActiveWorkflow(null);
     setWorkflowName('');
-    loadWorkflows();
-  }, [loadWorkflows]);
+    setActiveFolder(null);
+    setFolderSheets([]);
+    loadProjects();
+  }, [loadProjects]);
 
-  const handleArchive = useCallback(async (wf: CanvasWorkflow, e: React.MouseEvent) => {
+  /** Archive a sheet — also trashes its mirrored project_file */
+  const handleArchiveSheet = useCallback(async (wf: CanvasWorkflow, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!userId) return;
     try {
+      // Archive the canvas_workflow
       await fetch(`/api/canvas-workflows/${wf.id}`, { method: 'DELETE', headers: { 'X-User-Id': userId } });
-      toast.success('Workflow archived'); loadWorkflows();
+
+      // Also trash the mirrored project_file (linked via source_id by backend)
+      if (activeFolder?.projectId) {
+        try {
+          const params = new URLSearchParams({
+            userId,
+            projectId: activeFolder.projectId,
+            parentId: activeFolder.folderId,
+          });
+          const filesRes = await fetch(`/api/projects?${params}`);
+          if (filesRes.ok) {
+            const filesData = await filesRes.json();
+            const mirrorFile = (filesData.files || []).find(
+              (f: any) => f.source_id === wf.id
+            );
+            if (mirrorFile) {
+              await fetch(`/api/projects?userId=${userId}&id=${mirrorFile.id}&type=file`, {
+                method: 'DELETE',
+              });
+            }
+          }
+        } catch {
+          // Non-blocking
+        }
+      }
+
+      toast.success('Sheet archived');
+      if (activeFolder) loadFolderSheets(activeFolder.folderId);
+      loadProjects();
     } catch { toast.error('Failed to archive'); }
-  }, [userId, loadWorkflows]);
+  }, [userId, activeFolder, loadFolderSheets, loadProjects]);
 
   // ── CanvasBody callbacks ──
   const handleExecute = useCallback(() => { toast.info('Executing…', { icon: '🚀' }); }, []);
@@ -260,28 +559,25 @@ export default function WorkflowsTab() {
     if (activeWorkflow && id !== activeWorkflow.id) setActiveWorkflow(p => p ? { ...p, id, name } : null);
   }, [activeWorkflow]);
 
-  // ── Derived data ──
-  const nonArchived = useMemo(() => workflows.filter(w => !w.isArchived), [workflows]);
-  const filtered = useMemo(() => {
-    if (!searchQuery) return nonArchived;
+  // ── Derived data for Home ──
+  const filteredProjects = useMemo(() => {
+    if (!searchQuery) return projects;
     const q = searchQuery.toLowerCase();
-    return nonArchived.filter(w => w.name.toLowerCase().includes(q) || w.description?.toLowerCase().includes(q));
-  }, [nonArchived, searchQuery]);
+    return projects.filter(p => p.name.toLowerCase().includes(q) || p.folderPath.toLowerCase().includes(q));
+  }, [projects, searchQuery]);
 
   const homeList = useMemo(() => {
     switch (homeTab) {
-      case 'recents': return [...filtered].sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt)).slice(0, 12);
-      case 'active': return filtered.filter(w => w.isActive);
-      case 'all': return filtered;
-      case 'archived': return workflows.filter(w => w.isArchived);
-      default: return filtered;
+      case 'recents': return [...filteredProjects].sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt)).slice(0, 12);
+      case 'all': return filteredProjects;
+      case 'archived': return [];
+      default: return filteredProjects;
     }
-  }, [filtered, homeTab, workflows]);
+  }, [filteredProjects, homeTab]);
 
   const tabMeta: Record<HomeTab, { label: string; empty: string }> = {
-    recents: { label: 'Recents', empty: 'No recent workflows' },
-    active: { label: 'Active', empty: 'No active workflows' },
-    all: { label: 'All workflows', empty: 'No workflows created yet' },
+    recents: { label: 'Recents', empty: 'No recent projects' },
+    all: { label: 'All projects', empty: 'No projects yet' },
     archived: { label: 'Archived', empty: 'Nothing archived' },
   };
 
@@ -295,7 +591,7 @@ export default function WorkflowsTab() {
         <div className={styles.root}>
           <div className={styles.center}>
             <span className={styles.muted}>Workflow not found.</span>
-            <button className={styles.btnGhost} onClick={() => { setView('home'); setActiveWorkflow(null); }}>← Back</button>
+            <button className={styles.btnGhost} onClick={handleBackToHome}>← Back</button>
           </div>
         </div>
       );
@@ -303,11 +599,10 @@ export default function WorkflowsTab() {
 
     return (
       <div className={styles.root}>
-        {/* ── Elevated navigation bar ── */}
         <div className={styles.editorBar}>
           <div className={styles.editorBarLeft}>
-            <button className={styles.editorBackBtn} onClick={handleBack}>
-              <IconBack /> <span>Workflows</span>
+            <button className={styles.editorBackBtn} onClick={handleBackFromEditor}>
+              <IconBack /> <span>{activeFolder ? activeFolder.folderName : 'Projects'}</span>
             </button>
             <div className={styles.editorBarDivider} />
             <span className={styles.editorTitle}>{workflowName || activeWorkflow.name}</span>
@@ -317,7 +612,6 @@ export default function WorkflowsTab() {
           </div>
         </div>
 
-        {/* ── Canvas body ── */}
         <div className={styles.editorCanvas}>
           <div className={styles.editorCanvasInner}>
             <CanvasBody
@@ -337,29 +631,90 @@ export default function WorkflowsTab() {
   }
 
   // ═══════════════════════════════════════════════════════════════
-  // EXPLORE
+  // FOLDER VIEW — sheets + cards inside a project
   // ═══════════════════════════════════════════════════════════════
 
-  if (view === 'explore') {
+  if (view === 'folder' && activeFolder) {
     return (
       <div className={styles.root}>
         <div className={styles.pageWrap}>
           <div className={styles.pageInner}>
-            <div className={styles.exploreHeader}>
-              <button className={styles.btnGhost} onClick={() => setView('home')}>
-                <IconBack /> Homepage
+
+            {/* ── Folder header ── */}
+            <div className={styles.folderHeader}>
+              <button className={styles.btnGhost} onClick={handleBackToHome}>
+                <IconBack /> Projects
               </button>
-              <div className={styles.searchBox}>
-                <IconSearch />
-                <input className={styles.searchInput} placeholder="Search workflows…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} autoFocus />
+              <div className={styles.folderHeaderDivider} />
+              <div className={styles.folderHeaderInfo}>
+                <div className={styles.folderHeaderIcon}>
+                  <IconFolder />
+                </div>
+                <div>
+                  <h2 className={styles.folderTitle}>{activeFolder.folderName}</h2>
+                  <span className={styles.folderPath}>{activeFolder.folderPath}</span>
+                </div>
               </div>
             </div>
 
-            <p className={styles.exploreCount}>{filtered.length} workflow{filtered.length !== 1 ? 's' : ''}</p>
+            {/* ── Cards — Workflows & Templates ── */}
+            <div className={styles.cards}>
+              <div className={styles.card} onClick={handleNewSheet}>
+                <div className={styles.cardHead}><IconWorkflow /><span className={styles.cardBadge}>{folderSheets.length}</span></div>
+                <h3 className={styles.cardTitle}>Workflows</h3>
+                <p className={styles.cardDesc}>Visual node pipelines inside this project. Each sheet is an independent canvas.</p>
+                <span className={styles.cardLink}>New sheet <IconChevron /></span>
+              </div>
+              <div className={`${styles.card} ${styles.cardDisabled}`}>
+                <div className={styles.cardHead}><IconTemplate /><span className={styles.cardBadge}>Soon</span></div>
+                <h3 className={styles.cardTitle}>Templates</h3>
+                <p className={styles.cardDesc}>Pre-built workflow templates for common automation patterns.</p>
+                <span className={styles.cardLink}>Explore <IconChevron /></span>
+              </div>
+            </div>
 
-            <div className={styles.listWrap}>
-              {isLoading ? <LoadingState /> : filtered.length === 0 ? <EmptyState text="No workflows found" hint="Create one to get started" /> : (
-                filtered.map(wf => <WorkflowRow key={wf.id} wf={wf} onOpen={handleOpen} onArchive={handleArchive} />)
+            {/* ── Sheets actions ── */}
+            <div className={styles.folderActions}>
+              <button className={styles.btnPrimary} onClick={handleNewSheet}>
+                <IconPlus /> New sheet
+              </button>
+              <span className={styles.folderCount}>
+                {folderSheets.length} sheet{folderSheets.length !== 1 ? 's' : ''}
+              </span>
+            </div>
+
+            {/* ── Sheets table ── */}
+            <div className={styles.table}>
+              <div className={styles.tableHead}>
+                <span className={styles.tableCol}>Name</span>
+                <span className={styles.tableCol}>Nodes</span>
+                <span className={styles.tableCol}>Last modified</span>
+              </div>
+
+              {isFolderLoading ? <LoadingState /> : folderSheets.length === 0 ? (
+                <div className={styles.folderEmpty}>
+                  <IconEmptySheets />
+                  <span className={styles.folderEmptyText}>No sheets yet</span>
+                  <span className={styles.folderEmptyHint}>
+                    Create your first sheet to start building a pipeline inside this project
+                  </span>
+                  <button className={styles.btnPrimary} onClick={handleNewSheet} style={{ marginTop: 12 }}>
+                    <IconPlus /> Create first sheet
+                  </button>
+                </div>
+              ) : (
+                folderSheets.map(wf => (
+                  <SheetRow
+                    key={wf.id}
+                    wf={wf}
+                    isEditing={editingSheetId === wf.id}
+                    editingName={editingSheetName}
+                    onEditingNameChange={setEditingSheetName}
+                    onRenameCommit={handleSheetRenameCommit}
+                    onOpen={handleOpenSheet}
+                    onArchive={handleArchiveSheet}
+                  />
+                ))
               )}
             </div>
           </div>
@@ -369,7 +724,7 @@ export default function WorkflowsTab() {
   }
 
   // ═══════════════════════════════════════════════════════════════
-  // HOME
+  // HOME — Projects list
   // ═══════════════════════════════════════════════════════════════
 
   return (
@@ -380,55 +735,74 @@ export default function WorkflowsTab() {
           <div className={styles.homeHead}>
             <div>
               <h1 className={styles.homeTitle}>Workflows</h1>
-              <p className={styles.homeSub}>Build and manage your automation pipelines</p>
+              <p className={styles.homeSub}>Organize your automation pipelines into projects</p>
             </div>
           </div>
 
           <div className={styles.homeActions}>
             <div className={styles.searchBox}>
               <IconSearch />
-              <input className={styles.searchInput} placeholder="Search workflows, templates…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} onFocus={() => setView('explore')} />
+              <input
+                className={styles.searchInput}
+                placeholder="Search projects…"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+              />
             </div>
             <div className={styles.actionsDivider} />
-            <button className={styles.btnPrimary} onClick={handleNew}><IconPlus /> New workflow</button>
+            <button className={styles.btnPrimary} onClick={handleNewProject}>
+              <IconPlus /> New project
+            </button>
           </div>
 
-          <div className={styles.cards}>
-            <div className={styles.card} onClick={() => setView('explore')}>
-              <div className={styles.cardHead}><IconWorkflow /><span className={styles.cardBadge}>{nonArchived.length}</span></div>
-              <h3 className={styles.cardTitle}>Workflows</h3>
-              <p className={styles.cardDesc}>Automation pipelines with a visual node editor and execution engine.</p>
-              <span className={styles.cardLink}>Explore <IconChevron /></span>
-            </div>
-            <div className={`${styles.card} ${styles.cardDisabled}`}>
-              <div className={styles.cardHead}><IconTemplate /><span className={styles.cardBadge}>Soon</span></div>
-              <h3 className={styles.cardTitle}>Templates</h3>
-              <p className={styles.cardDesc}>Pre-built workflow templates for common automation patterns.</p>
-              <span className={styles.cardLink}>Explore <IconChevron /></span>
-            </div>
-          </div>
-
+          {/* ── Tabs ── */}
           <div className={styles.tabs}>
-            {(['recents', 'active', 'all', 'archived'] as HomeTab[]).map(tab => (
+            {(['recents', 'all', 'archived'] as HomeTab[]).map(tab => (
               <button key={tab} className={`${styles.tab} ${homeTab === tab ? styles.tabActive : ''}`} onClick={() => setHomeTab(tab)}>
                 {tabMeta[tab].label}
               </button>
             ))}
           </div>
 
+          {/* ── Projects table ── */}
           <div className={styles.table}>
             <div className={styles.tableHead}>
-              <span className={styles.tableCol}>Files</span>
-              <span className={styles.tableCol}>Creator</span>
+              <span className={styles.tableCol}>Project</span>
+              <span className={styles.tableCol}>Sheets</span>
               <span className={styles.tableCol}>Last modified</span>
             </div>
 
-            {isLoading ? <LoadingState /> : homeList.length === 0 ? <EmptyState text={tabMeta[homeTab].empty} /> : (
-              homeList.map(wf => <WorkflowRow key={wf.id} wf={wf} onOpen={handleOpen} onArchive={handleArchive} showCreator={user?.emailAddresses?.[0]?.emailAddress} />)
+            {isLoading ? <LoadingState /> : homeList.length === 0 ? (
+              <div className={styles.empty}>
+                <IconEmptyProjects />
+                <span className={styles.emptyText}>{tabMeta[homeTab].empty}</span>
+                {homeTab !== 'archived' && (
+                  <span className={styles.emptyHint}>Create a project to start building workflows</span>
+                )}
+              </div>
+            ) : (
+              homeList.map(proj => (
+                <ProjectRow
+                  key={proj.id}
+                  project={proj}
+                  onOpen={handleOpenProject}
+                  creator={user?.emailAddresses?.[0]?.emailAddress}
+                />
+              ))
             )}
           </div>
         </div>
       </div>
+
+      {/* ── Output Folder Modal ── */}
+      {showOutputModal && (
+        <WorkflowOutputFolderModal
+          userId={userId}
+          onConfirm={handleFolderConfirm}
+          onCreated={handleProjectCreated}
+          onClose={() => setShowOutputModal(false)}
+        />
+      )}
     </div>
   );
 }
@@ -437,30 +811,95 @@ export default function WorkflowsTab() {
 // SUB-COMPONENTS
 // ─────────────────────────────────────────────────────────────────
 
-function WorkflowRow({ wf, onOpen, onArchive, showCreator }: {
-  wf: CanvasWorkflow;
-  onOpen: (w: CanvasWorkflow) => void;
-  onArchive: (w: CanvasWorkflow, e: React.MouseEvent) => void;
-  showCreator?: string;
+function ProjectRow({ project, onOpen, creator }: {
+  project: WorkflowProject;
+  onOpen: (p: WorkflowProject) => void;
+  creator?: string;
 }) {
   return (
-    <div className={styles.row} onClick={() => onOpen(wf)}>
-      <div className={styles.rowIcon}><IconSmallWf /></div>
+    <div className={styles.row} onClick={() => onOpen(project)}>
+      <div className={styles.rowIcon}><IconFolder /></div>
       <div className={styles.rowInfo}>
-        <span className={styles.rowName}>{wf.name}</span>
+        <span className={styles.rowName}>{project.name}</span>
         <span className={styles.rowMeta}>
-          {showCreator || `${wf.nodeCount || 0} nodes`}
-          {wf.isActive && <span className={styles.badgeActive}>Active</span>}
-          {wf.isArchived && <span className={styles.badgeArchived}>Archived</span>}
+          {creator || project.folderPath}
         </span>
       </div>
-      <span className={styles.rowTime}>{timeAgo(wf.updatedAt)}</span>
-      {!wf.isArchived && (
+      <span className={styles.rowTime}>
+        {project.sheetCount} sheet{project.sheetCount !== 1 ? 's' : ''}
+      </span>
+      <span className={styles.rowTime}>{timeAgo(project.updatedAt)}</span>
+      <span className={styles.rowChevron}><IconChevron /></span>
+    </div>
+  );
+}
+
+function SheetRow({ wf, isEditing, editingName, onEditingNameChange, onRenameCommit, onOpen, onArchive }: {
+  wf: CanvasWorkflow;
+  isEditing: boolean;
+  editingName: string;
+  onEditingNameChange: (v: string) => void;
+  onRenameCommit: (id: string, name: string) => void;
+  onOpen: (w: CanvasWorkflow) => void;
+  onArchive: (w: CanvasWorkflow, e: React.MouseEvent) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Auto-focus and select all when entering edit mode
+  useEffect(() => {
+    if (isEditing && inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.select();
+    }
+  }, [isEditing]);
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      onRenameCommit(wf.id, editingName);
+    }
+    if (e.key === 'Escape') {
+      onRenameCommit(wf.id, wf.name); // revert
+    }
+  };
+
+  return (
+    <div
+      className={`${styles.row} ${isEditing ? styles.rowEditing : ''}`}
+      onClick={() => { if (!isEditing) onOpen(wf); }}
+    >
+      <div className={styles.rowIcon}><IconSheet /></div>
+      <div className={styles.rowInfo}>
+        {isEditing ? (
+          <input
+            ref={inputRef}
+            className={styles.rowNameInput}
+            value={editingName}
+            onChange={e => onEditingNameChange(e.target.value)}
+            onBlur={() => onRenameCommit(wf.id, editingName)}
+            onKeyDown={handleKeyDown}
+            spellCheck={false}
+            autoComplete="off"
+            onClick={e => e.stopPropagation()}
+          />
+        ) : (
+          <span className={styles.rowName}>{wf.name}</span>
+        )}
+        <span className={styles.rowMeta}>
+          {wf.nodeCount || 0} nodes
+          {wf.isActive && <span className={styles.badgeActive}>Active</span>}
+        </span>
+      </div>
+      {!isEditing && <span className={styles.rowTime}>{timeAgo(wf.updatedAt)}</span>}
+      {!isEditing && !wf.isArchived && (
         <button className={styles.rowAction} onClick={e => onArchive(wf, e)} title="Archive">
           <IconArchive />
         </button>
       )}
-      <span className={styles.rowChevron}><IconChevron /></span>
+      {!isEditing && <span className={styles.rowChevron}><IconChevron /></span>}
+      {isEditing && (
+        <span className={styles.rowEditHint}>Enter ↵ to confirm</span>
+      )}
     </div>
   );
 }
@@ -477,7 +916,7 @@ function LoadingState() {
 function EmptyState({ text, hint }: { text: string; hint?: string }) {
   return (
     <div className={styles.empty}>
-      <IconEmpty />
+      <IconEmptyProjects />
       <span className={styles.emptyText}>{text}</span>
       {hint && <span className={styles.emptyHint}>{hint}</span>}
     </div>

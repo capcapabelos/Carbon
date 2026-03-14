@@ -16,11 +16,11 @@ import {
   serializeNodes,
   edgesToConnections,
 } from '@/lib/canvas/serialization';
-
+ 
 // ============================================================================
 // TYPES
 // ============================================================================
-
+ 
 interface WorkflowState {
   // Current workflow being edited
   currentWorkflow: CanvasWorkflow | null;
@@ -28,6 +28,9 @@ interface WorkflowState {
   // List of user's workflows
   workflows: CanvasWorkflow[];
   workflowsById: Record<string, CanvasWorkflow>;
+  
+  // ── Folder grouping (v11) ──
+  workflowsByFolder: Record<string, CanvasWorkflow[]>;
   
   // UI state
   isDirty: boolean;
@@ -41,7 +44,7 @@ interface WorkflowState {
   // Version tracking
   localVersionId: string | null;
 }
-
+ 
 interface WorkflowActions {
   // API operations
   fetchWorkflows: (filters?: WorkflowListFilters) => Promise<CanvasWorkflow[]>;
@@ -49,6 +52,9 @@ interface WorkflowActions {
   createWorkflow: (data: CreateWorkflowRequest) => Promise<CanvasWorkflow | null>;
   updateWorkflow: (id: string, data: UpdateWorkflowRequest, forceSave?: boolean) => Promise<CanvasWorkflow | null>;
   deleteWorkflow: (id: string, permanent?: boolean) => Promise<boolean>;
+  
+  // ── Folder operations (v11) ──
+  fetchWorkflowsByFolder: (folderId: string) => Promise<CanvasWorkflow[]>;
   
   // Save current workflow
   saveCurrentWorkflow: (forceSave?: boolean) => Promise<boolean>;
@@ -69,22 +75,22 @@ interface WorkflowActions {
   // Reset
   reset: () => void;
 }
-
+ 
 type WorkflowStore = WorkflowState & WorkflowActions;
-
+ 
 // ============================================================================
 // API HELPERS
 // ============================================================================
-
+ 
 const API_BASE = '/api/canvas-workflows';
-
+ 
 async function getHeaders(userId: string): Promise<HeadersInit> {
   return {
     'Content-Type': 'application/json',
     'X-User-Id': userId,
   };
 }
-
+ 
 // Get userId - in real app, this would come from Clerk
 function getUserId(): string {
   if (typeof window !== 'undefined') {
@@ -100,15 +106,31 @@ function getUserId(): string {
   }
   throw new Error('User ID not available');
 }
-
+ 
+// ============================================================================
+// HELPER: Build folder grouping index from workflow list
+// ============================================================================
+ 
+function buildFolderIndex(workflows: CanvasWorkflow[]): Record<string, CanvasWorkflow[]> {
+  const index: Record<string, CanvasWorkflow[]> = {};
+  for (const w of workflows) {
+    if (w.folderId) {
+      if (!index[w.folderId]) index[w.folderId] = [];
+      index[w.folderId].push(w);
+    }
+  }
+  return index;
+}
+ 
 // ============================================================================
 // INITIAL STATE
 // ============================================================================
-
+ 
 const initialState: WorkflowState = {
   currentWorkflow: null,
   workflows: [],
   workflowsById: {},
+  workflowsByFolder: {},
   isDirty: false,
   isSaving: false,
   isLoading: false,
@@ -116,21 +138,21 @@ const initialState: WorkflowState = {
   error: null,
   localVersionId: null,
 };
-
+ 
 // ============================================================================
 // STORE
 // ============================================================================
-
+ 
 export const useCanvasWorkflowStore = create<WorkflowStore>()(
   devtools(
     persist(
       (set, get) => ({
         ...initialState,
-
+ 
         // ====================================================================
         // API OPERATIONS
         // ====================================================================
-
+ 
         fetchWorkflows: async (filters?: WorkflowListFilters) => {
           set({ isLoading: true, error: null });
           
@@ -145,6 +167,8 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
             if (filters?.offset) params.set('offset', String(filters.offset));
             if (filters?.sortBy) params.set('sortBy', filters.sortBy);
             if (filters?.sortOrder) params.set('sortOrder', filters.sortOrder);
+            // ── Folder filter (v11) ──
+            if (filters?.folderId) params.set('folderId', filters.folderId);
             
             const url = `${API_BASE}?${params.toString()}`;
             const response = await fetch(url, {
@@ -163,9 +187,13 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
               return acc;
             }, {} as Record<string, CanvasWorkflow>);
             
+            // ── Build folder index (v11) ──
+            const workflowsByFolder = buildFolderIndex(workflows);
+            
             set({ 
               workflows, 
               workflowsById,
+              workflowsByFolder,
               isLoading: false 
             });
             
@@ -176,7 +204,58 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
             return [];
           }
         },
-
+ 
+        // ── Fetch workflows for a specific folder (v11) ──
+        fetchWorkflowsByFolder: async (folderId: string) => {
+          set({ isLoading: true, error: null });
+ 
+          try {
+            const userId = getUserId();
+            const params = new URLSearchParams({
+              folderId,
+              limit: '100',
+              sortBy: 'updatedAt',
+              sortOrder: 'desc',
+            });
+ 
+            const url = `${API_BASE}?${params.toString()}`;
+            const response = await fetch(url, {
+              headers: await getHeaders(userId),
+            });
+ 
+            const result = await response.json();
+ 
+            if (!result.success) {
+              throw new Error(result.error);
+            }
+ 
+            const folderWorkflows = result.data as CanvasWorkflow[];
+ 
+            // Merge into existing store state
+            set(state => {
+              const updatedById = { ...state.workflowsById };
+              for (const w of folderWorkflows) {
+                updatedById[w.id] = w;
+              }
+ 
+              return {
+                workflowsById: updatedById,
+                workflowsByFolder: {
+                  ...state.workflowsByFolder,
+                  [folderId]: folderWorkflows,
+                },
+                isLoading: false,
+              };
+            });
+ 
+            return folderWorkflows;
+ 
+          } catch (error: any) {
+            set({ error: error.message, isLoading: false });
+            return [];
+          }
+        },
+ 
         fetchWorkflow: async (id: string) => {
           set({ isLoading: true, error: null });
           
@@ -212,7 +291,7 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
             return null;
           }
         },
-
+ 
         createWorkflow: async (data: CreateWorkflowRequest) => {
           set({ isSaving: true, error: null });
           
@@ -232,18 +311,30 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
             
             const workflow = result.data as CanvasWorkflow;
             
-            set(state => ({ 
-              currentWorkflow: workflow,
-              localVersionId: workflow.versionId,
-              workflows: [workflow, ...state.workflows],
-              workflowsById: {
+            set(state => {
+              const updatedById = {
                 ...state.workflowsById,
                 [workflow.id]: workflow,
-              },
-              isSaving: false,
-              isDirty: false,
-              lastSavedAt: new Date().toISOString(),
-            }));
+              };
+ 
+              // ── Update folder index if workflow belongs to a folder (v11) ──
+              const updatedByFolder = { ...state.workflowsByFolder };
+              if (workflow.folderId) {
+                const existing = updatedByFolder[workflow.folderId] || [];
+                updatedByFolder[workflow.folderId] = [workflow, ...existing];
+              }
+ 
+              return {
+                currentWorkflow: workflow,
+                localVersionId: workflow.versionId,
+                workflows: [workflow, ...state.workflows],
+                workflowsById: updatedById,
+                workflowsByFolder: updatedByFolder,
+                isSaving: false,
+                isDirty: false,
+                lastSavedAt: new Date().toISOString(),
+              };
+            });
             
             return workflow;
             
@@ -252,7 +343,7 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
             return null;
           }
         },
-
+ 
         updateWorkflow: async (id: string, data: UpdateWorkflowRequest, forceSave = false) => {
           set({ isSaving: true, error: null });
           
@@ -289,18 +380,30 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
             
             const workflow = result.data as CanvasWorkflow;
             
-            set(state => ({ 
-              currentWorkflow: workflow,
-              localVersionId: workflow.versionId,
-              workflows: state.workflows.map(w => w.id === id ? workflow : w),
-              workflowsById: {
-                ...state.workflowsById,
-                [workflow.id]: workflow,
-              },
-              isSaving: false,
-              isDirty: false,
-              lastSavedAt: new Date().toISOString(),
-            }));
+            set(state => {
+              // ── Update folder index (v11) ──
+              const updatedByFolder = { ...state.workflowsByFolder };
+              if (workflow.folderId) {
+                const existing = updatedByFolder[workflow.folderId] || [];
+                updatedByFolder[workflow.folderId] = existing.map(w =>
+                  w.id === id ? workflow : w
+                );
+              }
+ 
+              return {
+                currentWorkflow: workflow,
+                localVersionId: workflow.versionId,
+                workflows: state.workflows.map(w => w.id === id ? workflow : w),
+                workflowsById: {
+                  ...state.workflowsById,
+                  [workflow.id]: workflow,
+                },
+                workflowsByFolder: updatedByFolder,
+                isSaving: false,
+                isDirty: false,
+                lastSavedAt: new Date().toISOString(),
+              };
+            });
             
             return workflow;
             
@@ -309,7 +412,7 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
             return null;
           }
         },
-
+ 
         deleteWorkflow: async (id: string, permanent = false) => {
           set({ isLoading: true, error: null });
           
@@ -330,9 +433,19 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
             
             set(state => {
               const { [id]: deleted, ...restById } = state.workflowsById;
+ 
+              // ── Clean from folder index (v11) ──
+              const updatedByFolder = { ...state.workflowsByFolder };
+              if (deleted?.folderId && updatedByFolder[deleted.folderId]) {
+                updatedByFolder[deleted.folderId] = updatedByFolder[deleted.folderId].filter(
+                  w => w.id !== id
+                );
+              }
+ 
               return {
                 workflows: state.workflows.filter(w => w.id !== id),
                 workflowsById: restById,
+                workflowsByFolder: updatedByFolder,
                 currentWorkflow: state.currentWorkflow?.id === id ? null : state.currentWorkflow,
                 isLoading: false,
               };
@@ -345,11 +458,11 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
             return false;
           }
         },
-
+ 
         // ====================================================================
         // SAVE CURRENT WORKFLOW
         // ====================================================================
-
+ 
         saveCurrentWorkflow: async (forceSave = false) => {
           const { currentWorkflow, isDirty } = get();
           
@@ -378,11 +491,11 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
           
           return result !== null;
         },
-
+ 
         // ====================================================================
         // LOCAL STATE MANAGEMENT
         // ====================================================================
-
+ 
         setCurrentWorkflow: (workflow: CanvasWorkflow | null) => {
           set({ 
             currentWorkflow: workflow,
@@ -390,7 +503,7 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
             isDirty: false,
           });
         },
-
+ 
         updateCurrentWorkflowFromCanvas: (nodes: Node[], edges: Edge[]) => {
           const { currentWorkflow } = get();
           
@@ -417,7 +530,7 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
             isDirty: true,
           });
         },
-
+ 
         updateWorkflowName: (name: string) => {
           const { currentWorkflow } = get();
           
@@ -431,25 +544,25 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
             isDirty: true,
           });
         },
-
+ 
         // ====================================================================
         // DIRTY STATE
         // ====================================================================
-
+ 
         markDirty: () => set({ isDirty: true }),
         markClean: () => set({ isDirty: false }),
-
+ 
         // ====================================================================
         // ERROR HANDLING
         // ====================================================================
-
+ 
         setError: (error: string | null) => set({ error }),
         clearError: () => set({ error: null }),
-
+ 
         // ====================================================================
         // RESET
         // ====================================================================
-
+ 
         reset: () => set(initialState),
       }),
       {
@@ -464,28 +577,32 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
     { name: 'CanvasWorkflowStore' }
   )
 );
-
+ 
 // ============================================================================
 // SELECTORS (for better performance)
 // ============================================================================
-
+ 
 export const useCurrentWorkflow = () => 
   useCanvasWorkflowStore(state => state.currentWorkflow);
-
+ 
 export const useWorkflows = () => 
   useCanvasWorkflowStore(state => state.workflows);
-
+ 
 export const useWorkflowById = (id: string) => 
   useCanvasWorkflowStore(state => state.workflowsById[id]);
-
+ 
+/** Get all workflows belonging to a specific folder (v11) */
+export const useWorkflowsByFolder = (folderId: string) =>
+  useCanvasWorkflowStore(state => state.workflowsByFolder[folderId] || []);
+ 
 export const useIsDirty = () => 
   useCanvasWorkflowStore(state => state.isDirty);
-
+ 
 export const useIsSaving = () => 
   useCanvasWorkflowStore(state => state.isSaving);
-
+ 
 export const useIsLoading = () => 
   useCanvasWorkflowStore(state => state.isLoading);
-
+ 
 export const useWorkflowError = () => 
   useCanvasWorkflowStore(state => state.error);

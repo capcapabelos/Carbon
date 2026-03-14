@@ -1,4 +1,4 @@
- // app/api/canvas-workflows/route.ts
+// app/api/canvas-workflows/route.ts
 // API Route for creating and listing canvas workflows
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -25,6 +25,9 @@ const supabaseAdmin = createClient(
 /**
  * GET /api/canvas-workflows
  * List workflows for a user with optional filters
+ *
+ * Query params:
+ *   folderId — filter workflows belonging to a specific project_files folder
  */
 export async function GET(request: NextRequest) {
   try {
@@ -50,6 +53,8 @@ export async function GET(request: NextRequest) {
       offset: parseInt(searchParams.get('offset') || '0', 10),
       sortBy: (searchParams.get('sortBy') as WorkflowListFilters['sortBy']) || 'updatedAt',
       sortOrder: (searchParams.get('sortOrder') as WorkflowListFilters['sortOrder']) || 'desc',
+      // ── Folder filter (v11) ──
+      folderId: searchParams.get('folderId') || undefined,
     };
 
     // Build query
@@ -57,6 +62,11 @@ export async function GET(request: NextRequest) {
       .from('canvas_workflows')
       .select('*', { count: 'exact' })
       .eq('user_id', userId);
+
+    // ── Folder filter ──
+    if (filters.folderId) {
+      query = query.eq('folder_id', filters.folderId);
+    }
 
     // Apply filters
     if (filters.isArchived !== undefined) {
@@ -115,7 +125,15 @@ export async function GET(request: NextRequest) {
 
 /**
  * POST /api/canvas-workflows
- * Create a new workflow
+ * Create a new workflow with dual insert (project_file + canvas_workflow)
+ *
+ * When folderId + projectId are provided, follows the datasets pattern:
+ *   1. Create project_files entry (type='workflow', parent_id=folderId)
+ *   2. Create canvas_workflow with file_id pointing to that file
+ *   3. Update project_files.source_id = workflow.id
+ *
+ * When folderId/projectId are NOT provided, creates a standalone workflow
+ * (backward compatible).
  */
 export async function POST(request: NextRequest) {
   try {
@@ -147,13 +165,42 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Generate version ID
+    const workflowName = body.name || 'Untitled Workflow';
     const versionId = generateVersionId();
+    let fileId: string | null = null;
 
-    // Prepare workflow data
+    // ── Step 1: Create project_file if folder context is provided ──
+    if (body.folderId && body.projectId) {
+      const { data: file, error: fileErr } = await supabaseAdmin
+        .from('project_files')
+        .insert({
+          project_id: body.projectId,
+          user_id: userId,
+          parent_id: body.folderId,
+          name: workflowName,
+          type: 'workflow',
+          source_id: '', // updated in step 3
+          metadata: { is_canvas_workflow: true },
+          ref_type: 'canvas_sheet',
+        })
+        .select()
+        .single();
+
+      if (fileErr) {
+        console.error('[POST /api/canvas-workflows] File creation error:', fileErr);
+        return NextResponse.json(
+          { success: false, error: `Failed to create project file: ${fileErr.message}` },
+          { status: 500 }
+        );
+      }
+
+      fileId = file.id;
+    }
+
+    // ── Step 2: Create canvas_workflow ──
     const workflowData: Partial<CanvasWorkflowDB> = {
       user_id: userId,
-      name: body.name || 'Untitled Workflow',
+      name: workflowName,
       description: body.description || null,
       nodes: body.nodes,
       connections: body.connections,
@@ -164,9 +211,11 @@ export async function POST(request: NextRequest) {
       is_archived: false,
       meta: body.meta || {},
       tags: body.tags || [],
+      folder_id: body.folderId || null,
+      folder_path: body.folderPath || null,
+      file_id: fileId,
     };
 
-    // Insert into database
     const { data, error } = await supabaseAdmin
       .from('canvas_workflows')
       .insert(workflowData)
@@ -174,11 +223,23 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (error) {
-      console.error('[POST /api/canvas-workflows] Error:', error);
+      console.error('[POST /api/canvas-workflows] Workflow creation error:', error);
+      // Rollback: delete the project_file if we created one
+      if (fileId) {
+        await supabaseAdmin.from('project_files').delete().eq('id', fileId);
+      }
       return NextResponse.json(
         { success: false, error: error.message },
         { status: 500 }
       );
+    }
+
+    // ── Step 3: Update project_file.source_id with workflow ID ──
+    if (fileId) {
+      await supabaseAdmin
+        .from('project_files')
+        .update({ source_id: data.id })
+        .eq('id', fileId);
     }
 
     // Convert to frontend format
@@ -188,6 +249,7 @@ export async function POST(request: NextRequest) {
       success: true,
       data: workflow,
       versionId,
+      fileId,
     }, { status: 201 });
 
   } catch (error: any) {
