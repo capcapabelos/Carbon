@@ -5,16 +5,7 @@
 // Fully theme-aware (light/dark via ws- design tokens).
 // Home / Explore / Editor views with elevated toolbar.
 //
-// v9.0: Evaluation Loop integration. The AI brain wakes up when
-//        the canvas organism is born. LensDock promoted from sidebar
-//        to full-screen Unified Command Center modal with Intelligence
-//        tab showing AI evaluations, recommendations, and proposals.
-//
-// FLOW ON LENS ACTIVATE:
-//   1. materializeCanvas()     → Organism born, first pulse
-//   2. onSessionStart()        → Evaluation loop runs (~1-3s)
-//   3. LensDock opens          → Intelligence tab with AI insights
-//   4. User interacts          → Feedback → calibration → learning
+// v10.0: Cleaned up — Lens/Canvas Intelligence stack removed (deprecated).
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
@@ -24,8 +15,6 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { toast } from 'sonner';
 import CanvasBody from '@/components/dashboard/canvas/body/CanvasBody';
-import { LensCommandCenter, LensHeartbeat, LensDock } from '@/components/workspace/tabs/canvas/context/lens';
-import CiroPanel from '@/components/workspace/tabs/canvas/ciro/CiroPanel';
 import styles from './workflows.module.css';
 
 // ─────────────────────────────────────────────────────────────────
@@ -44,28 +33,8 @@ interface CanvasWorkflow {
   tags?: string[];
 }
 
-interface AIEvaluation {
-  id: string;
-  patternName: string;
-  level: 'observation' | 'recommendation' | 'proposal';
-  title: string;
-  insight: string;
-  reasoning?: string;
-  suggestedActions?: any[];
-  score: number;
-  confidence: number;
-  impact: number;
-  urgency: number;
-  automatable: boolean;
-  displayRank: number;
-  status: string;
-  recurrenceCount?: number;
-  createdAt: string;
-}
-
 type HomeTab = 'recents' | 'active' | 'all' | 'archived';
 type View = 'home' | 'explore' | 'editor';
-type DockTab = 'scope' | 'expand' | 'changes' | 'intelligence';
 
 // ─────────────────────────────────────────────────────────────────
 // SESSION PERSISTENCE
@@ -148,31 +117,12 @@ const IconArchive = () => (
   </svg>
 );
 
-const IconLens = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-    <circle cx="8" cy="8" r="2" />
-    <circle cx="3.5" cy="4" r="1.5" />
-    <circle cx="12.5" cy="4" r="1.5" />
-    <circle cx="3.5" cy="12" r="1.5" />
-    <circle cx="12.5" cy="12" r="1.5" />
-    <path d="M5 5l1.5 1.5M10 6.5L11 5M5 11l1.5-1.5M10 9.5l1 1.5" />
-  </svg>
-);
-
 const IconEmpty = () => (
   <svg width="44" height="44" viewBox="0 0 48 48" fill="none" className={styles.emptyIcon}>
     <rect x="8" y="14" width="12" height="9" rx="2.5" className={styles.iconRect} />
     <rect x="28" y="14" width="12" height="9" rx="2.5" className={styles.iconRect} />
     <rect x="18" y="29" width="12" height="9" rx="2.5" className={styles.iconRect} />
     <path d="M20 19h8M24 23v6" className={styles.iconPath} />
-  </svg>
-);
-
-const IconCiro = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-    <rect x="2" y="3" width="12" height="10" rx="2" />
-    <path d="M5 8h1M10 8h1" />
-    <path d="M6.5 10.5c.5.5 2.5.5 3 0" />
   </svg>
 );
 
@@ -202,52 +152,6 @@ export default function WorkflowsTab() {
   const pendingId = useRef<string | null>(hasDeepState ? null : (savedNav.current?.activeWorkflowId || null));
   const deepConsumed = useRef<string | null>(null);
   const pendingDeep = useRef<Record<string, any> | null>(null);
-
-  // ── 🔎 Lens State ──
-  const [showLensCenter, setShowLensCenter] = useState(false);
-  const [activeLensId, setActiveLensId] = useState<string | null>(null);
-  const [activeLensName, setActiveLensName] = useState<string | null>(null);
-  const [activeLensMetrics, setActiveLensMetrics] = useState<{
-    totalTypes: number;
-    totalObjects: number;
-    avgHealth: number;
-  } | null>(null);
-  const [isDockOpen, setIsDockOpen] = useState(false);
-  const [dockInitialTab, setDockInitialTab] = useState<DockTab>('scope');
-  const [hasLensChanges, setHasLensChanges] = useState(false);
-  const isNewlyCreated = useRef(false);
-
-  // ── 🧬 Canvas Organism State ──
- const [canvasId, setCanvasIdRaw] = useState<string | null>(null);
-
-// Guard against BSON Long objects ({low, high}) from MongoDB
-const setCanvasId = useCallback((val: any) => {
-  if (val == null) { setCanvasIdRaw(null); return; }
-  if (typeof val === 'object' && 'low' in val && 'high' in val) {
-    setCanvasIdRaw(String(val));
-  } else {
-    setCanvasIdRaw(typeof val === 'string' ? val : String(val));
-  }
-}, []);
-  const [canvasPulse, setCanvasPulse] = useState<{
-    health: number;
-    risk: number;
-    objectCount: number;
-    anomalyCount: number;
-    typeCount: number;
-    momentum: 'improving' | 'stable' | 'declining';
-    driftScore: number;
-    driftEvents: any[];
-  } | null>(null);
-
-  // ── 🧠 AI Intelligence State ──
-  const [aiEvaluations, setAiEvaluations] = useState<AIEvaluation[]>([]);
-  const [evalLoopRunning, setEvalLoopRunning] = useState(false);
-  const evalLoopRanForRef = useRef<string | null>(null); // dedup: track which canvasId we evaluated
-
-  // ── 🤖 Ciro Panel State ──
-  const [isCiroPanelOpen, setIsCiroPanelOpen] = useState(false);
-  const [ciroUnreadCount, setCiroUnreadCount] = useState(0);
 
   // ── Persist ──
   useEffect(() => {
@@ -308,96 +212,6 @@ const setCanvasId = useCallback((val: any) => {
     })();
   }, [currentView, userId]);
 
-  // ── 🔎 Lens onboarding for newly created workflows ──
-  useEffect(() => {
-    if (!activeWorkflow || !userId || !isNewlyCreated.current) return;
-    const timer = setTimeout(() => {
-      setShowLensCenter(true);
-      isNewlyCreated.current = false;
-    }, 1500);
-    return () => clearTimeout(timer);
-  }, [activeWorkflow, userId]);
-
-  // ════════════════════════════════════════════════════════════════
-  // 🧠 EVALUATION LOOP — The brain awakens
-  // ════════════════════════════════════════════════════════════════
-
-  /**
-   * Run the evaluation loop session_start trigger.
-   * Called after canvas organism is materialized or reactivated.
-   * This is THE moment the AI inhabits the user's data space.
-   */
-  const runEvaluationLoop = useCallback(async (evalCanvasId: string) => {
-    if (!userId || !evalCanvasId) return;
-
-    // ── Dedup guard: skip if we already evaluated this canvas this session ──
-    if (evalLoopRanForRef.current === evalCanvasId) {
-      console.log('[WorkflowsTab] 🧠 Evaluation already ran for', evalCanvasId, '— skipping');
-      return;
-    }
-    evalLoopRanForRef.current = evalCanvasId;
-
-    setEvalLoopRunning(true);
-    try {
-      // ── STEP 1: Try loading existing evaluations (instant, no AI cycle) ──
-      console.log('[WorkflowsTab] 🧠 Checking for existing evaluations...');
-      const getRes = await fetch(
-        `/api/canvas-workflows/evaluate?userId=${userId}&canvasId=${evalCanvasId}`,
-      );
-      const getData = await getRes.json();
-
-      if (getData.success && getData.data?.evaluations?.length > 0) {
-        const evals = getData.data.evaluations as AIEvaluation[];
-        setAiEvaluations(evals);
-        console.log('[WorkflowsTab] 🧠 Loaded', evals.length, 'cached evaluations — skipping AI cycle');
-        // Don't auto-open dock on reload — user already saw these
-        return;
-      }
-
-      // ── STEP 2: No cached evaluations — run full AI cycle ──
-      console.log('[WorkflowsTab] 🧠 No cached evaluations. Starting AI cycle for canvas:', evalCanvasId);
-
-      const res = await fetch('/api/canvas-workflows/evaluate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId,
-          canvasId: evalCanvasId,
-          action: 'session_start',
-        }),
-      });
-      const data = await res.json();
-
-      if (data.success && data.data?.active?.length > 0) {
-        const evals = data.data.active as AIEvaluation[];
-        setAiEvaluations(evals);
-
-        console.log('[WorkflowsTab] 🧠 AI insights ready:',
-          evals.length, 'evaluations',
-          `(${data.data.timing?.totalMs || '?'}ms)`,
-          '— proposals:', evals.filter((e: any) => e.level === 'proposal').length,
-          'recommendations:', evals.filter((e: any) => e.level === 'recommendation').length,
-        );
-
-        // Auto-open dock to Intelligence tab — the AI has something NEW to say
-        setDockInitialTab('intelligence');
-        setIsDockOpen(true);
-
-        toast.success('AI analysis complete', {
-          description: `${evals.length} insight${evals.length !== 1 ? 's' : ''} detected`,
-          duration: 5000,
-        });
-      } else {
-        console.log('[WorkflowsTab] 🧠 Evaluation loop: no insights surfaced');
-        setAiEvaluations([]);
-      }
-    } catch (err) {
-      console.error('[WorkflowsTab] 🧠 Evaluation loop failed:', err);
-    } finally {
-      setEvalLoopRunning(false);
-    }
-  }, [userId]);
-
   // ── Handlers ──
   const handleNew = useCallback(async () => {
     if (!userId) return;
@@ -413,40 +227,20 @@ const setCanvasId = useCallback((val: any) => {
       setActiveWorkflow(newWf);
       setWorkflowName(w.name);
       setView('editor');
-      isNewlyCreated.current = true;
       loadWorkflows();
     } catch (err: any) { toast.error(err.message); }
   }, [userId, loadWorkflows]);
 
   const handleOpen = useCallback((wf: CanvasWorkflow) => {
-    isNewlyCreated.current = false;
     setActiveWorkflow(wf); setWorkflowName(wf.name); setView('editor');
   }, []);
 
   const handleBack = useCallback(() => {
-    // Deactivate canvas organism (non-blocking)
-    if (canvasId && userId) {
-      fetch('/api/model/canvas', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, action: 'deactivate', canvasId }),
-      }).catch(() => {});
-    }
-
     setView('home');
     setActiveWorkflow(null);
     setWorkflowName('');
-    setActiveLensId(null);
-    setActiveLensName(null);
-    setActiveLensMetrics(null);
-    setIsDockOpen(false);
-    setIsCiroPanelOpen(false);
-    setHasLensChanges(false);
-    setCanvasId(null);
-    setCanvasPulse(null);
-    setAiEvaluations([]);
     loadWorkflows();
-  }, [loadWorkflows, canvasId, userId]);
+  }, [loadWorkflows]);
 
   const handleArchive = useCallback(async (wf: CanvasWorkflow, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -456,283 +250,6 @@ const setCanvasId = useCallback((val: any) => {
       toast.success('Workflow archived'); loadWorkflows();
     } catch { toast.error('Failed to archive'); }
   }, [userId, loadWorkflows]);
-
-  // ── 🔎 Lens handlers ──
-  const handleOpenLens = useCallback(() => { setShowLensCenter(true); }, []);
-  const handleLensClose = useCallback(() => { setShowLensCenter(false); }, []);
-
-  const handleLensActivate = useCallback(async (lensId: string, projection: any) => {
-    setActiveLensId(lensId);
-    setActiveLensName(projection.name);
-    setActiveLensMetrics({
-      totalTypes: projection.metrics?.totalTypes || 0,
-      totalObjects: projection.metrics?.totalObjects || 0,
-      avgHealth: projection.metrics?.avgHealth || 0,
-    });
-    setShowLensCenter(false);
-    setHasLensChanges(false);
-
-    // ── 🧬 STEP 1: Materialize Canvas Organism ──
-    if (activeWorkflow && userId) {
-      let newCanvasId: string | null = null;
-
-      try {
-        const res = await fetch('/api/model/canvas', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId,
-            action: 'materialize',
-            workflowId: activeWorkflow.id,
-            lensId,
-            name: projection.name || activeWorkflow.name,
-          }),
-        });
-        const data = await res.json();
-        if (data.success && data.canvasId) {
-          newCanvasId = data.canvasId;
-          setCanvasId(newCanvasId);
-
-          if (data.organism?.pulse) {
-            setCanvasPulse({
-              health: data.organism.pulse.health,
-              risk: data.organism.pulse.risk,
-              objectCount: data.organism.pulse.objectCount,
-              anomalyCount: data.organism.pulse.anomalyCount,
-              typeCount: data.organism.pulse.typeCount,
-              momentum: data.organism.pulse.momentum,
-              driftScore: data.organism.pulse.driftScore,
-              driftEvents: data.organism.pulse.driftEvents || [],
-            });
-          }
-          console.log('[WorkflowsTab] 🧬 Canvas organism materialized:', newCanvasId);
-        }
-      } catch (err) {
-        console.error('[WorkflowsTab] Canvas materialize failed:', err);
-      }
-
-      // Persist lens context (non-blocking)
-      fetch('/api/canvas-workflows/context', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workflowId: activeWorkflow.id,
-          userId,
-          action: 'save',
-          lensId,
-          lensProjection: projection,
-        }),
-      }).catch(() => {});
-
-      // ── 🧠 STEP 2: Wake the brain — run evaluation loop ──
-      if (newCanvasId) {
-        runEvaluationLoop(newCanvasId);
-      }
-    }
-
-    toast.success(`Lens activated: ${projection.name}`, {
-      description: `${projection.metrics?.totalTypes || 0} types · ${projection.metrics?.totalSegments || 0} segments`,
-      duration: 4000,
-    });
-  }, [activeWorkflow, userId, runEvaluationLoop]);
-
-  // ── 🔎 Dock handlers (now a modal, not sidebar) ──
-  const handleToggleDock = useCallback(() => {
-    setIsDockOpen(prev => {
-      if (!prev) setDockInitialTab('scope'); // Default to scope when manually opening
-      return !prev;
-    });
-  }, []);
-
-  const handleDockClose = useCallback(() => { setIsDockOpen(false); }, []);
-
-  const handleDockProjectionUpdate = useCallback((projection: any) => {
-    if (projection.metrics) {
-      setActiveLensMetrics({
-        totalTypes: projection.metrics.totalTypes || 0,
-        totalObjects: projection.metrics.totalObjects || 0,
-        avgHealth: projection.metrics.avgHealth || 0,
-      });
-    }
-    if (projection.name) setActiveLensName(projection.name);
-
-    // Sync canvas scope after lens dock changes
-    if (canvasId && userId) {
-      fetch('/api/model/canvas', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, action: 'sync_scope', canvasId }),
-      }).then(res => res.json()).then(data => {
-        if (data.hasChanges) {
-          return fetch('/api/model/canvas', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId, action: 'pulse', canvasId }),
-          });
-        }
-      }).then(res => res?.json()).then(data => {
-        if (data?.pulse) {
-          setCanvasPulse({
-            health: data.pulse.health,
-            risk: data.pulse.risk,
-            objectCount: data.pulse.objectCount,
-            anomalyCount: data.pulse.anomalyCount,
-            typeCount: data.pulse.typeCount,
-            momentum: data.pulse.momentum,
-            driftScore: data.pulse.driftScore,
-            driftEvents: data.pulse.driftEvents || [],
-          });
-        }
-      }).catch(() => {});
-    }
-  }, [canvasId, userId]);
-
-  // ── 🤖 Ciro handlers ──
-  const handleToggleCiro = useCallback(() => {
-    setIsCiroPanelOpen(prev => !prev);
-  }, []);
-
-  const handleCiroClose = useCallback(() => {
-    setIsCiroPanelOpen(false);
-  }, []);
-
-  const handleCiroDataChange = useCallback(() => {
-    if (canvasId && userId) {
-      fetch('/api/model/canvas', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, action: 'pulse', canvasId }),
-      }).then(r => r.json()).then(data => {
-        if (data.pulse) {
-          setCanvasPulse({
-            health: data.pulse.health,
-            risk: data.pulse.risk,
-            objectCount: data.pulse.objectCount,
-            anomalyCount: data.pulse.anomalyCount,
-            typeCount: data.pulse.typeCount,
-            momentum: data.pulse.momentum,
-            driftScore: data.pulse.driftScore,
-            driftEvents: data.pulse.driftEvents || [],
-          });
-        }
-      }).catch(() => {});
-    }
-  }, [canvasId, userId]);
-
-  // ── 🧬 Canvas activation: when entering editor with existing canvas ──
-  useEffect(() => {
-    if (view !== 'editor' || !activeWorkflow || !userId || canvasId) return;
-    let cancelled = false;
-
-    const tryActivate = async () => {
-      try {
-        const res = await fetch('/api/model/canvas', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, action: 'find', workflowId: activeWorkflow.id }),
-        });
-        const data = await res.json();
-        if (cancelled) return;
-
-        if (data.exists && data.canvasId) {
-          const actRes = await fetch('/api/model/canvas', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId, action: 'activate', canvasId: data.canvasId }),
-          });
-          const actData = await actRes.json();
-          if (cancelled) return;
-
-          if (actData.success && actData.organism) {
-            const org = actData.organism;
-            setCanvasId(org.id);
-            setActiveLensId(org.lensId);
-            setActiveLensName(org.name);
-            if (org.pulse) {
-              setCanvasPulse({
-                health: org.pulse.health,
-                risk: org.pulse.risk,
-                objectCount: org.pulse.objectCount,
-                anomalyCount: org.pulse.anomalyCount,
-                typeCount: org.pulse.typeCount,
-                momentum: org.pulse.momentum,
-                driftScore: org.pulse.driftScore,
-                driftEvents: org.pulse.driftEvents || [],
-              });
-              setActiveLensMetrics({
-                totalTypes: org.pulse.typeCount,
-                totalObjects: org.pulse.objectCount,
-                avgHealth: org.pulse.health,
-              });
-            }
-            console.log('[WorkflowsTab] 🧬 Canvas organism reactivated:', org.id);
-
-            // 🧠 Run evaluation loop on reactivation too
-            runEvaluationLoop(org.id);
-          }
-        }
-      } catch (err) {
-        console.error('[WorkflowsTab] Canvas activation failed:', err);
-      }
-    };
-
-    tryActivate();
-    return () => { cancelled = true; };
-  }, [view, activeWorkflow, userId, canvasId, runEvaluationLoop]);
-
-  // ── 🧬 Periodic pulse refresh (every 90s) ──
-  useEffect(() => {
-    if (!canvasId || !userId) return;
-
-    const refreshPulse = async () => {
-      try {
-        const res = await fetch('/api/model/canvas', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, action: 'pulse', canvasId }),
-        });
-        const data = await res.json();
-        if (data.pulse) {
-          setCanvasPulse({
-            health: data.pulse.health,
-            risk: data.pulse.risk,
-            objectCount: data.pulse.objectCount,
-            anomalyCount: data.pulse.anomalyCount,
-            typeCount: data.pulse.typeCount,
-            momentum: data.pulse.momentum,
-            driftScore: data.pulse.driftScore,
-            driftEvents: data.pulse.driftEvents || [],
-          });
-          setActiveLensMetrics({
-            totalTypes: data.pulse.typeCount,
-            totalObjects: data.pulse.objectCount,
-            avgHealth: data.pulse.health,
-          });
-          setHasLensChanges(data.pulse.driftScore > 0.1);
-
-          // 🧠 Auto-trigger evaluation on significant drift
-          if (data.pulse.driftScore > 0.15) {
-            fetch('/api/canvas-workflows/evaluate', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                userId, canvasId,
-                action: 'pulse_drift',
-                driftScore: data.pulse.driftScore,
-              }),
-            }).then(r => r.json()).then(d => {
-              if (d.success && d.data?.active?.length > 0) {
-                setAiEvaluations(d.data.active);
-              }
-            }).catch(() => {});
-          }
-        }
-      } catch {}
-    };
-
-    const interval = setInterval(refreshPulse, 90_000);
-    return () => clearInterval(interval);
-  }, [canvasId, userId]);
 
   // ── CanvasBody callbacks ──
   const handleExecute = useCallback(() => { toast.info('Executing…', { icon: '🚀' }); }, []);
@@ -796,110 +313,25 @@ const setCanvasId = useCallback((val: any) => {
             <span className={styles.editorTitle}>{workflowName || activeWorkflow.name}</span>
           </div>
           <div className={styles.editorBarRight}>
-            {/* 🧬 Canvas: Pulse-driven heartbeat or Add button */}
-            {activeLensId && (canvasPulse || activeLensMetrics) ? (
-              <LensHeartbeat
-                userId={userId}
-                lensId={activeLensId}
-                lensName={activeLensName || 'Lens'}
-                totalTypes={canvasPulse?.typeCount ?? activeLensMetrics?.totalTypes ?? 0}
-                totalObjects={canvasPulse?.objectCount ?? activeLensMetrics?.totalObjects ?? 0}
-                avgHealth={canvasPulse?.health ?? activeLensMetrics?.avgHealth ?? 0}
-                momentum={canvasPulse?.momentum ?? 'stable'}
-                driftScore={canvasPulse?.driftScore ?? 0}
-                anomalyCount={canvasPulse?.anomalyCount ?? 0}
-                isDockOpen={isDockOpen}
-                hasChanges={hasLensChanges || aiEvaluations.length > 0}
-                onToggleDock={handleToggleDock}
-              />
-            ) : (
-              <button className={styles.contextBtn} onClick={handleOpenLens}>
-                <IconLens />
-                <span>Add Lens</span>
-              </button>
-            )}
-            {/* 🤖 Ciro — Canvas AI Assistant */}
-            {canvasId && (
-              <>
-                <div className={styles.editorBarDivider} />
-                <button
-                  className={styles.contextBtn}
-                  onClick={handleToggleCiro}
-                  title={isCiroPanelOpen ? 'Close Ciro' : 'Open Ciro'}
-                  style={isCiroPanelOpen ? {
-                    background: 'rgba(59, 130, 246, 0.1)',
-                    borderColor: 'rgba(59, 130, 246, 0.3)',
-                    color: '#3b82f6',
-                  } : undefined}
-                >
-                  <IconCiro />
-                  <span>Ciro</span>
-                  {ciroUnreadCount > 0 && (
-                    <span className={styles.ciroBadge}>{ciroUnreadCount}</span>
-                  )}
-                </button>
-              </>
-            )}
-            <div className={styles.editorBarDivider} />
             <span className={styles.editorMeta}>Edited {timeAgo(activeWorkflow.updatedAt)}</span>
           </div>
         </div>
 
-        {/* ── Canvas body + Ciro sidebar ── */}
-        <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-          <div className={styles.editorCanvas} style={{ flex: 1, overflow: 'hidden' }}>
-            <div className={styles.editorCanvasInner}>
-              <CanvasBody
-                darkMode={darkMode}
-                workflowId={activeWorkflow.id}
-                autosaveEnabled={true}
-                autosaveDelay={2000}
-                onExecute={handleExecute}
-                onSave={handleSave}
-                onWorkflowLoaded={handleLoaded}
-                onWorkflowCreated={handleCreated}
-              />
-            </div>
-          </div>
-
-          {/* 🤖 Ciro Panel — canvas-scoped AI assistant */}
-          {isCiroPanelOpen && canvasId && (
-            <CiroPanel
-              userId={userId}
-              canvasId={canvasId}
-              activeTypeName={activeLensName}
-              canvasName={activeLensName || workflowName || undefined}
-              onDataChange={handleCiroDataChange}
-              onClose={handleCiroClose}
-              onUnreadChange={setCiroUnreadCount}
+        {/* ── Canvas body ── */}
+        <div className={styles.editorCanvas}>
+          <div className={styles.editorCanvasInner}>
+            <CanvasBody
+              darkMode={darkMode}
+              workflowId={activeWorkflow.id}
+              autosaveEnabled={true}
+              autosaveDelay={2000}
+              onExecute={handleExecute}
+              onSave={handleSave}
+              onWorkflowLoaded={handleLoaded}
+              onWorkflowCreated={handleCreated}
             />
-          )}
+          </div>
         </div>
-
-        {/* 🔎 Lens Command Center (wizard modal) */}
-        {showLensCenter && userId && (
-          <LensCommandCenter
-            userId={userId}
-            isOpen={showLensCenter}
-            onClose={handleLensClose}
-            onActivate={handleLensActivate}
-            canvasId={activeWorkflow.id}
-          />
-        )}
-
-        {/* 🔎 Lens Dock — NOW A FULL-SCREEN MODAL COMMAND CENTER */}
-        {isDockOpen && activeLensId && (
-          <LensDock
-            userId={userId}
-            lensId={activeLensId}
-            canvasId={canvasId}
-            isOpen={isDockOpen}
-            onClose={handleDockClose}
-            onProjectionUpdate={handleDockProjectionUpdate}
-            initialTab={dockInitialTab}
-            initialEvaluations={aiEvaluations}
-          />
-        )}
       </div>
     );
   }

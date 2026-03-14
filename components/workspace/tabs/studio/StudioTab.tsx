@@ -34,6 +34,7 @@ import type { ModelType } from './outputfolder/TrainingWizard';
 import TrainingDataTab from './data/TrainingDataTab';
 import TrainingPanel from './training/TrainingPanel';
 import { PlaygroundTab } from './playground';
+import { ApiExportTab } from './export';
 import styles from './studio.module.css';
 
 // ============================================================================
@@ -834,10 +835,8 @@ export default function StudioTab() {
         {/* ── 5. PLAYGROUND ── */}
         {detailTab === 'playground' && (
           <PlaygroundTab
-    metadata={meta as any}
-    trainingRunId={m.id}
-    userId={userId}
-    onSwitchTab={(idx) => {
+            metadata={meta as any}
+            onSwitchTab={(idx) => {
               const tabIds: DetailTab[] = ['overview', 'training-data', 'purposes', 'training', 'playground', 'api'];
               setDetailTab(tabIds[idx] || 'training');
             }}
@@ -846,68 +845,13 @@ export default function StudioTab() {
 
         {/* ── 6. API & EXPORT ── */}
         {detailTab === 'api' && (
-          <div className={styles.detailContent}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-              <div className={styles.overviewSection}>
-                <h4 className={styles.overviewSectionTitle}>API Endpoint</h4>
-                <div style={{
-                  background: 'var(--ws-bg)',
-                  borderRadius: 6,
-                  padding: '12px 16px',
-                  fontFamily: 'monospace',
-                  fontSize: 12.5,
-                  color: 'var(--ws-text-secondary)',
-                  overflowX: 'auto',
-                  border: '1px solid var(--ws-border)',
-                  lineHeight: 1.7,
-                }}>
-                  <div style={{ color: 'var(--ws-text-tertiary)', marginBottom: 8 }}># cURL</div>
-                  <div>curl -X POST https://api.yourapp.com/v1/models/{m.id}/predict \</div>
-                  <div style={{ paddingLeft: 16 }}>-H &quot;Authorization: Bearer YOUR_API_KEY&quot; \</div>
-                  <div style={{ paddingLeft: 16 }}>-d &#39;{`{"input": "…"}`}&#39;</div>
-                </div>
-              </div>
-
-              <div className={styles.overviewSection}>
-                <h4 className={styles.overviewSectionTitle}>Export Training Data</h4>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    className={styles.detailActionBtn}
-                    onClick={async () => {
-                      try {
-                        const url = `/api/studio/pairs?userId=${userId}&trainingRunId=${m.id}&format=jsonl`;
-                        const res = await fetch(url);
-                        if (!res.ok) throw new Error('Export failed');
-                        const blob = await res.blob();
-                        const a = document.createElement('a');
-                        a.href = URL.createObjectURL(blob);
-                        a.download = `training_${m.name}.jsonl`;
-                        a.click();
-                        URL.revokeObjectURL(a.href);
-                        toast.success('JSONL exported');
-                      } catch { toast.error('Export failed'); }
-                    }}
-                  >
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 11v2a1 1 0 001 1h10a1 1 0 001-1v-2M8 2v9M5 5l3-3 3 3" /></svg>
-                    Export JSONL
-                  </button>
-                  {['Download weights', 'Export ONNX', 'HuggingFace', 'Connect to Workflow'].map(label => (
-                    <button key={label} className={styles.detailActionBtn}>{label}</button>
-                  ))}
-                </div>
-              </div>
-
-              <div className={styles.overviewSection}>
-                <h4 className={styles.overviewSectionTitle}>Deploy</h4>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`}>
-                    Deploy endpoint
-                  </button>
-                  <button className={styles.detailActionBtn}>Schedule retraining</button>
-                </div>
-              </div>
-            </div>
-          </div>
+          <ApiExportTab
+            userId={userId}
+            trainingRunId={m.id}
+            runName={m.name}
+            metadata={meta as any}
+            onNavigate={(tab) => setDetailTab(tab as DetailTab)}
+          />
         )}
       </div>
     );

@@ -524,15 +524,18 @@ export default function PlaygroundTab({
   // ── Message renderer ──────────────────────────────────────────────────────
   const renderMessages = (
     msgs: ChatMessage[],
-    endRef: React.RefObject<HTMLDivElement | null>
+    endRef: React.RefObject<HTMLDivElement | null>,
+    isBase = false
   ) => (
     <div className={styles.messages}>
       {msgs.length === 0 && (
         <div className={styles.welcome}>
-          <div className={styles.welcomeIcon}>💬</div>
-          <h4 className={styles.welcomeTitle}>Prueba tu modelo</h4>
+          <div className={styles.welcomeIcon}>{isBase ? '📦' : '💬'}</div>
+          <h4 className={styles.welcomeTitle}>{isBase ? 'Modelo base' : 'Prueba tu modelo'}</h4>
           <p className={styles.welcomeHint}>
-            Envía un mensaje para probar el modelo fine-tuneado
+            {isBase
+              ? 'Envía un mensaje para probar el modelo base'
+              : 'Envía un mensaje para probar el modelo fine-tuneado'}
           </p>
         </div>
       )}
@@ -705,7 +708,7 @@ export default function PlaygroundTab({
               >
                 📦 Base — {metadata.base_model_name || baseModelId}
               </div>
-              {renderMessages(baseMessages, baseMessagesEndRef)}
+              {renderMessages(baseMessages, baseMessagesEndRef, true)}
             </div>
           </>
         )}

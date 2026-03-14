@@ -1,15 +1,21 @@
-// components/workspace/tabs/studio/outputfolder/PurposeConfigurator.tsx — v4
+// components/workspace/tabs/studio/outputfolder/PurposeConfigurator.tsx — v5
 /**
  * Purpose Configurator — State lifted to parent wizard.
  *
+ * v5 changes:
+ *   - AI suggestions are NO LONGER auto-fetched on mount
+ *   - Manual builder is the default view with an opt-in "Let AI suggest" button
+ *   - Canvas Orchestrator: collapsible section in the builder for models
+ *     that will orchestrate workflows on the canvas (n8n-style)
+ *   - Canvas config is persisted in purpose tags for downstream use
+ *
  * All persistent state (suggestions, manualPurposes) lives in TrainingWizard.
  * This component receives it via props and calls setters to update.
- * When the user navigates away and back, data is preserved.
  */
 
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import styles from './PurposeConfigurator.module.css';
 
 // ============================================================================
@@ -73,7 +79,10 @@ const TASK_TYPES = [
 const KNOWN_TASK_IDS = new Set(TASK_TYPES.map(t => t.id));
 const TASK_LABELS: Record<string, string> = {};
 TASK_TYPES.forEach(t => { TASK_LABELS[t.id] = t.label; });
-function getTaskLabel(t: string) { return TASK_LABELS[t] || t; }
+function getTaskLabel(t: string) {
+  if (t.startsWith('canvas-agent') || t.startsWith('canvas-orchestrator')) return 'Canvas Agent';
+  return TASK_LABELS[t] || t;
+}
 
 function createEmptyPurpose(): PurposeSuggestion {
   return {
@@ -102,6 +111,12 @@ export default function PurposeConfigurator({
   const [editingPurpose, setEditingPurpose] = useState<PurposeSuggestion>(createEmptyPurpose());
   const [editingExistingId, setEditingExistingId] = useState<string | null>(null);
   const [customTaskType, setCustomTaskType] = useState('');
+
+  // ── Canvas agent state ──
+  const [canvasMode, setCanvasMode] = useState(false);
+  const [canvasOperatingMode, setCanvasOperatingMode] = useState<string>('collaborative');
+  const [canvasMission, setCanvasMission] = useState('');
+
   const fetchingRef = useRef(false);
 
   const allPurposes = [
@@ -109,43 +124,40 @@ export default function PurposeConfigurator({
     ...manualPurposes,
   ];
   const hasAnalysis = suggestions !== null;
+  const hasPurposes = allPurposes.length > 0;
 
   // ══════════════════════════════════════════════════════════════
-  // FETCH — only if parent has no suggestions yet
+  // FETCH AI SUGGESTIONS — now opt-in, triggered by button
   // ══════════════════════════════════════════════════════════════
 
-  useEffect(() => {
-    if (!digest || suggestions || isLoading || fetchingRef.current) return;
+  const fetchAiSuggestions = useCallback(async () => {
+    if (!digest || isLoading || fetchingRef.current) return;
     fetchingRef.current = true;
+    setIsLoading(true);
+    setError(null);
 
-    (async () => {
-      setIsLoading(true);
-      setError(null);
-      try {
-        const resp = await fetch('/api/studio/purpose', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ digest, baseModel, modelType, provider }),
-        });
-        if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `Failed (${resp.status})`);
-        const data: PurposeAPIResponse = await resp.json();
+    try {
+      const resp = await fetch('/api/studio/purpose', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ digest, baseModel, modelType, provider }),
+      });
+      if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `Failed (${resp.status})`);
+      const data: PurposeAPIResponse = await resp.json();
 
-        // Store in parent — survives unmount
-        onSuggestionsChange(data);
+      onSuggestionsChange(data);
 
-        if (data.purposes.length > 0 && selected.length === 0) {
-          const best = data.purposes.reduce((a, b) => a.confidence > b.confidence ? a : b);
-          onSelectionChange([{ ...best, source: 'auto' }]);
-        }
-      } catch (err: any) {
-        setError(err.message);
-        fetchingRef.current = false; // allow retry
-      } finally {
-        setIsLoading(false);
+      if (data.purposes.length > 0 && selected.length === 0) {
+        const best = data.purposes.reduce((a, b) => a.confidence > b.confidence ? a : b);
+        onSelectionChange([{ ...best, source: 'auto' }]);
       }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [digest, suggestions]);
+    } catch (err: any) {
+      setError(err.message);
+      fetchingRef.current = false;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [digest, isLoading, baseModel, modelType, provider, onSuggestionsChange, selected.length, onSelectionChange]);
 
   // ══════════════════════════════════════════════════════════════
   // SELECTION
@@ -160,16 +172,13 @@ export default function PurposeConfigurator({
   const isSelected = (id: string) => selected.some(p => p.id === id);
 
   const updatePurposeField = useCallback((purposeId: string, field: string, value: string) => {
-    // Update in parent suggestions
     if (suggestions) {
       onSuggestionsChange({
         ...suggestions,
         purposes: suggestions.purposes.map(p => p.id === purposeId ? { ...p, [field]: value } : p),
       });
     }
-    // Update in parent manualPurposes
     onManualPurposesChange(manualPurposes.map(p => p.id === purposeId ? { ...p, [field]: value } : p));
-    // Update in selection
     onSelectionChange(selected.map(p => p.id === purposeId ? { ...p, [field]: value } : p));
   }, [suggestions, manualPurposes, selected, onSuggestionsChange, onManualPurposesChange, onSelectionChange]);
 
@@ -181,11 +190,28 @@ export default function PurposeConfigurator({
     if (existing) {
       setEditingPurpose({ ...existing });
       setEditingExistingId(existing.id);
-      setCustomTaskType(KNOWN_TASK_IDS.has(existing.taskType) ? '' : existing.taskType);
+      const baseTask = existing.taskType.startsWith('canvas-agent') ? existing.taskType : existing.taskType;
+      setCustomTaskType(KNOWN_TASK_IDS.has(baseTask) ? '' : baseTask);
+
+      // Restore canvas agent state from tags
+      const isCanvas = existing.tags.includes('canvas:orchestrator');
+      setCanvasMode(isCanvas);
+      if (isCanvas) {
+        const modeTag = existing.tags.find(t => t.startsWith('canvas:mode:'));
+        setCanvasOperatingMode(modeTag ? modeTag.replace('canvas:mode:', '') : 'collaborative');
+        const missionMatch = existing.description.match(/\[Canvas Agent Mission\]\n([\s\S]*?)$/);
+        setCanvasMission(missionMatch ? missionMatch[1].trim() : '');
+      } else {
+        setCanvasOperatingMode('collaborative');
+        setCanvasMission('');
+      }
     } else {
       setEditingPurpose(createEmptyPurpose());
       setEditingExistingId(null);
       setCustomTaskType('');
+      setCanvasMode(false);
+      setCanvasOperatingMode('collaborative');
+      setCanvasMission('');
     }
     setView('builder');
   };
@@ -204,7 +230,48 @@ export default function PurposeConfigurator({
 
   const saveManualPurpose = () => {
     if (!editingPurpose.title.trim() || !editingPurpose.systemPrompt.trim()) return;
-    const purpose: PurposeSuggestion = { ...editingPurpose, title: editingPurpose.title.trim(), confidence: 1.0, source: 'manual' };
+
+    const purpose: PurposeSuggestion = {
+      ...editingPurpose,
+      title: editingPurpose.title.trim(),
+      confidence: 1.0,
+      source: 'manual',
+      // Canvas agent metadata — this is what the model reads when operating on the canvas
+      ...(canvasMode ? {
+        taskType: `canvas-agent:${canvasOperatingMode}`,
+        // Enrich the system prompt with canvas directives — THIS is what the model learns
+        systemPrompt: [
+          editingPurpose.systemPrompt,
+          '',
+          '[Canvas Agent Directives]',
+          `Operating mode: ${canvasOperatingMode}`,
+          canvasOperatingMode === 'supervised'
+            ? 'You build workflows and present them for approval before any execution. Never execute without explicit user confirmation.'
+            : canvasOperatingMode === 'collaborative'
+            ? 'You propose workflow designs, iterate based on user feedback, and execute when aligned. Explain your reasoning at each step.'
+            : 'You plan, build, execute workflows, and report results. Operate independently but keep the user informed of outcomes and decisions.',
+          '',
+          canvasMission ? `[Agent Mission]\n${canvasMission}` : '',
+          '',
+          '[Output Format]',
+          'You produce workflow definitions as JSON: { "nodes": SerializedNode[], "connections": N8nConnections }',
+          'Each node has: { id, type, position, data: { label, nodeName, parameters, inputs, outputs } }',
+          'Connections follow n8n format: { [sourceNodeId]: { [outputType]: [[{ node, type, index }]] } }',
+        ].filter(Boolean).join('\n'),
+        tags: [
+          ...editingPurpose.tags.filter(t => !t.startsWith('canvas:')),
+          'canvas:orchestrator',
+          'canvas:persistent-agent',
+          `canvas:mode:${canvasOperatingMode}`,
+          ...(canvasMission ? ['canvas:goal'] : []),
+        ],
+        description: [
+          editingPurpose.description,
+          canvasMission ? `\n\n[Canvas Agent Mission]\n${canvasMission}` : '',
+        ].filter(Boolean).join(''),
+        outputFormat: '{ "nodes": SerializedNode[], "connections": N8nConnections }',
+      } : {}),
+    };
 
     if (editingExistingId) {
       onManualPurposesChange(manualPurposes.map(p => p.id === editingExistingId ? purpose : p));
@@ -299,6 +366,94 @@ export default function PurposeConfigurator({
             value={editingPurpose.outputFormat} onChange={e => setEditingPurpose(p => ({ ...p, outputFormat: e.target.value }))} rows={3} />
         </div>
 
+        {/* ══ Canvas Agent Toggle ══ */}
+        <div
+          className={`${styles.canvasToggle} ${canvasMode ? styles.canvasToggleActive : ''}`}
+          onClick={() => setCanvasMode(!canvasMode)}
+        >
+          <div className={`${styles.canvasToggleIcon} ${canvasMode ? styles.canvasToggleActiveIcon : ''}`}>⚙</div>
+          <div className={styles.canvasToggleText}>
+            <span className={styles.canvasToggleTitle}>Canvas Agent</span>
+            <span className={styles.canvasToggleHint}>
+              This model will operate as a persistent agent across your canvases — building, learning, and evolving
+            </span>
+          </div>
+          <div className={`${styles.canvasToggleSwitch} ${canvasMode ? styles.canvasToggleSwitchActive : ''}`} />
+        </div>
+
+        {/* ══ Canvas Agent Config (collapsible) ══ */}
+        {canvasMode && (
+          <div className={styles.canvasSection}>
+            <h5 className={styles.canvasSectionTitle}>Agent Configuration</h5>
+            <span className={styles.canvasSectionHint}>
+              This isn't a one-shot workflow builder. Your agent will work across multiple canvases,
+              organize work in folders, learn from execution results, and refine itself over time.
+            </span>
+
+            {/* Operating mode */}
+            <div className={styles.builderField}>
+              <label className={styles.builderLabel}>Operating mode</label>
+              <span className={styles.builderFieldHint}>
+                How much autonomy does the agent have when working on canvases?
+              </span>
+              <div className={styles.complexityRow}>
+                {[
+                  { id: 'supervised', label: 'Supervised', desc: 'Builds workflows and waits for your approval before executing' },
+                  { id: 'collaborative', label: 'Collaborative', desc: 'Proposes, iterates with you, and executes when aligned' },
+                  { id: 'autonomous', label: 'Autonomous', desc: 'Plans, builds, executes, and reports — you review results' },
+                ].map(mode => (
+                  <div
+                    key={mode.id}
+                    className={`${styles.complexityOption} ${canvasOperatingMode === mode.id ? styles.complexityOptionActive : ''}`}
+                    onClick={() => setCanvasOperatingMode(mode.id)}
+                  >
+                    <span className={styles.complexityOptionLabel}>{mode.label}</span>
+                    <span className={styles.complexityOptionDesc}>{mode.desc}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Agent mission */}
+            <div className={styles.builderField}>
+              <label className={styles.builderLabel}>Agent mission</label>
+              <span className={styles.builderFieldHint}>
+                Describe the ongoing mission. Think long-term: what should the agent be doing across
+                weeks and months? What problems does it solve repeatedly? What patterns should it recognize?
+              </span>
+              <textarea
+                className={styles.builderCode}
+                placeholder={'e.g. Monitor incoming research data from 3 API sources, classify documents by taxonomy, detect anomalies in species populations, build weekly digest pipelines, and adapt classification criteria as new species data arrives. Organize work by research campaign — one canvas per active study.'}
+                value={canvasMission}
+                onChange={e => setCanvasMission(e.target.value)}
+                rows={5}
+              />
+            </div>
+
+            {/* Continuous learning info */}
+            <div className={styles.canvasInfoBanner}>
+              <span className={styles.canvasInfoIcon}>◈</span>
+              <span>
+                <strong style={{ color: 'var(--ws-text, #e0e0e0)' }}>Continuous learning loop: </strong>
+                The agent's workflow executions generate outcome data (success, failure, quality scores).
+                These outcomes become new training pairs that periodically refine the model — the agent
+                gets better at its mission the more it works. Training pairs capture not just what it built,
+                but what worked and what didn't.
+              </span>
+            </div>
+
+            <div className={styles.canvasInfoBanner}>
+              <span className={styles.canvasInfoIcon}>◈</span>
+              <span>
+                <strong style={{ color: 'var(--ws-text, #e0e0e0)' }}>Multi-canvas scope: </strong>
+                The agent manages multiple canvas instances organized in work folders within your project.
+                It cross-references knowledge between canvases — a pattern learned in one workflow informs
+                decisions in another. Each canvas is a workspace, your project is the agent's territory.
+              </span>
+            </div>
+          </div>
+        )}
+
         <div className={styles.builderActions}>
           <button className={styles.builderCancelBtn} onClick={() => setView('list')}>Cancel</button>
           <button className={styles.builderSaveBtn} onClick={saveManualPurpose} disabled={!canSaveBuilder}>
@@ -315,6 +470,8 @@ export default function PurposeConfigurator({
 
   return (
     <div className={styles.container}>
+
+      {/* ── AI Loading state ── */}
       {isLoading && (
         <div className={styles.loading}>
           <div className={styles.spinner} />
@@ -325,6 +482,7 @@ export default function PurposeConfigurator({
         </div>
       )}
 
+      {/* ── Error ── */}
       {error && !isLoading && (
         <div className={styles.error}>
           <span className={styles.errorText}>{error}</span>
@@ -332,7 +490,8 @@ export default function PurposeConfigurator({
         </div>
       )}
 
-      {!isLoading && (hasAnalysis || manualPurposes.length > 0) && (
+      {/* ── Main content: purposes exist ── */}
+      {!isLoading && hasPurposes && (
         <>
           {suggestions?.globalContext && (
             <div className={styles.context}>
@@ -354,6 +513,7 @@ export default function PurposeConfigurator({
               const sel = isSelected(purpose.id);
               const expanded = expandedId === purpose.id;
               const isManual = purpose.source === 'manual';
+              const isCanvasOrchestrator = purpose.tags?.includes('canvas:orchestrator');
               return (
                 <div key={purpose.id} className={`${styles.purposeCard} ${sel ? styles.purposeCardSelected : ''}`}>
                   <div className={styles.purposeHeader} onClick={() => togglePurpose(purpose)}>
@@ -364,6 +524,7 @@ export default function PurposeConfigurator({
                       <div className={styles.purposeTitleRow}>
                         <span className={styles.purposeTitle}>{purpose.title}</span>
                         {isManual && <span className={styles.manualBadge}>Custom</span>}
+                        {isCanvasOrchestrator && <span className={styles.manualBadge} style={{ color: '#f59e0b', background: 'rgba(245,158,11,0.1)' }}>Canvas</span>}
                       </div>
                       <div className={styles.purposeMeta}>
                         <span className={styles.taskBadge}>{getTaskLabel(purpose.taskType)}</span>
@@ -382,8 +543,19 @@ export default function PurposeConfigurator({
                       </button>
                     </div>
                   </div>
-                  {purpose.description && <div className={styles.purposeDesc}>{purpose.description}</div>}
-                  {purpose.tags.length > 0 && <div className={styles.tags}>{purpose.tags.map(tag => <span key={tag} className={styles.tag}>{tag}</span>)}</div>}
+                  {purpose.description && (
+                    <div className={styles.purposeDesc}>
+                      {/* Strip canvas goal block from display */}
+                      {purpose.description.replace(/\n\n\[Canvas (Orchestration Goal|Agent Mission)\]\n[\s\S]*$/, '')}
+                    </div>
+                  )}
+                  {purpose.tags.length > 0 && (
+                    <div className={styles.tags}>
+                      {purpose.tags.filter(t => !t.startsWith('canvas:')).map(tag => (
+                        <span key={tag} className={styles.tag}>{tag}</span>
+                      ))}
+                    </div>
+                  )}
                   {expanded && (
                     <div className={styles.purposeExpanded}>
                       <div className={styles.editField}><div className={styles.editFieldHeader}><label className={styles.editLabel}>System Prompt</label><span className={styles.editHint}>Production instructions</span></div>
@@ -404,12 +576,24 @@ export default function PurposeConfigurator({
             })}
           </div>
 
-          {hasAnalysis && (
-            <button className={styles.createCustomBtn} onClick={() => openBuilder()}>
+          {/* Create custom + AI suggest buttons */}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className={styles.createCustomBtn} onClick={() => openBuilder()} style={{ flex: 1 }}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
               Create custom purpose
             </button>
-          )}
+            {!hasAnalysis && (
+              <button
+                className={styles.createCustomBtn}
+                onClick={fetchAiSuggestions}
+                disabled={!digest}
+                style={{ flex: 1, borderColor: '#2d72d2', color: '#2d72d2', opacity: digest ? 1 : 0.4 }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
+                {digest ? 'Let AI suggest purposes' : 'Analyzing data…'}
+              </button>
+            )}
+          </div>
 
           {selected.length > 0 && (
             <div className={styles.summary}>
@@ -424,11 +608,40 @@ export default function PurposeConfigurator({
         </>
       )}
 
-      {!isLoading && !hasAnalysis && manualPurposes.length === 0 && !error && !digest && (
+      {/* ── Empty state: no purposes yet — builder-first with AI opt-in ── */}
+      {!isLoading && !hasPurposes && !error && (
         <div className={styles.emptyState}>
-          <div className={styles.emptyIcon}><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg></div>
-          <div className={styles.emptyTitle}>Waiting for data analysis</div>
-          <div className={styles.emptyHint}>Go back and select data sources. AI will suggest training purposes based on your data.</div>
+          <div className={styles.emptyIcon}>
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+              <circle cx="12" cy="12" r="10" />
+              <circle cx="12" cy="12" r="4" />
+              <circle cx="12" cy="12" r="0.5" fill="currentColor" />
+            </svg>
+          </div>
+          <div className={styles.emptyTitle}>Define your model's purpose</div>
+          <div className={styles.emptyHint}>
+            What should your fine-tuned model do? Create a purpose manually or let AI analyze your data for suggestions.
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, marginTop: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button className={styles.builderSaveBtn} onClick={() => openBuilder()} style={{ padding: '9px 24px' }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ marginRight: 6 }}>
+                <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              Create purpose
+            </button>
+            <button
+              className={styles.builderCancelBtn}
+              onClick={fetchAiSuggestions}
+              disabled={!digest}
+              style={{ padding: '9px 24px', borderColor: 'rgba(45,114,210,0.3)', color: '#6c9eff', opacity: digest ? 1 : 0.4 }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ marginRight: 6 }}>
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+              </svg>
+              {digest ? 'Let AI find ideas' : 'Analyzing data…'}
+            </button>
+          </div>
         </div>
       )}
     </div>

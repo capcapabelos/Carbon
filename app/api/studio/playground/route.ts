@@ -168,6 +168,15 @@ export async function POST(req: NextRequest) {
     // ── Resolve API key (body or Redis cache) ───────────────────────────────
     const apiKey = await resolveApiKey(body);
 
+    console.log('[Playground POST]', {
+      modelId,
+      provider,
+      hasApiKeyInBody: !!body.apiKey,
+      hasTrainingRunId: !!body.trainingRunId,
+      resolvedKey: apiKey ? 'yes' : 'NO',
+      messageCount: messages?.length,
+    });
+
     // ── Validation ──────────────────────────────────────────────────────────
     if (!messages?.length) {
       return NextResponse.json({ error: 'Messages array is required' }, { status: 400 });
@@ -182,11 +191,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `Unsupported provider: ${provider}` }, { status: 400 });
     }
 
+    // ── Resolve display name → API string (v4 wizard stored display names) ──
+    const MODEL_DISPLAY_TO_API: Record<string, string> = {
+      'GPT-4.1 Nano': 'gpt-4.1-nano-2025-04-14',
+      'GPT-4.1 Mini': 'gpt-4.1-mini-2025-04-14',
+      'GPT-4.1': 'gpt-4.1-2025-04-14',
+      'GPT-4o mini': 'gpt-4o-mini-2024-07-18',
+      'GPT-4o Mini': 'gpt-4o-mini-2024-07-18',
+      'GPT-4o': 'gpt-4o-2024-08-06',
+      'Gemini 2.5 Flash Lite': 'gemini-2.5-flash-lite',
+      'Gemini 2.5 Flash': 'gemini-2.5-flash',
+      'Gemini 2.5 Pro': 'gemini-2.5-pro',
+    };
+    const resolvedModelId = MODEL_DISPLAY_TO_API[modelId] || modelId;
+
     // ── Route to provider ───────────────────────────────────────────────────
 
     if (provider === 'google') {
       // Vertex / Gemini — does NOT use SSE, returns JSON (or streamGenerateContent)
-      const url = buildVertexUrl(modelId);
+      const url = buildVertexUrl(resolvedModelId);
       const geminiBody = {
         ...toGeminiFormat(messages),
         generationConfig: {
@@ -222,7 +245,7 @@ export async function POST(req: NextRequest) {
     // OpenAI / Together — OpenAI-compatible API
     const endpoint = PROVIDER_ENDPOINTS[provider];
     const requestBody = {
-      model: modelId,
+      model: resolvedModelId,
       messages,
       temperature,
       max_tokens: maxTokens,
