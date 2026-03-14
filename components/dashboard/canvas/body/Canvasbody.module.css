@@ -708,3 +708,46 @@
   background: rgba(99, 102, 241, 0.12);
   color: #6366f1;
 }
+
+/* ===== AGENT TOGGLE BUTTON IN TOOLBAR ===== */
+.agentDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-color-secondary);
+  flex-shrink: 0;
+  transition: background 0.3s ease;
+}
+
+.agentDot[data-status="idle"] {
+  background: #22c55e;
+}
+
+.agentDot[data-status="thinking"] {
+  background: #eab308;
+  animation: agentPulse 1s ease-in-out infinite;
+}
+
+.agentDot[data-status="applying"] {
+  background: var(--primary);
+  animation: agentPulse 0.5s ease-in-out infinite;
+}
+
+.agentDot[data-status="awaiting_confirm"] {
+  background: #f97316;
+  animation: agentPulse 1.5s ease-in-out infinite;
+}
+
+.agentDot[data-status="error"] {
+  background: var(--color-danger);
+}
+
+.agentDot[data-status="loading"] {
+  background: var(--text-color-secondary);
+  animation: agentPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes agentPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.85); }
+}

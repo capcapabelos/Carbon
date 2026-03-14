@@ -821,3 +821,88 @@
   padding: 0 4px;
   margin-left: -2px;
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   CANVAS AGENT — Folder header button + editor bar button
+   ═══════════════════════════════════════════════════════════════════ */
+
+.folderHeaderRight {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agentBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border);
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+
+.agentBtn:hover {
+  border-color: var(--ws-text-tertiary);
+  color: var(--ws-text);
+  background: var(--ws-bg-elevated);
+}
+
+.agentBtnActive {
+  border-color: rgba(99, 102, 241, 0.3);
+  color: var(--ws-text);
+}
+
+.agentBtnActive:hover {
+  border-color: rgba(99, 102, 241, 0.5);
+}
+
+.agentBtnCompact {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.agentDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+  animation: agentPulse 2.5s ease-in-out infinite;
+}
+
+@keyframes agentPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(0.85); }
+}
+
+.agentConfigBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 32px;
+  background: transparent;
+  border: 1px solid var(--ws-border);
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.agentConfigBtn:hover {
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text-secondary);
+}

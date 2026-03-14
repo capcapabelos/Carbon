@@ -7,7 +7,7 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { 
   X, Layers, Save, Play, Undo2, Redo2, Cloud, Loader2,
-  CheckCircle2, ChevronLeft, Grid3X3
+  CheckCircle2, ChevronLeft, Grid3X3, Bot
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '@clerk/nextjs';
@@ -113,6 +113,11 @@ import type {
   ConnectStartEvent,
 } from '../types/canvas.types';
 
+// Canvas Agent
+import { useCanvasAgent } from '../use/useCanvasAgent';
+import { AgentChatPanel } from '../agent/AgentChatPanel';
+import type { AgentConfig } from '@/lib/canvas/agent/agent-protocol.types';
+
 // ============================================================================
 // NODE & EDGE TYPES
 // ============================================================================
@@ -145,6 +150,13 @@ interface CanvasBodyProps {
   autosaveDelay?: number;
   onWorkflowLoaded?: (id: string, name: string) => void;
   onWorkflowCreated?: (id: string, name: string) => void;
+  // Agent — passed from WorkflowsTab (project-level selection)
+  agentConfig?: AgentConfig | null;
+  projectFolderId?: string | null;
+  projectId?: string | null;
+  folderPath?: string | null;
+  isChatOpen?: boolean;
+  onToggleChat?: () => void;
 }
 
 interface PendingConnection {
@@ -257,6 +269,11 @@ interface ToolbarProps {
   workflowName?: string;
   nodeCount: number;
   darkMode: boolean;
+  // Agent
+  hasAgent?: boolean;
+  agentStatus?: string;
+  isAgentChatOpen?: boolean;
+  onToggleAgentChat?: () => void;
 }
 
 function Toolbar({
@@ -276,6 +293,10 @@ function Toolbar({
   workflowName,
   nodeCount,
   darkMode,
+  hasAgent,
+  agentStatus,
+  isAgentChatOpen,
+  onToggleAgentChat,
 }: ToolbarProps) {
   const isMac = typeof window !== 'undefined' && navigator.platform.toUpperCase().indexOf('MAC') >= 0;
   const cmdKey = isMac ? '⌘' : 'Ctrl';
@@ -368,6 +389,21 @@ function Toolbar({
         </button>
 
         <div className={styles.toolbarDivider} />
+
+        {hasAgent && (
+          <>
+            <button
+              className={`${styles.toolBtn} ${isAgentChatOpen ? styles.active : ''}`}
+              onClick={onToggleAgentChat}
+              title="Toggle Canvas Agent"
+            >
+              <span className={styles.agentDot} data-status={agentStatus || 'idle'} />
+              <Bot size={16} />
+              <span>Agent</span>
+            </button>
+            <div className={styles.toolbarDivider} />
+          </>
+        )}
 
         <button
           className={`${styles.toolBtn} ${styles.toolBtnPrimary}`}
@@ -498,6 +534,12 @@ function CanvasBodyInner({
   autosaveDelay = 2000,
   onWorkflowLoaded,
   onWorkflowCreated,
+  agentConfig: propAgentConfig,
+  projectFolderId: propProjectFolderId,
+  projectId: propProjectId,
+  folderPath: propFolderPath,
+  isChatOpen: propIsChatOpen,
+  onToggleChat: propOnToggleChat,
 }: CanvasBodyProps) {
   // ============ Auth & Router ============
   const { userId } = useAuth();
@@ -529,6 +571,11 @@ function CanvasBodyInner({
   const [nodesWithErrorsByWorkflow, setNodesWithErrorsByWorkflow] = useState<Map<string, Set<string>>>(new Map());
   const [isAutosavePaused, setIsAutosavePaused] = useState(false);
 
+  // Agent chat open state — driven by prop from WorkflowsTab, fallback to local
+  const [localChatOpen, setLocalChatOpen] = useState(false);
+  const isAgentChatOpen = propIsChatOpen !== undefined ? propIsChatOpen : localChatOpen;
+  const toggleAgentChat = propOnToggleChat || (() => setLocalChatOpen(v => !v));
+
   useEffect(() => { nodesRef.current = nodes; }, [nodes]);
   useEffect(() => { edgesRef.current = edges; }, [edges]);
 
@@ -544,6 +591,10 @@ function CanvasBodyInner({
     getUpstreamNodes,
   } = useCanvasTraversal();
   const history = useCanvasHistory();
+
+  // ============ Canvas Agent ============
+  const hasAgent = !!(propAgentConfig && propAgentConfig.modelId);
+  const agentConfig = propAgentConfig || null;
 
   const {
     workflow,
@@ -573,6 +624,29 @@ function CanvasBodyInner({
       console.log('📂 Workflow loaded:', wf.name);
       setWorkflowName(wf.name);
       onWorkflowLoaded?.(wf.id, wf.name);
+    },
+  });
+
+  // ============ Canvas Agent (after workflow is declared) ============
+  const agent = useCanvasAgent({
+    workflowId: currentWorkflowId || '',
+    projectFolderId: propProjectFolderId || '',
+    projectId: propProjectId || '',
+    folderPath: propFolderPath || '',
+    agentConfig: agentConfig || {
+      modelId: '',
+      provider: 'openai',
+      trainingRunId: '',
+      systemPrompt: '',
+      mode: 'collaborative',
+      tags: [],
+    },
+    userId: userId || '',
+    onSheetCreated: (sheetId, name) => {
+      toast.success(`Agent created sheet: ${name}`);
+    },
+    onNodesChanged: (changeType, nodeIds) => {
+      console.log(`[Agent] ${changeType} ${nodeIds.length} nodes`);
     },
   });
 
@@ -1552,6 +1626,10 @@ function CanvasBodyInner({
           workflowName={workflowName}
           nodeCount={nodes.filter(n => n.type === 'n8nNode').length}
           darkMode={darkMode}
+          hasAgent={hasAgent}
+          agentStatus={agent.status}
+          isAgentChatOpen={isAgentChatOpen}
+          onToggleAgentChat={toggleAgentChat}
         />
 
         {/* Error Banner */}
@@ -1677,6 +1755,18 @@ function CanvasBodyInner({
     readOnly={readOnly}
   />
 )}
+
+          {/* Agent Chat Panel */}
+          <AnimatePresence>
+            {hasAgent && isAgentChatOpen && agentConfig && (
+              <AgentChatPanel
+                agent={agent}
+                agentConfig={agentConfig}
+                onClose={() => propOnToggleChat ? propOnToggleChat() : setLocalChatOpen(false)}
+                darkMode={darkMode}
+              />
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Context Menu */}

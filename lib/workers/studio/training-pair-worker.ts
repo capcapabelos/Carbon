@@ -299,6 +299,248 @@ Respond ONLY with valid JSON array:
 }
 
 // ============================================================================
+// PHASE 1b: CANVAS AGENT SEEDS — Reasoning/planning pairs (not JSON workflows)
+// ============================================================================
+// Canvas agent models learn WHAT to build and HOW to reason about it.
+// The actual JSON output format ({ nodes, connections }) is injected at runtime
+// by the agent-route.ts RESPONSE_FORMAT_DIRECTIVE — NOT baked into training.
+//
+// This produces pairs like:
+//   user: "Build a pipeline that monitors OneDrive for new files and sends alerts via Gmail"
+//   assistant: "Plan: 1) OneDrive Trigger — watches for new files in the target folder
+//     2) Function — extracts file metadata (name, size, type, modified date)
+//     3) IF — filters by file type (.csv, .xlsx only)
+//     4) Gmail — sends notification with file details to the team
+//     Connection flow: trigger → extract → filter → notify.
+//     Error handling: add an error branch on the IF node for unsupported file types."
+
+function isCanvasAgentPurpose(purpose: PairGenerationJobData['purposes'][0]): boolean {
+  return purpose.taskType.startsWith('canvas-agent') || purpose.taskType.startsWith('canvas-orchestrator');
+}
+
+async function generateCanvasAgentSeeds(
+  purpose: PairGenerationJobData['purposes'][0],
+  schema: SchemaProfile,
+  sampleRows: Array<Record<string, any>>,
+): Promise<SeedPair[]> {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) throw new Error('ANTHROPIC_API_KEY required');
+
+  // Extract the operating mode from taskType (canvas-agent:collaborative → collaborative)
+  const mode = purpose.taskType.split(':')[1] || 'collaborative';
+
+  // Extract the mission from the system prompt if present
+  const missionMatch = purpose.systemPrompt.match(/\[Agent Mission\]\s*([\s\S]*?)(?:\[Output Format\]|$)/);
+  const mission = missionMatch?.[1]?.trim() || '';
+
+  // Extract the core expertise (before the [Canvas Agent Directives] block)
+  const corePrompt = purpose.systemPrompt.split('[Canvas Agent Directives]')[0].trim();
+
+  // Build context about the user's data domain (so seeds are domain-relevant)
+  const domainContext = schema.columns.length > 0
+    ? `The user works with data that includes: ${schema.columns.slice(0, 10).map(c => `${c.name} (${c.type}${c.isCategorial ? ', categories: ' + c.topValues.slice(0, 3).map(v => v.value).join('/') : ''})`).join(', ')}.`
+    : '';
+
+  const sampleContext = sampleRows.length > 0
+    ? `Sample data row: ${Object.entries(sampleRows[0]).slice(0, 8).map(([k, v]) => `${k}=${String(v ?? '').substring(0, 60)}`).join(', ')}`
+    : '';
+
+  const prompt = `You are generating training data for a Canvas Agent — an AI that designs automation workflows on a visual node canvas.
+
+Agent expertise: ${corePrompt}
+${mission ? `Agent mission: ${mission}` : ''}
+Operating mode: ${mode}
+${domainContext}
+${sampleContext}
+
+Generate exactly ${DEFAULTS.SEED_COUNT * 3} training pairs. Each pair is a user request and the agent's REASONING response.
+
+CRITICAL RULES:
+- The "assistant" response must be a PLANNING/REASONING response — describing step-by-step what nodes to use, how to connect them, and why
+- NEVER include raw JSON in the assistant response. The agent learns to THINK about workflows, not to output JSON (JSON formatting is handled at runtime)
+- Include concrete node names: scheduleTrigger, httpRequest, gmail, function, if, webhook, awsLambda, googleSheets, slack, oneDrive, s3, postgres, mysql, etc.
+- Vary complexity: some simple (2-3 nodes), some medium (4-6 nodes), some complex (7+ nodes with branches)
+- Vary request styles: some direct ("build X"), some vague ("I need to automate Y"), some iterative ("add error handling to the pipeline")
+- Include reasoning about: node selection, connection flow, parameter considerations, error handling, scheduling
+- Reference the user's domain when relevant
+
+Respond ONLY with valid JSON array:
+[{
+  "user": "natural language request for building a workflow",
+  "assistant": "detailed reasoning: what nodes to use, how to connect them, why this design, parameter considerations, error handling approach",
+  "userPattern": "generalized version with {domain_concept} placeholders where applicable",
+  "assistantPattern": "generalized reasoning pattern",
+  "usedColumns": []
+}, ...]`;
+
+  try {
+    const resp = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-20250514',
+        max_tokens: 8192,     // More room — reasoning pairs are verbose but not JSON-massive
+        temperature: 0.8,     // Higher creativity for diverse workflow designs
+        messages: [{ role: 'user', content: prompt }],
+      }),
+    });
+
+    if (!resp.ok) throw new Error(`API ${resp.status}`);
+    const data = await resp.json();
+    let text = data.content?.[0]?.text || '';
+
+    text = text.trim();
+    if (text.startsWith('```')) text = text.replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '');
+
+    let parsed: any[];
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      const lastGood = Math.max(text.lastIndexOf('}]'), text.lastIndexOf('},'));
+      if (lastGood > 0) {
+        let truncated = text.substring(0, lastGood + 1);
+        if (!truncated.endsWith(']')) truncated += ']';
+        parsed = JSON.parse(truncated);
+      } else {
+        return [];
+      }
+    }
+
+    if (!Array.isArray(parsed)) return [];
+
+    workerLogger.info({ count: parsed.length }, '[Canvas Agent Seed] Generated reasoning pairs');
+
+    return parsed.filter(p => p.user && p.assistant).map(p => ({
+      userTemplate: p.userPattern || p.user,
+      assistantTemplate: p.assistantPattern || p.assistant,
+      usedColumns: p.usedColumns || [],
+      raw: { user: p.user, assistant: p.assistant },
+    }));
+  } catch (err: any) {
+    workerLogger.error({ error: err.message }, '[Canvas Agent Seed] LLM call failed');
+    return [];
+  }
+}
+
+// ============================================================================
+// PHASE 2b: CANVAS AGENT EXPAND — Diversify reasoning with domain variations
+// ============================================================================
+// Unlike classic expand (which fills templates with row data), canvas agent expand
+// creates variations of the reasoning seeds by combining different workflow scenarios.
+
+function expandCanvasAgentSeeds(
+  seeds: SeedPair[],
+  systemPrompt: string,
+  maxPairs: number,
+): GeneratedPair[] {
+  if (seeds.length === 0) return [];
+
+  const pairs: GeneratedPair[] = [];
+  const seenUsers = new Set<string>();
+
+  // Add raw seeds as high-quality pairs
+  for (const seed of seeds) {
+    seenUsers.add(seed.raw.user);
+    pairs.push({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: seed.raw.user },
+        { role: 'assistant', content: seed.raw.assistant },
+      ],
+      qualityScore: 0.92,
+      tokenEstimate: Math.ceil((systemPrompt.length + seed.raw.user.length + seed.raw.assistant.length) / 4),
+      phase: 'seed',
+    });
+    if (pairs.length >= maxPairs) return pairs;
+  }
+
+  // Diversify with request reformulations specific to canvas agents
+  const CANVAS_PREFIXES = [
+    'I need a workflow that ',
+    'Can you build an automation for ',
+    'Design a pipeline to ',
+    'Set up a flow that ',
+    'Create an automated process for ',
+    'I want to automate ',
+    'Help me build a workflow for ',
+    'Build me a canvas that handles ',
+  ];
+
+  const CANVAS_SUFFIXES = [
+    '',
+    ' Make it robust with error handling.',
+    ' It should run on a schedule.',
+    ' Include logging at each step.',
+    ' Add retry logic for API calls.',
+    ' Keep it simple and maintainable.',
+  ];
+
+  for (const seed of seeds) {
+    if (pairs.length >= maxPairs) break;
+
+    // Extract the core intent from the user message
+    const coreIntent = seed.raw.user
+      .replace(/^(Build|Create|Design|Set up|I need|Can you|Help me)[^a-z]*/i, '')
+      .trim();
+
+    if (coreIntent.length < 15) continue;
+
+    // Generate 2 variations per seed
+    for (let v = 0; v < 2; v++) {
+      if (pairs.length >= maxPairs) break;
+
+      const prefix = CANVAS_PREFIXES[Math.floor(Math.random() * CANVAS_PREFIXES.length)];
+      const suffix = CANVAS_SUFFIXES[Math.floor(Math.random() * CANVAS_SUFFIXES.length)];
+      const newUser = prefix + coreIntent + suffix;
+
+      if (seenUsers.has(newUser)) continue;
+      seenUsers.add(newUser);
+
+      pairs.push({
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: newUser },
+          { role: 'assistant', content: seed.raw.assistant },
+        ],
+        qualityScore: 0.78,
+        tokenEstimate: Math.ceil((systemPrompt.length + newUser.length + seed.raw.assistant.length) / 4),
+        phase: 'expand',
+      });
+    }
+  }
+
+  // Diversify with multi-turn conversational pairs (iterative refinement)
+  const iterativePrompts = [
+    'Now add error handling to this workflow.',
+    'Can you also add a notification step at the end?',
+    'Make the trigger run every 15 minutes instead.',
+    'Add a branch for handling edge cases.',
+    'What if the API returns an error? Add a fallback path.',
+  ];
+
+  for (let i = 0; i < Math.min(seeds.length, iterativePrompts.length); i++) {
+    if (pairs.length >= maxPairs) break;
+    const seed = seeds[i];
+    const iterPrompt = iterativePrompts[i];
+
+    pairs.push({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: seed.raw.user },
+        { role: 'assistant', content: seed.raw.assistant },
+        { role: 'user', content: iterPrompt },
+        { role: 'assistant', content: `Good idea. I'll modify the workflow: ${seed.raw.assistant.split('.').slice(0, 2).join('.')}. Additionally, I'll add a dedicated branch to handle this — connecting a new conditional node after the main processing step to check for the condition and route accordingly.` },
+      ],
+      qualityScore: 0.85,
+      tokenEstimate: Math.ceil((systemPrompt.length + seed.raw.user.length + seed.raw.assistant.length + iterPrompt.length + 200) / 4),
+      phase: 'diversify',
+    });
+  }
+
+  return pairs;
+}
+
+// ============================================================================
 // PHASE 2: EXPAND — Fill seed patterns with real data rows (0 tokens)
 // ============================================================================
 
@@ -599,33 +841,49 @@ async function processJob(job: Job<PairGenerationJobData>): Promise<{
     // PHASE 1: SEED — One LLM call per purpose (~20-30s, ~$0.01)
     // ══════════════════════════════════════════════════════════════
 
-    workerLogger.info({ purpose: purpose.title, sampleRows: allSampleRows.length }, '[Phase 1] Generating seeds...');
+    const isCanvasAgent = isCanvasAgentPurpose(purpose);
+
+    if (isCanvasAgent) {
+      workerLogger.info({ purpose: purpose.title, sampleRows: allSampleRows.length }, '[Phase 1] Generating CANVAS AGENT reasoning seeds...');
+    } else {
+      workerLogger.info({ purpose: purpose.title, sampleRows: allSampleRows.length }, '[Phase 1] Generating seeds...');
+    }
 
     const schema = analyzeSchema(allSampleRows.slice(0, 200), totalSourceRows || allSampleRows.length);
-    const seeds = await generateSeeds(purpose, schema, allSampleRows);
 
-    workerLogger.info({ seeds: seeds.length }, '[Phase 1] Seeds generated');
+    // Route: canvas-agent uses reasoning seeds, classic uses data-pattern seeds
+    const seeds = isCanvasAgent
+      ? await generateCanvasAgentSeeds(purpose, schema, allSampleRows)
+      : await generateSeeds(purpose, schema, allSampleRows);
+
+    workerLogger.info({ seeds: seeds.length, isCanvasAgent }, '[Phase 1] Seeds generated');
 
     await job.updateProgress(45);
     await updateRunStatus(userId, trainingRunId, 'training', 45);
 
     // ══════════════════════════════════════════════════════════════
     // PHASE 2: EXPAND — Fill patterns with data (instant, 0 tokens)
+    // Canvas agents use reasoning expansion instead of data-fill
     // ══════════════════════════════════════════════════════════════
 
     const expandTarget = Math.floor(perPurposeMax * 0.7);
-    const expanded = expandSeeds(seeds, allSampleRows, purpose.systemPrompt, expandTarget);
+    const expanded = isCanvasAgent
+      ? expandCanvasAgentSeeds(seeds, purpose.systemPrompt, expandTarget)
+      : expandSeeds(seeds, allSampleRows, purpose.systemPrompt, expandTarget);
 
-    workerLogger.info({ expanded: expanded.length }, '[Phase 2] Pairs expanded');
+    workerLogger.info({ expanded: expanded.length, isCanvasAgent }, '[Phase 2] Pairs expanded');
 
     await job.updateProgress(70);
     await updateRunStatus(userId, trainingRunId, 'training', 70);
 
     // ══════════════════════════════════════════════════════════════
     // PHASE 3: DIVERSIFY — Programmatic augmentation (instant, 0 tokens)
+    // Canvas agents already diversified in Phase 2b, skip classic diversify
     // ══════════════════════════════════════════════════════════════
 
-    const diversified = diversifyPairs(expanded, allSampleRows, purpose.systemPrompt, perPurposeMax);
+    const diversified = isCanvasAgent
+      ? []  // Canvas agent diversity is built into expandCanvasAgentSeeds
+      : diversifyPairs(expanded, allSampleRows, purpose.systemPrompt, perPurposeMax);
 
     workerLogger.info({ diversified: diversified.length }, '[Phase 3] Pairs diversified');
 

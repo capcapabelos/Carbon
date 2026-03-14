@@ -19,6 +19,12 @@ import WorkflowOutputFolderModal from './outputfolder/WorkflowOutputFolderModal'
 import type { WorkflowFolderResult } from './outputfolder/WorkflowOutputFolderModal';
 import styles from './workflows.module.css';
 
+// Agent
+import { useProjectAgent } from './useagent/useProjectAgent';
+import { AgentModelSelector } from './useagent/AgentModelSelector';
+import { AgentChatPanel } from '@/components/dashboard/canvas/agent/AgentChatPanel';
+import { useCanvasAgent } from '@/components/dashboard/canvas/use/useCanvasAgent';
+
 // ─────────────────────────────────────────────────────────────────
 // TYPES
 // ─────────────────────────────────────────────────────────────────
@@ -143,6 +149,13 @@ const IconArchive = () => (
   </svg>
 );
 
+const IconAgent = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M8 5.5V3H6" /><rect x="3.5" y="5.5" width="9" height="7.5" rx="1.5" />
+    <path d="M1.5 9.5h1M13.5 9.5h1M6 9v1.5M10 9v1.5" />
+  </svg>
+);
+
 const IconEmptyProjects = () => (
   <svg width="44" height="44" viewBox="0 0 48 48" fill="none" className={styles.emptyIcon}>
     <path d="M8 14a3 3 0 013-3h8.686a3 3 0 012.121.879L24.121 14H37a3 3 0 013 3v18a3 3 0 01-3 3H11a3 3 0 01-3-3V14z"
@@ -187,10 +200,19 @@ export default function WorkflowsTab() {
   // ── Output folder modal ──
   const [showOutputModal, setShowOutputModal] = useState(false);
 
+  // ── Agent ──
+  const [showAgentSelector, setShowAgentSelector] = useState(false);
+
   // ── Folder view state ──
   const [activeFolder, setActiveFolder] = useState<WorkflowFolderResult | null>(savedNav.current?.activeFolder || null);
   const [folderSheets, setFolderSheets] = useState<CanvasWorkflow[]>([]);
   const [isFolderLoading, setIsFolderLoading] = useState(false);
+
+  // ── Agent hook (must be after activeFolder) ──
+  const projectAgent = useProjectAgent({
+    projectFolderId: activeFolder?.folderId || null,
+    userId,
+  });
 
   // ── Editor state ──
   const [activeWorkflow, setActiveWorkflow] = useState<CanvasWorkflow | null>(null);
@@ -608,6 +630,18 @@ export default function WorkflowsTab() {
             <span className={styles.editorTitle}>{workflowName || activeWorkflow.name}</span>
           </div>
           <div className={styles.editorBarRight}>
+            {/* Agent toggle in editor */}
+            {projectAgent.hasAgent && (
+              <button
+                className={`${styles.agentBtn} ${styles.agentBtnActive} ${styles.agentBtnCompact}`}
+                onClick={() => projectAgent.setChatOpen(!projectAgent.isChatOpen)}
+                title="Toggle agent chat"
+              >
+                <span className={styles.agentDot} />
+                <IconAgent />
+                <span>{projectAgent.selectedModel?.name || 'Agent'}</span>
+              </button>
+            )}
             <span className={styles.editorMeta}>Edited {timeAgo(activeWorkflow.updatedAt)}</span>
           </div>
         </div>
@@ -623,6 +657,12 @@ export default function WorkflowsTab() {
               onSave={handleSave}
               onWorkflowLoaded={handleLoaded}
               onWorkflowCreated={handleCreated}
+              agentConfig={projectAgent.agentConfig}
+              projectFolderId={activeFolder?.folderId || null}
+              projectId={activeFolder?.projectId || null}
+              folderPath={activeFolder?.folderPath || null}
+              isChatOpen={projectAgent.isChatOpen}
+              onToggleChat={() => projectAgent.setChatOpen(!projectAgent.isChatOpen)}
             />
           </div>
         </div>
@@ -654,6 +694,33 @@ export default function WorkflowsTab() {
                   <h2 className={styles.folderTitle}>{activeFolder.folderName}</h2>
                   <span className={styles.folderPath}>{activeFolder.folderPath}</span>
                 </div>
+              </div>
+              {/* ── Agent button ── */}
+              <div className={styles.folderHeaderRight}>
+                <button
+                  className={`${styles.agentBtn} ${projectAgent.hasAgent ? styles.agentBtnActive : ''}`}
+                  onClick={() => {
+                    if (projectAgent.hasAgent) {
+                      projectAgent.setChatOpen(!projectAgent.isChatOpen);
+                    } else {
+                      setShowAgentSelector(true);
+                    }
+                  }}
+                  title={projectAgent.hasAgent ? 'Open agent chat' : 'Assign a canvas agent'}
+                >
+                  {projectAgent.hasAgent && <span className={styles.agentDot} />}
+                  <IconAgent />
+                  <span>{projectAgent.hasAgent ? projectAgent.selectedModel?.name || 'Agent' : 'Agent'}</span>
+                </button>
+                {projectAgent.hasAgent && (
+                  <button
+                    className={styles.agentConfigBtn}
+                    onClick={() => setShowAgentSelector(true)}
+                    title="Change agent model"
+                  >
+                    ···
+                  </button>
+                )}
               </div>
             </div>
 
@@ -719,6 +786,18 @@ export default function WorkflowsTab() {
             </div>
           </div>
         </div>
+
+        {/* ── Agent Model Selector Modal ── */}
+        <AgentModelSelector
+          isOpen={showAgentSelector}
+          onClose={() => setShowAgentSelector(false)}
+          models={projectAgent.availableModels}
+          isLoading={projectAgent.isLoadingModels}
+          selectedModel={projectAgent.selectedModel}
+          onSelect={projectAgent.selectModel}
+          onClear={projectAgent.clearModel}
+          projectName={activeFolder.folderName}
+        />
       </div>
     );
   }

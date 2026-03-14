@@ -305,68 +305,7 @@ export default function PurposeConfigurator({
         <div className={styles.builderTitle}>{editingExistingId ? 'Edit custom purpose' : 'Create custom purpose'}</div>
         <div className={styles.builderHint}>Define exactly what your fine-tuned model should do. The system prompt and structure directly shape training data.</div>
 
-        {/* Title */}
-        <div className={styles.builderField}>
-          <label className={styles.builderLabel}>Purpose name</label>
-          <input className={styles.builderInput} placeholder="e.g. Customer Sentiment Analyzer" value={editingPurpose.title}
-            onChange={e => setEditingPurpose(p => ({ ...p, title: e.target.value }))} autoFocus />
-        </div>
-
-        {/* Task type */}
-        <div className={styles.builderField}>
-          <label className={styles.builderLabel}>Task type</label>
-          <div className={styles.taskGrid}>
-            {TASK_TYPES.map(t => (
-              <div key={t.id} className={`${styles.taskCard} ${editingPurpose.taskType === t.id ? styles.taskCardActive : ''}`}
-                onClick={() => setTaskType(t.id)}>
-                <span className={styles.taskCardLabel}>{t.label}</span>
-                <span className={styles.taskCardDesc}>{t.desc}</span>
-              </div>
-            ))}
-            <div className={`${styles.taskCard} ${styles.taskCardCustom} ${isCustomTaskSelected || customTaskType ? styles.taskCardActive : ''}`}
-              onClick={() => { if (!isCustomTaskSelected && !customTaskType) setCustomTask(''); }}>
-              <span className={styles.taskCardLabel}>Custom</span>
-              <span className={styles.taskCardDesc}>Define your own task type</span>
-            </div>
-          </div>
-          {(isCustomTaskSelected || customTaskType !== '') && (
-            <input className={styles.builderInput} placeholder="e.g. entity-linking, code-review, translation…"
-              value={customTaskType} onChange={e => setCustomTask(e.target.value)} style={{ marginTop: 6 }} />
-          )}
-        </div>
-
-        {/* Description */}
-        <div className={styles.builderField}>
-          <label className={styles.builderLabel}>Description <span className={styles.builderOptional}>optional</span></label>
-          <textarea className={styles.builderTextarea} placeholder="What business problem does this solve?" value={editingPurpose.description}
-            onChange={e => setEditingPurpose(p => ({ ...p, description: e.target.value }))} rows={2} />
-        </div>
-
-        {/* System prompt */}
-        <div className={styles.builderField}>
-          <label className={styles.builderLabel}>System prompt</label>
-          <span className={styles.builderFieldHint}>The instructions your model will follow in production.</span>
-          <textarea className={styles.builderCode} placeholder="You are a customer service quality analyst. Analyze the following…"
-            value={editingPurpose.systemPrompt} onChange={e => setEditingPurpose(p => ({ ...p, systemPrompt: e.target.value }))} rows={5} />
-        </div>
-
-        {/* Input */}
-        <div className={styles.builderField}>
-          <label className={styles.builderLabel}>Input structure <span className={styles.builderOptional}>optional</span></label>
-          <span className={styles.builderFieldHint}>How each training example is shaped. Use actual field names.</span>
-          <textarea className={styles.builderCode} placeholder={'Customer: {customer_name}\nIssue: {issue_category}\nConversation: {transcript}'}
-            value={editingPurpose.inputTemplate} onChange={e => setEditingPurpose(p => ({ ...p, inputTemplate: e.target.value }))} rows={3} />
-        </div>
-
-        {/* Output */}
-        <div className={styles.builderField}>
-          <label className={styles.builderLabel}>Expected output <span className={styles.builderOptional}>optional</span></label>
-          <span className={styles.builderFieldHint}>What the model should produce.</span>
-          <textarea className={styles.builderCode} placeholder={'{ "sentiment": "positive|negative|neutral", "confidence": 0.95 }'}
-            value={editingPurpose.outputFormat} onChange={e => setEditingPurpose(p => ({ ...p, outputFormat: e.target.value }))} rows={3} />
-        </div>
-
-        {/* ══ Canvas Agent Toggle ══ */}
+        {/* ══ Canvas Agent Toggle — top of form ══ */}
         <div
           className={`${styles.canvasToggle} ${canvasMode ? styles.canvasToggleActive : ''}`}
           onClick={() => setCanvasMode(!canvasMode)}
@@ -375,13 +314,18 @@ export default function PurposeConfigurator({
           <div className={styles.canvasToggleText}>
             <span className={styles.canvasToggleTitle}>Canvas Agent</span>
             <span className={styles.canvasToggleHint}>
-              This model will operate as a persistent agent across your canvases — building, learning, and evolving
+              {canvasMode
+                ? 'This model will operate as a persistent agent across your canvases'
+                : 'Enable to create a model that builds and manages workflows on the canvas'}
             </span>
           </div>
           <div className={`${styles.canvasToggleSwitch} ${canvasMode ? styles.canvasToggleSwitchActive : ''}`} />
         </div>
 
-        {/* ══ Canvas Agent Config (collapsible) ══ */}
+        {/* ══════════════════════════════════════════════════════════════
+            CANVAS MODE — toggle absorbed the form
+            Shared fields (name, description, system prompt) + canvas-specific fields
+           ══════════════════════════════════════════════════════════════ */}
         {canvasMode && (
           <div className={styles.canvasSection}>
             <h5 className={styles.canvasSectionTitle}>Agent Configuration</h5>
@@ -389,6 +333,28 @@ export default function PurposeConfigurator({
               This isn't a one-shot workflow builder. Your agent will work across multiple canvases,
               organize work in folders, learn from execution results, and refine itself over time.
             </span>
+
+            {/* Purpose name */}
+            <div className={styles.builderField}>
+              <label className={styles.builderLabel}>Agent name</label>
+              <input className={styles.builderInput} placeholder="e.g. Data Pipeline Architect" value={editingPurpose.title}
+                onChange={e => setEditingPurpose(p => ({ ...p, title: e.target.value }))} autoFocus />
+            </div>
+
+            {/* Description */}
+            <div className={styles.builderField}>
+              <label className={styles.builderLabel}>Description <span className={styles.builderOptional}>optional</span></label>
+              <textarea className={styles.builderTextarea} placeholder="What does this agent do at a high level?" value={editingPurpose.description}
+                onChange={e => setEditingPurpose(p => ({ ...p, description: e.target.value }))} rows={2} />
+            </div>
+
+            {/* System prompt */}
+            <div className={styles.builderField}>
+              <label className={styles.builderLabel}>Base system prompt</label>
+              <span className={styles.builderFieldHint}>The core expertise and personality of your agent. Canvas directives (output format, operating mode) are injected automatically.</span>
+              <textarea className={styles.builderCode} placeholder="You are an automation specialist focused on data pipelines. You design robust workflows that connect cloud services, handle errors gracefully, and optimize for reliability..."
+                value={editingPurpose.systemPrompt} onChange={e => setEditingPurpose(p => ({ ...p, systemPrompt: e.target.value }))} rows={5} />
+            </div>
 
             {/* Operating mode */}
             <div className={styles.builderField}>
@@ -419,26 +385,24 @@ export default function PurposeConfigurator({
               <label className={styles.builderLabel}>Agent mission</label>
               <span className={styles.builderFieldHint}>
                 Describe the ongoing mission. Think long-term: what should the agent be doing across
-                weeks and months? What problems does it solve repeatedly? What patterns should it recognize?
+                weeks and months? What problems does it solve repeatedly?
               </span>
               <textarea
                 className={styles.builderCode}
-                placeholder={'e.g. Monitor incoming research data from 3 API sources, classify documents by taxonomy, detect anomalies in species populations, build weekly digest pipelines, and adapt classification criteria as new species data arrives. Organize work by research campaign — one canvas per active study.'}
+                placeholder={'e.g. Monitor incoming data from OneDrive, process documents through Lambda, send summaries via Gmail. Organize work by data source — one canvas per integration pipeline. Learn from execution failures to build more robust workflows.'}
                 value={canvasMission}
                 onChange={e => setCanvasMission(e.target.value)}
                 rows={5}
               />
             </div>
 
-            {/* Continuous learning info */}
+            {/* Info banners */}
             <div className={styles.canvasInfoBanner}>
               <span className={styles.canvasInfoIcon}>◈</span>
               <span>
-                <strong style={{ color: 'var(--ws-text, #e0e0e0)' }}>Continuous learning loop: </strong>
-                The agent's workflow executions generate outcome data (success, failure, quality scores).
-                These outcomes become new training pairs that periodically refine the model — the agent
-                gets better at its mission the more it works. Training pairs capture not just what it built,
-                but what worked and what didn't.
+                <strong style={{ color: 'var(--ws-text, #e0e0e0)' }}>Continuous learning: </strong>
+                Workflow executions generate outcome data. These become new training pairs that
+                periodically refine the model — the agent gets better at its mission the more it works.
               </span>
             </div>
 
@@ -446,18 +410,85 @@ export default function PurposeConfigurator({
               <span className={styles.canvasInfoIcon}>◈</span>
               <span>
                 <strong style={{ color: 'var(--ws-text, #e0e0e0)' }}>Multi-canvas scope: </strong>
-                The agent manages multiple canvas instances organized in work folders within your project.
-                It cross-references knowledge between canvases — a pattern learned in one workflow informs
-                decisions in another. Each canvas is a workspace, your project is the agent's territory.
+                The agent manages multiple canvas sheets within your project. Knowledge from one workflow
+                informs decisions in another.
               </span>
             </div>
           </div>
         )}
 
+        {/* ══════════════════════════════════════════════════════════════
+            CLASSIC MODE — standard fine-tune fields (hidden when canvas active)
+           ══════════════════════════════════════════════════════════════ */}
+        {!canvasMode && (
+          <>
+            {/* Title */}
+            <div className={styles.builderField}>
+              <label className={styles.builderLabel}>Purpose name</label>
+              <input className={styles.builderInput} placeholder="e.g. Customer Sentiment Analyzer" value={editingPurpose.title}
+                onChange={e => setEditingPurpose(p => ({ ...p, title: e.target.value }))} autoFocus />
+            </div>
+
+            {/* Task type */}
+            <div className={styles.builderField}>
+              <label className={styles.builderLabel}>Task type</label>
+              <div className={styles.taskGrid}>
+                {TASK_TYPES.map(t => (
+                  <div key={t.id} className={`${styles.taskCard} ${editingPurpose.taskType === t.id ? styles.taskCardActive : ''}`}
+                    onClick={() => setTaskType(t.id)}>
+                    <span className={styles.taskCardLabel}>{t.label}</span>
+                    <span className={styles.taskCardDesc}>{t.desc}</span>
+                  </div>
+                ))}
+                <div className={`${styles.taskCard} ${styles.taskCardCustom} ${isCustomTaskSelected || customTaskType ? styles.taskCardActive : ''}`}
+                  onClick={() => { if (!isCustomTaskSelected && !customTaskType) setCustomTask(''); }}>
+                  <span className={styles.taskCardLabel}>Custom</span>
+                  <span className={styles.taskCardDesc}>Define your own task type</span>
+                </div>
+              </div>
+              {(isCustomTaskSelected || customTaskType !== '') && (
+                <input className={styles.builderInput} placeholder="e.g. entity-linking, code-review, translation…"
+                  value={customTaskType} onChange={e => setCustomTask(e.target.value)} style={{ marginTop: 6 }} />
+              )}
+            </div>
+
+            {/* Description */}
+            <div className={styles.builderField}>
+              <label className={styles.builderLabel}>Description <span className={styles.builderOptional}>optional</span></label>
+              <textarea className={styles.builderTextarea} placeholder="What business problem does this solve?" value={editingPurpose.description}
+                onChange={e => setEditingPurpose(p => ({ ...p, description: e.target.value }))} rows={2} />
+            </div>
+
+            {/* System prompt */}
+            <div className={styles.builderField}>
+              <label className={styles.builderLabel}>System prompt</label>
+              <span className={styles.builderFieldHint}>The instructions your model will follow in production.</span>
+              <textarea className={styles.builderCode} placeholder="You are a customer service quality analyst. Analyze the following…"
+                value={editingPurpose.systemPrompt} onChange={e => setEditingPurpose(p => ({ ...p, systemPrompt: e.target.value }))} rows={5} />
+            </div>
+
+            {/* Input */}
+            <div className={styles.builderField}>
+              <label className={styles.builderLabel}>Input structure <span className={styles.builderOptional}>optional</span></label>
+              <span className={styles.builderFieldHint}>How each training example is shaped. Use actual field names.</span>
+              <textarea className={styles.builderCode} placeholder={'Customer: {customer_name}\nIssue: {issue_category}\nConversation: {transcript}'}
+                value={editingPurpose.inputTemplate} onChange={e => setEditingPurpose(p => ({ ...p, inputTemplate: e.target.value }))} rows={3} />
+            </div>
+
+            {/* Output */}
+            <div className={styles.builderField}>
+              <label className={styles.builderLabel}>Expected output <span className={styles.builderOptional}>optional</span></label>
+              <span className={styles.builderFieldHint}>What the model should produce.</span>
+              <textarea className={styles.builderCode} placeholder={'{ "sentiment": "positive|negative|neutral", "confidence": 0.95 }'}
+                value={editingPurpose.outputFormat} onChange={e => setEditingPurpose(p => ({ ...p, outputFormat: e.target.value }))} rows={3} />
+            </div>
+          </>
+        )}
+
         <div className={styles.builderActions}>
           <button className={styles.builderCancelBtn} onClick={() => setView('list')}>Cancel</button>
           <button className={styles.builderSaveBtn} onClick={saveManualPurpose} disabled={!canSaveBuilder}>
-            {editingExistingId ? 'Save changes' : 'Add purpose'}
+            {editingExistingId ? 'Save changes' : canvasMode ? 'Add canvas agent' : 'Add purpose'}
           </button>
         </div>
       </div>

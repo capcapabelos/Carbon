@@ -1,0 +1,344 @@
+/* components/workspace/tabs/canvas/useagent/AgentModelSelector.module.css */
+
+/* ===== BACKDROP ===== */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+}
+
+/* ===== MODAL ===== */
+.modal {
+  width: 520px;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 80px);
+  display: flex;
+  flex-direction: column;
+  background: var(--card-bg-light);
+  border: 1px solid var(--border-color-light);
+  border-radius: 14px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+/* ===== HEADER ===== */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--border-color-light);
+}
+
+.headerLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.headerIcon {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: rgba(var(--primary-rgb), 0.1);
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.title {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--text-color-primary);
+  margin: 0;
+  line-height: 1.2;
+}
+
+.subtitle {
+  font-size: 12px;
+  color: var(--text-color-secondary);
+  margin: 2px 0 0;
+  line-height: 1.4;
+}
+
+.subtitle strong {
+  color: var(--text-color-primary);
+  font-weight: 600;
+}
+
+.closeBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  color: var(--text-color-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.closeBtn:hover {
+  background: rgba(var(--text-color-rgb), 0.06);
+  color: var(--text-color-primary);
+}
+
+/* ===== BODY ===== */
+.body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 24px 20px;
+}
+
+.body::-webkit-scrollbar {
+  width: 4px;
+}
+
+.body::-webkit-scrollbar-thumb {
+  background: rgba(var(--text-color-rgb), 0.1);
+  border-radius: 2px;
+}
+
+/* ===== LOADING ===== */
+.loadingState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 0;
+  color: var(--text-color-secondary);
+  font-size: 13px;
+}
+
+.spinner {
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--border-color-light);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ===== EMPTY STATE ===== */
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 32px 16px;
+  gap: 8px;
+  color: var(--text-color-secondary);
+}
+
+.emptyState svg {
+  opacity: 0.35;
+  margin-bottom: 4px;
+}
+
+.emptyTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-color-primary);
+}
+
+.emptyText {
+  font-size: 13px;
+  line-height: 1.5;
+  max-width: 320px;
+  margin: 0;
+}
+
+.emptyText strong {
+  color: var(--text-color-primary);
+}
+
+/* ===== MODEL LIST ===== */
+.modelList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ===== MODEL CARD ===== */
+.modelCard {
+  position: relative;
+  padding: 14px 16px;
+  background: var(--input-bg-color);
+  border: 1px solid var(--border-color-light);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.modelCard:hover {
+  border-color: rgba(var(--primary-rgb), 0.3);
+  background: rgba(var(--primary-rgb), 0.03);
+}
+
+.modelSelected {
+  border-color: var(--primary);
+  background: rgba(var(--primary-rgb), 0.06);
+}
+
+.modelSelected:hover {
+  border-color: var(--primary);
+}
+
+.modelHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.modelIcon {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: rgba(var(--text-color-rgb), 0.05);
+  color: var(--text-color-secondary);
+  flex-shrink: 0;
+}
+
+.modelSelected .modelIcon {
+  background: rgba(var(--primary-rgb), 0.12);
+  color: var(--primary);
+}
+
+.modelInfo {
+  flex: 1;
+  min-width: 0;
+}
+
+.modelName {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-color-primary);
+  line-height: 1.3;
+}
+
+.modelMeta {
+  display: block;
+  font-size: 11px;
+  color: var(--text-color-secondary);
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modelStatus {
+  flex-shrink: 0;
+}
+
+.selectedBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(var(--primary-rgb), 0.12);
+  color: var(--primary);
+}
+
+.modelMission {
+  margin: 8px 0 0;
+  padding: 0 0 0 42px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-color-secondary);
+}
+
+.modelTags {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  padding-left: 42px;
+}
+
+.modeTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.mode_orange {
+  background: rgba(249, 115, 22, 0.1);
+  color: #f97316;
+}
+
+.mode_blue {
+  background: rgba(var(--primary-rgb), 0.1);
+  color: var(--primary);
+}
+
+.mode_green {
+  background: rgba(34, 197, 94, 0.1);
+  color: #22c55e;
+}
+
+.dateTag {
+  font-size: 10px;
+  color: var(--text-color-secondary);
+  opacity: 0.7;
+}
+
+.modelHoverAction {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--primary);
+  opacity: 0.8;
+}
+
+/* ===== FOOTER ===== */
+.footer {
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--border-color-light);
+}
+
+.clearBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: transparent;
+  border: 1px solid var(--border-color-light);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-color-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.clearBtn:hover {
+  background: rgba(var(--color-danger-rgb), 0.06);
+  border-color: rgba(var(--color-danger-rgb), 0.2);
+  color: var(--color-danger);
+}
