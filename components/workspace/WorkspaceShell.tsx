@@ -1,6 +1,12 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/WorkspaceShell.tsx — v6.6
+// components/workspace/WorkspaceShell.tsx — v6.7
 // ═══════════════════════════════════════════════════════════════════
+//
+//  v6.7 changes:
+//   - Dashboards tab added ('dashboards' TabType)
+//   - New sidebar entry under Workspace with dashboard grid icon
+//   - openDashboards() helper + context method
+//   - Dynamic import for DashboardTab
 //
 //  v6.6 changes:
 //   - Training Studio tab added ('studio' TabType)
@@ -67,6 +73,7 @@ const ModelTab          = dynamic(() => import('./tabs/modelmanager/ModelTab'), 
 const NodeTab           = dynamic(() => import('./tabs/node/NodeTab'),               { loading: () => <ViewLoader />, ssr: false });
 const TwinTab           = dynamic(() => import('./tabs/twin/TwinTab'),               { loading: () => <ViewLoader />, ssr: false });
 const StudioTab         = dynamic(() => import('./tabs/studio/StudioTab'),           { loading: () => <ViewLoader />, ssr: false });
+const DashboardTab      = dynamic(() => import('./tabs/dashboards/DashboardTab'),    { loading: () => <ViewLoader />, ssr: false });
 
 import GlobalSearchModal from './GlobalSearchModal';
 
@@ -81,7 +88,7 @@ function ViewLoader() {
 export type TabType =
   | 'home' | 'object' | 'explorer' | 'graph'
   | 'analysis' | 'workflows' | 'integrations' | 'ai-studio'
-  | 'settings' | 'files' | 'model' | 'twin' | 'studio';
+  | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards';
 
 export interface WorkspaceTab {
   id: string;
@@ -103,7 +110,7 @@ export type RecentIconType =
   | 'folder' | 'file' | 'project' | 'dataset' | 'notebook'
   | 'source' | 'object' | 'link' | 'app' | 'graph'
   | 'workflow' | 'search' | 'settings' | 'model' | 'twin'
-  | 'studio' | 'object_type';
+  | 'studio' | 'object_type' | 'dashboard';
 
 export interface RecentItem {
   key: string;
@@ -140,6 +147,7 @@ interface WorkspaceContextType {
   openModel: () => void;
   openTwin: () => void;
   openStudio: () => void;
+  openDashboards: () => void;
   activePanel: PanelType;
   setActivePanel: (panel: PanelType) => void;
   togglePanel: (panel: NonNullable<PanelType>) => void;
@@ -210,6 +218,7 @@ const C: Record<string, string> = {
   recents: '#78909C', ciro: '#10B981',
   twin: '#c82d2d',
   studio: '#a78bfa',
+  dashboards: '#2d72d2',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -217,6 +226,7 @@ const VIEW_ICONS: Record<TabType, any> = {
   analysis: Layers, workflows: Network, integrations: Plug, 'ai-studio': Brain,
   settings: Settings, files: FolderOpen, model: Cuboid, twin: Network,
   studio: Brain,
+  dashboards: Layers,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -226,6 +236,7 @@ const VIEW_LABELS: Record<TabType, string> = {
   settings: 'Settings', files: 'Files', model: 'Model Manager',
   twin: 'Twin',
   studio: 'Training Studio',
+  dashboards: 'Dashboards',
 };
 
 // ============================================================================
@@ -337,6 +348,17 @@ function StudioIcon({ size = 22 }: { size?: number }) {
   );
 }
 
+function DashboardsIcon({ size = 22 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.3">
+      <rect x="2" y="2" width="8" height="5.5" rx="1.5" />
+      <rect x="12" y="2" width="8" height="8.5" rx="1.5" />
+      <rect x="2" y="9.5" width="8" height="10.5" rx="1.5" />
+      <rect x="12" y="12.5" width="8" height="7.5" rx="1.5" />
+    </svg>
+  );
+}
+
 // ============================================================================
 // RECENTS FLYOUT
 // ============================================================================
@@ -359,6 +381,7 @@ function RecentItemIcon({ iconType, color, size = 14 }: { iconType: RecentIconTy
   if (iconType === 'settings') return <Settings size={size} style={{ color }} />;
   if (iconType === 'twin') return <img src="/icons/twin.png" alt="Twin" width={size} height={size} style={{ objectFit: 'contain' }} draggable={false} />;
   if (iconType === 'studio') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.4"><path d="M9 2l6 3.5v7L9 16l-6-3.5v-7L9 2z" /><path d="M3 5.5L9 9l6-3.5" /><path d="M9 16V9" /></svg>;
+  if (iconType === 'dashboard') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.3"><rect x="2" y="2" width="6" height="4" rx="1" /><rect x="10" y="2" width="6" height="7" rx="1" /><rect x="2" y="8" width="6" height="8" rx="1" /><rect x="10" y="11" width="6" height="5" rx="1" /></svg>;
   return <Box size={size} style={{ color }} />;
 }
 
@@ -369,6 +392,7 @@ const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
   search: '#6366f1', model: '#FF6B6B', settings: '#8E8E93',
   twin: '#c82d2d',
   studio: '#a78bfa', object_type: '#2d72d2',
+  dashboard: '#2d72d2',
 };
 
 function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
@@ -425,7 +449,7 @@ function ToolRail({
   onToggleExpanded, onTogglePanel, onToggleDarkMode,
   onOpenFiles, onOpenModel, onOpenHome,
   onOpenGraph, onOpenWorkflows, onOpenIntegrations,
-  onOpenTwin, onOpenStudio,
+  onOpenTwin, onOpenStudio, onOpenDashboards,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
 }: {
   darkMode: boolean; activePanel: PanelType;
@@ -439,6 +463,7 @@ function ToolRail({
   onOpenIntegrations: () => void;
   onOpenTwin: () => void;
   onOpenStudio: () => void;
+  onOpenDashboards: () => void;
   onToggleRecents: () => void;
   onOpenGlobalSearch: () => void;
   onOpenAskCiro: () => void;
@@ -481,6 +506,7 @@ function ToolRail({
         <Btn label="Node" active={currentView.type === 'graph'} color={C.graph} onClick={onOpenGraph} customIcon={<NodeGraphIcon size={18} />} />
         <Btn label="Twin" active={currentView.type === 'twin'} color={C.twin} onClick={onOpenTwin} customIcon={<TwinIcon size={22} />} />
         <Btn label="Canvas" active={currentView.type === 'workflows'} color={C.workflows} onClick={onOpenWorkflows} customIcon={<CanvasIcon size={22} />} />
+        <Btn label="Dashboards" active={currentView.type === 'dashboards'} color={C.dashboards} onClick={onOpenDashboards} customIcon={<DashboardsIcon size={20} />} />
         <Btn label="Data Connection" active={currentView.type === 'integrations'} color={C.integrations} onClick={onOpenIntegrations} customIcon={<DataConnectionIcon size={22} />} />
         <Div /><Label text="AI / ML" />
         <Btn label="Training Studio" active={currentView.type === 'studio'} color={C.studio} onClick={onOpenStudio} customIcon={<StudioIcon size={22} />} />
@@ -656,6 +682,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openModel        = useCallback(() => navigateTo({ id: 'model', type: 'model', label: 'Model Manager' }), [navigateTo]);
   const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Twin' }), [navigateTo]);
   const openStudio       = useCallback(() => navigateTo({ id: 'studio', type: 'studio', label: 'Training Studio' }), [navigateTo]);
+  const openDashboards   = useCallback(() => navigateTo({ id: 'dashboards', type: 'dashboards', label: 'Dashboards' }), [navigateTo]);
   const openHome = useCallback(() => {
   setCurrentView({ ...HOME_VIEW });
   setActivePanel(null);
@@ -693,14 +720,14 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   const value = useMemo<WorkspaceContextType>(() => ({
     currentView, navigateTo, trackRecent, recents,
-    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio,
+    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards,
     activePanel, setActivePanel, togglePanel, railExpanded, setRailExpanded,
     openTab: navigateTo, tabs: [currentView], activeTabId: currentView.id,
     setActiveTab: () => {}, closeTab: () => openHome(),
     closeOtherTabs: () => {}, closeAllTabs: () => openHome(),
     pinTab: () => {}, unpinTab: () => {},
     updateTab: (id: string, u: Partial<WorkspaceTab>) => { setCurrentView(prev => prev.id === id ? { ...prev, ...u } : prev); },
-  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, activePanel, togglePanel, railExpanded, openHome]);
+  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, activePanel, togglePanel, railExpanded, openHome]);
 
   const hasPanel = activePanel !== null;
 
@@ -708,7 +735,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} />
         <div style={{ marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? PANEL_W : 0 }}>
           <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
@@ -722,6 +749,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'graph'        && <NodeTab />}
             {currentView.type === 'twin'         && <TwinTab />}
             {currentView.type === 'studio'       && <StudioTab />}
+            {currentView.type === 'dashboards'   && <DashboardTab />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>
                 <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Brain size={28} style={{ color: C['ai-studio'] }} /></div>

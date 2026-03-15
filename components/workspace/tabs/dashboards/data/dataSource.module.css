@@ -1,0 +1,70 @@
+/* components/workspace/tabs/dashboards/data/dataSource.module.css — v2.0 */
+/* Data Source Modal — Palantir Foundry style, spacious layout */
+
+.modal { display:flex; flex-direction:column; height:100%; overflow:hidden; }
+
+/* ── Header ── */
+.modalHeader { padding:24px 28px 0; flex-shrink:0; }
+.modalTitle { font-size:20px; font-weight:600; color:var(--ws-text); margin:0 0 8px; }
+.modalDesc { font-size:13px; color:var(--ws-text-tertiary); line-height:1.55; margin:0 0 18px; max-width:640px; }
+
+.searchRow { display:flex; align-items:center; gap:8px; margin-bottom:14px; }
+.searchBox { flex:1; display:flex; align-items:center; position:relative; }
+.searchIcon { position:absolute; left:12px; color:var(--ws-text-tertiary); pointer-events:none; }
+.searchInput { width:100%; padding:9px 40px 9px 36px; border:1px solid var(--ws-border); border-radius:4px; font-size:14px; color:var(--ws-text); font-family:inherit; background:var(--ws-input-bg); }
+.searchInput:focus { outline:none; border-color:#2d72d2; box-shadow:0 0 0 1px #2d72d2; }
+.searchInput::placeholder { color:var(--ws-text-tertiary); }
+.searchFilterBtn { position:absolute; right:8px; width:28px; height:28px; border:none; background:none; color:var(--ws-text-quaternary); cursor:pointer; border-radius:3px; display:flex; align-items:center; justify-content:center; }
+.searchFilterBtn:hover { background:var(--ws-bg-hover); color:var(--ws-text-secondary); }
+.searchRefreshBtn { width:36px; height:36px; border:1px solid var(--ws-border); border-radius:4px; background:var(--ws-bg-elevated); color:var(--ws-text-tertiary); cursor:pointer; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+.searchRefreshBtn:hover { background:var(--ws-bg-hover); color:var(--ws-text-secondary); }
+
+.filterTabs { display:flex; gap:6px; }
+.filterTab { padding:6px 16px; border-radius:20px; border:1px solid var(--ws-border); background:var(--ws-bg-elevated); color:var(--ws-text-secondary); font-size:12.5px; font-weight:500; cursor:pointer; font-family:inherit; transition:all .12s; }
+.filterTab:hover { background:var(--ws-bg-hover); color:var(--ws-text); }
+.filterTabActive { background:#2d72d2; border-color:#2d72d2; color:#fff; }
+.filterTabActive:hover { background:#215db0; }
+
+/* ── Body ── */
+.modalBody { flex:1; display:flex; min-height:0; border-top:1px solid var(--ws-border-subtle); margin-top:16px; overflow:hidden; }
+
+.catSidebar { width:180px; border-right:1px solid var(--ws-border-subtle); background:var(--ws-bg-subtle); overflow-y:auto; padding:8px 0; flex-shrink:0; }
+.catBtn { display:flex; align-items:flex-start; gap:10px; padding:10px 16px; width:100%; border:none; background:none; cursor:pointer; text-align:left; font-family:inherit; transition:all .1s; border-left:3px solid transparent; }
+.catBtn:hover { background:var(--ws-bg-hover); }
+.catBtnActive { background:rgba(45,114,210,.08); border-left-color:#2d72d2; }
+.catBtnInfo { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.catBtnLabel { font-size:12.5px; font-weight:600; color:var(--ws-text); }
+.catBtnActive .catBtnLabel { color:#2d72d2; }
+.catBtnDesc { font-size:10px; color:var(--ws-text-quaternary); line-height:1.3; }
+
+.itemsList { flex:1; display:flex; flex-direction:column; min-width:0; overflow:hidden; }
+.itemsSectionLabel { font-size:11px; font-weight:600; color:var(--ws-text-tertiary); text-transform:uppercase; letter-spacing:.4px; padding:12px 20px 6px; flex-shrink:0; }
+.itemsScroll { flex:1; overflow-y:auto; padding:0 0 8px; }
+.itemsLoading { display:flex; align-items:center; justify-content:center; gap:10px; padding:48px 20px; color:var(--ws-text-tertiary); font-size:13px; }
+.itemsEmpty { padding:48px 20px; text-align:center; color:var(--ws-text-quaternary); font-size:13px; }
+
+.item { display:flex; align-items:center; gap:12px; padding:11px 20px; cursor:pointer; transition:background .08s; border-left:3px solid transparent; }
+.item:hover { background:var(--ws-bg-hover); }
+.itemSelected { background:rgba(45,114,210,.06); border-left-color:#2d72d2; }
+.itemInfo { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.itemName { font-size:13.5px; font-weight:500; color:var(--ws-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.itemMeta { font-size:11px; color:var(--ws-text-quaternary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.itemBadge { font-size:10px; font-weight:600; padding:2px 8px; border-radius:3px; background:rgba(45,114,210,.1); color:#2d72d2; flex-shrink:0; }
+
+.subFilter { display:flex; align-items:center; gap:10px; padding:10px 20px; border-bottom:1px solid var(--ws-border-subtle); background:var(--ws-bg-subtle); flex-shrink:0; }
+.subFilterLabel { font-size:12px; font-weight:600; color:var(--ws-text-secondary); white-space:nowrap; }
+.subFilterSelect { flex:1; padding:7px 10px; border:1px solid var(--ws-border); border-radius:3px; font-size:12px; color:var(--ws-text); font-family:inherit; background:var(--ws-input-bg); cursor:pointer; }
+.subFilterSelect:focus { outline:none; border-color:#2d72d2; }
+
+/* ── Footer ── */
+.modalFooter { display:flex; align-items:center; justify-content:space-between; padding:14px 28px; border-top:1px solid var(--ws-border-subtle); background:var(--ws-bg-subtle); flex-shrink:0; }
+.footerStatus { font-size:13px; color:var(--ws-text-tertiary); font-weight:500; }
+.footerActions { display:flex; gap:10px; }
+.cancelBtn { padding:8px 20px; border-radius:4px; border:1px solid var(--ws-border); background:var(--ws-bg-elevated); color:var(--ws-text-secondary); font-size:13px; font-weight:500; cursor:pointer; font-family:inherit; transition:all .12s; }
+.cancelBtn:hover { background:var(--ws-bg-hover); color:var(--ws-text); }
+.confirmBtn { padding:8px 24px; border-radius:4px; border:1px solid #2d72d2; background:#2d72d2; color:#fff; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; transition:all .12s; }
+.confirmBtn:hover { background:#215db0; }
+.confirmBtn:disabled { opacity:.4; cursor:not-allowed; }
+
+@keyframes spin { to { transform:rotate(360deg); } }
+.spinner { width:18px; height:18px; border:2px solid var(--ws-border-subtle); border-top-color:#2d72d2; border-radius:50%; animation:spin .7s linear infinite; }
