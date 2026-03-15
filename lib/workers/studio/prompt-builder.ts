@@ -68,36 +68,26 @@ const SEED_PROMPT_TEMPLATE = `You are a senior training data engineer. Your task
 The quality bar: a human expert reviewing these pairs should learn something from the assistant's responses.
 
 ═══ TASK ═══
-Purpose: "{{ purpose.title }}" ({{ purpose.taskType }})
-System prompt the model will use: {{ purpose.systemPrompt }}
-{% if purpose.inputTemplate %}User input template hint: {{ purpose.inputTemplate }}{% endif %}
-{% if purpose.outputFormat %}Expected output format: {{ purpose.outputFormat }}{% endif %}
+Purpose: "{{ purpose_title }}" ({{ purpose_taskType }})
+System prompt the model will use: {{ purpose_systemPrompt }}
+{{ purpose_inputTemplate_line }}
+{{ purpose_outputFormat_line }}
 
-═══ DATA SCHEMA ({{ schema.columns | length }} columns, {{ schema.rowCount }} total rows) ═══
-Available columns — use EXACTLY these names in {placeholders}:
-{{ column_names | join(', ') }}
+═══ DATA SCHEMA ({{ column_count }} columns, {{ row_count }} total rows) ═══
+Available columns — use EXACTLY these names in placeholders:
+{{ column_names_str }}
 
-{% if text_columns | length > 0 %}Rich text columns (build deep reasoning around these): {{ text_columns | join(', ') }}{% endif %}
-{% if category_columns | length > 0 %}Category columns (use for classification/segmentation): {{ category_columns | join(', ') }}{% endif %}
-{% if numeric_columns | length > 0 %}Numeric columns (use for thresholds/comparisons/anomalies): {{ numeric_columns | join(', ') }}{% endif %}
-{% if temporal_columns | length > 0 %}Temporal columns (use for time-based analysis): {{ temporal_columns | join(', ') }}{% endif %}
+{{ column_role_lines }}
 
 Column details:
-{% for col in schema.columns %}{{ col.name }} ({{ col.type }}){% if col.isCategorial %} | categories: {{ col.topValues[:6] | map(attribute='value') | join(', ') }}{% endif %}{% if col.numericRange %} | range: {{ col.numericRange.min }}–{{ col.numericRange.max }}, avg: {{ col.numericRange.avg }}, median: {{ col.numericRange.median }}, σ: {{ col.numericRange.stddev }}{% if col.outlierCount > 0 %}, {{ col.outlierCount }} outliers{% endif %}{% endif %}{% if col.isText %} | free text, avg {{ col.avgLength }} chars{% endif %}{% if col.isIdentifier %} | identifier/key{% endif %}{% if col.nullPercent > 10 %} | {{ col.nullPercent }}% null{% endif %}
-{% endfor %}
-{% if schema.correlations | length > 0 %}
-Detected relationships:
-{% for corr in schema.correlations %}  {{ corr.col1 }} ↔ {{ corr.col2 }} ({{ corr.type }}, strength: {{ corr.strength }})
-{% endfor %}{% endif %}
+{{ column_details }}
 
-Data quality: {{ (schema.dataQuality.completeness * 100) | round }}% complete, {{ (schema.dataQuality.consistency * 100) | round }}% consistent types
+{{ correlation_lines }}
+
+Data quality: {{ data_quality_completeness }}% complete, {{ data_quality_consistency }}% consistent types
 
 ═══ REAL DATA SAMPLES (study these — this IS the domain) ═══
-{% for row in sample_rows %}
-Row {{ loop.index }}:
-{% for key, value in row %}  {{ key }}: {{ value }}
-{% endfor %}
-{% endfor %}
+{{ sample_rows_text }}
 
 ═══ GENERATION RULES ═══
 
@@ -110,7 +100,7 @@ CONSTRAINTS (each is hard, not a suggestion):
 
 1. COLUMN SATURATION: Each pair must use at least {{ min_columns_per_pair }} columns. The model needs to learn inter-column relationships.
 
-2. REASONING IN RESPONSES: The assistant must show HOW it reaches conclusions, not just WHAT. Use structures like "The {{ '{{' }} metric {{ '}}' }} of {{ '{{' }} value {{ '}}' }} combined with {{ '{{' }} other_column {{ '}}' }} suggests..."
+2. REASONING IN RESPONSES: The assistant must show HOW it reaches conclusions, not just WHAT. Use structures like "The {metric} of {value} combined with {other_column} suggests..."
 
 3. CROSS-COLUMN INSIGHTS: At least {{ cross_column_count }} pairs must include insights that emerge ONLY from combining 2+ columns.
 
@@ -178,22 +168,65 @@ export function buildPrompt(
     return truncated;
   });
 
-  // ── Render the template with nunjucks ──
+  // ── Pre-compute ALL complex strings in JS (not nunjucks) ──
+  // This is the NeMo pattern: templates are dumb, logic is in code.
+
+  const columnDetails = schema.columns.map(c => {
+    const parts = [`${c.name} (${c.type})`];
+    if (c.isCategorial) {
+      const cats = c.topValues.slice(0, 6).map(v => v.value).join(', ');
+      parts.push(`categories: ${cats}`);
+    }
+    if (c.numericRange) {
+      let range = `range: ${c.numericRange.min}–${c.numericRange.max}, avg: ${c.numericRange.avg}, median: ${c.numericRange.median}, σ: ${c.numericRange.stddev}`;
+      if ((c.outlierCount || 0) > 0) range += `, ${c.outlierCount} outliers`;
+      parts.push(range);
+    }
+    if (c.isText) parts.push(`free text, avg ${c.avgLength} chars`);
+    if (c.isIdentifier) parts.push(`identifier/key`);
+    if (c.nullPercent > 10) parts.push(`${c.nullPercent}% null`);
+    return parts.join(' | ');
+  }).join('\n');
+
+  const columnRoleLines = [
+    textColumns.length > 0 ? `Rich text columns (build deep reasoning around these): ${textColumns.join(', ')}` : '',
+    categoryColumns.length > 0 ? `Category columns (use for classification/segmentation): ${categoryColumns.join(', ')}` : '',
+    numericColumns.length > 0 ? `Numeric columns (use for thresholds/comparisons/anomalies): ${numericColumns.join(', ')}` : '',
+    temporalColumns.length > 0 ? `Temporal columns (use for time-based analysis): ${temporalColumns.join(', ')}` : '',
+  ].filter(Boolean).join('\n');
+
+  const correlationLines = schema.correlations.length > 0
+    ? 'Detected relationships:\n' + schema.correlations.map(c =>
+        `  ${c.col1} ↔ ${c.col2} (${c.type}, strength: ${c.strength})`
+      ).join('\n')
+    : '';
+
+  const sampleRowsText = truncatedRows.map((row, i) =>
+    `Row ${i + 1}:\n` + Object.entries(row).map(([k, v]) => `  ${k}: ${v}`).join('\n')
+  ).join('\n\n');
+
+  // ── Render the template with nunjucks (only simple variable substitution now) ──
   const templateVars = {
-    purpose,
-    schema,
-    column_names: columnNames,
-    text_columns: textColumns,
-    category_columns: categoryColumns,
-    numeric_columns: numericColumns,
-    temporal_columns: temporalColumns,
-    sample_rows: truncatedRows,
+    purpose_title: purpose.title,
+    purpose_taskType: purpose.taskType,
+    purpose_systemPrompt: purpose.systemPrompt,
+    purpose_inputTemplate_line: purpose.inputTemplate ? `User input template hint: ${purpose.inputTemplate}` : '',
+    purpose_outputFormat_line: purpose.outputFormat ? `Expected output format: ${purpose.outputFormat}` : '',
+    column_count: schema.columns.length,
+    row_count: schema.rowCount,
+    column_names_str: columnNames.join(', '),
+    column_role_lines: columnRoleLines,
+    column_details: columnDetails,
+    correlation_lines: correlationLines,
+    sample_rows_text: sampleRowsText,
     seed_count: seedCount,
     easy_count: easy,
     medium_count: medium,
     hard_count: hard,
     min_columns_per_pair: minColumnsPerPair,
     cross_column_count: crossColumnCount,
+    data_quality_completeness: Math.round((schema.dataQuality?.completeness ?? 0) * 100),
+    data_quality_consistency: Math.round((schema.dataQuality?.consistency ?? 0) * 100),
   };
 
   const renderedPrompt = nunjucks.renderString(SEED_PROMPT_TEMPLATE, templateVars);
@@ -327,10 +360,21 @@ export function buildJudgePrompt(
   pairs: Array<{ index: number; user: string; assistant: string }>,
   purpose: PurposeConfig,
 ): string {
+  // Pre-truncate values before passing to nunjucks (nunjucks can't do [:200] slices)
+  const truncatedPurpose = {
+    ...purpose,
+    systemPrompt: (purpose.systemPrompt || '').substring(0, 200),
+  };
+  const truncatedPairs = pairs.map(p => ({
+    index: p.index,
+    user: (p.user || '').substring(0, 500),
+    assistant: (p.assistant || '').substring(0, 800),
+  }));
+
   const judgeTemplate = `You are a training data quality judge. Score each pair on 5 axes (0.0 to 1.0).
 
 CONTEXT: Pairs for fine-tuning with purpose "{{ purpose.title }}" ({{ purpose.taskType }})
-System prompt: {{ purpose.systemPrompt[:200] }}
+System prompt: {{ purpose.systemPrompt }}
 
 RUBRIC:
 - coherence: Does the response logically follow from the input?
@@ -342,13 +386,13 @@ RUBRIC:
 PAIRS:
 {% for pair in pairs %}
 [PAIR {{ pair.index }}]
-USER: {{ pair.user[:500] }}
-ASSISTANT: {{ pair.assistant[:800] }}
+USER: {{ pair.user }}
+ASSISTANT: {{ pair.assistant }}
 {% if not loop.last %}---{% endif %}
 {% endfor %}
 
 Respond ONLY with a JSON array:
 [{"index": 0, "coherence": 0.8, "fidelity": 0.9, "complexity": 0.7, "utility": 0.8, "naturalness": 0.75}, ...]`;
 
-  return nunjucks.renderString(judgeTemplate, { pairs, purpose });
+  return nunjucks.renderString(judgeTemplate, { pairs: truncatedPairs, purpose: truncatedPurpose });
 }

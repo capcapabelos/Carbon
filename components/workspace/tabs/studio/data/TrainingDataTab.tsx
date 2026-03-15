@@ -548,25 +548,25 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
         {stats && (
           <div className={styles.dashboardBar}>
             <div className={styles.dashStat}>
-              <span className={styles.dashStatValue}>{stats.totalPairs.toLocaleString()}</span>
+              <span className={styles.dashStatValue}>{(stats.totalPairs ?? 0).toLocaleString()}</span>
               <span className={styles.dashStatLabel}>Total</span>
             </div>
             <div className={`${styles.dashStat} ${styles.dashStatGreen}`}>
-              <span className={styles.dashStatValue}>{stats.activePairs.toLocaleString()}</span>
+              <span className={styles.dashStatValue}>{(stats.activePairs ?? 0).toLocaleString()}</span>
               <span className={styles.dashStatLabel}>Active</span>
             </div>
-            {stats.excludedPairs > 0 && (
+            {(stats.excludedPairs ?? 0) > 0 && (
               <div className={`${styles.dashStat} ${styles.dashStatRed}`}>
-                <span className={styles.dashStatValue}>{stats.excludedPairs.toLocaleString()}</span>
+                <span className={styles.dashStatValue}>{(stats.excludedPairs ?? 0).toLocaleString()}</span>
                 <span className={styles.dashStatLabel}>Excluded</span>
               </div>
             )}
-            <div className={`${styles.dashStat} ${stats.avgQuality >= 0.7 ? styles.dashStatGreen : stats.avgQuality >= 0.5 ? styles.dashStatWarn : styles.dashStatRed}`}>
-              <span className={styles.dashStatValue}>{Math.round(stats.avgQuality * 100)}%</span>
+            <div className={`${styles.dashStat} ${(stats.avgQuality ?? 0) >= 0.7 ? styles.dashStatGreen : (stats.avgQuality ?? 0) >= 0.5 ? styles.dashStatWarn : styles.dashStatRed}`}>
+              <span className={styles.dashStatValue}>{Math.round((stats.avgQuality ?? 0) * 100)}%</span>
               <span className={styles.dashStatLabel}>Avg Quality</span>
             </div>
             <div className={styles.dashStat}>
-              <span className={styles.dashStatValue}>{(stats.totalTokens / 1000).toFixed(1)}K</span>
+              <span className={styles.dashStatValue}>{((stats.totalTokens ?? 0) / 1000).toFixed(1)}K</span>
               <span className={styles.dashStatLabel}>Tokens</span>
             </div>
             <div className={styles.dashSpacer} />
