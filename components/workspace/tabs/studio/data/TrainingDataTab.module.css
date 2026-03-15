@@ -1225,3 +1225,78 @@
   from { opacity: 0; transform: translateX(-50%) translateY(8px); }
   to { opacity: 1; transform: translateX(-50%) translateY(0); }
 }
+
+/* ── v5: Judge Scores Breakdown ── */
+.judgeScores {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.judgeScoreRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.judgeScoreLabel {
+  font-size: 10.5px;
+  color: var(--ws-text-tertiary, rgba(255, 255, 255, 0.4));
+  width: 72px;
+  text-transform: capitalize;
+  flex-shrink: 0;
+}
+
+.judgeScoreTrack {
+  flex: 1;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.judgeScoreFill {
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.3s ease;
+}
+
+.judgeScoreValue {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ws-text-secondary, rgba(255, 255, 255, 0.6));
+  width: 24px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+/* ── v5: Difficulty Badge ── */
+.difficultyBadge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  white-space: nowrap;
+}
+
+/* ── v5: Turn Badge (multi-turn indicator in table) ── */
+.turnBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #a78bfa;
+  background: rgba(167, 139, 250, 0.1);
+  border: 1px solid rgba(167, 139, 250, 0.15);
+  border-radius: 3px;
+  padding: 0px 4px;
+  margin-right: 5px;
+  vertical-align: middle;
+  line-height: 16px;
+}

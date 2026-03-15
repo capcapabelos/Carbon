@@ -97,11 +97,18 @@ function clearSelection(folderId: string): void {
 
 // ─── Parse helpers ──────────────────────────────────────────────────────────
 
-function extractModeFromTags(tags: string[]): AgentConfig['mode'] {
+function extractModeFromTags(tags: string[], taskType?: string): AgentConfig['mode'] {
   for (const tag of tags) {
     if (tag === 'canvas:mode:supervised') return 'supervised';
     if (tag === 'canvas:mode:autonomous') return 'autonomous';
     if (tag === 'canvas:mode:collaborative') return 'collaborative';
+  }
+  // Fallback: extract from taskType (canvas-agent:collaborative → collaborative)
+  if (taskType) {
+    const modePart = taskType.split(':')[1];
+    if (modePart === 'supervised' || modePart === 'autonomous' || modePart === 'collaborative') {
+      return modePart;
+    }
   }
   return 'collaborative';
 }
@@ -130,45 +137,81 @@ export function useProjectAgent(options: UseProjectAgentOptions): UseProjectAgen
 
     try {
       // Fetch all training runs for this user
+      // API uses scope=training_runs, returns { runs: [...] }
       const res = await fetch(
-        `/api/projects?userId=${userId}&type=training_run`,
+        `/api/projects?userId=${userId}&scope=training_runs`,
         { headers: { 'X-User-Id': userId } }
       );
 
       if (!res.ok) throw new Error(`Failed to fetch: ${res.status}`);
 
       const result = await res.json();
-      const runs = result.data || result.files || [];
+      const runs = result.runs || [];
+
+      console.log('[useProjectAgent] API response:', { 
+        runCount: runs.length, 
+        keys: Object.keys(result),
+        firstRunMeta: runs[0]?.metadata ? {
+          status: runs[0].metadata.status,
+          purposeCount: runs[0].metadata.purposes?.length,
+          firstPurpose: runs[0].metadata.purposes?.[0] ? {
+            title: runs[0].metadata.purposes[0].title,
+            taskType: runs[0].metadata.purposes[0].taskType || runs[0].metadata.purposes[0].task_type,
+            hasTags: !!(runs[0].metadata.purposes[0].tags?.length),
+            tags: runs[0].metadata.purposes[0].tags,
+          } : 'no purposes',
+          trainingJob: runs[0].metadata.training_job ? {
+            fineTunedModelId: runs[0].metadata.training_job.fineTunedModelId || runs[0].metadata.training_job.fine_tuned_model_id,
+            provider: runs[0].metadata.training_job.provider,
+          } : 'no training_job',
+        } : 'no metadata',
+      });
 
       const models: CanvasAgentModel[] = [];
 
       for (const run of runs) {
         const metadata = run.metadata || {};
-        if (metadata.status !== 'ready') continue;
+        // Status could be at top level or nested
+        const status = metadata.status;
+        if (status !== 'ready') continue;
 
+        // Purposes: could be camelCase or snake_case from different save paths
         const purposes = metadata.purposes || [];
-        const trainingJob = metadata.training_job || {};
+        const trainingJob = metadata.training_job || metadata.trainingJob || {};
+
+        // The fine-tuned model ID: check multiple possible paths
+        const fineTunedModelId = trainingJob.fineTunedModelId 
+          || trainingJob.fine_tuned_model_id 
+          || trainingJob.finetuned_model_id
+          || metadata.fine_tuned_model_id
+          || '';
+
+        if (!fineTunedModelId) continue;
 
         for (const purpose of purposes) {
           const tags: string[] = purpose.tags || [];
-          const isCanvasAgent = tags.includes('canvas:orchestrator');
+          // Primary: check canvas:orchestrator tag
+          // Fallback: check taskType prefix (for runs created before tags were persisted)
+          const taskType = purpose.taskType || purpose.task_type || '';
+          const isCanvasAgent = tags.includes('canvas:orchestrator')
+            || taskType.startsWith('canvas-agent')
+            || taskType.startsWith('canvas-orchestrator');
 
           if (!isCanvasAgent) continue;
-          if (!trainingJob.fineTunedModelId) continue;
 
           const systemPrompt = purpose.systemPrompt || purpose.system_prompt || '';
 
           models.push({
             trainingRunId: run.source_id || run.id,
-            modelId: trainingJob.fineTunedModelId,
+            modelId: fineTunedModelId,
             provider: (trainingJob.provider || metadata.provider || 'openai') as CanvasAgentModel['provider'],
             name: purpose.title || 'Canvas Agent',
             mission: extractMissionFromPrompt(systemPrompt),
-            mode: extractModeFromTags(tags),
+            mode: extractModeFromTags(tags, taskType),
             systemPrompt,
             tags,
-            baseModel: metadata.base_model,
-            completedAt: trainingJob.completedAt || run.updated_at,
+            baseModel: metadata.base_model || metadata.baseModel,
+            completedAt: trainingJob.completedAt || trainingJob.completed_at || run.updated_at,
           });
         }
       }

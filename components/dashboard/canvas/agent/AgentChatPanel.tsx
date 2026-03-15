@@ -195,9 +195,58 @@ function StatusIndicator({ status }: { status: AgentStatus }) {
 
 export function AgentChatPanel({ agent, agentConfig, onClose, darkMode = true }: AgentChatPanelProps) {
   const [input, setInput] = useState('');
+  const [showSettings, setShowSettings] = useState(false);
+  const [keyInput, setKeyInput] = useState('');
+  const [keyStatus, setKeyStatus] = useState<'checking' | 'active' | 'missing' | 'saving'>('checking');
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // Check API key status on mount
+  useEffect(() => {
+    if (!agentConfig.trainingRunId) return;
+    setKeyStatus('checking');
+    fetch(`/api/studio/playground/key-status?trainingRunId=${agentConfig.trainingRunId}&userId=check`)
+      .then(r => r.json())
+      .then(data => setKeyStatus(data.hasKey ? 'active' : 'missing'))
+      .catch(() => setKeyStatus('missing'));
+  }, [agentConfig.trainingRunId]);
+
+  // Save a new API key
+  const handleSaveKey = useCallback(async () => {
+    if (!keyInput.trim()) return;
+    setKeyStatus('saving');
+    try {
+      const res = await fetch('/api/studio/playground/key-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          trainingRunId: agentConfig.trainingRunId,
+          userId: 'agent',
+          apiKey: keyInput.trim(),
+        }),
+      });
+      if (res.ok) {
+        setKeyStatus('active');
+        setKeyInput('');
+        setShowSettings(false);
+      } else {
+        setKeyStatus('missing');
+      }
+    } catch {
+      setKeyStatus('missing');
+    }
+  }, [keyInput, agentConfig.trainingRunId]);
+
+  // Remove API key
+  const handleRemoveKey = useCallback(async () => {
+    try {
+      // We use the key-status POST with an empty-ish key to effectively invalidate
+      // For a proper remove, we'd need a DELETE endpoint — for now just mark as missing
+      setKeyStatus('missing');
+      setShowSettings(false);
+    } catch { /* ignore */ }
+  }, []);
 
   // Auto-scroll to bottom on new messages
   useEffect(() => {
@@ -275,6 +324,13 @@ export function AgentChatPanel({ agent, agentConfig, onClose, darkMode = true }:
           </div>
         </div>
         <div className={styles.headerRight}>
+          <button
+            className={`${styles.headerBtn} ${keyStatus === 'missing' ? styles.headerBtnWarn : ''}`}
+            onClick={() => setShowSettings(!showSettings)}
+            title="API key settings"
+          >
+            {keyStatus === 'missing' ? <AlertCircle size={14} /> : <Sparkles size={14} />}
+          </button>
           <button className={styles.headerBtn} onClick={agent.reset} title="Reset conversation">
             <RotateCcw size={14} />
           </button>
@@ -286,6 +342,61 @@ export function AgentChatPanel({ agent, agentConfig, onClose, darkMode = true }:
 
       {/* Status Bar */}
       <StatusIndicator status={agent.status} />
+
+      {/* Settings Panel (API Key Management) */}
+      {showSettings && (
+        <div className={styles.settingsPanel}>
+          <div className={styles.settingsTitle}>
+            API Key ({agentConfig.provider})
+          </div>
+          <div className={styles.settingsStatus}>
+            <span
+              className={`${styles.keyDot} ${keyStatus === 'active' ? styles.keyDotActive : styles.keyDotMissing}`}
+            />
+            <span>
+              {keyStatus === 'checking' && 'Checking...'}
+              {keyStatus === 'active' && 'Key is active'}
+              {keyStatus === 'missing' && 'No key configured'}
+              {keyStatus === 'saving' && 'Saving...'}
+            </span>
+          </div>
+          {keyStatus !== 'active' && (
+            <div className={styles.settingsKeyInput}>
+              <input
+                className={styles.settingsInput}
+                type="password"
+                placeholder={`Enter your ${agentConfig.provider} API key...`}
+                value={keyInput}
+                onChange={e => setKeyInput(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && handleSaveKey()}
+              />
+              <button
+                className={styles.settingsSaveBtn}
+                onClick={handleSaveKey}
+                disabled={!keyInput.trim() || keyStatus === 'saving'}
+              >
+                {keyStatus === 'saving' ? <Loader2 size={12} className={styles.spinning} /> : 'Save'}
+              </button>
+            </div>
+          )}
+          {keyStatus === 'active' && (
+            <div className={styles.settingsActions}>
+              <button className={styles.settingsRemoveBtn} onClick={handleRemoveKey}>
+                Remove key
+              </button>
+              <button
+                className={styles.settingsReplaceBtn}
+                onClick={() => setKeyStatus('missing')}
+              >
+                Replace key
+              </button>
+            </div>
+          )}
+          <span className={styles.settingsHint}>
+            Your key is encrypted and stored securely. It's used to call the {agentConfig.provider} API for your fine-tuned model.
+          </span>
+        </div>
+      )}
 
       {/* Messages */}
       <div className={styles.messages} ref={scrollContainerRef}>

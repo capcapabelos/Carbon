@@ -44,7 +44,20 @@ interface TrainingPair {
   validated: boolean;
   validation_note: string | null;
   status: 'active' | 'excluded' | 'archived';
-  metadata: { phase?: 'seed' | 'expand' | 'diversify'; [key: string]: any };
+  metadata: {
+    phase?: 'seed' | 'expand' | 'diversify';
+    difficulty?: 'easy' | 'medium' | 'hard';
+    strategy?: string;
+    judgeScores?: {
+      coherence: number;
+      fidelity: number;
+      complexity: number;
+      utility: number;
+      naturalness: number;
+      overall: number;
+    };
+    [key: string]: any;
+  };
   created_at: string;
 }
 
@@ -69,6 +82,7 @@ interface PurposeInfo {
 type StatusFilter = 'active' | 'excluded' | 'all';
 type PhaseFilter = 'all' | 'seed' | 'expand' | 'diversify';
 type QualityFilter = 'all' | 'excellent' | 'good' | 'fair' | 'poor';
+type DifficultyFilter = 'all' | 'easy' | 'medium' | 'hard';
 
 interface Props {
   userId: string;
@@ -113,6 +127,34 @@ function phaseStyle(phase: string | undefined): string {
   if (phase === 'expand') return styles.phaseExpand;
   if (phase === 'diversify') return styles.phaseDiversify;
   return '';
+}
+
+function difficultyLabel(d: string | undefined): string {
+  if (d === 'easy') return 'Easy';
+  if (d === 'medium') return 'Medium';
+  if (d === 'hard') return 'Hard';
+  return '—';
+}
+
+function difficultyColor(d: string | undefined): string {
+  if (d === 'easy') return '#4ade80';
+  if (d === 'medium') return '#fbbf24';
+  if (d === 'hard') return '#f87171';
+  return 'var(--ws-text-tertiary)';
+}
+
+function turnCount(messages: Array<{ role: string }>): number {
+  return messages.filter(m => m.role === 'user').length;
+}
+
+function strategyLabel(s: string | undefined): string {
+  if (!s) return '';
+  const map: Record<string, string> = {
+    reformulate: 'Reformulated', partial_info: 'Partial info', entity_crossover: 'Entity swap',
+    format_shift: 'Format shift', multi_turn: 'Multi-turn', specificity_gradient: 'Vague→precise',
+    focus_rotation: 'Focus shift', negation: 'Edge case',
+  };
+  return map[s] || s;
 }
 
 const CheckIcon = () => (
@@ -170,6 +212,7 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
   const [phaseFilter, setPhaseFilter] = useState<PhaseFilter>('all');
   const [purposeFilter, setPurposeFilter] = useState<string>('all');
   const [qualityFilter, setQualityFilter] = useState<QualityFilter>('all');
+  const [difficultyFilter, setDifficultyFilter] = useState<DifficultyFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const searchTimeout = useRef<NodeJS.Timeout | null>(null);
 
@@ -483,14 +526,14 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
 
   // Estimate auto-review impact
   const autoReviewImpact = useMemo(() => {
-    if (!stats) return { approve: 0, exclude: 0 };
-    const { qualityDistribution: qd } = stats;
+    if (!stats?.qualityDistribution) return { approve: 0, exclude: 0 };
+    const qd = stats.qualityDistribution;
     const t = autoReviewThreshold;
     let exclude = 0;
-    if (t > 0.4) exclude += qd.poor;
-    if (t > 0.6) exclude += qd.fair;
-    if (t > 0.8) exclude += qd.good;
-    return { approve: stats.activePairs - exclude, exclude };
+    if (t > 0.4) exclude += qd.poor || 0;
+    if (t > 0.6) exclude += qd.fair || 0;
+    if (t > 0.8) exclude += qd.good || 0;
+    return { approve: (stats.activePairs || 0) - exclude, exclude };
   }, [stats, autoReviewThreshold]);
 
   // ══════════════════════════════════════════════════════════════
@@ -734,6 +777,7 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
             <span className={styles.tableHeadCell}>Assistant response</span>
             <span className={styles.tableHeadCell}>Purpose</span>
             <span className={styles.tableHeadCell}>Phase</span>
+            <span className={styles.tableHeadCell}>Difficulty</span>
             <span className={styles.tableHeadCell}>Quality</span>
             <span className={styles.tableHeadCell}></span>
           </div>
@@ -764,6 +808,8 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
               const asstMsg = pair.messages.find(m => m.role === 'assistant')?.content || '';
               const tier = qualityTier(pair.quality_score);
               const phase = pair.metadata?.phase;
+              const difficulty = pair.metadata?.difficulty;
+              const turns = turnCount(pair.messages);
 
               return (
                 <div
@@ -785,11 +831,19 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
                     </div>
                   </div>
                   <span className={styles.cellIndex}>{pair.pair_index + 1}</span>
-                  <span className={`${styles.cellPreview} ${styles.cellPreviewUser}`}>{truncate(userMsg, 90)}</span>
-                  <span className={styles.cellPreview}>{truncate(asstMsg, 90)}</span>
+                  <span className={`${styles.cellPreview} ${styles.cellPreviewUser}`}>
+                    {turns > 1 && <span className={styles.turnBadge}>{turns}t</span>}
+                    {truncate(userMsg, 85)}
+                  </span>
+                  <span className={styles.cellPreview}>{truncate(asstMsg, 85)}</span>
                   <span className={styles.cellPurpose}>{truncate(purposeMap[pair.purpose_id] || '—', 20)}</span>
                   <div>
                     <span className={`${styles.phaseBadge} ${phaseStyle(phase)}`}>{phaseLabel(phase)}</span>
+                  </div>
+                  <div>
+                    <span className={styles.difficultyBadge} style={{ color: difficultyColor(difficulty) }}>
+                      {difficultyLabel(difficulty)}
+                    </span>
                   </div>
                   <div className={styles.qualityCell}>
                     <span className={`${styles.qualityDot} ${
@@ -880,7 +934,7 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
             </button>
           </div>
 
-          {/* Quality bar */}
+          {/* Quality bar + judge scores */}
           <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--ws-border, rgba(255,255,255,0.05))' }}>
             <div className={styles.qualityBar}>
               <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', fontWeight: 500 }}>Quality</span>
@@ -898,6 +952,43 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
               <span className={styles.qualityBarValue} style={{ color: qualityColor(qualityTier(activePair.quality_score)) }}>
                 {(activePair.quality_score * 100).toFixed(0)}%
               </span>
+            </div>
+
+            {/* 5-axis judge scores (if available) */}
+            {activePair.metadata?.judgeScores && (
+              <div className={styles.judgeScores}>
+                {(['coherence', 'fidelity', 'complexity', 'utility', 'naturalness'] as const).map(axis => {
+                  const score = (activePair.metadata.judgeScores as any)?.[axis] || 0;
+                  return (
+                    <div key={axis} className={styles.judgeScoreRow}>
+                      <span className={styles.judgeScoreLabel}>{axis}</span>
+                      <div className={styles.judgeScoreTrack}>
+                        <div className={styles.judgeScoreFill} style={{ width: `${score * 100}%`, background: score >= 0.7 ? '#4ade80' : score >= 0.5 ? '#fbbf24' : '#f87171' }} />
+                      </div>
+                      <span className={styles.judgeScoreValue}>{(score * 100).toFixed(0)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Difficulty + strategy badges */}
+            <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+              {activePair.metadata?.difficulty && (
+                <span className={styles.difficultyBadge} style={{ color: difficultyColor(activePair.metadata.difficulty), fontSize: 11 }}>
+                  {difficultyLabel(activePair.metadata.difficulty)}
+                </span>
+              )}
+              {activePair.metadata?.strategy && (
+                <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', background: 'rgba(255,255,255,0.04)', padding: '2px 8px', borderRadius: 4, border: '1px solid rgba(255,255,255,0.06)' }}>
+                  {strategyLabel(activePair.metadata.strategy)}
+                </span>
+              )}
+              {turnCount(activePair.messages) > 1 && (
+                <span style={{ fontSize: 11, color: '#a78bfa', background: 'rgba(167,139,250,0.08)', padding: '2px 8px', borderRadius: 4, border: '1px solid rgba(167,139,250,0.15)' }}>
+                  {turnCount(activePair.messages)} turns
+                </span>
+              )}
             </div>
           </div>
 
@@ -933,23 +1024,30 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
               );
             })()}
 
-            {/* User + Assistant — editable */}
-            {editMessages.map((msg, idx) => (
-              <div key={idx} className={styles.msgBlock}>
-                <span className={`${styles.msgRole} ${
-                  msg.role === 'user' ? styles.msgRoleUser : styles.msgRoleAssistant
-                }`}>
-                  <span className={styles.msgRoleDot} />
-                  {msg.role}
-                </span>
-                <textarea
-                  className={styles.msgTextarea}
-                  value={msg.content}
-                  onChange={e => handleEditMessage(idx, e.target.value)}
-                  rows={Math.max(3, Math.ceil(msg.content.length / 60))}
-                />
-              </div>
-            ))}
+            {/* User + Assistant — editable, with turn numbers for multi-turn */}
+            {(() => {
+              const turns = turnCount(activePair.messages);
+              let turnNum = 0;
+              return editMessages.map((msg, idx) => {
+                if (msg.role === 'user') turnNum++;
+                return (
+                  <div key={idx} className={styles.msgBlock}>
+                    <span className={`${styles.msgRole} ${
+                      msg.role === 'user' ? styles.msgRoleUser : styles.msgRoleAssistant
+                    }`}>
+                      <span className={styles.msgRoleDot} />
+                      {msg.role}{turns > 1 ? ` (turn ${turnNum})` : ''}
+                    </span>
+                    <textarea
+                      className={styles.msgTextarea}
+                      value={msg.content}
+                      onChange={e => handleEditMessage(idx, e.target.value)}
+                      rows={Math.max(3, Math.ceil(msg.content.length / 60))}
+                    />
+                  </div>
+                );
+              });
+            })()}
 
             {/* Metadata */}
             <div className={styles.sidePanelMetas}>

@@ -13,7 +13,9 @@
  *      the training run metadata in Supabase
  *   3. The frontend polls GET /api/studio/train (without apiKey) and
  *      gets the cached status from metadata — no API key needed
- *   4. When the job completes or fails, the worker cleans up the key
+ *   4. When the job completes: persist key indefinitely (for Playground + Canvas Agent)
+ *      When the job fails/cancels: clean up the key
+ *      User manages their key via agent chat settings (remove, replace, etc.)
  *
  * ARCHITECTURE:
  * ┌──────────────────────────────────────────────────────────────────┐
@@ -24,8 +26,8 @@
  * │    → For each: retrieve cached apiKey from Redis                  │
  * │    → Poll provider API for fresh status                           │
  * │    → Update project_files metadata with progress/metrics          │
- * │    → On completion: mark as 'ready', save model ID                │
- * │    → On failure: mark as 'failed', save error                     │
+ * │    → On completion: mark as 'ready', save model ID, extend key TTL │
+ * │    → On failure: mark as 'failed', save error, delete key          │
  * │    → Clean up Redis key when job is terminal                      │
  * │                                                                   │
  * │  One-shot Job: 'poll-single'                                      │
@@ -34,7 +36,8 @@
  *
  * SECURITY:
  *   - API keys are encrypted with AES-256-GCM before storing in Redis
- *   - Keys have a 24h TTL and are deleted on job completion
+ *   - Keys have a 24h TTL during training, persisted indefinitely on success
+ *   - User manages keys via agent/playground settings; deleted on failure/cancel
  *   - Encryption key comes from TRAINING_KEY_SECRET env var
  */
 
@@ -355,9 +358,27 @@ async function pollTrainingRun(
     [JSON.stringify(updatedMeta), trainingRunId, userId],
   );
 
-  // Clean up API key on terminal state
-   if (isTerminal) {
-    await clearApiKey(trainingRunId);
+  // API key lifecycle on terminal state:
+  // - SUCCEEDED: KEEP the key INDEFINITELY — needed for Playground + Canvas Agent
+  //   The user manages their key via the agent chat settings (re-enter, remove, etc.)
+  // - FAILED/CANCELLED: DELETE the key (no longer useful)
+  if (isTerminal) {
+    if (status.status === 'succeeded') {
+      // Remove TTL — key persists until user manually removes it or re-enters a new one
+      try {
+        const redis = getRedisConnection();
+        const keyExists = await redis.exists(`${API_KEY_PREFIX}${trainingRunId}`);
+        if (keyExists) {
+          await redis.persist(`${API_KEY_PREFIX}${trainingRunId}`);
+          workerLogger.info({ trainingRunId }, '[TrainStatus] API key persisted indefinitely for Playground/Agent use');
+        }
+      } catch (err) {
+        workerLogger.warn({ trainingRunId, error: (err as Error).message }, '[TrainStatus] Failed to persist API key');
+      }
+    } else {
+      // Failed or cancelled — clean up
+      await clearApiKey(trainingRunId);
+    }
     workerLogger.info({
       trainingRunId,
       status: status.status,

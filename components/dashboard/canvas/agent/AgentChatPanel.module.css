@@ -543,6 +543,130 @@
   to { transform: rotate(360deg); }
 }
 
+/* ===== SETTINGS PANEL (API Key Management) ===== */
+.settingsPanel {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-color-light);
+  background: rgba(var(--text-color-rgb), 0.02);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.settingsTitle {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-color-secondary);
+}
+
+.settingsStatus {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-color-primary);
+}
+
+.keyDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.keyDotActive {
+  background: #22c55e;
+}
+
+.keyDotMissing {
+  background: #f97316;
+}
+
+.settingsKeyInput {
+  display: flex;
+  gap: 6px;
+}
+
+.settingsInput {
+  flex: 1;
+  padding: 6px 10px;
+  background: var(--input-bg-color);
+  border: 1px solid var(--border-color-light);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-color-primary);
+  outline: none;
+  font-family: inherit;
+}
+
+.settingsInput:focus {
+  border-color: var(--primary);
+}
+
+.settingsSaveBtn {
+  padding: 6px 14px;
+  background: var(--primary);
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.settingsSaveBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.settingsActions {
+  display: flex;
+  gap: 6px;
+}
+
+.settingsRemoveBtn,
+.settingsReplaceBtn {
+  padding: 5px 10px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--border-color-light);
+  background: transparent;
+  color: var(--text-color-secondary);
+  transition: all 0.15s ease;
+}
+
+.settingsRemoveBtn:hover {
+  background: rgba(var(--color-danger-rgb), 0.06);
+  border-color: rgba(var(--color-danger-rgb), 0.2);
+  color: var(--color-danger);
+}
+
+.settingsReplaceBtn:hover {
+  background: rgba(var(--primary-rgb), 0.06);
+  border-color: rgba(var(--primary-rgb), 0.2);
+  color: var(--primary);
+}
+
+.settingsHint {
+  font-size: 10px;
+  color: var(--text-color-secondary);
+  opacity: 0.6;
+  line-height: 1.4;
+}
+
+.headerBtnWarn {
+  color: #f97316;
+}
+
 /* ===== RESPONSIVE ===== */
 @media (max-width: 768px) {
   .panel {

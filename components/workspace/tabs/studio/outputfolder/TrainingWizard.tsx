@@ -51,7 +51,7 @@ interface TrainingRunMetadata {
   status: 'queued';
   progress: 0;
   data_sources: Array<{ id: string; name: string; type: string; sourceType?: string; rows?: number }>;
-  purposes: Array<{ id: string; title: string; taskType: string; systemPrompt: string; inputTemplate: string; outputFormat: string; source: string }>;
+  purposes: Array<{ id: string; title: string; description: string; taskType: string; systemPrompt: string; inputTemplate: string; outputFormat: string; relevantSources: string[]; estimatedExamples: number; confidence: number; tags: string[]; source: string }>;
   config: { epochs: number; learning_rate: string; batch_size: number };
   metrics: Record<string, never>;
   description: string;
@@ -234,9 +234,13 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
         progress: 0,
         data_sources: selectedData.map(d => ({ id: d.id, name: d.name, type: d.type, sourceType: d.sourceType, rows: d.count })),
         purposes: selectedPurposes.map(p => ({
-          id: p.id, title: p.title, taskType: p.taskType,
-          systemPrompt: p.systemPrompt, inputTemplate: p.inputTemplate,
-          outputFormat: p.outputFormat, source: p.source || 'auto',
+          id: p.id, title: p.title, description: p.description || '',
+          taskType: p.taskType, systemPrompt: p.systemPrompt,
+          inputTemplate: p.inputTemplate, outputFormat: p.outputFormat,
+          relevantSources: p.relevantSources || [],
+          estimatedExamples: p.estimatedExamples || 0,
+          confidence: p.confidence ?? 0.5,
+          tags: p.tags || [], source: p.source || 'auto',
         })),
         config: {
           epochs: modelType === 'classical' ? 100 : 5,
@@ -281,8 +285,13 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
               userId,
               trainingRunId: runId,
               purposes: selectedPurposes.map(p => ({
-                id: p.id, title: p.title, taskType: p.taskType,
-                systemPrompt: p.systemPrompt, inputTemplate: p.inputTemplate, outputFormat: p.outputFormat,
+                id: p.id, title: p.title, description: p.description || '',
+                taskType: p.taskType, systemPrompt: p.systemPrompt,
+                inputTemplate: p.inputTemplate, outputFormat: p.outputFormat,
+                relevantSources: p.relevantSources || [],
+                estimatedExamples: p.estimatedExamples || 0,
+                confidence: p.confidence ?? 0.5,
+                tags: p.tags || [], source: p.source || 'auto',
               })),
               dataSources: selectedData.map(d => ({
                 id: d.id, name: d.name, type: d.type, sourceType: d.sourceType, count: d.count,

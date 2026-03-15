@@ -34,6 +34,9 @@ interface PairGenResult {
   avgQuality: number;
   durationMs: number;
   breakdown: Record<string, number>;
+  qualityBreakdown?: { judged: number; rejected: number; avgJudgeScore: number };
+  difficultyBreakdown?: { easy: number; medium: number; hard: number };
+  pipelineSteps?: Array<{ step: string; duration_ms: number; input: number; output: number }>;
 }
 
 interface Props {
@@ -48,24 +51,28 @@ interface Props {
 // ============================================================================
 
 const PHASES = [
+  { key: 'profiling', label: 'Profiling data schema' },
+  { key: 'prompting', label: 'Building dynamic prompts' },
   { key: 'seeding', label: 'Generating seed patterns' },
-  { key: 'expanding', label: 'Expanding to training pairs' },
-  { key: 'diversifying', label: 'Adding diversity' },
-  { key: 'persisting', label: 'Saving to database' },
+  { key: 'expanding', label: 'Expanding & diversifying pairs' },
+  { key: 'judging', label: 'Quality scoring (5-axis judge)' },
+  { key: 'balancing', label: 'Dedup & curriculum balancing' },
   { key: 'complete', label: 'Complete' },
 ];
 
 const PHASE_ORDER: Record<string, number> = {};
 PHASES.forEach((p, i) => { PHASE_ORDER[p.key] = i; });
 
-// Map progress percentage to phase (matches worker progress updates)
-// Worker: 5→15 preparing, 15→45 seeding, 45→70 expanding, 70→85 diversifying, 85→95 persisting, 100 complete
+// Map progress percentage to phase (matches v5 worker progress updates)
+// Worker: 5→10 collect, 10→15 profile, 15→20 prompt, 20→40 seeds, 40→60 expand, 60→75 judge, 75→90 balance, 90→95 persist, 100 complete
 function progressToPhase(progress: number): string {
-  if (progress < 15) return 'seeding';
-  if (progress < 50) return 'seeding';
-  if (progress < 72) return 'expanding';
-  if (progress < 87) return 'diversifying';
-  if (progress < 100) return 'persisting';
+  if (progress < 15) return 'profiling';
+  if (progress < 20) return 'prompting';
+  if (progress < 40) return 'seeding';
+  if (progress < 60) return 'expanding';
+  if (progress < 75) return 'judging';
+  if (progress < 90) return 'balancing';
+  if (progress < 100) return 'balancing';
   return 'complete';
 }
 
@@ -102,6 +109,9 @@ export default function PairGenerationProgress({ jobId, trainingName, onComplete
             avgQuality: data.avgQuality || 0,
             durationMs: data.durationMs || 0,
             breakdown: data.breakdown || {},
+            qualityBreakdown: data.qualityBreakdown || data.quality_breakdown || undefined,
+            difficultyBreakdown: data.difficultyBreakdown || data.difficulty_breakdown || undefined,
+            pipelineSteps: data.pipelineSteps || data.pipeline_steps || undefined,
           };
 
           setProgress(100);
@@ -190,7 +200,35 @@ export default function PairGenerationProgress({ jobId, trainingName, onComplete
             <span className={styles.pgpStatValue}>{(successResult.totalTokens / 1000).toFixed(1)}K</span>
             <span className={styles.pgpStatLabel}>tokens</span>
           </div>
+          {successResult.qualityBreakdown && successResult.qualityBreakdown.rejected > 0 && (
+            <>
+              <div className={styles.pgpStatDivider} />
+              <div className={styles.pgpStat}>
+                <span className={styles.pgpStatValue} style={{ color: '#f87171' }}>
+                  {successResult.qualityBreakdown.rejected}
+                </span>
+                <span className={styles.pgpStatLabel}>rejected</span>
+              </div>
+            </>
+          )}
         </div>
+
+        {/* Difficulty distribution bar */}
+        {successResult.difficultyBreakdown && successResult.totalPairs > 0 && (
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', opacity: 0, animation: 'pgpFadeUp 0.3s ease 0.9s forwards' }}>
+            {(['easy', 'medium', 'hard'] as const).map(d => {
+              const count = (successResult.difficultyBreakdown as any)?.[d] || 0;
+              if (count === 0) return null;
+              const colors = { easy: '#4ade80', medium: '#fbbf24', hard: '#f87171' };
+              return (
+                <span key={d} style={{ fontSize: 11, color: colors[d], display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors[d], display: 'inline-block' }} />
+                  {count} {d}
+                </span>
+              );
+            })}
+          </div>
+        )}
 
         <div className={styles.pgpSuccessTime}>
           Completed in {(successResult.durationMs / 1000).toFixed(1)}s
@@ -212,10 +250,12 @@ export default function PairGenerationProgress({ jobId, trainingName, onComplete
       </div>
 
       <div className={styles.pgpSubtitle}>
-        {currentPhase === 'seeding' && 'AI is learning patterns from your data…'}
-        {currentPhase === 'expanding' && `Applying patterns to generate pairs${pairCount > 0 ? ` — ${pairCount} so far` : '…'}`}
-        {currentPhase === 'diversifying' && 'Adding question variations and edge cases…'}
-        {currentPhase === 'persisting' && 'Writing training pairs to database…'}
+        {currentPhase === 'profiling' && 'Analyzing your data schema and distributions…'}
+        {currentPhase === 'prompting' && 'Building dynamic prompts from your real data…'}
+        {currentPhase === 'seeding' && 'AI is generating seed patterns from your data…'}
+        {currentPhase === 'expanding' && `Expanding seeds into training pairs${pairCount > 0 ? ` — ${pairCount} so far` : '…'}`}
+        {currentPhase === 'judging' && 'Quality judge scoring each pair on 5 axes…'}
+        {currentPhase === 'balancing' && 'Deduplicating and balancing difficulty curriculum…'}
       </div>
 
       {/* Progress bar */}
