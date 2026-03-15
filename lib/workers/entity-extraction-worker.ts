@@ -1,6 +1,6 @@
 // lib/workers/entity-extraction-worker.ts
 /**
- * Entity Extraction Worker v2.0 — CHUNKED EXTRACTION
+ * Entity Extraction Worker v2.2 — CHUNKED + SAMPLING FIX + INFERENCE ROUTER
  *
  * v2.0 CHANGES (from v1.1):
  * ─────────────────────────────────────────────────────────────────────
@@ -58,7 +58,8 @@ import { Worker, Job, Queue } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import { workerLogger } from '@/lib/logger';
 import { workerDb } from '@/lib/db/worker-pool';
-import Anthropic from '@anthropic-ai/sdk';
+import { inferenceComplete } from '@/lib/logger/router';
+import type { InferenceTaskType } from '@/lib/logger/router';
 
 // ============================================================================
 // CONSTANTS
@@ -346,7 +347,6 @@ async function processJob(job: Job<ExtractionJobData>): Promise<ExtractionResult
 
   // ── Phase 3: Call AI for each chunk ─────────────────────────────
   const systemPrompt = buildSystemPrompt(detectionConfig);
-  const anthropic = new Anthropic();
   const chunkResults: ExtractionResult[] = [];
 
   // Process chunks with controlled parallelism
@@ -374,23 +374,19 @@ async function processJob(job: Job<ExtractionJobData>): Promise<ExtractionResult
       workerLogger.info({
         chunk: chunkNum,
         chars: chunk.length,
-      }, `🧠 [EntityExtraction] Calling Claude (chunk ${chunkNum}/${contentChunks.length})`);
+      }, `🧠 [EntityExtraction] AI call (chunk ${chunkNum}/${contentChunks.length})`);
 
       try {
-        const response = await anthropic.messages.create({
-          model: CONFIG.AI_MODEL,
-          max_tokens: CONFIG.MAX_AI_TOKENS,
+        const response = await inferenceComplete({
+          taskType: 'entity_extraction',
           system: systemPrompt,
-          messages: [{ role: 'user', content: chunkPrompt }],
+          prompt: chunkPrompt,
+          maxTokens: CONFIG.MAX_AI_TOKENS,
+          caller: 'EntityExtraction',
+          metadata: { chunk: chunkNum, totalChunks: contentChunks.length },
         });
 
-        const textBlock = response.content.find(b => b.type === 'text');
-        if (!textBlock || textBlock.type !== 'text') {
-          workerLogger.warn({ chunk: chunkNum }, '[EntityExtraction] AI returned no text for chunk');
-          return null;
-        }
-
-        return parseAIResponse(textBlock.text, datasetContents);
+        return parseAIResponse(response.text, datasetContents);
       } catch (err: any) {
         workerLogger.error({ chunk: chunkNum, error: err.message },
           `[EntityExtraction] AI call failed for chunk ${chunkNum}`);
@@ -604,9 +600,11 @@ async function readDatasetContent(
  * - Large datasets (> SAMPLE_ROWS_TARGET): stratified sample
  *   → first 40% from start (most common/representative)
  *   → last 20% from end (most recent data)
- *   → middle 40% random sample (diversity)
+ *   → middle 40% random offset sample (diversity) — NO full table scan
  *
- * Uses cursor-based pagination to avoid loading everything in memory.
+ * v2.1 CHANGE: Middle sample uses random row_index offsets instead of
+ * ORDER BY random(). Leverages idx_dataset_rows_dataset_row_unique
+ * for O(log n) lookups instead of O(n) full scan + sort.
  */
 async function readSampledRows(
   datasetId: string,
@@ -615,21 +613,19 @@ async function readSampledRows(
   const target = CONFIG.SAMPLE_ROWS_TARGET;
 
   if (totalRowCount <= target) {
-    // Small dataset: read all rows via streaming
     return await readAllRows(datasetId, target);
   }
 
-  // Large dataset: stratified sampling
-  const firstCount = Math.floor(target * 0.4);  // 2000
-  const lastCount = Math.floor(target * 0.2);    // 1000
-  const middleCount = target - firstCount - lastCount; // 2000
+  const firstCount = Math.floor(target * 0.4);
+  const lastCount = Math.floor(target * 0.2);
+  const middleCount = target - firstCount - lastCount;
 
   workerLogger.info({
     datasetId, totalRowCount, target,
     firstCount, lastCount, middleCount,
   }, `📊 [EntityExtraction] Stratified sampling: ${target} of ${totalRowCount} rows`);
 
-  // First N rows (ordered by row_index)
+  // First N rows — uses idx_dataset_rows_dataset_row_unique
   const { rows: firstRows } = await workerDb.query(
     `SELECT data FROM dataset_rows
      WHERE dataset_id = $1
@@ -638,7 +634,7 @@ async function readSampledRows(
     [datasetId, firstCount],
   );
 
-  // Last N rows (most recent)
+  // Last N rows — same index, reverse scan
   const { rows: lastRows } = await workerDb.query(
     `SELECT data FROM dataset_rows
      WHERE dataset_id = $1
@@ -647,14 +643,8 @@ async function readSampledRows(
     [datasetId, lastCount],
   );
 
-  // Random middle sample (using TABLESAMPLE or random offset)
-  const { rows: middleRows } = await workerDb.query(
-    `SELECT data FROM dataset_rows
-     WHERE dataset_id = $1
-     ORDER BY random()
-     LIMIT $2`,
-    [datasetId, middleCount],
-  );
+  // v2.1: Random offset sampling instead of ORDER BY random()
+  const middleRows = await readRandomMiddleSample(datasetId, middleCount, firstCount, lastCount);
 
   const allData: Record<string, any>[] = [
     ...firstRows.map((r: any) => r.data || {}),
@@ -663,6 +653,90 @@ async function readSampledRows(
   ];
 
   return allData;
+}
+
+/**
+ * Fetch a random sample from the "middle" of the dataset using
+ * random row_index offsets. Avoids ORDER BY random() full table scan.
+ *
+ * Uses the unique index on (dataset_id, row_index) for O(log n) lookups.
+ * Falls back to ORDER BY random() if anything fails.
+ */
+async function readRandomMiddleSample(
+  datasetId: string,
+  middleCount: number,
+  firstCount: number,
+  lastCount: number,
+): Promise<Array<{ data: Record<string, any> }>> {
+  try {
+    // Get row_index range — index-only scan
+    const { rows: rangeRows } = await workerDb.query(
+      `SELECT min(row_index) as min_idx, max(row_index) as max_idx
+       FROM dataset_rows WHERE dataset_id = $1`,
+      [datasetId],
+    );
+
+    if (rangeRows.length === 0 || rangeRows[0].min_idx == null) return [];
+
+    const minIdx = rangeRows[0].min_idx as number;
+    const maxIdx = rangeRows[0].max_idx as number;
+
+    // Define middle zone — skip first/last already covered
+    const middleStart = minIdx + firstCount;
+    const middleEnd = maxIdx - lastCount;
+
+    if (middleEnd <= middleStart) {
+      const { rows } = await workerDb.query(
+        `SELECT data FROM dataset_rows
+         WHERE dataset_id = $1 AND row_index >= $2 AND row_index <= $3
+         ORDER BY row_index LIMIT $4`,
+        [datasetId, middleStart, middleEnd, middleCount],
+      );
+      return rows;
+    }
+
+    const middleRange = middleEnd - middleStart;
+
+    // Generate random offsets — over-sample by 30% to handle gaps
+    const sampleSize = Math.min(Math.ceil(middleCount * 1.3), middleRange);
+    const offsets = new Set<number>();
+    while (offsets.size < sampleSize) {
+      offsets.add(middleStart + Math.floor(Math.random() * middleRange));
+    }
+    const offsetArray = Array.from(offsets).sort((a, b) => a - b);
+
+    // Fetch rows at those offsets using the (dataset_id, row_index) index
+    const { rows } = await workerDb.query(
+      `SELECT DISTINCT ON (row_index) data
+       FROM dataset_rows
+       WHERE dataset_id = $1 AND row_index = ANY($2::int[])
+       LIMIT $3`,
+      [datasetId, offsetArray, middleCount],
+    );
+
+    // If not enough (sparse row_index), fill the gap
+    if (rows.length < middleCount) {
+      const remaining = middleCount - rows.length;
+      const { rows: fillRows } = await workerDb.query(
+        `SELECT data FROM dataset_rows
+         WHERE dataset_id = $1 AND row_index >= $2 AND row_index <= $3
+           AND row_index != ALL($4::int[])
+         ORDER BY row_index LIMIT $5`,
+        [datasetId, middleStart, middleEnd, offsetArray, remaining],
+      );
+      rows.push(...fillRows);
+    }
+
+    return rows;
+  } catch (err: any) {
+    workerLogger.warn({ error: err.message, datasetId },
+      '[EntityExtraction] Random offset sampling failed, falling back to ORDER BY random()');
+    const { rows } = await workerDb.query(
+      `SELECT data FROM dataset_rows WHERE dataset_id = $1 ORDER BY random() LIMIT $2`,
+      [datasetId, middleCount],
+    );
+    return rows;
+  }
 }
 
 /**
@@ -1163,7 +1237,7 @@ export function startEntityExtractionWorker(): Worker {
     workerLogger.error({ err }, '[EntityExtraction] Worker error');
   });
 
-  workerLogger.info('🔬 [EntityExtraction] Worker v2.0 started (chunked extraction)');
+  workerLogger.info('🔬 [EntityExtraction] Worker v2.2 started (inference router)');
   return worker;
 }
 

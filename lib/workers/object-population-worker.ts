@@ -1,6 +1,6 @@
 // lib/workers/object-population-worker.ts
 /**
- * Object Population Worker v4.0 — BATCH + CHUNKED PARADIGM
+ * Object Population Worker v4.2 — BATCH + CHUNKED + SQL OPT + INFERENCE ROUTER
  *
  * v4.0 CHANGES (from v3):
  * ─────────────────────────────────────────────────────────────────────
@@ -53,7 +53,8 @@ import { Worker, Job, Queue } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import { workerLogger } from '@/lib/logger';
 import { workerDb } from '@/lib/db/worker-pool';
-import Anthropic from '@anthropic-ai/sdk';
+import { inferenceComplete } from '@/lib/logger/router';
+import type { InferenceTaskType } from '@/lib/logger/router';
 import { generatePrimaryKey, mergeProperties } from '@/lib/utils/primary-key';
 
 // ============================================================================
@@ -333,18 +334,16 @@ async function processEnrichJob(job: Job<EnrichJobData>): Promise<EnrichResult> 
     const systemPrompt = buildEnrichSystemPrompt(schema.name, propertySchema);
     const userPrompt = `Clean these ${allObjects.length} objects:\n\n${JSON.stringify(objectsForAI, null, 2)}`;
 
-    const anthropic = new Anthropic();
-    const response = await anthropic.messages.create({
-      model: CONFIG.ENRICH_MODEL,
-      max_tokens: CONFIG.ENRICH_MAX_TOKENS,
+    const aiResponse = await inferenceComplete({
+      taskType: 'property_enrichment',
       system: systemPrompt,
-      messages: [{ role: 'user', content: userPrompt }],
+      prompt: userPrompt,
+      maxTokens: CONFIG.ENRICH_MAX_TOKENS,
+      caller: 'ObjectPopulation/Enrich',
+      metadata: { objectCount: allObjects.length },
     });
 
-    const textBlock = response.content.find(b => b.type === 'text');
-    if (!textBlock || textBlock.type !== 'text') throw new Error('AI returned no text response');
-
-    let text = textBlock.text.trim();
+    let text = aiResponse.text.trim();
     if (text.startsWith('```')) text = text.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '');
 
     let cleanedObjects: Array<{ id: string; properties: Record<string, any> }> = [];
@@ -474,7 +473,7 @@ async function processPopulateJob(job: Job<PopulationJobData>): Promise<Populati
     workerLogger.info({ chunks: contentChunks.length },
       `🧩 [ObjectPopulation] Content split into ${contentChunks.length} chunk(s)`);
 
-    const anthropic = new Anthropic();
+    const anthropicUnused = null; // Removed: inference router handles provider selection
     const chunkResults: AIExtractionResult[] = [];
 
     for (let i = 0; i < contentChunks.length; i += CONFIG.AI_PARALLEL_CHUNKS) {
@@ -493,16 +492,16 @@ async function processPopulateJob(job: Job<PopulationJobData>): Promise<Populati
         }
 
         try {
-          const stream = anthropic.messages.stream({
-            model: CONFIG.AI_MODEL,
-            max_tokens: CONFIG.MAX_AI_TOKENS,
+          const response = await inferenceComplete({
+            taskType: 'object_population',
             system: systemPrompt,
-            messages: [{ role: 'user', content: chunkPrompt }],
+            prompt: chunkPrompt,
+            maxTokens: CONFIG.MAX_AI_TOKENS,
+            caller: 'ObjectPopulation',
+            metadata: { chunk: chunkNum, totalChunks: contentChunks.length, objectType: schema.name },
           });
-          const response = await stream.finalMessage();
-          const textBlock = response.content.find(b => b.type === 'text');
-          if (!textBlock || textBlock.type !== 'text') return null;
-          return parseAIResponse(textBlock.text);
+
+          return parseAIResponse(response.text);
         } catch (err: any) {
           workerLogger.error({ chunk: chunkNum, error: err.message },
             `[ObjectPopulation] AI call failed for chunk ${chunkNum}`);
@@ -753,8 +752,12 @@ async function readDatasetContent(datasetId: string, userId: string): Promise<Da
 }
 
 /**
- * Intelligent row sampling — same strategy as entity-extraction-worker v2.0:
+ * Intelligent row sampling — v4.1: random offset sampling
  * Small datasets (≤ target): read all. Large: stratified sample.
+ *
+ * v4.1 CHANGE: Middle sample uses random row_index offsets instead of
+ * ORDER BY random(). Leverages idx_dataset_rows_dataset_row_unique
+ * for O(log n) lookups instead of O(n) full scan + sort.
  */
 async function readSampledRows(datasetId: string, totalRowCount: number): Promise<Record<string, any>[]> {
   const target = CONFIG.SAMPLE_ROWS_TARGET;
@@ -775,16 +778,89 @@ async function readSampledRows(datasetId: string, totalRowCount: number): Promis
     `SELECT data FROM dataset_rows WHERE dataset_id = $1 ORDER BY row_index DESC LIMIT $2`,
     [datasetId, lastCount],
   );
-  const { rows: middleRows } = await workerDb.query(
-    `SELECT data FROM dataset_rows WHERE dataset_id = $1 ORDER BY random() LIMIT $2`,
-    [datasetId, middleCount],
-  );
+
+  // v4.1: Random offset sampling instead of ORDER BY random()
+  const middleRows = await readRandomMiddleSample(datasetId, middleCount, firstCount, lastCount);
 
   return [
     ...firstRows.map((r: any) => r.data || {}),
     ...middleRows.map((r: any) => r.data || {}),
     ...lastRows.map((r: any) => r.data || {}),
   ];
+}
+
+/**
+ * Random middle sample using row_index offsets.
+ * Falls back to ORDER BY random() if anything fails.
+ */
+async function readRandomMiddleSample(
+  datasetId: string,
+  middleCount: number,
+  firstCount: number,
+  lastCount: number,
+): Promise<Array<{ data: Record<string, any> }>> {
+  try {
+    const { rows: rangeRows } = await workerDb.query(
+      `SELECT min(row_index) as min_idx, max(row_index) as max_idx
+       FROM dataset_rows WHERE dataset_id = $1`,
+      [datasetId],
+    );
+
+    if (rangeRows.length === 0 || rangeRows[0].min_idx == null) return [];
+
+    const minIdx = rangeRows[0].min_idx as number;
+    const maxIdx = rangeRows[0].max_idx as number;
+    const middleStart = minIdx + firstCount;
+    const middleEnd = maxIdx - lastCount;
+
+    if (middleEnd <= middleStart) {
+      const { rows } = await workerDb.query(
+        `SELECT data FROM dataset_rows
+         WHERE dataset_id = $1 AND row_index >= $2 AND row_index <= $3
+         ORDER BY row_index LIMIT $4`,
+        [datasetId, middleStart, middleEnd, middleCount],
+      );
+      return rows;
+    }
+
+    const middleRange = middleEnd - middleStart;
+    const sampleSize = Math.min(Math.ceil(middleCount * 1.3), middleRange);
+    const offsets = new Set<number>();
+    while (offsets.size < sampleSize) {
+      offsets.add(middleStart + Math.floor(Math.random() * middleRange));
+    }
+    const offsetArray = Array.from(offsets).sort((a, b) => a - b);
+
+    const { rows } = await workerDb.query(
+      `SELECT DISTINCT ON (row_index) data
+       FROM dataset_rows
+       WHERE dataset_id = $1 AND row_index = ANY($2::int[])
+       LIMIT $3`,
+      [datasetId, offsetArray, middleCount],
+    );
+
+    if (rows.length < middleCount) {
+      const remaining = middleCount - rows.length;
+      const { rows: fillRows } = await workerDb.query(
+        `SELECT data FROM dataset_rows
+         WHERE dataset_id = $1 AND row_index >= $2 AND row_index <= $3
+           AND row_index != ALL($4::int[])
+         ORDER BY row_index LIMIT $5`,
+        [datasetId, middleStart, middleEnd, offsetArray, remaining],
+      );
+      rows.push(...fillRows);
+    }
+
+    return rows;
+  } catch (err: any) {
+    workerLogger.warn({ error: err.message, datasetId },
+      '[ObjectPopulation] Random offset sampling failed, falling back to ORDER BY random()');
+    const { rows } = await workerDb.query(
+      `SELECT data FROM dataset_rows WHERE dataset_id = $1 ORDER BY random() LIMIT $2`,
+      [datasetId, middleCount],
+    );
+    return rows;
+  }
 }
 
 async function readAllRows(datasetId: string, maxRows: number): Promise<Record<string, any>[]> {
@@ -1365,143 +1441,291 @@ async function saveLinksWithPending(
 ): Promise<{ created: number; pending: number }> {
   let created = 0;
   let pending = 0;
+
+  if (proposed.length === 0) return { created, pending };
+
   const proposedLookup = buildProposedObjectLookup(proposedObjects);
+
+  // ── Phase A: Batch-resolve all source objects (1 query) ────────────────
+  const sourceKeys = new Set<string>();
+  const allTargetKeys = new Set<string>();
+  const targetTypeNames = new Set<string>();
+
+  for (const link of proposed) {
+    if (!link.sourceName || !link.targetName) continue;
+    const srcKey = generatePrimaryKey(link.sourceName);
+    if (srcKey) sourceKeys.add(srcKey);
+    const tgtKey = generatePrimaryKey(link.targetName);
+    if (tgtKey) allTargetKeys.add(tgtKey);
+    if (link.targetType) targetTypeNames.add(link.targetType.toLowerCase());
+  }
+
+  const sourceObjectMap = new Map<string, string>();
+  if (sourceKeys.size > 0) {
+    const { rows: srcRows } = await workerDb.query(
+      `SELECT id, primary_key FROM objects
+       WHERE object_type_id = $1 AND user_id = $2
+         AND primary_key = ANY($3::text[]) AND status = 'active'`,
+      [objectTypeId, userId, Array.from(sourceKeys)],
+    );
+    for (const r of srcRows) sourceObjectMap.set(r.primary_key, r.id);
+  }
+
+  // ── Phase B: Batch-resolve all target type IDs ─────────────────────────
+  const targetTypeMap = new Map<string, string>();
+  targetTypeMap.set(schema.name.toLowerCase(), objectTypeId);
+  for (const ct of crossTypes) targetTypeMap.set(ct.name.toLowerCase(), ct.id);
+
+  const unknownTypes = Array.from(targetTypeNames).filter(n => !targetTypeMap.has(n));
+  if (unknownTypes.length > 0) {
+    const { rows: ttRows } = await workerDb.query(
+      `SELECT id, lower(name) as lname FROM object_types
+       WHERE lower(name) = ANY($1::text[]) AND user_id = $2 AND status = 'active'`,
+      [unknownTypes, userId],
+    );
+    for (const r of ttRows) targetTypeMap.set(r.lname, r.id);
+  }
+
+  // ── Phase C: Batch-resolve all target objects (1 query per type) ───────
+  const targetObjectMap = new Map<string, string>();
+  const keysByType = new Map<string, string[]>();
+
+  for (const link of proposed) {
+    if (!link.targetName || !link.targetType) continue;
+    const typeId = targetTypeMap.get(link.targetType.toLowerCase());
+    if (!typeId) continue;
+    const tgtKey = generatePrimaryKey(link.targetName);
+    if (!tgtKey) continue;
+    if (!keysByType.has(typeId)) keysByType.set(typeId, []);
+    keysByType.get(typeId)!.push(tgtKey);
+  }
+
+  for (const [typeId, keys] of keysByType) {
+    const uniqueKeys = [...new Set(keys)];
+    const { rows: tgtRows } = await workerDb.query(
+      `SELECT id, primary_key FROM objects
+       WHERE object_type_id = $1 AND user_id = $2
+         AND primary_key = ANY($3::text[]) AND status = 'active'`,
+      [typeId, userId, uniqueKeys],
+    );
+    for (const r of tgtRows) targetObjectMap.set(`${typeId}:${r.primary_key}`, r.id);
+  }
+
+  // ── Phase D: Classify links in-memory ──────────────────────────────────
+  interface ResolvedLink {
+    linkTypeId: string; sourceObjectId: string; targetObjectId: string; confidence: number;
+  }
+  interface UnresolvedLink {
+    link: ProposedLink; sourceObjectId: string; targetTypeId: string; targetObjectId: string;
+  }
+  interface PendingLinkData {
+    link: ProposedLink; sourceObjectId: string; targetTypeId: string | null; targetObjectId: string | null;
+  }
+
+  const resolved: ResolvedLink[] = [];
+  const unresolved: UnresolvedLink[] = [];
+  const pendingLinksData: PendingLinkData[] = [];
 
   for (const link of proposed) {
     if (!link.sourceName || !link.targetName) continue;
 
-    try {
-      const sourceKey = generatePrimaryKey(link.sourceName);
-      const { rows: srcRows } = await workerDb.query(
-        `SELECT id FROM objects WHERE object_type_id = $1 AND user_id = $2 AND primary_key = $3 AND status = 'active'`,
-        [objectTypeId, userId, sourceKey],
+    const sourceKey = generatePrimaryKey(link.sourceName);
+    if (!sourceKey) continue;
+    const sourceObjectId = sourceObjectMap.get(sourceKey);
+    if (!sourceObjectId) continue;
+
+    const targetTypeName = link.targetType || '';
+    const targetTypeId = targetTypeMap.get(targetTypeName.toLowerCase()) || null;
+
+    let targetObjectId: string | null = null;
+    if (targetTypeId) {
+      const targetKey = generatePrimaryKey(link.targetName);
+      if (targetKey) targetObjectId = targetObjectMap.get(`${targetTypeId}:${targetKey}`) || null;
+    }
+
+    if (targetObjectId && targetTypeId) {
+      const lt = schema.linkTypes.find(l =>
+        (l.name === link.linkTypeName || l.displayName.toLowerCase() === (link.linkTypeName || '').toLowerCase())
+        && ((l.sourceTypeId === objectTypeId && l.targetTypeId === targetTypeId) ||
+            (l.targetTypeId === objectTypeId && l.sourceTypeId === targetTypeId))
       );
-      if (srcRows.length === 0) continue;
-      const sourceObjectId = srcRows[0].id;
 
-      const targetTypeName = link.targetType || '';
-      let targetTypeId: string | null = null;
-      let targetObjectId: string | null = null;
-
-      const isSameType = targetTypeName.toLowerCase() === schema.name.toLowerCase();
-      if (isSameType) {
-        targetTypeId = objectTypeId;
-      } else {
-        const ct = crossTypes.find(c => c.name.toLowerCase() === targetTypeName.toLowerCase());
-        if (ct) {
-          targetTypeId = ct.id;
-        } else {
-          const { rows: ttRows } = await workerDb.query(
-            `SELECT id FROM object_types WHERE lower(name) = lower($1) AND user_id = $2 AND status = 'active'`,
-            [targetTypeName, userId],
-          );
-          if (ttRows.length > 0) targetTypeId = ttRows[0].id;
-        }
+      if (lt) {
+        const sObjId = lt.sourceTypeId === objectTypeId ? sourceObjectId : targetObjectId;
+        const tObjId = lt.sourceTypeId === objectTypeId ? targetObjectId : sourceObjectId;
+        resolved.push({ linkTypeId: lt.id, sourceObjectId: sObjId, targetObjectId: tObjId, confidence: link.confidence });
+        continue;
       }
 
-      if (targetTypeId) {
-        const targetKey = generatePrimaryKey(link.targetName);
-        const { rows: tgtRows } = await workerDb.query(
-          `SELECT id FROM objects WHERE object_type_id = $1 AND user_id = $2 AND primary_key = $3 AND status = 'active'`,
-          [targetTypeId, userId, targetKey],
-        );
-        if (tgtRows.length > 0) targetObjectId = tgtRows[0].id;
-      }
-
-      if (targetObjectId && targetTypeId) {
-        const lt = schema.linkTypes.find(l =>
-          (l.name === link.linkTypeName || l.displayName.toLowerCase() === (link.linkTypeName || '').toLowerCase())
-          && ((l.sourceTypeId === objectTypeId && l.targetTypeId === targetTypeId) ||
-              (l.targetTypeId === objectTypeId && l.sourceTypeId === targetTypeId))
-        );
-
-        if (lt) {
-          const sObjId = lt.sourceTypeId === objectTypeId ? sourceObjectId : targetObjectId;
-          const tObjId = lt.sourceTypeId === objectTypeId ? targetObjectId : sourceObjectId;
-          const { rowCount } = await workerDb.query(
-            `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
-             VALUES ($1, $2, $3, $4, $5, 'ai') ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
-            [lt.id, sObjId, tObjId, userId, link.confidence],
-          );
-          if (rowCount && rowCount > 0) created++;
-          continue;
-        }
-
-        const relaxedLt = schema.linkTypes.find(l =>
-          (l.sourceTypeId === objectTypeId && l.targetTypeId === targetTypeId) ||
-          (l.targetTypeId === objectTypeId && l.sourceTypeId === targetTypeId)
-        );
-        if (relaxedLt) {
-          const sObjId = relaxedLt.sourceTypeId === objectTypeId ? sourceObjectId : targetObjectId;
-          const tObjId = relaxedLt.sourceTypeId === objectTypeId ? targetObjectId : sourceObjectId;
-          const { rowCount } = await workerDb.query(
-            `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
-             VALUES ($1, $2, $3, $4, $5, 'ai') ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
-            [relaxedLt.id, sObjId, tObjId, userId, link.confidence],
-          );
-          if (rowCount && rowCount > 0) created++;
-          continue;
-        }
-
-        // Auto-create link type
-        const relName = (link.relationship || 'related_to').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-        try {
-          const { rows: existLt } = await workerDb.query(
-            `SELECT id FROM link_types WHERE user_id = $1 AND lower(name) = lower($2) AND source_type_id = $3 AND target_type_id = $4 LIMIT 1`,
-            [userId, relName, objectTypeId, targetTypeId],
-          );
-          let autoLinkTypeId: string;
-          if (existLt.length > 0) {
-            autoLinkTypeId = existLt[0].id;
-          } else {
-            const { rows: ins } = await workerDb.query(
-              `INSERT INTO link_types (user_id, name, display_name, source_type_id, target_type_id, cardinality, auto_detected, status)
-               VALUES ($1, $2, $3, $4, $5, 'many_to_one', true, 'active') RETURNING id`,
-              [userId, relName, `${schema.name} ${link.relationship || 'related_to'} ${targetTypeName}`, objectTypeId, targetTypeId],
-            );
-            autoLinkTypeId = ins[0].id;
-          }
-          const { rowCount } = await workerDb.query(
-            `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
-             VALUES ($1, $2, $3, $4, $5, 'ai') ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
-            [autoLinkTypeId, sourceObjectId, targetObjectId, userId, link.confidence],
-          );
-          if (rowCount && rowCount > 0) created++;
-          continue;
-        } catch { /* fall to pending */ }
-      }
-
-      // ── Pending link ──
-      const proposedTarget = proposedLookup.get(link.targetName.toLowerCase().trim());
-      const targetProperties = proposedTarget?.properties || {};
-      const targetConfidence = proposedTarget?.confidence || link.confidence;
-      const targetLinks = findRelatedLinks(link.targetName, proposed);
-
-      await workerDb.query(
-        `INSERT INTO object_pending_links (
-           source_object_id, source_type_id, target_type_name, target_object_name,
-           target_type_id, target_object_id, relationship, confidence,
-           source_context, ai_reasoning, user_id, extraction_id, source_dataset_ids,
-           target_properties, target_links, target_confidence
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-        [
-          sourceObjectId, objectTypeId, targetTypeName, link.targetName,
-          targetTypeId, targetObjectId,
-          link.relationship || link.linkTypeName || 'related_to', link.confidence,
-          link.sourceContext || '',
-          `AI detected relationship between ${link.sourceName} (${schema.name}) and ${link.targetName} (${targetTypeName})`,
-          userId, extractionId, datasetIds,
-          JSON.stringify(targetProperties), JSON.stringify(targetLinks), targetConfidence,
-        ],
+      const relaxedLt = schema.linkTypes.find(l =>
+        (l.sourceTypeId === objectTypeId && l.targetTypeId === targetTypeId) ||
+        (l.targetTypeId === objectTypeId && l.sourceTypeId === targetTypeId)
       );
-      pending++;
 
-    } catch (err: any) {
-      errors.push(`Failed to link "${link.sourceName}" → "${link.targetName}": ${err.message}`);
+      if (relaxedLt) {
+        const sObjId = relaxedLt.sourceTypeId === objectTypeId ? sourceObjectId : targetObjectId;
+        const tObjId = relaxedLt.sourceTypeId === objectTypeId ? targetObjectId : sourceObjectId;
+        resolved.push({ linkTypeId: relaxedLt.id, sourceObjectId: sObjId, targetObjectId: tObjId, confidence: link.confidence });
+        continue;
+      }
+
+      unresolved.push({ link, sourceObjectId, targetTypeId, targetObjectId });
+    } else {
+      pendingLinksData.push({ link, sourceObjectId, targetTypeId, targetObjectId });
     }
   }
 
-  workerLogger.info({ created, pending }, '🔗 [ObjectPopulation] Links saved');
+  // ── Phase E: Batch INSERT resolved links ───────────────────────────────
+  if (resolved.length > 0) {
+    const BATCH_SIZE = 100;
+    for (let i = 0; i < resolved.length; i += BATCH_SIZE) {
+      const batch = resolved.slice(i, i + BATCH_SIZE);
+      const values: any[] = [];
+      const placeholders: string[] = [];
+      let paramIdx = 1;
+
+      for (const rl of batch) {
+        placeholders.push(`($${paramIdx}, $${paramIdx + 1}, $${paramIdx + 2}, $${paramIdx + 3}, $${paramIdx + 4}, 'ai')`);
+        values.push(rl.linkTypeId, rl.sourceObjectId, rl.targetObjectId, userId, rl.confidence);
+        paramIdx += 5;
+      }
+
+      try {
+        const { rowCount } = await workerDb.query(
+          `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
+           VALUES ${placeholders.join(', ')}
+           ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
+          values,
+        );
+        created += rowCount || 0;
+      } catch (err: any) {
+        for (const rl of batch) {
+          try {
+            const { rowCount } = await workerDb.query(
+              `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
+               VALUES ($1, $2, $3, $4, $5, 'ai') ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
+              [rl.linkTypeId, rl.sourceObjectId, rl.targetObjectId, userId, rl.confidence],
+            );
+            if (rowCount && rowCount > 0) created++;
+          } catch (innerErr: any) {
+            errors.push(`Failed to insert link: ${innerErr.message}`);
+          }
+        }
+      }
+    }
+  }
+
+  // ── Phase F: Auto-create link types for unresolved (individual — rare) ─
+  for (const ur of unresolved) {
+    try {
+      const relName = (ur.link.relationship || 'related_to').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+      const targetTypeName = ur.link.targetType || '';
+
+      const { rows: existLt } = await workerDb.query(
+        `SELECT id FROM link_types WHERE user_id = $1 AND lower(name) = lower($2) AND source_type_id = $3 AND target_type_id = $4 LIMIT 1`,
+        [userId, relName, objectTypeId, ur.targetTypeId],
+      );
+
+      let autoLinkTypeId: string;
+      if (existLt.length > 0) {
+        autoLinkTypeId = existLt[0].id;
+      } else {
+        const { rows: ins } = await workerDb.query(
+          `INSERT INTO link_types (user_id, name, display_name, source_type_id, target_type_id, cardinality, auto_detected, status)
+           VALUES ($1, $2, $3, $4, $5, 'many_to_one', true, 'active') RETURNING id`,
+          [userId, relName, `${schema.name} ${ur.link.relationship || 'related_to'} ${targetTypeName}`, objectTypeId, ur.targetTypeId],
+        );
+        autoLinkTypeId = ins[0].id;
+      }
+
+      const { rowCount } = await workerDb.query(
+        `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
+         VALUES ($1, $2, $3, $4, $5, 'ai') ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
+        [autoLinkTypeId, ur.sourceObjectId, ur.targetObjectId, userId, ur.link.confidence],
+      );
+      if (rowCount && rowCount > 0) created++;
+    } catch (err: any) {
+      errors.push(`Failed to auto-create link "${ur.link.sourceName}" → "${ur.link.targetName}": ${err.message}`);
+    }
+  }
+
+  // ── Phase G: Batch INSERT pending links ────────────────────────────────
+  if (pendingLinksData.length > 0) {
+    const BATCH_SIZE = 50;
+    for (let i = 0; i < pendingLinksData.length; i += BATCH_SIZE) {
+      const batch = pendingLinksData.slice(i, i + BATCH_SIZE);
+      const values: any[] = [];
+      const placeholders: string[] = [];
+      let paramIdx = 1;
+
+      for (const pl of batch) {
+        const proposedTarget = proposedLookup.get(pl.link.targetName.toLowerCase().trim());
+        const targetProperties = proposedTarget?.properties || {};
+        const targetConfidence = proposedTarget?.confidence || pl.link.confidence;
+        const targetRelatedLinks = findRelatedLinks(pl.link.targetName, proposed);
+        const targetTypeName = pl.link.targetType || '';
+
+        placeholders.push(`($${paramIdx},$${paramIdx+1},$${paramIdx+2},$${paramIdx+3},$${paramIdx+4},$${paramIdx+5},$${paramIdx+6},$${paramIdx+7},$${paramIdx+8},$${paramIdx+9},$${paramIdx+10},$${paramIdx+11},$${paramIdx+12},$${paramIdx+13},$${paramIdx+14},$${paramIdx+15})`);
+        values.push(
+          pl.sourceObjectId, objectTypeId, targetTypeName, pl.link.targetName,
+          pl.targetTypeId, pl.targetObjectId,
+          pl.link.relationship || pl.link.linkTypeName || 'related_to', pl.link.confidence,
+          pl.link.sourceContext || '',
+          `AI detected relationship between ${pl.link.sourceName} (${schema.name}) and ${pl.link.targetName} (${targetTypeName})`,
+          userId, extractionId, datasetIds,
+          JSON.stringify(targetProperties), JSON.stringify(targetRelatedLinks), targetConfidence,
+        );
+        paramIdx += 16;
+      }
+
+      try {
+        await workerDb.query(
+          `INSERT INTO object_pending_links (
+             source_object_id, source_type_id, target_type_name, target_object_name,
+             target_type_id, target_object_id, relationship, confidence,
+             source_context, ai_reasoning, user_id, extraction_id, source_dataset_ids,
+             target_properties, target_links, target_confidence
+           ) VALUES ${placeholders.join(', ')}`,
+          values,
+        );
+        pending += batch.length;
+      } catch (err: any) {
+        for (const pl of batch) {
+          try {
+            const proposedTarget = proposedLookup.get(pl.link.targetName.toLowerCase().trim());
+            const targetProperties = proposedTarget?.properties || {};
+            const targetConfidence = proposedTarget?.confidence || pl.link.confidence;
+            const targetRelatedLinks = findRelatedLinks(pl.link.targetName, proposed);
+            const targetTypeName = pl.link.targetType || '';
+
+            await workerDb.query(
+              `INSERT INTO object_pending_links (
+                 source_object_id, source_type_id, target_type_name, target_object_name,
+                 target_type_id, target_object_id, relationship, confidence,
+                 source_context, ai_reasoning, user_id, extraction_id, source_dataset_ids,
+                 target_properties, target_links, target_confidence
+               ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+              [
+                pl.sourceObjectId, objectTypeId, targetTypeName, pl.link.targetName,
+                pl.targetTypeId, pl.targetObjectId,
+                pl.link.relationship || pl.link.linkTypeName || 'related_to', pl.link.confidence,
+                pl.link.sourceContext || '',
+                `AI detected relationship between ${pl.link.sourceName} (${schema.name}) and ${pl.link.targetName} (${targetTypeName})`,
+                userId, extractionId, datasetIds,
+                JSON.stringify(targetProperties), JSON.stringify(targetRelatedLinks), targetConfidence,
+              ],
+            );
+            pending++;
+          } catch (innerErr: any) {
+            errors.push(`Failed to create pending link "${pl.link.sourceName}" → "${pl.link.targetName}": ${innerErr.message}`);
+          }
+        }
+      }
+    }
+  }
+
+  workerLogger.info({ created, pending, resolved: resolved.length, autoCreated: unresolved.length },
+    '🔗 [ObjectPopulation] Links saved (batch v4.1)');
   return { created, pending };
 }
 
@@ -1540,56 +1764,165 @@ async function resolveIncomingPendingLinks(
       if (!objectsByKey.has(obj.primary_key)) objectsByKey.set(obj.primary_key, { id: obj.id, name: obj.name });
     }
 
+    // ── v4.1: Batch-resolve link types (1 query instead of N) ────────────
+    const sourceTypeIds = new Set<string>();
     for (const pl of pendingRows) {
-      try {
-        const targetKey = generatePrimaryKey(pl.target_object_name);
-        const match = targetKey ? objectsByKey.get(targetKey) : null;
-        if (!match) continue;
+      sourceTypeIds.add(pl.source_type_id || currentTypeId);
+    }
 
-        let linkTypeId: string | null = null;
-        const { rows: existingLts } = await workerDb.query(
-          `SELECT id FROM link_types
-           WHERE user_id = $1 AND ((source_type_id = $2 AND target_type_id = $3) OR (source_type_id = $3 AND target_type_id = $2)) AND status = 'active'
-           LIMIT 1`,
-          [userId, pl.source_type_id || currentTypeId, currentTypeId],
+    const linkTypeMap = new Map<string, string>();
+    if (sourceTypeIds.size > 0) {
+      const { rows: ltRows } = await workerDb.query(
+        `SELECT id, source_type_id, target_type_id FROM link_types
+         WHERE user_id = $1 AND status = 'active'
+           AND (
+             (source_type_id = ANY($2::uuid[]) AND target_type_id = $3)
+             OR (target_type_id = ANY($2::uuid[]) AND source_type_id = $3)
+           )`,
+        [userId, Array.from(sourceTypeIds), currentTypeId],
+      );
+      for (const lt of ltRows) {
+        linkTypeMap.set(`${lt.source_type_id}:${lt.target_type_id}`, lt.id);
+        linkTypeMap.set(`${lt.target_type_id}:${lt.source_type_id}`, lt.id);
+      }
+    }
+
+    // ── Classify and collect ─────────────────────────────────────────────
+    interface ResolvedPendingLink {
+      pendingId: string; linkTypeId: string; sourceObjectId: string;
+      targetObjectId: string; confidence: number;
+    }
+
+    const resolvedLinks: ResolvedPendingLink[] = [];
+    const needsNewLinkType: Array<{ pl: any; match: { id: string; name: string } }> = [];
+
+    for (const pl of pendingRows) {
+      const targetKey = generatePrimaryKey(pl.target_object_name);
+      const match = targetKey ? objectsByKey.get(targetKey) : null;
+      if (!match) continue;
+
+      const sourceTypeId = pl.source_type_id || currentTypeId;
+      const linkTypeId = linkTypeMap.get(`${sourceTypeId}:${currentTypeId}`)
+        || linkTypeMap.get(`${currentTypeId}:${sourceTypeId}`) || null;
+
+      if (linkTypeId) {
+        resolvedLinks.push({
+          pendingId: pl.id, linkTypeId, sourceObjectId: pl.source_object_id,
+          targetObjectId: match.id, confidence: pl.confidence || 0.8,
+        });
+      } else {
+        needsNewLinkType.push({ pl, match });
+      }
+    }
+
+    // Handle links needing new link types (individual — rare)
+    for (const { pl, match } of needsNewLinkType) {
+      try {
+        const relName = (pl.relationship || 'related_to').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+        const sourceTypeId = pl.source_type_id || currentTypeId;
+
+        const { rows: existByName } = await workerDb.query(
+          `SELECT id FROM link_types WHERE user_id = $1 AND lower(name) = lower($2) AND source_type_id = $3 AND target_type_id = $4 LIMIT 1`,
+          [userId, relName, sourceTypeId, currentTypeId],
         );
 
-        if (existingLts.length > 0) {
-          linkTypeId = existingLts[0].id;
+        let newLinkTypeId: string | null = null;
+        if (existByName.length > 0) {
+          newLinkTypeId = existByName[0].id;
         } else {
-          const relName = (pl.relationship || 'related_to').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-          const sourceTypeId = pl.source_type_id || currentTypeId;
-          const { rows: existByName } = await workerDb.query(
-            `SELECT id FROM link_types WHERE user_id = $1 AND lower(name) = lower($2) AND source_type_id = $3 AND target_type_id = $4 LIMIT 1`,
-            [userId, relName, sourceTypeId, currentTypeId],
+          const { rows: newLt } = await workerDb.query(
+            `INSERT INTO link_types (user_id, name, display_name, source_type_id, target_type_id, cardinality, auto_detected, status)
+             VALUES ($1, $2, $3, $4, $5, 'many_to_one', true, 'active') RETURNING id`,
+            [userId, relName, pl.relationship || 'related_to', sourceTypeId, currentTypeId],
           );
-          if (existByName.length > 0) {
-            linkTypeId = existByName[0].id;
-          } else {
-            const { rows: newLt } = await workerDb.query(
-              `INSERT INTO link_types (user_id, name, display_name, source_type_id, target_type_id, cardinality, auto_detected, status)
-               VALUES ($1, $2, $3, $4, $5, 'many_to_one', true, 'active') RETURNING id`,
-              [userId, relName, pl.relationship || 'related_to', sourceTypeId, currentTypeId],
-            );
-            if (newLt.length > 0) linkTypeId = newLt[0].id;
-          }
+          if (newLt.length > 0) newLinkTypeId = newLt[0].id;
         }
 
-        if (linkTypeId) {
+        if (newLinkTypeId) {
+          linkTypeMap.set(`${sourceTypeId}:${currentTypeId}`, newLinkTypeId);
+          resolvedLinks.push({
+            pendingId: pl.id, linkTypeId: newLinkTypeId, sourceObjectId: pl.source_object_id,
+            targetObjectId: match.id, confidence: pl.confidence || 0.8,
+          });
+        }
+      } catch (err: any) {
+        errors.push(`Failed to auto-create link type for pending ${pl.id}: ${err.message}`);
+      }
+    }
+
+    // ── v4.1: Batch INSERT object_links ──────────────────────────────────
+    if (resolvedLinks.length > 0) {
+      const BATCH_SIZE = 100;
+      for (let i = 0; i < resolvedLinks.length; i += BATCH_SIZE) {
+        const batch = resolvedLinks.slice(i, i + BATCH_SIZE);
+        const values: any[] = [];
+        const placeholders: string[] = [];
+        let paramIdx = 1;
+
+        for (const rl of batch) {
+          placeholders.push(`($${paramIdx}, $${paramIdx+1}, $${paramIdx+2}, $${paramIdx+3}, $${paramIdx+4}, 'auto-resolve')`);
+          values.push(rl.linkTypeId, rl.sourceObjectId, rl.targetObjectId, userId, rl.confidence);
+          paramIdx += 5;
+        }
+
+        try {
           await workerDb.query(
             `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
-             VALUES ($1, $2, $3, $4, $5, 'auto-resolve') ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
-            [linkTypeId, pl.source_object_id, match.id, userId, pl.confidence || 0.8],
+             VALUES ${placeholders.join(', ')}
+             ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
+            values,
           );
+        } catch (err: any) {
+          for (const rl of batch) {
+            try {
+              await workerDb.query(
+                `INSERT INTO object_links (link_type_id, source_object_id, target_object_id, user_id, confidence, created_by)
+                 VALUES ($1, $2, $3, $4, $5, 'auto-resolve') ON CONFLICT (link_type_id, source_object_id, target_object_id) DO NOTHING`,
+                [rl.linkTypeId, rl.sourceObjectId, rl.targetObjectId, userId, rl.confidence],
+              );
+            } catch (innerErr: any) {
+              errors.push(`Failed to insert resolved link: ${innerErr.message}`);
+            }
+          }
         }
+      }
 
+      // ── v4.1: Batch UPDATE pending link statuses ───────────────────────
+      const updateValues: any[] = [];
+      const updatePlaceholders: string[] = [];
+      let updateIdx = 1;
+
+      for (const rl of resolvedLinks) {
+        updatePlaceholders.push(`($${updateIdx}::uuid, $${updateIdx+1}::uuid, $${updateIdx+2}::uuid)`);
+        updateValues.push(rl.pendingId, currentTypeId, rl.targetObjectId);
+        updateIdx += 3;
+      }
+
+      try {
         await workerDb.query(
-          `UPDATE object_pending_links SET status = 'resolved', target_type_id = $1, target_object_id = $2, resolved_at = now(), resolved_by = 'auto' WHERE id = $3`,
-          [currentTypeId, match.id, pl.id],
+          `UPDATE object_pending_links AS opl
+           SET status = 'resolved',
+               target_type_id = v.target_type_id,
+               target_object_id = v.target_object_id,
+               resolved_at = now(),
+               resolved_by = 'auto'
+           FROM (VALUES ${updatePlaceholders.join(', ')}) AS v(pending_id, target_type_id, target_object_id)
+           WHERE opl.id = v.pending_id`,
+          updateValues,
         );
-        resolved++;
+        resolved = resolvedLinks.length;
       } catch (err: any) {
-        errors.push(`Failed to resolve pending link ${pl.id}: ${err.message}`);
+        for (const rl of resolvedLinks) {
+          try {
+            await workerDb.query(
+              `UPDATE object_pending_links SET status = 'resolved', target_type_id = $1, target_object_id = $2, resolved_at = now(), resolved_by = 'auto' WHERE id = $3`,
+              [currentTypeId, rl.targetObjectId, rl.pendingId],
+            );
+            resolved++;
+          } catch (innerErr: any) {
+            errors.push(`Failed to update pending link ${rl.pendingId}: ${innerErr.message}`);
+          }
+        }
       }
     }
   } catch (err: any) {
@@ -1621,7 +1954,7 @@ export function startObjectPopulationWorker(): Worker {
     workerLogger.error({ err }, '[ObjectPopulation] Worker error');
   });
 
-  workerLogger.info('🏭 [ObjectPopulation] Worker v4.0 started (batch + chunked)');
+  workerLogger.info('🏭 [ObjectPopulation] Worker v4.2 started (inference router)');
   return worker;
 }
 

@@ -94,6 +94,7 @@ const DEFAULTS = {
   SAMPLE_SIZE: 1000,
   QUALITY_THRESHOLD: 0.6,
   DIFFICULTY_DISTRIBUTION: { easy: 0.40, medium: 0.35, hard: 0.25 },
+  MIN_PAIRS: 10,             // OpenAI requires minimum 10 examples for fine-tuning
 };
 
 const QUEUE_NAME = 'studio-training-pairs';
@@ -518,6 +519,29 @@ async function processJob(job: Job<PairGenerationJobData>): Promise<PairGenerati
       allPairs = balancedPairs;
     } else {
       allPairs = allPairs.slice(0, perPurposeMax);
+    }
+
+    // ── Enforce minimum pair count (OpenAI requires ≥10 for fine-tuning) ──
+    if (allPairs.length < DEFAULTS.MIN_PAIRS && allPairs.length > 0) {
+      workerLogger.warn({
+        current: allPairs.length,
+        minimum: DEFAULTS.MIN_PAIRS,
+      }, `[PairGen] Below minimum (${allPairs.length}/${DEFAULTS.MIN_PAIRS}) — relaxing judge threshold to recover pairs`);
+
+      // Re-include pairs that were rejected by the judge but are above a lower threshold
+      if (pipeConfig.judge.enabled && expandedPairs.length > allPairs.length) {
+        const relaxedThreshold = Math.max(pipeConfig.judge.threshold - 0.2, 0.3);
+        const recovered = expandedPairs
+          .filter(p => !allPairs.includes(p))
+          .filter(p => p.qualityScore >= relaxedThreshold)
+          .sort((a, b) => b.qualityScore - a.qualityScore)
+          .slice(0, DEFAULTS.MIN_PAIRS - allPairs.length);
+        if (recovered.length > 0) {
+          allPairs.push(...recovered);
+          workerLogger.info({ recovered: recovered.length, total: allPairs.length },
+            `[PairGen] Recovered ${recovered.length} pairs with relaxed threshold (${relaxedThreshold})`);
+        }
+      }
     }
 
     await job.updateProgress(90);
