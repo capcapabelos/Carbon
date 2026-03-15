@@ -243,7 +243,7 @@ export function useTwinGraph(o: {
       return new Set(rawN.map(n => n.nodeId));
     }
 
-    // Set = selective mode (user collapsed, then selectively expanding)
+    // Step 1: backbone + 1-hop neighbors of expanded nodes
     const s = new Set<string>();
     for (const n of rawN) {
       if (BACKBONE.has(n.label)) s.add(n.nodeId);
@@ -253,8 +253,21 @@ export function useTwinGraph(o: {
       const nb = adj.current.get(eid);
       if (nb) for (const x of nb) s.add(x);
     }
+
+    // Step 2: For visible Object instances, also show their LINKED_TO neighbors
+    // This enables cross-type object relationships to be visible
+    const objectIds = new Set<string>();
+    for (const id of s) {
+      const node = dMap.get(id);
+      if (node && node.label === 'Object') objectIds.add(id);
+    }
+    for (const objId of objectIds) {
+      const nb = adj.current.get(objId);
+      if (nb) for (const x of nb) s.add(x);
+    }
+
     return s;
-  }, [rawN, expanded]);
+  }, [rawN, expanded, dMap]);
 
   const filtIds = useMemo(() => {
     if (filters.size === 0) return visIds;

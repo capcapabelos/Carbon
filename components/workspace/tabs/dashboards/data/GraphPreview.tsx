@@ -41,7 +41,28 @@ export default function GraphPreview({ source, userId }: Props) {
   const nvlRef = useRef<NVLClass>(null);
   const { config, loaded } = useTwinViewConfig(userId);
 
-  // Real twin graph data
+  // Gate: don't init useTwinGraph until config is loaded (same as TwinTab)
+  if (!loaded) {
+    return (
+      <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, color: 'var(--ws-text-tertiary)', fontSize: 13, background: darkMode ? '#1a1a1e' : '#f8f9fa' }}>
+        <svg width="18" height="18" viewBox="0 0 18 18" style={{ animation: 'gpSpin 0.7s linear infinite' }}>
+          <circle cx="9" cy="9" r="7" fill="none" stroke={darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)'} strokeWidth="2" />
+          <circle cx="9" cy="9" r="7" fill="none" stroke="#c82d2d" strokeWidth="2" strokeDasharray="11 33" strokeLinecap="round" />
+        </svg>
+        Loading config…
+        <style>{`@keyframes gpSpin { to { transform: rotate(360deg); } }`}</style>
+      </div>
+    );
+  }
+
+  return <GraphPreviewInner source={source} userId={userId} config={config} darkMode={darkMode} />;
+}
+
+/** Inner component — only mounts after config is loaded, safe to call useTwinGraph */
+function GraphPreviewInner({ source, userId, config, darkMode }: Props & { config: any; darkMode: boolean }) {
+  const nvlRef = useRef<NVLClass>(null);
+
+  // Real twin graph data — safe to call, config is guaranteed loaded
   const graph = useTwinGraph({
     userId,
     isDark: darkMode,
@@ -49,9 +70,59 @@ export default function GraphPreview({ source, userId }: Props) {
   });
 
   const {
-    visibleNodes, visibleRels, dataMap, edgeDataMap, meta,
-    isLoading, error,
+    visibleNodes: allVisibleNodes, visibleRels, dataMap, edgeDataMap, meta,
+    isLoading, error, setShowCaptions,
   } = graph;
+
+  // Filter to connected component reachable from backbone (User/ObjectType)
+  // This removes orphan Segments with SEGMENT_CORRELATION edges between them
+  const visibleNodes = useMemo(() => {
+    if (allVisibleNodes.length === 0 || visibleRels.length === 0) return allVisibleNodes;
+
+    // Build adjacency from rels
+    const adjMap = new Map<string, Set<string>>();
+    for (const rel of visibleRels) {
+      if (!adjMap.has(rel.from)) adjMap.set(rel.from, new Set());
+      if (!adjMap.has(rel.to)) adjMap.set(rel.to, new Set());
+      adjMap.get(rel.from)!.add(rel.to);
+      adjMap.get(rel.to)!.add(rel.from);
+    }
+
+    // BFS from backbone nodes (User, ObjectType)
+    const backboneLabels = new Set(['User', 'ObjectType']);
+    const reachable = new Set<string>();
+    const queue: string[] = [];
+
+    for (const n of allVisibleNodes) {
+      const data = dataMap.get(n.id);
+      if (data && backboneLabels.has(data.label)) {
+        reachable.add(n.id);
+        queue.push(n.id);
+      }
+    }
+
+    // Fallback: if dataMap isn't ready or no backbone found, show all connected nodes
+    if (queue.length === 0) {
+      const connected = new Set<string>();
+      for (const rel of visibleRels) { connected.add(rel.from); connected.add(rel.to); }
+      return allVisibleNodes.filter(n => connected.has(n.id));
+    }
+
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      const neighbors = adjMap.get(current);
+      if (neighbors) {
+        for (const nb of neighbors) {
+          if (!reachable.has(nb)) {
+            reachable.add(nb);
+            queue.push(nb);
+          }
+        }
+      }
+    }
+
+    return allVisibleNodes.filter(n => reachable.has(n.id));
+  }, [allVisibleNodes, visibleRels, dataMap]);
 
   // ── Node selection → properties panel ──
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -104,11 +175,11 @@ export default function GraphPreview({ source, userId }: Props) {
     onCanvasRightClick: () => {},
     onDrag: () => {},
     onPan: true,
-    onZoom: true,
+    onZoom: (z: number) => setShowCaptions(z >= 0.9),
   }), []);
 
   // ── Loading ──
-  if (!loaded || isLoading) {
+  if (isLoading) {
     return (
       <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, color: 'var(--ws-text-tertiary)', fontSize: 13, background: darkMode ? '#1a1a1e' : '#f8f9fa' }}>
         <svg width="18" height="18" viewBox="0 0 18 18" style={{ animation: 'gpSpin 0.7s linear infinite' }}>
@@ -149,9 +220,9 @@ export default function GraphPreview({ source, userId }: Props) {
 
   // ── Render ──
   return (
-    <div style={{ width: '100%', height: '100%', display: 'flex', position: 'relative', overflow: 'hidden' }}>
-      {/* NVL Canvas */}
-      <div style={{ flex: 1, position: 'relative', background: darkMode ? '#1a1a1e' : '#f8f9fa' }}>
+    <div style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden' }}>
+      {/* NVL Canvas — full size */}
+      <div style={{ width: '100%', height: '100%', background: darkMode ? '#1a1a1e' : '#f8f9fa' }}>
         <InteractiveNvlWrapper
           ref={nvlRef}
           nodes={visibleNodes}
@@ -161,27 +232,32 @@ export default function GraphPreview({ source, userId }: Props) {
           nvlCallbacks={nvlCallbacks}
           mouseEventCallbacks={mouseCallbacks}
         />
-
-        {/* Stats overlay */}
-        <div style={{
-          position: 'absolute', bottom: 8, left: 12,
-          fontSize: 10, color: darkMode ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.3)',
-          display: 'flex', gap: 10, pointerEvents: 'none',
-        }}>
-          <span>{visibleNodes.length}/{meta.nodeCount} nodes</span>
-          <span>{visibleRels.length} rels</span>
-        </div>
       </div>
 
-      {/* ── Properties panel (on node click) ── */}
+      {/* Stats overlay — bottom left */}
+      <div style={{
+        position: 'absolute', bottom: 8, left: 12,
+        fontSize: 10, color: darkMode ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.3)',
+        display: 'flex', gap: 10, pointerEvents: 'none',
+      }}>
+        <span>{visibleNodes.length}/{meta.nodeCount} nodes</span>
+        <span>{visibleRels.length} rels</span>
+      </div>
+
+      {/* ── Properties panel — floating overlay top-left (like screenshot) ── */}
       {selectedNodeData && (
         <div style={{
-          width: 280, flexShrink: 0, borderLeft: `1px solid ${darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)'}`,
+          position: 'absolute', top: 12, left: 12,
+          width: 320, maxHeight: 'calc(100% - 40px)',
           background: darkMode ? '#232326' : '#fff',
+          borderRadius: 8,
+          border: `1px solid ${darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)'}`,
+          boxShadow: darkMode ? '0 8px 32px rgba(0,0,0,0.5)' : '0 8px 32px rgba(0,0,0,0.12)',
           display: 'flex', flexDirection: 'column', overflow: 'hidden',
+          zIndex: 10,
           animation: 'gpSlideIn 0.15s ease',
         }}>
-          <style>{`@keyframes gpSlideIn { from { transform: translateX(12px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }`}</style>
+          <style>{`@keyframes gpSlideIn { from { transform: translateY(-8px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }`}</style>
 
           {/* Header */}
           <div style={{ padding: '12px 14px', borderBottom: `1px solid ${darkMode ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)'}`, display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>

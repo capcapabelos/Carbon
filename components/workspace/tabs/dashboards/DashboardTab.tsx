@@ -30,6 +30,7 @@ import { useWorkspace } from '../../WorkspaceShell';
 import styles from './dashboards.module.css';
 import { DataSourcePanel, type AttachedSource, type SourceField } from './data';
 import GraphPreview from './data/GraphPreview';
+import ProjectLocationPicker from '../projects/ProjectLocationPicker';
 
 // ============================================================================
 // TYPES
@@ -48,26 +49,100 @@ interface DashboardWidget {
   type: WidgetType;
   title: string;
   config: Record<string, any>;
-  w: number; // grid columns
-  h: number; // grid rows
-  sourceId?: string;           // attached data source id
-  fieldX?: string;             // x-axis / category field key
-  fieldY?: string;             // y-axis / measure field key
-  aggregation?: string;        // Sum | Avg | Count | Min | Max
+  w: number;
+  h: number;
+  sourceId?: string;
+  fieldX?: string;
+  fieldY?: string;
+  aggregation?: string;
 }
 
 interface Dashboard {
   id: string;
+  fileId?: string;            // project_files UUID — null for unsaved
+  projectId?: string;         // user_projects UUID
   name: string;
   description: string;
   status: 'draft' | 'published' | 'archived';
   widgets: DashboardWidget[];
-  attachedSources: AttachedSource[];   // persisted data bindings
-  layout: string; // '2x2' | '3col' | '1col' | 'freeform'
+  attachedSources: AttachedSource[];
+  dismissedNodeIds: string[]; // twin graph nodes dismissed for this dashboard only
+  layout: string;
   createdAt: string;
   updatedAt: string;
   starred: boolean;
   tags: string[];
+}
+
+// ============================================================================
+// PERSISTENCE — save/load dashboards to project_files
+// ============================================================================
+
+async function saveDashboardToDb(userId: string, dash: Dashboard, parentId?: string | null): Promise<string | null> {
+  const metadata = {
+    description: dash.description,
+    status: dash.status,
+    widgets: dash.widgets,
+    attachedSources: dash.attachedSources,
+    dismissedNodeIds: dash.dismissedNodeIds || [],
+    layout: dash.layout,
+    tags: dash.tags,
+    starred: dash.starred,
+    origin: 'dashboard_builder',
+  };
+
+  if (dash.fileId) {
+    // Update existing — PUT expects { userId, id, type, updates }
+    const resp = await fetch('/api/projects', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, id: dash.fileId, type: 'file', updates: { name: dash.name, metadata } }),
+    });
+    return resp.ok ? dash.fileId : null;
+  } else {
+    // Create new
+    if (!dash.projectId) return null;
+    const resp = await fetch('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId, projectId: dash.projectId,
+        parentId: parentId || null,
+        name: dash.name, fileType: 'dashboard',
+        metadata,
+      }),
+    });
+    if (resp.ok) {
+      const data = await resp.json();
+      return data.file?.id || null;
+    }
+    return null;
+  }
+}
+
+async function loadDashboardsFromDb(userId: string): Promise<Dashboard[]> {
+  try {
+    // Fetch all dashboard files across all projects
+    const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=dashboards`);
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return (data.items || []).map((f: any) => ({
+      id: f.id,
+      fileId: f.id,
+      projectId: f.project_id,
+      name: f.name,
+      description: f.metadata?.description || '',
+      status: f.metadata?.status || 'draft',
+      widgets: f.metadata?.widgets || [],
+      attachedSources: f.metadata?.attachedSources || [],
+      dismissedNodeIds: f.metadata?.dismissedNodeIds || [],
+      layout: f.metadata?.layout || '2x2',
+      createdAt: f.created_at,
+      updatedAt: f.updated_at,
+      starred: f.metadata?.starred || false,
+      tags: f.metadata?.tags || [],
+    }));
+  } catch { return []; }
 }
 
 // ============================================================================
@@ -120,6 +195,7 @@ const TEMPLATES: Dashboard[] = [
     status: 'published', starred: false, tags: ['template'],
     layout: '3col', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     attachedSources: [],
+      dismissedNodeIds: [],
     widgets: [
       { id: 'w1', type: 'kpi', title: 'Total Revenue', config: { value: '$2.4M', delta: '+12.5%', deltaDir: 'up' }, w: 1, h: 1 },
       { id: 'w2', type: 'kpi', title: 'Active Users', config: { value: '84,293', delta: '+5.2%', deltaDir: 'up' }, w: 1, h: 1 },
@@ -133,6 +209,7 @@ const TEMPLATES: Dashboard[] = [
     status: 'published', starred: false, tags: ['template'],
     layout: '2x2', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     attachedSources: [],
+      dismissedNodeIds: [],
     widgets: [
       { id: 'w1', type: 'kpi', title: 'Pipeline Uptime', config: { value: '99.7%', delta: '+0.2%', deltaDir: 'up' }, w: 1, h: 1 },
       { id: 'w2', type: 'kpi', title: 'Avg Latency', config: { value: '142ms', delta: '-18ms', deltaDir: 'down' }, w: 1, h: 1 },
@@ -145,6 +222,7 @@ const TEMPLATES: Dashboard[] = [
     status: 'published', starred: false, tags: ['template'],
     layout: '3col', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     attachedSources: [],
+      dismissedNodeIds: [],
     widgets: [
       { id: 'w1', type: 'donut', title: 'Object Distribution', config: { color: '#2d72d2' }, w: 1, h: 1 },
       { id: 'w2', type: 'scatter', title: 'Correlation Matrix', config: { color: '#f59e0b' }, w: 2, h: 1 },
@@ -157,6 +235,7 @@ const TEMPLATES: Dashboard[] = [
     status: 'draft', starred: false, tags: ['template'],
     layout: '2x2', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     attachedSources: [],
+      dismissedNodeIds: [],
     widgets: [],
   },
 ];
@@ -402,9 +481,226 @@ function SourceCategoryIcon({ type, size = 16 }: { type: string; size?: number }
     case 'objects': return <svg style={s} viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="5" fill="#06B6D4" fillOpacity=".15" stroke="#06B6D4" strokeWidth="1.4" /><circle cx="9" cy="9" r="2" fill="#06B6D4" /></svg>;
     case 'link_type': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="#7c3aed" strokeWidth="1.4"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>;
     case 'knowledge': return <svg style={{ ...s, color: '#d4a82a' }} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
-    case 'twin_graph': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="#c82d2d" strokeWidth="1.4"><circle cx="9" cy="9" r="6" /><circle cx="9" cy="9" r="2" fill="#c82d2d" fillOpacity=".15" /></svg>;
+    case 'twin_graph': return <img src="/icons/twin.png" alt="Twin" width={size} height={size} style={{ objectFit: 'contain' }} draggable={false} />;
     default: return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="1.4"><rect x="3" y="3" width="12" height="12" rx="2" /></svg>;
   }
+}
+
+// ============================================================================
+// KNOWLEDGE SIDEBAR FOLDER — expandable in the data tab sidebar
+// ============================================================================
+
+function KnowledgeSidebarFolder({ src, previewSourceId, userId, onSelect, onSelectSnippet, onDetach }: {
+  src: AttachedSource; previewSourceId: string | null; userId: string;
+  onSelect: (id: string) => void; onSelectSnippet: (snippet: any) => void; onDetach: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [snippets, setSnippets] = useState<any[]>([]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    if (!expanded || loaded || !userId) return;
+    (async () => {
+      try {
+        const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=knowledge&parentId=${src.id}`);
+        if (resp.ok) {
+          const data = await resp.json();
+          setSnippets((data.items || []).filter((i: any) => i.type === 'knowledge'));
+        }
+      } catch {}
+      setLoaded(true);
+    })();
+  }, [expanded, loaded, userId, src.id]);
+
+  return (
+    <div>
+      <div
+        className={`${styles.dataSidebarItem} ${previewSourceId === src.id ? styles.dataSidebarItemActive : ''}`}
+        style={{ gap: 4 }}
+      >
+        <button
+          onClick={e => { e.stopPropagation(); setExpanded(p => !p); }}
+          style={{ width: 16, height: 16, border: 'none', background: 'none', cursor: 'pointer', color: 'var(--ws-text-quaternary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform .12s' }}
+        >
+          <svg width="8" height="8" viewBox="0 0 10 10" fill="currentColor"><path d="M3 1l5 4-5 4z" /></svg>
+        </button>
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', overflow: 'hidden' }} onClick={() => onSelect(src.id)}>
+          <svg width="14" height="14" viewBox="0 0 18 18" fill="#d4a82a"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
+          <span className={styles.dataSidebarItemName}>{src.displayName}</span>
+        </div>
+        <button className={styles.dataSidebarItemMenu} onClick={e => { e.stopPropagation(); onDetach(); }} title="Remove">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><circle cx="6" cy="3" r="0.8" fill="currentColor" /><circle cx="6" cy="6" r="0.8" fill="currentColor" /><circle cx="6" cy="9" r="0.8" fill="currentColor" /></svg>
+        </button>
+      </div>
+      {expanded && (
+        <div style={{ paddingLeft: 12 }}>
+          {!loaded ? (
+            <div style={{ padding: '6px 8px', fontSize: 11, color: 'var(--ws-text-quaternary)' }}>Loading…</div>
+          ) : snippets.length === 0 ? (
+            <div style={{ padding: '6px 8px', fontSize: 11, color: 'var(--ws-text-quaternary)' }}>Empty folder</div>
+          ) : snippets.filter((s: any) => {
+            // Filter out excluded snippets
+            const excluded = src.meta?.excludedSnippetIds || [];
+            return !excluded.includes(s.id);
+          }).map((s: any) => {
+            const isActive = previewSourceId === s.id;
+            return (
+              <div
+                key={s.id}
+                className={`${styles.dataSidebarItem} ${isActive ? styles.dataSidebarItemActive : ''}`}
+                onClick={() => onSelectSnippet(s)}
+                style={{ paddingLeft: 8, fontSize: 12 }}
+              >
+                <svg width="12" height="12" viewBox="0 0 18 18" fill="none" stroke="#7c3aed" strokeWidth="1.3"><path d="M5 2h6l4 4v10a1 1 0 01-1 1H5a1 1 0 01-1-1V3a1 1 0 011-1z" /><path d="M11 2v4h4" /></svg>
+                <span className={styles.dataSidebarItemName} style={{ fontSize: 12 }}>{s.name}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// KNOWLEDGE PREVIEW — renders snippet ContentSection[] from metadata
+// ============================================================================
+
+interface ContentSection {
+  id: string; title: string;
+  type: 'prose' | 'keyvalue' | 'list' | 'table' | 'diagram' | 'chart' | 'map';
+  body: string; items?: string[]; rows?: { key: string; value: string }[];
+  headers?: string[]; tableRows?: string[][];
+}
+
+function KnowledgePreviewPane({ source, userId }: { source: AttachedSource; userId: string }) {
+  const [snippetData, setSnippetData] = useState<{ name: string; description: string; category: string; tags: string[]; content: ContentSection[] } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [childSnippets, setChildSnippets] = useState<any[]>([]);
+  const isFolder = source.meta?.folderType === 'folder' || source.meta?.type === 'folder';
+
+  useEffect(() => {
+    if (!userId || !source.id) return;
+    let cancelled = false;
+    setLoading(true);
+
+    (async () => {
+      try {
+        if (isFolder) {
+          // Folder: fetch children snippets
+          const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=knowledge&parentId=${source.id}`);
+          if (resp.ok) {
+            const data = await resp.json();
+            if (!cancelled) setChildSnippets(data.items || []);
+          }
+        } else {
+          // Snippet: fetch full content
+          const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=knowledge_preview&id=${source.id}`);
+          if (resp.ok) {
+            const data = await resp.json();
+            if (!cancelled) setSnippetData(data);
+          }
+        }
+      } catch {}
+      finally { if (!cancelled) setLoading(false); }
+    })();
+    return () => { cancelled = true; };
+  }, [source.id, userId, isFolder]);
+
+  if (loading) {
+    return (
+      <div className={styles.dataPreviewEmpty}>
+        <div className={styles.spinner} />
+        <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', marginTop: 8 }}>Loading…</div>
+      </div>
+    );
+  }
+
+  // ── Folder: hint to use sidebar ──
+  if (isFolder) {
+    return (
+      <div className={styles.dataPreviewEmpty}>
+        <svg width="40" height="40" viewBox="0 0 18 18" fill="#d4a82a"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
+        <div className={styles.dataPreviewEmptyTitle}>{source.displayName}</div>
+        <div className={styles.dataPreviewEmptyDesc}>
+          {childSnippets.length > 0 ? `${childSnippets.length} snippets` : 'Empty folder'} — expand in the sidebar to select a snippet to preview.
+        </div>
+      </div>
+    );
+  }
+
+  // ── Snippet: render content sections ──
+  if (!snippetData) {
+    return (
+      <div className={styles.dataPreviewEmpty}>
+        <SourceCategoryIcon type="knowledge" size={28} />
+        <div className={styles.dataPreviewEmptyTitle}>{source.displayName}</div>
+        <div className={styles.dataPreviewEmptyDesc}>No content available</div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+      {/* Header */}
+      <div className={styles.dataPreviewToolbar}>
+        <span className={styles.dataPreviewName}>{snippetData.name}</span>
+        <span className={styles.dataPreviewMeta}>{snippetData.category}</span>
+        <div className={styles.builderToolbarSpacer} />
+        {snippetData.tags.map(t => (
+          <span key={t} style={{ fontSize: 10, padding: '2px 8px', borderRadius: 3, background: 'rgba(45,114,210,.08)', color: '#2d72d2', fontWeight: 500 }}>{t}</span>
+        ))}
+      </div>
+      {snippetData.description && (
+        <div style={{ padding: '8px 20px', fontSize: 12, color: 'var(--ws-text-tertiary)', borderBottom: '1px solid var(--ws-border-subtle)', lineHeight: 1.5 }}>
+          {snippetData.description}
+        </div>
+      )}
+      {/* Content sections */}
+      <div style={{ flex: 1, overflow: 'auto', padding: '12px 20px' }}>
+        {(snippetData.content || []).map((section: ContentSection, idx: number) => (
+          <div key={`${section.id || idx}-${idx}`} style={{ marginBottom: 20 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 6 }}>{section.title}</div>
+            {section.type === 'prose' && (
+              <div style={{ fontSize: 13, color: 'var(--ws-text-secondary)', lineHeight: 1.65, whiteSpace: 'pre-wrap' }}>{section.body}</div>
+            )}
+            {section.type === 'keyvalue' && section.rows && (
+              <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
+                <tbody>
+                  {section.rows.map((r, i) => (
+                    <tr key={i} style={{ borderBottom: '1px solid var(--ws-border-subtle)' }}>
+                      <td style={{ padding: '5px 0', color: 'var(--ws-text-secondary)', fontWeight: 500, width: '35%' }}>{r.key}</td>
+                      <td style={{ padding: '5px 0', color: 'var(--ws-text)' }}>{r.value}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {section.type === 'list' && section.items && (
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: 'var(--ws-text-secondary)', lineHeight: 1.7 }}>
+                {section.items.map((item, i) => <li key={i}>{item}</li>)}
+              </ul>
+            )}
+            {section.type === 'table' && section.headers && section.tableRows && (
+              <table className={styles.previewTable} style={{ fontSize: 12 }}>
+                <thead><tr>{section.headers.map(h => <th key={h} className={styles.previewTh}>{h}</th>)}</tr></thead>
+                <tbody>
+                  {section.tableRows.map((row, i) => (
+                    <tr key={i} className={styles.previewTr}>
+                      {row.map((cell, j) => <td key={j} className={styles.previewTd}>{cell}</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ))}
+        {(!snippetData.content || snippetData.content.length === 0) && (
+          <div style={{ fontSize: 13, color: 'var(--ws-text-quaternary)', textAlign: 'center', padding: 24 }}>No content sections generated yet</div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 // ============================================================================
@@ -414,7 +710,9 @@ function SourceCategoryIcon({ type, size = 16 }: { type: string; size?: number }
 export default function DashboardTab() {
   const { user, isLoaded } = useUser();
   const userId = user?.id || '';
-  const { trackRecent } = useWorkspace();
+  const ws = useWorkspace();
+  const { trackRecent } = ws;
+  const deepState = (ws as any).deepState as Record<string, any> | undefined;
 
   const savedNav = useRef(restoreDashNav());
 
@@ -422,7 +720,7 @@ export default function DashboardTab() {
   const [viewMode, setViewMode] = useState<ViewMode>(savedNav.current?.viewMode || 'grid');
   const [filterTab, setFilterTab] = useState<FilterTab>('recents');
   const [searchQuery, setSearchQuery] = useState('');
-  const [dashboards, setDashboards] = useState<Dashboard[]>(SEED_DASHBOARDS);
+  const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [selectedDashboard, setSelectedDashboard] = useState<Dashboard | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showWidgetPicker, setShowWidgetPicker] = useState(false);
@@ -436,11 +734,85 @@ export default function DashboardTab() {
   // Create modal state
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
-  const [selectedTemplate, setSelectedTemplate] = useState<string>('tpl-blank');
+  const [newLocation, setNewLocation] = useState<{ projectId: string; projectName: string; folderId: string | null; folderPath: string } | null>(null);
+  const [showLocationPicker, setShowLocationPicker] = useState(false);
 
   // AI assistant
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+
+  const [dashboardsLoading, setDashboardsLoading] = useState(true);
+
+  // ── Load dashboards from DB — wait for Clerk auth to be ready ──
+  useEffect(() => {
+    if (!isLoaded) return;           // Clerk not ready yet — wait
+    if (!userId) { setDashboardsLoading(false); return; }
+    setDashboardsLoading(true);
+    loadDashboardsFromDb(userId).then(loaded => {
+      setDashboards(loaded);         // always set, even if empty
+    }).finally(() => setDashboardsLoading(false));
+  }, [userId, isLoaded]);
+
+  // ── Save mechanism — explicit button + auto-save backup ──
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'unsaved' | 'saving' | 'saved'>('idle');
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const lastSavedRef = useRef('');
+
+  const getSnapshot = useCallback((dash: Dashboard) =>
+    JSON.stringify({ w: dash.widgets, a: dash.attachedSources, d: dash.dismissedNodeIds, l: dash.layout, n: dash.name, desc: dash.description, s: dash.status, t: dash.tags, star: dash.starred }),
+  []);
+
+  // Explicit save — called by button
+  const handleSave = useCallback(async () => {
+    if (!selectedDashboard || !userId) return;
+    setSaveStatus('saving');
+    try {
+      const fileId = await saveDashboardToDb(userId, selectedDashboard);
+      if (fileId && !selectedDashboard.fileId) {
+        // First save — update the dashboard with its new fileId
+        const updated = { ...selectedDashboard, fileId, id: fileId };
+        setSelectedDashboard(updated);
+        setDashboards(prev => prev.map(d => d.id === selectedDashboard.id ? updated : d));
+      }
+      lastSavedRef.current = getSnapshot(selectedDashboard);
+      setSaveStatus('saved');
+      setTimeout(() => setSaveStatus('idle'), 2000);
+    } catch {
+      setSaveStatus('unsaved');
+    }
+  }, [selectedDashboard, userId, getSnapshot]);
+
+  // Track unsaved changes
+  useEffect(() => {
+    if (!selectedDashboard) return;
+    const snap = getSnapshot(selectedDashboard);
+    if (lastSavedRef.current && snap !== lastSavedRef.current) {
+      setSaveStatus('unsaved');
+    }
+  }, [selectedDashboard, getSnapshot]);
+
+  // No auto-save — user must click Save or Ctrl+S
+  useEffect(() => () => clearTimeout(saveTimerRef.current), []);
+
+  // Set initial snapshot when opening a dashboard
+  useEffect(() => {
+    if (selectedDashboard) {
+      lastSavedRef.current = getSnapshot(selectedDashboard);
+      setSaveStatus('idle');
+    }
+  }, [selectedDashboard?.fileId]); // only on fileId change (new dashboard opened)
+
+  // Ctrl+S to save
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 's' && selectedDashboard) {
+        e.preventDefault();
+        handleSave();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [handleSave, selectedDashboard]);
 
   // Restore session
   const pendingDashId = useRef(savedNav.current?.selectedDashboardId || null);
@@ -467,27 +839,47 @@ export default function DashboardTab() {
     });
   }, [trackRecent]);
 
-  const handleCreate = useCallback(() => {
-    if (!newName.trim()) return;
-    const tpl = TEMPLATES.find(t => t.id === selectedTemplate);
+  // ── Deep navigation: auto-open dashboard from ProjectDetailView click ──
+  const deepHandled = useRef(false);
+  useEffect(() => {
+    if (deepHandled.current || !deepState?.dashboardFileId || dashboards.length === 0) return;
+    const target = dashboards.find(d => d.fileId === deepState.dashboardFileId || d.id === deepState.dashboardFileId);
+    if (target) {
+      selectDashboard(target);
+      deepHandled.current = true;
+    }
+  }, [deepState, dashboards, selectDashboard]);
+
+  const handleCreate = useCallback(async () => {
+    if (!newName.trim() || !newLocation?.projectId) return;
     const newDash: Dashboard = {
       id: `dash-${Date.now()}`,
+      projectId: newLocation.projectId,
       name: newName.trim(),
       description: newDesc.trim(),
       status: 'draft',
-      widgets: tpl ? [...tpl.widgets.map(w => ({ ...w, id: `w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` }))] : [],
+      widgets: [],
       attachedSources: [],
-      layout: tpl?.layout || '2x2',
+      dismissedNodeIds: [],
+      layout: '2x2',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       starred: false,
       tags: [],
     };
+    // Save to DB immediately — pass folderId for folder placement
+    const fileId = await saveDashboardToDb(userId, {
+      ...newDash,
+      projectId: newLocation.projectId,
+    }, newLocation.folderId);
+    if (fileId) newDash.fileId = fileId;
+    newDash.id = fileId || newDash.id;
     setDashboards(prev => [newDash, ...prev]);
     setShowCreateModal(false);
-    setNewName(''); setNewDesc(''); setSelectedTemplate('tpl-blank');
+    setNewName(''); setNewDesc(''); setNewLocation(null);
     setSelectedDashboard(newDash);
-  }, [newName, newDesc, selectedTemplate]);
+    setAttachedSources([]);
+  }, [newName, newDesc, newLocation, userId]);
 
   const addWidget = useCallback((type: WidgetType) => {
     if (!selectedDashboard) return;
@@ -558,7 +950,7 @@ export default function DashboardTab() {
     setAttachedSources(prev => {
       const next = [...prev, src];
       if (selectedDashboard) {
-        const updated = { ...selectedDashboard, attachedSources: next };
+        const updated = { ...selectedDashboard, attachedSources: next, updatedAt: new Date().toISOString() };
         setSelectedDashboard(updated);
         setDashboards(p => p.map(d => d.id === updated.id ? updated : d));
       }
@@ -612,7 +1004,28 @@ export default function DashboardTab() {
   const [builderTab, setBuilderTab] = useState<'data' | 'page'>('data');
   // Currently previewing source in data tab
   const [previewSourceId, setPreviewSourceId] = useState<string | null>(null);
-  const previewSource = attachedSources.find(s => s.id === previewSourceId) || null;
+  // For knowledge snippets selected from sidebar folders (not in attachedSources)
+  const [snippetPreviewOverride, setSnippetPreviewOverride] = useState<AttachedSource | null>(null);
+  const previewSource = snippetPreviewOverride?.id === previewSourceId
+    ? snippetPreviewOverride
+    : attachedSources.find(s => s.id === previewSourceId) || null;
+
+  // Wrapper: when setting previewSourceId, clear the override if it doesn't match
+  const selectPreview = useCallback((id: string) => {
+    setPreviewSourceId(id);
+    if (snippetPreviewOverride && snippetPreviewOverride.id !== id) setSnippetPreviewOverride(null);
+  }, [snippetPreviewOverride]);
+
+  // For snippet selection from KnowledgeSidebarFolder
+  const selectSnippetPreview = useCallback((snippet: any) => {
+    const src: AttachedSource = {
+      id: snippet.id, type: 'knowledge', name: snippet.name, displayName: snippet.name,
+      meta: { folderType: 'knowledge', category: snippet.metadata?.category },
+      fields: [],
+    };
+    setSnippetPreviewOverride(src);
+    setPreviewSourceId(snippet.id);
+  }, []);
 
   // Real preview data fetched from API
   const [previewRows, setPreviewRows] = useState<Record<string, any>[]>([]);
@@ -707,6 +1120,32 @@ export default function DashboardTab() {
             }}
           />
           <div className={styles.builderToolbarSpacer} />
+
+          {/* Save status + button */}
+          <button
+            onClick={handleSave}
+            disabled={saveStatus === 'saving' || saveStatus === 'saved' || saveStatus === 'idle'}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 6,
+              padding: '6px 14px', borderRadius: 4, border: '1px solid var(--ws-border)',
+              background: saveStatus === 'unsaved' ? '#2d72d2' : 'var(--ws-bg-elevated)',
+              color: saveStatus === 'unsaved' ? '#fff' : 'var(--ws-text-secondary)',
+              fontSize: 12.5, fontWeight: 600, cursor: saveStatus === 'unsaved' ? 'pointer' : 'default',
+              fontFamily: 'inherit', transition: 'all .15s', opacity: saveStatus === 'idle' ? 0.6 : 1,
+            }}
+          >
+            {saveStatus === 'saving' ? (
+              <><svg width="12" height="12" viewBox="0 0 12 12" style={{ animation: 'gpSpin 0.7s linear infinite' }}><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="7 21" strokeLinecap="round" /></svg> Saving…</>
+            ) : saveStatus === 'saved' ? (
+              <><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#238551" strokeWidth="1.8"><path d="M2.5 6l2.5 2.5L9.5 4" /></svg> Saved</>
+            ) : saveStatus === 'unsaved' ? (
+              <><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 1v7M3 5l3 3 3-3M2 10h8" /></svg> Save</>
+            ) : (
+              <><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 1v7M3 5l3 3 3-3M2 10h8" /></svg> Saved</>
+            )}
+          </button>
+          <style>{`@keyframes gpSpin { to { transform: rotate(360deg); } }`}</style>
+
           <button className={styles.builderAiBtn} onClick={() => { setBuilderTab('page'); setTimeout(() => document.getElementById('ai-prompt-input')?.focus(), 100); }}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" /><circle cx="8" cy="8" r="3" /></svg>
             AI Assist
@@ -750,21 +1189,58 @@ export default function DashboardTab() {
                   </button>
                 </div>
 
-                {/* Attached sources list */}
+                {/* Attached sources list — grouped by type with section headers */}
                 <div className={styles.dataSidebarList}>
-                  {attachedSources.map(src => (
-                    <div
-                      key={src.id}
-                      className={`${styles.dataSidebarItem} ${previewSourceId === src.id ? styles.dataSidebarItemActive : ''}`}
-                      onClick={() => setPreviewSourceId(src.id)}
-                    >
-                      <SourceCategoryIcon type={src.type} size={14} />
-                      <span className={styles.dataSidebarItemName}>{src.displayName}</span>
-                      <button className={styles.dataSidebarItemMenu} onClick={e => { e.stopPropagation(); handleDetachSource(src.id); }} title="Remove">
-                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><circle cx="6" cy="3" r="0.8" fill="currentColor" /><circle cx="6" cy="6" r="0.8" fill="currentColor" /><circle cx="6" cy="9" r="0.8" fill="currentColor" /></svg>
-                      </button>
-                    </div>
-                  ))}
+                  {(() => {
+                    const groups: { key: string; label: string; icon: string; sources: AttachedSource[] }[] = [
+                      { key: 'dataset', label: 'DATASETS', icon: 'dataset', sources: attachedSources.filter(s => s.type === 'dataset') },
+                      { key: 'object_type', label: 'OBJECT TYPES', icon: 'object_type', sources: attachedSources.filter(s => s.type === 'object_type') },
+                      { key: 'objects', label: 'OBJECTS', icon: 'objects', sources: attachedSources.filter(s => s.type === 'objects') },
+                      { key: 'link_type', label: 'RELATIONSHIPS', icon: 'link_type', sources: attachedSources.filter(s => s.type === 'link_type') },
+                      { key: 'knowledge', label: 'KNOWLEDGE', icon: 'knowledge', sources: attachedSources.filter(s => s.type === 'knowledge') },
+                      { key: 'twin_graph', label: 'TWIN', icon: 'twin_graph', sources: attachedSources.filter(s => s.type === 'twin_graph') },
+                    ];
+                    const activeGroups = groups.filter(g => g.sources.length > 0);
+                    if (activeGroups.length === 0) return null;
+                    return activeGroups.map(group => (
+                      <div key={group.key}>
+                        {/* Section header */}
+                        <div style={{
+                          padding: '8px 12px 4px', fontSize: 10, fontWeight: 700,
+                          textTransform: 'uppercase', letterSpacing: '.5px',
+                          color: 'var(--ws-text-quaternary)',
+                        }}>
+                          {group.label} ({group.sources.length})
+                        </div>
+                        {/* Items */}
+                        {group.sources.map(src => (
+                          src.type === 'knowledge' && src.meta?.folderType === 'folder' ? (
+                            <KnowledgeSidebarFolder
+                              key={src.id}
+                              src={src}
+                              previewSourceId={previewSourceId}
+                              userId={userId}
+                              onSelect={selectPreview}
+                              onSelectSnippet={selectSnippetPreview}
+                              onDetach={() => handleDetachSource(src.id)}
+                            />
+                          ) : (
+                            <div
+                              key={src.id}
+                              className={`${styles.dataSidebarItem} ${previewSourceId === src.id ? styles.dataSidebarItemActive : ''}`}
+                              onClick={() => selectPreview(src.id)}
+                            >
+                              <SourceCategoryIcon type={src.type} size={14} />
+                              <span className={styles.dataSidebarItemName}>{src.displayName}</span>
+                              <button className={styles.dataSidebarItemMenu} onClick={e => { e.stopPropagation(); handleDetachSource(src.id); }} title="Remove">
+                                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><circle cx="6" cy="3" r="0.8" fill="currentColor" /><circle cx="6" cy="6" r="0.8" fill="currentColor" /><circle cx="6" cy="9" r="0.8" fill="currentColor" /></svg>
+                              </button>
+                            </div>
+                          )
+                        ))}
+                      </div>
+                    ));
+                  })()}
                 </div>
 
                 {/* Actions */}
@@ -886,14 +1362,14 @@ export default function DashboardTab() {
                       <GraphPreview source={previewSource} userId={userId} />
                     </div>
                   </div>
+                ) : previewSource.type === 'knowledge' ? (
+                  /* ── Knowledge preview — snippet content renderer ── */
+                  <KnowledgePreviewPane source={previewSource} userId={userId} />
                 ) : (
-                  /* ── Generic / knowledge preview ── */
+                  /* ── Generic preview ── */
                   <div className={styles.dataPreviewEmpty}>
                     <SourceCategoryIcon type={previewSource.type} size={32} />
                     <div className={styles.dataPreviewEmptyTitle}>{previewSource.displayName}</div>
-                    <div className={styles.dataPreviewEmptyDesc}>
-                      {previewSource.type === 'knowledge' && `Folder: ${previewSource.meta?.folderType || 'folder'} · ${previewSource.meta?.children_count || 0} items`}
-                    </div>
                   </div>
                 )}
               </div>
@@ -1141,7 +1617,12 @@ export default function DashboardTab() {
               <DataSourcePanel
                 userId={userId}
                 attachedSources={attachedSources}
-                onConfirm={sources => { sources.forEach(s => handleAttachSource(s)); setShowDataBrowser(false); }}
+                onConfirm={sources => {
+                  sources.forEach(s => handleAttachSource(s));
+                  setShowDataBrowser(false);
+                  // Auto-open preview of the last attached source
+                  if (sources.length > 0) setPreviewSourceId(sources[sources.length - 1].id);
+                }}
                 onCancel={() => setShowDataBrowser(false)}
               />
             </div>
@@ -1237,7 +1718,12 @@ export default function DashboardTab() {
       {/* ── Content ── */}
       {topTab === 'all' && (
         <>
-          {filtered.length === 0 ? (
+          {dashboardsLoading ? (
+            <div className={styles.emptyState}>
+              <div className={styles.spinner} style={{ width: 24, height: 24 }} />
+              <p className={styles.emptyDesc} style={{ marginTop: 12 }}>Loading dashboards…</p>
+            </div>
+          ) : filtered.length === 0 ? (
             <div className={styles.emptyState}>
               <svg className={styles.emptyIcon} viewBox="0 0 56 56" fill="none" stroke="currentColor" strokeWidth="1.5">
                 <rect x="6" y="6" width="18" height="12" rx="3" /><rect x="32" y="6" width="18" height="18" rx="3" />
@@ -1317,7 +1803,6 @@ export default function DashboardTab() {
               <div key={tpl.id} className={styles.dashCard} onClick={() => {
                 setNewName(tpl.name);
                 setNewDesc(tpl.description);
-                setSelectedTemplate(tpl.id);
                 setShowCreateModal(true);
               }}>
                 <DashCardPreview widgets={tpl.widgets} />
@@ -1354,30 +1839,77 @@ export default function DashboardTab() {
             <div className={styles.modalBody}>
               <div className={styles.modalField}>
                 <label className={styles.modalLabel}>Dashboard name</label>
-                <input className={styles.modalInput} placeholder="My Dashboard" value={newName} onChange={e => setNewName(e.target.value)} autoFocus onKeyDown={e => e.key === 'Enter' && newName.trim() && handleCreate()} />
+                <input className={styles.modalInput} placeholder="My Dashboard" value={newName} onChange={e => setNewName(e.target.value)} autoFocus />
               </div>
               <div className={styles.modalField}>
                 <label className={styles.modalLabel}>Description (optional)</label>
                 <textarea className={styles.modalTextarea} placeholder="What does this dashboard track?" value={newDesc} onChange={e => setNewDesc(e.target.value)} />
               </div>
               <div className={styles.modalField}>
-                <label className={styles.modalLabel}>Start from template</label>
-                <div className={styles.modalTemplates}>
-                  {TEMPLATES.map(tpl => (
-                    <button key={tpl.id} className={`${styles.modalTemplate} ${selectedTemplate === tpl.id ? styles.modalTemplateActive : ''}`} onClick={() => setSelectedTemplate(tpl.id)}>
-                      <div className={styles.modalTemplateName}>{tpl.name}</div>
-                      <div className={styles.modalTemplateDesc}>{tpl.description}</div>
-                    </button>
-                  ))}
-                </div>
+                <label className={styles.modalLabel}>Save location</label>
+                <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ws-text-tertiary)', lineHeight: 1.5 }}>
+                  Choose where this dashboard will be saved in your projects. It will appear as an item inside the selected folder.
+                </p>
+                {newLocation ? (
+                  <div style={{ border: '1px solid var(--ws-border)', borderRadius: 6, overflow: 'hidden' }}>
+                    {/* Path bar */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', background: 'var(--ws-bg-subtle)', borderBottom: '1px solid var(--ws-border-subtle)', fontSize: 12, color: 'var(--ws-text-tertiary)' }}>
+                      <svg width="12" height="12" viewBox="0 0 18 18" fill="#d4a82a"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
+                      <span>{newLocation.folderPath}/</span>
+                      <button onClick={() => setShowLocationPicker(true)} style={{ marginLeft: 'auto', border: 'none', background: 'none', color: '#2d72d2', fontSize: 11, fontWeight: 600, cursor: 'pointer', padding: 0 }}>Change</button>
+                    </div>
+                    {/* Item preview */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px' }}>
+                      <div style={{ width: 36, height: 36, borderRadius: 6, background: 'rgba(45,114,210,0.08)', border: '1px solid rgba(45,114,210,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" strokeWidth="1.3">
+                          <rect x="2" y="2" width="6" height="5" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
+                          <rect x="10" y="2" width="6" height="8" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
+                          <rect x="2" y="9" width="6" height="7" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
+                          <rect x="10" y="12" width="6" height="4" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
+                        </svg>
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {newName.trim() || 'Untitled Dashboard'}
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--ws-text-quaternary)', marginTop: 2 }}>
+                          Dashboard · {newLocation.folderPath}/{newName.trim() || 'Untitled Dashboard'}
+                        </div>
+                      </div>
+                      <span style={{ fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 3, background: 'rgba(45,114,210,0.08)', color: '#2d72d2', flexShrink: 0 }}>dashboard</span>
+                    </div>
+                  </div>
+                ) : (
+                  <button onClick={() => setShowLocationPicker(true)} style={{
+                    width: '100%', padding: '14px', border: '1px dashed var(--ws-border)', borderRadius: 6,
+                    background: 'none', color: 'var(--ws-text-secondary)', fontSize: 13, cursor: 'pointer',
+                    fontFamily: 'inherit', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
+                  }}>
+                    <svg width="20" height="20" viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.3">
+                      <path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
+                      <path d="M7 9.5h4M9 7.5v4" />
+                    </svg>
+                    <span>Choose a project and folder</span>
+                  </button>
+                )}
               </div>
             </div>
             <div className={styles.modalFooter}>
-              <button className={styles.modalCancelBtn} onClick={() => { setShowCreateModal(false); setNewName(''); setNewDesc(''); setSelectedTemplate('tpl-blank'); }}>Cancel</button>
-              <button className={styles.modalCreateBtn} onClick={handleCreate} disabled={!newName.trim()}>Create</button>
+              <button className={styles.modalCancelBtn} onClick={() => { setShowCreateModal(false); setNewName(''); setNewDesc(''); setNewLocation(null); }}>Cancel</button>
+              <button className={styles.modalCreateBtn} onClick={handleCreate} disabled={!newName.trim() || !newLocation}>Create dashboard</button>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Location picker modal */}
+      {showLocationPicker && (
+        <ProjectLocationPicker
+          userId={userId}
+          title="Choose dashboard location"
+          onSelect={(loc) => { setNewLocation(loc); setShowLocationPicker(false); }}
+          onClose={() => setShowLocationPicker(false)}
+        />
       )}
     </div>
   );

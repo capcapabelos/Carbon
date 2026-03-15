@@ -55,7 +55,7 @@ export interface ProjectFile {
   user_id: string;
   parent_id: string | null;
   name: string;
-  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'notebook' | 'object_type' | 'object' | 'graph' | 'training_run' | 'trained_model' | 'workflow';
+  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'notebook' | 'object_type' | 'object' | 'graph' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard';
   size_bytes: number;
   tags: string[];
   url: string;
@@ -115,6 +115,8 @@ function FileTypeIcon({ type }: { type: string }) {
       return <svg className={`${styles.pdFileIcon}`} width="18" height="18" viewBox="0 0 20 20" fill="none" strokeWidth="1.3" strokeLinecap="round"><circle cx="6" cy="10" r="2.5" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><circle cx="14" cy="5" r="2.5" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><circle cx="14" cy="15" r="2.5" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><path d="M8.3 8.8L11.7 6.2M8.3 11.2L11.7 13.8" stroke="#2d72d2" /></svg>;
     case 'workflow':
       return <svg className={`${styles.pdFileIcon}`} width="18" height="18" viewBox="0 0 18 18" fill="none" strokeWidth="1.3" strokeLinecap="round"><rect x="1.5" y="6" width="4.5" height="4.5" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><rect x="12" y="3" width="4.5" height="4.5" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><rect x="12" y="11" width="4.5" height="4.5" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><path d="M6 8.25h3l2-3h1M6 8.25h3l2 3h1" stroke="#2d72d2" /></svg>;
+    case 'dashboard':
+      return <svg className={`${styles.pdFileIcon}`} width="18" height="18" viewBox="0 0 18 18" fill="none" strokeWidth="1.3"><rect x="2" y="2" width="6" height="5" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><rect x="10" y="2" width="6" height="8" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><rect x="2" y="9" width="6" height="7" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><rect x="10" y="12" width="6" height="4" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /></svg>;
     default:
       return <svg className={`${styles.pdFileIcon} ${styles.pdFileIcon2}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M6 6h6M6 9h6M6 12h3" /></svg>;
   }
@@ -136,7 +138,7 @@ function SidebarIcon({ type }: { type: string }) {
 
 /** Determine if a file type is clickable (navigable) */
 function isClickableType(type: string): boolean {
-  return ['folder', 'graph', 'object_type', 'object', 'workflow'].includes(type);
+  return ['folder', 'graph', 'object_type', 'object', 'workflow', 'dashboard'].includes(type);
 }
 
 // ============================================================================
@@ -483,6 +485,20 @@ export default function ProjectDetailView({
         type: 'workflows',
         label: 'Canvas',
         deepState: { workflowId, workflowName: file.name },
+      });
+      return;
+    }
+
+    // ── Dashboard → Dashboards tab with deep navigation ──
+    if (file.type === 'dashboard') {
+      ws.navigateTo({
+        type: 'dashboards',
+        label: 'Dashboards',
+        deepState: {
+          dashboardFileId: file.id,
+          dashboardName: file.name,
+          projectId: file.project_id,
+        },
       });
       return;
     }

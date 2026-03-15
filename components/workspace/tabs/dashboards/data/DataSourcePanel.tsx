@@ -21,7 +21,7 @@
 
 'use client';
 
-import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import styles from './dataSource.module.css';
 
 // ============================================================================
@@ -90,9 +90,21 @@ function SourceIcon({ type, size = 16, color }: { type: string; size?: number; c
     case 'object': return <svg style={s} viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="5" fill={c} fillOpacity="0.15" stroke={c} strokeWidth="1.4" /><circle cx="9" cy="9" r="2" fill={c} /></svg>;
     case 'link': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>;
     case 'folder': return <svg style={{ ...s, color: color || '#d4a82a' }} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
-    case 'graph': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><circle cx="9" cy="9" r="6" /><circle cx="9" cy="9" r="2" fill={c} fillOpacity=".15" /><line x1="6" y1="4" x2="8" y2="7.5" /><line x1="12" y1="4" x2="10" y2="7.5" /><line x1="9" y1="11" x2="9" y2="14" /></svg>;
+    case 'graph': return <img src="/icons/twin.png" alt="Twin" width={size} height={size} style={{ objectFit: 'contain' }} draggable={false} />;
     default: return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><rect x="3" y="3" width="12" height="12" rx="2" /></svg>;
   }
+}
+
+// ============================================================================
+// CHECKBOX SVG (module-level — shared by DataSourcePanel + KnowledgeFolderRow)
+// ============================================================================
+
+function Check({ checked, disabled }: { checked: boolean; disabled?: boolean }) {
+  return checked ? (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="14" height="14" rx="3" fill="#2d72d2" /><path d="M4.5 8l2.5 2.5L11.5 5.5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+  ) : (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke={disabled ? 'var(--ws-text-quaternary)' : 'var(--ws-border)'} strokeWidth="1.3"><rect x="1" y="1" width="14" height="14" rx="3" /></svg>
+  );
 }
 
 // ============================================================================
@@ -136,7 +148,15 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
         case 'object_type': setObjectTypes(data.items || []); break;
         case 'link_type': setLinkTypes(data.items || []); break;
         case 'objects': setObjects(data.items || []); break;
-        case 'knowledge': setKnowledgeFolders(data.items || []); break;
+        case 'knowledge': {
+          // Fetch tree view: folders + nested snippets
+          const treeResp = await fetch(`/api/dashboards/data?userId=${userId}&source=knowledge_tree`);
+          if (treeResp.ok) {
+            const treeData = await treeResp.json();
+            setKnowledgeFolders(treeData.folders || []);
+          }
+          break;
+        }
         case 'twin_graph': setTwinStats(data.stats || null); break;
       }
     } catch { /* silent */ }
@@ -196,12 +216,7 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
   const filteredObjectTypes = useMemo(() => objectTypes.filter(ot => !searchQuery || ot.name.toLowerCase().includes(searchQuery.toLowerCase())), [objectTypes, searchQuery]);
   const filteredLinkTypes = useMemo(() => linkTypes.filter(lt => !searchQuery || lt.name.toLowerCase().includes(searchQuery.toLowerCase())), [linkTypes, searchQuery]);
 
-  // ── Checkbox SVG ──
-  const Check = ({ checked, disabled }: { checked: boolean; disabled?: boolean }) => checked ? (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="14" height="14" rx="3" fill="#2d72d2" /><path d="M4.5 8l2.5 2.5L11.5 5.5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
-  ) : (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke={disabled ? 'var(--ws-text-quaternary)' : 'var(--ws-border)'} strokeWidth="1.3"><rect x="1" y="1" width="14" height="14" rx="3" /></svg>
-  );
+  // ── Checkbox uses module-level Check component ──
 
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   // RENDER
@@ -356,24 +371,22 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
                 );
               }))}
 
-              {/* KNOWLEDGE */}
+              {/* KNOWLEDGE — tree: folders with expandable snippets */}
               {activeCategory === 'knowledge' && (knowledgeFolders.length === 0 ? (
                 <div className={styles.itemsEmpty}>No knowledge folders found</div>
-              ) : knowledgeFolders.map(kf => {
-                const sel = isStagedOrAttached(kf.id);
-                const committed = alreadyAttachedIds.has(kf.id);
-                return (
-                  <div key={kf.id} className={`${styles.item} ${sel ? styles.itemSelected : ''}`} onClick={() => toggleStaged('knowledge', kf)}>
-                    <Check checked={sel} disabled={committed} />
-                    <SourceIcon type="folder" size={18} />
-                    <div className={styles.itemInfo}>
-                      <span className={styles.itemName}>{kf.name}</span>
-                      <span className={styles.itemMeta}>{kf.type}{kf.children_count ? ` · ${kf.children_count} items` : ''}</span>
-                    </div>
-                    {committed && <span className={styles.itemBadge}>Added</span>}
-                  </div>
-                );
-              }))}
+              ) : knowledgeFolders.map((folder: any) => (
+                <KnowledgeFolderRow
+                  key={folder.id}
+                  folder={folder}
+                  isStagedOrAttached={isStagedOrAttached}
+                  alreadyAttachedIds={alreadyAttachedIds}
+                  toggleStaged={toggleStaged}
+                  buildSource={buildSource}
+                  onExclusionChange={(folderId, excludedIds) => {
+                    setStaged(prev => prev.map(s => s.id === folderId ? { ...s, meta: { ...s.meta, excludedSnippetIds: excludedIds } } : s));
+                  }}
+                />
+              )))}
 
               {/* TWIN GRAPH */}
               {activeCategory === 'twin_graph' && (twinStats ? (
@@ -408,6 +421,101 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
           <button className={styles.confirmBtn} onClick={handleConfirm} disabled={staged.length === 0}>Confirm</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// KNOWLEDGE FOLDER ROW — expandable with snippets inside
+// ============================================================================
+
+function KnowledgeFolderRow({ folder, isStagedOrAttached, alreadyAttachedIds, toggleStaged, buildSource, onExclusionChange }: {
+  folder: any;
+  isStagedOrAttached: (id: string) => boolean;
+  alreadyAttachedIds: Set<string>;
+  toggleStaged: (type: DataSourceType, item: any) => void;
+  buildSource: (type: DataSourceType, item: any) => AttachedSource;
+  onExclusionChange: (folderId: string, excludedIds: string[]) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [excludedSnippets, setExcludedSnippets] = useState<Set<string>>(new Set());
+  const snippets: any[] = folder.snippets || [];
+  const folderSel = isStagedOrAttached(folder.id);
+  const folderCommitted = alreadyAttachedIds.has(folder.id);
+
+  // Reset exclusions when folder is deselected
+  useEffect(() => {
+    if (!folderSel) setExcludedSnippets(new Set());
+  }, [folderSel]);
+
+  return (
+    <div>
+      {/* Folder row — only stages the folder itself, NOT its snippets */}
+      <div className={`${styles.item} ${folderSel ? styles.itemSelected : ''}`} style={{ gap: 8 }}>
+        <button
+          onClick={(e) => { e.stopPropagation(); setExpanded(p => !p); }}
+          style={{ width: 18, height: 18, border: 'none', background: 'none', cursor: 'pointer', color: 'var(--ws-text-quaternary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor"><path d="M3 1l5 4-5 4z" /></svg>
+        </button>
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={() => {
+          toggleStaged('knowledge', { id: folder.id, name: folder.name, type: 'folder', children_count: folder.snippetCount, excludedSnippetIds: [] });
+          setExcludedSnippets(new Set());
+        }}>
+          <Check checked={folderSel} disabled={folderCommitted} />
+          <SourceIcon type="folder" size={18} />
+          <div className={styles.itemInfo}>
+            <span className={styles.itemName}>{folder.name}</span>
+            <span className={styles.itemMeta}>{folder.snippetCount} snippets{folder.purpose ? ` · ${folder.purpose}` : ''}</span>
+          </div>
+          {folderCommitted && <span className={styles.itemBadge}>Added</span>}
+        </div>
+      </div>
+
+      {/* Expanded snippets — inherit folder check, individually toggleable */}
+      {expanded && snippets.length > 0 && (
+        <div style={{ paddingLeft: 28, borderLeft: '1px solid var(--ws-border-subtle)', marginLeft: 20 }}>
+          {snippets.map((s: any) => {
+            // Snippet is "effectively selected" if: folder is selected AND snippet hasn't been individually excluded
+            // OR: snippet has been individually selected regardless of folder
+            const snippetExplicitlyStaged = isStagedOrAttached(s.id);
+            const snippetExcluded = excludedSnippets.has(s.id);
+            const effectivelySelected = snippetExplicitlyStaged || (folderSel && !snippetExcluded);
+            return (
+              <div key={s.id} className={`${styles.item} ${effectivelySelected ? styles.itemSelected : ''}`}
+                onClick={() => {
+                  if (folderSel) {
+                    // Toggle exclusion within a selected folder
+                    setExcludedSnippets(prev => {
+                      const next = new Set(prev);
+                      if (next.has(s.id)) next.delete(s.id); else next.add(s.id);
+                      onExclusionChange(folder.id, [...next]);
+                      return next;
+                    });
+                  } else {
+                    // Folder not selected — toggle snippet individually
+                    toggleStaged('knowledge', { id: s.id, name: s.name, type: 'knowledge', children_count: 0, metadata: { category: s.category, description: s.description } });
+                  }
+                }}
+                style={{ paddingLeft: 8, cursor: 'pointer' }}
+              >
+                <Check checked={effectivelySelected} />
+                <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="#7c3aed" strokeWidth="1.3">
+                  <path d="M5 2h6l4 4v10a1 1 0 01-1 1H5a1 1 0 01-1-1V3a1 1 0 011-1z" /><path d="M11 2v4h4" /><path d="M7 9h4M7 12h2" />
+                </svg>
+                <div className={styles.itemInfo}>
+                  <span className={styles.itemName}>{s.name}</span>
+                  <span className={styles.itemMeta}>{s.category || 'snippet'}{s.description ? ` · ${s.description.slice(0, 50)}` : ''}</span>
+                </div>
+                {s.pinned && <span style={{ fontSize: 9, color: '#f59e0b' }}>★</span>}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {expanded && snippets.length === 0 && (
+        <div style={{ paddingLeft: 46, fontSize: 11, color: 'var(--ws-text-quaternary)', padding: '6px 0 6px 46px' }}>No snippets</div>
+      )}
     </div>
   );
 }

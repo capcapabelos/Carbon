@@ -169,13 +169,14 @@ export async function GET(request: NextRequest) {
           return NextResponse.json({ items: [] });
         }
 
-        // List folders/files
+        // List folders/files — include metadata for snippet content + graph_label
         let query = supabase
           .from('project_files')
-          .select('id, name, type, parent_id, size_bytes, auto_managed, created_at')
+          .select('id, name, type, parent_id, size_bytes, auto_managed, metadata, graph_node_id, graph_label, sort_order, pinned, created_at, updated_at')
           .eq('project_id', twinProject.id)
           .eq('user_id', userId)
           .neq('trash_status', 'trashed')
+          .order('sort_order', { ascending: true })
           .order('type', { ascending: true })
           .order('name');
 
@@ -209,6 +210,116 @@ export async function GET(request: NextRequest) {
         }));
 
         return NextResponse.json({ items });
+      }
+
+      // ──────────────────────────────────────────────────────────────────
+      // KNOWLEDGE TREE — folders with nested snippets (for sidebar tree view)
+      // ──────────────────────────────────────────────────────────────────
+      case 'knowledge_tree': {
+        const { data: projects } = await supabase
+          .from('user_projects')
+          .select('id, name')
+          .eq('user_id', userId)
+          .ilike('name', '%Digital Twin%')
+          .limit(1);
+
+        const twinProject = projects?.[0];
+        if (!twinProject) {
+          return NextResponse.json({ folders: [] });
+        }
+
+        // Get all folders
+        const { data: allFolders } = await supabase
+          .from('project_files')
+          .select('id, name, type, parent_id, metadata, graph_node_id, graph_label, sort_order')
+          .eq('project_id', twinProject.id)
+          .eq('user_id', userId)
+          .eq('type', 'folder')
+          .eq('auto_managed', true)
+          .neq('trash_status', 'trashed')
+          .order('sort_order')
+          .order('name');
+
+        // Get all snippets
+        const { data: allSnippets } = await supabase
+          .from('project_files')
+          .select('id, name, type, parent_id, metadata, graph_node_id, graph_label, sort_order, pinned')
+          .eq('project_id', twinProject.id)
+          .eq('user_id', userId)
+          .eq('type', 'knowledge')
+          .eq('auto_managed', true)
+          .neq('trash_status', 'trashed')
+          .order('sort_order')
+          .order('name');
+
+        // Build tree: group snippets by parent_id
+        const snippetsByParent = new Map<string, any[]>();
+        for (const s of (allSnippets || [])) {
+          const pid = s.parent_id || '__root__';
+          if (!snippetsByParent.has(pid)) snippetsByParent.set(pid, []);
+          snippetsByParent.get(pid)!.push({
+            id: s.id,
+            name: s.name,
+            type: s.type,
+            category: s.metadata?.category || 'overview',
+            description: s.metadata?.description || '',
+            tags: s.metadata?.tags || [],
+            graphNodeId: s.graph_node_id,
+            graphLabel: s.graph_label,
+            pinned: s.pinned,
+            hasContent: !!(s.metadata?.content && s.metadata.content.length > 0),
+          });
+        }
+
+        const folders = (allFolders || []).map(f => ({
+          id: f.id,
+          name: f.name,
+          graphNodeId: f.graph_node_id,
+          graphLabel: f.graph_label,
+          purpose: f.metadata?.purpose || '',
+          snippets: snippetsByParent.get(f.id) || [],
+          snippetCount: (snippetsByParent.get(f.id) || []).length,
+        }));
+
+        return NextResponse.json({ folders, projectId: twinProject.id });
+      }
+
+      // ──────────────────────────────────────────────────────────────────
+      // KNOWLEDGE PREVIEW — single snippet content for preview rendering
+      // ──────────────────────────────────────────────────────────────────
+      case 'knowledge_preview': {
+        const snippetId = searchParams.get('id');
+        if (!snippetId) {
+          return NextResponse.json({ error: 'id required' }, { status: 400 });
+        }
+
+        const { data: snippet, error: sErr } = await supabase
+          .from('project_files')
+          .select('id, name, type, parent_id, metadata, graph_node_id, graph_label')
+          .eq('id', snippetId)
+          .eq('user_id', userId)
+          .maybeSingle();
+
+        if (sErr || !snippet) {
+          return NextResponse.json({ error: 'Snippet not found' }, { status: 404 });
+        }
+
+        return NextResponse.json({
+          id: snippet.id,
+          name: snippet.name,
+          type: snippet.type,
+          graphLabel: snippet.graph_label,
+          graphNodeId: snippet.graph_node_id,
+          description: snippet.metadata?.description || '',
+          category: snippet.metadata?.category || 'overview',
+          tags: snippet.metadata?.tags || [],
+          focusEntities: snippet.metadata?.focusEntities || [],
+          relatedEntities: snippet.metadata?.relatedEntities || [],
+          suggestedPrompt: snippet.metadata?.suggestedPrompt || '',
+          content: snippet.metadata?.content || [],
+          healthScore: snippet.metadata?.healthScore,
+          riskCategory: snippet.metadata?.riskCategory,
+        });
       }
 
       // ──────────────────────────────────────────────────────────────────
@@ -353,6 +464,23 @@ export async function GET(request: NextRequest) {
         }
 
         return NextResponse.json({ rows: [], columns: [], error: `Preview not supported for type: ${previewType}` });
+      }
+
+      // ──────────────────────────────────────────────────────────────────
+      // DASHBOARDS — all dashboard files across user's projects
+      // ──────────────────────────────────────────────────────────────────
+      case 'dashboards': {
+        const { data, error } = await supabase
+          .from('project_files')
+          .select('id, project_id, name, type, metadata, pinned, created_at, updated_at')
+          .eq('user_id', userId)
+          .eq('type', 'dashboard')
+          .neq('trash_status', 'trashed')
+          .order('updated_at', { ascending: false })
+          .limit(100);
+
+        if (error) throw error;
+        return NextResponse.json({ items: data || [] });
       }
 
       default:
