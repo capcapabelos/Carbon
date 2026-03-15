@@ -162,20 +162,26 @@ async function callAnthropic(
 ): Promise<InferenceResponse> {
   const start = Date.now();
   const anthropic = new Anthropic({ apiKey: provider.apiKey });
- 
-  const response = await anthropic.messages.create({
+
+  // Use streaming to avoid Anthropic's 10-minute non-streaming timeout.
+  // stream.finalMessage() collects the full response while keeping
+  // the connection alive — functionally identical to messages.create()
+  // but without the timeout risk on large outputs.
+  const stream = anthropic.messages.stream({
     model: provider.model,
     max_tokens: request.maxTokens || provider.maxTokens,
     system: request.systemPrompt,
     messages: [{ role: 'user', content: request.userContent }],
     ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
   });
- 
+
+  const response = await stream.finalMessage();
+
   const textBlock = response.content.find(b => b.type === 'text');
   if (!textBlock || textBlock.type !== 'text') {
     throw new Error(`${provider.name} returned no text response`);
   }
- 
+
   return {
     text: textBlock.text,
     provider: provider.id,
