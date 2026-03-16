@@ -235,7 +235,7 @@ export default function ExploreSource({
           <circle cx="12" cy="12" r="10" fill="#2d72d2" opacity="0.15" />
           <path d="M12 8v4M12 16h.01" stroke="#2d72d2" strokeWidth="2" strokeLinecap="round" />
         </svg>
-        You are previewing resources on the remote system that have not been synced to Foundry yet.
+        You are previewing resources on the remote system that have not been synced to Node yet.
         Start by selecting resources from the resource list and then create a sync to import the data.
       </div>
 
@@ -264,7 +264,7 @@ export default function ExploreSource({
               </span>
             </div>
             <p style={{ fontSize: 12, color: '#8a9ba8', margin: 0, lineHeight: 1.5 }}>
-              These resources are a preview of what can be synced into Foundry.
+              These resources are a preview of what can be synced into Node.
             </p>
           </div>
 

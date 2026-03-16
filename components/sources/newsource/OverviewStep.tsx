@@ -57,7 +57,7 @@ export default function OverviewStep({ serviceName, serviceLogo }: OverviewStepP
 
       {/* ── Pipeline explanation card ── */}
       <div className={styles.wizCard}>
-        <h4 className={styles.wizCardHeading}>Lo que vamos a hacer</h4>
+        <h4 className={styles.wizCardHeading}>Que vamos a hacer</h4>
 
         <div className={styles.wizPipeline}>
           {/* SOURCE SETUP box */}

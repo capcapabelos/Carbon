@@ -481,7 +481,7 @@ export default function SourceDetailView({
             if (isDatabase) {
               const cid = credentialIdRef.current;
               if (cid) {
-                const metaResp = await fetch(`/api/integrations/credential-metadata?credentialId=${cid}&userId=${userId}`);
+                const metaResp = await fetch(`/api/integrations/sync-config?credentialId=${cid}&userId=${userId}`);
                 if (metaResp.ok) {
                   const meta = await metaResp.json();
                   if (meta.output_folder?.projectId) {
@@ -1262,7 +1262,7 @@ export default function SourceDetailView({
                     </button>
                   </div>
                   <p style={{ fontSize: 12, color: '#8a9ba8', margin: 0, lineHeight: 1.5 }}>
-                    These resources are a preview of what can be synced into Foundry.
+                    These resources are a preview of what can be synced into Node.
                   </p>
                 </div>
 

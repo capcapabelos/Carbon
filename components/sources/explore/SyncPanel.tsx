@@ -1,5 +1,5 @@
 // components/sources/explore/SyncPanel.tsx
-// Right sidebar panel — "Resources to sync into Foundry"
+// Right sidebar panel — "Resources to sync into Node"
 //
 // v3.0:
 // - Shows output folder path with ✏️ edit button
@@ -80,7 +80,7 @@ export default function SyncPanel({
 
   return (
     <div className={styles.expSyncPanel}>
-      <h3 className={styles.expSyncPanelTitle}>Resources to sync into Foundry</h3>
+      <h3 className={styles.expSyncPanelTitle}>Resources to sync into Node</h3>
 
       {count === 0 ? (
         /* ── Empty state ── */
