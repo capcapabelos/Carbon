@@ -527,8 +527,18 @@ async function connect(): Promise<void> {
         // 2. Incremental sync: collect mutations, flush as O(1) Cypher batch
         collectForSync(payload);
 
-        // 3. Warm-path: debounced AI enrichment evaluation
-        debounceWarmPath(payload.userId, payload.objectTypeId);
+        // 3. Warm-path: ONLY for schema/type-level mutations.
+        //    Object/link CRUD is fully handled by incremental sync above.
+        //    The Networker + full sync + Digital Twin pipeline is expensive
+        //    and only makes sense for AI enrichment, not for materializing
+        //    individual nodes. It runs on:
+        //      - schema_changed (rare, high impact)
+        //      - manual refresh (user clicks button)
+        //      - staleness cron (24h fallback)
+        const WARM_MUTATION_TYPES = ['schema_changed', 'link_type_deleted', 'object_type_deleted'];
+        if (WARM_MUTATION_TYPES.includes(payload.mutationType)) {
+          debounceWarmPath(payload.userId, payload.objectTypeId);
+        }
       } catch (err: any) {
         console.error(`${LOG_PREFIX} Failed to parse notification:`, err.message);
       }
