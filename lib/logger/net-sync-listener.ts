@@ -251,24 +251,44 @@ async function connect(): Promise<void> {
   }
 
   try {
-    // Parse the connection string to extract components, then force IPv4
-    // Supabase direct connections resolve to IPv6 by default, which may
-    // not be available in all environments (Railway, Docker, etc.)
+    // Parse the connection string to extract components
     const url = new URL(dbUrl);
+    const hostname = url.hostname;
+    const port = parseInt(url.port || '5432', 10);
+
+    // ── FORCE IPv4 ──
+    // Supabase direct connections resolve to IPv6 by default.
+    // Railway (and many other hosts) don't support IPv6, causing
+    // ENETUNREACH. We resolve the hostname to an IPv4 address
+    // BEFORE creating the PG client, then connect to the IP directly.
+    const dns = await import('dns');
+    const { promises: dnsPromises } = dns;
+
+    let resolvedHost = hostname;
+    try {
+      // Resolve to IPv4 only (family: 4)
+      const { address } = await dnsPromises.lookup(hostname, { family: 4 });
+      resolvedHost = address;
+      console.log(`${LOG_PREFIX} Resolved ${hostname} → ${address} (IPv4)`);
+    } catch (dnsErr: any) {
+      // If IPv4 resolution fails, fall back to hostname and hope for the best
+      console.warn(`${LOG_PREFIX} IPv4 DNS resolution failed for ${hostname}: ${dnsErr.message} — using hostname`);
+    }
+
     pgClient = new Client({
-      host: url.hostname,
-      port: parseInt(url.port || '5432', 10),
+      host: resolvedHost,
+      port,
       database: url.pathname.slice(1) || 'postgres',
       user: decodeURIComponent(url.username),
       password: decodeURIComponent(url.password),
-      ssl: { rejectUnauthorized: false },
-      // Force IPv4 to avoid ENETUNREACH on environments without IPv6
+      ssl: {
+        rejectUnauthorized: false,
+        // SNI: send original hostname so Supabase TLS accepts the connection
+        // (required when connecting to an IP instead of hostname)
+        servername: hostname,
+      },
       connectionTimeoutMillis: 10_000,
     });
-
-    // Force DNS resolution to IPv4
-    const dns = await import('dns');
-    dns.setDefaultResultOrder('ipv4first');
 
     pgClient.on('error', (err) => {
       console.error(`${LOG_PREFIX} PG client error:`, err.message);
