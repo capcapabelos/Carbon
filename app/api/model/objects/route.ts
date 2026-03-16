@@ -1,5 +1,10 @@
-// app/api/model/objects/route.ts — v3.2
+// app/api/model/objects/route.ts — v3.3
 /**
+ * v3.3: Hard delete — objects are physically deleted (was soft delete/archive)
+ *   - DELETE now removes rows from objects table (fires PG trigger → twin sync)
+ *   - object_links are cascade-deleted before objects
+ *   - Population worker no longer finds archived ghosts
+ *
  * v3.2: Two-path sync — hot path (instant Neo4j) + warm path (AI when threshold met)
  *   - POST: netSync.objectsChanged(userId, objectTypeId, count)
  *   - DELETE: netSync.objectsDeleted(userId, objectTypeId, count)
@@ -324,7 +329,13 @@ export async function PUT(request: NextRequest) {
 }
 
 // ============================================================================
-// DELETE
+// DELETE — v3.3: Hard delete (was soft delete/archive in v3.2)
+//
+// Hard delete ensures:
+//   - PG trigger fires as DELETE (not UPDATE), recording 'object_deleted'
+//   - Population worker won't find archived ghosts and "enrich" them
+//   - Neo4j sync cleans up the :Object node on next run
+//   - object_links are cascade-deleted first (FK constraint)
 // ============================================================================
 
 export async function DELETE(request: NextRequest) {
@@ -338,23 +349,48 @@ export async function DELETE(request: NextRequest) {
   if (ids.length === 0 || !userId) return NextResponse.json({ error: 'id(s) and userId required' }, { status: 400 });
 
   try {
-    const { data, error } = await supabaseAdmin
+    // Step 1: Get object data BEFORE deleting (need object_type_ids for count update + sync)
+    const { data: objectData, error: fetchError } = await supabaseAdmin
       .from('objects')
-      .update({ status: 'archived', updated_at: new Date().toISOString() })
-      .in('id', ids).eq('user_id', userId).select('id, object_type_id');
-    if (error) throw error;
+      .select('id, object_type_id')
+      .in('id', ids)
+      .eq('user_id', userId);
+    if (fetchError) throw fetchError;
+    if (!objectData || objectData.length === 0) {
+      return NextResponse.json({ error: 'No objects found' }, { status: 404 });
+    }
 
-    // Group by type and update counts
-    const typeIds = [...new Set((data || []).map(d => d.object_type_id))];
+    const objectIds = objectData.map(d => d.id);
+
+    // Step 2: Delete associated object_links (both directions)
+    await supabaseAdmin
+      .from('object_links')
+      .delete()
+      .or(`source_object_id.in.(${objectIds.join(',')}),target_object_id.in.(${objectIds.join(',')})`)
+      .eq('user_id', userId);
+
+    // Step 3: Hard delete the objects
+    // This fires the PG trigger trg_objects_net_sync_delete which records
+    // 'object_deleted' in net_mutations → pg_notify → listener → sync
+    const { error: deleteError } = await supabaseAdmin
+      .from('objects')
+      .delete()
+      .in('id', objectIds)
+      .eq('user_id', userId);
+    if (deleteError) throw deleteError;
+
+    // Step 4: Update object counts per type
+    const typeIds = [...new Set(objectData.map(d => d.object_type_id))];
     for (const tid of typeIds) await updateObjectCount(tid);
 
-    // ── v3.2: Hot + Warm sync — objectsDeleted with count per type ──
+    // Step 5: Hot-sync (fast path — PG trigger + listener also handles this,
+    // but this gives instant feedback in the same request)
     for (const tid of typeIds) {
-      const countForType = (data || []).filter(d => d.object_type_id === tid).length;
+      const countForType = objectData.filter(d => d.object_type_id === tid).length;
       await netSync.objectsDeleted(userId, tid, countForType);
     }
 
-    return NextResponse.json({ archived: data?.length || 0, ids: data?.map(d => d.id) || [] });
+    return NextResponse.json({ deleted: objectData.length, ids: objectIds });
   } catch (err: any) {
     console.error('[Objects API] DELETE error:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });

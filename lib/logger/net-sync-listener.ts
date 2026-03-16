@@ -1,46 +1,29 @@
 // lib/logger/net-sync-listener.ts
 // ═══════════════════════════════════════════════════════════════════
-// Net Sync Listener — Real-Time Hot-Sync + Warm-Path Consumer
+// Net Sync Listener — Real-Time Twin Sync Consumer
 // ═══════════════════════════════════════════════════════════════════
 //
 // PURPOSE:
 //   Listens for pg_notify('net_mutation', ...) events emitted by the
 //   PG trigger on net_mutations. On each mutation notification:
-//     1. Dispatches to hot-sync (instant Neo4j micro-mutation)
-//     2. Debounces warm-path threshold evaluation per (userId, objectTypeId)
-//     3. If threshold met → enqueues Networker job (AI enrichment)
+//     1. HOT PATH  — instant Neo4j counter update (hotObject*, hotLink*)
+//     2. SYNC PATH — debounced Neo4j full sync (creates/deletes :Object
+//                    nodes and :LINKED_TO edges) — 5s debounce
+//     3. WARM PATH — debounced AI enrichment evaluation — 2s debounce
 //
-// WHY pg LISTEN/NOTIFY?
-//   - Zero-latency: notification arrives in same commit as the INSERT
-//   - No polling: zero CPU cost when idle
-//   - No dependency on Supabase Realtime
-//   - Works with any PG connection (direct, not pooled)
-//
-// ARCHITECTURE:
-//
-//   PG Trigger on net_mutations (AFTER INSERT)
-//       ↓ pg_notify('net_mutation', json_payload)
-//       ↓
-//   NetSyncListener (this file)
-//       ↓
-//   ┌───────────────────────┬───────────────────────────┐
-//   │  HOT PATH (immediate) │  WARM PATH (debounced 2s) │
-//   │                       │                           │
-//   │  hotObjectCreated()   │  getPendingSummary()      │
-//   │  hotObjectDeleted()   │  evaluate()               │
-//   │  hotLinkCreated()     │  → enqueue Networker?     │
-//   │  hotLinkDeleted()     │                           │
-//   └───────────────────────┴───────────────────────────┘
+// WHY 3 PATHS?
+//   - Hot path: updates counters on :ObjectType instantly (~1ms)
+//   - Sync path: materializes actual :Object nodes in Neo4j (~15s)
+//     This is what makes objects APPEAR in the twin graph.
+//   - Warm path: evaluates if AI enrichment should run (threshold-based)
 //
 // DEPLOYMENT:
 //   - Start from your worker boot script:
 //     import { startNetSyncListener } from '@/lib/logger/net-sync-listener';
 //     await startNetSyncListener();
 //
-//   - OR standalone: npx tsx lib/logger/net-sync-listener.ts
-//
 // REQUIRES:
-//   - DATABASE_URL_DIRECT env var (non-pooled PG connection for LISTEN)
+//   - DATABASE_URL_DIRECT env var (session pooler for LISTEN)
 //   - NEO4J_URI env var (if not set, listener disables itself)
 //
 // ═══════════════════════════════════════════════════════════════════
@@ -60,6 +43,7 @@ import { evaluate, toNetworkerTrigger } from '@/lib/canvas/helper/warm-triggers'
 // ============================================================================
 
 let _enqueueNetworkerJob: typeof import('@/lib/workers/networker').enqueueNetworkerJob | null = null;
+let _enqueueNeo4jSyncJob: typeof import('@/lib/workers/neo4j-sync').enqueueNeo4jSyncJob | null = null;
 
 async function getEnqueueNetworkerJob() {
   if (!_enqueueNetworkerJob) {
@@ -67,6 +51,14 @@ async function getEnqueueNetworkerJob() {
     _enqueueNetworkerJob = mod.enqueueNetworkerJob;
   }
   return _enqueueNetworkerJob;
+}
+
+async function getEnqueueNeo4jSyncJob() {
+  if (!_enqueueNeo4jSyncJob) {
+    const mod = await import('@/lib/workers/neo4j-sync');
+    _enqueueNeo4jSyncJob = mod.enqueueNeo4jSyncJob;
+  }
+  return _enqueueNeo4jSyncJob;
 }
 
 // ============================================================================
@@ -80,6 +72,12 @@ const CHANNEL = 'net_mutation';
  *  A batch insert of 500 objects fires 500 notifications. We don't want
  *  to run 500 warm-path evaluations — just one, 2s after the last one. */
 const WARM_DEBOUNCE_MS = 2_000;
+
+/** Debounce window for Neo4j full sync per userId.
+ *  After mutations stop arriving, wait 5s then enqueue ONE sync job.
+ *  The sync job reads ALL objects/links from Supabase and materializes
+ *  them in Neo4j (Phase 5+6 of neo4j-sync.ts). */
+const SYNC_DEBOUNCE_MS = 5_000;
 
 /** Reconnect delay on connection loss */
 const RECONNECT_MS = 5_000;
@@ -149,6 +147,46 @@ async function evaluateWarmPath(
     );
   } catch (err: any) {
     console.error(`${LOG_PREFIX} Warm path evaluation failed:`, err.message);
+  }
+}
+
+// ============================================================================
+// DEBOUNCER: Neo4j full sync (creates/deletes actual :Object nodes)
+// ============================================================================
+// The hot-sync only updates counters on :ObjectType nodes. To actually
+// create/delete :Object nodes and :LINKED_TO edges in Neo4j, we need
+// the full sync (Phase 5+6 of neo4j-sync.ts). We debounce per userId
+// so a batch of 500 inserts triggers ONE sync 5s after the last insert.
+
+const syncTimers = new Map<string, NodeJS.Timeout>();
+
+function debounceNeo4jSync(userId: string): void {
+  const key = `sync:${userId}`;
+
+  const existing = syncTimers.get(key);
+  if (existing) clearTimeout(existing);
+
+  syncTimers.set(
+    key,
+    setTimeout(() => {
+      syncTimers.delete(key);
+      enqueueSync(userId).catch(err =>
+        console.error(`${LOG_PREFIX} Neo4j sync enqueue failed:`, err.message),
+      );
+    }, SYNC_DEBOUNCE_MS),
+  );
+}
+
+async function enqueueSync(userId: string): Promise<void> {
+  try {
+    const enqueue = await getEnqueueNeo4jSyncJob();
+    await enqueue({
+      userId,
+      triggerType: 'net_updated',
+    });
+    console.log(`${LOG_PREFIX} Neo4j sync enqueued for ${userId}`);
+  } catch (err: any) {
+    console.error(`${LOG_PREFIX} Failed to enqueue Neo4j sync:`, err.message);
   }
 }
 
@@ -311,10 +349,13 @@ async function connect(): Promise<void> {
       try {
         const payload: MutationPayload = JSON.parse(msg.payload);
 
-        // 1. Hot-sync: immediate Neo4j micro-mutation (fire-and-forget)
+        // 1. Hot-sync: immediate Neo4j counter update (fire-and-forget)
         dispatchHotSync(payload);
 
-        // 2. Warm-path: debounced evaluation
+        // 2. Sync-path: debounced Neo4j full sync (creates/deletes :Object nodes)
+        debounceNeo4jSync(payload.userId);
+
+        // 3. Warm-path: debounced AI enrichment evaluation
         debounceWarmPath(payload.userId, payload.objectTypeId);
       } catch (err: any) {
         console.error(`${LOG_PREFIX} Failed to parse notification:`, err.message);
@@ -382,6 +423,12 @@ export async function stopNetSyncListener(): Promise<void> {
     clearTimeout(timer);
   }
   warmPathTimers.clear();
+
+  // Clear all sync debounce timers
+  for (const timer of syncTimers.values()) {
+    clearTimeout(timer);
+  }
+  syncTimers.clear();
 
   // Disconnect PG
   if (pgClient) {
