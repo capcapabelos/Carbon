@@ -495,7 +495,7 @@ function ToolRail({
   return (
     <aside style={{ width: railW, height: '100vh', position: 'fixed', top: 0, left: 0, display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', justifyContent: 'space-between', padding: '10px 0 12px', zIndex: 200, background: 'linear-gradient(180deg, #2d2d2f 0%, #28282a 100%)', borderRight: '1px solid rgba(255,255,255,0.07)', boxShadow: '2px 0 20px rgba(0,0,0,0.3), inset -1px 0 0 rgba(255,255,255,0.04)', transition: `width 0.25s ${EASE}`, overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: expanded ? 'center' : 'center', flexDirection: expanded ? 'row' : 'column', gap: expanded ? 10 : 0, padding: expanded ? '4px 16px 0' : '4px 0 0', marginBottom: 4 }}>
-        <div style={{ width: 32, height: 32, flexShrink: 0 }}><img src="/icons/node.png" alt="StorelyAI" style={{ width: '100%', height: '100%', objectFit: 'contain' }} /></div>
+        <div style={{ width: 32, height: 32, flexShrink: 0 }}><img src="/icons/node.png" alt="Node" style={{ width: '100%', height: '100%', objectFit: 'contain' }} /></div>
       </div>
       <Div />
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2, flex: 1, paddingTop: 4, overflowY: 'auto', overflowX: 'hidden' }}>

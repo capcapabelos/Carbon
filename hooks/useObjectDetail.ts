@@ -236,8 +236,8 @@ export function useObjectDetail(objectId: string | null, userId?: string): UseOb
         setTimeout(() => fetchDetail(objectId), 200);
       }
     };
-    window.addEventListener('storely:graph-event', handleGraphEvent);
-    return () => { window.removeEventListener('storely:graph-event', handleGraphEvent); };
+    window.addEventListener('node:graph-event', handleGraphEvent);
+    return () => { window.removeEventListener('node:graph-event', handleGraphEvent); };
   }, [objectId, autoRefresh, fetchDetail]);
 
   // Abort on unmount

@@ -16,7 +16,7 @@ export const registry = new Registry();
  * Set default labels for all metrics
  */
 registry.setDefaultLabels({
-  app: 'storelyai',
+  app: 'node',
   environment: process.env.NODE_ENV || 'development',
 });
 

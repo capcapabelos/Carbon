@@ -81,10 +81,9 @@ function GraphPreviewInner({ activeSources, userId, config, darkMode, dismissedN
   const {
     visibleNodes: allVisibleNodes, visibleRels, rawEdges, dataMap, edgeDataMap, meta,
     isLoading, error, setShowCaptions,
+    expanded, expandNode, collapseNode, expandAll, collapseAll,
+    neighborCount, isExpandable, allRels,
   } = graph;
-
-  // ── Collapsed nodes — default is expanded, collapse hides neighbors ──
-  const [collapsedNodes, setCollapsedNodes] = useState<Set<string>>(new Set());
 
   // ── Scoped filtering: map active sources to twin nodes + edges ──
   // Strategy per type:
@@ -96,155 +95,133 @@ function GraphPreviewInner({ activeSources, userId, config, darkMode, dismissedN
 
   const { scopedNodes, scopedEdges } = useMemo(() => {
     const nodeIds = new Set<string>();
-    const edgeIds = new Set<string>();
+    const matchedEdgeIds = new Set<string>(); // track which edges were explicitly matched (for link_type)
+    let hasLinkTypeSource = false;
 
     if (activeSources.length === 0 || dataMap.size === 0) {
       return { scopedNodes: [], scopedEdges: [] };
     }
 
-    // Twin graph → show everything
+    // Twin graph → use useTwinGraph's visibility (respects expand/collapse)
     if (activeSources.some(s => s.type === 'twin_graph')) {
+      const dismissedSet = new Set(dismissedNodeIds);
+      const filteredNodes = allVisibleNodes.filter(n => !dismissedSet.has(n.id));
+      const activeIds = new Set(filteredNodes.map(n => n.id));
       return {
-        scopedNodes: allVisibleNodes,
-        scopedEdges: visibleRels,
+        scopedNodes: filteredNodes,
+        scopedEdges: visibleRels.filter(r => activeIds.has(r.from) && activeIds.has(r.to)),
       };
     }
 
-    // Helper: find a twin nodeId by matching various fields
-    const findNodeId = (label: string, id?: string, name?: string): string | null => {
-      if (id && dataMap.has(id)) { const n = dataMap.get(id)!; if (n.label === label) return id; }
-      for (const [nid, node] of dataMap) {
-        if (node.label !== label) continue;
-        if (id && (node.properties?.id === id || node.nodeId === id)) return nid;
-        if (name && (node.properties?.name === name || node.displayName === name)) return nid;
+    // Helper: find twin nodeId with robust matching
+    const findNodeIds = (label: string, id?: string, name?: string): string[] => {
+      const found: string[] = [];
+      // Direct lookup
+      if (id && dataMap.has(id)) { const n = dataMap.get(id)!; if (n.label === label) found.push(id); }
+      // Also try obj:UUID for Objects
+      if (label === 'Object' && id) {
+        const objId = `obj:${id}`;
+        if (dataMap.has(objId)) found.push(objId);
       }
-      return null;
-    };
-
-    // Helper: find all Object instances of a given objectTypeId
-    const findInstances = (typeId: string): string[] => {
-      const ids: string[] = [];
+      // Scan by properties
       for (const [nid, node] of dataMap) {
-        if (node.label === 'Object' && node.properties?.objectTypeId === typeId) ids.push(nid);
+        if (node.label !== label || found.includes(nid)) continue;
+        if (id && (node.properties?.id === id || node.nodeId === id)) { found.push(nid); continue; }
+        if (name && (node.properties?.name === name || node.displayName === name)) { found.push(nid); continue; }
       }
-      return ids;
+      return found;
     };
 
     // Process each active source
     for (const src of activeSources) {
 
-      // ── OBJECT TYPE: show type node + its instances ──
+      // ── OBJECT TYPE: type node + its Object instances ──
       if (src.type === 'object_type') {
-        const typeNodeId = findNodeId('ObjectType', src.id, src.name);
-        if (typeNodeId) {
-          nodeIds.add(typeNodeId);
-          const typeRealId = dataMap.get(typeNodeId)?.properties?.id || src.id;
-          for (const instId of findInstances(typeRealId)) nodeIds.add(instId);
-        }
-      }
-
-      // ── OBJECT: show the object + its 1-hop neighbors ──
-      else if (src.type === 'objects') {
-        // Try obj:UUID format first, then direct
-        const candidates = [`obj:${src.id}`, src.id];
-        let found = false;
-        for (const cid of candidates) {
-          if (dataMap.has(cid)) { nodeIds.add(cid); found = true; break; }
-        }
-        if (!found) {
-          // Search by name
+        const typeNodes = findNodeIds('ObjectType', src.id, src.name);
+        for (const tnid of typeNodes) {
+          nodeIds.add(tnid);
+          const typeRealId = dataMap.get(tnid)?.properties?.id || src.id;
+          // Add instances
           for (const [nid, node] of dataMap) {
-            if (node.label === 'Object' && (node.properties?.id === src.id || node.displayName === src.name)) {
-              nodeIds.add(nid); found = true; break;
-            }
-          }
-        }
-        // Add 1-hop neighbors
-        if (found) {
-          const objId = candidates.find(c => nodeIds.has(c)) || [...nodeIds].pop()!;
-          for (const edge of rawEdges) {
-            if (edge.sourceId === objId) nodeIds.add(edge.targetId);
-            if (edge.targetId === objId) nodeIds.add(edge.sourceId);
+            if (node.label === 'Object' && node.properties?.objectTypeId === typeRealId) nodeIds.add(nid);
           }
         }
       }
 
-      // ── LINK TYPE: find edges by linkTypeName, collect endpoints ──
+      // ── OBJECT: the object + 1-hop neighbors ──
+      else if (src.type === 'objects') {
+        const objNodes = findNodeIds('Object', src.id, src.name);
+        for (const oid of objNodes) {
+          nodeIds.add(oid);
+          // 1-hop neighbors
+          for (const edge of rawEdges) {
+            if (edge.sourceId === oid) nodeIds.add(edge.targetId);
+            if (edge.targetId === oid) nodeIds.add(edge.sourceId);
+          }
+        }
+      }
+
+      // ── LINK TYPE: find matching EDGES, collect only connected endpoints ──
       else if (src.type === 'link_type') {
-        const linkName = src.name || src.displayName;
+        hasLinkTypeSource = true;
+        const linkName = (src.name || src.displayName || '').trim();
+        const linkNameLower = linkName.toLowerCase();
+
         for (const edge of rawEdges) {
-          // Match by real link name (LINKED_TO edges carry linkTypeName)
-          const edgeLinkName = edge.properties?.linkTypeName;
-          const isMatch = (edge.relType === 'LINKED_TO' && edgeLinkName === linkName) ||
-                          (edge.relType === linkName) ||
-                          (edgeLinkName && edgeLinkName.toLowerCase() === linkName?.toLowerCase());
+          const edgeLinkName = edge.properties?.linkTypeName || '';
+          const match =
+            // LINKED_TO with matching linkTypeName
+            (edge.relType === 'LINKED_TO' && edgeLinkName.toLowerCase() === linkNameLower) ||
+            // Direct relType match
+            edge.relType.toLowerCase() === linkNameLower ||
+            // linkTypeName match on any edge type
+            edgeLinkName.toLowerCase() === linkNameLower;
 
-          // Also match LinkPattern edges (LINKS relType with matching name)
-          const isLinkPattern = edge.relType === 'LINKS' && (
-            dataMap.get(edge.sourceId)?.label === 'LinkPattern' || dataMap.get(edge.targetId)?.label === 'LinkPattern'
-          );
-
-          if (isMatch) {
+          if (match) {
             nodeIds.add(edge.sourceId);
             nodeIds.add(edge.targetId);
-            edgeIds.add(edge.edgeId);
-          }
-          if (isLinkPattern) {
-            const lpNode = dataMap.get(edge.sourceId)?.label === 'LinkPattern' ? dataMap.get(edge.sourceId) : dataMap.get(edge.targetId);
-            if (lpNode && (lpNode.properties?.linkName === linkName || lpNode.displayName === linkName)) {
-              nodeIds.add(edge.sourceId);
-              nodeIds.add(edge.targetId);
-            }
+            matchedEdgeIds.add(edge.edgeId);
           }
         }
-      }
-    }
 
-    // Remove neighbors of collapsed nodes
-    // A collapsed ObjectType hides its Object instances
-    // A collapsed Object hides its 1-hop neighbors (except other scoped sources)
-    if (collapsedNodes.size > 0) {
-      const sourceRootIds = new Set<string>(); // IDs directly from activeSources (never hide these)
-      for (const src of activeSources) {
-        if (dataMap.has(src.id)) sourceRootIds.add(src.id);
-        const objId = `obj:${src.id}`;
-        if (dataMap.has(objId)) sourceRootIds.add(objId);
-        // Also find by name
+        // Also find LinkPattern node
         for (const [nid, node] of dataMap) {
-          if ((node.properties?.id === src.id || node.displayName === src.name) &&
-              (node.label === 'ObjectType' || node.label === 'Object')) {
-            sourceRootIds.add(nid);
-          }
-        }
-      }
-
-      for (const collapsedId of collapsedNodes) {
-        if (!nodeIds.has(collapsedId)) continue;
-        // Find neighbors to hide
-        for (const edge of rawEdges) {
-          let neighborId: string | null = null;
-          if (edge.sourceId === collapsedId) neighborId = edge.targetId;
-          else if (edge.targetId === collapsedId) neighborId = edge.sourceId;
-          if (neighborId && nodeIds.has(neighborId) && !sourceRootIds.has(neighborId)) {
-            nodeIds.delete(neighborId);
+          if (node.label === 'LinkPattern' && (
+            (node.properties?.linkName || '').toLowerCase() === linkNameLower ||
+            node.displayName.toLowerCase() === linkNameLower
+          )) {
+            nodeIds.add(nid);
           }
         }
       }
     }
 
-    // Build filtered node + edge arrays — excluding dismissed nodes
+    // Build filtered nodes — intersect with useTwinGraph visibility + dismiss
     const dismissedSet = new Set(dismissedNodeIds);
     const filteredNodes = nodeIds.size > 0
       ? allVisibleNodes.filter(n => nodeIds.has(n.id) && !dismissedSet.has(n.id))
       : [];
 
     const activeNodeIds = new Set(filteredNodes.map(n => n.id));
-    const filteredEdges = visibleRels.filter(r =>
-      activeNodeIds.has(r.from) && activeNodeIds.has(r.to)
-    );
+
+    // Edge filtering: if we have link_type sources, ONLY show matched edges + edges between same-type nodes
+    // This prevents showing unrelated edges between shared endpoints
+    let filteredEdges;
+    if (hasLinkTypeSource && matchedEdgeIds.size > 0) {
+      filteredEdges = visibleRels.filter(r =>
+        activeNodeIds.has(r.from) && activeNodeIds.has(r.to) && (
+          matchedEdgeIds.has(r.id) || // explicitly matched edge
+          !activeSources.every(s => s.type === 'link_type') // if mixed sources, show all edges between visible
+        )
+      );
+    } else {
+      filteredEdges = visibleRels.filter(r =>
+        activeNodeIds.has(r.from) && activeNodeIds.has(r.to)
+      );
+    }
 
     return { scopedNodes: filteredNodes, scopedEdges: filteredEdges };
-  }, [activeSources, dataMap, allVisibleNodes, visibleRels, rawEdges, dismissedNodeIds, collapsedNodes]);
+  }, [activeSources, dataMap, allVisibleNodes, visibleRels, rawEdges, dismissedNodeIds]);
 
   // scopedNodes and scopedEdges come from the main useMemo above
 
@@ -307,14 +284,7 @@ function GraphPreviewInner({ activeSources, userId, config, darkMode, dismissedN
     setDontShowAgain(false);
   }, [dismissWarning, dontShowAgain, onDismissNode]);
 
-  // Expand = remove from collapsed set (show neighbors again)
-  const handleExpand = useCallback((nodeId: string) => {
-    setCollapsedNodes(prev => { const n = new Set(prev); n.delete(nodeId); return n; });
-  }, []);
-  // Collapse = add to collapsed set (hide neighbors)
-  const handleCollapse = useCallback((nodeId: string) => {
-    setCollapsedNodes(prev => new Set(prev).add(nodeId));
-  }, []);
+  // Expand/collapse use useTwinGraph's functions directly (expandNode/collapseNode)
 
   // Find relationships for selected node
   const selectedNodeRels = useMemo(() => {
@@ -336,8 +306,8 @@ function GraphPreviewInner({ activeSources, userId, config, darkMode, dismissedN
     return rels;
   }, [selectedNodeId, edgeDataMap, dataMap]);
 
-  // NVL options — match TwinTab for smooth force-directed animations
-  const renderer = scopedNodes.length > 300 ? 'webgl' : 'canvas';
+  // NVL options — renderer based on total twin size (stable, no thrashing)
+  const renderer = (meta.nodeCount || 0) > 300 ? 'webgl' : 'canvas';
   const nvlOptions = useMemo(() => ({
     layout: 'forceDirected' as const,
     relationshipThreshold: 0.55,
@@ -367,7 +337,11 @@ function GraphPreviewInner({ activeSources, userId, config, darkMode, dismissedN
     },
     onCanvasClick: () => { setSelectedNodeId(null); setCtxMenu(null); },
     onNodeDoubleClick: (node: any) => {
-      if (node?.id) nvlRef.current?.fit([node.id]);
+      if (node?.id && isExpandable(node.id)) expandNode(node.id);
+      else if (node?.id) {
+        const nb = allRels.filter((r: any) => r.from === node.id || r.to === node.id).map((r: any) => r.from === node.id ? r.to : r.from);
+        nvlRef.current?.fit([node.id, ...nb]);
+      }
     },
     onNodeRightClick: (node: any, _: any, event: MouseEvent) => {
       event.preventDefault();
@@ -552,40 +526,27 @@ function GraphPreviewInner({ activeSources, userId, config, darkMode, dismissedN
       )}
 
       {/* ── Context menu (right-click on node) ── */}
-      {ctxMenu && (() => {
-        const ctxNode = dataMap.get(ctxMenu.nodeId);
-        const neighbors = rawEdges.filter(e => e.sourceId === ctxMenu.nodeId || e.targetId === ctxMenu.nodeId);
-        const neighborIds = new Set(neighbors.map(e => e.sourceId === ctxMenu.nodeId ? e.targetId : e.sourceId));
-        const isCollapsed = collapsedNodes.has(ctxMenu.nodeId);
-        // Node is "expanded" if it has neighbors and is NOT collapsed
-        const hasNeighbors = neighborIds.size > 0;
-        const isExp = hasNeighbors && !isCollapsed;
-        // Node is "expandable" if it's collapsed and has hidden neighbors
-        const isExpandable = isCollapsed && hasNeighbors;
-        const sourceId = getNodeSourceId(ctxMenu.nodeId);
-
-        return (
-          <TwinNodeMenu
-            nodeId={ctxMenu.nodeId}
-            position={{ x: ctxMenu.x, y: ctxMenu.y }}
-            dataMap={dataMap}
-            allRelationships={scopedEdges}
-            onClose={() => setCtxMenu(null)}
-            onInspect={(id) => { setSelectedNodeId(id); setCtxMenu(null); }}
-            onExpand={(id) => { handleExpand(id); setCtxMenu(null); }}
-            onCollapse={(id) => { handleCollapse(id); setCtxMenu(null); }}
-            onSelectRelated={(ids) => { if (ids.length > 0) nvlRef.current?.fit(ids); setCtxMenu(null); }}
-            onDismissNodes={(ids) => { ids.forEach(id => handleDismissNode(id)); setCtxMenu(null); }}
-            onFitToNodes={(ids) => { nvlRef.current?.fit(ids); setCtxMenu(null); }}
-            onPinNode={(id) => { nvlRef.current?.pinNode(id); setCtxMenu(null); }}
-            onUnpinNode={(id) => { nvlRef.current?.unPinNode([id]); setCtxMenu(null); }}
-            isPinned={false}
-            isExpanded={isExp}
-            isExpandable={isExpandable}
-            neighborCount={neighborIds.size}
-          />
-        );
-      })()}
+      {ctxMenu && (
+        <TwinNodeMenu
+          nodeId={ctxMenu.nodeId}
+          position={{ x: ctxMenu.x, y: ctxMenu.y }}
+          dataMap={dataMap}
+          allRelationships={allRels}
+          onClose={() => setCtxMenu(null)}
+          onInspect={(id) => { setSelectedNodeId(id); setCtxMenu(null); }}
+          onExpand={(id) => { expandNode(id); setCtxMenu(null); }}
+          onCollapse={(id) => { collapseNode(id); setCtxMenu(null); }}
+          onSelectRelated={(ids) => { if (ids.length > 0) nvlRef.current?.fit(ids); setCtxMenu(null); }}
+          onDismissNodes={(ids) => { ids.forEach(id => handleDismissNode(id)); setCtxMenu(null); }}
+          onFitToNodes={(ids) => { nvlRef.current?.fit(ids); setCtxMenu(null); }}
+          onPinNode={(id) => { nvlRef.current?.pinNode(id); setCtxMenu(null); }}
+          onUnpinNode={(id) => { nvlRef.current?.unPinNode([id]); setCtxMenu(null); }}
+          isPinned={false}
+          isExpanded={expanded.has(ctxMenu.nodeId)}
+          isExpandable={isExpandable(ctxMenu.nodeId)}
+          neighborCount={neighborCount(ctxMenu.nodeId)}
+        />
+      )}
 
       {/* ── Dismiss warning modal (Windows 11 style) ── */}
       {dismissWarning && (

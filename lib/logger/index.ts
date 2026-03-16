@@ -23,7 +23,7 @@ export const logger = pino({
   // Base fields included in every log
   base: {
     env: process.env.NODE_ENV,
-    service: 'storelyai',
+    service: 'node',
   },
 
   // Timestamp configuration

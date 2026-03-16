@@ -550,7 +550,7 @@ function SidebarGroup({ groupKey, label, sources, previewSourceId, userId, onSel
             style={{ gap: 6 }}
           >
             {CHECKABLE_TYPES.has(src.type) && (
-              <div onClick={e => { e.stopPropagation(); toggleGraphSource(src.id); onSelect(src.id); }} style={{ cursor: 'pointer' }}>
+              <div onClick={e => { e.stopPropagation(); toggleGraphSource(src.id); }} style={{ cursor: 'pointer' }}>
                 <SidebarCheckbox checked={activeGraphSourceIds.has(src.id)} />
               </div>
             )}
@@ -1141,13 +1141,21 @@ export default function DashboardTab() {
       return;
     }
 
+    // Graph types render in GraphPreview canvas — no table fetch needed
+    const graphTypes = new Set(['object_type', 'objects', 'link_type', 'twin_graph']);
+    if (graphTypes.has(previewSource.type)) {
+      setPreviewRows([]); setPreviewColumns([]); setPreviewTotalRows(0);
+      setPreviewLoading(false);
+      return;
+    }
+
     let cancelled = false;
     setPreviewLoading(true);
     setPreviewRows([]); setPreviewColumns([]); setPreviewTotalRows(0);
 
     (async () => {
       try {
-        // ── DATASETS: use /api/datasets?datasetId=X&rows=true (same as ExploreSource fallback) ──
+        // ── DATASETS: use /api/datasets?datasetId=X&rows=true ──
         if (previewSource.type === 'dataset') {
           const resp = await fetch(`/api/datasets?userId=${userId}&datasetId=${previewSource.id}&rows=true&pageSize=100`);
           if (resp.ok) {
@@ -1158,35 +1166,6 @@ export default function DashboardTab() {
               setPreviewColumns(schemaArr.map((col: any) => ({ name: col.name || col.column_name, type: col.type || col.data_type || 'STRING' })));
               setPreviewRows(rows);
               setPreviewTotalRows(data.totalRows || rows.length);
-            }
-            return;
-          }
-        }
-
-        // ── OBJECT TYPES: fetch objects of this type + property schema ──
-        if (previewSource.type === 'object_type') {
-          // Get property definitions (column schema)
-          const propsResp = await fetch(`/api/dashboards/data?userId=${userId}&source=preview&id=${previewSource.id}&type=object_type&limit=50`);
-          if (propsResp.ok) {
-            const data = await propsResp.json();
-            if (!cancelled) {
-              setPreviewColumns((data.columns || []).map((c: string) => ({ name: c, type: 'TEXT' })));
-              setPreviewRows(data.rows || []);
-              setPreviewTotalRows(data.rows?.length || 0);
-            }
-            return;
-          }
-        }
-
-        // ── OBJECTS (single): show its properties as a table row ──
-        if (previewSource.type === 'objects') {
-          const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=preview&id=${previewSource.id}&type=objects&limit=1`);
-          if (resp.ok) {
-            const data = await resp.json();
-            if (!cancelled) {
-              setPreviewColumns((data.columns || []).map((c: string) => ({ name: c, type: 'TEXT' })));
-              setPreviewRows(data.rows || []);
-              setPreviewTotalRows(data.rows?.length || 0);
             }
             return;
           }

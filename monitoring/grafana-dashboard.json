@@ -418,7 +418,7 @@
   "refresh": "10s",
   "schemaVersion": 27,
   "style": "dark",
-  "tags": ["storelyai", "webhooks", "monitoring"],
+  "tags": ["node", "webhooks", "monitoring"],
   "templating": {
     "list": []
   },
@@ -428,7 +428,7 @@
   },
   "timepicker": {},
   "timezone": "",
-  "title": "StorelyAI Webhook System",
-  "uid": "storelyai-webhooks",
+  "title": "node Webhook System",
+  "uid": "node-webhooks",
   "version": 0
 }

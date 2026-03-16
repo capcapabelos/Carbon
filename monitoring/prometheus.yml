@@ -1,11 +1,11 @@
-# Prometheus Configuration for StorelyAI Webhook System
+# Prometheus Configuration for node Webhook System
 # This file configures Prometheus to scrape metrics from the webhook system
 
 global:
   scrape_interval: 15s # Scrape metrics every 15 seconds
   evaluation_interval: 15s # Evaluate rules every 15 seconds
   external_labels:
-    monitor: 'storelyai-webhooks'
+    monitor: 'node-webhooks'
     environment: 'production'
 
 # Alertmanager configuration (optional)
@@ -22,7 +22,7 @@ rule_files:
 # Scrape configurations
 scrape_configs:
   # Scrape webhook metrics from the application
-  - job_name: 'storelyai-webhooks'
+  - job_name: 'node-webhooks'
     static_configs:
       - targets:
           - 'host.docker.internal:3000' # Use host.docker.internal to reach host machine

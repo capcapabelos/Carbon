@@ -57,7 +57,7 @@ export default function Footer() {
 
       {/* Copyright */}
       <div style={{ textAlign: 'center', fontSize: '0.9rem', color: '#888' }}>
-        © {new Date().getFullYear()} StorelyAI. All rights reserved.
+        © {new Date().getFullYear()} Node. All rights reserved.
       </div>
     </footer>
   )

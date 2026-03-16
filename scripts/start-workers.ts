@@ -2,6 +2,7 @@
 /**
  * Worker Process Launcher - UNIFIED
  *
+ * v10.0: Net Sync Listener — PG LISTEN/NOTIFY → hot-sync + warm-path (database-layer twin sync)
  * v9.0: Studio Training Status Worker — Fine-tuning job monitor (polls providers every 30s)
  * v8.0: Studio Workers — Digest + Training Pair Generation
  *       Removed: Opportunity Evaluator, Orchestrator Batch, Cortex Pipeline (deprecated)
@@ -109,6 +110,14 @@ import {
 } from '../lib/workers/digital-twin';
 
 // ============================================================================
+// NET SYNC LISTENER (v10.0) — PG LISTEN/NOTIFY → hot-sync + warm-path
+// ============================================================================
+import {
+  startNetSyncListener,
+  stopNetSyncListener,
+} from '../lib/logger/net-sync-listener';
+
+// ============================================================================
 // STUDIO WORKERS (v8.0) — Training data digest + pair generation
 // ============================================================================
 import {
@@ -196,6 +205,9 @@ const CONFIG = {
   // Neo4j Sync (ON if NEO4J_URI is set)
   ENABLE_NEO4J_SYNC: !!process.env.NEO4J_URI,
 
+  // Net Sync Listener (ON if NEO4J_URI is set — PG LISTEN/NOTIFY for twin sync)
+  ENABLE_NET_SYNC_LISTENER: !!process.env.NEO4J_URI,
+
   // Digital Twin (ON if NEO4J_URI is set)
   ENABLE_DIGITAL_TWIN: !!process.env.NEO4J_URI,
 
@@ -227,6 +239,7 @@ let objectPopulationWorkerInstance: Worker | null = null;
 let networkerWorkerInstance: Worker | null = null;
 let neo4jSyncWorkerInstance: Worker | null = null;
 let digitalTwinWorkerInstance: Worker | null = null;
+let netSyncListenerRunning = false;
 // let positionResolutionRunning = false; // no borrar
 let reactiveEngineRunning = false;
 let studioDigestWorkerInstance: Worker | null = null;
@@ -373,6 +386,18 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── NET SYNC LISTENER (v10.0) ──
+    if (CONFIG.ENABLE_NET_SYNC_LISTENER) {
+      console.log('\n📡 Starting Net Sync Listener...');
+      try {
+        await startNetSyncListener();
+        netSyncListenerRunning = true;
+        workerLogger.info('Net Sync Listener started (PG LISTEN/NOTIFY → hot-sync + warm-path)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start Net Sync Listener');
+      }
+    }
+
     // ── 🏋️ STUDIO WORKERS (v8.0 + v9.0) ──
     console.log('\n🏋️  Starting Studio Workers...');
     if (CONFIG.ENABLE_STUDIO_DIGEST) {
@@ -414,6 +439,7 @@ async function startWorkers(): Promise<void> {
       // + (positionResolutionRunning ? 1 : 0) // no borrar
       + (networkerWorkerInstance ? 1 : 0)
       + (neo4jSyncWorkerInstance ? 1 : 0) + (digitalTwinWorkerInstance ? 1 : 0)
+      + (netSyncListenerRunning ? 1 : 0)
       + (reactiveEngineRunning ? 1 : 0)
       + (studioDigestWorkerInstance ? 1 : 0) + (studioPairWorkerInstance ? 1 : 0) + (trainingStatusWorkerInstance ? 1 : 0);
     console.log('\n' + '='.repeat(60));
@@ -426,6 +452,7 @@ async function startWorkers(): Promise<void> {
       networker: networkerWorkerInstance ? 1 : 0,
       neo4jSync: neo4jSyncWorkerInstance ? 1 : 0,
       digitalTwin: digitalTwinWorkerInstance ? 1 : 0,
+      netSyncListener: netSyncListenerRunning ? 1 : 0,
       reactiveEngine: reactiveEngineRunning ? 1 : 0,
       studioDigest: studioDigestWorkerInstance ? 1 : 0,
       studioPairs: studioPairWorkerInstance ? 1 : 0,
@@ -444,6 +471,7 @@ async function startWorkers(): Promise<void> {
           networker: networkerWorkerInstance ? 'active' : 'disabled',
           neo4jSync: neo4jSyncWorkerInstance ? 'active' : 'disabled',
           digitalTwin: digitalTwinWorkerInstance ? 'active' : 'disabled',
+          netSyncListener: netSyncListenerRunning ? 'active' : 'disabled',
           reactive: reactiveEngineRunning ? 'active' : 'disabled',
           studioDigest: studioDigestWorkerInstance ? 'active' : 'disabled',
           studioPairs: studioPairWorkerInstance ? 'active' : 'disabled',
@@ -493,6 +521,14 @@ async function shutdown(): Promise<void> {
       await stopTrainingStatusWorker();
       trainingStatusWorkerInstance = null;
       workerLogger.info('Studio Training Status Worker stopped');
+    }
+
+    // Net Sync Listener (v10.0)
+    if (netSyncListenerRunning) {
+      workerLogger.info('Shutting down Net Sync Listener...');
+      await stopNetSyncListener();
+      netSyncListenerRunning = false;
+      workerLogger.info('Net Sync Listener stopped');
     }
 
     // Digital Twin Worker (v5.1)
@@ -597,7 +633,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v9.0');
+console.log('🚀 Starting Node Worker Cluster v10.0');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -627,6 +663,7 @@ console.log(`🏭 Object Population:   ${CONFIG.ENABLE_OBJECT_POPULATION ? '✅ 
 console.log(`🕸️  Networker:           ${CONFIG.ENABLE_NETWORKER ? '✅ (per-type neural net)' : '❌'}`);
 console.log(`🔵 Neo4j Sync:          ${CONFIG.ENABLE_NEO4J_SYNC ? '✅ (graph materialization)' : '❌ (NEO4J_URI not set)'}`);
 console.log(`🧬 Digital Twin:        ${CONFIG.ENABLE_DIGITAL_TWIN ? '✅ (neural graph architect)' : '❌ (NEO4J_URI not set)'}`);
+console.log(`📡 Net Sync Listener:   ${CONFIG.ENABLE_NET_SYNC_LISTENER ? '✅ (PG LISTEN/NOTIFY → twin sync)' : '❌ (NEO4J_URI not set)'}`);
 console.log(`🔄 Reactive Engine:     ${CONFIG.ENABLE_REACTIVE ? '✅ (computed properties, cascading)' : '❌'}`);
 console.log(`\n🏋️  Studio Digest:       ${CONFIG.ENABLE_STUDIO_DIGEST ? '✅ (data analysis for purpose engine)' : '❌'}`);
 console.log(`🏋️  Studio Pairs:        ${CONFIG.ENABLE_STUDIO_PAIRS ? '✅ (training pair generation)' : '❌'}`);

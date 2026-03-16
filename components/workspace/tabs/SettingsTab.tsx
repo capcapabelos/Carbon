@@ -152,7 +152,7 @@ export default function SettingsTab() {
           fontSize: 12, fontWeight: 600, letterSpacing: '0.02em',
           color: darkMode ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.2)',
         }}>
-          StorelyAI Workspace v1.0
+          Node Workspace v1.0
         </div>
         <div style={{
           fontSize: 11, color: darkMode ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.12)',

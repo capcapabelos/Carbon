@@ -277,7 +277,7 @@ export default function Navbar() {
                 borderRadius: 8, overflow: 'hidden', flexShrink: 0,
               }}
             >
-              <Image src="/icons/node.png" alt="Storely" width={32} height={32} priority
+              <Image src="/icons/node.png" alt="Node" width={32} height={32} priority
                 style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
             </div>
             <ChamaLogo className="nb-brand-logo" />

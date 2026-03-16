@@ -58,7 +58,7 @@ function getMasterKey(): Buffer {
   }
 
   // Derive from passphrase
-  return crypto.scryptSync(key, 'storely-kdf-salt-v1', 32);
+  return crypto.scryptSync(key, 'node-kdf-salt-v1', 32);
 }
 
 /**
@@ -158,7 +158,7 @@ export function decryptFields(
  * // Search: WHERE email_hash = hashForIndex(searchEmail)
  */
 export function hashForIndex(value: string): string {
-  const salt = process.env.HASH_SALT || 'storely-hash-v1';
+  const salt = process.env.HASH_SALT || 'node-hash-v1';
   return crypto
     .createHmac('sha256', salt)
     .update(value.toLowerCase().trim())

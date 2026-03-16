@@ -42,7 +42,7 @@ export async function POST(req: Request) {
     const boxUserId = body.created_by?.id;
     const trigger = body.trigger;
 
-    // 3. Mapear usuario de Box con usuario de Storely
+    // 3. Mapear usuario de Box con usuario de Node
     const { data: connection } = await supabaseAdmin
       .from('api_connections')
       .select('user_id, id')

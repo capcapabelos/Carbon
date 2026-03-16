@@ -62,7 +62,7 @@ async function processProfileUpdate(job: Job<ProfileSyncData>): Promise<void> {
             messages: [
                 {
                     role: 'system',
-                    content: `Eres el Estratega Jefe de StorelyAI. Tu misión es redactar el ADN operativo de la empresa en un formato JSON estructurado.
+                    content: `Eres el Estratega Jefe de node. Tu misión es redactar el ADN operativo de la empresa en un formato JSON estructurado.
                     
                     INSTRUCCIONES DE CALIDAD:
                     1. CORE_IDENTITY: Redacta un párrafo profesional que resuma quién es el usuario, su oficio principal y su alcance.

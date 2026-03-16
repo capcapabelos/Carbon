@@ -1,36 +1,56 @@
 // lib/canvas/helper/sync-triggers.ts
 // ═══════════════════════════════════════════════════════════════════
-// Net Sync Triggers — Two-Path Pipeline Orchestrator
+// Net Sync Triggers v2.0 — Database-Layer Aware Orchestrator
 // ═══════════════════════════════════════════════════════════════════
 //
-// ARCHITECTURE:
+// v2.0 CHANGES (from v1.0):
+// ─────────────────────────────────────────────────────────────────
 //
-//   CRUD Endpoint
-//       ↓
-//   netSync.objectsChanged() / linksChanged() / etc.
-//       ↓
-//   ┌───────────────────────┬───────────────────────────┐
-//   │  HOT PATH (instant)   │  WARM PATH (intelligent)  │
-//   │                       │                           │
-//   │  Direct Neo4j Cypher  │  1. Record in ledger      │
-//   │  micro-mutation:      │  2. Evaluate thresholds   │
-//   │  +1 object, +1 link,  │  3. If threshold met →    │
-//   │  update counter, etc. │     enqueue Networker     │
-//   │                       │     (AI enrichment)       │
-//   │  Twin is structurally │                           │
-//   │  correct IMMEDIATELY  │  Twin gains intelligence  │
-//   │                       │  when delta justifies it  │
-//   └───────────────────────┴───────────────────────────┘
+// REMOVED from objectsChanged / objectsDeleted / linksChanged / linkDeleted:
+//   - recordMutation() calls          → PG trigger writes to net_mutations
+//   - recordMutationForTypes() calls  → PG trigger writes to net_mutations
+//   - maybeFireWarmPath() calls       → net-sync-listener evaluates warm path
 //
-// DESIGN PRINCIPLES:
-//   1. Non-destructive: never blocks the CRUD response
-//   2. Hot path: 0 tokens, instant, structural truth
-//   3. Warm path: smart, accumulates, enriches when it matters
-//   4. Fire-and-forget: errors are logged, never thrown
-//   5. Unchanged public API: routes call the same methods
+// KEPT in objectsChanged / objectsDeleted / linksChanged / linkDeleted:
+//   - Hot-sync calls (hotObject*, hotLink*) → instant Neo4j micro-mutation
+//     in the SAME request cycle, before the listener processes the notify.
+//     This gives the user the fastest possible feedback.
 //
-// USAGE:
-//   import { netSync } from '@/lib/net/sync-triggers';
+// UNCHANGED (no PG trigger covers these — they don't touch objects/object_links):
+//   - schemaChanged()       → full pipeline: hot + ledger + warm
+//   - objectTypeDeleted()   → full pipeline: hot + net row delete + ledger + neo4j prune
+//   - linkTypeDeleted()     → full pipeline: hot + ledger + warm
+//   - userViewingTwin()     → reads ledger + warm (no writes)
+//   - manualRefresh()       → enqueue Networker (no writes)
+//
+// WHY KEEP netSync.objectsChanged() / linksChanged()?
+//   API routes that already call these get FASTER hot-sync (same request).
+//   The PG trigger + listener is the GUARANTEE (backup).
+//   The direct netSync call is the FAST PATH (optional, idempotent).
+//   Callers CAN remove these calls — PG triggers guarantee correctness.
+//   But keeping them is harmless and gives better latency.
+//
+// ARCHITECTURE (v2.0):
+//
+//   ┌─────────────────────────────────────────────────────────────┐
+//   │ API Route / Worker                                         │
+//   │   ↓                                                        │
+//   │   INSERT INTO objects  ───────────────────────────────────┐ │
+//   │   ↓                                                      │ │
+//   │   netSync.objectsChanged()  ← OPTIONAL fast path         │ │
+//   │   └→ hotObjectCreated()  (instant Neo4j, same request)   │ │
+//   │                                                          │ │
+//   │   Meanwhile in PostgreSQL:                               │ │
+//   │   ├→ PG trigger writes to net_mutations  ← GUARANTEE     │ │
+//   │   └→ pg_notify('net_mutation', payload)                  │ │
+//   │                                                          │ │
+//   │   net-sync-listener.ts (async, ~1ms later):              │ │
+//   │   ├→ hotObjectCreated()  (idempotent, no-op if already)  │ │
+//   │   └→ debounced warm-path evaluate()                      │ │
+//   └──────────────────────────────────────────────────────────┘ │
+//   
+// USAGE (unchanged — drop-in replacement):
+//   import { netSync } from '@/lib/canvas/helper/sync-triggers';
 //
 //   await netSync.objectsChanged(userId, objectTypeId, count);
 //   await netSync.linksChanged(userId, sourceTypeId, targetTypeId, linkTypeName);
@@ -112,6 +132,10 @@ async function hasNetRow(userId: string, objectTypeId: string): Promise<boolean>
 // ============================================================================
 // CORE: Evaluate warm path and enqueue if threshold met
 // ============================================================================
+// v2.0: Only used by schemaChanged / objectTypeDeleted / linkTypeDeleted.
+// For objects/links mutations, the net-sync-listener handles warm-path
+// evaluation via its debounced evaluateWarmPath().
+// ============================================================================
 
 async function maybeFireWarmPath(
   userId: string,
@@ -152,6 +176,14 @@ export const netSync = {
   // ──────────────────────────────────────────────────────────────
   // OBJECTS CREATED
   // Called after: POST /api/model/objects (single, batch, bulk)
+  //
+  // v2.0: HOT-SYNC ONLY.
+  //   Ledger write    → now handled by PG trigger on objects table
+  //   Warm-path eval  → now handled by net-sync-listener
+  //
+  // This method is now an optional fast path. API routes that call
+  // it get instant Neo4j feedback. If they don't call it, the PG
+  // trigger + listener covers it anyway (just ~2s slower).
   // ──────────────────────────────────────────────────────────────
   async objectsChanged(
     userId: string,
@@ -163,21 +195,15 @@ export const netSync = {
     // HOT: Increment totalObjects in Neo4j immediately
     await hotObjectCreated(userId, objectTypeId, count);
 
-    // LEDGER: Record mutation
-    await recordMutation({
-      userId,
-      objectTypeId,
-      mutationType: 'object_created',
-      mutationCount: count,
-    });
-
-    // WARM: Evaluate if AI enrichment should fire
-    await maybeFireWarmPath(userId, objectTypeId);
+    // v1.0 (removed): recordMutation + maybeFireWarmPath
+    // Now handled by: PG trigger → net_mutations → pg_notify → listener
   },
 
   // ──────────────────────────────────────────────────────────────
   // OBJECTS DELETED (archived)
   // Called after: DELETE /api/model/objects
+  //
+  // v2.0: HOT-SYNC ONLY. Same rationale as objectsChanged.
   // ──────────────────────────────────────────────────────────────
   async objectsDeleted(
     userId: string,
@@ -189,22 +215,15 @@ export const netSync = {
     // HOT: Decrement totalObjects in Neo4j immediately
     await hotObjectDeleted(userId, objectTypeId, count);
 
-    // LEDGER: Record mutation
-    await recordMutation({
-      userId,
-      objectTypeId,
-      mutationType: 'object_deleted',
-      mutationCount: count,
-    });
-
-    // WARM: Evaluate
-    await maybeFireWarmPath(userId, objectTypeId);
+    // v1.0 (removed): recordMutation + maybeFireWarmPath
   },
 
   // ──────────────────────────────────────────────────────────────
   // LINK CREATED
   // Called after: POST /api/model/objects/links
   //              PUT  /api/model/objects/links (resolve)
+  //
+  // v2.0: HOT-SYNC ONLY. Same rationale as objectsChanged.
   // ──────────────────────────────────────────────────────────────
   async linksChanged(
     userId: string,
@@ -223,22 +242,14 @@ export const netSync = {
     // HOT: MERGE the RELATES_TO edge in Neo4j immediately
     await hotLinkCreated(userId, sourceTypeId, targetTypeId, linkTypeName);
 
-    // LEDGER: Record for both types
-    await recordMutationForTypes(userId, typeIds, 'link_created', {
-      linkTypeName,
-      sourceTypeId,
-      targetTypeId,
-    });
-
-    // WARM: Evaluate for each type
-    for (const otId of typeIds) {
-      await maybeFireWarmPath(userId, otId);
-    }
+    // v1.0 (removed): recordMutationForTypes + maybeFireWarmPath per type
   },
 
   // ──────────────────────────────────────────────────────────────
   // LINK DELETED
   // Called after: DELETE /api/model/objects/links
+  //
+  // v2.0: HOT-SYNC ONLY. Same rationale as objectsChanged.
   // ──────────────────────────────────────────────────────────────
   async linkDeleted(
     userId: string,
@@ -256,22 +267,17 @@ export const netSync = {
     // HOT: Decrement linkCount / remove edge in Neo4j
     await hotLinkDeleted(userId, sourceTypeId, targetTypeId, linkTypeName);
 
-    // LEDGER
-    await recordMutationForTypes(userId, typeIds, 'link_deleted', {
-      linkTypeName,
-      sourceTypeId,
-      targetTypeId,
-    });
-
-    // WARM
-    for (const otId of typeIds) {
-      await maybeFireWarmPath(userId, otId);
-    }
+    // v1.0 (removed): recordMutationForTypes + maybeFireWarmPath per type
   },
 
   // ──────────────────────────────────────────────────────────────
   // SCHEMA CHANGED
   // Called after: PUT /api/model (object type metadata update)
+  //
+  // v2.0: UNCHANGED — full pipeline.
+  // No PG trigger covers this because schema changes don't write
+  // to `objects` or `object_links`. The API route writes to
+  // `object_types`, which is NOT monitored by triggers.
   // ──────────────────────────────────────────────────────────────
   async schemaChanged(
     userId: string,
@@ -290,7 +296,7 @@ export const netSync = {
       await hotSchemaUpdated(userId, objectTypeId, updates);
     }
 
-    // LEDGER
+    // LEDGER: Record mutation (no PG trigger for schema changes)
     await recordMutation({
       userId,
       objectTypeId,
@@ -299,12 +305,23 @@ export const netSync = {
     });
 
     // WARM: Schema changes fire immediately (STRUCTURAL_IMMEDIATE = true)
+    // Note: this ledger write also triggers pg_notify → listener,
+    // but the listener's debounce + evaluate is harmless here because
+    // we already fire the warm path synchronously. Worst case the
+    // Networker gets a duplicate job which BullMQ deduplicates.
     await maybeFireWarmPath(userId, objectTypeId);
   },
 
   // ──────────────────────────────────────────────────────────────
   // OBJECT TYPE DELETED
   // Called after: DELETE /api/model (object type)
+  //
+  // v2.0: UNCHANGED — full pipeline.
+  // No PG trigger covers this. The API route deletes from
+  // `object_types` and `net`, not from `objects`/`object_links`.
+  // (If objects ARE cascade-deleted, those deletes DO fire the
+  // PG trigger, but the net row may already be gone by then,
+  // so the trigger correctly skips them.)
   // ──────────────────────────────────────────────────────────────
   async objectTypeDeleted(
     userId: string,
@@ -349,6 +366,10 @@ export const netSync = {
   // ──────────────────────────────────────────────────────────────
   // LINK TYPE DELETED
   // Called after: DELETE /api/model?resource=link_type
+  //
+  // v2.0: UNCHANGED — full pipeline.
+  // No PG trigger covers this. The API route deletes from
+  // `link_types`, not from `object_links`.
   // ──────────────────────────────────────────────────────────────
   async linkTypeDeleted(
     userId: string,
@@ -381,7 +402,11 @@ export const netSync = {
 
   // ──────────────────────────────────────────────────────────────
   // USER VIEWING TWIN (called from /api/model/net/refresh)
-  // Forces warm path if any pending mutations exist
+  // Forces warm path if any pending mutations exist.
+  //
+  // v2.0: UNCHANGED.
+  // This method only READS the ledger and evaluates the warm path.
+  // It doesn't write to net_mutations, so PG triggers are irrelevant.
   // ──────────────────────────────────────────────────────────────
   async userViewingTwin(
     userId: string,
@@ -427,7 +452,9 @@ export const netSync = {
 
   // ──────────────────────────────────────────────────────────────
   // MANUAL REFRESH (user clicks refresh button)
-  // Always fires warm path regardless of thresholds
+  // Always fires warm path regardless of thresholds.
+  //
+  // v2.0: UNCHANGED.
   // ──────────────────────────────────────────────────────────────
   async manualRefresh(
     userId: string,

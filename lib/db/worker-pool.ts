@@ -63,7 +63,7 @@ const POOL_CONFIG: PoolConfig = {
 
   statement_timeout: parseInt(process.env.WORKER_DB_TIMEOUT_MS || '60000', 10),
 
-  application_name: 'storely-workers',
+  application_name: 'node-workers',
 };
 
 // ============================================================================
@@ -132,7 +132,7 @@ function getReadPool(): Pool {
     readPool = new Pool({
       ...POOL_CONFIG,
       connectionString: process.env.SUPABASE_DB_READ_URL,
-      application_name: 'storely-workers-read',
+      application_name: 'node-workers-read',
     });
 
     readPool.on('error', (err) => {

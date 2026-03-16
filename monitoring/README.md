@@ -1,6 +1,6 @@
 # Monitoring & Observability System
 
-Complete monitoring solution for the StorelyAI webhook system with Prometheus, Grafana, and Sentry.
+Complete monitoring solution for the Node webhook system with Prometheus, Grafana, and Sentry.
 
 ## 📊 Features
 

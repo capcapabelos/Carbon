@@ -31,7 +31,7 @@ try {
     serverAdapter: serverAdapter,
     options: {
       uiConfig: {
-        boardTitle: 'StorelyAI Webhook Queues',
+        boardTitle: 'Node Webhook Queues',
         boardLogo: {
           path: '',
           width: 0,

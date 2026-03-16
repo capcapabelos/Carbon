@@ -20,13 +20,13 @@ export default function CanvasWorkflowPage() {
   // Actualizar título del documento cuando carga el workflow
   useEffect(() => {
     if (workflowName) {
-      document.title = `${workflowName} | Canvas - Storely`;
+      document.title = `${workflowName} | Canvas - Node`;
     } else {
-      document.title = 'Canvas - Storely';
+      document.title = 'Canvas - Node';
     }
     
     return () => {
-      document.title = 'StorelyAI Dashboard';
+      document.title = 'Node Dashboard';
     };
   }, [workflowName]);
 

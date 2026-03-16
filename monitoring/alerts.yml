@@ -1,4 +1,4 @@
-# Prometheus Alert Rules for StorelyAI Webhook System
+# Prometheus Alert Rules for node Webhook System
 
 groups:
   - name: webhook_alerts

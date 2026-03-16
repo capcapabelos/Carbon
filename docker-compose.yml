@@ -1,13 +1,13 @@
 version: '3.8'
 
 services:
-  # --- WORKER CLUSTER (StorelyAI Engine) ---
+  # --- WORKER CLUSTER (Node Engine) ---
   # Este servicio corre tus 10+ workers en un solo proceso persistente
   workers:
     build:
       context: .
       dockerfile: Dockerfile.workers
-    container_name: storelyai-workers
+    container_name: Node-workers
     restart: unless-stopped
     environment:
       - NODE_ENV=production
@@ -20,12 +20,12 @@ services:
       - LOG_LEVEL=info
       - METRICS_PORT=9100 # Puerto base para métricas de workers
     networks:
-      - storelyai-network
+      - node-network
 
   # --- MONITOREO (Observabilidad 24/7) ---
   prometheus:
     image: prom/prometheus:latest
-    container_name: storelyai-prometheus
+    container_name: node-prometheus
     ports:
       - "9090:9090"
     volumes:
@@ -33,11 +33,11 @@ services:
       - prometheus_data:/prometheus
     restart: unless-stopped
     networks:
-      - storelyai-network
+      - node-network
 
   grafana:
     image: grafana/grafana:latest
-    container_name: storelyai-grafana
+    container_name: node-grafana
     ports:
       - "3003:3000"
     environment:
@@ -47,23 +47,23 @@ services:
       - grafana_data:/var/lib/grafana
     restart: unless-stopped
     networks:
-      - storelyai-network
+      - node-network
 
   # Exportador de métricas para tu Redis de Upstash
   redis-exporter:
     image: oliver006/redis_exporter:latest
-    container_name: storelyai-redis-exporter
+    container_name: node-redis-exporter
     environment:
       - REDIS_ADDR=rediss://:${REDIS_PASSWORD}@${REDIS_HOST}:${REDIS_PORT}
     ports:
       - "9121:9121"
     networks:
-      - storelyai-network
+      - node-network
 
 volumes:
   prometheus_data:
   grafana_data:
 
 networks:
-  storelyai-network:
+  node-network:
     driver: bridge
