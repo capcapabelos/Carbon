@@ -251,7 +251,24 @@ async function connect(): Promise<void> {
   }
 
   try {
-    pgClient = new Client({ connectionString: dbUrl });
+    // Parse the connection string to extract components, then force IPv4
+    // Supabase direct connections resolve to IPv6 by default, which may
+    // not be available in all environments (Railway, Docker, etc.)
+    const url = new URL(dbUrl);
+    pgClient = new Client({
+      host: url.hostname,
+      port: parseInt(url.port || '5432', 10),
+      database: url.pathname.slice(1) || 'postgres',
+      user: decodeURIComponent(url.username),
+      password: decodeURIComponent(url.password),
+      ssl: { rejectUnauthorized: false },
+      // Force IPv4 to avoid ENETUNREACH on environments without IPv6
+      connectionTimeoutMillis: 10_000,
+    });
+
+    // Force DNS resolution to IPv4
+    const dns = await import('dns');
+    dns.setDefaultResultOrder('ipv4first');
 
     pgClient.on('error', (err) => {
       console.error(`${LOG_PREFIX} PG client error:`, err.message);
