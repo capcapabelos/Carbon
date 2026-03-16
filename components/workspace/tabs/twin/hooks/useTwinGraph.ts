@@ -305,11 +305,15 @@ export function useTwinGraph(o: {
   const visibleRels = useMemo(() =>
     rawE.filter(e => filtIds.has(e.sourceId) && filtIds.has(e.targetId)).map(e => {
       const s = relStyles.get(e.relType); const c = s?.color || defEdge;
+      // Use real link name for LINKED_TO (e.g. "Works at" instead of "LINKED_TO")
+      const captionText = (e.relType === 'LINKED_TO' && e.properties?.linkTypeName)
+        ? e.properties.linkTypeName
+        : e.relType;
       return {
         id: e.edgeId,
         from: e.sourceId,
         to: e.targetId,
-        caption: showCaptions ? e.relType : undefined,
+        caption: showCaptions ? captionText : undefined,
         captionColor: showCaptions ? c : undefined,
         color: c,
         width: s?.width || 1,
@@ -376,7 +380,7 @@ export function useTwinGraph(o: {
   const isShowAll = expanded === null;
 
   return {
-    visibleNodes, visibleRels, allRels, dataMap: dMap, edgeDataMap: eMap, meta,
+    visibleNodes, visibleRels, allRels, dataMap: dMap, edgeDataMap: eMap, rawEdges: rawE, meta,
     isLoading: loading, error, refetch, silentRefresh,
     filters, toggleFilter, clearFilters,
     expanded: expanded ?? new Set<string>(), expandNode, collapseNode, expandAll, collapseAll,

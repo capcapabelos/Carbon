@@ -487,6 +487,86 @@ function SourceCategoryIcon({ type, size = 16 }: { type: string; size?: number }
 }
 
 // ============================================================================
+// SIDEBAR GROUP — collapsible section with optional checkboxes
+// ============================================================================
+
+const CHECKABLE_TYPES = new Set(['object_type', 'objects', 'link_type', 'dataset']);
+
+function SidebarCheckbox({ checked }: { checked: boolean }) {
+  return checked ? (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}><rect x="1" y="1" width="14" height="14" rx="3" fill="#2d72d2" /><path d="M4.5 8l2.5 2.5L11.5 5.5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+  ) : (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-border)" strokeWidth="1.3" style={{ flexShrink: 0 }}><rect x="1" y="1" width="14" height="14" rx="3" /></svg>
+  );
+}
+
+function SidebarGroup({ groupKey, label, sources, previewSourceId, userId, onSelect, onSelectSnippet, onDetach, collapsedSections, toggleSection, activeGraphSourceIds, toggleGraphSource }: {
+  groupKey: string; label: string; sources: AttachedSource[];
+  previewSourceId: string | null; userId: string;
+  onSelect: (id: string) => void; onSelectSnippet: (snippet: any) => void;
+  onDetach: (id: string) => void;
+  collapsedSections: Set<string>; toggleSection: (key: string) => void;
+  activeGraphSourceIds: Set<string>; toggleGraphSource: (id: string) => void;
+}) {
+  const collapsed = collapsedSections.has(groupKey);
+
+  return (
+    <div>
+      {/* Collapsible section header */}
+      <div
+        onClick={() => toggleSection(groupKey)}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 6,
+          padding: '7px 12px 5px', cursor: 'pointer', userSelect: 'none',
+        }}
+      >
+        <svg width="8" height="8" viewBox="0 0 10 10" fill="var(--ws-text-quaternary)"
+          style={{ flexShrink: 0, transform: collapsed ? 'rotate(0deg)' : 'rotate(90deg)', transition: 'transform .12s' }}>
+          <path d="M3 1l5 4-5 4z" />
+        </svg>
+        <span style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.5px', color: 'var(--ws-text-quaternary)', flex: 1 }}>
+          {label}
+        </span>
+        <span style={{ fontSize: 10, color: 'var(--ws-text-quaternary)', fontWeight: 500 }}>{sources.length}</span>
+      </div>
+
+      {/* Items (when expanded) */}
+      {!collapsed && sources.map(src => (
+        src.type === 'knowledge' && src.meta?.folderType === 'folder' ? (
+          <KnowledgeSidebarFolder
+            key={src.id}
+            src={src}
+            previewSourceId={previewSourceId}
+            userId={userId}
+            onSelect={onSelect}
+            onSelectSnippet={onSelectSnippet}
+            onDetach={() => onDetach(src.id)}
+          />
+        ) : (
+          <div
+            key={src.id}
+            className={`${styles.dataSidebarItem} ${previewSourceId === src.id ? styles.dataSidebarItemActive : ''}`}
+            onClick={() => onSelect(src.id)}
+            style={{ gap: 6 }}
+          >
+            {CHECKABLE_TYPES.has(src.type) && (
+              <div onClick={e => { e.stopPropagation(); toggleGraphSource(src.id); onSelect(src.id); }} style={{ cursor: 'pointer' }}>
+                <SidebarCheckbox checked={activeGraphSourceIds.has(src.id)} />
+              </div>
+            )}
+            <SourceCategoryIcon type={src.type} size={14} />
+            <span className={styles.dataSidebarItemName}>{src.displayName}</span>
+            <button className={styles.dataSidebarItemMenu} onClick={e => { e.stopPropagation(); onDetach(src.id); }} title="Remove">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><circle cx="6" cy="3" r="0.8" fill="currentColor" /><circle cx="6" cy="6" r="0.8" fill="currentColor" /><circle cx="6" cy="9" r="0.8" fill="currentColor" /></svg>
+            </button>
+          </div>
+        )
+      ))}
+    </div>
+  );
+}
+
+// ============================================================================
 // KNOWLEDGE SIDEBAR FOLDER — expandable in the data tab sidebar
 // ============================================================================
 
@@ -730,6 +810,26 @@ export default function DashboardTab() {
   const [attachedSources, setAttachedSources] = useState<AttachedSource[]>([]);
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [showDataBrowser, setShowDataBrowser] = useState(false);
+
+  // Sidebar section collapse state
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
+  const toggleSection = useCallback((key: string) => {
+    setCollapsedSections(prev => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  }, []);
+
+  // Active graph sources — toggled on via checkboxes, shown in graph preview
+  const [activeGraphSourceIds, setActiveGraphSourceIds] = useState<Set<string>>(new Set());
+  const toggleGraphSource = useCallback((srcId: string) => {
+    setActiveGraphSourceIds(prev => {
+      const n = new Set(prev);
+      if (n.has(srcId)) n.delete(srcId); else n.add(srcId);
+      return n;
+    });
+  }, []);
+  const activeGraphSources = useMemo(() =>
+    attachedSources.filter(s => activeGraphSourceIds.has(s.id)),
+    [attachedSources, activeGraphSourceIds],
+  );
 
   // Create modal state
   const [newName, setNewName] = useState('');
@@ -1189,56 +1289,35 @@ export default function DashboardTab() {
                   </button>
                 </div>
 
-                {/* Attached sources list — grouped by type with section headers */}
+                {/* Attached sources list — grouped by type, collapsible, with checks */}
                 <div className={styles.dataSidebarList}>
                   {(() => {
-                    const groups: { key: string; label: string; icon: string; sources: AttachedSource[] }[] = [
-                      { key: 'dataset', label: 'DATASETS', icon: 'dataset', sources: attachedSources.filter(s => s.type === 'dataset') },
-                      { key: 'object_type', label: 'OBJECT TYPES', icon: 'object_type', sources: attachedSources.filter(s => s.type === 'object_type') },
-                      { key: 'objects', label: 'OBJECTS', icon: 'objects', sources: attachedSources.filter(s => s.type === 'objects') },
-                      { key: 'link_type', label: 'RELATIONSHIPS', icon: 'link_type', sources: attachedSources.filter(s => s.type === 'link_type') },
-                      { key: 'knowledge', label: 'KNOWLEDGE', icon: 'knowledge', sources: attachedSources.filter(s => s.type === 'knowledge') },
-                      { key: 'twin_graph', label: 'TWIN', icon: 'twin_graph', sources: attachedSources.filter(s => s.type === 'twin_graph') },
+                    const groups: { key: string; label: string; sources: AttachedSource[] }[] = [
+                      { key: 'dataset', label: 'DATASETS', sources: attachedSources.filter(s => s.type === 'dataset') },
+                      { key: 'object_type', label: 'OBJECT TYPES', sources: attachedSources.filter(s => s.type === 'object_type') },
+                      { key: 'objects', label: 'OBJECTS', sources: attachedSources.filter(s => s.type === 'objects') },
+                      { key: 'link_type', label: 'RELATIONSHIPS', sources: attachedSources.filter(s => s.type === 'link_type') },
+                      { key: 'knowledge', label: 'KNOWLEDGE', sources: attachedSources.filter(s => s.type === 'knowledge') },
+                      { key: 'twin_graph', label: 'TWIN', sources: attachedSources.filter(s => s.type === 'twin_graph') },
                     ];
                     const activeGroups = groups.filter(g => g.sources.length > 0);
                     if (activeGroups.length === 0) return null;
                     return activeGroups.map(group => (
-                      <div key={group.key}>
-                        {/* Section header */}
-                        <div style={{
-                          padding: '8px 12px 4px', fontSize: 10, fontWeight: 700,
-                          textTransform: 'uppercase', letterSpacing: '.5px',
-                          color: 'var(--ws-text-quaternary)',
-                        }}>
-                          {group.label} ({group.sources.length})
-                        </div>
-                        {/* Items */}
-                        {group.sources.map(src => (
-                          src.type === 'knowledge' && src.meta?.folderType === 'folder' ? (
-                            <KnowledgeSidebarFolder
-                              key={src.id}
-                              src={src}
-                              previewSourceId={previewSourceId}
-                              userId={userId}
-                              onSelect={selectPreview}
-                              onSelectSnippet={selectSnippetPreview}
-                              onDetach={() => handleDetachSource(src.id)}
-                            />
-                          ) : (
-                            <div
-                              key={src.id}
-                              className={`${styles.dataSidebarItem} ${previewSourceId === src.id ? styles.dataSidebarItemActive : ''}`}
-                              onClick={() => selectPreview(src.id)}
-                            >
-                              <SourceCategoryIcon type={src.type} size={14} />
-                              <span className={styles.dataSidebarItemName}>{src.displayName}</span>
-                              <button className={styles.dataSidebarItemMenu} onClick={e => { e.stopPropagation(); handleDetachSource(src.id); }} title="Remove">
-                                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><circle cx="6" cy="3" r="0.8" fill="currentColor" /><circle cx="6" cy="6" r="0.8" fill="currentColor" /><circle cx="6" cy="9" r="0.8" fill="currentColor" /></svg>
-                              </button>
-                            </div>
-                          )
-                        ))}
-                      </div>
+                      <SidebarGroup
+                        key={group.key}
+                        groupKey={group.key}
+                        label={group.label}
+                        sources={group.sources}
+                        previewSourceId={previewSourceId}
+                        userId={userId}
+                        onSelect={selectPreview}
+                        onSelectSnippet={selectSnippetPreview}
+                        onDetach={handleDetachSource}
+                        collapsedSections={collapsedSections}
+                        toggleSection={toggleSection}
+                        activeGraphSourceIds={activeGraphSourceIds}
+                        toggleGraphSource={toggleGraphSource}
+                      />
                     ));
                   })()}
                 </div>
@@ -1273,8 +1352,8 @@ export default function DashboardTab() {
                     <div className={styles.dataPreviewEmptyTitle}>Select a dataset</div>
                     <div className={styles.dataPreviewEmptyDesc}>Click on a dataset in the sidebar to preview its data.</div>
                   </div>
-                ) : (previewSource.type === 'dataset' || previewSource.type === 'objects') ? (
-                  /* ── Table preview (for datasets, objects) ── */
+                ) : (previewSource.type === 'dataset') ? (
+                  /* ── Table preview (for datasets) ── */
                   <div className={styles.dataPreviewTable}>
                     <div className={styles.dataPreviewToolbar}>
                       <span className={styles.dataPreviewName}>{previewSource.displayName}</span>
@@ -1355,11 +1434,37 @@ export default function DashboardTab() {
                       )}
                     </div>
                   </div>
-                ) : (previewSource.type === 'link_type' || previewSource.type === 'twin_graph' || previewSource.type === 'object_type') ? (
-                  /* ── Graph preview (twin graph, object types, relationships) ── */
+                ) : (previewSource.type === 'link_type' || previewSource.type === 'twin_graph' || previewSource.type === 'object_type' || previewSource.type === 'objects') ? (
+                  /* ── Scoped graph preview — shows checked sources + current preview source ── */
                   <div className={styles.dataPreviewGraph}>
                     <div className={styles.graphCanvas}>
-                      <GraphPreview source={previewSource} userId={userId} />
+                      <GraphPreview
+                        activeSources={
+                          activeGraphSources.length > 0
+                            ? activeGraphSources
+                            : [previewSource]
+                        }
+                        userId={userId}
+                        dismissedNodeIds={selectedDashboard?.dismissedNodeIds || []}
+                        onDismissNode={(nodeId) => {
+                          if (!selectedDashboard) return;
+                          const updated = {
+                            ...selectedDashboard,
+                            dismissedNodeIds: [...(selectedDashboard.dismissedNodeIds || []), nodeId],
+                            updatedAt: new Date().toISOString(),
+                          };
+                          setSelectedDashboard(updated);
+                          setDashboards(prev => prev.map(d => d.id === updated.id ? updated : d));
+                        }}
+                        onUntoggleSource={(sourceId) => {
+                          // Deactivate the checkbox for this source in sidebar
+                          setActiveGraphSourceIds(prev => {
+                            const n = new Set(prev);
+                            n.delete(sourceId);
+                            return n;
+                          });
+                        }}
+                      />
                     </div>
                   </div>
                 ) : previewSource.type === 'knowledge' ? (
