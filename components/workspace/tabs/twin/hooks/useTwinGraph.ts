@@ -1,33 +1,25 @@
 // components/workspace/tabs/twin/hooks/useTwinGraph.ts — v5.0
 //
 // v5.0 CHANGES (from v4.1):
+// components/workspace/tabs/twin/hooks/useTwinGraph.ts — v5.2
+//
+// v5.2 CHANGES (from v5.1):
 // ─────────────────────────────────────────────────────────────────
-// FIXED:
-//   - BACKBONE filter was hiding ALL extracted nodes (Segments,
-//     Anomalies, Properties, etc.) by default. User had to manually
-//     expand each ObjectType to see its children. This is why the
-//     twin showed 3 nodes when Neo4j had 12+.
+// CHANGED:
+//   - DEFAULT IS NOW ALWAYS COLLAPSED (backbone only).
+//     The Twin starts showing only ObjectType nodes + User node.
+//     Users expand what they want to see — the graph is a database,
+//     the visualization is a query result.
 //
-//   - NEW DEFAULT: ALL nodes are visible. The sidebar filters let
-//     users HIDE labels they don't want — not the other way around.
-//     This matches the mental model: "twin = mirror of Neo4j."
+//   - Removed AUTO_COLLAPSE_THRESHOLD — no longer needed since
+//     we always start collapsed regardless of twin size.
 //
-// ADDED:
-//   - Object label in PASTEL colors (salmon pink)
-//   - LINKED_TO and INSTANCE_OF in relationship colors
-//   - Collapse mode: users can still collapse to backbone-only via
-//     the "Collapse All" button, and expand back with "Expand All"
-//   - collapseToBackbone(): shows only User + ObjectType (old behavior)
-//   - expandAll(): shows everything (new default)
+//   - This makes the Twin usable from 5 nodes to 5 million nodes.
+//     Schema View (backbone) is the permanent landing state.
+//     "Expand All" is still available but is now an explicit user choice.
 //
-// v4.1 (retained): silentRefresh(), structural comparison
-//
-// VISIBILITY MODEL (v5.0):
-//   Default state:  ALL nodes visible (expanded = null sentinel)
-//   "Collapse All":  Only BACKBONE visible (expanded = empty Set)
-//   "Expand All":   ALL nodes visible again (expanded = null)
-//   Sidebar filter: Hides/shows specific labels across all states
-//
+// v5.1 (retained): isCollapsed persistence, isCollapsedForConfig export
+// v5.0 (retained): visibility model, PASTEL colors, expand/collapse semantics
 // ─────────────────────────────────────────────────────────────────
 
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
@@ -82,9 +74,12 @@ const EDGE_DARK = 'rgba(160,170,185,0.35)';
 const EDGE_LIGHT = 'rgba(100,110,125,0.3)';
 
 /**
- * Sentinel: when `expanded` is null, ALL nodes are visible (default).
+ * Sentinel: when `expanded` is null, ALL nodes are visible.
  * When `expanded` is a Set, only BACKBONE + expanded neighbors are visible.
- * This inverts the v4.1 model where the default was "collapsed."
+ *
+ * v5.2: Default is ALWAYS Set() (collapsed to backbone).
+ * Users must explicitly expand. This keeps the Twin fast and
+ * usable at any scale — 50 nodes or 5 million.
  */
 type ExpandState = Set<string> | null;
 
@@ -111,21 +106,42 @@ export function useTwinGraph(o: {
   const edgeIdsRef = useRef<Set<string>>(new Set());
 
   // ══════════════════════════════════════════════════════════════
-  // v5.0: EXPAND STATE — null = show everything (default)
+  // v5.2: EXPAND STATE — always collapsed by default
   //
-  // v4.1 had: expanded = Set<string> starting empty → only BACKBONE visible
-  // v5.0 has: expanded = null → everything visible (twin = Neo4j mirror)
-  //           expanded = Set<string> → selective (after user collapses)
+  // The Twin is designed for organizations with potentially millions
+  // of nodes. Rendering everything kills the browser and produces
+  // an unreadable hairball. The default is now ALWAYS backbone-only
+  // (Schema View). Users explicitly expand what they want to see.
   //
-  // If initialConfig has expandedNodes, we honor it for backward compat.
-  // But if it's empty (no prior config), default to null (show all).
+  // Persistence via isCollapsed flag:
+  //   - isCollapsed: true  + expandedNodes: []     → Set()  (backbone only)
+  //   - isCollapsed: true  + expandedNodes: [a,b]  → Set([a,b]) (selective)
+  //   - isCollapsed: false + expandedNodes: []     → null   (show all — user chose this)
+  //   - isCollapsed: undefined (no saved config)   → Set()  (backbone — safe default)
   // ══════════════════════════════════════════════════════════════
   const [expanded, setExpanded] = useState<ExpandState>(() => {
     const saved = initialConfig?.expandedNodes;
-    if (saved && saved.length > 0) return new Set(saved);
-    // v5.0: Default to null = show everything
-    return null;
+    const isCollapsed = (initialConfig as any)?.isCollapsed;
+
+    // User explicitly chose "show all" last time — honor it
+    if (isCollapsed === false) {
+      return null;
+    }
+
+    // Collapsed with specific expanded nodes
+    if (saved && saved.length > 0) {
+      return new Set(saved);
+    }
+
+    // Default: backbone only (collapsed). Always safe, always fast.
+    return new Set();
   });
+
+  // v5.2: Track whether user has explicitly chosen expand/collapse.
+  // Starts false — first explicit action sets it true.
+  const userChoseRef = useRef<boolean>(
+    (initialConfig as any)?.isCollapsed !== undefined
+  );
 
   const [labelStyles, setLS] = useState<Map<string, NodeLabelStyle>>(
     () => new Map(Object.entries(initialConfig?.labelStyles ?? {}))
@@ -321,16 +337,12 @@ export function useTwinGraph(o: {
     }), [rawE, filtIds, showCaptions, relStyles, defEdge]);
 
   // ══════════════════════════════════════════════════════════════
-  // v5.0: EXPAND/COLLAPSE — revised semantics
-  //
-  // expandAll:  set expanded = null (show everything)
-  // collapseAll: set expanded = empty Set (backbone only)
-  // expandNode: if in selective mode, add to expanded set
-  //             if in show-all mode, no-op (already visible)
-  // collapseNode: switch to selective mode, expand all EXCEPT this
+  // v5.2: EXPAND/COLLAPSE
+  // Default: collapsed (backbone only). User actions set userChoseRef.
   // ══════════════════════════════════════════════════════════════
 
   const expandNode = useCallback((id: string) => {
+    userChoseRef.current = true;
     setExpanded(prev => {
       if (prev === null) return null; // Already showing everything
       return new Set(prev).add(id);
@@ -338,6 +350,7 @@ export function useTwinGraph(o: {
   }, []);
 
   const collapseNode = useCallback((id: string) => {
+    userChoseRef.current = true;
     setExpanded(prev => {
       if (prev === null) {
         // Was showing everything — switch to selective mode with all backbone expanded EXCEPT this one
@@ -355,10 +368,16 @@ export function useTwinGraph(o: {
   }, [rawN]);
 
   /** Show everything — twin = Neo4j mirror */
-  const expandAll = useCallback(() => setExpanded(null), []);
+  const expandAll = useCallback(() => {
+    userChoseRef.current = true;
+    setExpanded(null);
+  }, []);
 
   /** Collapse to backbone only */
-  const collapseAll = useCallback(() => setExpanded(new Set()), []);
+  const collapseAll = useCallback(() => {
+    userChoseRef.current = true;
+    setExpanded(new Set());
+  }, []);
 
   const neighborCount = useCallback((id: string) => adj.current.get(id)?.size || 0, []);
 
@@ -374,9 +393,20 @@ export function useTwinGraph(o: {
   const toggleFilter = useCallback((l: string) => setFilters(p => { const n = new Set(p); n.has(l) ? n.delete(l) : n.add(l); return n; }), []);
   const clearFilters = useCallback(() => setFilters(new Set()), []);
 
-  // v5.0: For config persistence, convert null → empty array
+  // ══════════════════════════════════════════════════════════════
+  // v5.2: Config persistence — disambiguated serialization
+  //
+  // expandedForConfig:     string[] of expanded node IDs
+  // isCollapsedForConfig:  true when in selective/backbone mode (expanded !== null)
+  //                        false when in show-all mode (expanded === null)
+  //
+  // On reload:
+  //   { isCollapsed: true,  expandedNodes: [] }  → Set() (backbone only) — DEFAULT
+  //   { isCollapsed: true,  expandedNodes: [x] } → Set([x]) (selective)
+  //   { isCollapsed: false, expandedNodes: [] }  → null (show all — user chose this)
+  // ══════════════════════════════════════════════════════════════
   const expandedForConfig = expanded === null ? [] : [...expanded];
-  // v5.0: Expose whether we're in "show all" mode for the toolbar button logic
+  const isCollapsedForConfig = expanded !== null;
   const isShowAll = expanded === null;
 
   return {
@@ -385,6 +415,7 @@ export function useTwinGraph(o: {
     filters, toggleFilter, clearFilters,
     expanded: expanded ?? new Set<string>(), expandNode, collapseNode, expandAll, collapseAll,
     expandedForConfig,
+    isCollapsedForConfig,  // v5.1: NEW — pass this to config persistence
     isShowAll,
     neighborCount, isExpandable, showCaptions, setShowCaptions,
     labelStyles, setLabelStyle, relStyles, setRelStyle,

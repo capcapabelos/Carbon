@@ -1,4 +1,8 @@
-// components/workspace/tabs/twin/TwinTab.tsx — v8.0
+// components/workspace/tabs/twin/TwinTab.tsx — v9.0
+// v9.0: Cypher console — embedded query panel with Monaco editor.
+//        Toggle via toolbar button or ⌘⇧C. Results render as table
+//        or graph (nodes added to canvas). Templates pre-fill from
+//        selected node context.
 // v8.0: Real Twin integration — all nodes visible by default.
 //        Uses useTwinGraph v5.0 (isShowAll, expandedForConfig).
 //        "Collapse All" reduces to backbone, "Expand All" shows everything.
@@ -27,6 +31,7 @@ import TwinNodeMenu, { type TwinMenuPosition } from './TwinNodeMenu';
 import { NodeStyleEditor, RelStyleEditor } from './TwinStyleEditor';
 import TwinOnboarding from './project/TwinOnboarding';
 import TwinKnowledgeView from './folders/TwinKnowledgeView';
+import TwinQueryPanel from './query/TwinQueryPanel';
 import styles from './twin.module.css';
 import ks from './folders/twinKnowledge.module.css';
 
@@ -138,7 +143,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
     isLoading, error, refetch, silentRefresh,
     filters, toggleFilter, clearFilters,
     expanded, expandNode, collapseNode, expandAll, collapseAll,
-    expandedForConfig, isShowAll,  // v8.0: new from useTwinGraph v5.0
+    expandedForConfig, isCollapsedForConfig, isShowAll,  // v8.1: + isCollapsedForConfig
     neighborCount, isExpandable, showCaptions, setShowCaptions,
     labelStyles, setLabelStyle, relStyles, setRelStyle,
   } = graph;
@@ -153,6 +158,10 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
   // v7.0: Knowledge view toggle
   const [showKnowledge, setShowKnowledge] = useState(false);
+
+  // v9.0: Cypher console
+  const [showQuery, setShowQuery] = useState(false);
+  const [queryHeight, setQueryHeight] = useState(280);
 
   // ══════════════════════════════════════════════════════════════
   // v6.1: WARM PATH TRIGGER ON MOUNT
@@ -211,7 +220,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
     return () => { cancelled = true; };
   }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── Auto-save (v8.0: uses expandedForConfig) ──
+  // ── Auto-save (v8.1: uses expandedForConfig + isCollapsedForConfig) ──
   const readyRef = useRef(false);
   useEffect(() => {
     if (!readyRef.current) { readyRef.current = true; return; }
@@ -220,11 +229,12 @@ function TwinTabReady({ initialConfig, saveConfig }: {
       twinProjectName: initialConfig?.twinProjectName,
       labelStyles: Object.fromEntries(labelStyles),
       relTypeStyles: Object.fromEntries(relStyles),
-      expandedNodes: expandedForConfig,  // v8.0: was [...expanded]
+      expandedNodes: expandedForConfig,
+      isCollapsed: isCollapsedForConfig,  // v8.1: persists collapsed vs show-all distinction
       layout: 'forceDirected',
       sidebarOpen,
     });
-  }, [labelStyles, relStyles, expandedForConfig, sidebarOpen, saveConfig]);
+  }, [labelStyles, relStyles, expandedForConfig, isCollapsedForConfig, sidebarOpen, saveConfig]);
 
   // ── NVL config ──
   const renderer = visibleNodes.length > WEBGL_THRESHOLD ? 'webgl' : 'canvas';
@@ -393,6 +403,20 @@ function TwinTabReady({ initialConfig, saveConfig }: {
         <button className={styles.toolbarBtn} onClick={handleFit}>Fit</button>
         {pinned.size > 0 && <button className={styles.toolbarBtn} onClick={handleUnpinAll}>Unpin ({pinned.size})</button>}
 
+        {/* v9.0: Cypher console toggle */}
+        <button
+          className={`${styles.toolbarBtn} ${showQuery ? styles.toolbarBtnActive : ''}`}
+          onClick={() => setShowQuery(p => !p)}
+          title="Cypher console"
+          style={showQuery ? { background: 'rgba(249, 226, 175, 0.1)', borderColor: 'rgba(249, 226, 175, 0.3)', color: '#f9e2af' } : undefined}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <polyline points="4 17 10 11 4 5" />
+            <line x1="12" y1="19" x2="20" y2="19" />
+          </svg>
+          Cypher
+        </button>
+
         {/* v7.0: Knowledge button */}
         <button
           className={ks.knowledgeBtn}
@@ -476,6 +500,25 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           />
         )}
       </div>
+
+      {/* v9.0: Cypher console — Chrome DevTools-style bottom panel */}
+      {showQuery && (
+        <TwinQueryPanel
+          height={queryHeight}
+          onResize={(delta) => setQueryHeight(h => Math.max(160, Math.min(600, h + delta)))}
+          onClose={() => setShowQuery(false)}
+          onGraphResult={(graphData) => {
+            // TODO Phase 2: merge graphData nodes/edges into the NVL canvas
+            // For now, just trigger a refresh so any writes are visible
+            if (graphData && (graphData.nodes.length > 0 || graphData.edges.length > 0)) {
+              silentRefresh();
+            }
+          }}
+          selectedNodeId={selected}
+          selectedNodeName={selected ? dataMap.get(selected)?.displayName ?? null : null}
+          isDark={darkMode}
+        />
+      )}
 
       {nodeEditor && (
         <NodeStyleEditor label={nodeEditor.label}

@@ -7,6 +7,10 @@ export interface TwinViewConfig {
   labelStyles: Record<string, { color: string; size: number; icon?: string }>;
   relTypeStyles: Record<string, { color: string; width: number }>;
   expandedNodes: string[];
+  /** true = collapsed to backbone (expanded is Set), false/undefined = show all (expanded is null) */
+  isCollapsed?: boolean;
+  /** Individually collapsed node IDs — reserved for future per-node collapse tracking */
+  collapsedNodes?: string[];
   layout: string;
   sidebarOpen: boolean;
 }

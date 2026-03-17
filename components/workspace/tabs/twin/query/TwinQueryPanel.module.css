@@ -1,0 +1,591 @@
+/* components/workspace/tabs/twin/query/TwinQueryPanel.module.css */
+/* ══════════════════════════════════════════════════════════════════
+   Twin Cypher Console — Chrome DevTools-style bottom panel.
+   Aesthetic: Twin's clean workspace feel meets SQL Editor's Catppuccin.
+   ══════════════════════════════════════════════════════════════════ */
+
+/* ── Container: slides up from bottom ── */
+.panel {
+  display: flex;
+  flex-direction: column;
+  background: var(--ws-bg, #181825);
+  border-top: 1px solid var(--ws-border-strong, #313244);
+  overflow: hidden;
+  flex-shrink: 0;
+  /* Anti-flicker: isolate this panel's layout changes from the Twin NVL canvas above.
+     Without this, resizing the panel causes the parent flex container to recalculate
+     the canvas height on every frame, triggering NVL to redraw (visible flicker). */
+  contain: strict;
+}
+
+/* ── Header bar ── */
+.header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  height: 34px;
+  min-height: 34px;
+  background: var(--ws-input-bg, #11111b);
+  border-bottom: 1px solid var(--ws-border-strong, #313244);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ws-text-secondary, #a6adc8);
+  letter-spacing: 0.03em;
+}
+.titleIcon { color: #f9e2af; width: 14px; height: 14px; flex-shrink: 0; }
+
+/* ── Tabs: Graph | Table ── */
+.tabs {
+  display: flex;
+  align-items: center;
+  background: var(--ws-bg, #181825);
+  border-radius: 5px;
+  padding: 2px;
+  gap: 1px;
+  margin-left: 8px;
+}
+.tab {
+  padding: 3px 10px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text-quaternary, #45475a);
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.tab:hover { color: var(--ws-text-secondary, #a6adc8); }
+.tabActive {
+  background: var(--ws-border-strong, #313244);
+  color: var(--ws-text, #cdd6f4);
+  font-weight: 600;
+}
+
+/* ── Template dropdown ── */
+.templateBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--ws-border-strong, #313244);
+  border-radius: 4px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ws-text-quaternary, #45475a);
+  cursor: pointer;
+  transition: all 0.12s;
+  margin-left: 4px;
+}
+.templateBtn:hover { background: var(--ws-border-strong, #313244); color: var(--ws-text-secondary, #a6adc8); }
+.templateMenu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 4px;
+  min-width: 260px;
+  background: var(--ws-bg-elevated, #1e1e2e);
+  border: 1px solid var(--ws-border-strong, #313244);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  z-index: 100;
+  padding: 4px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.templateItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.templateItem:hover { background: rgba(137, 180, 250, 0.06); }
+.templateName { font-size: 12px; font-weight: 600; color: var(--ws-text, #cdd6f4); }
+.templateDesc { font-size: 10px; color: var(--ws-text-quaternary, #45475a); }
+
+/* ── Right side: Run + stats + close ── */
+.headerRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.runBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 14px;
+  border: none;
+  border-radius: 5px;
+  background: #a6e3a1;
+  color: #1e1e2e;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.runBtn:hover { background: #94e2d5; }
+.runBtnDisabled { opacity: 0.35; cursor: not-allowed; }
+.runBtnDisabled:hover { background: #a6e3a1; }
+
+.stats {
+  font-size: 10px;
+  color: var(--ws-text-quaternary, #45475a);
+  white-space: nowrap;
+}
+
+.shortcut {
+  font-size: 9px;
+  color: var(--ws-text-quaternary, #45475a);
+  padding: 1px 5px;
+  border: 1px solid var(--ws-border-strong, #313244);
+  border-radius: 3px;
+  font-family: inherit;
+}
+
+.closeBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-quaternary, #45475a);
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 14px;
+  transition: all 0.1s;
+}
+.closeBtn:hover { background: var(--ws-border-strong, #313244); color: var(--ws-text-secondary, #a6adc8); }
+
+/* ── Resize handle (top edge) ── */
+.resizeHandle {
+  height: 3px;
+  background: transparent;
+  cursor: row-resize;
+  flex-shrink: 0;
+  position: relative;
+  transition: background 0.15s;
+}
+.resizeHandle:hover { background: #89b4fa; }
+.resizeHandle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 36px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ws-text-quaternary, #45475a);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.resizeHandle:hover::after { opacity: 1; }
+
+/* ── Body: editor + results side by side or stacked ── */
+.body {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* ── Editor pane ── */
+.editorPane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--ws-border-strong, #313244);
+}
+.editorBody {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+  min-height: 0;
+}
+
+/* ── Results pane ── */
+.resultsPane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.resultsHeader {
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  height: 28px;
+  min-height: 28px;
+  background: var(--ws-input-bg, #11111b);
+  border-bottom: 1px solid var(--ws-border-strong, #313244);
+  flex-shrink: 0;
+  gap: 8px;
+}
+.resultsTitle {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ws-text-secondary, #a6adc8);
+}
+.resultsBody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* Table mode needs scroll; graph mode must be hidden so NVL receives wheel events for zoom */
+.resultsBodyTable { overflow: auto; }
+.resultsBodyGraph { overflow: hidden; }
+
+/* ── Results table ── */
+.table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 5px 10px;
+  background: var(--ws-bg-elevated, #1e1e2e);
+  border-bottom: 1px solid var(--ws-border-strong, #313244);
+  border-right: 1px solid rgba(49, 50, 68, 0.5);
+  text-align: left;
+  font-weight: 600;
+  color: #89b4fa;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.table tbody td {
+  padding: 4px 10px;
+  border-bottom: 1px solid rgba(49, 50, 68, 0.3);
+  border-right: 1px solid rgba(49, 50, 68, 0.2);
+  color: var(--ws-text, #cdd6f4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 11px;
+}
+.table tbody tr:hover td { background: rgba(137, 180, 250, 0.04); }
+
+/* ── Empty / error states ── */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px 16px;
+  color: var(--ws-text-quaternary, #45475a);
+  text-align: center;
+  height: 100%;
+}
+.emptyIcon { width: 24px; height: 24px; color: var(--ws-border-strong, #313244); }
+.emptyTitle { font-size: 12px; font-weight: 600; color: var(--ws-text-tertiary, #6c7086); }
+.emptyDesc { font-size: 11px; color: var(--ws-text-quaternary, #45475a); max-width: 280px; }
+
+.error {
+  padding: 8px 12px;
+  margin: 6px 8px;
+  border-radius: 5px;
+  background: rgba(243, 139, 168, 0.08);
+  border: 1px solid rgba(243, 139, 168, 0.2);
+  color: #f38ba8;
+  font-size: 12px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+
+.success {
+  padding: 6px 12px;
+  margin: 6px 8px;
+  border-radius: 5px;
+  background: rgba(166, 227, 161, 0.08);
+  border: 1px solid rgba(166, 227, 161, 0.2);
+  color: #a6e3a1;
+  font-size: 11px;
+}
+
+/* ── Spinner ── */
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--ws-border-strong, #313244);
+  border-top-color: #89b4fa;
+  border-radius: 50%;
+  animation: tqSpin 0.6s linear infinite;
+}
+@keyframes tqSpin { to { transform: rotate(360deg); } }
+
+/* ── Graph result hint ── */
+.graphHint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  font-size: 11px;
+  color: var(--ws-text-tertiary, #6c7086);
+}
+.graphHintIcon { color: #a6e3a1; width: 14px; height: 14px; flex-shrink: 0; }
+.graphHintCount { font-weight: 700; color: var(--ws-text, #cdd6f4); }
+
+/* ── Graph canvas (mini NVL in results pane) ── */
+.graphCanvas {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.graphCanvasInner {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+/* NVL needs an absolutely-positioned wrapper to get real pixel dimensions */
+.graphCanvasInner > div {
+  position: absolute !important;
+  inset: 0;
+}
+
+/* ── Graph stats bar (bottom of graph pane) ── */
+.graphStatsBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  height: 24px;
+  min-height: 24px;
+  background: var(--ws-input-bg, #11111b);
+  border-top: 1px solid var(--ws-border-strong, #313244);
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--ws-text-quaternary, #45475a);
+}
+.graphStatLabel { color: var(--ws-text-quaternary, #45475a); }
+.graphStatValue { color: var(--ws-text-secondary, #a6adc8); font-weight: 600; }
+
+/* ── Node inspector (overlay panel inside graph pane) ── */
+.nodeInspector {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 240px;
+  max-height: calc(100% - 40px);
+  overflow-y: auto;
+  background: var(--ws-bg-elevated, #1e1e2e);
+  border: 1px solid var(--ws-border-strong, #313244);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  z-index: 10;
+  font-size: 11px;
+}
+.nodeInspectorHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ws-border-strong, #313244);
+}
+.nodeInspectorDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.nodeInspectorName {
+  flex: 1;
+  font-weight: 600;
+  color: var(--ws-text, #cdd6f4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.nodeInspectorLabel {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-weight: 600;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+}
+.nodeInspectorClose {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-quaternary, #45475a);
+  cursor: pointer;
+  border-radius: 3px;
+  font-size: 13px;
+}
+.nodeInspectorClose:hover { background: var(--ws-border-strong, #313244); color: var(--ws-text-secondary, #a6adc8); }
+.nodeInspectorBody { padding: 6px 0; }
+.nodeInspectorRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 10px;
+}
+.nodeInspectorKey {
+  color: var(--ws-text-tertiary, #6c7086);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 80px;
+}
+.nodeInspectorVal {
+  color: var(--ws-text, #cdd6f4);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 140px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 10px;
+}
+.nodeInspectorAction {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--ws-border-strong, #313244);
+  margin-top: 4px;
+}
+.nodeInspectorActionBtn {
+  flex: 1;
+  padding: 4px 0;
+  border: 1px solid var(--ws-border-strong, #313244);
+  border-radius: 4px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary, #6c7086);
+  cursor: pointer;
+  transition: all 0.1s;
+  text-align: center;
+}
+.nodeInspectorActionBtn:hover { background: var(--ws-border-strong, #313244); color: var(--ws-text, #cdd6f4); }
+
+/* ── Scrollbar ── */
+.resultsBodyTable::-webkit-scrollbar { width: 5px; height: 5px; }
+.resultsBodyTable::-webkit-scrollbar-thumb { background: var(--ws-border-strong, #313244); border-radius: 3px; }
+.resultsBodyTable::-webkit-scrollbar-thumb:hover { background: #45475a; }
+
+/* ── Fit button in stats bar ── */
+.graphFitBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 18px;
+  border: 1px solid var(--ws-border-strong, #313244);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ws-text-quaternary, #45475a);
+  cursor: pointer;
+  transition: all 0.1s;
+  flex-shrink: 0;
+}
+.graphFitBtn:hover { background: var(--ws-border-strong, #313244); color: var(--ws-text-secondary, #a6adc8); }
+
+/* ── Context menu (right-click on node in graph results) ── */
+.ctxMenu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 220px;
+  max-width: 300px;
+  background: #1a1a22;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  padding: 5px;
+  font-size: 13px;
+}
+.ctxMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: #e0e0e8;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s;
+}
+.ctxMenuItem:hover { background: rgba(255, 255, 255, 0.06); }
+.ctxMenuItem svg { color: #8b8b9e; flex-shrink: 0; }
+.ctxMenuItem:hover svg { color: #c0c0d0; }
+.ctxMenuSep {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.06);
+  margin: 4px 8px;
+}
+.ctxMenuSection {
+  padding: 6px 12px 3px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #5a5a6e;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.ctxMenuRel {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 12px 3px 22px;
+  font-size: 11px;
+  overflow: hidden;
+}
+.ctxMenuRelType {
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(137, 180, 250, 0.08);
+  color: #89b4fa;
+  font-size: 9px;
+  font-weight: 600;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  white-space: nowrap;
+}
+.ctxMenuRelTarget {
+  color: #8b8b9e;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}

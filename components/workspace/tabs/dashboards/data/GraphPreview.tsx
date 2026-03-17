@@ -48,7 +48,7 @@ interface Props {
 export default function GraphPreview({ activeSources, userId, dismissedNodeIds = [], onDismissNode, onUntoggleSource }: Props) {
   const { darkMode } = useDarkMode();
   const nvlRef = useRef<NVLClass>(null);
-  const { config, loaded } = useTwinViewConfig(userId);
+  const { config, loaded, save } = useTwinViewConfig(userId);
 
   // Gate: don't init useTwinGraph until config is loaded (same as TwinTab)
   if (!loaded) {
@@ -64,11 +64,11 @@ export default function GraphPreview({ activeSources, userId, dismissedNodeIds =
     );
   }
 
-  return <GraphPreviewInner activeSources={activeSources} userId={userId} config={config} darkMode={darkMode} dismissedNodeIds={dismissedNodeIds} onDismissNode={onDismissNode} onUntoggleSource={onUntoggleSource} />;
+  return <GraphPreviewInner activeSources={activeSources} userId={userId} config={config} darkMode={darkMode} dismissedNodeIds={dismissedNodeIds} onDismissNode={onDismissNode} onUntoggleSource={onUntoggleSource} saveConfig={save} />;
 }
 
 /** Inner component — only mounts after config is loaded, safe to call useTwinGraph */
-function GraphPreviewInner({ activeSources, userId, config, darkMode, dismissedNodeIds = [], onDismissNode, onUntoggleSource }: Props & { config: any; darkMode: boolean }) {
+function GraphPreviewInner({ activeSources, userId, config, darkMode, dismissedNodeIds = [], onDismissNode, onUntoggleSource, saveConfig }: Props & { config: any; darkMode: boolean; saveConfig: (c: any) => void }) {
   const nvlRef = useRef<NVLClass>(null);
 
   // Real twin graph data — safe to call, config is guaranteed loaded
@@ -82,8 +82,22 @@ function GraphPreviewInner({ activeSources, userId, config, darkMode, dismissedN
     visibleNodes: allVisibleNodes, visibleRels, rawEdges, dataMap, edgeDataMap, meta,
     isLoading, error, setShowCaptions,
     expanded, expandNode, collapseNode, expandAll, collapseAll,
+    expandedForConfig, isCollapsedForConfig,
     neighborCount, isExpandable, allRels,
+    labelStyles, relStyles,
   } = graph;
+
+  // ── Auto-save (mirrors TwinTab — persists expand/collapse state) ──
+  const readyRef = useRef(false);
+  useEffect(() => {
+    if (!readyRef.current) { readyRef.current = true; return; }
+    if (!config) return;
+    saveConfig({
+      ...config,
+      expandedNodes: expandedForConfig,
+      isCollapsed: isCollapsedForConfig,
+    });
+  }, [expandedForConfig, isCollapsedForConfig, saveConfig]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Scoped filtering: map active sources to twin nodes + edges ──
   // Strategy per type:

@@ -1,30 +1,19 @@
 // app/api/model/twin/route.ts
 // ═══════════════════════════════════════════════════════════════════
-// Digital Twin API v6.0 — REAL TWIN: Instances + Links
+// Digital Twin API v7.0 — Cypher Console
 // ═══════════════════════════════════════════════════════════════════
 //
-// v6.0 CHANGES (from v5.0):
+// v7.0 CHANGES (from v6.0):
 // ─────────────────────────────────────────────────────────────────
 // ADDED:
-//   - GET: vitals includes instanceCount, realLinkCount from User node
-//   - GET: types include instanceCount, avgInstanceDegree
-//   - graph action: accepts includeInstances body param. When true,
-//     includes :Object nodes and LINKED_TO/INSTANCE_OF edges.
-//   - twin-graph action: passes includeInstances to downloadTwinGraph
-//   - connections action: includes REAL_LINK and CO_PATH in query
-//   - clear action: also deletes :Object nodes, LINKED_TO edges,
-//     REAL_LINK/CO_PATH edges, and instance-level ObjectType properties
-//   - New action: 'instances' — query instances of a specific ObjectType
-//     with pagination, degree filter, and community filter
+//   - 'cypher-query' action: Enhanced query handler for Twin Console.
+//     Like 'query' but extracts Neo4j Node/Relationship/Path objects
+//     from records into a flat { nodes, edges } graphData structure.
+//     This enables the Twin Cypher Console to render results both as
+//     a table and as nodes/edges on the NVL canvas.
+//     Read-only enforcement, LIMIT auto-append, timeout — all inherited.
 //
-// UNCHANGED:
-//   - weave, rebuild, scaffold-knowledge, knowledge-status
-//   - metrics, communities, health, flow, risks, cascade, path,
-//     community, similarity
-//   - query (with LIMIT enforcement + timeout)
-//   - Auth (Clerk), response contracts
-//
-// v5.0 (retained): LIMIT enforcement, paginated twin-graph, timeout
+// v6.0 (retained): All other actions unchanged.
 //
 // ═══════════════════════════════════════════════════════════════════
 
@@ -721,6 +710,183 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      // ════════════════════════════════════════════════════════════
+      // CYPHER-QUERY — v9.0: Twin Cypher Console
+      //
+      // Like 'query' but returns structured graphData alongside
+      // tabular records, enabling the Twin console to render
+      // results both as a table and as nodes on the NVL canvas.
+      //
+      // Extra features over 'query':
+      //   - Extracts Neo4j Node/Relationship objects from records
+      //     into a flat { nodes, edges } structure for canvas rendering
+      //   - Auto-injects $userId param for user isolation
+      //   - Returns column names explicitly
+      // ════════════════════════════════════════════════════════════
+
+      case 'cypher-query': {
+        const rawQuery = body.query;
+        if (!rawQuery || typeof rawQuery !== 'string') {
+          return NextResponse.json({ error: 'query (string) is required' }, { status: 400 });
+        }
+
+        // Read-only enforcement (same as 'query' action)
+        const upper = rawQuery.toUpperCase().trim();
+        const writeOps = ['CREATE', 'DELETE', 'DETACH', 'DROP', 'REMOVE', 'SET', 'MERGE'];
+        if (writeOps.some((op: string) => upper.startsWith(op) || upper.includes(` ${op} `))) {
+          return NextResponse.json({ error: 'Only read queries allowed. Write operations are blocked for safety.' }, { status: 403 });
+        }
+
+        const safeCypher = enforceLimit(rawQuery, MAX_QUERY_LIMIT);
+
+        const session = getNeo4jSession('READ');
+        try {
+          const tx = session.beginTransaction();
+          const timeoutPromise = new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Query timeout exceeded')), QUERY_TIMEOUT_MS),
+          );
+
+          const queryPromise = tx.run(safeCypher, { userId }).then(async (result) => {
+            await tx.commit();
+            return result;
+          });
+
+          const result = await Promise.race([queryPromise, timeoutPromise]);
+
+          // ── Extract graph data from Neo4j records ──
+          // Neo4j Node objects have .labels, .properties, .identity
+          // Neo4j Relationship objects have .type, .properties, .start, .end
+          // Neo4j Path objects have .segments containing nodes + relationships
+          const graphNodes = new Map<string, { id: string; label: string; properties: Record<string, any> }>();
+          const graphEdges = new Map<string, { id: string; from: string; to: string; type: string; properties: Record<string, any> }>();
+
+          function extractNode(node: any) {
+            if (!node || typeof node !== 'object') return;
+            if (node.labels && node.properties && node.identity !== undefined) {
+              const id = node.properties.id || node.identity.toString();
+              if (!graphNodes.has(id)) {
+                graphNodes.set(id, {
+                  id,
+                  label: node.labels[0] || 'Unknown',
+                  properties: { ...node.properties },
+                });
+              }
+            }
+          }
+
+          function extractRelationship(rel: any) {
+            if (!rel || typeof rel !== 'object') return;
+            if (rel.type && rel.start !== undefined && rel.end !== undefined) {
+              const id = rel.identity?.toString() || `${rel.start}-${rel.type}-${rel.end}`;
+              if (!graphEdges.has(id)) {
+                graphEdges.set(id, {
+                  id,
+                  from: rel.startNodeElementId || rel.start.toString(),
+                  to: rel.endNodeElementId || rel.end.toString(),
+                  type: rel.type,
+                  properties: { ...rel.properties },
+                });
+              }
+            }
+          }
+
+          function extractPath(path: any) {
+            if (!path || !path.segments) return;
+            for (const seg of path.segments) {
+              extractNode(seg.start);
+              extractNode(seg.end);
+              extractRelationship(seg.relationship);
+            }
+          }
+
+          // Flatten records into tabular rows + extract graph entities
+          const columns: string[] = result.records.length > 0
+            ? result.records[0].keys as string[]
+            : [];
+
+          const rows: Record<string, any>[] = [];
+
+          for (const record of result.records) {
+            const row: Record<string, any> = {};
+
+            for (const key of columns) {
+              const val = record.get(key);
+
+              // Extract graph entities from values
+              if (val && typeof val === 'object') {
+                if (val.labels) {
+                  // Node
+                  extractNode(val);
+                  row[key] = val.properties?.name || val.properties?.id || val.labels.join(':');
+                } else if (val.type && val.start !== undefined) {
+                  // Relationship
+                  extractRelationship(val);
+                  row[key] = val.type;
+                } else if (val.segments) {
+                  // Path
+                  extractPath(val);
+                  row[key] = `Path(${val.segments.length} hops)`;
+                } else if (typeof val.toNumber === 'function') {
+                  // Neo4j Integer
+                  row[key] = val.toNumber();
+                } else {
+                  row[key] = JSON.stringify(val);
+                }
+              } else {
+                row[key] = val;
+              }
+            }
+
+            rows.push(row);
+          }
+
+          // ── Resolve graph edge from/to to use .id property instead of internal IDs ──
+          // Neo4j internal element IDs (like "4:xxx:123") need to map to our .id properties
+          const elementIdToOurId = new Map<string, string>();
+          for (const record of result.records) {
+            for (const key of columns) {
+              const val = record.get(key);
+              if (val && val.labels && val.properties && val.elementId) {
+                const ourId = val.properties.id || val.identity?.toString();
+                if (ourId) elementIdToOurId.set(val.elementId, ourId);
+              }
+            }
+          }
+
+          // Remap edge from/to
+          const finalEdges = [...graphEdges.values()].map(e => ({
+            ...e,
+            from: elementIdToOurId.get(e.from) || e.from,
+            to: elementIdToOurId.get(e.to) || e.to,
+          }));
+
+          const hasGraphData = graphNodes.size > 0 || finalEdges.length > 0;
+
+          return NextResponse.json({
+            columns,
+            rows,
+            rowCount: rows.length,
+            executionTimeMs: 0, // client computes actual elapsed
+            limitApplied: MAX_QUERY_LIMIT,
+            ...(hasGraphData ? {
+              graphData: {
+                nodes: [...graphNodes.values()],
+                edges: finalEdges,
+              },
+            } : {}),
+          });
+        } catch (err: any) {
+          if (err.message === 'Query timeout exceeded') {
+            return NextResponse.json({
+              error: `Query exceeded ${QUERY_TIMEOUT_MS / 1000}s timeout. Try a more specific query or add a LIMIT clause.`,
+            }, { status: 408 });
+          }
+          return NextResponse.json({ error: err.message }, { status: 400 });
+        } finally {
+          await session.close();
+        }
+      }
+
       default:
         return NextResponse.json({
           error: `Unknown action: ${action}`,
@@ -729,7 +895,7 @@ export async function POST(req: NextRequest) {
             'graph', 'twin-graph', 'instances',
             'metrics', 'communities', 'health', 'flow', 'risks',
             'connections', 'cascade', 'path', 'community', 'similarity',
-            'query', 'clear',
+            'query', 'cypher-query', 'clear',
           ],
         }, { status: 400 });
     }
