@@ -1,0 +1,997 @@
+/* components/workspace/tabs/projects/DatasetPreviewView.module.css */
+/* Foundry-style dataset preview — professional data grid UI */
+
+/* ============================================================================
+   CONTAINER — Full viewport takeover
+   ============================================================================ */
+
+.dpContainer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #fff;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, sans-serif;
+  color: #1c2127;
+  overflow: hidden;
+}
+
+/* ============================================================================
+   BREADCRUMB BAR
+   ============================================================================ */
+
+.dpBreadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid #e1e5ea;
+  background: #f7f8fa;
+  font-size: 13px;
+  color: #5c7080;
+  flex-shrink: 0;
+  min-height: 36px;
+}
+
+.dpBreadcrumbBack {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: none;
+  color: #2d72d2;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-family: inherit;
+  transition: background 0.15s;
+}
+
+.dpBreadcrumbBack:hover {
+  background: rgba(45, 114, 210, 0.08);
+}
+
+.dpBreadcrumbSep {
+  color: #c5cbd3;
+  font-size: 12px;
+  user-select: none;
+}
+
+.dpBreadcrumbLink {
+  color: #2d72d2;
+  cursor: pointer;
+  font-weight: 400;
+}
+
+.dpBreadcrumbLink:hover {
+  text-decoration: underline;
+}
+
+.dpBreadcrumbCurrent {
+  color: #1c2127;
+  font-weight: 600;
+}
+
+.dpBreadcrumbStar {
+  width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  cursor: pointer;
+  color: #f5c518;
+  vertical-align: -1px;
+}
+
+/* ============================================================================
+   MENU BAR
+   ============================================================================ */
+
+.dpMenuBar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 12px;
+  height: 32px;
+  border-bottom: 1px solid #e1e5ea;
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.dpMenuBtn {
+  border: none;
+  background: none;
+  color: #5c7080;
+  font-size: 12px;
+  font-family: inherit;
+  padding: 4px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.dpMenuBtn:hover {
+  background: #f0f0f3;
+  color: #1c2127;
+}
+
+.dpMenuSep {
+  width: 1px;
+  height: 16px;
+  background: #e1e5ea;
+  margin: 0 6px;
+}
+
+.dpMenuBranch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #5c7080;
+  padding: 4px 8px;
+  border-radius: 3px;
+  cursor: default;
+}
+
+/* ============================================================================
+   TAB BAR
+   ============================================================================ */
+
+.dpTabBar {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid #dce0e5;
+  background: #fff;
+  flex-shrink: 0;
+  height: 38px;
+}
+
+.dpTab {
+  display: flex;
+  align-items: center;
+  padding: 0 18px;
+  border: none;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  color: #5c7080;
+  cursor: pointer;
+  position: relative;
+  transition: color 0.15s;
+}
+
+.dpTab:hover {
+  color: #1c2127;
+}
+
+.dpTabActive {
+  color: #1c2127;
+  font-weight: 600;
+}
+
+.dpTabActive::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 12px;
+  right: 12px;
+  height: 2px;
+  background: #2d72d2;
+  border-radius: 1px 1px 0 0;
+}
+
+.dpTabBarRight {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  gap: 4px;
+  padding-right: 12px;
+}
+
+.dpActionBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border: 1px solid #d8dde4;
+  border-radius: 3px;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  color: #5c7080;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.dpActionBtn:hover {
+  background: #f5f7fa;
+  color: #1c2127;
+  border-color: #c5cbd3;
+}
+
+.dpActionBtnPrimary {
+  composes: dpActionBtn;
+  background: #2d72d2;
+  color: #fff;
+  border-color: #2d72d2;
+}
+
+.dpActionBtnPrimary:hover {
+  background: #215db0;
+  color: #fff;
+  border-color: #215db0;
+}
+
+/* ============================================================================
+   BODY — Sidebar + Main
+   ============================================================================ */
+
+.dpBody {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* ── Sidebar ── */
+
+.dpSidebar {
+  width: 280px;
+  min-width: 280px;
+  max-width: 280px;
+  flex-shrink: 0;
+  border-right: 1px solid #dce0e5;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fff;
+}
+
+.dpSidebarTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+  border-bottom: 1px solid #eff1f3;
+}
+
+.dpSidebarTitleIcon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: #5c7080;
+}
+
+.dpSidebarTabs {
+  display: flex;
+  border-bottom: 1px solid #eff1f3;
+  padding: 0 8px;
+}
+
+.dpSidebarTab {
+  flex: 1;
+  padding: 10px 0;
+  border: none;
+  background: none;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  color: #8a9ba8;
+  cursor: pointer;
+  position: relative;
+  transition: color 0.15s;
+}
+
+.dpSidebarTab:hover {
+  color: #5c7080;
+}
+
+.dpSidebarTabActive {
+  color: #1c2127;
+  font-weight: 600;
+}
+
+.dpSidebarTabActive::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  background: #2d72d2;
+  border-radius: 1px 1px 0 0;
+}
+
+.dpSidebarContent {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px;
+}
+
+/* ── Metadata fields ── */
+
+.dpMetaField {
+  padding: 8px 0;
+  border-bottom: 1px solid #f5f7fa;
+}
+
+.dpMetaLabel {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8a9ba8;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-bottom: 3px;
+}
+
+.dpMetaValue {
+  font-size: 13px;
+  color: #1c2127;
+  word-break: break-word;
+}
+
+.dpMetaValueMono {
+  font-size: 12px;
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  color: #5c7080;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dpMetaCopy {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: #8a9ba8;
+  font-size: 12px;
+  padding: 0;
+}
+
+.dpMetaCopy:hover {
+  color: #2d72d2;
+}
+
+.dpMetaValueLink {
+  font-size: 13px;
+  color: #2d72d2;
+  cursor: pointer;
+}
+
+.dpMetaValueLink:hover {
+  text-decoration: underline;
+}
+
+.dpMetaSize {
+  font-size: 13px;
+  color: #1c2127;
+}
+
+/* ── Sidebar sections ── */
+
+.dpSidebarSection {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #eff1f3;
+}
+
+.dpSidebarSectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.dpSidebarSectionTitle {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1c2127;
+}
+
+.dpSidebarSectionLink {
+  border: none;
+  background: none;
+  color: #2d72d2;
+  font-size: 11px;
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: 500;
+  padding: 0;
+}
+
+.dpSidebarSectionLink:hover {
+  text-decoration: underline;
+}
+
+.dpSidebarSectionBody {
+  font-size: 13px;
+  color: #8a9ba8;
+  line-height: 1.5;
+}
+
+/* ── Column list (sidebar Columns tab) ── */
+
+.dpColItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 0;
+  border-bottom: 1px solid #f5f7fa;
+  gap: 8px;
+}
+
+.dpColName {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1c2127;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.dpColType {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.dpColTypeString {
+  composes: dpColType;
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.dpColTypeInteger {
+  composes: dpColType;
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.dpColTypeDecimal {
+  composes: dpColType;
+  background: #d1fae5;
+  color: #065f46;
+}
+
+.dpColTypeDatetime {
+  composes: dpColType;
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+.dpColTypeBoolean {
+  composes: dpColType;
+  background: #fce7f3;
+  color: #9d174d;
+}
+
+/* ============================================================================
+   MAIN CONTENT — Grid area
+   ============================================================================ */
+
+.dpMainContent {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  /* This is the column that holds toolbar + grid + footer.
+     min-width:0 is critical — without it, wide grid columns
+     push this flex child beyond the viewport, collapsing the sidebar. */
+}
+
+/* ── Grid toolbar (above the grid) ── */
+
+.dpGridToolbar {
+  display: flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-bottom: 1px solid #e1e5ea;
+  background: #f7f8fa;
+  gap: 8px;
+  flex-shrink: 0;
+  min-height: 36px;
+}
+
+.dpGridTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1c2127;
+}
+
+.dpGridTitleIcon {
+  width: 16px;
+  height: 16px;
+  color: #5c7080;
+}
+
+.dpGridStats {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: #8a9ba8;
+}
+
+.dpGridSearch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid #d8dde4;
+  border-radius: 3px;
+  background: #fff;
+  font-size: 12px;
+  color: #8a9ba8;
+}
+
+.dpGridSearchInput {
+  border: none;
+  outline: none;
+  background: none;
+  font-family: inherit;
+  font-size: 12px;
+  color: #1c2127;
+  width: 140px;
+}
+
+.dpGridSearchInput::placeholder {
+  color: #c5cbd3;
+}
+
+/* ── Grid container ── */
+
+.dpGridContainer {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* ── react-data-grid overrides ── */
+
+.dpGridContainer :global(.rdg) {
+  border: none;
+  block-size: 100%;
+  --rdg-header-background-color: #f7f8fa;
+  --rdg-header-row-height: 52px;
+  --rdg-row-height: 35px;
+  --rdg-color: #1c2127;
+  --rdg-border-color: #e1e5ea;
+  --rdg-summary-border-color: #dce0e5;
+  --rdg-background-color: #fff;
+  --rdg-row-hover-background-color: #f0f5ff;
+  --rdg-selection-color: #2d72d2;
+  --rdg-font-size: 13px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+.dpGridContainer :global(.rdg-header-row) {
+  font-weight: 600;
+}
+
+.dpGridContainer :global(.rdg-cell) {
+  padding: 0 12px;
+  border-right: 1px solid #eff1f3;
+  font-size: 13px;
+  contain: size layout;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dpGridContainer :global(.rdg-header-row .rdg-cell) {
+  border-right: 1px solid #dce0e5;
+  border-bottom: 2px solid #dce0e5;
+}
+
+.dpGridContainer :global(.rdg-row:nth-child(even)) {
+  background: #fafbfc;
+}
+
+.dpGridContainer :global(.rdg-row:hover) {
+  background: #f0f5ff;
+}
+
+/* ── Force scrollbars on rdg's internal scroll viewport ── */
+
+.dpGridContainer :global([role="grid"]) {
+  overflow: auto !important;
+}
+
+/* ── Scrollbar styling (Foundry-like always-visible scrollbar) ── */
+
+.dpGridContainer :global(.rdg)::-webkit-scrollbar,
+.dpGridContainer :global([role="grid"])::-webkit-scrollbar {
+  width: 10px;
+  height: 14px;
+}
+
+.dpGridContainer :global(.rdg)::-webkit-scrollbar-track,
+.dpGridContainer :global([role="grid"])::-webkit-scrollbar-track {
+  background: #eef0f3;
+}
+
+.dpGridContainer :global(.rdg)::-webkit-scrollbar-track:horizontal {
+  border-top: 1px solid #dce0e5;
+}
+
+.dpGridContainer :global(.rdg)::-webkit-scrollbar-thumb,
+.dpGridContainer :global([role="grid"])::-webkit-scrollbar-thumb {
+  background: #8a9ba8;
+  border-radius: 7px;
+  border: 2px solid #eef0f3;
+  min-height: 40px;
+  min-width: 40px;
+}
+
+.dpGridContainer :global(.rdg)::-webkit-scrollbar-thumb:hover,
+.dpGridContainer :global([role="grid"])::-webkit-scrollbar-thumb:hover {
+  background: #5c7080;
+}
+
+.dpGridContainer :global(.rdg)::-webkit-scrollbar-corner,
+.dpGridContainer :global([role="grid"])::-webkit-scrollbar-corner {
+  background: #eef0f3;
+}
+
+/* Firefox */
+.dpGridContainer :global(.rdg),
+.dpGridContainer :global([role="grid"]) {
+  scrollbar-width: auto;
+  scrollbar-color: #8a9ba8 #eef0f3;
+}
+
+/* ── Custom header cell ── */
+
+.dpHeaderCell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  height: 100%;
+  overflow: hidden;
+}
+
+.dpHeaderName {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1c2127;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.dpHeaderType {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 500;
+  color: #8a9ba8;
+  text-transform: lowercase;
+  letter-spacing: 0.02em;
+}
+
+.dpHeaderTypeIcon {
+  font-weight: 700;
+  font-size: 10px;
+}
+
+.dpHeaderTypeString { color: #d97706; }
+.dpHeaderTypeInteger { color: #2563eb; }
+.dpHeaderTypeDecimal { color: #059669; }
+.dpHeaderTypeDatetime { color: #7c3aed; }
+.dpHeaderTypeBoolean { color: #db2777; }
+
+/* ── Row index cell ── */
+
+.dpRowIndex {
+  color: #a7b6c2;
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Cell value formatters ── */
+
+.dpCellNull {
+  color: #c5cbd3;
+  font-style: italic;
+  font-size: 12px;
+}
+
+.dpCellNumber {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  font-size: 12px;
+  color: #1c2127;
+}
+
+.dpCellBoolean {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dpCellBoolTrue {
+  color: #238551;
+  font-weight: 500;
+}
+
+.dpCellBoolFalse {
+  color: #cd4246;
+  font-weight: 500;
+}
+
+.dpCellDate {
+  color: #5c7080;
+  font-size: 12px;
+}
+
+.dpCellJson {
+  color: #5c7080;
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+/* ============================================================================
+   PAGINATION FOOTER
+   ============================================================================ */
+
+.dpFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 16px;
+  border-top: 1px solid #dce0e5;
+  background: #f7f8fa;
+  flex-shrink: 0;
+  min-height: 36px;
+}
+
+.dpFooterLeft {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 12px;
+  color: #5c7080;
+}
+
+.dpFooterRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dpFooterBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid #d8dde4;
+  border-radius: 3px;
+  background: #fff;
+  color: #5c7080;
+  cursor: pointer;
+  font-size: 13px;
+  font-family: inherit;
+  transition: all 0.15s;
+}
+
+.dpFooterBtn:hover:not(:disabled) {
+  background: #f0f5ff;
+  border-color: #2d72d2;
+  color: #2d72d2;
+}
+
+.dpFooterBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.dpFooterPageInfo {
+  font-size: 12px;
+  color: #5c7080;
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dpFooterPageSize {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #5c7080;
+}
+
+.dpFooterPageSizeSelect {
+  border: 1px solid #d8dde4;
+  border-radius: 3px;
+  background: #fff;
+  font-size: 12px;
+  font-family: inherit;
+  color: #1c2127;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+/* ============================================================================
+   LOADING & EMPTY STATES
+   ============================================================================ */
+
+.dpLoading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 80px 40px;
+  color: #5c7080;
+  font-size: 14px;
+}
+
+.dpSpinner {
+  width: 24px;
+  height: 24px;
+  border: 2.5px solid #e1e5ea;
+  border-top-color: #2d72d2;
+  border-radius: 50%;
+  animation: dpSpin 0.8s linear infinite;
+}
+
+@keyframes dpSpin {
+  to { transform: rotate(360deg); }
+}
+
+.dpEmptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 80px 40px;
+  color: #8a9ba8;
+  text-align: center;
+}
+
+.dpEmptyIcon {
+  width: 48px;
+  height: 48px;
+  color: #d8dde4;
+  margin-bottom: 8px;
+}
+
+.dpEmptyTitle {
+  font-size: 16px;
+  font-weight: 600;
+  color: #5c7080;
+}
+
+.dpEmptyDesc {
+  font-size: 13px;
+  color: #8a9ba8;
+  max-width: 360px;
+  line-height: 1.5;
+}
+
+/* ============================================================================
+   HISTORY TAB
+   ============================================================================ */
+
+.dpHistorySidebar {
+  width: 280px;
+  flex-shrink: 0;
+  border-right: 1px solid #dce0e5;
+  overflow-y: auto;
+}
+
+.dpHistoryHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid #eff1f3;
+}
+
+.dpHistoryTitle {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1c2127;
+}
+
+.dpHistoryItem {
+  display: flex;
+  gap: 10px;
+  padding: 10px 16px;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.dpHistoryItem:hover {
+  background: #f5f7fa;
+}
+
+.dpHistoryMain {
+  flex: 1;
+  overflow: auto;
+  padding: 24px;
+}
+
+/* ============================================================================
+   DETAILS TAB
+   ============================================================================ */
+
+.dpDetailsSidebar {
+  width: 220px;
+  flex-shrink: 0;
+  border-right: 1px solid #dce0e5;
+  overflow: auto;
+  padding: 8px 0;
+}
+
+.dpDetailsNavItem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 20px;
+  border: none;
+  border-left: 3px solid transparent;
+  background: transparent;
+  color: #5c7080;
+  font-weight: 400;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.1s;
+}
+
+.dpDetailsNavItem:hover {
+  background: #f5f7fa;
+}
+
+.dpDetailsNavItemActive {
+  border-left-color: #2d72d2;
+  background: #eef5ff;
+  color: #1c2127;
+  font-weight: 600;
+}
+
+.dpDetailsMain {
+  flex: 1;
+  overflow: auto;
+  padding: 28px;
+}
+
+/* ============================================================================
+   RESPONSIVE
+   ============================================================================ */
+
+@media (max-width: 900px) {
+  .dpSidebar {
+    width: 220px;
+  }
+  .dpHistorySidebar {
+    width: 220px;
+  }
+}

@@ -1,0 +1,143 @@
+/* components/workspace/tabs/projects/GridContextMenu.module.css */
+/* Context menu for dataset grid — rows & column headers */
+
+.gcmMenu {
+  position: fixed;
+  z-index: 9999;
+  min-width: 200px;
+  max-width: 280px;
+  background: #fff;
+  border: 1px solid #d8dde4;
+  border-radius: 6px;
+  box-shadow:
+    0 4px 16px rgba(0, 0, 0, 0.12),
+    0 1px 4px rgba(0, 0, 0, 0.08);
+  padding: 4px 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  animation: gcmFadeIn 0.1s ease-out;
+}
+
+@keyframes gcmFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ── Header ── */
+
+.gcmHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #8a9ba8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid #eff1f3;
+  margin-bottom: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gcmHeaderType {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: lowercase;
+  letter-spacing: 0;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #f0f0f3;
+  color: #5c7080;
+  flex-shrink: 0;
+}
+
+/* ── Separator ── */
+
+.gcmSeparator {
+  height: 1px;
+  background: #eff1f3;
+  margin: 4px 8px;
+}
+
+/* ── Menu item ── */
+
+.gcmItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: 13px;
+  color: #1c2127;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s;
+  position: relative;
+}
+
+.gcmItem:hover {
+  background: #f0f5ff;
+}
+
+.gcmItem:active {
+  background: #dbe8ff;
+}
+
+.gcmItemActive {
+  background: #f0f5ff;
+}
+
+.gcmItemActive:hover {
+  background: #dbe8ff;
+}
+
+.gcmItemDisabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.gcmItemDisabled:hover {
+  background: none;
+}
+
+/* ── Item parts ── */
+
+.gcmItemIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: #5c7080;
+}
+
+.gcmItem:hover .gcmItemIcon {
+  color: #2d72d2;
+}
+
+.gcmItemLabel {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gcmItemCheck {
+  display: flex;
+  align-items: center;
+  color: #2d72d2;
+  flex-shrink: 0;
+  margin-left: auto;
+}

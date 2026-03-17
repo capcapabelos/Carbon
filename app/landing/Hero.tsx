@@ -264,32 +264,6 @@ export default function NewHero() {
           gap: 0,
         }}
       >
-        {/* Pill */}
-        <div
-          style={{
-            display: 'inline-flex', alignItems: 'center', gap: '0.6rem',
-            padding: '0.35rem 0.8rem 0.35rem 0.35rem',
-            marginBottom: '1.5rem',
-            background: 'rgba(255,255,255,0.06)',
-            border: '1px solid rgba(255,255,255,0.12)',
-            backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)',
-            borderRadius: 100, fontSize: '0.8rem', color: '#fff',
-            boxShadow: '0 4px 20px rgba(0,0,0,0.1)',
-            opacity: 0, animation: `heroFadeInUp 1s ${EASE} forwards`,
-          }}
-        >
-          <span
-            style={{
-              background: '#fff', color: '#000', fontWeight: 600,
-              padding: '0.15rem 0.6rem', borderRadius: 100,
-              fontSize: '0.65rem', textTransform: 'uppercase', letterSpacing: '0.5px',
-            }}
-          >
-            New
-          </span>
-          <span>Node v2 is here</span>
-        </div>
-
         {/* Title */}
         <h1
           className="hero-title-h1"

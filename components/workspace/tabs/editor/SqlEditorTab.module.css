@@ -1,0 +1,107 @@
+/* components/workspace/tabs/editor/SqlEditorTab.module.css */
+/* SQL Editor — Catppuccin Mocha dark IDE aesthetic, 3-panel layout */
+
+.seContainer { display: flex; flex-direction: column; height: 100%; background: var(--ws-bg-elevated, #1e1e2e); color: var(--ws-text, #cdd6f4); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; overflow: hidden; }
+
+/* ── Toolbar ── */
+.seToolbar { display: flex; align-items: center; gap: 6px; padding: 6px 12px; background: var(--ws-bg, #181825); border-bottom: 1px solid var(--ws-border-strong, #313244); flex-shrink: 0; min-height: 40px; }
+.seToolbarTitle { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ws-text, #cdd6f4); }
+.seToolbarTitleIcon { color: #89b4fa; }
+.seToolbarSep { width: 1px; height: 20px; background: var(--ws-border-strong, #313244); margin: 0 6px; }
+
+.seModeSelector { display: flex; align-items: center; background: var(--ws-input-bg, #11111b); border-radius: 6px; padding: 2px; gap: 2px; }
+.seModeBtn { padding: 5px 14px; border: none; border-radius: 4px; background: transparent; font-family: inherit; font-size: 12px; font-weight: 500; color: var(--ws-text-tertiary, #6c7086); cursor: pointer; transition: all 0.15s; white-space: nowrap; }
+.seModeBtn:hover { color: var(--ws-text, #cdd6f4); }
+.seModeBtnActive { background: var(--ws-border-strong, #313244); color: var(--ws-text, #cdd6f4); font-weight: 600; }
+
+.seConnectionSelect { padding: 5px 10px; border: 1px solid var(--ws-border-strong, #313244); border-radius: 4px; background: var(--ws-input-bg, #11111b); font-family: inherit; font-size: 12px; color: var(--ws-text, #cdd6f4); cursor: pointer; max-width: 200px; }
+.seConnectionSelect option { background: var(--ws-bg-elevated, #1e1e2e); color: var(--ws-text, #cdd6f4); }
+
+.seToolbarRight { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.seRunBtn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 18px; border: none; border-radius: 6px; background: #a6e3a1; color: #1e1e2e; font-family: inherit; font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.15s; }
+.seRunBtn:hover { background: #94e2d5; transform: translateY(-1px); }
+.seRunBtn:active { transform: translateY(0); }
+.seRunBtnDisabled { opacity: 0.4; cursor: not-allowed; }
+.seRunBtnDisabled:hover { transform: none; }
+.seToolbarBtn { display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; border: 1px solid #313244; border-radius: 4px; background: transparent; font-family: inherit; font-size: 11px; font-weight: 500; color: #6c7086; cursor: pointer; transition: all 0.1s; }
+.seToolbarBtn:hover { background: #313244; color: #cdd6f4; border-color: #45475a; }
+.seShortcut { font-size: 10px; color: #45475a; font-weight: 400; }
+
+/* ── Body ── */
+.seBody { display: flex; flex: 1; overflow: hidden; min-height: 0; }
+
+/* ── Schema sidebar ── */
+.seSidebar { width: 240px; min-width: 240px; max-width: 240px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--ws-bg, #181825); border-right: 1px solid var(--ws-border-strong, #313244); overflow: hidden; }
+.seSidebarHeader { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--ws-border-strong, #313244); }
+.seSidebarTitle { font-size: 11px; font-weight: 700; color: var(--ws-text-tertiary, #6c7086); text-transform: uppercase; letter-spacing: 0.06em; }
+.seSidebarSearch { display: flex; align-items: center; gap: 6px; margin: 8px 10px; padding: 5px 8px; border: 1px solid var(--ws-border-strong, #313244); border-radius: 4px; background: var(--ws-input-bg, #11111b); }
+.seSidebarSearchInput { flex: 1; border: none; outline: none; background: none; font-family: inherit; font-size: 12px; color: var(--ws-text, #cdd6f4); }
+.seSidebarSearchInput::placeholder { color: var(--ws-text-quaternary, #45475a); }
+.seSidebarContent { flex: 1; overflow-y: auto; padding: 4px 0; }
+
+/* ── Schema tree ── */
+.seSchemaGroup { margin-bottom: 4px; }
+.seSchemaGroupHeader { display: flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 11px; font-weight: 600; color: #a6adc8; cursor: pointer; user-select: none; transition: background 0.1s; }
+.seSchemaGroupHeader:hover { background: rgba(255, 255, 255, 0.03); }
+.seSchemaGroupIcon { color: #6c7086; font-size: 10px; width: 12px; text-align: center; transition: transform 0.15s; }
+.seSchemaGroupIconOpen { transform: rotate(90deg); }
+.seSchemaGroupBadge { margin-left: auto; font-size: 10px; color: #45475a; font-weight: 400; }
+.seSchemaItem { display: flex; align-items: center; gap: 6px; padding: 4px 12px 4px 28px; font-size: 12px; color: #a6adc8; cursor: pointer; transition: background 0.1s; overflow: hidden; white-space: nowrap; }
+.seSchemaItem:hover { background: rgba(137, 180, 250, 0.06); color: #cdd6f4; }
+.seSchemaItemIcon { width: 14px; height: 14px; flex-shrink: 0; color: #6c7086; }
+.seSchemaItemName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seSchemaItemType { margin-left: auto; font-size: 10px; color: #45475a; flex-shrink: 0; }
+.seSchemaColumn { display: flex; align-items: center; gap: 4px; padding: 3px 12px 3px 44px; font-size: 11px; color: #6c7086; cursor: default; overflow: hidden; }
+.seSchemaColumn:hover { background: rgba(255, 255, 255, 0.02); }
+.seSchemaColName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seSchemaColType { margin-left: auto; font-size: 9px; color: #45475a; font-family: 'SF Mono', 'Fira Code', monospace; flex-shrink: 0; }
+
+/* ── Main area ── */
+.seMain { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; min-height: 0; }
+
+/* ── Editor panel ── */
+.seEditorPanel { flex: 1; min-height: 120px; display: flex; flex-direction: column; overflow: hidden; }
+.seEditorHeader { display: flex; align-items: center; padding: 0 12px; height: 32px; background: var(--ws-input-bg, #11111b); border-bottom: 1px solid var(--ws-border-strong, #313244); gap: 8px; flex-shrink: 0; }
+.seEditorTabBtn { padding: 6px 12px; border: none; background: none; font-family: inherit; font-size: 12px; color: var(--ws-text-tertiary, #6c7086); cursor: pointer; position: relative; font-weight: 500; }
+.seEditorTabBtn:hover { color: var(--ws-text-secondary, #a6adc8); }
+.seEditorTabBtnActive { color: var(--ws-text, #cdd6f4); font-weight: 600; }
+.seEditorTabBtnActive::after { content: ''; position: absolute; bottom: 0; left: 8px; right: 8px; height: 2px; background: #89b4fa; border-radius: 1px 1px 0 0; }
+.seEditorBody { flex: 1; overflow: hidden; position: relative; min-height: 0; }
+.seEditorTextarea { width: 100%; height: 100%; border: none; outline: none; resize: none; background: #1e1e2e; color: #cdd6f4; font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', 'JetBrains Mono', monospace; font-size: 14px; line-height: 1.6; padding: 12px 16px; tab-size: 2; }
+.seEditorTextarea::placeholder { color: #45475a; }
+
+/* ── Resize handle ── */
+.seResizeHandle { height: 4px; background: var(--ws-border-strong, #313244); cursor: row-resize; flex-shrink: 0; position: relative; transition: background 0.15s; }
+.seResizeHandle:hover { background: #89b4fa; }
+.seResizeHandle::after { content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 40px; height: 2px; border-radius: 1px; background: var(--ws-text-quaternary, #45475a); }
+.seResizeHandle:hover::after { background: var(--ws-bg-elevated, #1e1e2e); }
+
+/* ── Results panel ── */
+.seResultsPanel { min-height: 120px; display: flex; flex-direction: column; overflow: hidden; background: var(--ws-bg, #181825); }
+.seResultsHeader { display: flex; align-items: center; padding: 0 12px; height: 32px; background: var(--ws-input-bg, #11111b); border-bottom: 1px solid var(--ws-border-strong, #313244); border-top: 1px solid var(--ws-border-strong, #313244); gap: 12px; flex-shrink: 0; }
+.seResultsTitle { font-size: 12px; font-weight: 600; color: var(--ws-text-secondary, #a6adc8); }
+.seResultsStats { font-size: 11px; color: var(--ws-text-tertiary, #6c7086); margin-left: auto; }
+.seResultsBody { flex: 1; overflow: auto; min-height: 0; }
+
+.seResultsTable { width: 100%; border-collapse: collapse; font-size: 12px; }
+.seResultsTable thead th { position: sticky; top: 0; z-index: 1; padding: 6px 12px; background: #1e1e2e; border-bottom: 1px solid #313244; border-right: 1px solid #313244; text-align: left; font-weight: 600; color: #89b4fa; font-size: 11px; white-space: nowrap; }
+.seResultsTable tbody td { padding: 5px 12px; border-bottom: 1px solid rgba(49, 50, 68, 0.5); border-right: 1px solid rgba(49, 50, 68, 0.3); color: #cdd6f4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; font-family: 'SF Mono', 'Fira Code', monospace; font-size: 12px; }
+.seResultsTable tbody tr:hover td { background: rgba(137, 180, 250, 0.04); }
+.seResultsTable tbody tr:nth-child(even) td { background: rgba(17, 17, 27, 0.3); }
+
+.seResultsEmpty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 40px 20px; color: #45475a; text-align: center; }
+.seResultsEmptyIcon { width: 32px; height: 32px; color: #313244; }
+.seResultsEmptyTitle { font-size: 13px; font-weight: 600; color: #6c7086; }
+.seResultsEmptyDesc { font-size: 12px; color: #45475a; max-width: 320px; }
+.seResultsError { padding: 12px 16px; margin: 8px 12px; border-radius: 6px; background: rgba(243, 139, 168, 0.08); border: 1px solid rgba(243, 139, 168, 0.2); color: #f38ba8; font-size: 13px; font-family: 'SF Mono', 'Fira Code', monospace; white-space: pre-wrap; line-height: 1.5; }
+.seResultsSuccess { padding: 8px 16px; margin: 8px 12px; border-radius: 6px; background: rgba(166, 227, 161, 0.08); border: 1px solid rgba(166, 227, 161, 0.2); color: #a6e3a1; font-size: 12px; }
+
+/* ── Scrollbar ── */
+.seSidebarContent::-webkit-scrollbar, .seResultsBody::-webkit-scrollbar { width: 6px; height: 6px; }
+.seSidebarContent::-webkit-scrollbar-thumb, .seResultsBody::-webkit-scrollbar-thumb { background: #313244; border-radius: 3px; }
+.seSidebarContent::-webkit-scrollbar-thumb:hover, .seResultsBody::-webkit-scrollbar-thumb:hover { background: #45475a; }
+.seEditorTextarea::-webkit-scrollbar { width: 8px; }
+.seEditorTextarea::-webkit-scrollbar-thumb { background: #313244; border-radius: 4px; }
+
+.seSpinner { width: 16px; height: 16px; border: 2px solid #313244; border-top-color: #89b4fa; border-radius: 50%; animation: seSpin 0.7s linear infinite; }
+@keyframes seSpin { to { transform: rotate(360deg); } }

@@ -26,6 +26,7 @@ import { useWorkspace } from '../../WorkspaceShell';
 import styles from './projects.module.css';
 import NewDropdown from './NewDropdown';
 import FileContextMenu from './FileContextMenu';
+import DatasetPreviewView from './DatasetPreviewView';
 import type { ContextAction, ContextMenuFile } from './FileContextMenu';
 import type { NewItemAction } from './NewDropdown';
 
@@ -138,7 +139,13 @@ function SidebarIcon({ type }: { type: string }) {
 
 /** Determine if a file type is clickable (navigable) */
 function isClickableType(type: string): boolean {
-  return ['folder', 'graph', 'object_type', 'object', 'workflow', 'dashboard'].includes(type);
+  return ['folder', 'graph', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file'].includes(type);
+}
+
+/** Check if a file extension is a parseable data file */
+function isDataFile(name: string): boolean {
+  const ext = (name || '').split('.').pop()?.toLowerCase() || '';
+  return ['csv', 'tsv', 'xlsx', 'xls', 'xlsm', 'txt'].includes(ext);
 }
 
 // ============================================================================
@@ -185,6 +192,10 @@ export default function ProjectDetailView({
 
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: ContextMenuFile } | null>(null);
+
+  // Dataset preview state — when set, DatasetPreviewView takes over the entire view
+  const [previewingFile, setPreviewingFile] = useState<ProjectFile | null>(null);
+  const [parsingFileId, setParsingFileId] = useState<string | null>(null);
 
   // Rename state
   const [renamingFileId, setRenamingFileId] = useState<string | null>(null);
@@ -407,7 +418,7 @@ export default function ProjectDetailView({
   }, [project.name, project.id, trackRecent]);
 
   // ── Navigation: open non-folder file types ──
-  const handleOpenFile = useCallback((file: ProjectFile) => {
+  const handleOpenFile = useCallback(async (file: ProjectFile) => {
     // ── Graph → Node tab editor ──
     if (file.type === 'graph') {
       // source_id is the primary reference; metadata.node_graph_id is secondary
@@ -504,7 +515,42 @@ export default function ProjectDetailView({
     }
 
     // Future: dataset → preview, page → editor, notebook → notebook view, etc.
-  }, [ws]);
+    // ── Dataset → open DatasetPreviewView ──
+    if (file.type === 'dataset') {
+      setPreviewingFile(file);
+      return;
+    }
+
+    // ── File (CSV/Excel) → parse first, then preview ──
+    if (file.type === 'file' && isDataFile(file.name)) {
+      setParsingFileId(file.id);
+      try {
+        const resp = await fetch('/api/datasets/parse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId,
+            fileId: file.id,
+            projectId: file.project_id,
+          }),
+        });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({ error: 'Parse failed' }));
+          toast.error(err.error || 'Failed to parse file');
+          return;
+        }
+        // Refresh file list (type may have changed to 'dataset')
+        await fetchFiles(currentParentId);
+        // Open preview with the updated file (now a dataset)
+        setPreviewingFile({ ...file, type: 'dataset' });
+      } catch (err) {
+        toast.error('Failed to parse file');
+      } finally {
+        setParsingFileId(null);
+      }
+      return;
+    }
+  }, [ws, userId, fetchFiles, currentParentId]);
 
   const handleBreadcrumbClick = useCallback((index: number) => {
     if (index < 0) setFolderStack([]);
@@ -666,6 +712,19 @@ export default function ProjectDetailView({
   // ============================================================================
   // RENDER
   // ============================================================================
+
+  // ── Dataset Preview Mode: DatasetPreviewView takes over the entire view ──
+  if (previewingFile) {
+    return (
+      <DatasetPreviewView
+        file={previewingFile}
+        project={project}
+        userId={userId}
+        folderStack={folderStack}
+        onBack={() => setPreviewingFile(null)}
+      />
+    );
+  }
 
   return (
     <div className={styles.pdContainer}>
@@ -890,11 +949,15 @@ export default function ProjectDetailView({
                           key={file.id}
                           onClick={() => {
                             if (renamingFileId) return;
+                            if (parsingFileId === file.id) return;
                             if (file.type === 'folder') handleOpenFolder(file);
                             else handleOpenFile(file);
                           }}
                           onContextMenu={(e) => handleContextMenu(e, file)}
-                          style={{ cursor: isClickableType(file.type) ? 'pointer' : undefined }}
+                          style={{
+                            cursor: parsingFileId === file.id ? 'wait' : isClickableType(file.type) ? 'pointer' : undefined,
+                            opacity: parsingFileId === file.id ? 0.6 : undefined,
+                          }}
                         >
                           <td>
                             <div className={styles.pdFileName}>
@@ -917,6 +980,7 @@ export default function ProjectDetailView({
                               ) : (
                                 <>
                                   {file.name}
+                                  {parsingFileId === file.id && <span style={{ marginLeft: 8, fontSize: 11, color: '#2d72d2', fontWeight: 500 }}>Parsing…</span>}
                                   {file.pinned && <svg width="12" height="12" viewBox="0 0 16 16" fill="#f5c518" style={{ marginLeft: 4, flexShrink: 0 }}><path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" /></svg>}
                                 </>
                               )}

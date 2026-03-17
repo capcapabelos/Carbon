@@ -1,6 +1,19 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/WorkspaceShell.tsx — v6.7
+// components/workspace/WorkspaceShell.tsx — v7.0
 // ═══════════════════════════════════════════════════════════════════
+//
+//  v7.0 changes:
+//   - Applications modal (Palantir-style app launcher with categories,
+//     search, and detail pane)
+//   - 3×3 grid icon in sidebar opens the Applications modal
+//   - Favorites system: star an app in the modal to pin it in the sidebar
+//     (persisted to localStorage)
+//   - Dynamic sidebar: app entries only appear if favorited OR currently
+//     active; when the user navigates away from a non-favorited app it
+//     disappears from the sidebar
+//   - Sidebar restructured: Home, Search, Notifications, Files always
+//     visible; Applications button always visible; app shortcuts are
+//     dynamic; Recents, dark mode, Ask Ciro, Account at bottom
 //
 //  v6.7 changes:
 //   - Dashboards tab added ('dashboards' TabType)
@@ -59,7 +72,7 @@ import {
   Home, Search, Brain, Bell, Moon, Sun, Settings, X,
   Network, Box, Layers, Plug, Command, Sparkles, Loader2,
   FolderOpen, Cuboid, Clock, Database, MessageCircleQuestion,
-  PanelLeftClose, PanelLeftOpen,
+  PanelLeftClose, PanelLeftOpen, Star,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 
@@ -74,8 +87,77 @@ const NodeTab           = dynamic(() => import('./tabs/node/NodeTab'),          
 const TwinTab           = dynamic(() => import('./tabs/twin/TwinTab'),               { loading: () => <ViewLoader />, ssr: false });
 const StudioTab         = dynamic(() => import('./tabs/studio/StudioTab'),           { loading: () => <ViewLoader />, ssr: false });
 const DashboardTab      = dynamic(() => import('./tabs/dashboards/DashboardTab'),    { loading: () => <ViewLoader />, ssr: false });
+const SqlEditorTab      = dynamic(() => import('./tabs/editor/SqlEditorTab'),         { loading: () => <ViewLoader />, ssr: false });
 
 import GlobalSearchModal from './GlobalSearchModal';
+import ApplicationsModal, { type AppDefinition } from './tabs/applications/ApplicationsTab';
+
+// ============================================================================
+// APP DEFINITIONS — all launchable applications
+// ============================================================================
+
+const APP_VIEW_MAP: Record<string, TabType> = {
+  'model-manager': 'model',
+  'node-graph': 'graph',
+  'twin': 'twin',
+  'canvas': 'workflows',
+  'dashboards': 'dashboards',
+  'data-connection': 'integrations',
+  'training-studio': 'studio',
+};
+
+// 3×3 grid icon matching the Palantir screenshot
+function AppsGridIcon({ size = 18, style }: { size?: number; style?: React.CSSProperties }) {
+  const d = size;
+  const gap = d / 4.5;
+  const r = d / 10;
+  const positions = [0, 1, 2];
+  const offset = (d - (2 * gap)) / 2;
+  return (
+    <svg width={d} height={d} viewBox={`0 0 ${d} ${d}`} fill="currentColor" style={style}>
+      {positions.map(row =>
+        positions.map(col => (
+          <circle key={`${row}-${col}`} cx={offset + col * gap - offset + d / 2 - gap} cy={offset + row * gap - offset + d / 2 - gap} r={r} />
+        ))
+      )}
+    </svg>
+  );
+}
+
+// Simpler 3x3 dots icon
+function AppsGridDots({ size = 18, style }: { size?: number; style?: React.CSSProperties }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="currentColor" style={style}>
+      <circle cx="4" cy="4" r="1.6" />
+      <circle cx="9" cy="4" r="1.6" />
+      <circle cx="14" cy="4" r="1.6" />
+      <circle cx="4" cy="9" r="1.6" />
+      <circle cx="9" cy="9" r="1.6" />
+      <circle cx="14" cy="9" r="1.6" />
+      <circle cx="4" cy="14" r="1.6" />
+      <circle cx="9" cy="14" r="1.6" />
+      <circle cx="14" cy="14" r="1.6" />
+    </svg>
+  );
+}
+
+// ============================================================================
+// FAVORITES PERSISTENCE
+// ============================================================================
+
+const FAV_STORAGE_KEY = 'ws_app_favorites';
+
+function loadFavorites(): string[] {
+  try {
+    const raw = localStorage.getItem(FAV_STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return [];
+}
+
+function saveFavorites(favs: string[]) {
+  try { localStorage.setItem(FAV_STORAGE_KEY, JSON.stringify(favs)); } catch {}
+}
 
 function ViewLoader() {
   return <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0.3 }}>Loading…</div>;
@@ -88,7 +170,8 @@ function ViewLoader() {
 export type TabType =
   | 'home' | 'object' | 'explorer' | 'graph'
   | 'analysis' | 'workflows' | 'integrations' | 'ai-studio'
-  | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards';
+  | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards'
+  | 'sql-editor';
 
 export interface WorkspaceTab {
   id: string;
@@ -227,6 +310,7 @@ const VIEW_ICONS: Record<TabType, any> = {
   settings: Settings, files: FolderOpen, model: Cuboid, twin: Network,
   studio: Brain,
   dashboards: Layers,
+  'sql-editor': Layers,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -237,6 +321,7 @@ const VIEW_LABELS: Record<TabType, string> = {
   twin: 'Twin',
   studio: 'Training Studio',
   dashboards: 'Dashboards',
+  'sql-editor': 'SQL Editor',
 };
 
 // ============================================================================
@@ -359,6 +444,16 @@ function DashboardsIcon({ size = 22 }: { size?: number }) {
   );
 }
 
+function SqlEditorIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 4h12M3 8h8M3 12h5" />
+      <path d="M14 10l-2.5 2.5L14 15" />
+      <path d="M16.5 10l-2.5 2.5 2.5 2.5" strokeOpacity="0.5" />
+    </svg>
+  );
+}
+
 // ============================================================================
 // RECENTS FLYOUT
 // ============================================================================
@@ -441,19 +536,90 @@ function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
 }
 
 // ============================================================================
+// APP SIDEBAR ENTRY — div-based row with interactive star (no nested buttons)
+// ============================================================================
+
+function AppSidebarEntry({ label, active, color, expanded, isFav, customIcon, onClick, onToggleFav }: {
+  label: string; active?: boolean; color?: string; expanded: boolean;
+  isFav: boolean; customIcon?: React.ReactNode;
+  onClick: () => void; onToggleFav: () => void;
+}) {
+  const [h, setH] = useState(false);
+  const ac = color || '#007AFF';
+  const railExpanded = expanded;
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={label}
+      title={!railExpanded ? label : undefined}
+      onClick={onClick}
+      onKeyDown={e => { if (e.key === 'Enter') onClick(); }}
+      onMouseEnter={() => setH(true)}
+      onMouseLeave={() => setH(false)}
+      style={{
+        position: 'relative', display: 'flex', alignItems: 'center', gap: '11px',
+        width: railExpanded ? 'calc(100% - 12px)' : '38px', height: '38px',
+        borderRadius: '10px', border: 'none', cursor: 'pointer', outline: 'none',
+        padding: railExpanded ? '0 12px' : '0px', fontFamily: 'inherit',
+        justifyContent: railExpanded ? 'flex-start' : 'center',
+        background: active ? `${ac}20` : h ? 'rgba(255,255,255,0.07)' : 'transparent',
+        transition: `all 0.2s ${EASE}`, margin: railExpanded ? '0 6px' : '0px',
+        userSelect: 'none',
+      }}
+    >
+      {active && <div style={{ position: 'absolute', left: railExpanded ? '-6px' : '-8px', width: '3px', height: '18px', borderRadius: '0 3px 3px 0', background: ac, boxShadow: `0 0 10px ${ac}60` }} />}
+      {customIcon ? (
+        <div style={{ width: 22, height: 22, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: active ? ac : h ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)', transition: `color 0.15s ${EASE}` }}>{customIcon}</div>
+      ) : null}
+      {railExpanded && (
+        <span style={{
+          fontSize: 12.5, fontWeight: active ? 600 : 450, letterSpacing: '-0.01em',
+          color: active ? '#fff' : h ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.45)',
+          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          transition: `color 0.15s ${EASE}`, flex: 1, minWidth: 0,
+        }}>{label}</span>
+      )}
+      {/* Star: visible on hover OR when favorited (expanded only) */}
+      {railExpanded && (h || isFav) && (
+        <button
+          onClick={e => { e.stopPropagation(); onToggleFav(); }}
+          title={isFav ? 'Unpin from sidebar' : 'Pin to sidebar'}
+          style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            width: 22, height: 22, borderRadius: 6,
+            background: 'transparent', border: 'none', cursor: 'pointer',
+            color: isFav ? '#f59e0b' : 'rgba(255,255,255,0.2)',
+            flexShrink: 0, padding: 0, transition: `color 0.12s ${EASE}`,
+          }}
+          onMouseEnter={e => { if (!isFav) e.currentTarget.style.color = 'rgba(255,255,255,0.45)'; }}
+          onMouseLeave={e => { if (!isFav) e.currentTarget.style.color = 'rgba(255,255,255,0.2)'; }}
+        >
+          <Star size={12} fill={isFav ? '#f59e0b' : 'none'} stroke={isFav ? '#f59e0b' : 'currentColor'} strokeWidth={2} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
 // TOOL RAIL
 // ============================================================================
 
 function ToolRail({
   darkMode, activePanel, expanded, currentView, showRecents,
+  favorites, appDefinitions,
   onToggleExpanded, onTogglePanel, onToggleDarkMode,
   onOpenFiles, onOpenModel, onOpenHome,
   onOpenGraph, onOpenWorkflows, onOpenIntegrations,
-  onOpenTwin, onOpenStudio, onOpenDashboards,
+  onOpenTwin, onOpenStudio, onOpenDashboards, onOpenSqlEditor,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
+  onOpenAppsModal, onOpenApp,
+  onToggleFavorite,
 }: {
   darkMode: boolean; activePanel: PanelType;
   expanded: boolean; currentView: WorkspaceTab; showRecents: boolean;
+  favorites: string[]; appDefinitions: AppDefinition[];
   onToggleExpanded: () => void;
   onTogglePanel: (p: NonNullable<PanelType>) => void;
   onToggleDarkMode: () => void;
@@ -464,12 +630,56 @@ function ToolRail({
   onOpenTwin: () => void;
   onOpenStudio: () => void;
   onOpenDashboards: () => void;
+  onOpenSqlEditor: () => void;
   onToggleRecents: () => void;
   onOpenGlobalSearch: () => void;
   onOpenAskCiro: () => void;
+  onOpenAppsModal: () => void;
+  onOpenApp: (app: AppDefinition) => void;
+  onToggleFavorite: (appId: string) => void;
 }) {
   const { isLoaded, isSignedIn } = useUser();
   const railW = expanded ? RAIL_EXPANDED : RAIL_COLLAPSED;
+
+  // Map app id → open handler
+  const appOpeners: Record<string, () => void> = {
+    'model-manager': onOpenModel,
+    'node-graph': onOpenGraph,
+    'twin': onOpenTwin,
+    'canvas': onOpenWorkflows,
+    'dashboards': onOpenDashboards,
+    'data-connection': onOpenIntegrations,
+    'training-studio': onOpenStudio,
+  };
+
+  // Map app id → viewType for active detection
+  const appViewTypes: Record<string, TabType> = {
+    'model-manager': 'model',
+    'node-graph': 'graph',
+    'twin': 'twin',
+    'canvas': 'workflows',
+    'dashboards': 'dashboards',
+    'data-connection': 'integrations',
+    'training-studio': 'studio',
+  };
+
+  // Determine which apps to show in sidebar: favorited OR currently active
+  const visibleApps = appDefinitions.filter(app => {
+    const isFav = favorites.includes(app.id);
+    const isActive = currentView.type === appViewTypes[app.id];
+    return isFav || isActive;
+  });
+
+  // Map app id → icon component
+  const appIcons: Record<string, React.ReactNode> = {
+    'model-manager': <ModelManagerIcon size={18} />,
+    'node-graph': <NodeGraphIcon size={18} />,
+    'twin': <TwinIcon size={22} />,
+    'canvas': <CanvasIcon size={22} />,
+    'dashboards': <DashboardsIcon size={20} />,
+    'data-connection': <DataConnectionIcon size={22} />,
+    'training-studio': <StudioIcon size={22} />,
+  };
 
   const Btn = ({ icon: Icon, label, active, color, onClick, badge, customIcon }: { icon?: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; customIcon?: React.ReactNode }) => {
     const [h, setH] = useState(false);
@@ -499,21 +709,50 @@ function ToolRail({
       </div>
       <Div />
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2, flex: 1, paddingTop: 4, overflowY: 'auto', overflowX: 'hidden' }}>
+        {/* ── Fixed: Home ── */}
         <Btn icon={Home} label="Home" active={currentView.type === 'home'} color={C.home} onClick={onOpenHome} />
-        <Div /><Label text="Workspace" />
-        <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} customIcon={<FolderIcon size={22} />} />
-        <Btn label="Model Manager" active={currentView.type === 'model'} color={C.model} onClick={onOpenModel} customIcon={<ModelManagerIcon size={18} />} />
-        <Btn label="Node" active={currentView.type === 'graph'} color={C.graph} onClick={onOpenGraph} customIcon={<NodeGraphIcon size={18} />} />
-        <Btn label="Twin" active={currentView.type === 'twin'} color={C.twin} onClick={onOpenTwin} customIcon={<TwinIcon size={22} />} />
-        <Btn label="Canvas" active={currentView.type === 'workflows'} color={C.workflows} onClick={onOpenWorkflows} customIcon={<CanvasIcon size={22} />} />
-        <Btn label="Dashboards" active={currentView.type === 'dashboards'} color={C.dashboards} onClick={onOpenDashboards} customIcon={<DashboardsIcon size={20} />} />
-        <Btn label="Data Connection" active={currentView.type === 'integrations'} color={C.integrations} onClick={onOpenIntegrations} customIcon={<DataConnectionIcon size={22} />} />
-        <Div /><Label text="AI / ML" />
-        <Btn label="Training Studio" active={currentView.type === 'studio'} color={C.studio} onClick={onOpenStudio} customIcon={<StudioIcon size={22} />} />
-        <Div /><Label text="Tools" />
-        <Btn icon={Clock} label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} />
-        <Btn icon={Search} label="Search" active={false} color={C.search} onClick={onOpenGlobalSearch} />
+        <Btn icon={Search} label="Search…" active={false} color={C.search} onClick={onOpenGlobalSearch} />
         <Btn icon={Bell} label="Notifications" active={activePanel === 'notifications'} color={C.notifications} onClick={() => onTogglePanel('notifications')} badge={0} />
+        <Div />
+        {/* ── Fixed: Files (always visible, like Palantir's "Files") ── */}
+        <Label text="Files" />
+        <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} customIcon={<FolderIcon size={22} />} />
+        {/* ── Applications button (3×3 grid icon) ── */}
+        <Btn label="Applications" active={false} color="#8E8E93" onClick={onOpenAppsModal} customIcon={<AppsGridDots size={18} />} />
+        <Div />
+        {/* ── APPLICATIONS section: only favorites + currently active ── */}
+        {visibleApps.length > 0 && (
+          <>
+            {expanded ? (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 18px 4px', userSelect: 'none' }}>
+                <span style={{ fontSize: 9.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'rgba(255,255,255,0.2)' }}>Applications</span>
+                <button onClick={onOpenAppsModal} style={{ fontSize: 10, fontWeight: 500, color: 'rgba(255,255,255,0.25)', background: 'none', border: 'none', cursor: 'pointer', padding: '0 2px', fontFamily: 'inherit' }} onMouseEnter={e => (e.currentTarget.style.color = 'rgba(255,255,255,0.5)')} onMouseLeave={e => (e.currentTarget.style.color = 'rgba(255,255,255,0.25)')}>View all</button>
+              </div>
+            ) : <Label text="" />}
+            {visibleApps.map(app => {
+              const isActive = currentView.type === appViewTypes[app.id];
+              const isFav = favorites.includes(app.id);
+              return (
+                <AppSidebarEntry
+                  key={app.id}
+                  label={app.name}
+                  active={isActive}
+                  color={app.color}
+                  expanded={expanded}
+                  isFav={isFav}
+                  customIcon={appIcons[app.id] || null}
+                  onClick={appOpeners[app.id] || (() => onOpenApp(app))}
+                  onToggleFav={() => onToggleFavorite(app.id)}
+                />
+              );
+            })}
+            <Div />
+          </>
+        )}
+        {/* ── Tools ── */}
+        <Label text="Tools" />
+        <Btn icon={Clock} label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} />
+        <Btn label="SQL Editor" active={currentView.type === 'sql-editor'} color="#a6e3a1" onClick={onOpenSqlEditor} customIcon={<SqlEditorIcon size={18} />} />
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2 }}>
         <Div />
@@ -573,11 +812,36 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const [activePanel, setActivePanel] = useState<PanelType>(null);
   const [railExpanded, setRailExpanded] = useState(false);
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
+  const [showAppsModal, setShowAppsModal] = useState(false);
+  const [favorites, setFavorites] = useState<string[]>([]);
 
   const railW = railExpanded ? RAIL_EXPANDED : RAIL_COLLAPSED;
 
   useEffect(() => { try { const saved = localStorage.getItem('ws_recents'); if (saved) setRecents(JSON.parse(saved)); } catch {} }, []);
   useEffect(() => { try { localStorage.setItem('ws_recents', JSON.stringify(recents)); } catch {} }, [recents]);
+  // Load favorites from localStorage
+  useEffect(() => { setFavorites(loadFavorites()); }, []);
+
+  const toggleFavorite = useCallback((appId: string) => {
+    setFavorites(prev => {
+      const next = prev.includes(appId) ? prev.filter(id => id !== appId) : [...prev, appId];
+      saveFavorites(next);
+      return next;
+    });
+  }, []);
+
+  // Build app definitions (with React icons) — memoized
+  const appDefinitions = useMemo<AppDefinition[]>(() => [
+    { id: 'model-manager', name: 'Model Manager', description: 'Define and manage ontology object types, link types, and data models.', category: 'Models', icon: <ModelManagerIcon size={18} />, color: C.model, viewType: 'model' },
+    { id: 'node-graph', name: 'Node', description: 'Visualize and analyze complex relationships between objects and systems.', category: 'Analytics & Operations', icon: <NodeGraphIcon size={18} />, color: C.graph, viewType: 'graph' },
+    { id: 'twin', name: 'Twin', description: 'Build and interact with a digital twin of your real-world operations.', category: 'Analytics & Operations', icon: <TwinIcon size={18} />, color: C.twin, viewType: 'twin' },
+    { id: 'canvas', name: 'Canvas', description: 'Design and orchestrate automated workflows with a visual editor.', category: 'Application Development', icon: <CanvasIcon size={18} />, color: C.workflows, viewType: 'workflows' },
+    { id: 'dashboards', name: 'Dashboards', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <DashboardsIcon size={18} />, color: C.dashboards, viewType: 'dashboards' },
+    { id: 'data-connection', name: 'Data Connection', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <DataConnectionIcon size={18} />, color: C.integrations, viewType: 'integrations' },
+    { id: 'training-studio', name: 'Training Studio', description: 'Train, fine-tune, and evaluate machine learning models.', category: 'AI / ML', icon: <StudioIcon size={18} />, color: C.studio, viewType: 'studio' },
+  ], []);
+
+  // handleOpenApp defined after navigateTo
 
   // ── Restore from session AFTER mount (avoids hydration mismatch) ──
   useEffect(() => {
@@ -683,6 +947,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Twin' }), [navigateTo]);
   const openStudio       = useCallback(() => navigateTo({ id: 'studio', type: 'studio', label: 'Training Studio' }), [navigateTo]);
   const openDashboards   = useCallback(() => navigateTo({ id: 'dashboards', type: 'dashboards', label: 'Dashboards' }), [navigateTo]);
+  const openSqlEditor    = useCallback(() => navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' }), [navigateTo]);
   const openHome = useCallback(() => {
   setCurrentView({ ...HOME_VIEW });
   setActivePanel(null);
@@ -693,6 +958,12 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   isPopNav.current = false;
 }, []);
   const openSettings     = useCallback(() => navigateTo({ id: 'settings', type: 'settings', label: 'Settings' }), [navigateTo]);
+
+  // Open app from Applications modal
+  const handleOpenApp = useCallback((app: AppDefinition) => {
+    const viewType = app.viewType as TabType;
+    navigateTo({ id: app.id, type: viewType, label: app.name });
+  }, [navigateTo]);
 
   // Ask Ciro — placeholder: for now just logs / can be wired to a modal or panel
   const openAskCiro = useCallback(() => {
@@ -735,7 +1006,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenSqlEditor={openSqlEditor} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
         <div style={{ marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? PANEL_W : 0 }}>
           <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
@@ -750,6 +1021,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'twin'         && <TwinTab />}
             {currentView.type === 'studio'       && <StudioTab />}
             {currentView.type === 'dashboards'   && <DashboardTab />}
+            {currentView.type === 'sql-editor'   && <SqlEditorTab />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>
                 <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Brain size={28} style={{ color: C['ai-studio'] }} /></div>
@@ -766,6 +1038,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
           </div>
         )}
         <GlobalSearchModal open={showGlobalSearch} onClose={() => setShowGlobalSearch(false)} />
+        <ApplicationsModal open={showAppsModal} onClose={() => setShowAppsModal(false)} apps={appDefinitions} favorites={favorites} onToggleFavorite={toggleFavorite} onOpenApp={handleOpenApp} darkMode={darkMode} />
         {showRecents && <RecentsFlyout recents={recents} darkMode={darkMode} railW={railW} onNavigate={handleRecentNav} onClose={() => setShowRecents(false)} />}
       </div>
     </WorkspaceContext.Provider>
