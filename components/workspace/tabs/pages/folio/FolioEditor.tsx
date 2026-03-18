@@ -312,22 +312,46 @@ export default function FolioEditor({ doc, userId, onBack, onSave }: FolioEditor
     if (!el || isPaginating.current) return;
     isPaginating.current = true;
 
-    // Save caret
+    // ── 1. Anchor scroll to caret position ──
+    // Record the caret's position relative to the viewport BEFORE any DOM changes.
     const sel = window.getSelection();
     let savedRange: Range | null = null;
+    let caretViewportY: number | null = null;
+    const canvasEl = el.closest(`.${styles.canvasArea}`) as HTMLElement | null;
+
     if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
       savedRange = sel.getRangeAt(0).cloneRange();
+      try {
+        const caretRect = savedRange.getBoundingClientRect();
+        if (caretRect && caretRect.height > 0) {
+          caretViewportY = caretRect.top;
+        }
+      } catch {}
     }
 
-    // Remove existing spacers
+    // Also record scroll-anchor: a visible content node's offset
+    let anchorNode: HTMLElement | null = null;
+    let anchorOffsetBefore = 0;
+    if (!caretViewportY && canvasEl) {
+      // Find first visible content child (not a spacer) as anchor
+      const canvasRect = canvasEl.getBoundingClientRect();
+      const scrollTop = canvasEl.scrollTop;
+      for (const child of Array.from(el.children)) {
+        if ((child as HTMLElement).hasAttribute?.('data-page-break')) continue;
+        const rect = (child as HTMLElement).getBoundingClientRect();
+        if (rect.bottom > canvasRect.top && rect.top < canvasRect.bottom) {
+          anchorNode = child as HTMLElement;
+          anchorOffsetBefore = rect.top;
+          break;
+        }
+      }
+    }
+
+    // ── 2. Remove existing spacers ──
     el.querySelectorAll('[data-page-break]').forEach(pb => pb.remove());
 
-    // Measure each child's contribution
-    // Use offsetTop relative to editor to get accurate positions
-    const editorTop = el.getBoundingClientRect().top;
-    const editorPadTop = parseFloat(getComputedStyle(el).paddingTop) || 48;
-
-    let accH = 0; // accumulated content height on current page
+    // ── 3. Measure children and compute break positions ──
+    let accH = 0;
     let pageNum = 1;
     const children = Array.from(el.childNodes);
     const spacersToInsert: Array<{ before: Node; remain: number; page: number }> = [];
@@ -342,7 +366,6 @@ export default function FolioEditor({ doc, userId, onBack, onSave }: FolioEditor
           + (parseFloat(cs.marginTop) || 0)
           + (parseFloat(cs.marginBottom) || 0);
       } else if (child.nodeType === Node.TEXT_NODE) {
-        // Wrap text temporarily to measure
         const span = document.createElement('span');
         child.parentNode!.insertBefore(span, child);
         span.appendChild(child);
@@ -355,19 +378,17 @@ export default function FolioEditor({ doc, userId, onBack, onSave }: FolioEditor
 
       if (childH <= 0) continue;
 
-      // Would this child overflow the current page?
       if (accH > 0 && accH + childH > PAGE_CONTENT_H) {
-        // Insert a page break BEFORE this child
-        const remain = PAGE_CONTENT_H - accH; // space left on current page
+        const remain = PAGE_CONTENT_H - accH;
         spacersToInsert.push({ before: child, remain: Math.max(0, remain), page: pageNum });
         pageNum++;
-        accH = childH; // this child starts the new page
+        accH = childH;
       } else {
         accH += childH;
       }
     }
 
-    // Insert spacers (reverse order so indices stay valid)
+    // ── 4. Insert spacers (reverse order) ──
     for (let i = spacersToInsert.length - 1; i >= 0; i--) {
       const { before, remain, page } = spacersToInsert[i];
       const spacer = document.createElement('div');
@@ -375,7 +396,6 @@ export default function FolioEditor({ doc, userId, onBack, onSave }: FolioEditor
       spacer.setAttribute('data-page-label', `Page ${page}`);
       spacer.setAttribute('contenteditable', 'false');
 
-      // Dynamic height: remaining space + fixed gap structure
       const totalH = remain + SPACER_FIXED;
       spacer.style.height = `${totalH}px`;
       spacer.style.setProperty('--remain', `${remain}px`);
@@ -385,13 +405,11 @@ export default function FolioEditor({ doc, userId, onBack, onSave }: FolioEditor
 
     setPageCount(pageNum);
 
-    // Pad the bottom so the last page always appears as a full sheet.
-    // accH = content height used on the last page so far.
-    // We need (PAGE_CONTENT_H - accH) extra space + the 48px bottom padding.
+    // Pad bottom for last page
     const lastPageRemain = Math.max(0, PAGE_CONTENT_H - accH);
     el.style.paddingBottom = `${lastPageRemain + PAGE_PAD}px`;
 
-    // Restore caret
+    // ── 5. Restore caret ──
     if (savedRange && sel) {
       try {
         sel.removeAllRanges();
@@ -407,12 +425,35 @@ export default function FolioEditor({ doc, userId, onBack, onSave }: FolioEditor
       }
     }
 
+    // ── 6. Restore scroll position anchored to caret ──
+    if (canvasEl) {
+      if (caretViewportY !== null && savedRange && sel && sel.rangeCount > 0) {
+        // Scroll so that the caret is at the same viewport Y as before
+        try {
+          const newCaretRect = sel.getRangeAt(0).getBoundingClientRect();
+          if (newCaretRect && newCaretRect.height > 0) {
+            const drift = newCaretRect.top - caretViewportY;
+            if (Math.abs(drift) > 2) {
+              canvasEl.scrollTop += drift;
+            }
+          }
+        } catch {}
+      } else if (anchorNode && anchorNode.isConnected) {
+        // Fallback: anchor to the visible content node
+        const newRect = anchorNode.getBoundingClientRect();
+        const drift = newRect.top - anchorOffsetBefore;
+        if (Math.abs(drift) > 2) {
+          canvasEl.scrollTop += drift;
+        }
+      }
+    }
+
     isPaginating.current = false;
   }, []);
 
   const scheduleRepaginate = useCallback(() => {
     if (paginateTimer.current) clearTimeout(paginateTimer.current);
-    paginateTimer.current = setTimeout(repaginate, 100);
+    paginateTimer.current = setTimeout(repaginate, 180);
   }, [repaginate]);
 
   // ════════════════════════════════════════════════════════════
