@@ -1,0 +1,359 @@
+/* components/workspace/tabs/pages/folio/blocks/resourcePicker.module.css */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 48px;
+  background: var(--ws-overlay);
+  animation: fadeIn 0.12s ease;
+}
+
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+.modal {
+  width: 820px;
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 120px);
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 8px;
+  box-shadow: 0 12px 40px var(--ws-shadow-heavy);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: slideUp 0.18s ease;
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Header ── */
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--ws-border);
+  flex-shrink: 0;
+}
+
+.headerTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.searchBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.navBtn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.1s;
+}
+
+.navBtn:hover:not(:disabled) {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.navBtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.searchInput {
+  flex: 1;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+}
+
+.searchInput:focus {
+  border-color: #2d72d2;
+}
+
+.searchInput::placeholder {
+  color: var(--ws-text-tertiary);
+}
+
+.closeBtn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: none;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.closeBtn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+/* ── Body ── */
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Left sidebar */
+.sidePanel {
+  width: 200px;
+  min-width: 200px;
+  background: var(--ws-bg-subtle);
+  border-right: 1px solid var(--ws-border);
+  padding: 8px 0;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.sideItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 16px;
+  border: none;
+  background: none;
+  color: var(--ws-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.08s;
+  border-radius: 0;
+}
+
+.sideItem:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.sideItemActive {
+  background: rgba(45, 114, 210, 0.08);
+  color: #2d72d2;
+  font-weight: 600;
+}
+
+/* Main content */
+.mainPanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Breadcrumbs */
+.breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 16px;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--ws-border);
+  flex-shrink: 0;
+  min-height: 32px;
+}
+
+.breadcrumbSep {
+  color: var(--ws-text-quaternary);
+  margin: 0 2px;
+  font-size: 11px;
+}
+
+.breadcrumbBtn {
+  border: none;
+  background: none;
+  color: var(--ws-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+
+.breadcrumbBtn:hover {
+  color: #2d72d2;
+  background: var(--ws-bg-hover);
+}
+
+.breadcrumbBtnActive {
+  color: var(--ws-text);
+  font-weight: 600;
+  cursor: default;
+}
+
+/* File list */
+.fileList {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.fileRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  cursor: pointer;
+  transition: background 0.08s;
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.fileRow:hover {
+  background: var(--ws-bg-hover);
+}
+
+.fileRowSelected {
+  background: rgba(45, 114, 210, 0.06);
+}
+
+.fileRowSelected:hover {
+  background: rgba(45, 114, 210, 0.1);
+}
+
+.fileInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.fileName {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ws-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filePath {
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileChevron {
+  color: var(--ws-text-quaternary);
+  flex-shrink: 0;
+}
+
+/* "Open >" button for navigable items (folders, projects) */
+.openBtn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: none;
+  background: none;
+  color: #2d72d2;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  border-radius: 3px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: background 0.08s;
+}
+
+.openBtn:hover {
+  background: rgba(45, 114, 210, 0.08);
+}
+
+.loading, .empty {
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--ws-text-tertiary);
+  font-size: 13px;
+}
+
+/* ── Footer ── */
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--ws-border);
+  flex-shrink: 0;
+}
+
+.cancelBtn {
+  padding: 7px 16px;
+  border: 1px solid var(--ws-border);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.1s;
+}
+
+.cancelBtn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.selectBtn {
+  padding: 7px 20px;
+  border: none;
+  border-radius: 4px;
+  background: #2d72d2;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.selectBtn:hover:not(:disabled) {
+  background: #215db0;
+}
+
+.selectBtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

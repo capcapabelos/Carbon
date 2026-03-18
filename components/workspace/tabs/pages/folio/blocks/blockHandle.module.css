@@ -1,0 +1,106 @@
+/* components/workspace/tabs/pages/folio/blocks/blockHandle.module.css */
+
+.handle {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px var(--ws-shadow);
+  animation: handleIn 0.1s ease;
+}
+
+@keyframes handleIn {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.gripBtn {
+  width: 26px;
+  height: 28px;
+  border: none;
+  background: none;
+  color: var(--ws-text-quaternary);
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px 0 0 3px;
+  padding: 0;
+  transition: color 0.1s;
+}
+
+.gripBtn:hover {
+  color: var(--ws-text-secondary);
+  background: var(--ws-bg-hover);
+}
+
+.gripBtn:active {
+  cursor: grabbing;
+  color: #2d72d2;
+}
+
+.menuBtn {
+  width: 20px;
+  height: 28px;
+  border: none;
+  border-left: 1px solid var(--ws-border);
+  background: none;
+  color: var(--ws-text-quaternary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0 3px 3px 0;
+  padding: 0;
+  transition: color 0.1s;
+}
+
+.menuBtn:hover {
+  color: var(--ws-text-secondary);
+  background: var(--ws-bg-hover);
+}
+
+/* Dropdown */
+.dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 130px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px var(--ws-shadow-heavy);
+  padding: 4px 0;
+  z-index: 30;
+  animation: ddIn 0.08s ease;
+}
+
+@keyframes ddIn {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.dropdownItemDanger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  background: none;
+  color: var(--ws-text);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.08s;
+}
+
+.dropdownItemDanger:hover {
+  background: rgba(219, 55, 55, 0.06);
+  color: #db3737;
+}

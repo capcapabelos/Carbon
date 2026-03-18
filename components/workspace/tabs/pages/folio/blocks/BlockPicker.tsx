@@ -152,7 +152,7 @@ const BLOCKS: BlockDef[] = [
     icon: ico.card,
     preview: (
       <PreviewSkeleton>
-        <div style={{ border: '1px solid #e0e0e0', borderRadius: 6, padding: 12, background: '#fff' }}>
+        <div style={{ border: '1px solid var(--ws-border-strong)', borderRadius: 6, padding: 12, background: 'var(--ws-bg-elevated)' }}>
           <div className={styles.skelRow}>
             <div className={styles.skelCircle} />
             <div style={{ flex: 1 }}>
@@ -188,10 +188,10 @@ const BLOCKS: BlockDef[] = [
     icon: ico.table,
     preview: (
       <PreviewSkeleton>
-        <div style={{ border: '1px solid #e0e0e0', borderRadius: 4, overflow: 'hidden' }}>
+        <div style={{ border: '1px solid var(--ws-border-strong)', borderRadius: 4, overflow: 'hidden' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 0 }}>
             {Array.from({ length: 9 }).map((_, i) => (
-              <div key={i} style={{ height: 22, background: i < 3 ? '#eef2f7' : '#fff', borderBottom: i < 6 ? '1px solid #e8e8e8' : 'none', borderRight: (i % 3) < 2 ? '1px solid #e8e8e8' : 'none' }} />
+              <div key={i} style={{ height: 22, background: i < 3 ? 'var(--ws-bg-subtle)' : 'var(--ws-bg-elevated)', borderBottom: i < 6 ? '1px solid var(--ws-border)' : 'none', borderRight: (i % 3) < 2 ? '1px solid var(--ws-border)' : 'none' }} />
             ))}
           </div>
         </div>
@@ -208,8 +208,8 @@ const BLOCKS: BlockDef[] = [
     icon: ico.image,
     preview: (
       <PreviewSkeleton>
-        <div style={{ height: 80, background: '#eef2f7', borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <svg width={32} height={32} viewBox="0 0 16 16" fill="none" stroke="#bbb" strokeWidth="1"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.5" r="1.2"/><path d="M2 11l3-3 2 2 3-3 4 4"/></svg>
+        <div style={{ height: 80, background: 'var(--ws-bg-subtle)', borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <svg width={32} height={32} viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="1"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.5" r="1.2"/><path d="M2 11l3-3 2 2 3-3 4 4"/></svg>
         </div>
       </PreviewSkeleton>
     ),
@@ -222,7 +222,7 @@ const BLOCKS: BlockDef[] = [
     icon: ico.video,
     preview: (
       <PreviewSkeleton>
-        <div style={{ height: 80, background: '#1a1a1a', borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ height: 80, background: 'var(--ws-text)', borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <svg width={28} height={28} viewBox="0 0 16 16" fill="none"><path d="M6 4.5l5.5 3.5-5.5 3.5z" fill="#fff"/></svg>
         </div>
       </PreviewSkeleton>
@@ -236,8 +236,8 @@ const BLOCKS: BlockDef[] = [
     icon: ico.file,
     preview: (
       <PreviewSkeleton>
-        <div style={{ border: '1px solid #e0e0e0', borderRadius: 6, padding: 12, display: 'flex', alignItems: 'center', gap: 10, background: '#fff' }}>
-          <div style={{ width: 32, height: 32, borderRadius: 6, background: '#eef2f7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ border: '1px solid var(--ws-border-strong)', borderRadius: 6, padding: 12, display: 'flex', alignItems: 'center', gap: 10, background: 'var(--ws-bg-elevated)' }}>
+          <div style={{ width: 32, height: 32, borderRadius: 6, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             {ico.file}
           </div>
           <div style={{ flex: 1 }}>
@@ -256,13 +256,13 @@ const BLOCKS: BlockDef[] = [
     icon: ico.bookmark,
     preview: (
       <PreviewSkeleton>
-        <div style={{ border: '1px solid #e0e0e0', borderRadius: 6, overflow: 'hidden', display: 'flex', background: '#fff' }}>
+        <div style={{ border: '1px solid var(--ws-border-strong)', borderRadius: 6, overflow: 'hidden', display: 'flex', background: 'var(--ws-bg-elevated)' }}>
           <div style={{ flex: 1, padding: 10 }}>
             <div className={styles.skelLine} style={{ width: '70%', height: 12, marginBottom: 6 }} />
             <div className={styles.skelLine} style={{ width: '90%', marginBottom: 4 }} />
             <div className={styles.skelLine} style={{ width: '50%' }} />
           </div>
-          <div style={{ width: 80, background: '#eef2f7', flexShrink: 0 }} />
+          <div style={{ width: 80, background: 'var(--ws-bg-subtle)', flexShrink: 0 }} />
         </div>
       </PreviewSkeleton>
     ),
@@ -278,11 +278,11 @@ const BLOCKS: BlockDef[] = [
     preview: (
       <PreviewSkeleton>
         <div style={{ display: 'flex', gap: 8 }}>
-          <div style={{ flex: 1, background: '#eef2f7', borderRadius: 4, padding: 10 }}>
+          <div style={{ flex: 1, background: 'var(--ws-bg-subtle)', borderRadius: 4, padding: 10 }}>
             <div className={styles.skelLine} style={{ width: '80%', marginBottom: 6 }} />
             <div className={styles.skelLine} style={{ width: '60%' }} />
           </div>
-          <div style={{ flex: 1, background: '#eef2f7', borderRadius: 4, padding: 10 }}>
+          <div style={{ flex: 1, background: 'var(--ws-bg-subtle)', borderRadius: 4, padding: 10 }}>
             <div className={styles.skelLine} style={{ width: '70%', marginBottom: 6 }} />
             <div className={styles.skelLine} style={{ width: '50%' }} />
           </div>
@@ -299,7 +299,7 @@ const BLOCKS: BlockDef[] = [
     preview: (
       <PreviewSkeleton>
         <div className={styles.skelLine} style={{ width: '40%', marginBottom: 8 }} />
-        <hr style={{ border: 'none', borderTop: '1px solid #d0d0d0', margin: '4px 0' }} />
+        <hr style={{ border: 'none', borderTop: '1px solid var(--ws-border-strong)', margin: '4px 0' }} />
         <div className={styles.skelLine} style={{ width: '60%', marginTop: 8 }} />
       </PreviewSkeleton>
     ),
@@ -312,12 +312,12 @@ const BLOCKS: BlockDef[] = [
     icon: ico.toggle,
     preview: (
       <PreviewSkeleton>
-        <div style={{ border: '1px solid #e0e0e0', borderRadius: 6, overflow: 'hidden' }}>
-          <div style={{ padding: '8px 12px', background: '#fafafa', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <svg width={10} height={10} viewBox="0 0 10 10" fill="none" stroke="#666" strokeWidth="1.5"><path d="M3 2l4 3-4 3"/></svg>
+        <div style={{ border: '1px solid var(--ws-border-strong)', borderRadius: 6, overflow: 'hidden' }}>
+          <div style={{ padding: '8px 12px', background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <svg width={10} height={10} viewBox="0 0 10 10" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><path d="M3 2l4 3-4 3"/></svg>
             <div className={styles.skelLine} style={{ width: '50%' }} />
           </div>
-          <div style={{ padding: '8px 12px 10px', borderTop: '1px solid #e8e8e8' }}>
+          <div style={{ padding: '8px 12px 10px', borderTop: '1px solid var(--ws-border)' }}>
             <div className={styles.skelLine} style={{ width: '80%', marginBottom: 4 }} />
             <div className={styles.skelLine} style={{ width: '55%' }} />
           </div>
@@ -333,7 +333,7 @@ const BLOCKS: BlockDef[] = [
     icon: ico.quote,
     preview: (
       <PreviewSkeleton>
-        <div style={{ borderLeft: '3px solid #2d72d2', padding: '6px 14px', background: '#f5f8fc', borderRadius: '0 4px 4px 0' }}>
+        <div style={{ borderLeft: '3px solid #2d72d2', padding: '6px 14px', background: 'var(--ws-bg-subtle)', borderRadius: '0 4px 4px 0' }}>
           <div className={styles.skelLine} style={{ width: '80%', marginBottom: 4 }} />
           <div className={styles.skelLine} style={{ width: '55%' }} />
         </div>
@@ -348,7 +348,7 @@ const BLOCKS: BlockDef[] = [
     icon: ico.callout,
     preview: (
       <PreviewSkeleton>
-        <div style={{ display: 'flex', gap: 10, padding: 12, background: '#eef6ed', borderRadius: 6, border: '1px solid #c8e6c9' }}>
+        <div style={{ display: 'flex', gap: 10, padding: 12, background: 'var(--ws-bg-subtle)', borderRadius: 6, border: '1px solid var(--ws-border-strong)' }}>
           <span style={{ fontSize: 16 }}>💡</span>
           <div style={{ flex: 1 }}>
             <div className={styles.skelLine} style={{ width: '70%', marginBottom: 4 }} />
@@ -367,8 +367,8 @@ const BLOCKS: BlockDef[] = [
     preview: (
       <PreviewSkeleton>
         <div className={styles.skelLine} style={{ width: '60%', marginBottom: 8 }} />
-        <div style={{ borderTop: '2px dashed #ccc', margin: '4px 0', position: 'relative' }}>
-          <span style={{ position: 'absolute', top: -8, left: '50%', transform: 'translateX(-50%)', background: '#fafafa', padding: '0 8px', fontSize: 10, color: '#aaa' }}>Page break</span>
+        <div style={{ borderTop: '2px dashed var(--ws-border-strong)', margin: '4px 0', position: 'relative' }}>
+          <span style={{ position: 'absolute', top: -8, left: '50%', transform: 'translateX(-50%)', background: 'var(--ws-bg-subtle)', padding: '0 8px', fontSize: 10, color: 'var(--ws-text-quaternary)' }}>Page break</span>
         </div>
         <div className={styles.skelLine} style={{ width: '45%', marginTop: 14 }} />
       </PreviewSkeleton>
@@ -401,7 +401,7 @@ const BLOCKS: BlockDef[] = [
     icon: ico.math,
     preview: (
       <PreviewSkeleton>
-        <div style={{ textAlign: 'center', padding: '16px 0', fontFamily: 'Georgia, serif', fontSize: 18, color: '#333', fontStyle: 'italic' }}>
+        <div style={{ textAlign: 'center', padding: '16px 0', fontFamily: 'Georgia, serif', fontSize: 18, color: 'var(--ws-text)', fontStyle: 'italic' }}>
           ∫₀^∞ e^(-x²) dx = √π / 2
         </div>
       </PreviewSkeleton>
@@ -421,7 +421,7 @@ const BLOCKS: BlockDef[] = [
               <div style={{ width: 16, height: 16, borderRadius: 3, border: i === 0 ? '2px solid #2d72d2' : '2px solid #ccc', background: i === 0 ? '#2d72d2' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 {i === 0 && <svg width={10} height={10} viewBox="0 0 10 10" fill="none" stroke="#fff" strokeWidth="2"><path d="M2 5l2 2 4-4"/></svg>}
               </div>
-              <span style={{ fontSize: 12.5, color: i === 0 ? '#999' : '#333', textDecoration: i === 0 ? 'line-through' : 'none' }}>{t}</span>
+              <span style={{ fontSize: 12.5, color: i === 0 ? 'var(--ws-text-tertiary)' : 'var(--ws-text)', textDecoration: i === 0 ? 'line-through' : 'none' }}>{t}</span>
             </div>
           ))}
         </div>
@@ -437,11 +437,11 @@ const BLOCKS: BlockDef[] = [
     preview: (
       <PreviewSkeleton>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: 8 }}>
-          <div style={{ padding: '4px 16px', background: '#eef2f7', borderRadius: 4, fontSize: 11, color: '#444', border: '1px solid #d0d8e4' }}>Start</div>
-          <svg width={2} height={16}><line x1="1" y1="0" x2="1" y2="16" stroke="#bbb" strokeWidth="1.5"/></svg>
-          <div style={{ padding: '4px 16px', background: '#e8f5e9', borderRadius: 4, fontSize: 11, color: '#2e7d32', border: '1px solid #a5d6a7' }}>Process</div>
-          <svg width={2} height={16}><line x1="1" y1="0" x2="1" y2="16" stroke="#bbb" strokeWidth="1.5"/></svg>
-          <div style={{ padding: '4px 16px', background: '#fff3e0', borderRadius: 4, fontSize: 11, color: '#e65100', border: '1px solid #ffcc80' }}>End</div>
+          <div style={{ padding: '4px 16px', background: 'var(--ws-bg-subtle)', borderRadius: 4, fontSize: 11, color: 'var(--ws-text-secondary)', border: '1px solid var(--ws-border-strong)' }}>Start</div>
+          <svg width={2} height={16}><line x1="1" y1="0" x2="1" y2="16" stroke="var(--ws-text-tertiary)" strokeWidth="1.5"/></svg>
+          <div style={{ padding: '4px 16px', background: '#e8f5e9', borderRadius: 4, fontSize: 11, color: '#2e7d32', border: '1px solid var(--ws-border-strong)' }}>Process</div>
+          <svg width={2} height={16}><line x1="1" y1="0" x2="1" y2="16" stroke="var(--ws-text-tertiary)" strokeWidth="1.5"/></svg>
+          <div style={{ padding: '4px 16px', background: 'var(--ws-bg-subtle)', borderRadius: 4, fontSize: 11, color: '#e65100', border: '1px solid var(--ws-border-strong)' }}>End</div>
         </div>
       </PreviewSkeleton>
     ),
@@ -456,7 +456,7 @@ const CATEGORY_ORDER = ['Inline Mention', 'Embed', 'Media', 'Layout', 'Advanced'
 // ============================================================================
 
 interface BlockPickerProps {
-  onInsert: (blockId: string) => void;
+  onInsert: (blockId: string, meta?: Record<string, any>) => void;
   onClose: () => void;
 }
 
@@ -465,6 +465,12 @@ export default function BlockPicker({ onInsert, onClose }: BlockPickerProps) {
   const [selectedId, setSelectedId] = useState<string | null>(BLOCKS[0]?.id || null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  // Table size state (minimum 2×2)
+  const [tableCols, setTableCols] = useState(7);
+  const [tableRows, setTableRows] = useState(2);
+  const setTableColsSafe = (n: number) => setTableCols(Math.max(2, n));
+  const setTableRowsSafe = (n: number) => setTableRows(Math.max(2, n));
 
   // Focus search on mount
   useEffect(() => { searchRef.current?.focus(); }, []);
@@ -531,9 +537,19 @@ export default function BlockPicker({ onInsert, onClose }: BlockPickerProps) {
     }
     if (e.key === 'Enter' && selectedId) {
       e.preventDefault();
-      onInsert(selectedId);
+      doInsert();
     }
   }, [filtered, selectedId, onInsert]);
+
+  // Insert with metadata for special blocks
+  const doInsert = useCallback(() => {
+    if (!selectedId) return;
+    if (selectedId === 'table') {
+      onInsert(selectedId, { rows: tableRows, cols: tableCols });
+    } else {
+      onInsert(selectedId);
+    }
+  }, [selectedId, onInsert, tableRows, tableCols]);
 
   return (
     <div className={styles.overlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
@@ -573,7 +589,13 @@ export default function BlockPicker({ onInsert, onClose }: BlockPickerProps) {
                     data-block-id={block.id}
                     className={`${styles.blockItem} ${selectedId === block.id ? styles.blockItemActive : ''}`}
                     onClick={() => setSelectedId(block.id)}
-                    onDoubleClick={() => onInsert(block.id)}
+                    onDoubleClick={() => {
+                      if (block.id === 'table') {
+                        onInsert(block.id, { rows: tableRows, cols: tableCols });
+                      } else {
+                        onInsert(block.id);
+                      }
+                    }}
                   >
                     <span className={styles.blockItemIcon}>{block.icon}</span>
                     <span className={styles.blockItemLabel}>{block.label}</span>
@@ -588,11 +610,60 @@ export default function BlockPicker({ onInsert, onClose }: BlockPickerProps) {
             {selected ? (
               <>
                 <h3 className={styles.previewTitle}>{selected.label}</h3>
-                <div className={styles.previewBox}>
-                  {selected.preview}
-                </div>
-                <p className={styles.previewDesc}>{selected.description}</p>
-                <button className={styles.insertBtn} onClick={() => onInsert(selected.id)}>
+
+                {/* Table: interactive grid size selector */}
+                {selected.id === 'table' ? (
+                  <>
+                    <div className={styles.tableSelector}>
+                      {/* Grid visual — 10×10, highlights tableCols × tableRows cells */}
+                      <div className={styles.tableGrid}>
+                        {Array.from({ length: 10 }).map((_, r) => (
+                          <div key={r} className={styles.tableGridRow}>
+                            {Array.from({ length: 10 }).map((_, c) => (
+                              <div
+                                key={c}
+                                className={`${styles.tableGridCell} ${c < tableCols && r < tableRows ? styles.tableGridCellActive : ''}`}
+                              />
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Row numbers (right side, 2–10) */}
+                      <div className={styles.tableAxisRight}>
+                        {Array.from({ length: 9 }).map((_, i) => (
+                          <span
+                            key={i}
+                            className={`${styles.tableAxisNum} ${i + 2 === tableRows ? styles.tableAxisNumActive : ''}`}
+                            onClick={() => setTableRowsSafe(i + 2)}
+                          >{i + 2}</span>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Column numbers (below grid, 2–10) */}
+                    <div className={styles.tableAxisBottom}>
+                      {Array.from({ length: 9 }).map((_, i) => (
+                        <span
+                          key={i}
+                          className={`${styles.tableAxisNum} ${i + 2 === tableCols ? styles.tableAxisNumActive : ''}`}
+                          onClick={() => setTableColsSafe(i + 2)}
+                        >{i + 2}</span>
+                      ))}
+                    </div>
+
+                    <p className={styles.previewDesc}>{selected.description}</p>
+                  </>
+                ) : (
+                  <>
+                    <div className={styles.previewBox}>
+                      {selected.preview}
+                    </div>
+                    <p className={styles.previewDesc}>{selected.description}</p>
+                  </>
+                )}
+
+                <button className={styles.insertBtn} onClick={doInsert}>
                   Insert
                 </button>
               </>

@@ -117,7 +117,7 @@ const EXAMPLE_TEMPLATES = [
 export default function PageTab() {
   const { user, isLoaded } = useUser();
   const userId = user?.id || '';
-  const { trackRecent, currentView } = useWorkspace();
+  const { trackRecent, currentView, navigateTo } = useWorkspace();
 
   const [filterTab, setFilterTab] = useState<FilterTab>(restorePageNav());
   const [documents, setDocuments] = useState<PageDocument[]>([]);
@@ -396,6 +396,142 @@ export default function PageTab() {
     }
   }, [openDoc, userId]);
 
+  // ── Navigate to a resource from FolioEditor resource links ──
+  const handleNavigateToResource = useCallback((target: {
+    type: string; projectId: string; itemId: string; name: string;
+    projectName?: string; sourceId?: string; url?: string; metadata?: Record<string, any>;
+  }) => {
+    // Close the editor first
+    setOpenDoc(null);
+
+    const { type, projectId, itemId, name, projectName, sourceId, url, metadata } = target;
+
+    switch (type) {
+      case 'project':
+        navigateTo({
+          type: 'files',
+          label: 'Files',
+          deepState: { projectId },
+        });
+        break;
+
+      case 'folder':
+        // FilesTab expects parentId to navigate into a folder
+        navigateTo({
+          type: 'files',
+          label: 'Files',
+          deepState: {
+            projectId,
+            parentId: itemId,
+          },
+        });
+        break;
+
+      case 'graph':
+        navigateTo({
+          type: 'graph',
+          label: 'Node',
+          deepState: {
+            graphId: sourceId || metadata?.node_graph_id || itemId,
+            graphName: name,
+          },
+        });
+        break;
+
+      case 'object_type':
+        navigateTo({
+          type: 'model',
+          label: 'Model',
+          deepState: {
+            objectTypeId: sourceId || metadata?.object_type_id || metadata?.objectTypeId || itemId,
+          },
+        });
+        break;
+
+      case 'object':
+        navigateTo({
+          type: 'model',
+          label: 'Model',
+          deepState: {
+            objectTypeId: metadata?.object_type_id || metadata?.objectTypeId,
+            objectId: sourceId || metadata?.object_id || metadata?.objectId || itemId,
+            objectName: name,
+          },
+        });
+        break;
+
+      case 'workflow':
+        navigateTo({
+          type: 'workflows',
+          label: 'Canvas',
+          deepState: {
+            workflowId: sourceId || itemId,
+            workflowName: name,
+          },
+        });
+        break;
+
+      case 'dashboard':
+        navigateTo({
+          type: 'dashboards',
+          label: 'Dashboards',
+          deepState: {
+            dashboardFileId: itemId,
+            dashboardName: name,
+            projectId,
+          },
+        });
+        break;
+
+      case 'page':
+        navigateTo({
+          type: 'pages',
+          label: 'Pages',
+          deepState: {
+            pageFileId: itemId,
+            pageName: name,
+            projectId,
+            projectName: projectName || '',
+          },
+        });
+        break;
+
+      case 'link':
+        if (url) window.open(url, '_blank', 'noopener');
+        break;
+
+      case 'dataset':
+      case 'file':
+      case 'notebook':
+        // Navigate to Files tab — auto-open DatasetPreviewView via previewFileId
+        navigateTo({
+          type: 'files',
+          label: 'Files',
+          deepState: {
+            projectId,
+            previewFileId: itemId,
+          },
+        });
+        break;
+
+      default:
+        // Fallback: open in Files tab
+        navigateTo({
+          type: 'files',
+          label: 'Files',
+          deepState: { projectId },
+        });
+    }
+
+    trackRecent({
+      key: `${type}:${itemId}`,
+      iconType: type as any,
+      label: name,
+      path: `${projectName || 'Files'} > ${name}`,
+      nav: { viewType: type === 'link' ? 'files' : type as any, viewLabel: name },
+    });
+  }, [navigateTo, trackRecent]);
+
   // ══════════════════════════════════════════════════════════════════
   // OPEN DOCUMENT → FolioEditor
   // ══════════════════════════════════════════════════════════════════
@@ -412,6 +548,7 @@ export default function PageTab() {
         userId={userId}
         onBack={() => setOpenDoc(null)}
         onSave={handleSaveContent}
+        onNavigate={handleNavigateToResource}
       />
     );
   }

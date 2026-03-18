@@ -1,5 +1,6 @@
-/* folio.module.css — v5.0 */
-/* Palantir Foundry Notepad — robust page sheet design */
+/* folio.module.css — v6.0 */
+/* Palantir Foundry Notepad — fully token-driven (dark mode via DarkModeContext) */
+/* ALL colors use --ws-* CSS vars set by DarkModeContext on document.body */
 
 /* ══════════════════════════════════════════════════════════════
    LAYOUT SHELL
@@ -120,7 +121,7 @@
 .sidebarBtnActive { color: #2d72d2; background: rgba(45,114,210,0.08); }
 
 /* ══════════════════════════════════════════════════════════════
-   CANVAS — the gray background area
+   CANVAS — the background area behind the paper
    ══════════════════════════════════════════════════════════════ */
 
 .canvasArea {
@@ -131,29 +132,17 @@
   flex-direction: column;
   align-items: center;
   padding: 24px 28px 100px;
-  background: #e8e8e8;
-}
-
-/* Dark mode override */
-@media (prefers-color-scheme: dark) {
-  .canvasArea {
-    background: var(--ws-bg, #1a1a1a);
-  }
+  background: var(--ws-bg);
+  overflow-anchor: none;
 }
 
 /* ══════════════════════════════════════════════════════════════
-   PAPER — the white editor sheet
-   
-   Modeled after Palantir Foundry Notepad:
-   - Strong shadow giving depth
-   - Subtle border
-   - Fixed max-width ~780px (wider than before)
-   - Generous padding (72px sides, 64px top/bottom)
+   PAPER
    ══════════════════════════════════════════════════════════════ */
 
 .paperWrapper {
   width: 100%;
-  max-width: 900px; /* wider — fills more of the canvas */
+  max-width: 900px;
   position: relative;
 }
 
@@ -161,36 +150,22 @@
   width: 100%;
   outline: none;
   font-size: 15px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   color: var(--ws-text);
   line-height: 1.7;
   caret-color: var(--ws-text);
   position: relative;
-
-  /* Generous padding like real Notepad */
   padding: 64px 72px 64px 72px;
-
-  /* Always at least one full page (US Letter: 11in * 96dpi = 1056px) */
   min-height: 1056px;
 
-  /* Paper look — robust shadow like second screenshot */
-  background: #ffffff;
-  border: 1px solid #d0d0d0;
+  /* Paper — uses tokens */
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
   border-radius: 1px;
   box-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.08),
-    0 4px 12px rgba(0, 0, 0, 0.06),
-    0 0 0 0.5px rgba(0, 0, 0, 0.04);
-}
-
-/* Dark mode paper */
-@media (prefers-color-scheme: dark) {
-  .editorContent {
-    background: var(--ws-bg-elevated, #2a2a2a);
-    border-color: var(--ws-border, #404040);
-    box-shadow:
-      0 1px 3px rgba(0, 0, 0, 0.3),
-      0 4px 12px rgba(0, 0, 0, 0.25);
-  }
+    0 1px 3px var(--ws-shadow),
+    0 4px 12px var(--ws-shadow),
+    0 0 0 0.5px var(--ws-border);
 }
 
 .editorContent:empty::before {
@@ -200,82 +175,43 @@
 }
 
 /* ══════════════════════════════════════════════════════════════
-   PAGE-BREAK SPACER
-   
-   Injected by JS inside contentEditable.
-   Visual structure:
-     ┌───────────────────────────────────────┐
-     │ remaining page space (white)          │
-     │ bottom margin (48px, white)           │
-     ├─── border ───────────────────────────│
-     │ gap (24px, gray canvas color)        │
-     ├─── border ───────────────────────────│
-     │ top margin (48px, white)             │
-     └───────────────────────────────────────┘
-   
-   Height = remain + 48 + 24 + 48 + 1 + 1 = remain + 122
-   (remain is computed by JS as PAGE_CONTENT_H - accumulated_content)
+   PAGE-BREAK SPACER — fully tokenized
    ══════════════════════════════════════════════════════════════ */
 
 .editorContent [data-page-break] {
   display: block;
-  /* height set inline by JS */
-  margin: 0 -72px; /* cancel editor padding to span full sheet width */
+  margin: 0 -72px;
   position: relative;
   user-select: none;
   cursor: default;
   flex-shrink: 0;
   content-visibility: auto;
-  overflow-anchor: none; /* prevent browser from using spacers as scroll anchors */
+  overflow-anchor: none;
 
-  /* Multi-zone background using CSS gradient */
   background:
     linear-gradient(
       to bottom,
-      /* White zone: remaining page space + bottom padding */
-      #ffffff 0px,
-      #ffffff calc(var(--remain, 0px) + 47px),
-      /* Bottom border line */
-      #d0d0d0 calc(var(--remain, 0px) + 47px),
-      #d0d0d0 calc(var(--remain, 0px) + 48px),
-      /* Gap: canvas gray */
-      #e8e8e8 calc(var(--remain, 0px) + 48px),
-      #e8e8e8 calc(var(--remain, 0px) + 72px),
-      /* Top border line */
-      #d0d0d0 calc(var(--remain, 0px) + 72px),
-      #d0d0d0 calc(var(--remain, 0px) + 73px),
-      /* White zone: top padding of next page */
-      #ffffff calc(var(--remain, 0px) + 73px),
-      #ffffff 100%
+      /* Paper zone: remaining space + bottom pad */
+      var(--ws-bg-elevated) 0px,
+      var(--ws-bg-elevated) calc(var(--remain, 0px) + 47px),
+      /* Bottom border */
+      var(--ws-border-strong) calc(var(--remain, 0px) + 47px),
+      var(--ws-border-strong) calc(var(--remain, 0px) + 48px),
+      /* Gap: canvas background */
+      var(--ws-bg) calc(var(--remain, 0px) + 48px),
+      var(--ws-bg) calc(var(--remain, 0px) + 72px),
+      /* Top border */
+      var(--ws-border-strong) calc(var(--remain, 0px) + 72px),
+      var(--ws-border-strong) calc(var(--remain, 0px) + 73px),
+      /* Paper zone: top pad of next page */
+      var(--ws-bg-elevated) calc(var(--remain, 0px) + 73px),
+      var(--ws-bg-elevated) 100%
     );
 
-  /* Side borders to continue the paper edge through the gap */
-  border-left: 1px solid #d0d0d0;
-  border-right: 1px solid #d0d0d0;
+  border-left: 1px solid var(--ws-border-strong);
+  border-right: 1px solid var(--ws-border-strong);
   margin-left: -73px;
   margin-right: -73px;
-}
-
-/* Dark mode page break */
-@media (prefers-color-scheme: dark) {
-  .editorContent [data-page-break] {
-    background:
-      linear-gradient(
-        to bottom,
-        var(--ws-bg-elevated, #2a2a2a) 0px,
-        var(--ws-bg-elevated, #2a2a2a) calc(var(--remain, 0px) + 47px),
-        var(--ws-border, #404040) calc(var(--remain, 0px) + 47px),
-        var(--ws-border, #404040) calc(var(--remain, 0px) + 48px),
-        var(--ws-bg, #1a1a1a) calc(var(--remain, 0px) + 48px),
-        var(--ws-bg, #1a1a1a) calc(var(--remain, 0px) + 72px),
-        var(--ws-border, #404040) calc(var(--remain, 0px) + 72px),
-        var(--ws-border, #404040) calc(var(--remain, 0px) + 73px),
-        var(--ws-bg-elevated, #2a2a2a) calc(var(--remain, 0px) + 73px),
-        var(--ws-bg-elevated, #2a2a2a) 100%
-      );
-    border-left-color: var(--ws-border, #404040);
-    border-right-color: var(--ws-border, #404040);
-  }
 }
 
 /* Page number label */
@@ -286,7 +222,7 @@
   top: calc(var(--remain, 0px) + 24px);
   font-size: 10px;
   font-weight: 500;
-  color: #999;
+  color: var(--ws-text-quaternary);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   pointer-events: none;
 }
@@ -302,31 +238,198 @@
 .editorContent ul, .editorContent ol { margin: 0 0 6px; padding-left: 28px; }
 .editorContent li { margin-bottom: 3px; }
 .editorContent blockquote {
-  border-left: 3px solid var(--ws-border-strong, #ccc);
-  margin: 6px 0; padding: 6px 16px; color: var(--ws-text-secondary, #666);
+  border-left: 3px solid var(--ws-border-strong);
+  margin: 6px 0; padding: 6px 16px; color: var(--ws-text-secondary);
 }
 .editorContent pre {
-  background: var(--ws-bg-subtle, #f5f5f5); border: 1px solid var(--ws-border-subtle, #e0e0e0);
+  background: var(--ws-bg-subtle); border: 1px solid var(--ws-border-subtle);
   border-radius: 4px; padding: 12px 16px;
   font-family: 'SF Mono','Consolas','Menlo',monospace;
   font-size: 13px; overflow-x: auto; margin: 6px 0;
 }
 .editorContent code {
-  background: var(--ws-bg-subtle, #f5f5f5); padding: 2px 6px; border-radius: 3px;
+  background: var(--ws-bg-subtle); padding: 2px 6px; border-radius: 3px;
   font-family: 'SF Mono','Consolas','Menlo',monospace; font-size: 0.9em;
 }
 .editorContent a { color: #2d72d2; text-decoration: none; }
 .editorContent a:hover { text-decoration: underline; }
-.editorContent hr { border: none; border-top: 1px solid var(--ws-border, #ddd); margin: 16px 0; }
+.editorContent hr { border: none; border-top: 1px solid var(--ws-border); margin: 16px 0; }
 
 /* ── Collab indicator ── */
 .collab {
   position: absolute; left: -90px; top: 72px;
   display: flex; align-items: center; gap: 4px;
-  font-size: 11px; color: var(--ws-text-tertiary, #888); white-space: nowrap; z-index: 3;
+  font-size: 11px; color: var(--ws-text-tertiary); white-space: nowrap; z-index: 3;
 }
 .collabAvatar {
   width: 18px; height: 18px; border-radius: 50%; background: #238551;
   display: flex; align-items: center; justify-content: center;
   font-size: 9px; font-weight: 700; color: #fff;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   BLOCK ELEMENTS — floating blocks inside contentEditable
+   
+   Blocks are <div contenteditable="false"> with [data-block-id].
+   They float, text wraps around them naturally.
+   Invisible box becomes visible on hover/selected.
+   ══════════════════════════════════════════════════════════════ */
+
+.editorContent [data-block-id] {
+  position: relative;
+  float: left;
+  clear: left;
+  width: 100%;
+  margin: 8px 0;
+  padding: 12px 16px;
+  border-radius: 6px;
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
+  box-sizing: border-box;
+}
+
+/* Hover — subtle box appears */
+.editorContent [data-block-id]:hover {
+  border-color: var(--ws-border-strong);
+}
+
+/* Selected — blue accent border */
+.editorContent [data-block-id][data-block-selected="true"] {
+  border-color: #2d72d2;
+  box-shadow: 0 0 0 1px rgba(45, 114, 210, 0.15);
+}
+
+/* Half-width block (floated left, text wraps right) */
+.editorContent [data-block-id][data-block-width="half-left"] {
+  width: 48%;
+  margin-right: 16px;
+  float: left;
+  clear: none;
+}
+
+/* Half-width block (floated right, text wraps left) */
+.editorContent [data-block-id][data-block-width="half-right"] {
+  width: 48%;
+  margin-left: 16px;
+  float: right;
+  clear: none;
+}
+
+/* Block inner content area */
+.editorContent [data-block-id] .blockContent {
+  pointer-events: none;
+}
+
+/* Inline value display (e.g. the date text) */
+.editorContent .blockValue {
+  display: inline;
+  padding: 0 2px;
+  color: #2d72d2;
+  cursor: pointer;
+  user-select: none;
+  vertical-align: baseline;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+
+/* Inline blocks (LaTeX, resource-link) — override block wrapper to be truly inline */
+.editorContent [data-block-id][data-block-inline="true"] {
+  float: none;
+  clear: none;
+  width: auto;
+  margin: 0 1px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  display: inline;
+  cursor: pointer;
+}
+
+.editorContent [data-block-id][data-block-inline="true"]:hover {
+  border: none;
+}
+
+.editorContent [data-block-id][data-block-inline="true"][data-block-selected="true"] {
+  border: none;
+  box-shadow: none;
+}
+
+.editorContent [data-block-id][data-block-inline="true"]::after {
+  display: none;
+}
+
+/* LaTeX rendered output — inline, text-height */
+.editorContent .blockLatex {
+  display: inline;
+  padding: 0 2px;
+  color: var(--ws-text);
+  cursor: pointer;
+  user-select: none;
+  vertical-align: baseline;
+}
+
+/* KaTeX dark mode — force text color on all nested elements */
+.editorContent .blockLatex .katex,
+.editorContent .blockLatex .katex * {
+  color: var(--ws-text) !important;
+}
+
+/* Resource link — inline, clickable */
+.editorContent .blockLink {
+  display: inline;
+  padding: 0 2px;
+  color: #2d72d2;
+  cursor: pointer;
+  user-select: none;
+  vertical-align: baseline;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+
+/* Clear float after blocks so text resumes full width */
+.editorContent [data-block-id]::after {
+  content: '';
+  display: table;
+  clear: both;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   TABLE BLOCK — editable cells inside contentEditable
+   ══════════════════════════════════════════════════════════════ */
+
+.editorContent [data-block-type="table"] {
+  padding: 4px 0;
+}
+
+.editorContent .blockTable {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.editorContent .blockTable td {
+  border: 1px solid var(--ws-border-strong);
+  padding: 6px 10px;
+  min-height: 28px;
+  font-size: 13px;
+  color: var(--ws-text);
+  vertical-align: top;
+  outline: none;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.editorContent .blockTable td:focus {
+  background: rgba(45, 114, 210, 0.04);
+  box-shadow: inset 0 0 0 1.5px #2d72d2;
+}
+
+.editorContent .blockTable tr:first-child td {
+  background: var(--ws-bg-subtle);
+  font-weight: 500;
 }

@@ -77,6 +77,8 @@ interface ProjectDetailViewProps {
   project: Project;
   userId: string;
   initialFolderId?: string | null;
+  /** If set, auto-opens DatasetPreviewView for this file ID on mount */
+  initialPreviewFileId?: string | null;
   onBack: () => void;
   onRefresh: () => void;
 }
@@ -153,7 +155,7 @@ function isDataFile(name: string): boolean {
 // ============================================================================
 
 export default function ProjectDetailView({
-  project, userId, initialFolderId, onBack, onRefresh,
+  project, userId, initialFolderId, initialPreviewFileId, onBack, onRefresh,
 }: ProjectDetailViewProps) {
   const ws = useWorkspace();
   const { trackRecent } = ws;
@@ -257,31 +259,70 @@ export default function ProjectDetailView({
     fetchPinned();
   }, [fetchFiles, fetchPinned, currentParentId]);
 
-  // ── Navigate into folder when coming from global search ──
+  // ── Navigate into folder when coming from deep link — instant, no traversal ──
   const initialFolderHandled = useRef(false);
-   useEffect(() => {
-     if (!initialFolderId || initialFolderHandled.current) return;
-     initialFolderHandled.current = true;
+  useEffect(() => {
+    if (!initialFolderId || initialFolderHandled.current) return;
+    initialFolderHandled.current = true;
 
-     (async () => {
-       try {
-         const chain: Array<{ id: string; name: string }> = [];
-         let currentId: string | null = initialFolderId;
+    // Single async call: resolve the full parent chain in one go
+    (async () => {
+      try {
+        // Build the ancestor chain by walking up parent_ids
+        // We fetch the target folder first, then its parent, etc.
+        const chain: Array<{ id: string; name: string }> = [];
+        const visited = new Set<string>();
+        let currentId: string | null = initialFolderId;
 
-        while (currentId && chain.length < 20) {
-  const resp: Response = await fetch(
-    `/api/projects?userId=${userId}&projectId=${project.id}&parentId=${currentId}`
-  );
-  if (!resp.ok) break;
-  const data: any = await resp.json();
-           chain.unshift({ id: currentId, name: data.folderName || 'Folder' });
-           currentId = data.folderParentId || null;
-         }
+        // Fetch all files in the project to build the lookup map in one call
+        const resp = await fetch(`/api/projects?userId=${userId}&projectId=${project.id}`);
+        if (!resp.ok) { setFolderStack([{ id: initialFolderId, name: 'Folder' }]); return; }
+        const data = await resp.json();
+        const allFiles: Record<string, { id: string; name: string; parent_id: string | null }> = {};
+        for (const f of (data.files || [])) {
+          allFiles[f.id] = { id: f.id, name: f.name, parent_id: f.parent_id };
+        }
 
-         setFolderStack(chain);
-       } catch {}
-     })();
-   }, [initialFolderId, userId, project.id]);
+        // Walk up the chain using the lookup map (instant, no network calls)
+        while (currentId && !visited.has(currentId) && chain.length < 20) {
+          visited.add(currentId);
+          const folder: { id: string; name: string; parent_id: string | null } | undefined = allFiles[currentId];
+          if (folder) {
+            chain.unshift({ id: folder.id, name: folder.name });
+            currentId = folder.parent_id;
+          } else {
+            // Folder not in root files — it might be nested, just use the ID
+            chain.unshift({ id: currentId, name: 'Folder' });
+            break;
+          }
+        }
+
+        setFolderStack(chain);
+      } catch {
+        setFolderStack([{ id: initialFolderId, name: 'Folder' }]);
+      }
+    })();
+  }, [initialFolderId, userId, project.id]);
+
+  // ── Auto-open DatasetPreviewView when initialPreviewFileId is set ──
+  const initialPreviewHandled = useRef(false);
+  useEffect(() => {
+    if (!initialPreviewFileId || initialPreviewHandled.current) return;
+    initialPreviewHandled.current = true;
+
+    (async () => {
+      try {
+        // Fetch the file to get full metadata for DatasetPreviewView
+        const resp = await fetch(`/api/projects?userId=${userId}&projectId=${project.id}`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const file = (data.files || []).find((f: any) => f.id === initialPreviewFileId);
+        if (file) {
+          setPreviewingFile(file);
+        }
+      } catch {}
+    })();
+  }, [initialPreviewFileId, userId, project.id]);
 
   // Load section data when sidebar changes
   useEffect(() => {

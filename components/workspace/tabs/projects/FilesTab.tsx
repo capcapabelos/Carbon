@@ -105,6 +105,7 @@ export default function FilesTab() {
   const [initialFolderId, setInitialFolderId] = useState<string | null>(
     hasDeepState ? null : (savedNav.current?.initialFolderId || null)
   );
+  const [initialPreviewFileId, setInitialPreviewFileId] = useState<string | null>(null);
 
   // We need to restore selectedProject after projects load
   const pendingProjectId = useRef<string | null>(
@@ -198,6 +199,7 @@ export default function FilesTab() {
     if (targetProject) {
       if (ds.parentId) setInitialFolderId(ds.parentId);
       else if (ds.fileId) setInitialFolderId(ds.fileId);
+      if (ds.previewFileId) setInitialPreviewFileId(ds.previewFileId);
       selectProject(targetProject);
       deepNavConsumed.current = true;
     }
@@ -282,7 +284,8 @@ export default function FilesTab() {
         project={selectedProject}
         userId={userId}
         initialFolderId={initialFolderId}
-        onBack={() => { handleBack(); fetchProjects(); }}
+        initialPreviewFileId={initialPreviewFileId}
+        onBack={() => { handleBack(); setInitialPreviewFileId(null); fetchProjects(); }}
         onRefresh={() => {
           fetch(`/api/projects?userId=${userId}&projectId=${selectedProject.id}`)
             .then(r => r.json()).then(data => { if (data.project) setSelectedProject(data.project); }).catch(() => {});

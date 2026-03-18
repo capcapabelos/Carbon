@@ -11,7 +11,8 @@
 
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import styles from './folio.module.css';
-import { BlockPicker } from './blocks';
+import { BlockPicker, BlockHandle, ResourcePicker, type ResourceItem } from './blocks';
+import { BlockSidebar, type BlockData, type CurrentDateSettings, type LaTeXSettings, type TableSettings } from './sidebar';
 
 // ============================================================================
 // TYPES
@@ -31,6 +32,17 @@ interface FolioEditorProps {
   userId: string;
   onBack: () => void;
   onSave?: (content: string) => void;
+  /** Called when user clicks a resource link — parent handles navigation */
+  onNavigate?: (target: {
+    type: string;
+    projectId: string;
+    itemId: string;
+    name: string;
+    projectName?: string;
+    sourceId?: string;
+    url?: string;
+    metadata?: Record<string, any>;
+  }) => void;
 }
 
 // ============================================================================
@@ -94,7 +106,7 @@ const BLOCKS = [
 // COMPONENT
 // ============================================================================
 
-export default function FolioEditor({ doc, userId, onBack }: FolioEditorProps) {
+export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const [starred, setStarred] = useState(doc.pinned || false);
   const [blockType, setBlockType] = useState('p');
@@ -111,8 +123,17 @@ export default function FolioEditor({ doc, userId, onBack }: FolioEditorProps) {
   const [isUnderline, setIsUnderline] = useState(false);
   const [isStrike, setIsStrike] = useState(false);
   const isPaginating = useRef(false);
-  const paginateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const paginateTimer = useRef<number | null>(null);
   const [showBlockPicker, setShowBlockPicker] = useState(false);
+  const [showResourcePicker, setShowResourcePicker] = useState(false);
+  /** Saved selection range — captured before opening BlockPicker so we know where to insert */
+  const savedSelRange = useRef<Range | null>(null);
+
+  // ── Block system ──
+  const [activeBlock, setActiveBlock] = useState<BlockData | null>(null);
+  const [activeBlockEl, setActiveBlockEl] = useState<HTMLElement | null>(null);
+  const blockCounter = useRef(0);
+  const canvasAreaRef = useRef<HTMLDivElement>(null);
 
   // ════════════════════════════════════════════════════════════
   // SAVE
@@ -273,13 +294,12 @@ export default function FolioEditor({ doc, userId, onBack }: FolioEditorProps) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ════════════════════════════════════════════════════════════
-  // REPAGINATE — insert visual page-break spacers
+  // PAGINATION v3 — diff-based, zero-flicker
   //
-  // For each top-level child, accumulate height.
-  // When accumulated > PAGE_CONTENT_H, insert spacer BEFORE that child.
-  // Spacer height = (PAGE_CONTENT_H - prevAccH) + 120
-  // This fills the remaining page + gap + next page top padding.
-  // Result: every page is exactly 1056px visually.
+  // NEVER removes all spacers. Measures content (skipping spacers),
+  // computes ideal break positions, diffs against existing spacers,
+  // and only touches DOM for spacers that moved/resized/are new.
+  // Scroll anchored to a visible content node to prevent jumps.
   // ════════════════════════════════════════════════════════════
 
   const repaginate = useCallback(() => {
@@ -287,148 +307,116 @@ export default function FolioEditor({ doc, userId, onBack }: FolioEditorProps) {
     if (!el || isPaginating.current) return;
     isPaginating.current = true;
 
-    // ── 1. Anchor scroll to caret position ──
-    // Record the caret's position relative to the viewport BEFORE any DOM changes.
-    const sel = window.getSelection();
-    let savedRange: Range | null = null;
-    let caretViewportY: number | null = null;
-    const canvasEl = el.closest(`.${styles.canvasArea}`) as HTMLElement | null;
+    try {
+      const canvasEl = el.closest(`.${styles.canvasArea}`) as HTMLElement | null;
 
-    if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
-      savedRange = sel.getRangeAt(0).cloneRange();
-      try {
-        const caretRect = savedRange.getBoundingClientRect();
-        if (caretRect && caretRect.height > 0) {
-          caretViewportY = caretRect.top;
-        }
-      } catch {}
-    }
-
-    // Also record scroll-anchor: a visible content node's offset
-    let anchorNode: HTMLElement | null = null;
-    let anchorOffsetBefore = 0;
-    if (!caretViewportY && canvasEl) {
-      // Find first visible content child (not a spacer) as anchor
-      const canvasRect = canvasEl.getBoundingClientRect();
-      const scrollTop = canvasEl.scrollTop;
-      for (const child of Array.from(el.children)) {
-        if ((child as HTMLElement).hasAttribute?.('data-page-break')) continue;
-        const rect = (child as HTMLElement).getBoundingClientRect();
-        if (rect.bottom > canvasRect.top && rect.top < canvasRect.bottom) {
-          anchorNode = child as HTMLElement;
-          anchorOffsetBefore = rect.top;
-          break;
-        }
-      }
-    }
-
-    // ── 2. Remove existing spacers ──
-    el.querySelectorAll('[data-page-break]').forEach(pb => pb.remove());
-
-    // ── 3. Measure children and compute break positions ──
-    let accH = 0;
-    let pageNum = 1;
-    const children = Array.from(el.childNodes);
-    const spacersToInsert: Array<{ before: Node; remain: number; page: number }> = [];
-
-    for (const child of children) {
-      let childH: number;
-
-      if (child.nodeType === Node.ELEMENT_NODE) {
-        const htmlChild = child as HTMLElement;
-        const cs = getComputedStyle(htmlChild);
-        childH = htmlChild.offsetHeight
-          + (parseFloat(cs.marginTop) || 0)
-          + (parseFloat(cs.marginBottom) || 0);
-      } else if (child.nodeType === Node.TEXT_NODE) {
-        const span = document.createElement('span');
-        child.parentNode!.insertBefore(span, child);
-        span.appendChild(child);
-        childH = span.offsetHeight || 24;
-        span.parentNode!.insertBefore(child, span);
-        span.remove();
-      } else {
-        childH = 0;
-      }
-
-      if (childH <= 0) continue;
-
-      if (accH > 0 && accH + childH > PAGE_CONTENT_H) {
-        const remain = PAGE_CONTENT_H - accH;
-        spacersToInsert.push({ before: child, remain: Math.max(0, remain), page: pageNum });
-        pageNum++;
-        accH = childH;
-      } else {
-        accH += childH;
-      }
-    }
-
-    // ── 4. Insert spacers (reverse order) ──
-    for (let i = spacersToInsert.length - 1; i >= 0; i--) {
-      const { before, remain, page } = spacersToInsert[i];
-      const spacer = document.createElement('div');
-      spacer.setAttribute('data-page-break', 'true');
-      spacer.setAttribute('data-page-label', `Page ${page}`);
-      spacer.setAttribute('contenteditable', 'false');
-
-      const totalH = remain + SPACER_FIXED;
-      spacer.style.height = `${totalH}px`;
-      spacer.style.setProperty('--remain', `${remain}px`);
-
-      el.insertBefore(spacer, before);
-    }
-
-    setPageCount(pageNum);
-
-    // Pad bottom for last page
-    const lastPageRemain = Math.max(0, PAGE_CONTENT_H - accH);
-    el.style.paddingBottom = `${lastPageRemain + PAGE_PAD}px`;
-
-    // ── 5. Restore caret ──
-    if (savedRange && sel) {
-      try {
-        sel.removeAllRanges();
-        sel.addRange(savedRange);
-      } catch {
-        try {
-          const r = document.createRange();
-          r.selectNodeContents(el);
-          r.collapse(false);
-          sel.removeAllRanges();
-          sel.addRange(r);
-        } catch {}
-      }
-    }
-
-    // ── 6. Restore scroll position anchored to caret ──
-    if (canvasEl) {
-      if (caretViewportY !== null && savedRange && sel && sel.rangeCount > 0) {
-        // Scroll so that the caret is at the same viewport Y as before
-        try {
-          const newCaretRect = sel.getRangeAt(0).getBoundingClientRect();
-          if (newCaretRect && newCaretRect.height > 0) {
-            const drift = newCaretRect.top - caretViewportY;
-            if (Math.abs(drift) > 2) {
-              canvasEl.scrollTop += drift;
-            }
+      // ── 1. Scroll anchor: remember a visible content node's Y ──
+      let anchorNode: HTMLElement | null = null;
+      let anchorY = 0;
+      if (canvasEl) {
+        const cRect = canvasEl.getBoundingClientRect();
+        for (const child of Array.from(el.children)) {
+          const hel = child as HTMLElement;
+          if (hel.hasAttribute('data-page-break')) continue;
+          const r = hel.getBoundingClientRect();
+          if (r.bottom > cRect.top && r.top < cRect.bottom) {
+            anchorNode = hel;
+            anchorY = r.top;
+            break;
           }
-        } catch {}
-      } else if (anchorNode && anchorNode.isConnected) {
-        // Fallback: anchor to the visible content node
-        const newRect = anchorNode.getBoundingClientRect();
-        const drift = newRect.top - anchorOffsetBefore;
-        if (Math.abs(drift) > 2) {
-          canvasEl.scrollTop += drift;
         }
       }
-    }
 
-    isPaginating.current = false;
+      // ── 2. Collect content children (skip spacers), measure ──
+      const content: HTMLElement[] = [];
+      const heights: number[] = [];
+      for (const child of Array.from(el.children)) {
+        const hel = child as HTMLElement;
+        if (hel.hasAttribute('data-page-break')) continue;
+        content.push(hel);
+        const cs = getComputedStyle(hel);
+        heights.push(Math.max(0,
+          hel.offsetHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0)
+        ));
+      }
+
+      // ── 3. Compute ideal break positions ──
+      const ideal: Array<{ ref: HTMLElement; remain: number; page: number }> = [];
+      let accH = 0;
+      let pageNum = 1;
+
+      for (let i = 0; i < content.length; i++) {
+        const h = heights[i];
+        if (h <= 0) continue;
+
+        if (accH > 0 && accH + h > PAGE_CONTENT_H) {
+          ideal.push({ ref: content[i], remain: Math.max(0, PAGE_CONTENT_H - accH), page: pageNum });
+          pageNum++;
+          if (h > PAGE_CONTENT_H) {
+            const full = Math.floor(h / PAGE_CONTENT_H);
+            pageNum += full;
+            accH = h - full * PAGE_CONTENT_H;
+          } else {
+            accH = h;
+          }
+        } else {
+          accH += h;
+        }
+      }
+
+      // ── 4. Diff against existing spacers ──
+      const existing = Array.from(el.querySelectorAll('[data-page-break]')) as HTMLElement[];
+
+      // Remove excess
+      while (existing.length > ideal.length) {
+        existing.pop()!.remove();
+      }
+
+      // Update or create
+      for (let i = 0; i < ideal.length; i++) {
+        const { ref, remain, page } = ideal[i];
+        const totalH = remain + SPACER_FIXED;
+
+        if (i < existing.length) {
+          const sp = existing[i];
+          // Only move if not already in the right place
+          if (sp.nextSibling !== ref) el.insertBefore(sp, ref);
+          // Only resize if height changed
+          if (Math.abs(sp.offsetHeight - totalH) > 1) {
+            sp.style.height = `${totalH}px`;
+            sp.style.setProperty('--remain', `${remain}px`);
+          }
+          sp.setAttribute('data-page-label', `Page ${page}`);
+        } else {
+          const sp = document.createElement('div');
+          sp.setAttribute('data-page-break', 'true');
+          sp.setAttribute('data-page-label', `Page ${page}`);
+          sp.setAttribute('contenteditable', 'false');
+          sp.style.height = `${totalH}px`;
+          sp.style.setProperty('--remain', `${remain}px`);
+          el.insertBefore(sp, ref);
+        }
+      }
+
+      setPageCount(pageNum);
+
+      // ── 5. Last page padding ──
+      el.style.paddingBottom = `${Math.max(0, PAGE_CONTENT_H - accH) + 64}px`;
+
+      // ── 6. Restore scroll anchor ──
+      if (anchorNode && canvasEl) {
+        const drift = anchorNode.getBoundingClientRect().top - anchorY;
+        if (Math.abs(drift) > 2) canvasEl.scrollTop += drift;
+      }
+
+    } finally {
+      isPaginating.current = false;
+    }
   }, []);
 
   const scheduleRepaginate = useCallback(() => {
-    if (paginateTimer.current) clearTimeout(paginateTimer.current);
-    paginateTimer.current = setTimeout(repaginate, 180);
+    if (paginateTimer.current !== null) cancelAnimationFrame(paginateTimer.current);
+    paginateTimer.current = requestAnimationFrame(repaginate);
   }, [repaginate]);
 
   // ════════════════════════════════════════════════════════════
@@ -439,8 +427,8 @@ export default function FolioEditor({ doc, userId, onBack }: FolioEditorProps) {
     const el = editorRef.current;
     if (!el) return;
     el.innerHTML = doc.metadata?.content || '';
-    setTimeout(repaginate, 200);
-  }, [doc.id, doc.metadata?.content, repaginate]);
+    scheduleRepaginate();
+  }, [doc.id, doc.metadata?.content, scheduleRepaginate]);
 
   // ════════════════════════════════════════════════════════════
   // HANDLERS
@@ -453,8 +441,8 @@ export default function FolioEditor({ doc, userId, onBack }: FolioEditorProps) {
 
   const handlePaste = useCallback(() => {
     triggerAutoSave();
-    setTimeout(repaginate, 200);
-  }, [triggerAutoSave, repaginate]);
+    scheduleRepaginate();
+  }, [triggerAutoSave, scheduleRepaginate]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     const m = e.metaKey || e.ctrlKey;
@@ -498,6 +486,420 @@ export default function FolioEditor({ doc, userId, onBack }: FolioEditorProps) {
     document.addEventListener('selectionchange', updateFormatState);
     return () => document.removeEventListener('selectionchange', updateFormatState);
   }, [updateFormatState]);
+
+  // ════════════════════════════════════════════════════════════
+  // BLOCK SYSTEM — insertion, selection, update
+  // ════════════════════════════════════════════════════════════
+
+  /** Format a date according to CurrentDate block settings */
+  const formatDate = useCallback((date: Date, settings: CurrentDateSettings): string => {
+    const tz = settings.timezone === 'utc' ? 'UTC' : undefined;
+    switch (settings.format) {
+      case 'iso':
+        return date.toISOString();
+      case 'datetime':
+        return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: tz });
+      case 'time':
+        return date.toLocaleTimeString(undefined, { timeStyle: 'medium', timeZone: tz });
+      case 'relative': {
+        const diff = Date.now() - date.getTime();
+        const mins = Math.floor(diff / 60000);
+        if (mins < 1) return 'just now';
+        if (mins < 60) return `${mins} min ago`;
+        const hrs = Math.floor(mins / 60);
+        if (hrs < 24) return `${hrs}h ago`;
+        const days = Math.floor(hrs / 24);
+        return `${days}d ago`;
+      }
+      case 'date':
+      default:
+        return date.toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: tz });
+    }
+  }, []);
+
+  /** Render a LaTeX expression to HTML using KaTeX (loaded from CDN) */
+  const renderLatex = useCallback((expr: string): string => {
+    if (!expr.trim()) return '<span style="color:var(--ws-text-quaternary);font-style:italic;font-size:inherit">LaTeX</span>';
+    try {
+      if ((window as any).katex) {
+        // First try strict — if it fails, we show our error
+        return (window as any).katex.renderToString(expr, {
+          throwOnError: true,
+          displayMode: false,
+        });
+      }
+    } catch (err: any) {
+      // Elegant error badge
+      const msg = err?.message || 'Invalid expression';
+      return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;background:rgba(219,55,55,0.06);border:1px solid rgba(219,55,55,0.2);border-radius:4px;font-size:12px;color:#db3737;font-style:italic;white-space:nowrap;cursor:pointer" title="${msg.replace(/"/g, '&quot;')}">` +
+        `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#db3737" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 5v4M8 10.5v.5"/></svg>` +
+        `LaTeX error</span>`;
+    }
+    // Fallback if KaTeX not loaded yet
+    return `<span style="font-family:Georgia,serif;font-style:italic;color:var(--ws-text)">${expr.replace(/</g, '&lt;')}</span>`;
+  }, []);
+
+  // Load KaTeX CSS + JS from CDN on mount
+  useEffect(() => {
+    if ((window as any).katex) return;
+    // CSS
+    if (!document.querySelector('link[href*="katex"]')) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css';
+      document.head.appendChild(link);
+    }
+    // JS
+    if (!document.querySelector('script[src*="katex"]')) {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js';
+      script.async = true;
+      document.head.appendChild(script);
+    }
+  }, []);
+
+  /** Insert a block element into the editor at the current caret */
+  const insertBlock = useCallback((blockType: string, meta?: Record<string, any>) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+
+    blockCounter.current += 1;
+    const blockId = `block-${blockType}-${Date.now()}-${blockCounter.current}`;
+
+    if (blockType === 'current-date') {
+      const defaultSettings: CurrentDateSettings = {
+        autoUpdate: false,
+        format: 'date',
+        timezone: 'local',
+      };
+      const dateText = formatDate(new Date(), defaultSettings);
+
+      // Inline span — same as LaTeX, flows with text
+      const span = document.createElement('span');
+      span.setAttribute('data-block-id', blockId);
+      span.setAttribute('data-block-type', 'current-date');
+      span.setAttribute('data-block-inline', 'true');
+      span.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
+      span.setAttribute('data-block-timestamp', new Date().toISOString());
+      span.setAttribute('contenteditable', 'false');
+      span.className = 'blockValue';
+      span.textContent = dateText;
+
+      // Restore saved range
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(saved);
+        const range = sel!.getRangeAt(0);
+        range.deleteContents();
+        range.insertNode(span);
+        range.setStartAfter(span);
+        range.collapse(true);
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      } else {
+        editor.appendChild(span);
+      }
+      savedSelRange.current = null;
+
+      setActiveBlock({ id: blockId, type: 'current-date', settings: defaultSettings });
+      setActiveBlockEl(span);
+
+      triggerAutoSave();
+      scheduleRepaginate();
+    }
+
+    // Future block types: add cases here
+
+    if (blockType === 'latex') {
+      const defaultSettings: LaTeXSettings = { expression: 'E = mc^2' };
+
+      // Inline span — text-height, no block wrapper
+      const span = document.createElement('span');
+      span.setAttribute('data-block-id', blockId);
+      span.setAttribute('data-block-type', 'latex');
+      span.setAttribute('data-block-inline', 'true');
+      span.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
+      span.setAttribute('contenteditable', 'false');
+      span.className = 'blockLatex';
+      span.innerHTML = renderLatex(defaultSettings.expression);
+      // Strip KaTeX inline color so CSS var(--ws-text) takes over
+      span.querySelectorAll('[style]').forEach(el => {
+        (el as HTMLElement).style.removeProperty('color');
+      });
+
+      // Restore saved range (captured before BlockPicker opened)
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(saved);
+        const range = sel!.getRangeAt(0);
+        range.deleteContents();
+        range.insertNode(span);
+        range.setStartAfter(span);
+        range.collapse(true);
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      } else {
+        // Fallback: append to end
+        editor.appendChild(span);
+      }
+      savedSelRange.current = null;
+
+      setActiveBlock({ id: blockId, type: 'latex', settings: defaultSettings });
+      setActiveBlockEl(span);
+
+      triggerAutoSave();
+      scheduleRepaginate();
+      return;
+    }
+
+    if (blockType === 'table') {
+      const rows = meta?.rows || 3;
+      const cols = meta?.cols || 3;
+      const defaultSettings: TableSettings = {
+        rows, cols,
+        allowBreakRows: false,
+        avoidPageBreak: false,
+      };
+
+      // Block-level wrapper
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-block-id', blockId);
+      wrapper.setAttribute('data-block-type', 'table');
+      wrapper.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
+      wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('contenteditable', 'false');
+
+      // Build HTML table with editable cells
+      const table = document.createElement('table');
+      table.className = 'blockTable';
+      table.style.cssText = 'width:100%;border-collapse:collapse;table-layout:fixed;';
+      for (let r = 0; r < rows; r++) {
+        const tr = document.createElement('tr');
+        for (let c = 0; c < cols; c++) {
+          const td = document.createElement('td');
+          td.setAttribute('contenteditable', 'true');
+          td.style.cssText = `
+            border: 1px solid var(--ws-border-strong);
+            padding: 6px 10px;
+            min-height: 28px;
+            font-size: 13px;
+            color: var(--ws-text);
+            vertical-align: top;
+            outline: none;
+          `;
+          td.innerHTML = '&nbsp;';
+          tr.appendChild(td);
+        }
+        table.appendChild(tr);
+      }
+      wrapper.appendChild(table);
+
+      // Insert at saved caret position
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        let insertRef: Node | null = saved.startContainer;
+        while (insertRef && insertRef.parentNode !== editor) insertRef = insertRef.parentNode;
+        if (insertRef && insertRef.parentNode === editor) {
+          editor.insertBefore(wrapper, insertRef.nextSibling);
+        } else {
+          editor.appendChild(wrapper);
+        }
+      } else {
+        editor.appendChild(wrapper);
+      }
+      savedSelRange.current = null;
+
+      // Deselect others
+      editor.querySelectorAll('[data-block-selected="true"]').forEach(el => el.setAttribute('data-block-selected', 'false'));
+      wrapper.setAttribute('data-block-selected', 'true');
+
+      // Paragraph after
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      editor.insertBefore(p, wrapper.nextSibling);
+
+      setActiveBlock({ id: blockId, type: 'table', settings: defaultSettings });
+      setActiveBlockEl(wrapper);
+
+      triggerAutoSave();
+      scheduleRepaginate();
+      return;
+    }
+
+    if (blockType === 'resource-link') {
+      // Open the resource picker modal — actual insertion happens in handleResourceSelect
+      setShowResourcePicker(true);
+      return;
+    }
+  }, [formatDate, renderLatex, triggerAutoSave, scheduleRepaginate]);
+
+  /** Insert a resource link after user selects from ResourcePicker */
+  const handleResourceSelect = useCallback((resource: ResourceItem) => {
+    setShowResourcePicker(false);
+    const editor = editorRef.current;
+    if (!editor) return;
+
+    blockCounter.current += 1;
+    const blockId = `block-resource-link-${Date.now()}-${blockCounter.current}`;
+
+    // Determine the navigation target — store all info needed for routing
+    const navTarget = JSON.stringify({
+      type: resource.type,
+      projectId: resource.project_id,
+      itemId: resource.id,
+      name: resource.name,
+      projectName: resource.projectName || '',
+      sourceId: resource.source_id || '',
+      url: resource.url || '',
+      metadata: resource.metadata || {},
+    });
+
+    // Create an inline link element (not a block-level div — resource links are inline like text)
+    const link = document.createElement('span');
+    link.setAttribute('data-block-id', blockId);
+    link.setAttribute('data-block-type', 'resource-link');
+    link.setAttribute('data-block-inline', 'true');
+    link.setAttribute('data-block-nav', navTarget);
+    link.setAttribute('contenteditable', 'false');
+    link.className = 'blockLink';
+    link.textContent = resource.name;
+    link.title = resource.path;
+
+    // Insert at caret
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && editor.contains(sel.anchorNode)) {
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+      range.insertNode(link);
+      range.setStartAfter(link);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } else {
+      editor.appendChild(link);
+    }
+
+    editor.focus();
+    triggerAutoSave();
+    scheduleRepaginate();
+  }, [triggerAutoSave, scheduleRepaginate]);
+
+  /** Update an existing block in the editor when sidebar settings change */
+  const updateBlock = useCallback((block: BlockData) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+
+    const el = editor.querySelector(`[data-block-id="${block.id}"]`) as HTMLElement | null;
+    if (!el) return;
+
+    if (block.type === 'current-date') {
+      const settings = block.settings as CurrentDateSettings;
+      const timestamp = el.getAttribute('data-block-timestamp') || new Date().toISOString();
+      const date = settings.autoUpdate ? new Date() : new Date(timestamp);
+      el.textContent = formatDate(date, settings);
+      el.setAttribute('data-block-settings', JSON.stringify(settings));
+    }
+
+    if (block.type === 'latex') {
+      const settings = block.settings as LaTeXSettings;
+      el.innerHTML = renderLatex(settings.expression);
+      // Strip KaTeX inline color so CSS var(--ws-text) works in dark mode
+      el.querySelectorAll('[style]').forEach(child => {
+        (child as HTMLElement).style.removeProperty('color');
+      });
+      el.setAttribute('data-block-settings', JSON.stringify(settings));
+    }
+
+    setActiveBlock(block);
+    triggerAutoSave();
+  }, [formatDate, renderLatex, triggerAutoSave]);
+
+  /** Handle clicks inside the editor — detect block clicks */
+  const handleEditorClick = useCallback((e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    const editor = editorRef.current;
+
+    // Deselect all blocks first
+    editor?.querySelectorAll('[data-block-selected="true"]').forEach(el => {
+      el.setAttribute('data-block-selected', 'false');
+    });
+
+    // Check if clicked on a resource link — navigate directly
+    const resourceLink = target.closest('[data-block-type="resource-link"]') as HTMLElement | null;
+    if (resourceLink) {
+      const navStr = resourceLink.getAttribute('data-block-nav');
+      if (navStr && onNavigate) {
+        try {
+          const navTarget = JSON.parse(navStr);
+          onNavigate(navTarget);
+        } catch {}
+      }
+      return;
+    }
+
+    // Check if clicked on a block element (non-link blocks)
+    const blockEl = target.closest('[data-block-id]') as HTMLElement | null;
+    if (blockEl) {
+      e.stopPropagation();
+      blockEl.setAttribute('data-block-selected', 'true');
+
+      const blockId = blockEl.getAttribute('data-block-id') || '';
+      const blockType = blockEl.getAttribute('data-block-type') || '';
+      const settingsStr = blockEl.getAttribute('data-block-settings') || '{}';
+      try {
+        const settings = JSON.parse(settingsStr);
+        setActiveBlock({ id: blockId, type: blockType, settings });
+      } catch {
+        setActiveBlock({ id: blockId, type: blockType, settings: {} });
+      }
+      setActiveBlockEl(blockEl);
+      return;
+    }
+
+    // Clicked on normal content
+    setActiveBlock(null);
+    setActiveBlockEl(null);
+
+    // ── Click in empty space: ensure cursor lands at the clicked Y position ──
+    if (editor && target === editor) {
+      const editorRect = editor.getBoundingClientRect();
+      const clickY = e.clientY;
+
+      // Find the last child element
+      const lastChild = editor.lastElementChild as HTMLElement | null;
+      const lastChildBottom = lastChild ? lastChild.getBoundingClientRect().bottom : editorRect.top;
+
+      // If click is below all content, add paragraphs to reach that position
+      if (clickY > lastChildBottom + 4) {
+        const lineHeight = 26; // approximate line height
+        const gap = clickY - lastChildBottom;
+        const linesToAdd = Math.max(1, Math.ceil(gap / lineHeight));
+
+        for (let i = 0; i < linesToAdd; i++) {
+          const p = document.createElement('p');
+          p.innerHTML = '<br>';
+          editor.appendChild(p);
+        }
+
+        // Place cursor at the start of the last added paragraph
+        const newP = editor.lastElementChild;
+        if (newP) {
+          const range = document.createRange();
+          range.setStart(newP, 0);
+          range.collapse(true);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        }
+
+        scheduleRepaginate();
+      }
+    }
+  }, [onNavigate, scheduleRepaginate]);
 
   // ════════════════════════════════════════════════════════════
   // TOOLBAR ACTIONS
@@ -575,7 +977,14 @@ export default function FolioEditor({ doc, userId, onBack }: FolioEditorProps) {
         <button className={styles.toolBtn} onClick={()=>exec('undo')} title="Undo">{I.undo}</button>
         <button className={styles.toolBtn} onClick={()=>exec('redo')} title="Redo">{I.redo}</button>
         <div className={styles.toolDivider}/>
-        <button className={styles.toolWidgetBtn} title="Insert block" onClick={() => setShowBlockPicker(true)}>{I.widget} Block</button>
+        <button className={styles.toolWidgetBtn} title="Insert block" onClick={() => {
+          // Save cursor position before picker steals focus
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount > 0 && editorRef.current?.contains(sel.anchorNode)) {
+            savedSelRange.current = sel.getRangeAt(0).cloneRange();
+          }
+          setShowBlockPicker(true);
+        }}>{I.widget} Block</button>
         <div className={styles.toolDivider}/>
 
         <div style={{position:'relative'}}>
@@ -632,7 +1041,41 @@ export default function FolioEditor({ doc, userId, onBack }: FolioEditorProps) {
           <button className={`${styles.sidebarBtn} ${activeSidebar==='info'?styles.sidebarBtnActive:''}`} onClick={()=>setActiveSidebar(p=>p==='info'?null:'info')} title="Info">{I.docInfo}</button>
         </div>
 
-        <div className={styles.canvasArea}>
+        <div className={styles.canvasArea} ref={canvasAreaRef}>
+          {/* Block Handle — floating grip + menu for selected blocks */}
+          {activeBlock && activeBlockEl && activeBlockEl.isConnected && (
+            <BlockHandle
+              blockEl={activeBlockEl}
+              scrollContainer={canvasAreaRef.current}
+              onDelete={() => {
+                // Remove the block and clean up
+                const nextSibling = activeBlockEl.nextSibling;
+                activeBlockEl.remove();
+                setActiveBlock(null);
+                setActiveBlockEl(null);
+                // Focus editor after delete
+                editorRef.current?.focus();
+                triggerAutoSave();
+                scheduleRepaginate();
+              }}
+              onMove={(targetNode) => {
+                const editor = editorRef.current;
+                if (!editor) return;
+                // Walk up to find the direct child of editor
+                let ref = targetNode;
+                while (ref && ref.parentNode !== editor) {
+                  ref = ref.parentNode;
+                }
+                if (ref && ref.parentNode === editor) {
+                  editor.insertBefore(activeBlockEl, ref);
+                } else {
+                  editor.appendChild(activeBlockEl);
+                }
+                triggerAutoSave();
+                scheduleRepaginate();
+              }}
+            />
+          )}
           <div className={styles.paperWrapper}>
             <div className={styles.collab}>
               <span>You, now</span>
@@ -648,23 +1091,41 @@ export default function FolioEditor({ doc, userId, onBack }: FolioEditorProps) {
               onPaste={handlePaste}
               onKeyDown={handleKeyDown}
               onBlur={handleBlur}
+              onClick={handleEditorClick}
               data-placeholder="Start typing, or press / to insert a widget…"
               spellCheck
             />
           </div>
         </div>
+
+        {/* Block Configurator Sidebar — right panel */}
+        {activeBlock && (
+          <BlockSidebar
+            block={activeBlock}
+            onUpdate={updateBlock}
+            onClose={() => setActiveBlock(null)}
+          />
+        )}
       </div>
 
       {/* Block Picker Modal */}
       {showBlockPicker && (
         <BlockPicker
-          onInsert={(blockId) => {
+          onInsert={(blockId, meta) => {
             setShowBlockPicker(false);
             editorRef.current?.focus();
-            // TODO: implement actual block insertion per block type
-            console.log('[BlockPicker] Insert:', blockId);
+            insertBlock(blockId, meta);
           }}
           onClose={() => setShowBlockPicker(false)}
+        />
+      )}
+
+      {/* Resource Picker Modal — for resource-link blocks */}
+      {showResourcePicker && (
+        <ResourcePicker
+          userId={userId}
+          onSelect={handleResourceSelect}
+          onClose={() => setShowResourcePicker(false)}
         />
       )}
     </div>
