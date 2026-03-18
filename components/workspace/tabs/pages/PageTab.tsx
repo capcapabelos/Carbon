@@ -338,12 +338,9 @@ export default function PageTab() {
   }, [userId, documents]);
 
   const handleOpenDoc = useCallback(async (doc: PageDocument) => {
-    // If metadata.content is missing, try to get it from the listing data
-    let metadata = doc.metadata || {};
-    if (!metadata.content && doc.id) {
-      metadata = await fetchPageContent(doc.id);
-    }
-    setOpenDoc({ ...doc, metadata });
+    // ALWAYS fetch the latest content from the server — never trust cached metadata
+    const freshMetadata = await fetchPageContent(doc.id);
+    setOpenDoc({ ...doc, metadata: freshMetadata });
     trackRecent({ key: `page:${doc.id}`, iconType: 'page', label: doc.name, path: `Pages > ${doc.project_name || ''} > ${doc.name}`, nav: { viewType: 'pages', viewLabel: doc.name } });
   }, [trackRecent, fetchPageContent]);
 

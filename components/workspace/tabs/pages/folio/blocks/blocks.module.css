@@ -1,0 +1,349 @@
+/* components/workspace/tabs/pages/folio/blocks/blocks.module.css */
+/* Block Picker — Palantir Foundry Notepad widget modal */
+
+/* ══════════════════════════════════════════════════════════════
+   OVERLAY
+   ══════════════════════════════════════════════════════════════ */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 64px;
+  background: rgba(0, 0, 0, 0.18);
+  animation: overlayIn 0.15s ease;
+}
+
+@keyframes overlayIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   MODAL
+   ══════════════════════════════════════════════════════════════ */
+
+.modal {
+  width: 720px;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 140px);
+  background: #fff;
+  border: 1px solid #d5d5d5;
+  border-radius: 8px;
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.12),
+    0 2px 8px rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: modalIn 0.2s ease;
+}
+
+@keyframes modalIn {
+  from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ── Search bar ── */
+.searchBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #e8e8e8;
+  flex-shrink: 0;
+}
+
+.searchInput {
+  flex: 1;
+  border: none;
+  outline: none;
+  font-size: 14px;
+  font-weight: 400;
+  color: #1a1a1a;
+  background: transparent;
+  font-family: inherit;
+  padding: 0;
+}
+
+.searchInput::placeholder {
+  color: #999;
+  font-weight: 400;
+}
+
+.searchIcon {
+  width: 16px;
+  height: 16px;
+  color: #999;
+  flex-shrink: 0;
+}
+
+.searchClear {
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: none;
+  color: #999;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  padding: 0;
+  flex-shrink: 0;
+  transition: all 0.1s;
+}
+
+.searchClear:hover {
+  background: #f0f0f0;
+  color: #666;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   BODY — left list + right preview
+   ══════════════════════════════════════════════════════════════ */
+
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ── Left panel: categorized block list ── */
+.listPanel {
+  width: 280px;
+  min-width: 280px;
+  border-right: 1px solid #e8e8e8;
+  overflow-y: auto;
+  padding: 8px 0;
+  flex-shrink: 0;
+}
+
+.listPanel::-webkit-scrollbar {
+  width: 6px;
+}
+
+.listPanel::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.listPanel::-webkit-scrollbar-thumb {
+  background: #ccc;
+  border-radius: 3px;
+}
+
+.listPanel::-webkit-scrollbar-thumb:hover {
+  background: #aaa;
+}
+
+/* Category header */
+.categoryLabel {
+  padding: 12px 16px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: #888;
+  user-select: none;
+}
+
+.categoryLabel:first-child {
+  padding-top: 4px;
+}
+
+/* Block item */
+.blockItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 16px;
+  cursor: pointer;
+  transition: background 0.08s;
+  user-select: none;
+}
+
+.blockItem:hover {
+  background: #f5f5f5;
+}
+
+.blockItemActive {
+  background: rgba(45, 114, 210, 0.08);
+}
+
+.blockItemActive .blockItemLabel {
+  color: #2d72d2;
+  font-weight: 500;
+}
+
+.blockItemIcon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: #888;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.blockItemActive .blockItemIcon {
+  color: #2d72d2;
+}
+
+.blockItemLabel {
+  font-size: 13.5px;
+  color: #333;
+  font-weight: 400;
+  line-height: 1.3;
+}
+
+/* ── No results ── */
+.noResults {
+  padding: 32px 16px;
+  text-align: center;
+  color: #999;
+  font-size: 13px;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   RIGHT PANEL — preview
+   ══════════════════════════════════════════════════════════════ */
+
+.previewPanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 24px;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.previewTitle {
+  font-size: 18px;
+  font-weight: 600;
+  color: #1a1a1a;
+  margin: 0 0 16px;
+  line-height: 1.3;
+}
+
+/* Preview illustration area */
+.previewBox {
+  border: 1px solid #e4e4e4;
+  border-radius: 6px;
+  background: #fafafa;
+  padding: 20px;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+  flex-shrink: 0;
+}
+
+.previewIllustration {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Skeleton shapes for preview illustrations */
+.skelRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.skelBlock {
+  height: 28px;
+  border-radius: 4px;
+  background: #e8e8e8;
+}
+
+.skelLine {
+  height: 10px;
+  border-radius: 3px;
+  background: #e4e4e4;
+}
+
+.skelCircle {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #e0e0e0;
+  flex-shrink: 0;
+}
+
+.skelTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid #d8d8d8;
+  border-radius: 4px;
+  font-size: 11.5px;
+  color: #666;
+  background: #fff;
+}
+
+.skelTagIcon {
+  width: 14px;
+  height: 14px;
+  color: #999;
+}
+
+/* Description */
+.previewDesc {
+  font-size: 13px;
+  color: #666;
+  line-height: 1.55;
+  margin: 0 0 auto;
+}
+
+/* Insert button */
+.insertBtn {
+  width: 100%;
+  padding: 10px 0;
+  margin-top: 20px;
+  border: none;
+  border-radius: 5px;
+  background: #2d72d2;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s;
+  flex-shrink: 0;
+}
+
+.insertBtn:hover {
+  background: #215db0;
+}
+
+.insertBtn:active {
+  background: #1c4f99;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   EMPTY PREVIEW (nothing selected)
+   ══════════════════════════════════════════════════════════════ */
+
+.previewEmpty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #bbb;
+  gap: 8px;
+}
+
+.previewEmptyIcon {
+  width: 40px;
+  height: 40px;
+  color: #ddd;
+}

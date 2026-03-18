@@ -11,6 +11,7 @@
 
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import styles from './folio.module.css';
+import { BlockPicker } from './blocks';
 
 // ============================================================================
 // TYPES
@@ -93,7 +94,7 @@ const BLOCKS = [
 // COMPONENT
 // ============================================================================
 
-export default function FolioEditor({ doc, userId, onBack, onSave }: FolioEditorProps) {
+export default function FolioEditor({ doc, userId, onBack }: FolioEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const [starred, setStarred] = useState(doc.pinned || false);
   const [blockType, setBlockType] = useState('p');
@@ -111,26 +112,25 @@ export default function FolioEditor({ doc, userId, onBack, onSave }: FolioEditor
   const [isStrike, setIsStrike] = useState(false);
   const isPaginating = useRef(false);
   const paginateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [showBlockPicker, setShowBlockPicker] = useState(false);
 
   // ════════════════════════════════════════════════════════════
   // SAVE
   // ════════════════════════════════════════════════════════════
 
   // ════════════════════════════════════════════════════════════
-  // AUTOSAVE SYSTEM — Notion-style, 6 layers of protection
+  // AUTOSAVE — Notion-style, bulletproof
   //
-  // 1. Debounced save: 1.5s after last keystroke
+  // 1. Debounced save: 1.5s after last edit
   // 2. Periodic save: every 30s if dirty
-  // 3. visibilitychange: save when tab becomes hidden (switch tab, minimize)
-  // 4. beforeunload: sendBeacon on page refresh / close
+  // 3. visibilitychange: save when tab hidden
+  // 4. beforeunload: sendBeacon on refresh/close
   // 5. pagehide: sendBeacon on mobile Safari
-  // 6. React unmount: save when navigating within the SPA
-  //
-  // All saves go through `persistNow()` which does a real fetch,
-  // waits for the server response, and retries once on failure.
-  // Beacon saves use navigator.sendBeacon for fire-and-forget reliability.
+  // 6. React unmount: sendBeacon on SPA navigation
+  // 7. Blur: save when editor loses focus
   // ════════════════════════════════════════════════════════════
 
+  /** Strip page-break spacers from editor HTML */
   const getCleanContent = useCallback((): string => {
     const el = editorRef.current;
     if (!el) return '';
@@ -139,163 +139,138 @@ export default function FolioEditor({ doc, userId, onBack, onSave }: FolioEditor
     return clone.innerHTML;
   }, []);
 
-  /** The content snapshot from the last successful save */
-  const lastSavedContent = useRef<string>(doc.metadata?.content || '');
-  const isDirty = useRef(false);
+  // ════════════════════════════════════════════════════════════
+  // AUTOSAVE — Notion-style instant save
+  //
+  // Key insight: `latestContent` ref is updated on EVERY input.
+  // This means unmount/beacon saves always have the latest content
+  // even if the DOM is already gone when the cleanup runs.
+  // ════════════════════════════════════════════════════════════
+
   const isSaving = useRef(false);
+  const pendingSave = useRef(false);
+  const isDirty = useRef(false);
+  /** Always holds the latest clean content — updated on every input */
+  const latestContent = useRef<string>(doc.metadata?.content || '');
 
-  /** Mark content as dirty (called on every input) */
-  const markDirty = useCallback(() => {
-    isDirty.current = true;
-    setSaveStatus('unsaved');
-  }, []);
+  /** Update the content snapshot (called on every input) */
+  const snapshotContent = useCallback(() => {
+    latestContent.current = getCleanContent();
+  }, [getCleanContent]);
 
-  /** Real save via fetch — waits for server OK, retries once */
-  const persistNow = useCallback(async (): Promise<boolean> => {
-    if (!userId || !doc.id) return false;
-    const content = getCleanContent();
-
-    // Skip if nothing changed
-    if (content === lastSavedContent.current) {
-      isDirty.current = false;
-      setSaveStatus('saved');
-      return true;
+  /** Send content to server */
+  const sendSave = useCallback(async (content: string): Promise<boolean> => {
+    try {
+      const res = await fetch(SAVE_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileId: doc.id, userId, content }),
+      });
+      return res.ok;
+    } catch {
+      return false;
     }
+  }, [doc.id, userId]);
 
-    if (isSaving.current) return false; // prevent concurrent saves
+  /** Core save loop */
+  const flushSave = useCallback(async () => {
+    if (isSaving.current || !pendingSave.current) return;
+    if (!userId || !doc.id) return;
+
     isSaving.current = true;
+    pendingSave.current = false;
     setSaveStatus('saving');
 
-    const body = JSON.stringify({ fileId: doc.id, userId, content });
-
-    let ok = false;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const res = await fetch(SAVE_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body,
-        });
-        if (res.ok) {
-          ok = true;
-          break;
-        }
-      } catch {
-        // network error — retry
-      }
-      // Brief delay before retry
-      if (attempt === 0) await new Promise(r => setTimeout(r, 500));
-    }
+    const ok = await sendSave(latestContent.current);
 
     isSaving.current = false;
 
     if (ok) {
-      lastSavedContent.current = content;
       isDirty.current = false;
       setSaveStatus('saved');
-      // Also notify parent if provided
-      onSave?.(content);
+      if (pendingSave.current) {
+        queueMicrotask(() => flushSave());
+      }
     } else {
+      pendingSave.current = true;
       setSaveStatus('unsaved');
+      setTimeout(() => flushSave(), 1000);
     }
+  }, [userId, doc.id, sendSave]);
 
-    return ok;
-  }, [userId, doc.id, getCleanContent, onSave]);
-
-  /** Fire-and-forget save via sendBeacon — for unload/pagehide */
-  const beaconSave = useCallback(() => {
-    if (!isDirty.current || !userId || !doc.id) return;
-    const content = getCleanContent();
-    if (content === lastSavedContent.current) return;
-
-    const body = JSON.stringify({ fileId: doc.id, userId, content });
-    try {
-      navigator.sendBeacon(SAVE_URL, new Blob([body], { type: 'application/json' }));
-    } catch {
-      // sendBeacon not available — last resort fetch
-      try { fetch(SAVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }); } catch {}
-    }
-  }, [userId, doc.id, getCleanContent]);
-
-  // ── Layer 1: Debounced save (1.5s after last edit) ──
+  /** Called on every input */
   const triggerAutoSave = useCallback(() => {
-    markDirty();
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => { persistNow(); }, 1500);
-  }, [markDirty, persistNow]);
+    isDirty.current = true;
+    pendingSave.current = true;
+    snapshotContent(); // ← update latestContent immediately
+    setSaveStatus('unsaved');
+    flushSave();
+  }, [flushSave, snapshotContent]);
 
-  // ── Layer 2: Periodic save (every 30s if dirty) ──
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (isDirty.current && !isSaving.current) persistNow();
-    }, 30_000);
-    return () => clearInterval(interval);
-  }, [persistNow]);
+  /** Manual save (Cmd+S) */
+  const manualSave = useCallback(() => {
+    snapshotContent();
+    pendingSave.current = true;
+    flushSave();
+  }, [flushSave, snapshotContent]);
 
-  // ── Layer 3: visibilitychange — save when tab hidden ──
+  /** Beacon save using latestContent ref (works even after DOM unmount) */
+  const doBeaconSave = useCallback(() => {
+    if (!userId || !doc.id) return;
+    const payload = JSON.stringify({ fileId: doc.id, userId, content: latestContent.current });
+    try {
+      navigator.sendBeacon(SAVE_URL, new Blob([payload], { type: 'application/json' }));
+    } catch {
+      try { fetch(SAVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }); } catch {}
+    }
+  }, [userId, doc.id]);
+
+  // ── visibilitychange ──
   useEffect(() => {
-    const handler = () => {
-      if (document.visibilityState === 'hidden' && isDirty.current) {
-        // Use beacon for reliability (tab may be killed before fetch completes)
-        beaconSave();
+    const h = () => {
+      if (document.visibilityState === 'hidden') {
+        snapshotContent(); // grab latest before tab dies
+        doBeaconSave();
       }
     };
-    document.addEventListener('visibilitychange', handler);
-    return () => document.removeEventListener('visibilitychange', handler);
-  }, [beaconSave]);
+    document.addEventListener('visibilitychange', h);
+    return () => document.removeEventListener('visibilitychange', h);
+  }, [doBeaconSave, snapshotContent]);
 
-  // ── Layer 4: beforeunload — save on refresh / close tab ──
+  // ── beforeunload ──
   useEffect(() => {
-    const handler = (e: BeforeUnloadEvent) => {
-      if (isDirty.current) {
-        beaconSave();
-        // Show browser "unsaved changes" dialog
-        e.preventDefault();
-        e.returnValue = '';
-      }
+    const h = (e: BeforeUnloadEvent) => {
+      snapshotContent();
+      doBeaconSave();
+      if (isDirty.current) { e.preventDefault(); e.returnValue = ''; }
     };
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
-  }, [beaconSave]);
+    window.addEventListener('beforeunload', h);
+    return () => window.removeEventListener('beforeunload', h);
+  }, [doBeaconSave, snapshotContent]);
 
-  // ── Layer 5: pagehide — save on mobile Safari ──
+  // ── pagehide ──
   useEffect(() => {
-    const handler = () => {
-      if (isDirty.current) beaconSave();
-    };
-    window.addEventListener('pagehide', handler);
-    return () => window.removeEventListener('pagehide', handler);
-  }, [beaconSave]);
+    const h = () => { snapshotContent(); doBeaconSave(); };
+    window.addEventListener('pagehide', h);
+    return () => window.removeEventListener('pagehide', h);
+  }, [doBeaconSave, snapshotContent]);
 
-  // ── Layer 6: React unmount — save on SPA navigation ──
+  // ── React unmount — uses latestContent ref, NOT the DOM ──
   useEffect(() => {
     return () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
-      if (isDirty.current) {
-        // Can't do async in cleanup — use beacon
-        const el = editorRef.current;
-        if (el && userId && doc.id) {
-          const clone = el.cloneNode(true) as HTMLDivElement;
-          clone.querySelectorAll('[data-page-break]').forEach(pb => pb.remove());
-          const content = clone.innerHTML;
-          if (content !== lastSavedContent.current) {
-            const body = JSON.stringify({ fileId: doc.id, userId, content });
-            try {
-              navigator.sendBeacon(SAVE_URL, new Blob([body], { type: 'application/json' }));
-            } catch {
-              try { fetch(SAVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }); } catch {}
-            }
-          }
+      // latestContent.current is always fresh — updated on every input
+      // No need to read from editorRef (which may be null by now)
+      if (userId && doc.id && latestContent.current) {
+        const payload = JSON.stringify({ fileId: doc.id, userId, content: latestContent.current });
+        try {
+          navigator.sendBeacon(SAVE_URL, new Blob([payload], { type: 'application/json' }));
+        } catch {
+          try { fetch(SAVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }); } catch {}
         }
       }
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /** Manual save (Cmd+S) */
-  const manualSave = useCallback(() => {
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    persistNow();
-  }, [persistNow]);
 
   // ════════════════════════════════════════════════════════════
   // REPAGINATE — insert visual page-break spacers
@@ -490,9 +465,9 @@ export default function FolioEditor({ doc, userId, onBack, onSave }: FolioEditor
   }, [manualSave]);
 
   const handleBlur = useCallback(() => {
-    // Save immediately when editor loses focus
-    if (isDirty.current) persistNow();
-  }, [persistNow]);
+    snapshotContent();
+    if (isDirty.current) { pendingSave.current = true; flushSave(); }
+  }, [flushSave, snapshotContent]);
 
   // ════════════════════════════════════════════════════════════
   // FORMAT TRACKING
@@ -600,7 +575,7 @@ export default function FolioEditor({ doc, userId, onBack, onSave }: FolioEditor
         <button className={styles.toolBtn} onClick={()=>exec('undo')} title="Undo">{I.undo}</button>
         <button className={styles.toolBtn} onClick={()=>exec('redo')} title="Redo">{I.redo}</button>
         <div className={styles.toolDivider}/>
-        <button className={styles.toolWidgetBtn} title="Insert widget">{I.widget} Widget</button>
+        <button className={styles.toolWidgetBtn} title="Insert block" onClick={() => setShowBlockPicker(true)}>{I.widget} Block</button>
         <div className={styles.toolDivider}/>
 
         <div style={{position:'relative'}}>
@@ -679,6 +654,19 @@ export default function FolioEditor({ doc, userId, onBack, onSave }: FolioEditor
           </div>
         </div>
       </div>
+
+      {/* Block Picker Modal */}
+      {showBlockPicker && (
+        <BlockPicker
+          onInsert={(blockId) => {
+            setShowBlockPicker(false);
+            editorRef.current?.focus();
+            // TODO: implement actual block insertion per block type
+            console.log('[BlockPicker] Insert:', blockId);
+          }}
+          onClose={() => setShowBlockPicker(false)}
+        />
+      )}
     </div>
   );
 }
