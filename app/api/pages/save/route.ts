@@ -7,6 +7,10 @@
  *   → Updates project_files.metadata.content via jsonb_set
  *   → Returns { ok: true, updatedAt }
  *
+ * Handles both regular fetch() and navigator.sendBeacon() requests.
+ * sendBeacon sends a Blob body — we read as raw text then parse JSON
+ * to avoid failures from truncated/empty payloads.
+ *
  * Optimized for frequent auto-save calls from the Folio editor.
  * Only touches metadata.content and metadata.word_count — no full row rewrite.
  */
@@ -45,7 +49,25 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    // ── Parse body safely — handles both fetch() and sendBeacon() ──
+    // sendBeacon sends a Blob; the body may arrive as text or be empty on edge cases.
+    let body: any;
+    try {
+      const rawText = await request.text();
+      if (!rawText || !rawText.trim()) {
+        return NextResponse.json(
+          { error: 'Empty request body' },
+          { status: 400 }
+        );
+      }
+      body = JSON.parse(rawText);
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid JSON in request body' },
+        { status: 400 }
+      );
+    }
+
     const { fileId, userId, content, wordCount } = body;
 
     if (!fileId || !userId) {

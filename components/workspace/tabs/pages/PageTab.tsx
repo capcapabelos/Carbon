@@ -412,6 +412,7 @@ export default function PageTab() {
           metadata: openDoc.metadata,
           pinned: openDoc.pinned,
         }}
+        userId={userId}
         onBack={() => setOpenDoc(null)}
         onSave={handleSaveContent}
       />
