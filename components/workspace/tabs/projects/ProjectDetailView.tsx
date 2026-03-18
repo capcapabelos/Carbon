@@ -139,7 +139,7 @@ function SidebarIcon({ type }: { type: string }) {
 
 /** Determine if a file type is clickable (navigable) */
 function isClickableType(type: string): boolean {
-  return ['folder', 'graph', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file'].includes(type);
+  return ['folder', 'graph', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page'].includes(type);
 }
 
 /** Check if a file extension is a parseable data file */
@@ -188,6 +188,7 @@ export default function ProjectDetailView({
   const [inlineCreate, setInlineCreate] = useState<{ type: string } | null>(null);
   const [inlineName, setInlineName] = useState('');
   const [inlineError, setInlineError] = useState('');
+  const [isInlineCreating, setIsInlineCreating] = useState(false);
   const inlineInputRef = useRef<HTMLInputElement>(null);
 
   // Context menu state
@@ -322,7 +323,7 @@ export default function ProjectDetailView({
 
   // ── Confirm inline creation ──
   const handleInlineConfirm = useCallback(async () => {
-    if (!inlineCreate || !inlineName.trim()) return;
+    if (!inlineCreate || !inlineName.trim() || isInlineCreating) return;
 
     const duplicate = files.some(f => f.name.toLowerCase() === inlineName.trim().toLowerCase());
     if (duplicate) {
@@ -330,6 +331,7 @@ export default function ProjectDetailView({
       return;
     }
 
+    setIsInlineCreating(true);
     try {
       const resp = await fetch('/api/projects', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -339,19 +341,37 @@ export default function ProjectDetailView({
         }),
       });
       if (!resp.ok) throw new Error('Failed');
+      const data = await resp.json();
       toast.success(`${inlineCreate.type.charAt(0).toUpperCase() + inlineCreate.type.slice(1)} created`);
+
+      // If page was created, navigate directly to the editor
+      if (inlineCreate.type === 'page' && data.file?.id) {
+        ws.navigateTo({
+          type: 'pages',
+          label: 'Pages',
+          deepState: {
+            pageFileId: data.file.id,
+            pageName: inlineName.trim(),
+            projectId: project.id,
+            projectName: project.name,
+          },
+        });
+      }
+
       setInlineCreate(null);
       setInlineName('');
       setInlineError('');
       fetchFiles(currentParentId);
     } catch { toast.error('Failed to create resource'); }
-  }, [inlineCreate, inlineName, files, userId, project.id, currentParentId, fetchFiles]);
+    finally { setIsInlineCreating(false); }
+  }, [inlineCreate, inlineName, isInlineCreating, files, userId, project.id, currentParentId, fetchFiles]);
 
   // ── Cancel inline creation ──
   const handleInlineCancel = useCallback(() => {
     setInlineCreate(null);
     setInlineName('');
     setInlineError('');
+    setIsInlineCreating(false);
   }, []);
 
   // ── Context menu handler ──
@@ -509,6 +529,21 @@ export default function ProjectDetailView({
           dashboardFileId: file.id,
           dashboardName: file.name,
           projectId: file.project_id,
+        },
+      });
+      return;
+    }
+
+    // ── Page → Pages app (Folio editor) ──
+    if (file.type === 'page') {
+      ws.navigateTo({
+        type: 'pages',
+        label: 'Pages',
+        deepState: {
+          pageFileId: file.id,
+          pageName: file.name,
+          projectId: file.project_id,
+          projectName: project.name,
         },
       });
       return;
@@ -916,7 +951,7 @@ export default function ProjectDetailView({
                                   value={inlineName}
                                   onChange={e => { setInlineName(e.target.value); setInlineError(''); }}
                                   onKeyDown={e => {
-                                    if (e.key === 'Enter' && inlineName.trim()) handleInlineConfirm();
+                                    if (e.key === 'Enter' && inlineName.trim() && !isInlineCreating) handleInlineConfirm();
                                     if (e.key === 'Escape') handleInlineCancel();
                                   }}
                                   placeholder={`New ${inlineCreate.type} name…`}
@@ -936,7 +971,7 @@ export default function ProjectDetailView({
                           <td></td>
                           <td>
                             <div className={styles.pdInlineActions}>
-                              <button className={styles.pdInlineConfirm} onClick={handleInlineConfirm} disabled={!inlineName.trim()}>Create</button>
+                              <button className={styles.pdInlineConfirm} onClick={handleInlineConfirm} disabled={!inlineName.trim() || isInlineCreating}>{isInlineCreating ? 'Creating…' : 'Create'}</button>
                               <button className={styles.pdInlineCancel} onClick={handleInlineCancel}>✕</button>
                             </div>
                           </td>

@@ -25,6 +25,7 @@
 import React, {
   useState, useCallback, useEffect, useRef, useMemo,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useUser } from '@clerk/nextjs';
 import { useWorkspace } from '../../WorkspaceShell';
 import styles from './dashboards.module.css';
@@ -1919,81 +1920,70 @@ export default function DashboardTab() {
       {showCreateModal && (
         <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowCreateModal(false); }}>
           <div className={styles.modal}>
-            <div className={styles.modalHeader}><h3 className={styles.modalTitle}>Create new dashboard</h3></div>
+            <div className={styles.modalHeader}>
+              <h3 className={styles.modalTitle}>Save</h3>
+              <button className={styles.modalCloseBtn} onClick={() => setShowCreateModal(false)}>✕</button>
+            </div>
             <div className={styles.modalBody}>
+              {/* File name */}
               <div className={styles.modalField}>
-                <label className={styles.modalLabel}>Dashboard name</label>
-                <input className={styles.modalInput} placeholder="My Dashboard" value={newName} onChange={e => setNewName(e.target.value)} autoFocus />
+                <label className={styles.modalLabel}>File name</label>
+                <div className={styles.saveNameRow}>
+                  <svg width={16} height={16} viewBox="0 0 18 18" fill="none" strokeWidth="1.3" style={{ flexShrink: 0 }}>
+                    <rect x="2" y="2" width="6" height="5" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
+                    <rect x="10" y="2" width="6" height="8" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
+                    <rect x="2" y="9" width="6" height="7" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
+                    <rect x="10" y="12" width="6" height="4" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
+                  </svg>
+                  <input className={styles.saveNameInput} placeholder="My Dashboard" value={newName} onChange={e => setNewName(e.target.value)} autoFocus onKeyDown={e => { if (e.key === 'Enter' && newName.trim() && newLocation) handleCreate(); }} />
+                  {newName.trim() && <svg width={18} height={18} viewBox="0 0 18 18" fill="none" style={{ flexShrink: 0 }}><circle cx="9" cy="9" r="8" fill="#238551" /><path d="M5.5 9.5l2 2 5-5" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+                </div>
               </div>
+              {/* Description */}
               <div className={styles.modalField}>
                 <label className={styles.modalLabel}>Description (optional)</label>
                 <textarea className={styles.modalTextarea} placeholder="What does this dashboard track?" value={newDesc} onChange={e => setNewDesc(e.target.value)} />
               </div>
+              {/* Location */}
               <div className={styles.modalField}>
-                <label className={styles.modalLabel}>Save location</label>
-                <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ws-text-tertiary)', lineHeight: 1.5 }}>
-                  Choose where this dashboard will be saved in your projects. It will appear as an item inside the selected folder.
-                </p>
-                {newLocation ? (
-                  <div style={{ border: '1px solid var(--ws-border)', borderRadius: 6, overflow: 'hidden' }}>
-                    {/* Path bar */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', background: 'var(--ws-bg-subtle)', borderBottom: '1px solid var(--ws-border-subtle)', fontSize: 12, color: 'var(--ws-text-tertiary)' }}>
-                      <svg width="12" height="12" viewBox="0 0 18 18" fill="#d4a82a"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
-                      <span>{newLocation.folderPath}/</span>
-                      <button onClick={() => setShowLocationPicker(true)} style={{ marginLeft: 'auto', border: 'none', background: 'none', color: '#2d72d2', fontSize: 11, fontWeight: 600, cursor: 'pointer', padding: 0 }}>Change</button>
-                    </div>
-                    {/* Item preview */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px' }}>
-                      <div style={{ width: 36, height: 36, borderRadius: 6, background: 'rgba(45,114,210,0.08)', border: '1px solid rgba(45,114,210,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" strokeWidth="1.3">
-                          <rect x="2" y="2" width="6" height="5" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
-                          <rect x="10" y="2" width="6" height="8" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
-                          <rect x="2" y="9" width="6" height="7" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
-                          <rect x="10" y="12" width="6" height="4" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
-                        </svg>
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {newName.trim() || 'Untitled Dashboard'}
-                        </div>
-                        <div style={{ fontSize: 11, color: 'var(--ws-text-quaternary)', marginTop: 2 }}>
-                          Dashboard · {newLocation.folderPath}/{newName.trim() || 'Untitled Dashboard'}
-                        </div>
-                      </div>
-                      <span style={{ fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 3, background: 'rgba(45,114,210,0.08)', color: '#2d72d2', flexShrink: 0 }}>dashboard</span>
-                    </div>
+                <label className={styles.modalLabel}>Location</label>
+                <div className={styles.saveLocationRow}>
+                  <div className={styles.saveLocationSelector} onClick={() => setShowLocationPicker(true)}>
+                    {newLocation ? (
+                      <>
+                        <svg width={16} height={16} viewBox="0 0 18 18" fill="#d4a82a" style={{ flexShrink: 0 }}><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
+                        <span className={styles.saveLocationText}>{newLocation.folderPath}</span>
+                      </>
+                    ) : (
+                      <span className={styles.saveLocationPlaceholder}>Select a location…</span>
+                    )}
+                    <svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ marginLeft: 'auto', flexShrink: 0 }}><path d="M3 4.5l3 3 3-3" /></svg>
                   </div>
-                ) : (
-                  <button onClick={() => setShowLocationPicker(true)} style={{
-                    width: '100%', padding: '14px', border: '1px dashed var(--ws-border)', borderRadius: 6,
-                    background: 'none', color: 'var(--ws-text-secondary)', fontSize: 13, cursor: 'pointer',
-                    fontFamily: 'inherit', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
-                  }}>
-                    <svg width="20" height="20" viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.3">
-                      <path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
-                      <path d="M7 9.5h4M9 7.5v4" />
-                    </svg>
-                    <span>Choose a project and folder</span>
+                  <button className={styles.saveBrowseBtn} onClick={() => setShowLocationPicker(true)}>
+                    Browse <svg width={10} height={10} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 4.5l3 3 3-3" /></svg>
                   </button>
-                )}
+                </div>
               </div>
             </div>
             <div className={styles.modalFooter}>
               <button className={styles.modalCancelBtn} onClick={() => { setShowCreateModal(false); setNewName(''); setNewDesc(''); setNewLocation(null); }}>Cancel</button>
-              <button className={styles.modalCreateBtn} onClick={handleCreate} disabled={!newName.trim() || !newLocation}>Create dashboard</button>
+              <button className={styles.modalCreateBtn} onClick={handleCreate} disabled={!newName.trim() || !newLocation}>Save</button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Location picker modal */}
-      {showLocationPicker && (
-        <ProjectLocationPicker
-          userId={userId}
-          title="Choose dashboard location"
-          onSelect={(loc) => { setNewLocation(loc); setShowLocationPicker(false); }}
-          onClose={() => setShowLocationPicker(false)}
-        />
+      {/* Location picker modal (portal for z-index) */}
+      {showLocationPicker && typeof document !== 'undefined' && createPortal(
+        <div style={{ position: 'fixed', inset: 0, zIndex: 400 }}>
+          <ProjectLocationPicker
+            userId={userId}
+            title="Choose dashboard location"
+            onSelect={(loc) => { setNewLocation(loc); setShowLocationPicker(false); }}
+            onClose={() => setShowLocationPicker(false)}
+          />
+        </div>,
+        document.body
       )}
     </div>
   );

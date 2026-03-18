@@ -1,6 +1,12 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/WorkspaceShell.tsx — v7.0
+// components/workspace/WorkspaceShell.tsx — v7.1
 // ═══════════════════════════════════════════════════════════════════
+//
+//  v7.1 changes:
+//   - Pages tab added ('pages' TabType)
+//   - New sidebar entry under Files with page/doc icon (#7c3aed)
+//   - openPages() helper + context method
+//   - Dynamic import for PageTab
 //
 //  v7.0 changes:
 //   - Applications modal (Palantir-style app launcher with categories,
@@ -88,6 +94,7 @@ const TwinTab           = dynamic(() => import('./tabs/twin/TwinTab'),          
 const StudioTab         = dynamic(() => import('./tabs/studio/StudioTab'),           { loading: () => <ViewLoader />, ssr: false });
 const DashboardTab      = dynamic(() => import('./tabs/dashboards/DashboardTab'),    { loading: () => <ViewLoader />, ssr: false });
 const SqlEditorTab      = dynamic(() => import('./tabs/editor/SqlEditorTab'),         { loading: () => <ViewLoader />, ssr: false });
+const PageTab           = dynamic(() => import('./tabs/pages/PageTab'),               { loading: () => <ViewLoader />, ssr: false });
 
 import GlobalSearchModal from './GlobalSearchModal';
 import ApplicationsModal, { type AppDefinition } from './tabs/applications/ApplicationsTab';
@@ -104,6 +111,7 @@ const APP_VIEW_MAP: Record<string, TabType> = {
   'dashboards': 'dashboards',
   'data-connection': 'integrations',
   'training-studio': 'studio',
+  'pages': 'pages',
 };
 
 // 3×3 grid icon matching the Palantir screenshot
@@ -171,7 +179,7 @@ export type TabType =
   | 'home' | 'object' | 'explorer' | 'graph'
   | 'analysis' | 'workflows' | 'integrations' | 'ai-studio'
   | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards'
-  | 'sql-editor';
+  | 'sql-editor' | 'pages';
 
 export interface WorkspaceTab {
   id: string;
@@ -193,7 +201,7 @@ export type RecentIconType =
   | 'folder' | 'file' | 'project' | 'dataset' | 'notebook'
   | 'source' | 'object' | 'link' | 'app' | 'graph'
   | 'workflow' | 'search' | 'settings' | 'model' | 'twin'
-  | 'studio' | 'object_type' | 'dashboard';
+  | 'studio' | 'object_type' | 'dashboard' | 'page';
 
 export interface RecentItem {
   key: string;
@@ -231,6 +239,7 @@ interface WorkspaceContextType {
   openTwin: () => void;
   openStudio: () => void;
   openDashboards: () => void;
+  openPages: () => void;
   activePanel: PanelType;
   setActivePanel: (panel: PanelType) => void;
   togglePanel: (panel: NonNullable<PanelType>) => void;
@@ -302,6 +311,7 @@ const C: Record<string, string> = {
   twin: '#c82d2d',
   studio: '#a78bfa',
   dashboards: '#2d72d2',
+  pages: '#7c3aed',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -311,6 +321,7 @@ const VIEW_ICONS: Record<TabType, any> = {
   studio: Brain,
   dashboards: Layers,
   'sql-editor': Layers,
+  pages: Layers,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -322,6 +333,7 @@ const VIEW_LABELS: Record<TabType, string> = {
   studio: 'Training Studio',
   dashboards: 'Dashboards',
   'sql-editor': 'SQL Editor',
+  pages: 'Pages',
 };
 
 // ============================================================================
@@ -477,6 +489,7 @@ function RecentItemIcon({ iconType, color, size = 14 }: { iconType: RecentIconTy
   if (iconType === 'twin') return <img src="/icons/twin.png" alt="Twin" width={size} height={size} style={{ objectFit: 'contain' }} draggable={false} />;
   if (iconType === 'studio') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.4"><path d="M9 2l6 3.5v7L9 16l-6-3.5v-7L9 2z" /><path d="M3 5.5L9 9l6-3.5" /><path d="M9 16V9" /></svg>;
   if (iconType === 'dashboard') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.3"><rect x="2" y="2" width="6" height="4" rx="1" /><rect x="10" y="2" width="6" height="7" rx="1" /><rect x="2" y="8" width="6" height="8" rx="1" /><rect x="10" y="11" width="6" height="5" rx="1" /></svg>;
+  if (iconType === 'page') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>;
   return <Box size={size} style={{ color }} />;
 }
 
@@ -488,6 +501,7 @@ const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
   twin: '#c82d2d',
   studio: '#a78bfa', object_type: '#2d72d2',
   dashboard: '#2d72d2',
+  page: '#7c3aed',
 };
 
 function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
@@ -613,6 +627,7 @@ function ToolRail({
   onOpenFiles, onOpenModel, onOpenHome,
   onOpenGraph, onOpenWorkflows, onOpenIntegrations,
   onOpenTwin, onOpenStudio, onOpenDashboards, onOpenSqlEditor,
+  onOpenPages,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
   onOpenAppsModal, onOpenApp,
   onToggleFavorite,
@@ -631,6 +646,7 @@ function ToolRail({
   onOpenStudio: () => void;
   onOpenDashboards: () => void;
   onOpenSqlEditor: () => void;
+  onOpenPages: () => void;
   onToggleRecents: () => void;
   onOpenGlobalSearch: () => void;
   onOpenAskCiro: () => void;
@@ -650,6 +666,7 @@ function ToolRail({
     'dashboards': onOpenDashboards,
     'data-connection': onOpenIntegrations,
     'training-studio': onOpenStudio,
+    'pages': onOpenPages,
   };
 
   // Map app id → viewType for active detection
@@ -661,6 +678,7 @@ function ToolRail({
     'dashboards': 'dashboards',
     'data-connection': 'integrations',
     'training-studio': 'studio',
+    'pages': 'pages',
   };
 
   // Determine which apps to show in sidebar: favorited OR currently active
@@ -679,6 +697,7 @@ function ToolRail({
     'dashboards': <DashboardsIcon size={20} />,
     'data-connection': <DataConnectionIcon size={22} />,
     'training-studio': <StudioIcon size={22} />,
+    'pages': <svg width={18} height={18} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>,
   };
 
   const Btn = ({ icon: Icon, label, active, color, onClick, badge, customIcon }: { icon?: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; customIcon?: React.ReactNode }) => {
@@ -839,6 +858,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     { id: 'dashboards', name: 'Dashboards', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <DashboardsIcon size={18} />, color: C.dashboards, viewType: 'dashboards' },
     { id: 'data-connection', name: 'Data Connection', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <DataConnectionIcon size={18} />, color: C.integrations, viewType: 'integrations' },
     { id: 'training-studio', name: 'Training Studio', description: 'Train, fine-tune, and evaluate machine learning models.', category: 'AI / ML', icon: <StudioIcon size={18} />, color: C.studio, viewType: 'studio' },
+    { id: 'pages', name: 'Page', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <svg width={18} height={18} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>, color: C.pages, viewType: 'pages' },
   ], []);
 
   // handleOpenApp defined after navigateTo
@@ -948,6 +968,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openStudio       = useCallback(() => navigateTo({ id: 'studio', type: 'studio', label: 'Training Studio' }), [navigateTo]);
   const openDashboards   = useCallback(() => navigateTo({ id: 'dashboards', type: 'dashboards', label: 'Dashboards' }), [navigateTo]);
   const openSqlEditor    = useCallback(() => navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' }), [navigateTo]);
+  const openPages        = useCallback(() => navigateTo({ id: 'pages', type: 'pages', label: 'Pages' }), [navigateTo]);
   const openHome = useCallback(() => {
   setCurrentView({ ...HOME_VIEW });
   setActivePanel(null);
@@ -991,14 +1012,14 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   const value = useMemo<WorkspaceContextType>(() => ({
     currentView, navigateTo, trackRecent, recents,
-    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards,
+    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages,
     activePanel, setActivePanel, togglePanel, railExpanded, setRailExpanded,
     openTab: navigateTo, tabs: [currentView], activeTabId: currentView.id,
     setActiveTab: () => {}, closeTab: () => openHome(),
     closeOtherTabs: () => {}, closeAllTabs: () => openHome(),
     pinTab: () => {}, unpinTab: () => {},
     updateTab: (id: string, u: Partial<WorkspaceTab>) => { setCurrentView(prev => prev.id === id ? { ...prev, ...u } : prev); },
-  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, activePanel, togglePanel, railExpanded, openHome]);
+  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, activePanel, togglePanel, railExpanded, openHome]);
 
   const hasPanel = activePanel !== null;
 
@@ -1006,7 +1027,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenSqlEditor={openSqlEditor} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenSqlEditor={openSqlEditor} onOpenPages={openPages} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
         <div style={{ marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? PANEL_W : 0 }}>
           <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
@@ -1022,6 +1043,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'studio'       && <StudioTab />}
             {currentView.type === 'dashboards'   && <DashboardTab />}
             {currentView.type === 'sql-editor'   && <SqlEditorTab />}
+            {currentView.type === 'pages'        && <PageTab />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>
                 <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Brain size={28} style={{ color: C['ai-studio'] }} /></div>

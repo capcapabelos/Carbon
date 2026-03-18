@@ -18,7 +18,7 @@ import styles from './projects.module.css';
 // ============================================================================
 
 export interface NewItemAction {
-  type: 'folder' | 'file' | 'link' | 'dataset' | 'notebook' | 'upload' | 'object_type';
+  type: 'folder' | 'file' | 'link' | 'dataset' | 'notebook' | 'upload' | 'object_type' | 'page';
   name?: string;
   url?: string;
 }
@@ -42,7 +42,7 @@ const CATEGORIES = [
 
 interface DropdownItem {
   id: string;
-  icon: 'folder' | 'link' | 'upload' | 'dataset' | 'notebook' | 'object_type';
+  icon: 'folder' | 'link' | 'upload' | 'dataset' | 'notebook' | 'object_type' | 'page';
   name: string;
   desc: string;
   category: string[];
@@ -55,6 +55,12 @@ const ITEMS: DropdownItem[] = [
     desc: 'Organize your resources into folders.',
     category: ['all', 'data', 'app', 'models', 'automation'],
     action: 'folder',
+  },
+  {
+    id: 'page', icon: 'page', name: 'Page',
+    desc: 'Create a rich-text document with embedded charts, tables, and data widgets.',
+    category: ['all', 'app'],
+    action: 'page',
   },
   {
     id: 'link', icon: 'link', name: 'Web link',
@@ -135,6 +141,14 @@ function ItemIcon({ type }: { type: string }) {
           <rect x="4" y="2" width="10" height="14" rx="1.5" />
           <path d="M7 5h4M7 8h4M7 11h2" />
           <path d="M2 5h2M2 9h2M2 13h2" />
+        </svg>
+      );
+    case 'page':
+      return (
+        <svg className={styles.newDropdownItemIcon} viewBox="0 0 18 18" fill="none" stroke="#7c3aed" strokeWidth="1.5">
+          <path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" />
+          <path d="M11 2v4h3.5" />
+          <path d="M7 9h4M7 12h2" />
         </svg>
       );
     default:

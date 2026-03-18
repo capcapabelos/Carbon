@@ -201,10 +201,12 @@
    CREATE DASHBOARD MODAL
    ============================================================================ */
 .modalOverlay { position:fixed; inset:0; background:var(--ws-overlay); display:flex; align-items:center; justify-content:center; z-index:200; }
-.modal { background:var(--ws-bg-elevated); border-radius:6px; width:560px; max-width:90vw; box-shadow:0 8px 32px var(--ws-shadow-heavy); overflow:hidden; }
-.modalHeader { padding:18px 24px; border-bottom:1px solid var(--ws-border-subtle); }
+.modal { background:var(--ws-bg-elevated); border-radius:6px; width:560px; max-width:90vw; box-shadow:0 8px 32px var(--ws-shadow-heavy); overflow:visible; }
+.modalHeader { display:flex; align-items:center; justify-content:space-between; padding:18px 24px; border-bottom:1px solid var(--ws-border-subtle); }
 .modalTitle { font-size:16px; font-weight:600; color:var(--ws-text); margin:0; }
-.modalBody { padding:20px 24px; display:flex; flex-direction:column; gap:16px; }
+.modalCloseBtn { width:28px; height:28px; border:none; background:none; color:var(--ws-text-tertiary); cursor:pointer; border-radius:4px; display:flex; align-items:center; justify-content:center; font-size:16px; }
+.modalCloseBtn:hover { background:var(--ws-bg-hover); color:var(--ws-text); }
+.modalBody { padding:20px 24px; display:flex; flex-direction:column; gap:16px; overflow:visible; }
 .modalField { display:flex; flex-direction:column; gap:5px; }
 .modalLabel { font-size:12px; font-weight:600; color:var(--ws-text-secondary); text-transform:uppercase; letter-spacing:.3px; }
 .modalInput { padding:8px 12px; border:1px solid var(--ws-border); border-radius:3px; font-size:14px; color:var(--ws-text); font-family:inherit; background:var(--ws-input-bg); }
@@ -316,3 +318,18 @@
 
 /* Config panel hint (when no widget selected) */
 .configPanelHint { width:200px; border-left:1px solid var(--ws-border-strong); background:var(--ws-bg-elevated); display:flex; align-items:center; justify-content:center; flex-shrink:0; padding:20px; text-align:center; }
+
+/* ============================================================================
+   UNIFIED SAVE MODAL STYLES (shared pattern with PageTab)
+   ============================================================================ */
+.saveNameRow { display:flex; align-items:center; gap:8px; padding:8px 12px; border:2px solid #2d72d2; border-radius:3px; background:var(--ws-input-bg); }
+.saveNameRow:focus-within { border-color:#2d72d2; box-shadow:0 0 0 1px #2d72d2; }
+.saveNameInput { flex:1; border:none; outline:none; font-size:14px; color:var(--ws-text); font-family:inherit; background:transparent; min-width:0; }
+.saveNameInput::placeholder { color:var(--ws-text-tertiary); }
+.saveLocationRow { display:flex; align-items:center; gap:8px; position:relative; min-width:0; }
+.saveLocationSelector { flex:1; min-width:0; display:flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid var(--ws-border); border-radius:3px; background:var(--ws-input-bg); cursor:pointer; min-height:36px; transition:border-color .15s; overflow:hidden; }
+.saveLocationSelector:hover { border-color:var(--ws-border-strong); }
+.saveLocationText { font-size:14px; color:var(--ws-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1; }
+.saveLocationPlaceholder { font-size:14px; color:var(--ws-text-tertiary); }
+.saveBrowseBtn { padding:8px 14px; border-radius:3px; border:1px solid var(--ws-border); background:var(--ws-bg-elevated); color:var(--ws-text-secondary); font-size:13px; font-weight:500; cursor:pointer; font-family:inherit; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; flex-shrink:0; transition:all .15s; }
+.saveBrowseBtn:hover { background:var(--ws-bg-hover); color:var(--ws-text); }

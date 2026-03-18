@@ -1,0 +1,616 @@
+// components/workspace/tabs/pages/PageTab.tsx — v3.0
+/**
+ * Page Tab — Palantir Foundry Notepad Home
+ *
+ * "New document" opens a Palantir-style Save modal:
+ *   - File name (pre-filled with timestamp)
+ *   - Location (auto-assigned to first available folder/project)
+ *   - Dropdown: "Recent locations" list (folders + projects)
+ *   - Browse: opens full ProjectLocationPicker
+ *
+ * Creates project_files row with type='page'.
+ */
+
+'use client';
+
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { toast } from 'sonner';
+import { useUser } from '@clerk/nextjs';
+import { useWorkspace } from '../../WorkspaceShell';
+import ProjectLocationPicker, { type LocationSelection } from '../projects/ProjectLocationPicker';
+import { FolioEditor } from './folio';
+import styles from './pages.module.css';
+
+// ============================================================================
+// TYPES
+// ============================================================================
+
+interface PageDocument {
+  id: string;
+  project_id: string;
+  user_id: string;
+  parent_id: string | null;
+  name: string;
+  type: 'page';
+  size_bytes: number;
+  tags: string[];
+  metadata: Record<string, any>;
+  pinned: boolean;
+  created_at: string;
+  updated_at: string;
+  project_name?: string;
+  author_name?: string;
+}
+
+type FilterTab = 'recents' | 'created-by-me' | 'favorites' | 'all';
+
+/** A recent location entry — folder or project root */
+interface RecentLocation {
+  projectId: string;
+  projectName: string;
+  folderId: string | null;
+  folderName: string;
+  folderPath: string;
+  icon: 'folder' | 'project';
+}
+
+// ============================================================================
+// SESSION / LOCAL PERSISTENCE
+// ============================================================================
+
+const PG_SESSION_KEY = 'pages_tab_nav';
+const RECENT_LOCS_KEY = 'pages_recent_locations';
+
+function savePageNav(f: FilterTab) { try { sessionStorage.setItem(PG_SESSION_KEY, JSON.stringify({ filterTab: f })); } catch {} }
+function restorePageNav(): FilterTab { try { const r = sessionStorage.getItem(PG_SESSION_KEY); if (r) { const p = JSON.parse(r); if (p?.filterTab) return p.filterTab; } } catch {} return 'recents'; }
+
+function loadRecentLocations(): RecentLocation[] {
+  try { const r = localStorage.getItem(RECENT_LOCS_KEY); if (r) return JSON.parse(r); } catch {} return [];
+}
+function saveRecentLocations(locs: RecentLocation[]) {
+  try { localStorage.setItem(RECENT_LOCS_KEY, JSON.stringify(locs.slice(0, 10))); } catch {}
+}
+function pushRecentLocation(loc: RecentLocation) {
+  const existing = loadRecentLocations();
+  const key = `${loc.projectId}::${loc.folderId || 'root'}`;
+  const filtered = existing.filter(l => `${l.projectId}::${l.folderId || 'root'}` !== key);
+  saveRecentLocations([loc, ...filtered]);
+}
+
+// ============================================================================
+// ICONS
+// ============================================================================
+
+function PageDocIcon({ size = 18, style }: { size?: number; style?: React.CSSProperties }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" style={style}>
+      <path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" />
+      <path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" />
+    </svg>
+  );
+}
+
+function FolderIcon16() {
+  return <svg width={16} height={16} viewBox="0 0 18 18" fill="#d4a82a" style={{ flexShrink: 0 }}><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
+}
+
+function ProjectIcon16() {
+  return <svg width={16} height={16} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0 }}><rect x="3" y="3" width="12" height="12" rx="2" /><path d="M3 7h12" /></svg>;
+}
+
+// ============================================================================
+// REFERENCE EXAMPLES
+// ============================================================================
+
+const EXAMPLE_TEMPLATES = [
+  { id: 'tpl-1', title: 'Create a Page Template for dynamic table row generation', desc: 'Create dynamic documents using Page Templates and automatic table row generators.' },
+  { id: 'tpl-2', title: 'Dynamically generate sections with Page Templates', desc: 'Dynamically create content for each object in a set using section generators.' },
+  { id: 'tpl-3', title: 'Embed object data in a Page Template', desc: 'Integrate Page content with the Ontology by embedding object cards and property values.' },
+  { id: 'tpl-4', title: 'Format and design documents in Page', desc: 'Learn basic formatting and layout options for the collaborative rich-text editor.' },
+];
+
+// ============================================================================
+// COMPONENT
+// ============================================================================
+
+export default function PageTab() {
+  const { user, isLoaded } = useUser();
+  const userId = user?.id || '';
+  const { trackRecent, currentView } = useWorkspace();
+
+  const [filterTab, setFilterTab] = useState<FilterTab>(restorePageNav());
+  const [documents, setDocuments] = useState<PageDocument[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Save modal state
+  const [showSaveModal, setShowSaveModal] = useState(false);
+  const [newDocName, setNewDocName] = useState('');
+  const [selectedLocation, setSelectedLocation] = useState<RecentLocation | null>(null);
+  const [recentLocations, setRecentLocations] = useState<RecentLocation[]>([]);
+  const [showLocDropdown, setShowLocDropdown] = useState(false);
+  const [showLocationPicker, setShowLocationPicker] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
+  const locDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Open doc / context menu
+  const [openDoc, setOpenDoc] = useState<PageDocument | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; doc: PageDocument } | null>(null);
+
+  // ── Handle deepState: open doc directly from ProjectDetailView ──
+  const deepStateConsumed = useRef(false);
+  useEffect(() => {
+    const ds = (currentView as any)?.deepState;
+    if (ds?.pageFileId && !deepStateConsumed.current && userId) {
+      deepStateConsumed.current = true;
+      // Fetch the full file content from DB before opening
+      (async () => {
+        let metadata: Record<string, any> = {};
+        try {
+          const res = await fetch(`/api/pages/save?fileId=${ds.pageFileId}&userId=${userId}`);
+          if (res.ok) {
+            const data = await res.json();
+            metadata = data.file?.metadata || {};
+          }
+        } catch {}
+        setOpenDoc({
+          id: ds.pageFileId,
+          project_id: ds.projectId || '',
+          user_id: userId,
+          parent_id: null,
+          name: ds.pageName || 'Untitled',
+          type: 'page',
+          size_bytes: 0,
+          tags: [],
+          metadata,
+          pinned: false,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          project_name: ds.projectName,
+        });
+      })();
+    }
+  }, [currentView, userId]);
+
+  useEffect(() => { savePageNav(filterTab); }, [filterTab]);
+
+  // ── Build available locations (projects + root folders only — lightweight) ──
+  const buildAvailableLocations = useCallback(async (): Promise<RecentLocation[]> => {
+    if (!userId) return [];
+    try {
+      const projRes = await fetch(`/api/projects?userId=${userId}`);
+      if (!projRes.ok) return [];
+      const projects = (await projRes.json()).projects || [];
+      const locs: RecentLocation[] = [];
+
+      // Fetch root folders for each project (parallel, fast)
+      await Promise.all(projects.map(async (p: any) => {
+        try {
+          const fRes = await fetch(`/api/projects?userId=${userId}&projectId=${p.id}`);
+          if (!fRes.ok) return;
+          const folders = ((await fRes.json()).files || []).filter((f: any) => f.type === 'folder' && f.trash_status !== 'trashed');
+          for (const f of folders) {
+            locs.push({
+              projectId: p.id, projectName: p.name,
+              folderId: f.id, folderName: f.name,
+              folderPath: `/${p.name}/${f.name}`,
+              icon: 'folder',
+            });
+          }
+        } catch {}
+        // Project root
+        locs.push({
+          projectId: p.id, projectName: p.name,
+          folderId: null, folderName: p.name,
+          folderPath: `/${p.name}`,
+          icon: 'project',
+        });
+      }));
+      return locs;
+    } catch { return []; }
+  }, [userId]);
+
+  // ── Fetch documents ──
+  const fetchDocuments = useCallback(async () => {
+    if (!userId) return;
+    setIsLoading(true);
+    try {
+      const projRes = await fetch(`/api/projects?userId=${userId}`);
+      if (!projRes.ok) { setDocuments([]); setIsLoading(false); return; }
+      const projData = await projRes.json();
+      const allPages: PageDocument[] = [];
+      for (const proj of (projData.projects || [])) {
+        try {
+          const filesRes = await fetch(`/api/projects?userId=${userId}&projectId=${proj.id}`);
+          if (!filesRes.ok) continue;
+          const filesData = await filesRes.json();
+          const pages = (filesData.files || [])
+            .filter((f: any) => f.type === 'page' && f.trash_status !== 'trashed')
+            .map((f: any) => ({ ...f, project_name: proj.name, author_name: user?.fullName || user?.username || 'You' }));
+          allPages.push(...pages);
+        } catch {}
+      }
+      setDocuments(allPages);
+    } catch {} finally { setIsLoading(false); }
+  }, [userId, user]);
+
+  useEffect(() => { if (isLoaded && userId) fetchDocuments(); }, [isLoaded, userId, fetchDocuments]);
+
+  // ── Open Save modal — load locations & set default ──
+  const openSaveModal = useCallback(async () => {
+    const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    setNewDocName(`New Document - ${ts}`);
+    setIsCreating(false);
+    setShowLocDropdown(false);
+    setShowSaveModal(true);
+
+    // Load persisted recents
+    const persisted = loadRecentLocations();
+
+    // Build all available locations
+    const allLocs = await buildAvailableLocations();
+
+    // Merge: persisted first (in order), then rest
+    const seen = new Set<string>();
+    const merged: RecentLocation[] = [];
+    for (const loc of [...persisted, ...allLocs]) {
+      const key = `${loc.projectId}::${loc.folderId || 'root'}`;
+      if (!seen.has(key)) { seen.add(key); merged.push(loc); }
+    }
+    setRecentLocations(merged);
+
+    // Auto-select: first persisted, or first available
+    const defaultLoc = merged[0] || null;
+    setSelectedLocation(defaultLoc);
+  }, [buildAvailableLocations]);
+
+  // ── Create page ──
+  const handleCreate = useCallback(async () => {
+    if (!newDocName.trim() || !selectedLocation || !userId || isCreating) return;
+    setIsCreating(true);
+    try {
+      const res = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          projectId: selectedLocation.projectId,
+          parentId: selectedLocation.folderId,
+          name: newDocName.trim(),
+          fileType: 'page',
+          metadata: { content: '', word_count: 0 },
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        toast.success('Document created');
+        // Persist location as recent
+        pushRecentLocation(selectedLocation);
+        setShowSaveModal(false);
+        trackRecent({
+          key: `page:${data.file?.id || Date.now()}`, iconType: 'page', label: newDocName.trim(),
+          path: `Pages > ${selectedLocation.folderPath}`,
+          nav: { viewType: 'pages', viewLabel: 'Pages' },
+        });
+        fetchDocuments();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        toast.error(err.error || 'Failed to create document');
+      }
+    } catch { toast.error('Failed to create document'); }
+    finally { setIsCreating(false); }
+  }, [newDocName, selectedLocation, userId, isCreating, fetchDocuments, trackRecent]);
+
+  // ── Delete / Duplicate / Open ──
+  const handleDelete = useCallback(async (doc: PageDocument) => {
+    if (!confirm(`Delete "${doc.name}"?`)) return;
+    try {
+      const res = await fetch('/api/projects', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: doc.id, type: 'file', userId }) });
+      if (res.ok) { toast.success('Moved to trash'); fetchDocuments(); } else toast.error('Failed');
+    } catch { toast.error('Failed'); }
+    setCtxMenu(null);
+  }, [userId, fetchDocuments]);
+
+  const handleDuplicate = useCallback(async (doc: PageDocument) => {
+    try {
+      const res = await fetch('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'create_file', projectId: doc.project_id, userId, parentId: doc.parent_id, name: `${doc.name} (copy)`, fileType: 'page', metadata: { ...(doc.metadata || {}) } }) });
+      if (res.ok) { toast.success('Duplicated'); fetchDocuments(); }
+    } catch { toast.error('Failed'); }
+    setCtxMenu(null);
+  }, [userId, fetchDocuments]);
+
+  // ── Fetch full page content from DB ──
+  const fetchPageContent = useCallback(async (fileId: string): Promise<Record<string, any>> => {
+    try {
+      // Use the projects API to get the file with its metadata
+      const res = await fetch(`/api/pages/save?fileId=${fileId}&userId=${userId}`);
+      if (res.ok) {
+        const data = await res.json();
+        return data.file?.metadata || {};
+      }
+      // Fallback: search in all projects
+      for (const doc of documents) {
+        if (doc.id === fileId) return doc.metadata || {};
+      }
+    } catch {}
+    return {};
+  }, [userId, documents]);
+
+  const handleOpenDoc = useCallback(async (doc: PageDocument) => {
+    // If metadata.content is missing, try to get it from the listing data
+    let metadata = doc.metadata || {};
+    if (!metadata.content && doc.id) {
+      metadata = await fetchPageContent(doc.id);
+    }
+    setOpenDoc({ ...doc, metadata });
+    trackRecent({ key: `page:${doc.id}`, iconType: 'page', label: doc.name, path: `Pages > ${doc.project_name || ''} > ${doc.name}`, nav: { viewType: 'pages', viewLabel: doc.name } });
+  }, [trackRecent, fetchPageContent]);
+
+  // ── Location picker → convert to RecentLocation ──
+  const handleBrowseSelect = useCallback((loc: LocationSelection) => {
+    const rl: RecentLocation = {
+      projectId: loc.projectId, projectName: loc.projectName,
+      folderId: loc.folderId, folderName: loc.folderPath.split('/').filter(Boolean).pop() || loc.projectName,
+      folderPath: loc.folderPath, icon: loc.folderId ? 'folder' : 'project',
+    };
+    setSelectedLocation(rl);
+    setShowLocationPicker(false);
+    // Add to recents
+    pushRecentLocation(rl);
+    setRecentLocations(prev => {
+      const key = `${rl.projectId}::${rl.folderId || 'root'}`;
+      return [rl, ...prev.filter(l => `${l.projectId}::${l.folderId || 'root'}` !== key)];
+    });
+  }, []);
+
+  // ── Close handlers ──
+  useEffect(() => { if (!ctxMenu) return; const h = () => setCtxMenu(null); document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, [ctxMenu]);
+  useEffect(() => {
+    if (!showLocDropdown) return;
+    const h = (e: MouseEvent) => { if (locDropdownRef.current && !locDropdownRef.current.contains(e.target as Node)) setShowLocDropdown(false); };
+    const t = setTimeout(() => document.addEventListener('mousedown', h), 10);
+    return () => { clearTimeout(t); document.removeEventListener('mousedown', h); };
+  }, [showLocDropdown]);
+
+  // ── Filter & search ──
+  const filtered = documents
+    .filter(doc => {
+      if (searchQuery && !doc.name.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+      switch (filterTab) { case 'created-by-me': return doc.user_id === userId; case 'favorites': return doc.pinned; default: return true; }
+    })
+    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+
+  // ── Save content via dedicated lightweight endpoint ──
+  const handleSaveContent = useCallback(async (content: string) => {
+    if (!openDoc) return;
+    try {
+      await fetch('/api/pages/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileId: openDoc.id,
+          userId,
+          content,
+        }),
+      });
+    } catch (err) {
+      console.error('[PageTab] Save error:', err);
+    }
+  }, [openDoc, userId]);
+
+  // ══════════════════════════════════════════════════════════════════
+  // OPEN DOCUMENT → FolioEditor
+  // ══════════════════════════════════════════════════════════════════
+  if (openDoc) {
+    return (
+      <FolioEditor
+        doc={{
+          id: openDoc.id,
+          name: openDoc.name,
+          project_name: openDoc.project_name,
+          metadata: openDoc.metadata,
+          pinned: openDoc.pinned,
+        }}
+        onBack={() => setOpenDoc(null)}
+        onSave={handleSaveContent}
+      />
+    );
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // HOME VIEW
+  // ══════════════════════════════════════════════════════════════════
+  return (
+    <div className={styles.container}>
+      {/* ── Top bar ── */}
+      <div className={styles.topBar}>
+        <PageDocIcon size={22} style={{ color: '#7c3aed' }} />
+        <span className={styles.topBarTitle}>Page</span>
+        <div className={styles.topBarSearch}>
+          <svg className={styles.topBarSearchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
+          <input className={styles.topBarSearchInput} placeholder="Search documents" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
+        </div>
+        <div className={styles.topBarActions}>
+          <button className={styles.newDocBtn} onClick={openSaveModal}>+ New document</button>
+          <button className={styles.helpBtn} title="Help">?</button>
+        </div>
+      </div>
+
+      {/* ── Hero cards ── */}
+      <div className={styles.heroSection}>
+        <div className={styles.heroCards}>
+          <div className={styles.heroCard} onClick={openSaveModal}>
+            <div className={styles.heroCardIcon} style={{ background: 'rgba(124,58,237,0.1)' }}><PageDocIcon size={18} style={{ color: '#7c3aed' }} /></div>
+            <span className={styles.heroCardTitle}>Document</span>
+            <span className={styles.heroCardDesc}>Create a rich-text document that integrates and embeds content from other applications.</span>
+          </div>
+          <div className={styles.heroCard}>
+            <div className={styles.heroCardIcon} style={{ background: 'rgba(13,128,80,0.1)' }}><svg width={18} height={18} viewBox="0 0 18 18" fill="none" stroke="#0d8050" strokeWidth="1.5"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M6 5.5h6M6 8h6M6 10.5h4" /></svg></div>
+            <span className={styles.heroCardTitle}>Document template</span>
+            <span className={styles.heroCardDesc}>Create a blueprint to automatically populate a document with data tailored to the specific use case.</span>
+          </div>
+          <div className={styles.heroCard}>
+            <div className={styles.heroCardIcon} style={{ background: 'rgba(45,114,210,0.1)' }}><svg width={18} height={18} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.5"><circle cx="9" cy="9" r="7" /><path d="M9 5v4l3 2" /></svg></div>
+            <span className={styles.heroCardTitle}>From template</span>
+            <span className={styles.heroCardDesc}>Generate a new document on demand based on given selected objects.</span>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Filter tabs ── */}
+      <div className={styles.filterBar}>
+        <span className={styles.filterLabel}>View</span>
+        {(['recents', 'created-by-me', 'favorites', 'all'] as FilterTab[]).map(tab => (
+          <button key={tab} className={`${styles.filterBtn} ${filterTab === tab ? styles.filterBtnActive : ''}`} onClick={() => setFilterTab(tab)}>
+            {tab === 'recents' ? 'Recents' : tab === 'created-by-me' ? 'Created by me' : tab === 'favorites' ? 'Favorites' : 'All'}
+          </button>
+        ))}
+      </div>
+
+      {/* ── Documents table ── */}
+      <div className={styles.docsSection}>
+        <div className={styles.docsTable}>
+          <div className={styles.docsHead}>
+            <span className={styles.docsHeadCell}>Resource</span>
+            <span className={styles.docsHeadCell}>Type</span>
+            <span className={styles.docsHeadCell}>Author</span>
+            <span className={styles.docsHeadCell}>Last modified</span>
+          </div>
+          {isLoading ? (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 48, gap: 10, color: 'var(--ws-text-secondary)' }}><div className={styles.spinner} /> Loading…</div>
+          ) : filtered.length === 0 ? (
+            <div className={styles.docsEmpty}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, padding: '20px 0' }}>
+                <div style={{ width: 56, height: 56, borderRadius: 14, background: 'rgba(124,58,237,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><PageDocIcon size={28} style={{ color: 'var(--ws-text-quaternary)' }} /></div>
+                {filterTab === 'favorites' ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No favorited documents</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Star a document to add it to your favorites.</span></>) : searchQuery ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No results found</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Try a different search term.</span></>) : (<><span style={{ fontSize: 15, fontWeight: 600 }}>No documents yet</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, textAlign: 'center', lineHeight: 1.5 }}>Create your first document to start writing reports and collaborating.</span><button className={styles.newDocBtn} style={{ marginTop: 4 }} onClick={openSaveModal}>+ New document</button></>)}
+              </div>
+            </div>
+          ) : filtered.map(doc => (
+            <div key={doc.id} className={styles.docsRow} onClick={() => handleOpenDoc(doc)} onContextMenu={e => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, doc }); }}>
+              <div className={styles.docsName}>
+                <PageDocIcon size={18} style={{ color: '#7c3aed' }} />
+                <div className={styles.docsNameInfo}>
+                  <span className={styles.docsNameTitle}>{doc.name}</span>
+                  {doc.project_name && <span className={styles.docsNamePath}>{doc.project_name}</span>}
+                </div>
+              </div>
+              <span><span className={styles.docsTypeBadge}>Document</span></span>
+              <span className={styles.docsCell}>{doc.author_name || 'You'}</span>
+              <span className={styles.docsCell}>{new Date(doc.updated_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ── Reference examples ── */}
+      <div className={styles.examplesSection}>
+        <h2 className={styles.examplesTitle}>Explore reference examples</h2>
+        <p className={styles.examplesSubtitle}>Get started using example Page documents and templates from Marketplace</p>
+        <div className={styles.examplesGrid}>
+          {EXAMPLE_TEMPLATES.map(tpl => (
+            <div key={tpl.id} className={styles.exampleCard}>
+              <div className={styles.exampleCardPreview}><svg className={styles.exampleCardPreviewIcon} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="8" y="6" width="32" height="36" rx="3" /><path d="M14 14h20M14 20h20M14 26h14M14 32h8" /></svg></div>
+              <div className={styles.exampleCardBody}><div className={styles.exampleCardTitle}>{tpl.title}</div><div className={styles.exampleCardDesc}>{tpl.desc}</div></div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ── Context menu ── */}
+      {ctxMenu && (
+        <div className={styles.ctxMenu} style={{ left: ctxMenu.x, top: ctxMenu.y }}>
+          <button className={styles.ctxMenuItem} onClick={() => { handleOpenDoc(ctxMenu.doc); setCtxMenu(null); }}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 14l3-1L13.5 4.5a1.4 1.4 0 00-2-2L3 11l-1 3z" /></svg>Open</button>
+          <button className={styles.ctxMenuItem} onClick={() => handleDuplicate(ctxMenu.doc)}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="5" y="5" width="9" height="9" rx="1.5" /><path d="M5 11H3.5A1.5 1.5 0 012 9.5v-7A1.5 1.5 0 013.5 1h7A1.5 1.5 0 0112 2.5V5" /></svg>Duplicate</button>
+          <div className={styles.ctxMenuDivider} />
+          <button className={`${styles.ctxMenuItem} ${styles.ctxMenuItemDanger}`} onClick={() => handleDelete(ctxMenu.doc)}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 4h12M5 4V2.5A.5.5 0 015.5 2h5a.5.5 0 01.5.5V4M6.5 7v4M9.5 7v4" /><path d="M3.5 4l.5 9.5a1 1 0 001 .5h6a1 1 0 001-.5L12.5 4" /></svg>Move to trash</button>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════
+          SAVE MODAL
+         ══════════════════════════════════════════════════════════════ */}
+      {showSaveModal && (
+        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) { setShowSaveModal(false); setShowLocDropdown(false); } }}>
+          <div className={styles.modal}>
+            <div className={styles.modalHeader}>
+              <h3 className={styles.modalTitle}>Save</h3>
+              <button className={styles.modalCloseBtn} onClick={() => setShowSaveModal(false)}>✕</button>
+            </div>
+            <div className={styles.modalBody}>
+              {/* File name */}
+              <div className={styles.modalField}>
+                <label className={styles.modalLabel}>File name</label>
+                <div className={styles.saveNameRow}>
+                  <PageDocIcon size={16} style={{ color: '#7c3aed', flexShrink: 0 }} />
+                  <input className={styles.saveNameInput} value={newDocName} onChange={e => setNewDocName(e.target.value)} autoFocus onKeyDown={e => { if (e.key === 'Enter' && newDocName.trim() && selectedLocation && !isCreating) handleCreate(); }} />
+                  {newDocName.trim() && <svg width={18} height={18} viewBox="0 0 18 18" fill="none" style={{ flexShrink: 0 }}><circle cx="9" cy="9" r="8" fill="#238551" /><path d="M5.5 9.5l2 2 5-5" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+                </div>
+              </div>
+
+              {/* Location */}
+              <div className={styles.modalField}>
+                <label className={styles.modalLabel}>Location</label>
+                <div className={styles.saveLocationRow} ref={locDropdownRef}>
+                  {/* Selector */}
+                  <div className={styles.saveLocationSelector} onClick={() => setShowLocDropdown(p => !p)}>
+                    {selectedLocation ? (
+                      <>{selectedLocation.icon === 'folder' ? <FolderIcon16 /> : <ProjectIcon16 />}<span className={styles.saveLocationText}>{selectedLocation.folderPath}</span></>
+                    ) : (
+                      <span className={styles.saveLocationPlaceholder}>Select a location…</span>
+                    )}
+                    <svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ marginLeft: 'auto', flexShrink: 0, transform: showLocDropdown ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}><path d="M3 4.5l3 3 3-3" /></svg>
+                  </div>
+                  {/* Browse button */}
+                  <button className={styles.saveBrowseBtn} onClick={() => { setShowLocDropdown(false); setShowLocationPicker(true); }}>
+                    Browse <svg width={10} height={10} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 4.5l3 3 3-3" /></svg>
+                  </button>
+
+                  {/* ── Recent locations dropdown ── */}
+                  {showLocDropdown && (
+                    <div className={styles.locDropdown}>
+                      <div className={styles.locDropdownHeader}>Recent locations</div>
+                      <div className={styles.locDropdownList}>
+                        {recentLocations.length === 0 ? (
+                          <div className={styles.locDropdownEmpty}>No locations yet. Use Browse to select one.</div>
+                        ) : recentLocations.map((loc, i) => {
+                          const isSelected = selectedLocation && selectedLocation.projectId === loc.projectId && selectedLocation.folderId === loc.folderId;
+                          return (
+                            <div key={`${loc.projectId}-${loc.folderId || 'root'}-${i}`} className={`${styles.locDropdownItem} ${isSelected ? styles.locDropdownItemActive : ''}`} onClick={() => { setSelectedLocation(loc); setShowLocDropdown(false); }}>
+                              {loc.icon === 'folder' ? <FolderIcon16 /> : <ProjectIcon16 />}
+                              <div className={styles.locDropdownItemInfo}>
+                                <div className={styles.locDropdownItemName}>{loc.folderName}</div>
+                                <div className={styles.locDropdownItemPath}>{loc.folderPath}</div>
+                              </div>
+                              {isSelected && <svg width={16} height={16} viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}><path d="M3 8.5l3 3 7-7" stroke="#238551" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className={styles.locDropdownFooter}>
+                        <span className={styles.locDropdownFooterLink} onClick={() => { setShowLocDropdown(false); setShowLocationPicker(true); }}>Search all projects</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className={styles.modalFooter}>
+              <button className={styles.modalCancelBtn} onClick={() => setShowSaveModal(false)}>Cancel</button>
+              <button className={styles.modalCreateBtn} onClick={handleCreate} disabled={!newDocName.trim() || !selectedLocation || isCreating}>{isCreating ? 'Saving…' : 'Save'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Browse: full LocationPicker (portal, z above modal) ── */}
+      {showLocationPicker && typeof document !== 'undefined' && createPortal(
+        <div style={{ position: 'fixed', inset: 0, zIndex: 400 }}>
+          <ProjectLocationPicker userId={userId} title="Select location" onSelect={handleBrowseSelect} onClose={() => setShowLocationPicker(false)} />
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}
