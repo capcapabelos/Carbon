@@ -508,12 +508,13 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           onResize={(delta) => setQueryHeight(h => Math.max(160, Math.min(600, h + delta)))}
           onClose={() => setShowQuery(false)}
           onGraphResult={(graphData) => {
-            // TODO Phase 2: merge graphData nodes/edges into the NVL canvas
-            // For now, just trigger a refresh so any writes are visible
+            // v9.1: Notify user about graph results and trigger silent refresh
+            // to pick up any new data that may have been affected
             if (graphData && (graphData.nodes.length > 0 || graphData.edges.length > 0)) {
               silentRefresh();
             }
           }}
+          onNodeSelect={setSelected}
           selectedNodeId={selected}
           selectedNodeName={selected ? dataMap.get(selected)?.displayName ?? null : null}
           isDark={darkMode}

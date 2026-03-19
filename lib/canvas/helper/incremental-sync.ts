@@ -32,6 +32,7 @@
 
 import { getNeo4jSession } from '@/lib/db/neo4j';
 import { createClient } from '@supabase/supabase-js';
+import { embedNodes } from '@/lib/neo4j/graph-embeddings';
 
 const LOG_PREFIX = '[IncrSync]';
 
@@ -102,6 +103,16 @@ export async function incrementalObjectUpsert(
       );
 
       console.log(`${LOG_PREFIX} +${batch.length} objects → Neo4j`);
+ 
+      // Embed new/updated objects — fire-and-forget
+      // Runs async: embedding failure never blocks the sync
+      const idsToEmbed = batch.map(b => b.id);
+      embedNodes(userId, idsToEmbed, 'Object').then(count => {
+        if (count > 0) console.log(`${LOG_PREFIX} ✨ ${count} objects embedded`);
+      }).catch(err => {
+        console.error(`${LOG_PREFIX} Embedding failed (non-blocking):`, err.message);
+      });
+ 
       return batch.length;
     } finally {
       await session.close();

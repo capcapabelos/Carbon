@@ -1,39 +1,30 @@
 // lib/workers/digital-twin.ts
 // ═══════════════════════════════════════════════════════════════════
-// Digital Twin Worker v6.0 — RESILIENT ENGINE PIPELINE + REAL TWIN
+// Digital Twin Worker v7.0 — EMBEDDING-AWARE PIPELINE
 // ═══════════════════════════════════════════════════════════════════
 //
-// v6.0 CHANGES (from v5.0):
+// v7.0 CHANGES (from v6.0):
 // ─────────────────────────────────────────────────────────────────
 // ADDED:
-//   - Instance-aware fingerprint: buildFingerprint() now includes
-//     :Object count and :LINKED_TO count per ObjectType. When users
-//     add/remove/edit objects or links (via Population Worker, manual
-//     CRUD, or pending link resolution), the fingerprint changes and
-//     the twin pipeline re-runs.
+//   - Step 1.5: Embedding generation (Gemini gemini-embedding-001).
+//     Runs AFTER extraction so all nodes exist before being embedded.
+//     Delta-only: skips nodes where embeddingAt >= lastSyncAt.
+//     Non-blocking: if GEMINI_API_KEY is not set, the step is a no-op.
 //
-//   - Engines v2.0 integration: graph-compute v2.0 runs instance
-//     degree, communities, PageRank, and aggregates automatically.
-//     graph-connections v2.0 runs real link stats and co-path
-//     discovery automatically. No orchestration changes needed —
-//     the engines handle instance-level compute internally.
+//   - ensureVectorIndexes() called during pre-check — creates cosine
+//     similarity vector indexes for each embeddable label (tier-safe).
 //
-//   - persistTwinState extended with instanceCount and realLinkCount
-//     for observability.
+//   - persistTwinState extended with nodesEmbedded count.
 //
 // UNCHANGED:
-//   - Engine execution order (Extract → Connect||Compute → Analytics → Synthesis → Scaffold)
-//   - Resilient engine runner (independent try/catch per engine)
-//   - Public API (enqueueDigitalTwinJob)
-//   - Knowledge scaffold (Step 6)
-//   - Worker lifecycle
-//
-// v5.0 (retained): Resilient engine execution, parallel-safe grouping
-// v4.0 (retained): UNWIND batched, Aura-tier-aware
+//   - All v6.0 engines (Extract, Connect, Compute, Analytics, Synthesis, Scaffold)
+//   - Resilient engine runner, fingerprinting, public API
 //
 // ENGINE EXECUTION ORDER:
 //   ┌─────────────────────────────────────────────────────────────┐
 //   │  Extract (Segments, Properties, Anomalies from ObjectType) │
+//   │    ↓                                                       │
+//   │  Embeddings (Gemini vectors — delta-only, non-blocking)    │
 //   │    ↓                                                       │
 //   │  ┌─┴──────────────────────┐                                │
 //   │  ↓                        ↓                                │
@@ -64,6 +55,7 @@ import { discoverConnections } from '@/lib/neo4j/graph-connections';
 import { computeAllMetrics } from '@/lib/neo4j/graph-compute';
 import { computeAllAnalytics } from '@/lib/neo4j/graph-analytics';
 import { synthesizeNarrative } from '@/lib/neo4j/graph-synthesis';
+import { embedAllNodes, ensureVectorIndexes } from '@/lib/neo4j/graph-embeddings';
 
 // ============================================================================
 // CONFIG
@@ -196,6 +188,9 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
       return;
     }
 
+    // v7.0: Ensure vector indexes exist (idempotent, tier-safe, key-gated)
+    await ensureVectorIndexes();
+
     // ── Fingerprint check (v6.0: includes instance counts) ──
     const currentFingerprint = await buildFingerprint(userId);
     const prevFingerprint = await getPreviousFingerprint(userId);
@@ -224,6 +219,25 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
     const extractionChanged = extractionResult.success && extraction?.processed > 0;
 
     await job.updateProgress(20);
+
+    // ══════════════════════════════════════════════════════════════
+    // STEP 1.5: EMBEDDINGS (vector embeddings for all twin nodes)
+    //
+    // Runs AFTER extraction so all nodes (Segments, Properties,
+    // Anomalies, etc.) exist before being embedded. Delta-only:
+    // skips nodes where embeddingAt >= lastSyncAt.
+    //
+    // Non-blocking: if GEMINI_API_KEY is not set, this step returns
+    // { embedded: 0 } immediately. The twin works without embeddings
+    // — they just unlock semantic search in the Cypher Workspace.
+    // ══════════════════════════════════════════════════════════════
+
+    const embeddingResult = await runEngine('embeddings', userId, () =>
+      embedAllNodes(userId),
+    );
+    engineResults.push(embeddingResult);
+
+    await job.updateProgress(28);
 
     // ══════════════════════════════════════════════════════════════
     // STEP 2+3: CONNECTIONS v2.0 + COMPUTE v2.0 (parallel)
@@ -311,6 +325,7 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
       instanceDegreeComputed: computeResult.data?.instanceDegree || 0,
       instanceCommunitiesFound: computeResult.data?.instanceCommunities || 0,
       instancePageRankComputed: computeResult.data?.instancePageRank || 0,
+      nodesEmbedded: embeddingResult.data?.embedded || 0,
     });
 
     await job.updateProgress(82);
@@ -349,6 +364,7 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
       userId, durationMs, typeCount,
       instanceCount: toNum(instanceStats[0]?.instances),
       realLinkCount: toNum(instanceStats[0]?.links),
+      nodesEmbedded: embeddingResult.data?.embedded || 0,
       engines: engineResults.map(e => `${e.name}:${e.success ? '✓' : '✗'}(${e.durationMs}ms)`).join(', '),
       enginesOk: successCount,
       enginesFailed: failCount,
@@ -440,6 +456,7 @@ async function persistTwinState(userId: string, state: {
   instanceDegreeComputed: number;
   instanceCommunitiesFound: number;
   instancePageRankComputed: number;
+  nodesEmbedded: number;
 }): Promise<void> {
   const session = getNeo4jSession('WRITE');
   try {
@@ -463,6 +480,7 @@ async function persistTwinState(userId: string, state: {
            u.twinInstanceDegreeComputed = $instanceDegreeComputed,
            u.twinInstanceCommunitiesFound = $instanceCommunitiesFound,
            u.twinInstancePageRankComputed = $instancePageRankComputed,
+           u.twinNodesEmbedded = $nodesEmbedded,
            u.lastTwinAt = datetime()`,
       {
         userId,
@@ -484,6 +502,7 @@ async function persistTwinState(userId: string, state: {
         instanceDegreeComputed: state.instanceDegreeComputed,
         instanceCommunitiesFound: state.instanceCommunitiesFound,
         instancePageRankComputed: state.instancePageRankComputed,
+        nodesEmbedded: state.nodesEmbedded,
       },
     );
   } finally {
@@ -524,7 +543,7 @@ export function startDigitalTwinWorker(): Worker {
   worker.on('error', (err) =>
     workerLogger.error({ err }, '[Twin] Worker error'));
 
-  workerLogger.info(`🧬 [Twin] Digital Twin Worker v6.0 started (resilient, instance-aware, concurrency=${CFG.CONCURRENCY})`);
+  workerLogger.info(`🧬 [Twin] Digital Twin Worker v7.0 started (resilient, instance-aware, embedding-aware, concurrency=${CFG.CONCURRENCY})`);
   return worker;
 }
 

@@ -1,20 +1,18 @@
 // app/api/model/twin/route.ts
 // ═══════════════════════════════════════════════════════════════════
-// Digital Twin API v7.0 — Cypher Console
+// Digital Twin API v9.0 — Cypher Workspace
 // ═══════════════════════════════════════════════════════════════════
 //
-// v7.0 CHANGES (from v6.0):
+// v9.0 CHANGES (from v8.0):
 // ─────────────────────────────────────────────────────────────────
-// ADDED:
-//   - 'cypher-query' action: Enhanced query handler for Twin Console.
-//     Like 'query' but extracts Neo4j Node/Relationship/Path objects
-//     from records into a flat { nodes, edges } graphData structure.
-//     This enables the Twin Cypher Console to render results both as
-//     a table and as nodes/edges on the NVL canvas.
-//     Read-only enforcement, LIMIT auto-append, timeout — all inherited.
+// CHANGED:
+//   - Smart read-only filter: replaces naive keyword blacklist with
+//     procedure whitelist. CALL db.index.*, apoc.path.*, apoc.coll.*,
+//     apoc.text.*, genai.vector.* are now allowed. Mutations still blocked.
+//   - CYPHER 25 prefix passthrough: queries prefixed with CYPHER 25 or
+//     CYPHER 5 pass the prefix through to the Neo4j driver untouched.
 //
-// v6.0 (retained): All other actions unchanged.
-//
+// v8.0 (retained): schema-meta, user isolation, EXPLAIN/PROFILE, params.
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -70,6 +68,94 @@ function enforceLimit(cypher: string, maxLimit: number): string {
     );
   }
   return `${cypher.trimEnd()}\nLIMIT ${maxLimit}`;
+}
+
+/**
+ * v8.0: User isolation — inject WHERE n.userId = $userId into queries.
+ *
+ * Strategy: Only inject a userId filter on the FIRST MATCH clause's
+ * node variables. Variables introduced in OPTIONAL MATCH or later
+ * MATCH clauses may not yet be bound — filtering them would cause
+ * Neo4j "Variable not defined" errors.
+ *
+ * For OPTIONAL MATCH variables, Neo4j will naturally scope them
+ * through the relationship pattern to already-filtered nodes.
+ * Since the root nodes are userId-scoped, downstream patterns
+ * are transitively safe.
+ *
+ * Uses a line-based parser instead of regex over the full query
+ * to correctly handle multi-line MATCH patterns and multi-MATCH queries.
+ */
+function injectUserIdFilter(cypher: string, _userId: string): string {
+  // Step 1: find the first MATCH clause and its node variables
+  const firstMatchRegex = /\bMATCH\b\s+(.*?)(?=\s*\b(?:WHERE|RETURN|WITH|ORDER|OPTIONAL|MATCH|UNWIND|CALL|LIMIT|SKIP)\b)/is;
+  const firstMatchResult = firstMatchRegex.exec(cypher);
+
+  if (!firstMatchResult) return cypher;
+
+  const firstMatchPattern = firstMatchResult[1];
+  const nodeVarPattern = /\(\s*([a-zA-Z_]\w*)\s*(?::[A-Za-z_]\w*)?(?:\s*\{[^}]*\})?\s*\)/g;
+  const nodeVars: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = nodeVarPattern.exec(firstMatchPattern)) !== null) {
+    const varName = m[1];
+    if (!['path', 'p', 'shortestPath', 'allShortestPaths'].includes(varName)) {
+      nodeVars.push(varName);
+    }
+  }
+  if (nodeVars.length === 0) return cypher;
+
+  const uniqueVars = [...new Set(nodeVars)];
+  const conditions = uniqueVars.map(v => `${v}.userId = $userId`).join(' AND ');
+
+  // Step 2: line-based injection — find where to insert the WHERE
+  const lines = cypher.split('\n');
+  let inFirstMatch = false;
+  let existingWhereIdx = -1;
+  let nextClauseStart = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim().toUpperCase();
+
+    if (!inFirstMatch && /^MATCH\b/.test(trimmed)) {
+      inFirstMatch = true;
+      continue;
+    }
+    if (inFirstMatch) {
+      if (/^WHERE\b/.test(trimmed)) {
+        existingWhereIdx = i;
+        continue;
+      }
+      if (/^(MATCH|OPTIONAL|RETURN|WITH|ORDER|UNWIND|CALL|LIMIT|SKIP)\b/.test(trimmed)) {
+        nextClauseStart = i;
+        break;
+      }
+    }
+  }
+
+  if (existingWhereIdx >= 0) {
+    // Inject into existing WHERE clause of the first MATCH
+    lines[existingWhereIdx] = lines[existingWhereIdx].replace(
+      /\bWHERE\b/i,
+      `WHERE ${conditions} AND`,
+    );
+    return lines.join('\n');
+  }
+
+  if (nextClauseStart > 0) {
+    // Insert WHERE before the next clause
+    lines.splice(nextClauseStart, 0, `WHERE ${conditions}`);
+    return lines.join('\n');
+  }
+
+  // Fallback: insert before RETURN
+  const returnIdx = lines.findIndex(l => /^\s*RETURN\b/i.test(l));
+  if (returnIdx >= 0) {
+    lines.splice(returnIdx, 0, `WHERE ${conditions}`);
+    return lines.join('\n');
+  }
+
+  return cypher;
 }
 
 // ============================================================================
@@ -724,20 +810,228 @@ export async function POST(req: NextRequest) {
       //   - Returns column names explicitly
       // ════════════════════════════════════════════════════════════
 
+      // ════════════════════════════════════════════════════════════
+      // EMBEDDING-STATS — v9.0: Check embedding coverage
+      // ════════════════════════════════════════════════════════════
+
+      case 'embedding-stats': {
+        const labels = ['ObjectType', 'Object', 'Segment', 'Property', 'LinkPattern', 'Anomaly', 'CrossBridge', 'DataSource'];
+        const stats: Record<string, { total: number; embedded: number }> = {};
+        const session = getNeo4jSession('READ');
+        try {
+          for (const label of labels) {
+            const result = await session.run(
+              `MATCH (n:${label} {userId: $userId})
+               RETURN count(n) AS total, count(n.embeddingAt) AS embedded`,
+              { userId },
+            );
+            const row = result.records[0];
+            stats[label] = {
+              total: row?.get('total')?.toNumber?.() ?? row?.get('total') ?? 0,
+              embedded: row?.get('embedded')?.toNumber?.() ?? row?.get('embedded') ?? 0,
+            };
+          }
+          const totalNodes = Object.values(stats).reduce((s, v) => s + v.total, 0);
+          const totalEmbedded = Object.values(stats).reduce((s, v) => s + v.embedded, 0);
+          return NextResponse.json({
+            stats,
+            summary: { totalNodes, totalEmbedded, coverage: totalNodes > 0 ? Math.round(totalEmbedded / totalNodes * 100) : 0 },
+          });
+        } finally {
+          await session.close();
+        }
+      }
+
+      // ════════════════════════════════════════════════════════════
+      // SCHEMA-META — v8.0: Returns labels, property keys, and
+      // relationship types for Monaco autocompletion in the console.
+      // Lightweight: reads from already-indexed metadata.
+      // ════════════════════════════════════════════════════════════
+
+      case 'schema-meta': {
+        const session = getNeo4jSession('READ');
+        try {
+          // Labels in user's graph
+          const labelsResult = await session.run(
+            `MATCH (n {userId: $userId})
+             WITH DISTINCT labels(n) AS lbls
+             UNWIND lbls AS lbl
+             RETURN DISTINCT lbl AS label
+             ORDER BY lbl`,
+            { userId },
+          );
+          const labels = labelsResult.records.map((r: any) => r.get('label') as string);
+
+          // Property keys (sample from nodes — top 500 to stay fast)
+          const propsResult = await session.run(
+            `MATCH (n {userId: $userId})
+             WITH n LIMIT 500
+             UNWIND keys(n) AS k
+             RETURN DISTINCT k AS key
+             ORDER BY k`,
+            { userId },
+          );
+          const propertyKeys = propsResult.records.map((r: any) => r.get('key') as string);
+
+          // Relationship types
+          const relTypesResult = await session.run(
+            `MATCH (a {userId: $userId})-[r]->(b {userId: $userId})
+             RETURN DISTINCT type(r) AS relType
+             ORDER BY relType`,
+            { userId },
+          );
+          const relationshipTypes = relTypesResult.records.map((r: any) => r.get('relType') as string);
+
+          return NextResponse.json({ labels, propertyKeys, relationshipTypes });
+        } catch (err: any) {
+          return NextResponse.json({ error: err.message }, { status: 500 });
+        } finally {
+          await session.close();
+        }
+      }
+
       case 'cypher-query': {
         const rawQuery = body.query;
         if (!rawQuery || typeof rawQuery !== 'string') {
           return NextResponse.json({ error: 'query (string) is required' }, { status: 400 });
         }
 
-        // Read-only enforcement (same as 'query' action)
-        const upper = rawQuery.toUpperCase().trim();
-        const writeOps = ['CREATE', 'DELETE', 'DETACH', 'DROP', 'REMOVE', 'SET', 'MERGE'];
-        if (writeOps.some((op: string) => upper.startsWith(op) || upper.includes(` ${op} `))) {
-          return NextResponse.json({ error: 'Only read queries allowed. Write operations are blocked for safety.' }, { status: 403 });
+        // Accept user-provided params (for parameterized queries)
+        const userParams: Record<string, any> = body.params || {};
+
+        // ── v9.0: Smart read-only enforcement ──
+        // Instead of blocking keywords naively, we:
+        //   1. Strip CYPHER 25 / CYPHER 5 prefix (pass through to driver)
+        //   2. Block mutation statements (CREATE, DELETE, SET, MERGE, DROP, REMOVE)
+        //   3. Whitelist safe CALL procedures (db.index.*, apoc read-only, dbms.*)
+        //   4. Block any other CALL that's not whitelisted
+        let cypherPrefix = '';
+        let queryBody = rawQuery;
+        const prefixMatch = rawQuery.match(/^\s*(CYPHER\s+(?:25|5))\s+/i);
+        if (prefixMatch) {
+          cypherPrefix = prefixMatch[1].toUpperCase() + ' ';
+          queryBody = rawQuery.slice(prefixMatch[0].length);
         }
 
-        const safeCypher = enforceLimit(rawQuery, MAX_QUERY_LIMIT);
+        const upperBody = queryBody.toUpperCase().trim();
+
+        // Block mutation keywords
+        const mutationOps = ['CREATE ', 'DELETE ', 'DETACH ', 'DROP ', 'REMOVE ', ' SET ', 'MERGE '];
+        const hasMutation = mutationOps.some(op => 
+          upperBody.startsWith(op.trim()) || upperBody.includes(op)
+        );
+        if (hasMutation) {
+          return NextResponse.json({ 
+            error: 'Write operations are blocked. The console is read-only for safety.' 
+          }, { status: 403 });
+        }
+
+        // Whitelist safe CALL procedures
+        const SAFE_PROCEDURES = [
+          'db.index.fulltext.queryNodes',
+          'db.index.fulltext.queryRelationships',
+          'db.index.vector.queryNodes',
+          'db.index.vector.queryRelationships',
+          'db.labels',
+          'db.relationshipTypes',
+          'db.propertyKeys',
+          'db.indexes',
+          'db.constraints',
+          'db.schema.nodeTypeProperties',
+          'db.schema.relTypeProperties',
+          'db.schema.visualization',
+          'db.stats.retrieve',
+          'dbms.components',
+          'dbms.queryJmx',
+          // APOC read-only procedures
+          'apoc.path.expand',
+          'apoc.path.expandConfig',
+          'apoc.path.subgraphAll',
+          'apoc.path.subgraphNodes',
+          'apoc.path.spanningTree',
+          'apoc.neighbors.tohop',
+          'apoc.neighbors.tohop.count',
+          'apoc.neighbors.byhop',
+          'apoc.neighbors.byhop.count',
+          'apoc.node.degree',
+          'apoc.node.degree.in',
+          'apoc.node.degree.out',
+          'apoc.node.relationship.types',
+          'apoc.nodes.connected',
+          'apoc.nodes.isDense',
+          'apoc.coll.sort',
+          'apoc.coll.sortNodes',
+          'apoc.coll.sortMaps',
+          'apoc.coll.union',
+          'apoc.coll.intersection',
+          'apoc.coll.subtract',
+          'apoc.coll.frequencies',
+          'apoc.coll.duplicates',
+          'apoc.coll.flatten',
+          'apoc.coll.zip',
+          'apoc.map.fromLists',
+          'apoc.map.fromPairs',
+          'apoc.map.merge',
+          'apoc.map.clean',
+          'apoc.map.groupBy',
+          'apoc.map.sortedProperties',
+          'apoc.text.join',
+          'apoc.text.clean',
+          'apoc.text.compareCleaned',
+          'apoc.text.distance',
+          'apoc.text.sorensenDiceSimilarity',
+          'apoc.text.fuzzyMatch',
+          'apoc.text.levenshteinDistance',
+          'apoc.text.levenshteinSimilarity',
+          'apoc.convert.toJson',
+          'apoc.convert.fromJsonList',
+          'apoc.convert.fromJsonMap',
+          'apoc.meta.nodeTypeProperties',
+          'apoc.meta.relTypeProperties',
+          'apoc.meta.schema',
+          'apoc.meta.graph',
+          'apoc.meta.stats',
+          // GenAI (Cypher 25)
+          'genai.vector.encode',
+          'genai.vector.encodeBatch',
+          'ai.text.embed',
+          'ai.text.embedBatch',
+          'ai.text.completion',
+          'ai.text.embed.providers',
+          'db.index.fulltext.listAvailableAnalyzers',
+        ];
+
+        // Check CALL statements against whitelist
+        const callPattern = /\bCALL\s+([a-zA-Z_][\w.]*)/gi;
+        let callMatch;
+        while ((callMatch = callPattern.exec(queryBody)) !== null) {
+          const procName = callMatch[1];
+          const isAllowed = SAFE_PROCEDURES.some(safe => 
+            procName === safe || procName.startsWith(safe + '.')
+          );
+          if (!isAllowed) {
+            return NextResponse.json({ 
+              error: `Procedure "${procName}" is not allowed. Only read-only procedures are permitted.`,
+              allowedPrefixes: ['db.index.*', 'db.labels', 'db.schema.*', 'dbms.*', 'apoc.path.*', 'apoc.coll.*', 'apoc.map.*', 'apoc.text.*', 'apoc.convert.*', 'apoc.meta.*', 'apoc.node.*', 'genai.vector.*', 'ai.text.*'],
+            }, { status: 403 });
+          }
+        }
+
+        // ── EXPLAIN / PROFILE support ──
+        const isExplain = upperBody.startsWith('EXPLAIN ');
+        const isProfile = upperBody.startsWith('PROFILE ');
+
+        // ── User isolation ──
+        const needsIsolation = !rawQuery.includes('$userId') && !rawQuery.includes('userId');
+        let isolatedQuery = queryBody;
+        if (needsIsolation && !isExplain && !isProfile) {
+          isolatedQuery = injectUserIdFilter(queryBody, userId);
+        }
+
+        // Re-attach CYPHER prefix if present
+        const safeCypher = (isExplain || isProfile)
+          ? cypherPrefix + queryBody
+          : cypherPrefix + enforceLimit(isolatedQuery, MAX_QUERY_LIMIT);
 
         const session = getNeo4jSession('READ');
         try {
@@ -746,12 +1040,40 @@ export async function POST(req: NextRequest) {
             setTimeout(() => reject(new Error('Query timeout exceeded')), QUERY_TIMEOUT_MS),
           );
 
-          const queryPromise = tx.run(safeCypher, { userId }).then(async (result) => {
+          const queryPromise = tx.run(safeCypher, { ...userParams, userId }).then(async (result) => {
             await tx.commit();
             return result;
           });
 
           const result = await Promise.race([queryPromise, timeoutPromise]);
+
+          // ── EXPLAIN / PROFILE: return plan only ──
+          if (isExplain || isProfile) {
+            const plan = (result.summary as any)?.plan || (result.summary as any)?.profile || null;
+            const profileStats = isProfile ? (result.summary as any)?.profile : null;
+
+            function flattenPlan(p: any): any {
+              if (!p) return null;
+              return {
+                operatorType: p.operatorType || p.operator || 'Unknown',
+                arguments: p.arguments || {},
+                identifiers: p.identifiers || [],
+                dbHits: p.dbHits ?? null,
+                rows: p.rows ?? null,
+                estRows: p.arguments?.EstimatedRows ?? null,
+                children: (p.children || []).map(flattenPlan),
+              };
+            }
+
+            return NextResponse.json({
+              type: isExplain ? 'explain' : 'profile',
+              plan: flattenPlan(plan || profileStats),
+              columns: [],
+              rows: [],
+              rowCount: 0,
+              executionTimeMs: 0,
+            });
+          }
 
           // ── Extract graph data from Neo4j records ──
           // Neo4j Node objects have .labels, .properties, .identity
@@ -895,7 +1217,7 @@ export async function POST(req: NextRequest) {
             'graph', 'twin-graph', 'instances',
             'metrics', 'communities', 'health', 'flow', 'risks',
             'connections', 'cascade', 'path', 'community', 'similarity',
-            'query', 'cypher-query', 'clear',
+            'query', 'cypher-query', 'schema-meta', 'embedding-stats', 'clear',
           ],
         }, { status: 400 });
     }

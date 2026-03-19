@@ -1,6 +1,13 @@
 // lib/db/neo4j.ts
 /**
- * Neo4j Aura Driver v3.2 — Tier-Aware Singleton + Schema + Monitoring
+ * Neo4j Aura Driver v3.3 — Tier-Aware Singleton + Schema + Monitoring
+ *
+ * v3.3 CHANGES (from v3.2):
+ *   - Schema v3.0: Added embeddingAt indexes for delta embedding detection
+ *     - obj_embed_idx: B-tree index on Object.embeddingAt
+ *     - ot_embed_idx: B-tree index on ObjectType.embeddingAt
+ *   - Vector indexes are NOT created here — they are managed by
+ *     ensureVectorIndexes() in graph-embeddings.ts (tier-safe, key-gated)
  *
  * v3.2 CHANGES (from v3.1):
  *   - Schema v2.5: Added :Object node constraints/indexes for real twin instances
@@ -105,7 +112,7 @@ function getDriver(): Driver {
       poolSize: POOL_CONFIG.maxConnectionPoolSize,
       txnRetryMs: POOL_CONFIG.maxTransactionRetryTime,
       acqTimeoutMs: POOL_CONFIG.connectionAcquisitionTimeout,
-    }, '🔵 Neo4j driver created (v3.2)');
+    }, '🔵 Neo4j driver created (v3.3)');
   }
   return driver;
 }
@@ -274,7 +281,17 @@ export async function ensureNeo4jSchema(): Promise<void> {
       `);
     } catch (e) { /* safe to skip */ }
 
-    logger.info('🔵 Neo4j schema v2.5 ensured (with Object + spatial indexes)');
+    // ── v3.3: Embedding timestamp indexes (for delta detection) ──
+    // These B-tree indexes make the WHERE embeddingAt IS NULL OR
+    // embeddingAt < lastSyncAt query fast across all node types.
+    await session.run('CREATE INDEX obj_embed_idx IF NOT EXISTS FOR (o:Object) ON (o.embeddingAt)');
+    await session.run('CREATE INDEX ot_embed_idx IF NOT EXISTS FOR (ot:ObjectType) ON (ot.embeddingAt)');
+    await session.run('CREATE INDEX seg_embed_idx IF NOT EXISTS FOR (s:Segment) ON (s.embeddingAt)');
+    await session.run('CREATE INDEX prop_embed_idx IF NOT EXISTS FOR (p:Property) ON (p.embeddingAt)');
+    await session.run('CREATE INDEX anom_embed_idx IF NOT EXISTS FOR (a:Anomaly) ON (a.embeddingAt)');
+    await session.run('CREATE INDEX lp_embed_idx IF NOT EXISTS FOR (lp:LinkPattern) ON (lp.embeddingAt)');
+
+    logger.info('🔵 Neo4j schema v3.3 ensured (with Object + spatial + embedding indexes)');
   } finally {
     await session.close();
   }

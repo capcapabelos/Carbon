@@ -1,7 +1,7 @@
 /* components/workspace/tabs/twin/query/TwinQueryPanel.module.css */
 /* ══════════════════════════════════════════════════════════════════
-   Twin Cypher Console — Chrome DevTools-style bottom panel.
-   Aesthetic: Twin's clean workspace feel meets SQL Editor's Catppuccin.
+   Twin Cypher Workspace v4 — Chrome DevTools-style bottom panel.
+   v4: +categorized template browser, +query history, +28 templates
    ══════════════════════════════════════════════════════════════════ */
 
 /* ── Container: slides up from bottom ── */
@@ -90,21 +90,67 @@
   margin-left: 4px;
 }
 .templateBtn:hover { background: var(--ws-border-strong, #313244); color: var(--ws-text-secondary, #a6adc8); }
-.templateMenu {
+
+/* ── Categorized template browser ── */
+.templateBrowser {
   position: absolute;
   top: 100%;
   left: 0;
   margin-top: 4px;
-  min-width: 260px;
+  width: 340px;
   background: var(--ws-bg-elevated, #1e1e2e);
   border: 1px solid var(--ws-border-strong, #313244);
-  border-radius: 8px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  border-radius: 10px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
   z-index: 100;
-  padding: 4px;
-  max-height: 320px;
-  overflow-y: auto;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: 380px;
 }
+
+.catTabs {
+  display: flex;
+  gap: 1px;
+  padding: 5px 5px 0;
+  border-bottom: 1px solid var(--ws-border-strong, #313244);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.catTabs::-webkit-scrollbar { display: none; }
+
+.catTab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px 6px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ws-text-quaternary, #45475a);
+  cursor: pointer;
+  transition: all 0.12s;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.catTab:hover { color: var(--ws-text-secondary, #a6adc8); }
+.catTabActive {
+  color: var(--ws-text, #cdd6f4);
+  border-bottom-color: #89b4fa;
+  font-weight: 600;
+}
+
+.catTemplates {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px;
+}
+.catTemplates::-webkit-scrollbar { width: 4px; }
+.catTemplates::-webkit-scrollbar-thumb { background: var(--ws-border-strong, #313244); border-radius: 2px; }
+
 .templateItem {
   display: flex;
   flex-direction: column;
@@ -117,6 +163,56 @@
 .templateItem:hover { background: rgba(137, 180, 250, 0.06); }
 .templateName { font-size: 12px; font-weight: 600; color: var(--ws-text, #cdd6f4); }
 .templateDesc { font-size: 10px; color: var(--ws-text-quaternary, #45475a); }
+
+/* ── Query history panel ── */
+.historyPanel {
+  position: absolute;
+  top: 34px;
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--ws-bg-elevated, #1e1e2e);
+  border: 1px solid var(--ws-border-strong, #313244);
+  border-top: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  z-index: 90;
+  padding: 2px 4px;
+}
+.historyPanel::-webkit-scrollbar { width: 4px; }
+.historyPanel::-webkit-scrollbar-thumb { background: var(--ws-border-strong, #313244); border-radius: 2px; }
+
+.historyItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--ws-text-secondary, #a6adc8);
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s;
+}
+.historyItem:hover { background: rgba(137, 180, 250, 0.06); }
+
+.historyIdx {
+  color: var(--ws-text-quaternary, #45475a);
+  font-size: 9px;
+  font-weight: 600;
+  min-width: 16px;
+  text-align: right;
+  flex-shrink: 0;
+}
+.historyText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* ── Right side: Run + stats + close ── */
 .headerRight {
@@ -372,151 +468,78 @@
   inset: 0;
 }
 
-/* ── Graph stats bar (bottom of graph pane) ── */
-.graphStatsBar {
+/* ── Floating graph toolbar — lower-right corner ── */
+.graphToolbar {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 4px 10px;
-  height: 24px;
-  min-height: 24px;
-  background: var(--ws-input-bg, #11111b);
-  border-top: 1px solid var(--ws-border-strong, #313244);
-  flex-shrink: 0;
-  font-size: 10px;
-  color: var(--ws-text-quaternary, #45475a);
-}
-.graphStatLabel { color: var(--ws-text-quaternary, #45475a); }
-.graphStatValue { color: var(--ws-text-secondary, #a6adc8); font-weight: 600; }
-
-/* ── Node inspector (overlay panel inside graph pane) ── */
-.nodeInspector {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 240px;
-  max-height: calc(100% - 40px);
-  overflow-y: auto;
+  gap: 2px;
+  padding: 3px;
   background: var(--ws-bg-elevated, #1e1e2e);
   border: 1px solid var(--ws-border-strong, #313244);
   border-radius: 8px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
-  z-index: 10;
-  font-size: 11px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  z-index: 5;
+  user-select: none;
 }
-.nodeInspectorHeader {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--ws-border-strong, #313244);
-}
-.nodeInspectorDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.nodeInspectorName {
-  flex: 1;
-  font-weight: 600;
-  color: var(--ws-text, #cdd6f4);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-}
-.nodeInspectorLabel {
-  font-size: 9px;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-weight: 600;
-  font-family: 'SF Mono', 'Fira Code', monospace;
-}
-.nodeInspectorClose {
+
+.graphToolbarBtn {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 28px;
+  height: 28px;
   border: none;
+  border-radius: 5px;
   background: transparent;
-  color: var(--ws-text-quaternary, #45475a);
-  cursor: pointer;
-  border-radius: 3px;
-  font-size: 13px;
-}
-.nodeInspectorClose:hover { background: var(--ws-border-strong, #313244); color: var(--ws-text-secondary, #a6adc8); }
-.nodeInspectorBody { padding: 6px 0; }
-.nodeInspectorRow {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 3px 10px;
-}
-.nodeInspectorKey {
   color: var(--ws-text-tertiary, #6c7086);
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 80px;
+  cursor: pointer;
+  transition: all 0.12s;
+  flex-shrink: 0;
 }
-.nodeInspectorVal {
+.graphToolbarBtn:hover {
+  background: var(--ws-border-strong, #313244);
   color: var(--ws-text, #cdd6f4);
-  text-align: right;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 140px;
-  font-family: 'SF Mono', 'Fira Code', monospace;
-  font-size: 10px;
 }
-.nodeInspectorAction {
+.graphToolbarBtn:active {
+  background: rgba(137, 180, 250, 0.12);
+  color: #89b4fa;
+}
+
+.graphToolbarSep {
+  width: 1px;
+  height: 16px;
+  background: var(--ws-border-strong, #313244);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.graphToolbarStats {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 10px;
-  border-top: 1px solid var(--ws-border-strong, #313244);
-  margin-top: 4px;
-}
-.nodeInspectorActionBtn {
-  flex: 1;
-  padding: 4px 0;
-  border: 1px solid var(--ws-border-strong, #313244);
-  border-radius: 4px;
-  background: transparent;
-  font-family: inherit;
+  gap: 2px;
+  padding: 0 6px;
   font-size: 10px;
-  font-weight: 500;
-  color: var(--ws-text-tertiary, #6c7086);
-  cursor: pointer;
-  transition: all 0.1s;
-  text-align: center;
+  font-weight: 600;
+  color: var(--ws-text-quaternary, #45475a);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  white-space: nowrap;
 }
-.nodeInspectorActionBtn:hover { background: var(--ws-border-strong, #313244); color: var(--ws-text, #cdd6f4); }
+.graphToolbarStatSep {
+  color: var(--ws-border-strong, #313244);
+  margin: 0 1px;
+}
+
+/* ── (nodeInspector removed in v3.1 — node click opens main Twin DetailPanel) ── */
 
 /* ── Scrollbar ── */
 .resultsBodyTable::-webkit-scrollbar { width: 5px; height: 5px; }
 .resultsBodyTable::-webkit-scrollbar-thumb { background: var(--ws-border-strong, #313244); border-radius: 3px; }
 .resultsBodyTable::-webkit-scrollbar-thumb:hover { background: #45475a; }
 
-/* ── Fit button in stats bar ── */
-.graphFitBtn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 18px;
-  border: 1px solid var(--ws-border-strong, #313244);
-  border-radius: 3px;
-  background: transparent;
-  color: var(--ws-text-quaternary, #45475a);
-  cursor: pointer;
-  transition: all 0.1s;
-  flex-shrink: 0;
-}
-.graphFitBtn:hover { background: var(--ws-border-strong, #313244); color: var(--ws-text-secondary, #a6adc8); }
+/* ── (graphFitBtn removed — replaced by .graphToolbar in v3) ── */
 
 /* ── Context menu (right-click on node in graph results) ── */
 .ctxMenu {
@@ -589,3 +612,92 @@
   white-space: nowrap;
   font-size: 11px;
 }
+
+/* ══════════════════════════════════════════════════════════════════
+   v3: PARAMS PANEL — inline bar above editor for $param editing
+   ══════════════════════════════════════════════════════════════════ */
+.paramsPanel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--ws-border-strong, #313244);
+  background: var(--ws-input-bg, #11111b);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.paramsPanelTitle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ws-text-quaternary, #45475a);
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-right: 2px;
+  white-space: nowrap;
+}
+
+.paramRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.paramKey {
+  color: #f38ba8;
+  font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.paramInput {
+  background: var(--ws-bg, #181825);
+  border: 1px solid var(--ws-border-strong, #313244);
+  border-radius: 4px;
+  color: var(--ws-text, #cdd6f4);
+  font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace;
+  font-size: 11px;
+  padding: 2px 7px;
+  height: 22px;
+  width: 150px;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.paramInput:focus {
+  border-color: #89b4fa;
+  box-shadow: 0 0 0 2px rgba(137, 180, 250, 0.12);
+}
+.paramInput::placeholder {
+  color: var(--ws-text-quaternary, #45475a);
+  font-style: italic;
+}
+
+/* ── v3: PLAN VIEW — execution plan tree styling ── */
+.planTree {
+  padding: 8px 12px;
+  overflow: auto;
+  height: 100%;
+  font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace;
+  font-size: 11px;
+}
+.planTreeHeader {
+  margin-bottom: 8px;
+  color: var(--ws-text-quaternary, #45475a);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  font-weight: 600;
+}
+
+/* ── v3: Export buttons inherit from templateBtn but with slight tweaks ── */
+/* (they already use .templateBtn class — this just ensures hover state for export) */
+
+/* ── v3: Scrollbar for plan view ── */
+.resultsBodyTable .planTree::-webkit-scrollbar { width: 5px; height: 5px; }
+.resultsBodyTable .planTree::-webkit-scrollbar-thumb { background: var(--ws-border-strong, #313244); border-radius: 3px; }
+.resultsBodyTable .planTree::-webkit-scrollbar-thumb:hover { background: #45475a; }
