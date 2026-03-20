@@ -14,8 +14,8 @@
 }
 
 @keyframes slideIn {
-  from { width: 0; min-width: 0; opacity: 0; }
-  to { width: 320px; min-width: 320px; opacity: 1; }
+  from { opacity: 0; transform: translateX(20px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 
 /* ── Header ── */
@@ -65,7 +65,7 @@
 /* ── Body ── */
 .body {
   flex: 1;
-  overflow-y: auto;
+  overflow: hidden;
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -229,4 +229,32 @@
   height: 1px;
   background: var(--ws-border);
   margin: 4px 0;
+}
+
+/* ── Empty state — shown when no block is selected ── */
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.emptyStateIcon {
+  color: var(--ws-text-quaternary);
+  margin-bottom: 4px;
+}
+
+.emptyStateTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.emptyStateText {
+  font-size: 13px;
+  color: var(--ws-text-tertiary);
+  line-height: 1.4;
 }

@@ -1,7 +1,7 @@
 // components/workspace/tabs/pages/folio/sidebar/LaTeXConfig.tsx
 'use client';
 
-import React, { useRef, useEffect, useMemo } from 'react';
+import React, { useRef, useMemo } from 'react';
 import styles from './sidebar.module.css';
 
 export interface LaTeXSettings {
@@ -15,7 +15,6 @@ interface Props {
 
 export default function LaTeXConfig({ settings, onChange }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { inputRef.current?.focus(); }, []);
 
   const error = useMemo(() => {
     if (!settings.expression.trim()) return null;

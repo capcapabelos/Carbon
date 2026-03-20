@@ -414,7 +414,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
             <polyline points="4 17 10 11 4 5" />
             <line x1="12" y1="19" x2="20" y2="19" />
           </svg>
-          Cypher
+          Query
         </button>
 
         {/* v7.0: Knowledge button */}

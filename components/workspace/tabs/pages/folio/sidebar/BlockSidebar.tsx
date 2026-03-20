@@ -1,9 +1,9 @@
 // components/workspace/tabs/pages/folio/sidebar/BlockSidebar.tsx
 /**
- * Block Configurator Sidebar — right panel
+ * Block Configurator Sidebar — right panel (always visible)
  *
- * Opens when a block element in the editor is selected.
- * Renders block-specific config components.
+ * When a block is selected: shows block-specific config.
+ * When no block is selected: shows empty state prompt.
  * Changes flow back via onUpdate callback to update the block in the editor.
  */
 
@@ -14,6 +14,9 @@ import styles from './sidebar.module.css';
 import CurrentDateConfig, { type CurrentDateSettings } from './CurrentDateConfig';
 import LaTeXConfig, { type LaTeXSettings } from './LaTeXConfig';
 import TableConfig, { type TableSettings } from './TableConfig';
+import ObjectPropertyConfig, { type ObjectPropertySettings } from './ObjectPropertyConfig';
+import ObjectMediaConfig, { type ObjectMediaSettings } from './ObjectMediaConfig';
+import ChecklistConfig, { type ChecklistSettings } from './ChecklistConfig';
 
 // ============================================================================
 // BLOCK DATA TYPES
@@ -42,12 +45,31 @@ const BLOCK_ICONS: Record<string, React.ReactNode> = {
       <rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6.5h12M2 9.5h12M6 6.5v6M10 6.5v6" />
     </svg>
   ),
+  'object-property': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6h12M6 6v7" />
+    </svg>
+  ),
+  'object-media': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+      <rect x="2" y="3" width="12" height="10" rx="1.5" /><circle cx="5.5" cy="6.5" r="1.2" /><path d="M2 11l3-3 2 2 3-3 4 4" />
+    </svg>
+  ),
+  'checklist': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <rect x="2" y="2.5" width="4" height="4" rx="1" /><path d="M3 5l1 1 2-2.5" /><path d="M8 4.5h6" />
+      <rect x="2" y="9.5" width="4" height="4" rx="1" /><path d="M8 11.5h6" />
+    </svg>
+  ),
 };
 
 const BLOCK_TITLES: Record<string, string> = {
   'current-date': 'Current Date',
   'latex': 'LaTeX',
   'table': 'Table',
+  'object-property': 'Object Property',
+  'object-media': 'Object Media',
+  'checklist': 'Checklist',
 };
 
 // ============================================================================
@@ -55,16 +77,17 @@ const BLOCK_TITLES: Record<string, string> = {
 // ============================================================================
 
 interface BlockSidebarProps {
-  block: BlockData;
+  block: BlockData | null;
   onUpdate: (block: BlockData) => void;
   onClose: () => void;
 }
 
 export default function BlockSidebar({ block, onUpdate, onClose }: BlockSidebarProps) {
-  const icon = BLOCK_ICONS[block.type] || null;
-  const title = BLOCK_TITLES[block.type] || 'Block';
+  const icon = block ? (BLOCK_ICONS[block.type] || null) : null;
+  const title = block ? (BLOCK_TITLES[block.type] || 'Block') : 'Block Properties';
 
   const handleSettingsChange = (newSettings: any) => {
+    if (!block) return;
     onUpdate({ ...block, settings: newSettings });
   };
 
@@ -81,33 +104,64 @@ export default function BlockSidebar({ block, onUpdate, onClose }: BlockSidebarP
         </button>
       </div>
 
-      {/* Body — block-specific config */}
+      {/* Body */}
       <div className={styles.body}>
-        {block.type === 'current-date' && (
+        {!block && (
+          <div className={styles.emptyState}>
+            <svg className={styles.emptyStateIcon} width={48} height={48} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.2">
+              <rect x="10" y="10" width="28" height="28" rx="4" strokeDasharray="4 3" />
+              <circle cx="16" cy="16" r="2.5" fill="currentColor" stroke="none" opacity="0.4" />
+              <circle cx="32" cy="16" r="2.5" fill="currentColor" stroke="none" opacity="0.4" />
+              <circle cx="16" cy="32" r="2.5" fill="currentColor" stroke="none" opacity="0.4" />
+              <circle cx="32" cy="32" r="2.5" fill="currentColor" stroke="none" opacity="0.4" />
+              <rect x="19" y="19" width="10" height="10" rx="2" />
+            </svg>
+            <span className={styles.emptyStateTitle}>Block Properties</span>
+            <span className={styles.emptyStateText}>Select a block to edit its configuration</span>
+          </div>
+        )}
+
+        {block?.type === 'current-date' && (
           <CurrentDateConfig
             settings={block.settings as CurrentDateSettings}
             onChange={handleSettingsChange}
           />
         )}
 
-        {block.type === 'latex' && (
+        {block?.type === 'latex' && (
           <LaTeXConfig
             settings={block.settings as LaTeXSettings}
             onChange={handleSettingsChange}
           />
         )}
 
-        {block.type === 'table' && (
+        {block?.type === 'table' && (
           <TableConfig
             settings={block.settings as TableSettings}
             onChange={handleSettingsChange}
           />
         )}
 
-        {/* Future block configs go here:
-        {block.type === 'table' && <TableConfig settings={...} onChange={...} />}
-        {block.type === 'image' && <ImageConfig settings={...} onChange={...} />}
-        */}
+        {block?.type === 'object-property' && (
+          <ObjectPropertyConfig
+            settings={block.settings as ObjectPropertySettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'object-media' && (
+          <ObjectMediaConfig
+            settings={block.settings as ObjectMediaSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'checklist' && (
+          <ChecklistConfig
+            settings={block.settings as ChecklistSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
       </div>
     </div>
   );

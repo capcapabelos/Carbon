@@ -1,17 +1,16 @@
-// components/workspace/tabs/pages/folio/FolioEditor.tsx — v4.0
+// components/workspace/tabs/pages/folio/FolioEditor.tsx — v5.0
 /**
- * Folio Editor — Clean build
+ * Folio Editor — Clean continuous scroll
  *
- * Architecture: SINGLE contentEditable.
- * Pages: Visual spacers with dynamic height so every page is exactly the same.
- * Spacer height = remaining_space_on_page + 48px bottom_pad + 24px gap + 48px top_pad
+ * Architecture: SINGLE contentEditable, continuous document (no pagination).
+ * Clean, simple, robust — content flows naturally without page breaks.
  */
 
 'use client';
 
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import styles from './folio.module.css';
-import { BlockPicker, BlockHandle, ResourcePicker, type ResourceItem } from './blocks';
+import { BlockPicker, BlockHandle, ResourcePicker, OntologyPicker, type ResourceItem, type OntologySelection } from './blocks';
 import { BlockSidebar, type BlockData, type CurrentDateSettings, type LaTeXSettings, type TableSettings } from './sidebar';
 
 // ============================================================================
@@ -54,12 +53,6 @@ function queryCmd(cmd: string): boolean { return document.queryCommandState(cmd)
 
 // Save endpoint
 const SAVE_URL = '/api/pages/save';
-
-// Page geometry (must match CSS)
-const PAGE_CONTENT_H = 928;   // 1056px sheet - 64px top pad - 64px bottom pad
-const PAGE_PAD = 48;          // visual padding in the break spacer
-const PAGE_GAP = 24;          // gap between sheets (+ 1px border top + 1px border bottom = 26)
-const SPACER_FIXED = PAGE_PAD + PAGE_GAP + PAGE_PAD + 2; // 122px
 
 // ============================================================================
 // ICONS
@@ -114,7 +107,6 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   const [fontSize, setFontSize] = useState(15);
   const [activeSidebar, setActiveSidebar] = useState<string | null>(null);
   const [editMode] = useState<'editing' | 'viewing'>('editing');
-  const [pageCount, setPageCount] = useState(1);
 
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved'>('saved');
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -122,17 +114,18 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   const [isItalic, setIsItalic] = useState(false);
   const [isUnderline, setIsUnderline] = useState(false);
   const [isStrike, setIsStrike] = useState(false);
-  const isPaginating = useRef(false);
-  const paginateTimer = useRef<number | null>(null);
   const [showBlockPicker, setShowBlockPicker] = useState(false);
   const [showResourcePicker, setShowResourcePicker] = useState(false);
+  const [showOntologyPicker, setShowOntologyPicker] = useState(false);
   /** Saved selection range — captured before opening BlockPicker so we know where to insert */
   const savedSelRange = useRef<Range | null>(null);
 
   // ── Block system ──
   const [activeBlock, setActiveBlock] = useState<BlockData | null>(null);
   const [activeBlockEl, setActiveBlockEl] = useState<HTMLElement | null>(null);
+  const [showBlockSidebar, setShowBlockSidebar] = useState(false);
   const blockCounter = useRef(0);
+  const pendingOntologyBlockType = useRef<string>('object-property');
   const canvasAreaRef = useRef<HTMLDivElement>(null);
 
   // ════════════════════════════════════════════════════════════
@@ -151,13 +144,12 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   // 7. Blur: save when editor loses focus
   // ════════════════════════════════════════════════════════════
 
-  /** Strip page-break spacers from editor HTML */
+  /** Get editor content as clean HTML */
   const getCleanContent = useCallback((): string => {
     const el = editorRef.current;
     if (!el) return '';
-    const clone = el.cloneNode(true) as HTMLDivElement;
-    clone.querySelectorAll('[data-page-break]').forEach(pb => pb.remove());
-    return clone.innerHTML;
+    // Strip zero-width spaces used as cursor landing zones
+    return el.innerHTML.replace(/\u200B/g, '');
   }, []);
 
   // ════════════════════════════════════════════════════════════
@@ -294,132 +286,6 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ════════════════════════════════════════════════════════════
-  // PAGINATION v3 — diff-based, zero-flicker
-  //
-  // NEVER removes all spacers. Measures content (skipping spacers),
-  // computes ideal break positions, diffs against existing spacers,
-  // and only touches DOM for spacers that moved/resized/are new.
-  // Scroll anchored to a visible content node to prevent jumps.
-  // ════════════════════════════════════════════════════════════
-
-  const repaginate = useCallback(() => {
-    const el = editorRef.current;
-    if (!el || isPaginating.current) return;
-    isPaginating.current = true;
-
-    try {
-      const canvasEl = el.closest(`.${styles.canvasArea}`) as HTMLElement | null;
-
-      // ── 1. Scroll anchor: remember a visible content node's Y ──
-      let anchorNode: HTMLElement | null = null;
-      let anchorY = 0;
-      if (canvasEl) {
-        const cRect = canvasEl.getBoundingClientRect();
-        for (const child of Array.from(el.children)) {
-          const hel = child as HTMLElement;
-          if (hel.hasAttribute('data-page-break')) continue;
-          const r = hel.getBoundingClientRect();
-          if (r.bottom > cRect.top && r.top < cRect.bottom) {
-            anchorNode = hel;
-            anchorY = r.top;
-            break;
-          }
-        }
-      }
-
-      // ── 2. Collect content children (skip spacers), measure ──
-      const content: HTMLElement[] = [];
-      const heights: number[] = [];
-      for (const child of Array.from(el.children)) {
-        const hel = child as HTMLElement;
-        if (hel.hasAttribute('data-page-break')) continue;
-        content.push(hel);
-        const cs = getComputedStyle(hel);
-        heights.push(Math.max(0,
-          hel.offsetHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0)
-        ));
-      }
-
-      // ── 3. Compute ideal break positions ──
-      const ideal: Array<{ ref: HTMLElement; remain: number; page: number }> = [];
-      let accH = 0;
-      let pageNum = 1;
-
-      for (let i = 0; i < content.length; i++) {
-        const h = heights[i];
-        if (h <= 0) continue;
-
-        if (accH > 0 && accH + h > PAGE_CONTENT_H) {
-          ideal.push({ ref: content[i], remain: Math.max(0, PAGE_CONTENT_H - accH), page: pageNum });
-          pageNum++;
-          if (h > PAGE_CONTENT_H) {
-            const full = Math.floor(h / PAGE_CONTENT_H);
-            pageNum += full;
-            accH = h - full * PAGE_CONTENT_H;
-          } else {
-            accH = h;
-          }
-        } else {
-          accH += h;
-        }
-      }
-
-      // ── 4. Diff against existing spacers ──
-      const existing = Array.from(el.querySelectorAll('[data-page-break]')) as HTMLElement[];
-
-      // Remove excess
-      while (existing.length > ideal.length) {
-        existing.pop()!.remove();
-      }
-
-      // Update or create
-      for (let i = 0; i < ideal.length; i++) {
-        const { ref, remain, page } = ideal[i];
-        const totalH = remain + SPACER_FIXED;
-
-        if (i < existing.length) {
-          const sp = existing[i];
-          // Only move if not already in the right place
-          if (sp.nextSibling !== ref) el.insertBefore(sp, ref);
-          // Only resize if height changed
-          if (Math.abs(sp.offsetHeight - totalH) > 1) {
-            sp.style.height = `${totalH}px`;
-            sp.style.setProperty('--remain', `${remain}px`);
-          }
-          sp.setAttribute('data-page-label', `Page ${page}`);
-        } else {
-          const sp = document.createElement('div');
-          sp.setAttribute('data-page-break', 'true');
-          sp.setAttribute('data-page-label', `Page ${page}`);
-          sp.setAttribute('contenteditable', 'false');
-          sp.style.height = `${totalH}px`;
-          sp.style.setProperty('--remain', `${remain}px`);
-          el.insertBefore(sp, ref);
-        }
-      }
-
-      setPageCount(pageNum);
-
-      // ── 5. Last page padding ──
-      el.style.paddingBottom = `${Math.max(0, PAGE_CONTENT_H - accH) + 64}px`;
-
-      // ── 6. Restore scroll anchor ──
-      if (anchorNode && canvasEl) {
-        const drift = anchorNode.getBoundingClientRect().top - anchorY;
-        if (Math.abs(drift) > 2) canvasEl.scrollTop += drift;
-      }
-
-    } finally {
-      isPaginating.current = false;
-    }
-  }, []);
-
-  const scheduleRepaginate = useCallback(() => {
-    if (paginateTimer.current !== null) cancelAnimationFrame(paginateTimer.current);
-    paginateTimer.current = requestAnimationFrame(repaginate);
-  }, [repaginate]);
-
-  // ════════════════════════════════════════════════════════════
   // LOAD
   // ════════════════════════════════════════════════════════════
 
@@ -427,8 +293,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     const el = editorRef.current;
     if (!el) return;
     el.innerHTML = doc.metadata?.content || '';
-    scheduleRepaginate();
-  }, [doc.id, doc.metadata?.content, scheduleRepaginate]);
+  }, [doc.id, doc.metadata?.content]);
 
   // ════════════════════════════════════════════════════════════
   // HANDLERS
@@ -436,13 +301,11 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
 
   const handleInput = useCallback(() => {
     triggerAutoSave();
-    scheduleRepaginate();
-  }, [triggerAutoSave, scheduleRepaginate]);
+  }, [triggerAutoSave]);
 
   const handlePaste = useCallback(() => {
     triggerAutoSave();
-    scheduleRepaginate();
-  }, [triggerAutoSave, scheduleRepaginate]);
+  }, [triggerAutoSave]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     const m = e.metaKey || e.ctrlKey;
@@ -558,6 +421,176 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     }
   }, []);
 
+  // ════════════════════════════════════════════════════════════
+  // CHECKLIST — DOM builder + interactive event wiring
+  // ════════════════════════════════════════════════════════════
+
+  /** Build or rebuild the checklist DOM inside a wrapper element */
+  const buildChecklistDOM = useCallback((wrapper: HTMLElement, settings: any) => {
+    wrapper.innerHTML = '';
+
+    // Progress bar
+    if (settings.showProgress) {
+      const checked = settings.items.filter((it: any) => it.checked).length;
+      const total = settings.items.length;
+      const pct = total > 0 ? Math.round((checked / total) * 100) : 0;
+
+      const progress = document.createElement('div');
+      progress.setAttribute('data-checklist-progress', 'true');
+      progress.style.cssText = 'display:flex;align-items:center;gap:10px;padding:4px 0 10px;font-size:12px;color:var(--ws-text-tertiary);';
+      progress.innerHTML = `
+        <div style="flex:1;height:4px;background:var(--ws-border);border-radius:2px;overflow:hidden">
+          <div style="height:100%;width:${pct}%;background:#2d72d2;border-radius:2px;transition:width 0.2s"></div>
+        </div>
+        <span>${checked}/${total}</span>
+      `;
+      wrapper.appendChild(progress);
+    }
+
+    // Items
+    const list = document.createElement('div');
+    list.setAttribute('data-checklist-list', 'true');
+    list.style.cssText = 'display:flex;flex-direction:column;gap:2px;';
+
+    for (const item of settings.items) {
+      if (settings.hideChecked && item.checked) continue;
+      const row = buildChecklistItem(item, wrapper, settings);
+      list.appendChild(row);
+    }
+
+    wrapper.appendChild(list);
+
+    // "Add item" button
+    const addBtn = document.createElement('button');
+    addBtn.style.cssText = 'display:flex;align-items:center;gap:6px;border:none;background:none;color:var(--ws-text-tertiary);font-size:13px;cursor:pointer;padding:6px 4px;font-family:inherit;margin-top:2px;';
+    addBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7 2v10M2 7h10"/></svg> Add item`;
+    addBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const newItem = { id: `item-${Date.now()}`, text: '', checked: false };
+      settings.items.push(newItem);
+      rebuildChecklist(wrapper, settings);
+      requestAnimationFrame(() => {
+        const inputs = wrapper.querySelectorAll<HTMLInputElement>('input[data-checklist-text]');
+        const last = inputs[inputs.length - 1];
+        last?.focus();
+      });
+    });
+    wrapper.appendChild(addBtn);
+  }, []);
+
+  /** Build a single checklist item row */
+  const buildChecklistItem = useCallback((item: any, wrapper: HTMLElement, settings: any): HTMLElement => {
+    const row = document.createElement('div');
+    row.setAttribute('data-checklist-item', item.id);
+    row.style.cssText = 'display:flex;align-items:flex-start;gap:8px;padding:3px 0;border-radius:4px;transition:background 0.1s;';
+
+    // Drag handle
+    const grip = document.createElement('span');
+    grip.style.cssText = 'cursor:grab;color:var(--ws-text-quaternary);padding:4px 0 0;opacity:0;transition:opacity 0.1s;flex-shrink:0;';
+    grip.innerHTML = '<svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1.2"/><circle cx="7" cy="3" r="1.2"/><circle cx="3" cy="7" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="3" cy="11" r="1.2"/><circle cx="7" cy="11" r="1.2"/></svg>';
+    row.appendChild(grip);
+
+    // Show grip on hover
+    row.addEventListener('mouseenter', () => { grip.style.opacity = '1'; });
+    row.addEventListener('mouseleave', () => { grip.style.opacity = '0'; });
+
+    // Checkbox
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = item.checked;
+    cb.style.cssText = 'width:16px;height:16px;margin:3px 0 0;cursor:pointer;accent-color:#2d72d2;flex-shrink:0;';
+    cb.addEventListener('change', (e) => {
+      e.stopPropagation();
+      item.checked = cb.checked;
+      textInput.style.textDecoration = cb.checked ? 'line-through' : 'none';
+      textInput.style.color = cb.checked ? 'var(--ws-text-tertiary)' : 'var(--ws-text)';
+      rebuildChecklist(wrapper, settings);
+    });
+    row.appendChild(cb);
+
+    // Text input
+    const textInput = document.createElement('input');
+    textInput.type = 'text';
+    textInput.value = item.text;
+    textInput.placeholder = 'To-do';
+    textInput.setAttribute('data-checklist-text', 'true');
+    textInput.style.cssText = `flex:1;border:none;outline:none;background:transparent;font-size:14px;font-family:inherit;padding:2px 0;color:${item.checked ? 'var(--ws-text-tertiary)' : 'var(--ws-text)'};text-decoration:${item.checked ? 'line-through' : 'none'};`;
+
+    textInput.addEventListener('input', (e) => {
+      e.stopPropagation();
+      item.text = textInput.value;
+      // Only persist — do NOT rebuild DOM (would destroy this input's focus)
+      saveChecklistSettings(wrapper, settings);
+    });
+
+    textInput.addEventListener('keydown', (e) => {
+      // Enter → add new item after this one
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        const idx = settings.items.indexOf(item);
+        const newItem = { id: `item-${Date.now()}`, text: '', checked: false };
+        settings.items.splice(idx + 1, 0, newItem);
+        rebuildChecklist(wrapper, settings);
+        requestAnimationFrame(() => {
+          const inputs = wrapper.querySelectorAll<HTMLInputElement>('input[data-checklist-text]');
+          inputs[idx + 1]?.focus();
+        });
+      }
+      // Backspace on empty → remove this item
+      if (e.key === 'Backspace' && !textInput.value && settings.items.length > 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        const idx = settings.items.indexOf(item);
+        settings.items.splice(idx, 1);
+        rebuildChecklist(wrapper, settings);
+        requestAnimationFrame(() => {
+          const inputs = wrapper.querySelectorAll<HTMLInputElement>('input[data-checklist-text]');
+          const focusIdx = Math.max(0, idx - 1);
+          inputs[focusIdx]?.focus();
+        });
+      }
+    });
+
+    row.appendChild(textInput);
+
+    // Delete button
+    const delBtn = document.createElement('button');
+    delBtn.style.cssText = 'border:none;background:none;color:var(--ws-text-quaternary);cursor:pointer;padding:4px;opacity:0;transition:opacity 0.1s;flex-shrink:0;';
+    delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const idx = settings.items.indexOf(item);
+      if (idx > -1 && settings.items.length > 1) {
+        settings.items.splice(idx, 1);
+        rebuildChecklist(wrapper, settings);
+      }
+    });
+    row.appendChild(delBtn);
+
+    row.addEventListener('mouseenter', () => { delBtn.style.opacity = '1'; });
+    row.addEventListener('mouseleave', () => { delBtn.style.opacity = '0'; });
+
+    return row;
+  }, []);
+
+  /** Save checklist settings without rebuilding DOM — for text input (preserves focus) */
+  const saveChecklistSettings = useCallback((wrapper: HTMLElement, settings: any) => {
+    wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
+    const blockId = wrapper.getAttribute('data-block-id') || '';
+    setActiveBlock(prev => prev?.id === blockId ? { ...prev, settings: { ...settings } } : prev);
+    triggerAutoSave();
+  }, [triggerAutoSave]);
+
+  /** Full rebuild — persist + reconstruct DOM. Use for structural changes (add/remove/check). */
+  const rebuildChecklist = useCallback((wrapper: HTMLElement, settings: any) => {
+    wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
+    buildChecklistDOM(wrapper, settings);
+    const blockId = wrapper.getAttribute('data-block-id') || '';
+    setActiveBlock(prev => prev?.id === blockId ? { ...prev, settings: { ...settings } } : prev);
+    triggerAutoSave();
+  }, [buildChecklistDOM, triggerAutoSave]);
+
   /** Insert a block element into the editor at the current caret */
   const insertBlock = useCallback((blockType: string, meta?: Record<string, any>) => {
     const editor = editorRef.current;
@@ -582,7 +615,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       span.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
       span.setAttribute('data-block-timestamp', new Date().toISOString());
       span.setAttribute('contenteditable', 'false');
-      span.className = 'blockValue';
+      
       span.textContent = dateText;
 
       // Restore saved range
@@ -594,20 +627,26 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         const range = sel!.getRangeAt(0);
         range.deleteContents();
         range.insertNode(span);
-        range.setStartAfter(span);
+        // Insert cursor landing zone — a zero-width space so the caret can sit after the block
+        const landing = document.createTextNode('\u200B');
+        span.parentNode!.insertBefore(landing, span.nextSibling);
+        range.setStart(landing, 1);
         range.collapse(true);
         sel?.removeAllRanges();
         sel?.addRange(range);
       } else {
         editor.appendChild(span);
+        const landing = document.createTextNode('\u200B');
+        editor.appendChild(landing);
       }
       savedSelRange.current = null;
 
+      setShowBlockSidebar(true);
       setActiveBlock({ id: blockId, type: 'current-date', settings: defaultSettings });
       setActiveBlockEl(span);
 
       triggerAutoSave();
-      scheduleRepaginate();
+      
     }
 
     // Future block types: add cases here
@@ -622,7 +661,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       span.setAttribute('data-block-inline', 'true');
       span.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
       span.setAttribute('contenteditable', 'false');
-      span.className = 'blockLatex';
+      
       span.innerHTML = renderLatex(defaultSettings.expression);
       // Strip KaTeX inline color so CSS var(--ws-text) takes over
       span.querySelectorAll('[style]').forEach(el => {
@@ -638,21 +677,26 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         const range = sel!.getRangeAt(0);
         range.deleteContents();
         range.insertNode(span);
-        range.setStartAfter(span);
+        // Insert cursor landing zone — zero-width space so caret can sit after the block
+        const landing = document.createTextNode('\u200B');
+        span.parentNode!.insertBefore(landing, span.nextSibling);
+        range.setStart(landing, 1);
         range.collapse(true);
         sel?.removeAllRanges();
         sel?.addRange(range);
       } else {
-        // Fallback: append to end
         editor.appendChild(span);
+        const landing = document.createTextNode('\u200B');
+        editor.appendChild(landing);
       }
       savedSelRange.current = null;
 
       setActiveBlock({ id: blockId, type: 'latex', settings: defaultSettings });
       setActiveBlockEl(span);
+      setShowBlockSidebar(true);
 
       triggerAutoSave();
-      scheduleRepaginate();
+      
       return;
     }
 
@@ -675,7 +719,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
 
       // Build HTML table with editable cells
       const table = document.createElement('table');
-      table.className = 'blockTable';
+      
       table.style.cssText = 'width:100%;border-collapse:collapse;table-layout:fixed;';
       for (let r = 0; r < rows; r++) {
         const tr = document.createElement('tr');
@@ -724,18 +768,241 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
 
       setActiveBlock({ id: blockId, type: 'table', settings: defaultSettings });
       setActiveBlockEl(wrapper);
+      setShowBlockSidebar(true);
 
       triggerAutoSave();
-      scheduleRepaginate();
+      
       return;
     }
 
     if (blockType === 'resource-link') {
-      // Open the resource picker modal — actual insertion happens in handleResourceSelect
       setShowResourcePicker(true);
       return;
     }
-  }, [formatDate, renderLatex, triggerAutoSave, scheduleRepaginate]);
+
+    if (blockType === 'object-property') {
+      pendingOntologyBlockType.current = 'object-property';
+      setShowOntologyPicker(true);
+      return;
+    }
+
+    if (blockType === 'object-media') {
+      setShowOntologyPicker(true);
+      pendingOntologyBlockType.current = 'object-media';
+      return;
+    }
+
+    if (blockType === 'checklist') {
+      const defaultSettings = {
+        items: [
+          { id: `item-${Date.now()}-1`, text: '', checked: false },
+          { id: `item-${Date.now()}-2`, text: '', checked: false },
+          { id: `item-${Date.now()}-3`, text: '', checked: false },
+        ],
+        hideChecked: false,
+        showProgress: true,
+      };
+
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-block-id', blockId);
+      wrapper.setAttribute('data-block-type', 'checklist');
+      wrapper.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
+      wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('contenteditable', 'false');
+
+      // Build the checklist DOM
+      buildChecklistDOM(wrapper, defaultSettings);
+
+      // Insert at saved caret position
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        let insertRef: Node | null = saved.startContainer;
+        while (insertRef && insertRef.parentNode !== editor) insertRef = insertRef.parentNode;
+        if (insertRef && insertRef.parentNode === editor) {
+          editor.insertBefore(wrapper, insertRef.nextSibling);
+        } else {
+          editor.appendChild(wrapper);
+        }
+      } else {
+        editor.appendChild(wrapper);
+      }
+      savedSelRange.current = null;
+
+      // Paragraph after
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      editor.insertBefore(p, wrapper.nextSibling);
+
+      editor.querySelectorAll('[data-block-selected="true"]').forEach(el => el.setAttribute('data-block-selected', 'false'));
+      wrapper.setAttribute('data-block-selected', 'true');
+
+      setActiveBlock({ id: blockId, type: 'checklist', settings: defaultSettings });
+      setActiveBlockEl(wrapper);
+      setShowBlockSidebar(true);
+
+      triggerAutoSave();
+      return;
+    }
+  }, [formatDate, renderLatex, triggerAutoSave, buildChecklistDOM, rebuildChecklist]);
+
+  /** Handle ontology selection — insert object property or media block */
+  const handleOntologySelect = useCallback((selection: OntologySelection) => {
+    setShowOntologyPicker(false);
+    const editor = editorRef.current;
+    if (!editor || !selection.object) return;
+
+    const pending = pendingOntologyBlockType.current;
+    pendingOntologyBlockType.current = 'object-property'; // reset
+
+    blockCounter.current += 1;
+    const obj = selection.object;
+    const ot = selection.objectType;
+    const color = ot.color || '#2d72d2';
+    const icon = ot.icon || '📦';
+
+    // ── OBJECT PROPERTY — inline span ──
+    if (pending === 'object-property') {
+      const blockId = `block-object-property-${Date.now()}-${blockCounter.current}`;
+      const settings = {
+        objectId: obj.id, objectName: obj.name,
+        objectTypeId: ot.id, objectTypeName: ot.name,
+        objectTypeIcon: icon, objectTypeColor: color,
+        properties: obj.properties,
+        displayProperty: '', showIcon: true,
+        showPropertiesOnHover: false, showPropertyName: false,
+        applyOntologyFormatting: false, disableLink: false,
+        showCustomEmptyValue: false, customEmptyValue: '',
+      };
+
+      const span = document.createElement('span');
+      span.setAttribute('data-block-id', blockId);
+      span.setAttribute('data-block-type', 'object-property');
+      span.setAttribute('data-block-inline', 'true');
+      span.setAttribute('data-block-settings', JSON.stringify(settings));
+      span.setAttribute('contenteditable', 'false');
+      
+      span.textContent = `${icon} ${obj.name}`;
+      span.style.cssText = `display:inline;padding:1px 8px;background:${color}14;border:1px solid ${color}40;border-radius:4px;font-size:13px;font-weight:500;color:${color};cursor:pointer;user-select:none;vertical-align:baseline;white-space:nowrap;`;
+
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        const sel = window.getSelection();
+        sel?.removeAllRanges(); sel?.addRange(saved);
+        const range = sel!.getRangeAt(0);
+        range.deleteContents(); range.insertNode(span);
+        const landing = document.createTextNode('\u200B');
+        span.parentNode!.insertBefore(landing, span.nextSibling);
+        range.setStart(landing, 1); range.collapse(true);
+        sel?.removeAllRanges(); sel?.addRange(range);
+      } else {
+        editor.appendChild(span);
+        editor.appendChild(document.createTextNode('\u200B'));
+      }
+      savedSelRange.current = null;
+      setActiveBlock({ id: blockId, type: 'object-property', settings });
+      setActiveBlockEl(span);
+      setShowBlockSidebar(true);
+      triggerAutoSave();
+      return;
+    }
+
+    // ── OBJECT MEDIA — block-level embed ──
+    if (pending === 'object-media') {
+      const blockId = `block-object-media-${Date.now()}-${blockCounter.current}`;
+      const settings = {
+        objectId: obj.id, objectName: obj.name,
+        objectTypeId: ot.id, objectTypeName: ot.name,
+        objectTypeIcon: icon, objectTypeColor: color,
+        properties: obj.properties,
+        mediaProperty: '', mediaUrl: '', mediaType: 'unknown' as const,
+        showCaption: false, captionText: '', fitMode: 'contain' as const,
+      };
+
+      // Block-level wrapper
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-block-id', blockId);
+      wrapper.setAttribute('data-block-type', 'object-media');
+      wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
+      wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('contenteditable', 'false');
+
+      // Build the media card
+      const card = document.createElement('div');
+      card.className = 'blockMediaCard';
+      card.style.cssText = `
+        border: 1px solid var(--ws-border-strong);
+        border-radius: 8px;
+        overflow: hidden;
+        background: var(--ws-bg-subtle);
+        min-height: 120px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      `;
+
+      // Header bar
+      const header = document.createElement('div');
+      header.style.cssText = `
+        display: flex; align-items: center; gap: 8px;
+        padding: 8px 14px; width: 100%;
+        background: var(--ws-bg-elevated);
+        border-bottom: 1px solid var(--ws-border);
+        font-size: 12px; color: var(--ws-text-secondary);
+        box-sizing: border-box;
+      `;
+      header.innerHTML = `<span style="font-size:14px">${icon}</span><span style="font-weight:600;color:var(--ws-text)">${obj.name}</span>`;
+      card.appendChild(header);
+
+      // Placeholder
+      const placeholder = document.createElement('div');
+      placeholder.className = 'blockMediaPlaceholder';
+      placeholder.style.cssText = `
+        padding: 32px; text-align: center;
+        color: var(--ws-text-quaternary); font-size: 13px;
+      `;
+      placeholder.innerHTML = `
+        <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1">
+          <rect x="6" y="10" width="36" height="28" rx="4" />
+          <circle cx="16" cy="22" r="4" />
+          <path d="M6 34l10-10 6 6 8-8 12 12" />
+        </svg>
+        <div style="margin-top:8px">Select a media property in the sidebar</div>
+      `;
+      card.appendChild(placeholder);
+
+      wrapper.appendChild(card);
+
+      // Insert at saved caret position (block-level)
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        let insertRef: Node | null = saved.startContainer;
+        while (insertRef && insertRef.parentNode !== editor) insertRef = insertRef.parentNode;
+        if (insertRef && insertRef.parentNode === editor) {
+          editor.insertBefore(wrapper, insertRef.nextSibling);
+        } else {
+          editor.appendChild(wrapper);
+        }
+      } else {
+        editor.appendChild(wrapper);
+      }
+      savedSelRange.current = null;
+
+      // Paragraph after
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      editor.insertBefore(p, wrapper.nextSibling);
+
+      editor.querySelectorAll('[data-block-selected="true"]').forEach(el => el.setAttribute('data-block-selected', 'false'));
+      wrapper.setAttribute('data-block-selected', 'true');
+
+      setActiveBlock({ id: blockId, type: 'object-media', settings });
+      setActiveBlockEl(wrapper);
+      setShowBlockSidebar(true);
+      triggerAutoSave();
+      return;
+    }
+  }, [triggerAutoSave]);
 
   /** Insert a resource link after user selects from ResourcePicker */
   const handleResourceSelect = useCallback((resource: ResourceItem) => {
@@ -746,7 +1013,6 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     blockCounter.current += 1;
     const blockId = `block-resource-link-${Date.now()}-${blockCounter.current}`;
 
-    // Determine the navigation target — store all info needed for routing
     const navTarget = JSON.stringify({
       type: resource.type,
       projectId: resource.project_id,
@@ -758,35 +1024,49 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       metadata: resource.metadata || {},
     });
 
-    // Create an inline link element (not a block-level div — resource links are inline like text)
+    // Type icon map
+    const typeIcons: Record<string, string> = {
+      project: '📁', folder: '📂', dataset: '📊', page: '📄',
+      graph: '🔗', object_type: '📦', notebook: '📓',
+      dashboard: '📈', file: '📎',
+    };
+    const icon = typeIcons[resource.type] || '📄';
+
     const link = document.createElement('span');
     link.setAttribute('data-block-id', blockId);
     link.setAttribute('data-block-type', 'resource-link');
     link.setAttribute('data-block-inline', 'true');
     link.setAttribute('data-block-nav', navTarget);
     link.setAttribute('contenteditable', 'false');
-    link.className = 'blockLink';
-    link.textContent = resource.name;
+    link.textContent = `${icon} ${resource.name}`;
     link.title = resource.path;
 
-    // Insert at caret
-    const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0 && editor.contains(sel.anchorNode)) {
-      const range = sel.getRangeAt(0);
+    // Insert at saved caret position (captured before BlockPicker opened)
+    const saved = savedSelRange.current;
+    if (saved && editor.contains(saved.startContainer)) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(saved);
+      const range = sel!.getRangeAt(0);
       range.deleteContents();
       range.insertNode(link);
-      range.setStartAfter(link);
+      const landing = document.createTextNode('\u200B');
+      link.parentNode!.insertBefore(landing, link.nextSibling);
+      range.setStart(landing, 1);
       range.collapse(true);
-      sel.removeAllRanges();
-      sel.addRange(range);
+      sel?.removeAllRanges();
+      sel?.addRange(range);
     } else {
       editor.appendChild(link);
+      editor.appendChild(document.createTextNode('\u200B'));
     }
+    savedSelRange.current = null;
 
+    const scrollY = canvasAreaRef.current?.scrollTop ?? 0;
     editor.focus();
+    if (canvasAreaRef.current) canvasAreaRef.current.scrollTop = scrollY;
     triggerAutoSave();
-    scheduleRepaginate();
-  }, [triggerAutoSave, scheduleRepaginate]);
+  }, [triggerAutoSave]);
 
   /** Update an existing block in the editor when sidebar settings change */
   const updateBlock = useCallback((block: BlockData) => {
@@ -807,16 +1087,111 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     if (block.type === 'latex') {
       const settings = block.settings as LaTeXSettings;
       el.innerHTML = renderLatex(settings.expression);
-      // Strip KaTeX inline color so CSS var(--ws-text) works in dark mode
       el.querySelectorAll('[style]').forEach(child => {
         (child as HTMLElement).style.removeProperty('color');
       });
       el.setAttribute('data-block-settings', JSON.stringify(settings));
     }
 
+    if (block.type === 'object-property') {
+      const s = block.settings;
+      // Determine what text to display
+      let displayText = s.objectName || 'Object';
+      if (s.displayProperty && s.properties?.[s.displayProperty] != null) {
+        const val = s.properties[s.displayProperty];
+        displayText = String(val);
+        if (s.showPropertyName) {
+          const label = s.displayProperty.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
+          displayText = `${label}: ${displayText}`;
+        }
+      }
+      // Handle empty values
+      if (!displayText.trim() && s.showCustomEmptyValue && s.customEmptyValue) {
+        displayText = s.customEmptyValue;
+      }
+      // Build display with optional icon
+      const icon = s.showIcon ? (s.objectTypeIcon || '📦') + ' ' : '';
+      el.textContent = icon + displayText;
+      // Update color
+      const color = s.objectTypeColor || '#2d72d2';
+      el.style.color = color;
+      el.style.background = color + '14';
+      el.style.borderColor = color + '40';
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+    }
+
+    if (block.type === 'object-media') {
+      const s = block.settings;
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+
+      // Find or create the card content area
+      const card = el.querySelector('.blockMediaCard') as HTMLElement;
+      if (!card) { setActiveBlock(block); triggerAutoSave(); return; }
+
+      // Remove old placeholder/media
+      const oldPlaceholder = card.querySelector('.blockMediaPlaceholder');
+      const oldMedia = card.querySelector('.blockMediaContent');
+      if (oldPlaceholder) oldPlaceholder.remove();
+      if (oldMedia) oldMedia.remove();
+
+      if (s.mediaUrl && s.mediaType === 'image') {
+        const container = document.createElement('div');
+        container.className = 'blockMediaContent';
+        container.style.cssText = 'width:100%;';
+        const img = document.createElement('img');
+        img.src = s.mediaUrl;
+        img.alt = s.objectName || 'Media';
+        img.style.cssText = `width:100%;height:auto;display:block;object-fit:${s.fitMode || 'contain'};`;
+        img.onerror = () => { img.style.display = 'none'; };
+        container.appendChild(img);
+        if (s.showCaption) {
+          const caption = document.createElement('div');
+          caption.style.cssText = 'padding:8px 14px;font-size:12px;color:var(--ws-text-secondary);text-align:center;';
+          caption.textContent = s.captionText || s.objectName || '';
+          container.appendChild(caption);
+        }
+        card.appendChild(container);
+      } else if (s.mediaUrl && s.mediaType === 'pdf') {
+        const container = document.createElement('div');
+        container.className = 'blockMediaContent';
+        container.style.cssText = 'width:100%;';
+        const iframe = document.createElement('iframe');
+        iframe.src = s.mediaUrl;
+        iframe.style.cssText = 'width:100%;height:400px;border:none;';
+        container.appendChild(iframe);
+        card.appendChild(container);
+      } else {
+        // Show placeholder
+        const placeholder = document.createElement('div');
+        placeholder.className = 'blockMediaPlaceholder';
+        placeholder.style.cssText = 'padding:32px;text-align:center;color:var(--ws-text-quaternary);font-size:13px;';
+        placeholder.innerHTML = `
+          <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1">
+            <rect x="6" y="10" width="36" height="28" rx="4" />
+            <circle cx="16" cy="22" r="4" />
+            <path d="M6 34l10-10 6 6 8-8 12 12" />
+          </svg>
+          <div style="margin-top:8px">${s.mediaProperty ? 'Unable to render media from this property' : 'Select a media property in the sidebar'}</div>
+        `;
+        card.appendChild(placeholder);
+      }
+
+      // Update header
+      const header = card.querySelector('div') as HTMLElement;
+      if (header && header.style.borderBottom) {
+        header.innerHTML = `<span style="font-size:14px">${s.objectTypeIcon || '📦'}</span><span style="font-weight:600;color:var(--ws-text)">${s.objectName}</span>`;
+      }
+    }
+
+    if (block.type === 'checklist') {
+      const s = block.settings;
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildChecklistDOM(el, s);
+    }
+
     setActiveBlock(block);
     triggerAutoSave();
-  }, [formatDate, renderLatex, triggerAutoSave]);
+  }, [formatDate, renderLatex, triggerAutoSave, buildChecklistDOM]);
 
   /** Handle clicks inside the editor — detect block clicks */
   const handleEditorClick = useCallback((e: React.MouseEvent) => {
@@ -844,19 +1219,21 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     // Check if clicked on a block element (non-link blocks)
     const blockEl = target.closest('[data-block-id]') as HTMLElement | null;
     if (blockEl) {
-      e.stopPropagation();
-      blockEl.setAttribute('data-block-selected', 'true');
-
       const blockId = blockEl.getAttribute('data-block-id') || '';
       const blockType = blockEl.getAttribute('data-block-type') || '';
       const settingsStr = blockEl.getAttribute('data-block-settings') || '{}';
-      try {
-        const settings = JSON.parse(settingsStr);
-        setActiveBlock({ id: blockId, type: blockType, settings });
-      } catch {
-        setActiveBlock({ id: blockId, type: blockType, settings: {} });
-      }
+      let settings: any = {};
+      try { settings = JSON.parse(settingsStr); } catch {}
+
+      setActiveBlock({ id: blockId, type: blockType, settings });
       setActiveBlockEl(blockEl);
+      setShowBlockSidebar(true);
+
+      // Block-level blocks (table) — also visually select
+      if (blockEl.getAttribute('data-block-inline') !== 'true') {
+        e.stopPropagation();
+        blockEl.setAttribute('data-block-selected', 'true');
+      }
       return;
     }
 
@@ -895,11 +1272,9 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
           sel?.removeAllRanges();
           sel?.addRange(range);
         }
-
-        scheduleRepaginate();
       }
     }
-  }, [onNavigate, scheduleRepaginate]);
+  }, [onNavigate]);
 
   // ════════════════════════════════════════════════════════════
   // TOOLBAR ACTIONS
@@ -910,18 +1285,19 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     if (bt) exec('formatBlock', `<${bt.tag}>`);
     setBlockType(id);
     setShowBlockMenu(false);
+    const scrollY = canvasAreaRef.current?.scrollTop ?? 0;
     editorRef.current?.focus();
-    scheduleRepaginate();
-  }, [scheduleRepaginate]);
+    if (canvasAreaRef.current) canvasAreaRef.current.scrollTop = scrollY;
+  }, []);
 
   const changeFontSize = useCallback((delta: number) => {
     setFontSize(prev => {
       const next = Math.max(8, Math.min(72, prev + delta));
       if (editorRef.current) editorRef.current.style.fontSize = `${next}px`;
-      scheduleRepaginate();
+      
       return next;
     });
-  }, [scheduleRepaginate]);
+  }, []);
 
   const blockLabel = BLOCKS.find(b => b.id === blockType)?.label || 'Paragraph';
 
@@ -954,10 +1330,6 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         <button className={styles.menuItem}>View {I.chev}</button>
         <button className={styles.menuItem}>Help {I.chev}</button>
         <div className={styles.menuSpacer}/>
-        <div className={styles.menuBadge}>
-          <svg width={12} height={12} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><rect x="3" y="2" width="10" height="12" rx="1.5"/><path d="M6 5h4M6 8h4M6 11h2"/></svg>
-          {pageCount}
-        </div>
         <div style={{display:'flex',alignItems:'center',gap:8,marginLeft:12}}>
           <div className={styles.statusDot} style={{background: saveStatus==='saved'?'#238551':saveStatus==='saving'?'#d4a82a':'#8E8E93'}}/>
           <span style={{fontSize:11,color:'var(--ws-text-tertiary)',marginRight:4}}>
@@ -1005,7 +1377,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         <div className={styles.toolDivider}/>
 
         <div className={styles.toolFontSize}>
-          <input className={styles.toolFontSizeInput} value={fontSize} onChange={e=>{const v=parseInt(e.target.value)||15;setFontSize(v);if(editorRef.current)editorRef.current.style.fontSize=`${v}px`;scheduleRepaginate();}}/>
+          <input className={styles.toolFontSizeInput} value={fontSize} onChange={e=>{const v=parseInt(e.target.value)||15;setFontSize(v);if(editorRef.current)editorRef.current.style.fontSize=`${v}px`;}}/>
           <div className={styles.toolFontSizeSpinners}>
             <button className={styles.toolFontSizeSpin} onClick={()=>changeFontSize(1)}><svg width={8} height={8} viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 5l2-2 2 2"/></svg></button>
             <button className={styles.toolFontSizeSpin} onClick={()=>changeFontSize(-1)}><svg width={8} height={8} viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3l2 2 2-2"/></svg></button>
@@ -1048,15 +1420,14 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
               blockEl={activeBlockEl}
               scrollContainer={canvasAreaRef.current}
               onDelete={() => {
-                // Remove the block and clean up
                 const nextSibling = activeBlockEl.nextSibling;
                 activeBlockEl.remove();
                 setActiveBlock(null);
                 setActiveBlockEl(null);
-                // Focus editor after delete
+                const scrollY = canvasAreaRef.current?.scrollTop ?? 0;
                 editorRef.current?.focus();
+                if (canvasAreaRef.current) canvasAreaRef.current.scrollTop = scrollY;
                 triggerAutoSave();
-                scheduleRepaginate();
               }}
               onMove={(targetNode) => {
                 const editor = editorRef.current;
@@ -1072,7 +1443,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
                   editor.appendChild(activeBlockEl);
                 }
                 triggerAutoSave();
-                scheduleRepaginate();
+                
               }}
             />
           )}
@@ -1098,12 +1469,12 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
           </div>
         </div>
 
-        {/* Block Configurator Sidebar — right panel */}
-        {activeBlock && (
+        {/* Block Configurator Sidebar — opens when a block is selected, stays open until user closes */}
+        {showBlockSidebar && (
           <BlockSidebar
             block={activeBlock}
             onUpdate={updateBlock}
-            onClose={() => setActiveBlock(null)}
+            onClose={() => { setShowBlockSidebar(false); setActiveBlock(null); setActiveBlockEl(null); }}
           />
         )}
       </div>
@@ -1113,7 +1484,11 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         <BlockPicker
           onInsert={(blockId, meta) => {
             setShowBlockPicker(false);
+            // Preserve scroll position — focus() on contentEditable scrolls to top
+            const canvas = canvasAreaRef.current;
+            const scrollY = canvas?.scrollTop ?? 0;
             editorRef.current?.focus();
+            if (canvas) canvas.scrollTop = scrollY;
             insertBlock(blockId, meta);
           }}
           onClose={() => setShowBlockPicker(false)}
@@ -1126,6 +1501,15 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
           userId={userId}
           onSelect={handleResourceSelect}
           onClose={() => setShowResourcePicker(false)}
+        />
+      )}
+
+      {/* Ontology Picker Modal — for object-property blocks */}
+      {showOntologyPicker && (
+        <OntologyPicker
+          userId={userId}
+          onSelect={handleOntologySelect}
+          onClose={() => setShowOntologyPicker(false)}
         />
       )}
     </div>

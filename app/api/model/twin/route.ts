@@ -1,18 +1,18 @@
 // app/api/model/twin/route.ts
 // ═══════════════════════════════════════════════════════════════════
-// Digital Twin API v9.0 — Cypher Workspace
+// Digital Twin API v10.0 — Text2Cypher + Cypher Workspace
 // ═══════════════════════════════════════════════════════════════════
 //
-// v9.0 CHANGES (from v8.0):
+// v10.0 CHANGES (from v9.0):
 // ─────────────────────────────────────────────────────────────────
-// CHANGED:
-//   - Smart read-only filter: replaces naive keyword blacklist with
-//     procedure whitelist. CALL db.index.*, apoc.path.*, apoc.coll.*,
-//     apoc.text.*, genai.vector.* are now allowed. Mutations still blocked.
-//   - CYPHER 25 prefix passthrough: queries prefixed with CYPHER 25 or
-//     CYPHER 5 pass the prefix through to the Neo4j driver untouched.
+// ADDED:
+//   - 'text2cypher' action: Natural language → Cypher generation.
+//     Schema-aware, few-shot prompted, Gemini Flash powered.
+//     Returns { cypher, explanation, confidence }.
+//   - 'text2cypher-fix' action: Self-healing. Sends failed Cypher +
+//     error back to LLM for correction. Max 2 retries.
 //
-// v8.0 (retained): schema-meta, user isolation, EXPLAIN/PROFILE, params.
+// v9.0 (retained): Smart read-only filter, CYPHER 25 passthrough.
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -811,6 +811,290 @@ export async function POST(req: NextRequest) {
       // ════════════════════════════════════════════════════════════
 
       // ════════════════════════════════════════════════════════════
+      // TEXT2CYPHER — v10.0: Natural language → Cypher generation
+      //
+      // Takes a natural language question, assembles schema context
+      // + few-shot examples, calls Gemini Flash to generate Cypher,
+      // validates deterministically, and returns the Cypher + explanation.
+      // The user always sees the Cypher before executing it.
+      // ════════════════════════════════════════════════════════════
+
+      case 'text2cypher': {
+        const { question, selectedNodeId: selNode, selectedNodeName: selName } = body;
+        if (!question || typeof question !== 'string') {
+          return NextResponse.json({ error: 'question (string) is required' }, { status: 400 });
+        }
+
+        const geminiKey = process.env.GEMINI_API_KEY;
+        if (!geminiKey) {
+          return NextResponse.json({ error: 'GEMINI_API_KEY is not configured. Natural language queries require an AI provider.' }, { status: 501 });
+        }
+
+        try {
+          // ── Step 1: Assemble schema context ──
+          const schemaSession = getNeo4jSession('READ');
+          let schemaCtx = '';
+          try {
+            const labelsR = await schemaSession.run(
+              `MATCH (n {userId: $userId}) WITH DISTINCT labels(n) AS lbls UNWIND lbls AS l RETURN DISTINCT l AS label ORDER BY l`, { userId });
+            const labels = labelsR.records.map((r: any) => r.get('label'));
+
+            const relsR = await schemaSession.run(
+              `MATCH (a {userId: $userId})-[r]->(b {userId: $userId}) RETURN DISTINCT type(r) AS t ORDER BY t`, { userId });
+            const relTypes = relsR.records.map((r: any) => r.get('t'));
+
+            const propsR = await schemaSession.run(
+              `MATCH (n {userId: $userId}) WITH n LIMIT 300 UNWIND keys(n) AS k RETURN DISTINCT k AS key ORDER BY k`, { userId });
+            const propKeys = propsR.records.map((r: any) => r.get('key'));
+
+            schemaCtx = [
+              `Node labels: ${labels.join(', ')}`,
+              `Relationship types: ${relTypes.join(', ')}`,
+              `Property keys: ${propKeys.slice(0, 40).join(', ')}`,
+              '',
+              'Key patterns:',
+              '  (:User)-[:OWNS]->(:ObjectType)',
+              '  (:Object)-[:INSTANCE_OF]->(:ObjectType)',
+              '  (:Object)-[:LINKED_TO]->(:Object)',
+              '  (:Segment)-[:SEGMENT_OF]->(:ObjectType)',
+              '  (:Anomaly)-[:ANOMALY_IN]->(:ObjectType)',
+              '  (:ObjectType)-[:RELATES_TO]->(:ObjectType)',
+              '  (:ObjectType)-[:DEPENDS_ON]->(:ObjectType)',
+              '  (:ObjectType)-[:SIMILAR_TO]->(:ObjectType)',
+              '',
+              'All nodes have a userId property. $userId is always available as a parameter.',
+              'Object nodes have: name, objectTypeId, propertiesJson, primaryKey, degree, embedding',
+              'ObjectType nodes have: name, description, instanceCount, healthScore, hubScore, riskCategory, flowRole',
+              'LINKED_TO edges have: linkTypeName, linkTypeId, confidence',
+            ].join('\n');
+          } finally {
+            await schemaSession.close();
+          }
+
+          // ── Step 2: Select few-shot examples ──
+          // Pick templates most relevant to the question via keyword match
+          const FEW_SHOTS = [
+            { q: 'show me all object types', c: "MATCH (t:ObjectType)\nRETURN t.name AS type, t.description, COALESCE(t.instanceCount, 0) AS instances\nORDER BY instances DESC" },
+            { q: 'find objects by name', c: "MATCH (o:Object)\nWHERE o.name CONTAINS $search\nRETURN o.name, o.objectTypeId\nORDER BY o.degree DESC LIMIT 50" },
+            { q: 'neighbors of a node', c: "MATCH (n {id: $nodeId})-[r]-(neighbor)\nRETURN n, r, neighbor LIMIT 50" },
+            { q: 'shortest path between two nodes', c: "MATCH path = shortestPath((a {name: $nameA})-[*]-(b {name: $nameB}))\nRETURN path" },
+            { q: 'most connected objects', c: "MATCH (o:Object)-[r]-()\nRETURN o.name AS name, count(r) AS degree\nORDER BY degree DESC LIMIT 30" },
+            { q: 'anomalies and their impact', c: "MATCH (a:Anomaly)-[r:ANOMALY_RESONANCE]->(target)\nRETURN a.parentTypeName AS source, a.anomalyType AS anomaly, a.severity\nORDER BY a.severity DESC" },
+            { q: 'types and their relationships as graph', c: "MATCH (t:ObjectType)\nOPTIONAL MATCH (t)-[r:RELATES_TO]->(t2:ObjectType)\nRETURN t, r, t2 LIMIT 200" },
+            { q: 'objects without connections', c: "MATCH (o:Object)\nWHERE NOT (o)-[:LINKED_TO]-()\nRETURN o.name, o.objectTypeId LIMIT 50" },
+            { q: 'cross type link distribution', c: "MATCH (a:Object)-[:LINKED_TO]->(b:Object)\nMATCH (a)-[:INSTANCE_OF]->(ta:ObjectType)\nMATCH (b)-[:INSTANCE_OF]->(tb:ObjectType)\nRETURN ta.name AS source, tb.name AS target, count(*) AS links\nORDER BY links DESC" },
+            { q: 'community members', c: "MATCH (ot:ObjectType)\nWHERE ot.communityLabel = toInteger($communityId)\nRETURN ot.name, ot.hubScore, ot.influenceScore\nORDER BY ot.influenceScore DESC" },
+          ];
+
+          // Simple keyword scoring — fast, no embedding needed
+          const qLower = question.toLowerCase();
+          const scored = FEW_SHOTS.map(fs => {
+            const words = fs.q.toLowerCase().split(/\s+/);
+            const score = words.filter(w => qLower.includes(w)).length;
+            return { ...fs, score };
+          }).sort((a, b) => b.score - a.score);
+          const topShots = scored.slice(0, 3);
+
+          const fewShotText = topShots.map(fs =>
+            `Question: ${fs.q}\nCypher:\n${fs.c}`
+          ).join('\n\n');
+
+          // ── Step 3: Build prompt and call Gemini ──
+          const nodeCtx = selNode
+            ? `\nThe user has selected a node: id="${selNode}"${selName ? `, name="${selName}"` : ''}. Use this as context if the question refers to "this node", "selected", etc.`
+            : '';
+
+          // ── Step 3: Detect intent — graph vs table ──
+          const questionLc = question.toLowerCase();
+          const wantsGraph = /show|visuali|graph|map|draw|connect|relationship|neighbor|path|network|linked|tree|cluster/i.test(questionLc);
+          const wantsTable = /count|how many|list|rank|top|bottom|distribution|percentage|average|sum|compare|stat/i.test(questionLc);
+          const wantsSimilar = /similar|like|resembl|closest|nearest|embedding/i.test(questionLc);
+
+          // Default: if ambiguous, prefer graph (it's more visual and useful)
+          const outputMode = wantsTable && !wantsGraph ? 'table' : 'graph';
+
+          const outputInstruction = outputMode === 'graph'
+            ? [
+                'OUTPUT FORMAT: The user wants VISUAL graph results.',
+                'RETURN full node variables (e.g. RETURN n, r, m) — NOT properties with AS aliases.',
+                'This allows the frontend to render nodes and edges on a canvas.',
+                'Example: MATCH (t:ObjectType) RETURN t  — NOT RETURN t.name AS type',
+                'Example: MATCH (a)-[r]->(b) RETURN a, r, b  — NOT RETURN a.name, type(r)',
+                'For paths: RETURN path — the frontend extracts nodes and edges automatically.',
+              ].join('\n')
+            : [
+                'OUTPUT FORMAT: The user wants TABULAR results.',
+                'RETURN named columns with AS aliases for clean table headers.',
+                'Example: RETURN t.name AS type, count(o) AS count',
+                'Use ORDER BY and LIMIT for ranking queries.',
+              ].join('\n');
+
+          const systemPrompt = [
+            'You are a Cypher query expert for Neo4j. Generate ONLY valid read-only Cypher.',
+            'Output ONLY the Cypher query — no markdown, no backticks, no explanation.',
+            'Always use $userId parameter for user isolation (it is auto-injected).',
+            outputInstruction,
+            'Never use CREATE, DELETE, SET, MERGE, DROP, or REMOVE.',
+            'Use OPTIONAL MATCH when a pattern might not exist.',
+            'Always add LIMIT (50-200) to avoid overwhelming results.',
+            'Available indexes: fulltext (capability_search), vector (twin_object_embedding), spatial (obj_location_idx).',
+          ].join('\n');
+
+          const userPrompt = [
+            '## Database Schema',
+            schemaCtx,
+            '',
+            '## Examples',
+            fewShotText,
+            nodeCtx,
+            '',
+            `## Question`,
+            question,
+            '',
+            'Generate the Cypher query:',
+          ].join('\n');
+
+          const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`;
+
+          const geminiRes = await fetch(geminiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                { role: 'user', parts: [{ text: systemPrompt + '\n\n' + userPrompt }] },
+              ],
+              generationConfig: {
+                temperature: 0.1,
+                maxOutputTokens: 1024,
+                topP: 0.95,
+              },
+            }),
+          });
+
+          if (!geminiRes.ok) {
+            const errText = await geminiRes.text().catch(() => `HTTP ${geminiRes.status}`);
+            return NextResponse.json({ error: `Gemini API error: ${errText}` }, { status: 502 });
+          }
+
+          const geminiData = await geminiRes.json();
+          let cypher = geminiData.candidates?.[0]?.content?.parts?.[0]?.text || '';
+
+          // ── Step 4: Clean + validate ──
+          // Strip markdown fences if LLM wrapped it
+          cypher = cypher.replace(/^```(?:cypher)?\n?/i, '').replace(/\n?```$/i, '').trim();
+
+          // Remove any leading/trailing whitespace lines
+          cypher = cypher.split('\n').map((l: string) => l.trimEnd()).join('\n').trim();
+
+          if (!cypher || cypher.length < 5) {
+            return NextResponse.json({ error: 'AI could not generate a valid query for this question. Try rephrasing.' }, { status: 422 });
+          }
+
+          // Validate: no write ops
+          const upperCypher = cypher.toUpperCase();
+          const hasWrite = ['CREATE ', 'DELETE ', 'DETACH ', 'DROP ', 'REMOVE ', ' SET ', 'MERGE ']
+            .some(op => upperCypher.includes(op));
+          if (hasWrite) {
+            return NextResponse.json({
+              error: 'AI generated a write query which is not allowed. Try asking a read-only question.',
+              cypher, // Still return it so user can see what was generated
+            }, { status: 403 });
+          }
+
+          // ── Step 5: Generate explanation ──
+          // Simple heuristic explanation from the Cypher structure
+          const returnMatch = cypher.match(/RETURN\s+(.+?)(?:\s+ORDER|\s+LIMIT|\s*$)/is);
+          const matchCount = (cypher.match(/\bMATCH\b/gi) || []).length;
+          const hasPath = /shortestPath|path/i.test(cypher);
+          const hasAgg = /count\(|sum\(|avg\(|collect\(/i.test(cypher);
+          const hasVector = /vector\.queryNodes/i.test(cypher);
+          const hasFulltext = /fulltext\.queryNodes/i.test(cypher);
+
+          let explanation = 'Queries your graph';
+          if (hasPath) explanation = 'Finds paths in your graph';
+          else if (hasVector) explanation = 'Searches by semantic similarity';
+          else if (hasFulltext) explanation = 'Searches with fuzzy text matching';
+          else if (hasAgg) explanation = 'Aggregates data from your graph';
+          else if (matchCount > 2) explanation = 'Traverses multiple patterns in your graph';
+          else if (outputMode === 'graph') explanation = 'Visualizes nodes and relationships';
+          else explanation = 'Retrieves data from your graph';
+
+          const confidence: 'high' | 'medium' | 'low' =
+            topShots[0]?.score >= 3 ? 'high' :
+            topShots[0]?.score >= 1 ? 'medium' : 'low';
+
+          return NextResponse.json({ cypher, explanation, confidence, outputMode });
+        } catch (err: any) {
+          return NextResponse.json({ error: err.message || 'Text2Cypher failed' }, { status: 500 });
+        }
+      }
+
+      // ════════════════════════════════════════════════════════════
+      // TEXT2CYPHER-FIX — v10.0: Self-healing query correction
+      //
+      // When a generated query fails, the user can send the failed
+      // Cypher + error message back for AI-powered correction.
+      // Max 2 retries to prevent infinite loops.
+      // ════════════════════════════════════════════════════════════
+
+      case 'text2cypher-fix': {
+        const { question: fixQ, failedCypher, error: fixError } = body;
+        if (!failedCypher || !fixError) {
+          return NextResponse.json({ error: 'failedCypher and error are required' }, { status: 400 });
+        }
+
+        const geminiKey = process.env.GEMINI_API_KEY;
+        if (!geminiKey) {
+          return NextResponse.json({ error: 'GEMINI_API_KEY not configured' }, { status: 501 });
+        }
+
+        try {
+          const fixPrompt = [
+            'You are a Cypher query expert. A query failed with an error.',
+            'Fix the query. Output ONLY the corrected Cypher — no markdown, no backticks, no explanation.',
+            'Never use CREATE, DELETE, SET, MERGE, DROP, or REMOVE.',
+            '',
+            fixQ ? `Original question: ${fixQ}` : '',
+            '',
+            'Failed Cypher:',
+            failedCypher,
+            '',
+            'Error message:',
+            fixError,
+            '',
+            'Corrected Cypher:',
+          ].filter(Boolean).join('\n');
+
+          const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`;
+
+          const res = await fetch(geminiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: fixPrompt }] }],
+              generationConfig: { temperature: 0.05, maxOutputTokens: 1024 },
+            }),
+          });
+
+          if (!res.ok) {
+            return NextResponse.json({ error: 'Gemini API error during fix' }, { status: 502 });
+          }
+
+          const data = await res.json();
+          let cypher = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          cypher = cypher.replace(/^```(?:cypher)?\n?/i, '').replace(/\n?```$/i, '').trim();
+
+          if (!cypher || cypher.length < 5) {
+            return NextResponse.json({ error: 'AI could not fix the query. Try rewriting manually.' }, { status: 422 });
+          }
+
+          return NextResponse.json({ cypher, explanation: 'AI-corrected query' });
+        } catch (err: any) {
+          return NextResponse.json({ error: err.message }, { status: 500 });
+        }
+      }
+
+      // ════════════════════════════════════════════════════════════
       // EMBEDDING-STATS — v9.0: Check embedding coverage
       // ════════════════════════════════════════════════════════════
 
@@ -1165,12 +1449,28 @@ export async function POST(req: NextRequest) {
           // ── Resolve graph edge from/to to use .id property instead of internal IDs ──
           // Neo4j internal element IDs (like "4:xxx:123") need to map to our .id properties
           const elementIdToOurId = new Map<string, string>();
+
+          function registerNodeElementId(node: any) {
+            if (node && node.labels && node.properties && node.elementId) {
+              const ourId = node.properties.id || node.identity?.toString();
+              if (ourId) elementIdToOurId.set(node.elementId, ourId);
+            }
+          }
+
           for (const record of result.records) {
             for (const key of columns) {
               const val = record.get(key);
-              if (val && val.labels && val.properties && val.elementId) {
-                const ourId = val.properties.id || val.identity?.toString();
-                if (ourId) elementIdToOurId.set(val.elementId, ourId);
+              if (!val || typeof val !== 'object') continue;
+
+              if (val.labels) {
+                // Direct node
+                registerNodeElementId(val);
+              } else if (val.segments) {
+                // Path — register each node in every segment
+                for (const seg of val.segments) {
+                  registerNodeElementId(seg.start);
+                  registerNodeElementId(seg.end);
+                }
               }
             }
           }
@@ -1217,7 +1517,7 @@ export async function POST(req: NextRequest) {
             'graph', 'twin-graph', 'instances',
             'metrics', 'communities', 'health', 'flow', 'risks',
             'connections', 'cascade', 'path', 'community', 'similarity',
-            'query', 'cypher-query', 'schema-meta', 'embedding-stats', 'clear',
+            'query', 'cypher-query', 'text2cypher', 'text2cypher-fix', 'schema-meta', 'embedding-stats', 'clear',
           ],
         }, { status: 400 });
     }

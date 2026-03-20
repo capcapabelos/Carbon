@@ -165,6 +165,26 @@ const BLOCKS: BlockDef[] = [
     ),
   },
   {
+    id: 'object-media',
+    label: 'Object Media',
+    category: 'Embed',
+    description: 'Render a media preview (image, PDF) from an object property containing a URL, attachment, or Base64 string.',
+    icon: ico.image,
+    preview: (
+      <PreviewSkeleton>
+        <div style={{ border: '1px solid var(--ws-border-strong)', borderRadius: 6, overflow: 'hidden', background: 'var(--ws-bg-elevated)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', borderBottom: '1px solid var(--ws-border)', fontSize: 11, color: 'var(--ws-text-secondary)' }}>
+            <span style={{ fontSize: 13 }}>📦</span>
+            <span style={{ fontWeight: 600 }}>Object</span>
+          </div>
+          <div style={{ height: 56, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <svg width={28} height={28} viewBox="0 0 28 28" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1"><rect x="3" y="5" width="22" height="18" rx="3" /><circle cx="9" cy="13" r="2.5" /><path d="M3 20l6-6 4 4 5-5 7 7" /></svg>
+          </div>
+        </div>
+      </PreviewSkeleton>
+    ),
+  },
+  {
     id: 'graph',
     label: 'Graph / Chart',
     category: 'Embed',

@@ -4,3 +4,6 @@ export type { BlockData } from './BlockSidebar';
 export type { CurrentDateSettings } from './CurrentDateConfig';
 export type { LaTeXSettings } from './LaTeXConfig';
 export type { TableSettings } from './TableConfig';
+export type { ObjectPropertySettings } from './ObjectPropertyConfig';
+export type { ObjectMediaSettings } from './ObjectMediaConfig';
+export type { ChecklistSettings } from './ChecklistConfig';
