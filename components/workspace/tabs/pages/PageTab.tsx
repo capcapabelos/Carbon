@@ -40,6 +40,8 @@ interface PageDocument {
   created_at: string;
   updated_at: string;
   project_name?: string;
+  folder_name?: string;
+  folder_path?: string;
   author_name?: string;
 }
 
@@ -225,9 +227,27 @@ export default function PageTab() {
           const filesRes = await fetch(`/api/projects?userId=${userId}&projectId=${proj.id}`);
           if (!filesRes.ok) continue;
           const filesData = await filesRes.json();
-          const pages = (filesData.files || [])
+          const allFiles = filesData.files || [];
+          // Build a folder lookup: id → name
+          const folderMap = new Map<string, string>();
+          for (const f of allFiles) {
+            if (f.type === 'folder') folderMap.set(f.id, f.name);
+          }
+          const pages = allFiles
             .filter((f: any) => f.type === 'page' && f.trash_status !== 'trashed')
-            .map((f: any) => ({ ...f, project_name: proj.name, author_name: user?.fullName || user?.username || 'You' }));
+            .map((f: any) => {
+              const folderName = f.parent_id ? folderMap.get(f.parent_id) || '' : '';
+              const folderPath = folderName
+                ? `/${proj.name}/${folderName}`
+                : `/${proj.name}`;
+              return {
+                ...f,
+                project_name: proj.name,
+                folder_name: folderName,
+                folder_path: folderPath,
+                author_name: user?.fullName || user?.username || 'You',
+              };
+            });
           allPages.push(...pages);
         } catch {}
       }
@@ -293,6 +313,28 @@ export default function PageTab() {
           path: `Pages > ${selectedLocation.folderPath}`,
           nav: { viewType: 'pages', viewLabel: 'Pages' },
         });
+        // Auto-open the newly created document with correct location info
+        const newFile = data.file;
+        if (newFile) {
+          setOpenDoc({
+            id: newFile.id,
+            project_id: selectedLocation.projectId,
+            user_id: userId,
+            parent_id: selectedLocation.folderId,
+            name: newDocName.trim(),
+            type: 'page',
+            size_bytes: 0,
+            tags: [],
+            metadata: { content: '' },
+            pinned: false,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            project_name: selectedLocation.projectName,
+            folder_name: selectedLocation.folderId ? selectedLocation.folderName : undefined,
+            folder_path: selectedLocation.folderPath,
+            author_name: user?.fullName || user?.username || 'You',
+          });
+        }
         fetchDocuments();
       } else {
         const err = await res.json().catch(() => ({}));
@@ -542,6 +584,7 @@ export default function PageTab() {
           id: openDoc.id,
           name: openDoc.name,
           project_name: openDoc.project_name,
+          folder_name: openDoc.folder_name,
           metadata: openDoc.metadata,
           pinned: openDoc.pinned,
         }}
@@ -627,7 +670,7 @@ export default function PageTab() {
                 <PageDocIcon size={18} style={{ color: '#7c3aed' }} />
                 <div className={styles.docsNameInfo}>
                   <span className={styles.docsNameTitle}>{doc.name}</span>
-                  {doc.project_name && <span className={styles.docsNamePath}>{doc.project_name}</span>}
+                  {doc.folder_path && <span className={styles.docsNamePath}>{doc.folder_path}</span>}
                 </div>
               </div>
               <span><span className={styles.docsTypeBadge}>Document</span></span>

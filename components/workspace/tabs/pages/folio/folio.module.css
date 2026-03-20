@@ -157,6 +157,9 @@
   position: relative;
   padding: 48px 72px;
 
+  /* Paper feel — A4-like proportions, grows with content */
+  min-height: max(1120px, calc(100vh - 100px));
+
   /* Paper — uses tokens */
   background: var(--ws-bg-elevated);
   border: 1px solid var(--ws-border-strong);
@@ -181,6 +184,13 @@
 .editorContent h2 { font-size: 22px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
 .editorContent h3 { font-size: 17px; font-weight: 600; margin: 0 0 6px; line-height: 1.4; }
 .editorContent p  { margin: 0 0 6px; }
+
+/* Reset bare <div>s that Chrome inserts on Enter — treat like <p> */
+.editorContent > div:not([data-block-id]) {
+  margin: 0 0 6px;
+  padding: 0;
+  text-indent: 0;
+}
 .editorContent ul, .editorContent ol { margin: 0 0 6px; padding-left: 28px; }
 .editorContent li { margin-bottom: 3px; }
 .editorContent blockquote {
@@ -373,4 +383,72 @@
 .editorContent [data-block-type="table"] tr:first-child td {
   background: var(--ws-bg-subtle);
   font-weight: 500;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   DIVIDER BLOCK
+   ══════════════════════════════════════════════════════════════ */
+
+.editorContent [data-block-type="divider"] {
+  padding: 4px 0;
+  margin: 8px 0;
+  cursor: pointer;
+}
+
+.editorContent [data-block-type="divider"] hr {
+  border: none;
+  border-top: 1px solid var(--ws-border-strong);
+  margin: 0;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   QUOTE BLOCK
+   ══════════════════════════════════════════════════════════════ */
+
+.editorContent [data-block-type="quote"] {
+  padding: 0;
+}
+
+.editorContent [data-block-type="quote"] [data-quote-body] {
+  font-style: italic;
+  color: var(--ws-text-secondary);
+}
+
+/* ══════════════════════════════════════════════════════════════
+   TOGGLE BLOCK
+   ══════════════════════════════════════════════════════════════ */
+
+.editorContent [data-block-type="toggle"] {
+  padding: 0;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   CODE BLOCK
+   ══════════════════════════════════════════════════════════════ */
+
+.editorContent [data-block-type="code-block"] {
+  padding: 0;
+}
+
+.editorContent [data-block-type="code-block"] textarea {
+  font-family: 'SF Mono', 'Consolas', 'Menlo', monospace;
+}
+
+.editorContent [data-block-type="code-block"] textarea::placeholder {
+  color: #585b70;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   MATH EQUATION BLOCK (block-level KaTeX display)
+   ══════════════════════════════════════════════════════════════ */
+
+.editorContent [data-block-type="math-equation"] {
+  padding: 8px 0;
+  text-align: center;
+}
+
+/* Force dark-mode colors on KaTeX display elements */
+.editorContent [data-block-type="math-equation"] .katex,
+.editorContent [data-block-type="math-equation"] .katex * {
+  color: var(--ws-text) !important;
 }

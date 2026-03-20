@@ -13,6 +13,10 @@ import styles from './folio.module.css';
 import { BlockPicker, BlockHandle, ResourcePicker, OntologyPicker, type ResourceItem, type OntologySelection } from './blocks';
 import { BlockSidebar, type BlockData, type CurrentDateSettings, type LaTeXSettings, type TableSettings } from './sidebar';
 import { getPreset } from './sidebar/CalloutConfig';
+import { QUOTE_STYLES, type QuoteSettings } from './sidebar/QuoteConfig';
+import { type ToggleSettings } from './sidebar/ToggleConfig';
+import { type CodeBlockSettings, LANGUAGES } from './sidebar/CodeBlockConfig';
+import { type MathEquationSettings } from './sidebar/MathEquationConfig';
 
 // ============================================================================
 // TYPES
@@ -314,7 +318,62 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     if (m && e.key === 'i') { e.preventDefault(); exec('italic'); }
     if (m && e.key === 'u') { e.preventDefault(); exec('underline'); }
     if (m && e.key === 's') { e.preventDefault(); manualSave(); }
-  }, [manualSave]);
+
+    // ── Enter — force clean <p> to prevent Chrome inserting <div> with inherited styles ──
+    if (e.key === 'Enter' && !e.shiftKey && !m) {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return;
+
+      // Don't intercept Enter inside blocks (tables, checklists, callouts, etc.)
+      const anchor = sel.anchorNode;
+      if (anchor) {
+        let node: Node | null = anchor;
+        while (node && node !== editorRef.current) {
+          if (node.nodeType === 1) {
+            const el = node as HTMLElement;
+            // If inside a non-editable block's inner editable (table td, callout body, etc.), let it handle its own Enter
+            if (el.getAttribute('data-block-id') && el.getAttribute('contenteditable') === 'false') return;
+          }
+          node = node.parentNode;
+        }
+      }
+
+      e.preventDefault();
+
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+
+      // Create a clean <p> with a <br> (ensures it has height)
+      const newP = document.createElement('p');
+      newP.innerHTML = '<br>';
+
+      // Insert after the current block-level ancestor
+      let container: Node | null = range.startContainer;
+      const editor = editorRef.current;
+      if (!editor) return;
+
+      // Walk up to find the direct child of the editor
+      while (container && container.parentNode !== editor) {
+        container = container.parentNode;
+      }
+
+      if (container && container.parentNode === editor) {
+        // If we're at the end of the current element, insert after it
+        editor.insertBefore(newP, container.nextSibling);
+      } else {
+        editor.appendChild(newP);
+      }
+
+      // Place cursor at start of new paragraph
+      const newRange = document.createRange();
+      newRange.setStart(newP, 0);
+      newRange.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(newRange);
+
+      triggerAutoSave();
+    }
+  }, [manualSave, triggerAutoSave]);
 
   const handleBlur = useCallback(() => {
     snapshotContent();
@@ -694,6 +753,253 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     }
   }, [triggerAutoSave]);
 
+  // ════════════════════════════════════════════════════════════
+  // QUOTE — DOM builder
+  // ════════════════════════════════════════════════════════════
+
+  const buildQuoteDOM = useCallback((wrapper: HTMLElement, settings: QuoteSettings) => {
+    const styleMap: Record<string, { border: string; width: string }> = {
+      default: { border: 'var(--ws-border-strong)', width: '3px' },
+      accent: { border: '#2d72d2', width: '3px' },
+      minimal: { border: 'var(--ws-text-quaternary)', width: '2px' },
+      bold: { border: 'var(--ws-text)', width: '4px' },
+    };
+    const s = styleMap[settings.style] || styleMap.accent;
+
+    // Preserve existing body
+    const existingBody = wrapper.getAttribute('data-quote-content') || '';
+    wrapper.innerHTML = '';
+    wrapper.style.cssText = `border-left:${s.width} solid ${s.border};padding:8px 20px;margin:4px 0;`;
+
+    // Editable body
+    const body = document.createElement('div');
+    body.setAttribute('contenteditable', 'true');
+    body.setAttribute('data-quote-body', 'true');
+    body.style.cssText = 'font-size:15px;line-height:1.7;color:var(--ws-text-secondary);font-style:italic;outline:none;min-height:22px;';
+    body.innerHTML = existingBody || '<p style="margin:0">Type a quote…</p>';
+    body.addEventListener('input', (e) => {
+      e.stopPropagation();
+      wrapper.setAttribute('data-quote-content', body.innerHTML);
+      triggerAutoSave();
+    });
+    body.addEventListener('keydown', (e) => { e.stopPropagation(); });
+    wrapper.appendChild(body);
+
+    // Attribution
+    if (settings.showAttribution && settings.attribution) {
+      const attr = document.createElement('div');
+      attr.style.cssText = 'margin-top:8px;font-size:13px;color:var(--ws-text-tertiary);font-style:normal;';
+      attr.textContent = `— ${settings.attribution}`;
+      wrapper.appendChild(attr);
+    }
+  }, [triggerAutoSave]);
+
+  // ════════════════════════════════════════════════════════════
+  // TOGGLE — DOM builder
+  // ════════════════════════════════════════════════════════════
+
+  const buildToggleDOM = useCallback((wrapper: HTMLElement, settings: ToggleSettings) => {
+    const isExpanded = wrapper.getAttribute('data-toggle-expanded') !== 'false';
+    // On first build, use defaultExpanded
+    const expanded = wrapper.hasAttribute('data-toggle-expanded') ? isExpanded : settings.defaultExpanded;
+
+    const existingContent = wrapper.getAttribute('data-toggle-content') || '';
+    wrapper.innerHTML = '';
+    wrapper.style.cssText = 'border:1px solid var(--ws-border-strong);border-radius:6px;overflow:hidden;';
+    wrapper.setAttribute('data-toggle-expanded', String(expanded));
+
+    // Header
+    const header = document.createElement('div');
+    header.style.cssText = 'display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--ws-bg-subtle);cursor:pointer;user-select:none;';
+
+    // Arrow
+    const arrow = document.createElement('span');
+    arrow.style.cssText = `flex-shrink:0;transition:transform 0.15s;transform:rotate(${expanded ? '90deg' : '0deg'});color:var(--ws-text-tertiary);`;
+    arrow.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2l4 4-4 4"/></svg>';
+    header.appendChild(arrow);
+
+    // Heading input
+    const headingEl = document.createElement('input');
+    headingEl.type = 'text';
+    headingEl.value = settings.heading || '';
+    headingEl.placeholder = 'Toggle heading…';
+    headingEl.style.cssText = 'flex:1;border:none;outline:none;background:transparent;font-size:14px;font-weight:600;font-family:inherit;padding:0;color:var(--ws-text);';
+    headingEl.addEventListener('input', (e) => {
+      e.stopPropagation();
+      settings.heading = headingEl.value;
+      wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
+      triggerAutoSave();
+    });
+    headingEl.addEventListener('keydown', (e) => { e.stopPropagation(); });
+    headingEl.addEventListener('click', (e) => { e.stopPropagation(); });
+    header.appendChild(headingEl);
+
+    // Toggle click on header (but not on input)
+    header.addEventListener('click', (e) => {
+      if (e.target === headingEl) return;
+      e.stopPropagation();
+      const next = !( wrapper.getAttribute('data-toggle-expanded') === 'true' );
+      wrapper.setAttribute('data-toggle-expanded', String(next));
+      buildToggleDOM(wrapper, settings);
+      // Sync sidebar
+      const blockId = wrapper.getAttribute('data-block-id') || '';
+      setActiveBlock({ id: blockId, type: 'toggle', settings: { ...settings } });
+      setActiveBlockEl(wrapper);
+      setShowBlockSidebar(true);
+      triggerAutoSave();
+    });
+
+    wrapper.appendChild(header);
+
+    // Body (editable, only when expanded)
+    if (expanded) {
+      const body = document.createElement('div');
+      body.setAttribute('data-toggle-body', 'true');
+      body.style.cssText = 'padding:12px 16px;border-top:1px solid var(--ws-border);';
+
+      const bodyContent = document.createElement('div');
+      bodyContent.setAttribute('contenteditable', 'true');
+      bodyContent.style.cssText = 'font-size:14px;line-height:1.7;color:var(--ws-text);outline:none;min-height:24px;';
+      bodyContent.innerHTML = existingContent || '<p style="margin:0">Toggle content…</p>';
+      bodyContent.addEventListener('input', (e) => {
+        e.stopPropagation();
+        wrapper.setAttribute('data-toggle-content', bodyContent.innerHTML);
+        triggerAutoSave();
+      });
+      bodyContent.addEventListener('keydown', (e) => { e.stopPropagation(); });
+
+      body.appendChild(bodyContent);
+      wrapper.appendChild(body);
+    }
+  }, [triggerAutoSave]);
+
+  // ════════════════════════════════════════════════════════════
+  // CODE BLOCK — DOM builder
+  // ════════════════════════════════════════════════════════════
+
+  /** Save code settings without rebuild (preserves textarea focus) */
+  const saveCodeBlockSettings = useCallback((wrapper: HTMLElement, settings: CodeBlockSettings) => {
+    wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
+    const blockId = wrapper.getAttribute('data-block-id') || '';
+    setActiveBlock(prev => prev?.id === blockId ? { ...prev, settings: { ...settings } } : prev);
+    triggerAutoSave();
+  }, [triggerAutoSave]);
+
+  const buildCodeBlockDOM = useCallback((wrapper: HTMLElement, settings: CodeBlockSettings) => {
+    wrapper.innerHTML = '';
+    wrapper.style.cssText = 'border-radius:6px;overflow:hidden;border:1px solid var(--ws-border-strong);';
+
+    // Header bar (language label)
+    const header = document.createElement('div');
+    header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:6px 14px;background:var(--ws-bg-subtle);border-bottom:1px solid var(--ws-border);font-size:12px;color:var(--ws-text-secondary);';
+    const langLabel = LANGUAGES.find(l => l.id === settings.language)?.label || settings.language;
+    header.innerHTML = `<span style="font-weight:500">${langLabel}</span><span style="font-size:11px;color:var(--ws-text-quaternary)">Code Block</span>`;
+    wrapper.appendChild(header);
+
+    // Code area
+    const codeArea = document.createElement('div');
+    codeArea.style.cssText = 'display:flex;background:#1e1e2e;';
+
+    // Line numbers
+    if (settings.showLineNumbers) {
+      const gutter = document.createElement('div');
+      gutter.setAttribute('data-code-gutter', 'true');
+      gutter.style.cssText = 'padding:14px 0;min-width:40px;text-align:right;font-family:"SF Mono","Consolas","Menlo",monospace;font-size:13px;line-height:1.6;color:#585b70;user-select:none;border-right:1px solid #313244;';
+      // Compute line numbers from code
+      const lines = (settings.code || '\n').split('\n');
+      gutter.innerHTML = lines.map((_, i) => `<div style="padding:0 10px 0 0">${i + 1}</div>`).join('');
+      codeArea.appendChild(gutter);
+    }
+
+    // Textarea for code input
+    const textarea = document.createElement('textarea');
+    textarea.value = settings.code || '';
+    textarea.placeholder = '// Write your code here…';
+    textarea.spellcheck = false;
+    textarea.style.cssText = `
+      flex:1;
+      padding:14px 16px;
+      background:transparent;
+      color:#cdd6f4;
+      border:none;
+      outline:none;
+      font-family:"SF Mono","Consolas","Menlo",monospace;
+      font-size:13px;
+      line-height:1.6;
+      resize:vertical;
+      min-height:80px;
+      tab-size:2;
+      ${settings.wordWrap ? 'white-space:pre-wrap;word-break:break-all;' : 'white-space:pre;overflow-x:auto;'}
+    `;
+
+    textarea.addEventListener('input', (e) => {
+      e.stopPropagation();
+      settings.code = textarea.value;
+      // Update line numbers without full rebuild
+      if (settings.showLineNumbers) {
+        const gutter = wrapper.querySelector('[data-code-gutter]');
+        if (gutter) {
+          const lines = (textarea.value || '\n').split('\n');
+          gutter.innerHTML = lines.map((_, i) => `<div style="padding:0 10px 0 0">${i + 1}</div>`).join('');
+        }
+      }
+      saveCodeBlockSettings(wrapper, settings);
+    });
+
+    textarea.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      // Tab inserts spaces instead of moving focus
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        textarea.value = textarea.value.substring(0, start) + '  ' + textarea.value.substring(end);
+        textarea.selectionStart = textarea.selectionEnd = start + 2;
+        settings.code = textarea.value;
+        saveCodeBlockSettings(wrapper, settings);
+      }
+    });
+
+    codeArea.appendChild(textarea);
+    wrapper.appendChild(codeArea);
+  }, [saveCodeBlockSettings]);
+
+  // ════════════════════════════════════════════════════════════
+  // MATH EQUATION — DOM builder (block-level KaTeX display)
+  // ════════════════════════════════════════════════════════════
+
+  /** Render a LaTeX expression in display mode */
+  const renderMathDisplay = useCallback((expr: string): string => {
+    if (!expr.trim()) return '<span style="color:var(--ws-text-quaternary);font-style:italic;font-size:16px">Math Equation</span>';
+    try {
+      if ((window as any).katex) {
+        return (window as any).katex.renderToString(expr, {
+          throwOnError: true,
+          displayMode: true,
+        });
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Invalid expression';
+      return `<div style="display:flex;align-items:center;justify-content:center;gap:6px;padding:8px 16px;background:rgba(219,55,55,0.06);border:1px solid rgba(219,55,55,0.2);border-radius:6px;font-size:13px;color:#db3737;font-style:italic" title="${msg.replace(/"/g, '&quot;')}">` +
+        `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#db3737" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 5v4M8 10.5v.5"/></svg>` +
+        `LaTeX error</div>`;
+    }
+    return `<div style="font-family:Georgia,serif;font-style:italic;font-size:18px;color:var(--ws-text);text-align:center;padding:12px 0">${expr.replace(/</g, '&lt;')}</div>`;
+  }, []);
+
+  const buildMathEquationDOM = useCallback((wrapper: HTMLElement, settings: MathEquationSettings) => {
+    wrapper.innerHTML = '';
+    wrapper.style.cssText = 'text-align:center;padding:16px 12px;';
+
+    const rendered = document.createElement('div');
+    rendered.innerHTML = renderMathDisplay(settings.expression);
+    // Force dark-mode text color on KaTeX elements
+    rendered.querySelectorAll('[style]').forEach(el => {
+      (el as HTMLElement).style.removeProperty('color');
+    });
+    wrapper.appendChild(rendered);
+  }, [renderMathDisplay]);
+
   /** Insert a block element into the editor at the current caret */
   const insertBlock = useCallback((blockType: string, meta?: Record<string, any>) => {
     const editor = editorRef.current;
@@ -1030,7 +1336,225 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       triggerAutoSave();
       return;
     }
-  }, [formatDate, renderLatex, triggerAutoSave, buildChecklistDOM, rebuildChecklist]);
+
+    // ── DIVIDER — simple horizontal rule ──
+    if (blockType === 'divider') {
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-block-id', blockId);
+      wrapper.setAttribute('data-block-type', 'divider');
+      wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('contenteditable', 'false');
+      wrapper.style.cssText = 'padding:4px 0;margin:8px 0;cursor:pointer;user-select:none;';
+      wrapper.innerHTML = '<hr style="border:none;border-top:1px solid var(--ws-border-strong);margin:0" />';
+
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        let insertRef: Node | null = saved.startContainer;
+        while (insertRef && insertRef.parentNode !== editor) insertRef = insertRef.parentNode;
+        if (insertRef && insertRef.parentNode === editor) {
+          editor.insertBefore(wrapper, insertRef.nextSibling);
+        } else {
+          editor.appendChild(wrapper);
+        }
+      } else {
+        editor.appendChild(wrapper);
+      }
+      savedSelRange.current = null;
+
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      editor.insertBefore(p, wrapper.nextSibling);
+
+      // Divider has no sidebar config — deselect
+      setActiveBlock(null);
+      setActiveBlockEl(null);
+
+      triggerAutoSave();
+      return;
+    }
+
+    // ── QUOTE — styled blockquote with editable content ──
+    if (blockType === 'quote') {
+      const defaultSettings: QuoteSettings = {
+        style: 'accent',
+        attribution: '',
+        showAttribution: false,
+      };
+
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-block-id', blockId);
+      wrapper.setAttribute('data-block-type', 'quote');
+      wrapper.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
+      wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('contenteditable', 'false');
+
+      buildQuoteDOM(wrapper, defaultSettings);
+
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        let insertRef: Node | null = saved.startContainer;
+        while (insertRef && insertRef.parentNode !== editor) insertRef = insertRef.parentNode;
+        if (insertRef && insertRef.parentNode === editor) {
+          editor.insertBefore(wrapper, insertRef.nextSibling);
+        } else {
+          editor.appendChild(wrapper);
+        }
+      } else {
+        editor.appendChild(wrapper);
+      }
+      savedSelRange.current = null;
+
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      editor.insertBefore(p, wrapper.nextSibling);
+
+      editor.querySelectorAll('[data-block-selected="true"]').forEach(el => el.setAttribute('data-block-selected', 'false'));
+      wrapper.setAttribute('data-block-selected', 'true');
+
+      setActiveBlock({ id: blockId, type: 'quote', settings: defaultSettings });
+      setActiveBlockEl(wrapper);
+      setShowBlockSidebar(true);
+
+      triggerAutoSave();
+      return;
+    }
+
+    // ── TOGGLE — collapsible section with heading + content ──
+    if (blockType === 'toggle') {
+      const defaultSettings: ToggleSettings = {
+        heading: '',
+        defaultExpanded: true,
+      };
+
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-block-id', blockId);
+      wrapper.setAttribute('data-block-type', 'toggle');
+      wrapper.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
+      wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('contenteditable', 'false');
+
+      buildToggleDOM(wrapper, defaultSettings);
+
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        let insertRef: Node | null = saved.startContainer;
+        while (insertRef && insertRef.parentNode !== editor) insertRef = insertRef.parentNode;
+        if (insertRef && insertRef.parentNode === editor) {
+          editor.insertBefore(wrapper, insertRef.nextSibling);
+        } else {
+          editor.appendChild(wrapper);
+        }
+      } else {
+        editor.appendChild(wrapper);
+      }
+      savedSelRange.current = null;
+
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      editor.insertBefore(p, wrapper.nextSibling);
+
+      editor.querySelectorAll('[data-block-selected="true"]').forEach(el => el.setAttribute('data-block-selected', 'false'));
+      wrapper.setAttribute('data-block-selected', 'true');
+
+      setActiveBlock({ id: blockId, type: 'toggle', settings: defaultSettings });
+      setActiveBlockEl(wrapper);
+      setShowBlockSidebar(true);
+
+      triggerAutoSave();
+      return;
+    }
+
+    // ── CODE BLOCK — syntax-highlighted code editor ──
+    if (blockType === 'code-block') {
+      const defaultSettings: CodeBlockSettings = {
+        language: 'javascript',
+        showLineNumbers: true,
+        wordWrap: false,
+        code: '',
+      };
+
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-block-id', blockId);
+      wrapper.setAttribute('data-block-type', 'code-block');
+      wrapper.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
+      wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('contenteditable', 'false');
+
+      buildCodeBlockDOM(wrapper, defaultSettings);
+
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        let insertRef: Node | null = saved.startContainer;
+        while (insertRef && insertRef.parentNode !== editor) insertRef = insertRef.parentNode;
+        if (insertRef && insertRef.parentNode === editor) {
+          editor.insertBefore(wrapper, insertRef.nextSibling);
+        } else {
+          editor.appendChild(wrapper);
+        }
+      } else {
+        editor.appendChild(wrapper);
+      }
+      savedSelRange.current = null;
+
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      editor.insertBefore(p, wrapper.nextSibling);
+
+      editor.querySelectorAll('[data-block-selected="true"]').forEach(el => el.setAttribute('data-block-selected', 'false'));
+      wrapper.setAttribute('data-block-selected', 'true');
+
+      setActiveBlock({ id: blockId, type: 'code-block', settings: defaultSettings });
+      setActiveBlockEl(wrapper);
+      setShowBlockSidebar(true);
+
+      triggerAutoSave();
+      return;
+    }
+
+    // ── MATH EQUATION — block-level KaTeX display mode ──
+    if (blockType === 'math-equation') {
+      const defaultSettings: MathEquationSettings = {
+        expression: '\\int_0^\\infty e^{-x^2} dx = \\frac{\\sqrt{\\pi}}{2}',
+      };
+
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-block-id', blockId);
+      wrapper.setAttribute('data-block-type', 'math-equation');
+      wrapper.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
+      wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('contenteditable', 'false');
+
+      buildMathEquationDOM(wrapper, defaultSettings);
+
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        let insertRef: Node | null = saved.startContainer;
+        while (insertRef && insertRef.parentNode !== editor) insertRef = insertRef.parentNode;
+        if (insertRef && insertRef.parentNode === editor) {
+          editor.insertBefore(wrapper, insertRef.nextSibling);
+        } else {
+          editor.appendChild(wrapper);
+        }
+      } else {
+        editor.appendChild(wrapper);
+      }
+      savedSelRange.current = null;
+
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      editor.insertBefore(p, wrapper.nextSibling);
+
+      editor.querySelectorAll('[data-block-selected="true"]').forEach(el => el.setAttribute('data-block-selected', 'false'));
+      wrapper.setAttribute('data-block-selected', 'true');
+
+      setActiveBlock({ id: blockId, type: 'math-equation', settings: defaultSettings });
+      setActiveBlockEl(wrapper);
+      setShowBlockSidebar(true);
+
+      triggerAutoSave();
+      return;
+    }
+  }, [formatDate, renderLatex, triggerAutoSave, buildChecklistDOM, rebuildChecklist, buildQuoteDOM, buildToggleDOM, buildCodeBlockDOM, buildMathEquationDOM]);
 
   /** Handle ontology selection — insert object property or media block */
   const handleOntologySelect = useCallback((selection: OntologySelection) => {
@@ -1387,9 +1911,48 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       buildCalloutDOM(el, s);
     }
 
+    if (block.type === 'quote') {
+      const s = block.settings as QuoteSettings;
+      // Preserve body content before rebuild
+      const bodyEl = el.querySelector('[data-quote-body]') as HTMLElement;
+      if (bodyEl) {
+        el.setAttribute('data-quote-content', bodyEl.innerHTML);
+      }
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildQuoteDOM(el, s);
+    }
+
+    if (block.type === 'toggle') {
+      const s = block.settings as ToggleSettings;
+      // Preserve body content before rebuild
+      const bodyEl = el.querySelector('[data-toggle-body] [contenteditable]') as HTMLElement;
+      if (bodyEl) {
+        el.setAttribute('data-toggle-content', bodyEl.innerHTML);
+      }
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildToggleDOM(el, s);
+    }
+
+    if (block.type === 'code-block') {
+      const s = block.settings as CodeBlockSettings;
+      // Preserve current code from textarea before rebuild
+      const textarea = el.querySelector('textarea') as HTMLTextAreaElement;
+      if (textarea) {
+        s.code = textarea.value;
+      }
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildCodeBlockDOM(el, s);
+    }
+
+    if (block.type === 'math-equation') {
+      const s = block.settings as MathEquationSettings;
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildMathEquationDOM(el, s);
+    }
+
     setActiveBlock(block);
     triggerAutoSave();
-  }, [formatDate, renderLatex, triggerAutoSave, buildChecklistDOM, buildCalloutDOM]);
+  }, [formatDate, renderLatex, triggerAutoSave, buildChecklistDOM, buildCalloutDOM, buildQuoteDOM, buildToggleDOM, buildCodeBlockDOM, buildMathEquationDOM]);
 
   /** Handle clicks inside the editor — detect block clicks */
   const handleEditorClick = useCallback((e: React.MouseEvent) => {
@@ -1421,7 +1984,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       const blockType = blockEl.getAttribute('data-block-type') || '';
 
       // Page break — no sidebar, no selection, just ignore
-      if (blockType === 'page-break') return;
+      if (blockType === 'page-break' || blockType === 'divider') return;
 
       const settingsStr = blockEl.getAttribute('data-block-settings') || '{}';
       let settings: any = {};

@@ -18,6 +18,10 @@ import ObjectPropertyConfig, { type ObjectPropertySettings } from './ObjectPrope
 import ObjectMediaConfig, { type ObjectMediaSettings } from './ObjectMediaConfig';
 import ChecklistConfig, { type ChecklistSettings } from './ChecklistConfig';
 import CalloutConfig, { type CalloutSettings } from './CalloutConfig';
+import ToggleConfig, { type ToggleSettings } from './ToggleConfig';
+import CodeBlockConfig, { type CodeBlockSettings } from './CodeBlockConfig';
+import MathEquationConfig, { type MathEquationSettings } from './MathEquationConfig';
+import QuoteConfig, { type QuoteSettings } from './QuoteConfig';
 
 // ============================================================================
 // BLOCK DATA TYPES
@@ -67,6 +71,31 @@ const BLOCK_ICONS: Record<string, React.ReactNode> = {
       <rect x="2" y="3" width="12" height="10" rx="1.5" /><circle cx="5.5" cy="8" r="1" /><path d="M8 6.5h4M8 9.5h3" />
     </svg>
   ),
+  'divider': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <path d="M2 8h12" />
+    </svg>
+  ),
+  'quote': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <path d="M3 4v8M6 6h7M6 9h5" />
+    </svg>
+  ),
+  'toggle': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <path d="M6 4l4 4-4 4" /><path d="M3 13h10" />
+    </svg>
+  ),
+  'code-block': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <path d="M5 4L2 8l3 4M11 4l3 4-3 4" />
+    </svg>
+  ),
+  'math-equation': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <path d="M2 4h5l-3 4 3 4H2M10 5v6M8 8h4" />
+    </svg>
+  ),
 };
 
 const BLOCK_TITLES: Record<string, string> = {
@@ -77,6 +106,11 @@ const BLOCK_TITLES: Record<string, string> = {
   'object-media': 'Object Media',
   'checklist': 'Checklist',
   'callout': 'Callout',
+  'divider': 'Divider',
+  'quote': 'Quote',
+  'toggle': 'Toggle',
+  'code-block': 'Code Block',
+  'math-equation': 'Math Equation',
 };
 
 // ============================================================================
@@ -173,6 +207,34 @@ export default function BlockSidebar({ block, onUpdate, onClose }: BlockSidebarP
         {block?.type === 'callout' && (
           <CalloutConfig
             settings={block.settings as CalloutSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'quote' && (
+          <QuoteConfig
+            settings={block.settings as QuoteSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'toggle' && (
+          <ToggleConfig
+            settings={block.settings as ToggleSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'code-block' && (
+          <CodeBlockConfig
+            settings={block.settings as CodeBlockSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'math-equation' && (
+          <MathEquationConfig
+            settings={block.settings as MathEquationSettings}
             onChange={handleSettingsChange}
           />
         )}
