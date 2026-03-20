@@ -108,6 +108,36 @@ export async function GET(request: NextRequest) {
     // Convert to frontend format
     const workflows = (data || []).map((w: CanvasWorkflowDB) => dbToFrontend(w));
 
+    // ── Resolve project_id for each folder_id ──
+    // folder_id in canvas_workflows references a project_files row (the folder).
+    // The frontend needs project_id to create project_file mirrors for new sheets.
+    const uniqueFolderIds = [...new Set(
+      (data || []).map((w: CanvasWorkflowDB) => w.folder_id).filter(Boolean)
+    )] as string[];
+
+    if (uniqueFolderIds.length > 0) {
+      try {
+        const { data: folders } = await supabaseAdmin
+          .from('project_files')
+          .select('id, project_id')
+          .in('id', uniqueFolderIds);
+
+        if (folders && folders.length > 0) {
+          const folderProjectMap = new Map(
+            folders.map((f: any) => [f.id, f.project_id])
+          );
+          for (const wf of workflows) {
+            if (wf.folderId && folderProjectMap.has(wf.folderId)) {
+              (wf as any).projectId = folderProjectMap.get(wf.folderId);
+            }
+          }
+        }
+      } catch (err) {
+        // Non-blocking — workflows still load, just without projectId
+        console.warn('[GET /api/canvas-workflows] Could not resolve project_ids:', err);
+      }
+    }
+
     return NextResponse.json({
       success: true,
       data: workflows,

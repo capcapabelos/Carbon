@@ -663,6 +663,302 @@
    FOLDER VIEW — sheets inside a workflow folder
    ════════════════════════════════════════════════════════════════ */
 
+/* ── Folder page inner — wider than home to fit the grid ── */
+
+.folderPageInner {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 28px 24px 48px;
+}
+
+/* ── Sheets toolbar ── */
+
+.sheetsToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+
+.sheetsToolbarLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sheetsCount {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary);
+}
+
+/* ── Sheet grid — responsive window cards ── */
+
+.sheetGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+/* ── Sheet window card ── */
+
+.sheetWindow {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-bg-elevated);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.18s, box-shadow 0.18s, transform 0.18s;
+}
+
+.sheetWindow:hover {
+  border-color: var(--ws-border-strong);
+  box-shadow: 0 4px 20px var(--ws-shadow), 0 0 0 1px var(--ws-border);
+  transform: translateY(-2px);
+}
+
+/* ── Window title bar (macOS style) ── */
+
+.sheetWindowBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  background: var(--ws-bg-subtle);
+  border-bottom: 1px solid var(--ws-border-subtle);
+  flex-shrink: 0;
+}
+
+.sheetWindowDots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.dotRed {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff5f57;
+  opacity: 0.7;
+}
+
+.dotYellow {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #febc2e;
+  opacity: 0.7;
+}
+
+.dotGreen {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #28c840;
+  opacity: 0.7;
+}
+
+.sheetWindowBarTitle {
+  flex: 1;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ws-text-quaternary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.sheetWindowBarActions {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.sheetWindowMenuBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-quaternary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s, color 0.12s;
+}
+
+.sheetWindow:hover .sheetWindowMenuBtn {
+  opacity: 1;
+}
+
+.sheetWindowMenuBtn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text-secondary);
+}
+
+/* ── Context menu dropdown ── */
+
+.sheetWindowMenu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 4px;
+  padding: 4px;
+  min-width: 120px;
+  background: var(--ws-panel-bg, var(--ws-bg-elevated));
+  border: 1px solid var(--ws-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--ws-shadow);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+}
+
+.sheetWindowMenu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  border-radius: 5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s, color 0.1s;
+}
+
+.sheetWindowMenu button:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.sheetWindowMenuDanger:hover {
+  background: rgba(239, 68, 68, 0.1) !important;
+  color: #ef4444 !important;
+}
+
+/* ── Canvas preview body ── */
+
+.sheetWindowBody {
+  height: 170px;
+  background: var(--ws-bg, #0c0c0e);
+  position: relative;
+  overflow: hidden;
+}
+
+/* ReactFlow preview — fill the window body, no interaction */
+.sheetWindowPreview {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Hide ReactFlow UI chrome inside preview cards */
+.sheetWindowBody :global(.react-flow__panel),
+.sheetWindowBody :global(.react-flow__minimap),
+.sheetWindowBody :global(.react-flow__controls),
+.sheetWindowBody :global(.react-flow__attribution) {
+  display: none !important;
+}
+
+/* Soften node rendering inside preview for a cleaner look */
+.sheetWindowBody :global(.react-flow__node) {
+  cursor: default !important;
+  pointer-events: none !important;
+}
+
+.sheetWindowBody :global(.react-flow__edge) {
+  pointer-events: none !important;
+}
+
+/* Subtle vignette overlay to frame the preview */
+.sheetWindowBody::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 50%,
+    var(--ws-bg, #0c0c0e) 100%
+  );
+  opacity: 0.3;
+}
+
+.thumbEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 6px;
+  color: var(--ws-text-quaternary);
+  font-size: 11px;
+}
+
+/* ── Footer ── */
+
+.sheetWindowFooter {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-top: 1px solid var(--ws-border-subtle);
+}
+
+.sheetWindowName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sheetWindowNameInput {
+  width: 100%;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border-radius: 5px;
+  border: 1.5px solid var(--ws-border-strong);
+  background: var(--ws-input-bg);
+  color: var(--ws-text);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-family: inherit;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ws-bg-subtle);
+}
+
+.sheetWindowNameInput:focus {
+  border-color: var(--ws-text-secondary);
+  box-shadow: 0 0 0 3px var(--ws-bg-subtle);
+}
+
+.sheetWindowMeta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--ws-text-quaternary);
+}
+
+@media (max-width: 640px) {
+  .sheetGrid { grid-template-columns: 1fr; }
+  .folderPageInner { padding: 20px 16px 40px; }
+}
+
 .folderHeader {
   display: flex;
   align-items: center;

@@ -12,6 +12,7 @@ import React, { useState, useCallback, useRef, useEffect } from 'react';
 import styles from './folio.module.css';
 import { BlockPicker, BlockHandle, ResourcePicker, OntologyPicker, type ResourceItem, type OntologySelection } from './blocks';
 import { BlockSidebar, type BlockData, type CurrentDateSettings, type LaTeXSettings, type TableSettings } from './sidebar';
+import { getPreset } from './sidebar/CalloutConfig';
 
 // ============================================================================
 // TYPES
@@ -591,6 +592,108 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     triggerAutoSave();
   }, [buildChecklistDOM, triggerAutoSave]);
 
+  // ════════════════════════════════════════════════════════════
+  // CALLOUT — DOM builder
+  // ════════════════════════════════════════════════════════════
+
+  /** Build or rebuild the callout DOM inside a wrapper element */
+  const buildCalloutDOM = useCallback((wrapper: HTMLElement, settings: any) => {
+    const preset = getPreset(settings.style || 'info');
+    const borderStyle = settings.showBorder !== false
+      ? `border:1px solid ${preset.border};`
+      : 'border:none;';
+
+    wrapper.innerHTML = '';
+    wrapper.style.cssText = `
+      ${borderStyle}
+      background:${preset.bg};
+      border-radius:8px;
+      overflow:hidden;
+    `;
+
+    // Header row (icon + title + optional collapse toggle)
+    const header = document.createElement('div');
+    header.setAttribute('data-callout-header', 'true');
+    header.style.cssText = `display:flex;align-items:center;gap:10px;padding:12px 16px;${settings.collapsible ? 'cursor:pointer;' : ''}`;
+
+    // Collapse arrow (if collapsible)
+    if (settings.collapsible) {
+      const arrow = document.createElement('span');
+      arrow.style.cssText = `flex-shrink:0;transition:transform 0.15s;transform:rotate(${settings.collapsed ? '0deg' : '90deg'});color:${preset.accent};`;
+      arrow.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2l4 4-4 4"/></svg>';
+      header.appendChild(arrow);
+
+      header.addEventListener('click', (e) => {
+        e.stopPropagation();
+        settings.collapsed = !settings.collapsed;
+        wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
+        buildCalloutDOM(wrapper, settings);
+        // Activate in sidebar
+        const blockId = wrapper.getAttribute('data-block-id') || '';
+        setActiveBlock({ id: blockId, type: 'callout', settings: { ...settings } });
+        setActiveBlockEl(wrapper);
+        setShowBlockSidebar(true);
+        triggerAutoSave();
+      });
+    }
+
+    // Icon
+    const iconEl = document.createElement('span');
+    iconEl.style.cssText = 'font-size:18px;flex-shrink:0;line-height:1;';
+    iconEl.textContent = settings.icon || preset.icon;
+    header.appendChild(iconEl);
+
+    // Title (editable)
+    const titleEl = document.createElement('input');
+    titleEl.type = 'text';
+    titleEl.value = settings.title || '';
+    titleEl.placeholder = preset.label;
+    titleEl.style.cssText = `flex:1;border:none;outline:none;background:transparent;font-size:14px;font-weight:600;font-family:inherit;padding:0;color:${preset.text};`;
+    titleEl.addEventListener('input', (e) => {
+      e.stopPropagation();
+      settings.title = titleEl.value;
+      wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
+      triggerAutoSave();
+    });
+    titleEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const bodyEl = wrapper.querySelector('[data-callout-body] [contenteditable]') as HTMLElement;
+        bodyEl?.focus();
+      }
+    });
+    header.appendChild(titleEl);
+
+    wrapper.appendChild(header);
+
+    // Body (editable rich text) — hidden if collapsed
+    if (!settings.collapsed) {
+      const bodyWrap = document.createElement('div');
+      bodyWrap.setAttribute('data-callout-body', 'true');
+      bodyWrap.style.cssText = 'padding:0 16px 14px 44px;';
+
+      const bodyContent = document.createElement('div');
+      bodyContent.setAttribute('contenteditable', 'true');
+      bodyContent.style.cssText = `font-size:14px;line-height:1.6;color:${preset.text};outline:none;min-height:20px;`;
+
+      // Preserve existing body content on rebuild
+      const existingBody = wrapper.getAttribute('data-callout-content') || '';
+      bodyContent.innerHTML = existingBody || '<p style="margin:0">Type your content here…</p>';
+
+      bodyContent.addEventListener('input', (e) => {
+        e.stopPropagation();
+        wrapper.setAttribute('data-callout-content', bodyContent.innerHTML);
+        triggerAutoSave();
+      });
+
+      // Prevent the editor from handling events inside the callout body
+      bodyContent.addEventListener('keydown', (e) => { e.stopPropagation(); });
+
+      bodyWrap.appendChild(bodyContent);
+      wrapper.appendChild(bodyWrap);
+    }
+  }, [triggerAutoSave]);
+
   /** Insert a block element into the editor at the current caret */
   const insertBlock = useCallback((blockType: string, meta?: Record<string, any>) => {
     const editor = editorRef.current;
@@ -837,6 +940,90 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       wrapper.setAttribute('data-block-selected', 'true');
 
       setActiveBlock({ id: blockId, type: 'checklist', settings: defaultSettings });
+      setActiveBlockEl(wrapper);
+      setShowBlockSidebar(true);
+
+      triggerAutoSave();
+      return;
+    }
+
+    if (blockType === 'page-break') {
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-block-id', blockId);
+      wrapper.setAttribute('data-block-type', 'page-break');
+      wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('contenteditable', 'false');
+      wrapper.style.cssText = 'display:flex;align-items:center;gap:12px;padding:8px 0;margin:12px 0;user-select:none;cursor:default;';
+      wrapper.innerHTML = '<div style="flex:1;border-top:2px dashed var(--ws-border-strong)"></div><span style="font-size:11px;color:var(--ws-text-quaternary);white-space:nowrap;font-style:italic;user-select:none">Page Break</span><div style="flex:1;border-top:2px dashed var(--ws-border-strong)"></div>';
+
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        let insertRef: Node | null = saved.startContainer;
+        while (insertRef && insertRef.parentNode !== editor) insertRef = insertRef.parentNode;
+        if (insertRef && insertRef.parentNode === editor) {
+          editor.insertBefore(wrapper, insertRef.nextSibling);
+        } else {
+          editor.appendChild(wrapper);
+        }
+      } else {
+        editor.appendChild(wrapper);
+      }
+      savedSelRange.current = null;
+
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      editor.insertBefore(p, wrapper.nextSibling);
+
+      setActiveBlock(null);
+      setActiveBlockEl(null);
+
+      triggerAutoSave();
+      return;
+    }
+
+    if (blockType === 'callout') {
+      const preset = getPreset('info');
+      const defaultSettings = {
+        style: 'info' as const,
+        icon: preset.icon,
+        title: '',
+        collapsible: false,
+        collapsed: false,
+        showBorder: true,
+      };
+
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-block-id', blockId);
+      wrapper.setAttribute('data-block-type', 'callout');
+      wrapper.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
+      wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('contenteditable', 'false');
+
+      buildCalloutDOM(wrapper, defaultSettings);
+
+      // Insert at saved caret position
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        let insertRef: Node | null = saved.startContainer;
+        while (insertRef && insertRef.parentNode !== editor) insertRef = insertRef.parentNode;
+        if (insertRef && insertRef.parentNode === editor) {
+          editor.insertBefore(wrapper, insertRef.nextSibling);
+        } else {
+          editor.appendChild(wrapper);
+        }
+      } else {
+        editor.appendChild(wrapper);
+      }
+      savedSelRange.current = null;
+
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      editor.insertBefore(p, wrapper.nextSibling);
+
+      editor.querySelectorAll('[data-block-selected="true"]').forEach(el => el.setAttribute('data-block-selected', 'false'));
+      wrapper.setAttribute('data-block-selected', 'true');
+
+      setActiveBlock({ id: blockId, type: 'callout', settings: defaultSettings });
       setActiveBlockEl(wrapper);
       setShowBlockSidebar(true);
 
@@ -1189,9 +1376,20 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       buildChecklistDOM(el, s);
     }
 
+    if (block.type === 'callout') {
+      const s = block.settings;
+      // Preserve the body content before rebuild
+      const bodyEl = el.querySelector('[data-callout-body] [contenteditable]') as HTMLElement;
+      if (bodyEl) {
+        el.setAttribute('data-callout-content', bodyEl.innerHTML);
+      }
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildCalloutDOM(el, s);
+    }
+
     setActiveBlock(block);
     triggerAutoSave();
-  }, [formatDate, renderLatex, triggerAutoSave, buildChecklistDOM]);
+  }, [formatDate, renderLatex, triggerAutoSave, buildChecklistDOM, buildCalloutDOM]);
 
   /** Handle clicks inside the editor — detect block clicks */
   const handleEditorClick = useCallback((e: React.MouseEvent) => {
@@ -1221,6 +1419,10 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     if (blockEl) {
       const blockId = blockEl.getAttribute('data-block-id') || '';
       const blockType = blockEl.getAttribute('data-block-type') || '';
+
+      // Page break — no sidebar, no selection, just ignore
+      if (blockType === 'page-break') return;
+
       const settingsStr = blockEl.getAttribute('data-block-settings') || '{}';
       let settings: any = {};
       try { settings = JSON.parse(settingsStr); } catch {}
@@ -1229,7 +1431,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       setActiveBlockEl(blockEl);
       setShowBlockSidebar(true);
 
-      // Block-level blocks (table) — also visually select
+      // Block-level blocks (table, checklist, media) — also visually select
       if (blockEl.getAttribute('data-block-inline') !== 'true') {
         e.stopPropagation();
         blockEl.setAttribute('data-block-selected', 'true');

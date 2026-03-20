@@ -7,3 +7,4 @@ export type { TableSettings } from './TableConfig';
 export type { ObjectPropertySettings } from './ObjectPropertyConfig';
 export type { ObjectMediaSettings } from './ObjectMediaConfig';
 export type { ChecklistSettings } from './ChecklistConfig';
+export type { CalloutSettings } from './CalloutConfig';

@@ -17,6 +17,7 @@ import TableConfig, { type TableSettings } from './TableConfig';
 import ObjectPropertyConfig, { type ObjectPropertySettings } from './ObjectPropertyConfig';
 import ObjectMediaConfig, { type ObjectMediaSettings } from './ObjectMediaConfig';
 import ChecklistConfig, { type ChecklistSettings } from './ChecklistConfig';
+import CalloutConfig, { type CalloutSettings } from './CalloutConfig';
 
 // ============================================================================
 // BLOCK DATA TYPES
@@ -61,6 +62,11 @@ const BLOCK_ICONS: Record<string, React.ReactNode> = {
       <rect x="2" y="9.5" width="4" height="4" rx="1" /><path d="M8 11.5h6" />
     </svg>
   ),
+  'callout': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <rect x="2" y="3" width="12" height="10" rx="1.5" /><circle cx="5.5" cy="8" r="1" /><path d="M8 6.5h4M8 9.5h3" />
+    </svg>
+  ),
 };
 
 const BLOCK_TITLES: Record<string, string> = {
@@ -70,6 +76,7 @@ const BLOCK_TITLES: Record<string, string> = {
   'object-property': 'Object Property',
   'object-media': 'Object Media',
   'checklist': 'Checklist',
+  'callout': 'Callout',
 };
 
 // ============================================================================
@@ -159,6 +166,13 @@ export default function BlockSidebar({ block, onUpdate, onClose }: BlockSidebarP
         {block?.type === 'checklist' && (
           <ChecklistConfig
             settings={block.settings as ChecklistSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'callout' && (
+          <CalloutConfig
+            settings={block.settings as CalloutSettings}
             onChange={handleSettingsChange}
           />
         )}

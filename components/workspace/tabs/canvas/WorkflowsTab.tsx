@@ -15,6 +15,7 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { toast } from 'sonner';
 import CanvasBody from '@/components/dashboard/canvas/body/CanvasBody';
+import CanvasPreview from '@/components/dashboard/canvas/preview/CanvasPreview';
 import WorkflowOutputFolderModal from './outputfolder/WorkflowOutputFolderModal';
 import type { WorkflowFolderResult } from './outputfolder/WorkflowOutputFolderModal';
 import styles from './workflows.module.css';
@@ -41,6 +42,10 @@ interface CanvasWorkflow {
   tags?: string[];
   folderId?: string;
   folderPath?: string;
+  /** Raw nodes from the API — fed directly into CanvasPreview */
+  rawNodes?: any[];
+  /** Raw connections from the API — fed directly into CanvasPreview */
+  rawConnections?: Record<string, any>;
 }
 
 /** A project_files folder entry shown on Home */
@@ -257,6 +262,8 @@ export default function WorkflowsTab() {
             const p = folderMap.get(w.folderId)!;
             p.sheetCount++;
             if (new Date(w.updatedAt) > new Date(p.updatedAt)) p.updatedAt = w.updatedAt;
+            // Fill projectId if first entry didn't have it
+            if (!p.projectId && w.projectId) p.projectId = w.projectId;
           } else {
             const pathParts = (w.folderPath || '').split('/').filter(Boolean);
             const folderName = pathParts[pathParts.length - 1] || w.name || 'Untitled';
@@ -264,7 +271,7 @@ export default function WorkflowsTab() {
             folderMap.set(w.folderId, {
               id: w.folderId,
               name: folderName,
-              projectId: '',
+              projectId: w.projectId || '',
               projectName: pathParts.length > 1 ? pathParts[0] : '',
               folderPath: w.folderPath || `/${folderName}`,
               createdAt: w.createdAt,
@@ -305,11 +312,19 @@ export default function WorkflowsTab() {
       const result = await res.json();
       if (result.success && result.data) {
         setFolderSheets(result.data.map((w: any) => ({
-          id: w.id, name: w.name || 'Untitled Sheet', description: w.description,
-          isActive: w.isActive, isArchived: w.isArchived,
-          createdAt: w.createdAt, updatedAt: w.updatedAt,
-          nodeCount: w.nodes?.length || 0, tags: w.tags || [],
+          id: w.id,
+          name: w.name || 'Untitled Sheet',
+          description: w.description,
+          isActive: w.isActive,
+          isArchived: w.isArchived,
+          createdAt: w.createdAt,
+          updatedAt: w.updatedAt,
+          nodeCount: w.nodes?.length || 0,
+          tags: w.tags || [],
           folderId: w.folderId || undefined,
+          // Store raw data — CanvasPreview handles deserialization
+          rawNodes: w.nodes || [],
+          rawConnections: w.connections || {},
         })));
       }
     } catch (err) {
@@ -435,6 +450,8 @@ export default function WorkflowsTab() {
         isActive: false, isArchived: false,
         createdAt: w.createdAt, updatedAt: w.updatedAt, nodeCount: 0,
         folderId: activeFolder.folderId,
+        rawNodes: [],
+        rawConnections: {},
       };
       setFolderSheets(prev => [newWf, ...prev]);
       setEditingSheetId(w.id);
@@ -675,10 +692,13 @@ export default function WorkflowsTab() {
   // ═══════════════════════════════════════════════════════════════
 
   if (view === 'folder' && activeFolder) {
+    const activeSheets = folderSheets.filter(s => !s.isArchived);
+    const archivedSheets = folderSheets.filter(s => s.isArchived);
+
     return (
       <div className={styles.root}>
         <div className={styles.pageWrap}>
-          <div className={styles.pageInner}>
+          <div className={styles.folderPageInner}>
 
             {/* ── Folder header ── */}
             <div className={styles.folderHeader}>
@@ -724,54 +744,34 @@ export default function WorkflowsTab() {
               </div>
             </div>
 
-            {/* ── Cards — Workflows & Templates ── */}
-            <div className={styles.cards}>
-              <div className={styles.card} onClick={handleNewSheet}>
-                <div className={styles.cardHead}><IconWorkflow /><span className={styles.cardBadge}>{folderSheets.length}</span></div>
-                <h3 className={styles.cardTitle}>Workflows</h3>
-                <p className={styles.cardDesc}>Visual node pipelines inside this project. Each sheet is an independent canvas.</p>
-                <span className={styles.cardLink}>New sheet <IconChevron /></span>
+            {/* ── Sheets toolbar ── */}
+            <div className={styles.sheetsToolbar}>
+              <div className={styles.sheetsToolbarLeft}>
+                <span className={styles.sheetsCount}>
+                  {activeSheets.length} workflow{activeSheets.length !== 1 ? 's' : ''}
+                </span>
               </div>
-              <div className={`${styles.card} ${styles.cardDisabled}`}>
-                <div className={styles.cardHead}><IconTemplate /><span className={styles.cardBadge}>Soon</span></div>
-                <h3 className={styles.cardTitle}>Templates</h3>
-                <p className={styles.cardDesc}>Pre-built workflow templates for common automation patterns.</p>
-                <span className={styles.cardLink}>Explore <IconChevron /></span>
-              </div>
-            </div>
-
-            {/* ── Sheets actions ── */}
-            <div className={styles.folderActions}>
               <button className={styles.btnPrimary} onClick={handleNewSheet}>
                 <IconPlus /> New sheet
               </button>
-              <span className={styles.folderCount}>
-                {folderSheets.length} sheet{folderSheets.length !== 1 ? 's' : ''}
-              </span>
             </div>
 
-            {/* ── Sheets table ── */}
-            <div className={styles.table}>
-              <div className={styles.tableHead}>
-                <span className={styles.tableCol}>Name</span>
-                <span className={styles.tableCol}>Nodes</span>
-                <span className={styles.tableCol}>Last modified</span>
+            {/* ── Sheet window cards grid ── */}
+            {isFolderLoading ? <LoadingState /> : activeSheets.length === 0 ? (
+              <div className={styles.folderEmpty}>
+                <IconEmptySheets />
+                <span className={styles.folderEmptyText}>No sheets yet</span>
+                <span className={styles.folderEmptyHint}>
+                  Create your first sheet to start building a pipeline inside this project
+                </span>
+                <button className={styles.btnPrimary} onClick={handleNewSheet} style={{ marginTop: 12 }}>
+                  <IconPlus /> Create first sheet
+                </button>
               </div>
-
-              {isFolderLoading ? <LoadingState /> : folderSheets.length === 0 ? (
-                <div className={styles.folderEmpty}>
-                  <IconEmptySheets />
-                  <span className={styles.folderEmptyText}>No sheets yet</span>
-                  <span className={styles.folderEmptyHint}>
-                    Create your first sheet to start building a pipeline inside this project
-                  </span>
-                  <button className={styles.btnPrimary} onClick={handleNewSheet} style={{ marginTop: 12 }}>
-                    <IconPlus /> Create first sheet
-                  </button>
-                </div>
-              ) : (
-                folderSheets.map(wf => (
-                  <SheetRow
+            ) : (
+              <div className={styles.sheetGrid}>
+                {activeSheets.map(wf => (
+                  <SheetWindowCard
                     key={wf.id}
                     wf={wf}
                     isEditing={editingSheetId === wf.id}
@@ -780,10 +780,11 @@ export default function WorkflowsTab() {
                     onRenameCommit={handleSheetRenameCommit}
                     onOpen={handleOpenSheet}
                     onArchive={handleArchiveSheet}
+                    onStartRename={(id, name) => { setEditingSheetId(id); setEditingSheetName(name); }}
                   />
-                ))
-              )}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -909,6 +910,131 @@ function ProjectRow({ project, onOpen, creator }: {
       </span>
       <span className={styles.rowTime}>{timeAgo(project.updatedAt)}</span>
       <span className={styles.rowChevron}><IconChevron /></span>
+    </div>
+  );
+}
+
+/** Window-style card for a workflow sheet — shows mini canvas preview */
+function SheetWindowCard({ wf, isEditing, editingName, onEditingNameChange, onRenameCommit, onOpen, onArchive, onStartRename }: {
+  wf: CanvasWorkflow;
+  isEditing: boolean;
+  editingName: string;
+  onEditingNameChange: (v: string) => void;
+  onRenameCommit: (id: string, name: string) => void;
+  onOpen: (w: CanvasWorkflow) => void;
+  onArchive: (w: CanvasWorkflow, e: React.MouseEvent) => void;
+  onStartRename: (id: string, name: string) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [showMenu, setShowMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isEditing && inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.select();
+    }
+  }, [isEditing]);
+
+  // Close menu on outside click
+  useEffect(() => {
+    if (!showMenu) return;
+    const handler = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setShowMenu(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [showMenu]);
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') { e.preventDefault(); onRenameCommit(wf.id, editingName); }
+    if (e.key === 'Escape') { onRenameCommit(wf.id, wf.name); }
+  };
+
+  return (
+    <div className={styles.sheetWindow} onClick={() => { if (!isEditing) onOpen(wf); }}>
+      {/* ── Window title bar ── */}
+      <div className={styles.sheetWindowBar}>
+        <div className={styles.sheetWindowDots}>
+          <span className={styles.dotRed} />
+          <span className={styles.dotYellow} />
+          <span className={styles.dotGreen} />
+        </div>
+        <span className={styles.sheetWindowBarTitle}>{wf.name}</span>
+        <div className={styles.sheetWindowBarActions} onClick={e => e.stopPropagation()}>
+          <button
+            className={styles.sheetWindowMenuBtn}
+            onClick={() => setShowMenu(!showMenu)}
+            title="Options"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+              <circle cx="4" cy="8" r="1.2" />
+              <circle cx="8" cy="8" r="1.2" />
+              <circle cx="12" cy="8" r="1.2" />
+            </svg>
+          </button>
+          {showMenu && (
+            <div ref={menuRef} className={styles.sheetWindowMenu}>
+              <button onClick={() => { setShowMenu(false); onOpen(wf); }}>
+                Open
+              </button>
+              <button onClick={() => { setShowMenu(false); onStartRename(wf.id, wf.name); }}>
+                Rename
+              </button>
+              <button className={styles.sheetWindowMenuDanger} onClick={(e) => { setShowMenu(false); onArchive(wf, e); }}>
+                Archive
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── Canvas preview — real ReactFlow with same nodeTypes as CanvasBody ── */}
+      <div className={styles.sheetWindowBody}>
+        {(wf.rawNodes && wf.rawNodes.length > 0) ? (
+          <CanvasPreview
+            rawNodes={wf.rawNodes}
+            rawConnections={wf.rawConnections || {}}
+            darkMode={true}
+            className={styles.sheetWindowPreview}
+          />
+        ) : (
+          <div className={styles.thumbEmpty}>
+            <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+              <rect x="3" y="9" width="6" height="6" rx="1.5" className={styles.iconRect} />
+              <rect x="19" y="4" width="6" height="6" rx="1.5" className={styles.iconRect} />
+              <rect x="19" y="18" width="6" height="6" rx="1.5" className={styles.iconRect} />
+              <path d="M9 12h4l3-5h3M9 12h4l3 5h3" className={styles.iconPath} />
+            </svg>
+            <span>Empty canvas</span>
+          </div>
+        )}
+      </div>
+
+      {/* ── Footer with name + meta ── */}
+      <div className={styles.sheetWindowFooter}>
+        {isEditing ? (
+          <input
+            ref={inputRef}
+            className={styles.sheetWindowNameInput}
+            value={editingName}
+            onChange={e => onEditingNameChange(e.target.value)}
+            onBlur={() => onRenameCommit(wf.id, editingName)}
+            onKeyDown={handleKeyDown}
+            spellCheck={false}
+            autoComplete="off"
+            onClick={e => e.stopPropagation()}
+          />
+        ) : (
+          <span className={styles.sheetWindowName}>{wf.name}</span>
+        )}
+        <div className={styles.sheetWindowMeta}>
+          <span>{wf.nodeCount || 0} nodes</span>
+          <span>·</span>
+          <span>{timeAgo(wf.updatedAt)}</span>
+          {wf.isActive && <span className={styles.badgeActive}>Active</span>}
+        </div>
+      </div>
     </div>
   );
 }
