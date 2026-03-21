@@ -1,27 +1,24 @@
-// app/api/model/route.ts — v3.3
+// app/api/model/route.ts — v3.5
+//
+// v3.5: Incremental Neo4j sync + Property CRUD
+//   - PUT object_type: uses incrementalObjectTypeUpsert() for O(1) Neo4j sync
+//     Replaces netSync.schemaChanged() — syncs ALL fields, not just 4
+//   - PUT property: individual property update (display_name, data_type, etc.)
+//   - PUT property (create/delete): add/remove properties on existing types
+//   - PUT properties_batch: bulk property updates (sort_order, etc.)
 //
 // v3.3: Neo4j-aware deletes
 //   - DELETE object_type: enqueues Neo4j cleanup with explicit deletedTypeIds
-//     so Neo4j cleans up the :ObjectType node + all extracted children
-//     regardless of FK cascade behavior in Postgres
 //   - DELETE link_type: unchanged (netSync chain handles RELATES_TO refresh)
-//
-// v3.2: Two-path sync
-//   - DELETE link_type: netSync.linkTypeDeleted(userId, sourceTypeId, targetTypeId, name)
-//   - DELETE object_type: netSync.objectTypeDeleted(userId, id) — hot path + net cleanup
-//   - PUT object_type: netSync.schemaChanged(userId, id, updates) — with actual field updates
 //
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { netSync } from '@/lib/canvas/helper/sync-triggers';
 import { enqueueNeo4jSyncJob } from '@/lib/workers/neo4j-sync';
+import { incrementalObjectTypeUpsert } from '@/lib/canvas/helper/incremental-sync';
 
 const DEFAULT_ACTIONS = ['create', 'modify', 'delete'];
-
-const SCHEMA_CHANGE_FIELDS = new Set([
-  'primary_key_column', 'title_column', 'name', 'plural_name',
-]);
 
 // ============================================================================
 // RESOLVE dataset_id
@@ -342,6 +339,58 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ linkType: data });
     }
 
+    // ── Property update ──
+    if (resource === 'property' && updates) {
+      const allowed = ['display_name', 'data_type', 'role', 'enabled', 'searchable', 'sort_order'];
+      const safe: Record<string, any> = {};
+      for (const k of allowed) { if (updates[k] !== undefined) safe[k] = updates[k]; }
+      const { data, error } = await supabaseAdmin.from('object_type_properties').update(safe).eq('id', id).select().single();
+      if (error) throw error;
+      return NextResponse.json({ property: data });
+    }
+
+    // ── Property delete ──
+    if (resource === 'property' && body.action === 'delete') {
+      const { error } = await supabaseAdmin.from('object_type_properties').delete().eq('id', id);
+      if (error) throw error;
+      // Update property_count
+      const prop = await supabaseAdmin.from('object_type_properties').select('object_type_id').eq('id', id).maybeSingle();
+      return NextResponse.json({ success: true, deleted: id });
+    }
+
+    // ── Property create (add new property to existing object type) ──
+    if (resource === 'property' && body.action === 'create') {
+      const { object_type_id, column_name, display_name, data_type, role, enabled, searchable, sort_order } = body;
+      if (!object_type_id || !column_name) return NextResponse.json({ error: 'object_type_id and column_name required' }, { status: 400 });
+      const { data, error } = await supabaseAdmin.from('object_type_properties').insert({
+        object_type_id,
+        column_name: column_name.trim(),
+        display_name: display_name || column_name.trim(),
+        data_type: data_type || 'Text',
+        role: role || null,
+        enabled: enabled !== false,
+        searchable: searchable !== false,
+        sort_order: sort_order || 0,
+      }).select().single();
+      if (error) throw error;
+      return NextResponse.json({ property: data }, { status: 201 });
+    }
+
+    // ── Batch property update (for sort_order reordering and bulk edits) ──
+    if (resource === 'properties_batch' && body.properties) {
+      const results: any[] = [];
+      const allowed = ['display_name', 'data_type', 'role', 'enabled', 'searchable', 'sort_order'];
+      for (const prop of body.properties) {
+        if (!prop.id) continue;
+        const safe: Record<string, any> = {};
+        for (const k of allowed) { if (prop[k] !== undefined) safe[k] = prop[k]; }
+        if (Object.keys(safe).length === 0) continue;
+        const { data, error } = await supabaseAdmin.from('object_type_properties').update(safe).eq('id', prop.id).select().single();
+        if (!error && data) results.push(data);
+      }
+      return NextResponse.json({ properties: results });
+    }
+
     if (!updates) return NextResponse.json({ error: 'updates required' }, { status: 400 });
     const allowed = ['name', 'plural_name', 'description', 'color', 'icon', 'primary_key_column', 'title_column', 'status'];
     const safe: Record<string, any> = {};
@@ -350,16 +399,14 @@ export async function PUT(request: NextRequest) {
     const { data, error } = await supabaseAdmin.from('object_types').update(safe).eq('id', id).eq('user_id', userId).select().single();
     if (error) throw error;
 
-    const changedSchemaFields = Object.keys(updates).filter(k => SCHEMA_CHANGE_FIELDS.has(k));
-    if (changedSchemaFields.length > 0) {
-      const hotUpdates: Record<string, string> = {};
-      if (updates.name !== undefined) hotUpdates.name = updates.name;
-      if (updates.plural_name !== undefined) hotUpdates.pluralName = updates.plural_name;
-      if (updates.primary_key_column !== undefined) hotUpdates.primaryKeyColumn = updates.primary_key_column;
-      if (updates.title_column !== undefined) hotUpdates.titleColumn = updates.title_column;
-
-      await netSync.schemaChanged(userId, id, hotUpdates);
-    }
+    // ── v3.5: Incremental sync to Neo4j — O(1) MATCH+SET of :ObjectType node ──
+    // Fire-and-forget: pushes ALL changed fields to Neo4j directly.
+    // Replaces the old SCHEMA_CHANGE_FIELDS → netSync.schemaChanged() path
+    // which only synced 4 fields and triggered a full warm-path rebuild.
+    // Now it's the same pattern as incrementalObjectUpsert for :Object nodes.
+    incrementalObjectTypeUpsert(userId, id).catch(err => {
+      console.error('[Model API] PUT ObjectType incremental sync failed (non-blocking):', err.message);
+    });
 
     return NextResponse.json({ objectType: data });
 

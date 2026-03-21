@@ -583,7 +583,9 @@ export default function PageTab() {
         doc={{
           id: openDoc.id,
           name: openDoc.name,
+          project_id: openDoc.project_id,
           project_name: openDoc.project_name,
+          parent_id: openDoc.parent_id,
           folder_name: openDoc.folder_name,
           metadata: openDoc.metadata,
           pinned: openDoc.pinned,

@@ -7,6 +7,7 @@ export { default as ObjectsList } from './ObjectsList';
 export { default as ExtractObjectsWizard } from './ExtractObjectsWizard';
 export { default as ReviewExtractedStep } from './ReviewExtractedStep';
 export { default as ExtractionProgress } from './ExtractionProgress';
+export { default as IconColorPicker, renderIconByName } from './IconColorPicker';
 
 // Types
 export type {

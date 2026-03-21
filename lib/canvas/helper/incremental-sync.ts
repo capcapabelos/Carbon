@@ -258,6 +258,84 @@ export async function incrementalLinkDelete(
 }
 
 // ============================================================================
+// OBJECT TYPE UPSERT (Schema metadata sync)
+// ============================================================================
+// Reads the ObjectType from Supabase, then updates the existing :ObjectType
+// node in Neo4j. Uses MATCH (not MERGE) because the :ObjectType node must
+// already exist — it's created by Networker Phase 2.
+// If the node doesn't exist yet, this is a no-op (same as hotSchemaUpdated).
+//
+// Syncs ALL mutable fields, not just SCHEMA_CHANGE_FIELDS:
+//   name, pluralName, description, color, icon, primaryKeyColumn,
+//   titleColumn, status
+//
+// Fire-and-forget: errors logged, never thrown.
+
+export async function incrementalObjectTypeUpsert(
+  userId: string,
+  objectTypeId: string,
+): Promise<boolean> {
+  if (!neo4jAvailable()) return false;
+
+  try {
+    // Read the current state from Supabase (source of truth)
+    const { data: ot, error } = await supabaseAdmin
+      .from('object_types')
+      .select('id, name, plural_name, description, color, icon, primary_key_column, title_column, status')
+      .eq('id', objectTypeId)
+      .eq('user_id', userId)
+      .single();
+
+    if (error || !ot) {
+      console.warn(`${LOG_PREFIX} ObjectType ${objectTypeId} not found in Supabase — skipping`);
+      return false;
+    }
+
+    const session = getNeo4jSession('WRITE');
+    try {
+      const result = await session.run(
+        `MATCH (ot:ObjectType {id: $objectTypeId, userId: $userId})
+         SET ot.name = $name,
+             ot.pluralName = $pluralName,
+             ot.description = $description,
+             ot.color = $color,
+             ot.icon = $icon,
+             ot.primaryKeyColumn = $primaryKeyColumn,
+             ot.titleColumn = $titleColumn,
+             ot.status = $status,
+             ot.lastSyncAt = datetime()
+         RETURN ot.id AS id`,
+        {
+          userId,
+          objectTypeId: ot.id,
+          name: ot.name,
+          pluralName: ot.plural_name || `${ot.name}s`,
+          description: ot.description || '',
+          color: ot.color || '#2d72d2',
+          icon: ot.icon || '📦',
+          primaryKeyColumn: ot.primary_key_column || '',
+          titleColumn: ot.title_column || '',
+          status: ot.status || 'active',
+        },
+      );
+
+      const updated = result.records.length > 0;
+      if (updated) {
+        console.log(`${LOG_PREFIX} ⟳ ObjectType "${ot.name}" synced to Neo4j`);
+      } else {
+        console.log(`${LOG_PREFIX} ObjectType ${objectTypeId} not in Neo4j yet — skipped`);
+      }
+      return updated;
+    } finally {
+      await session.close();
+    }
+  } catch (err: any) {
+    console.error(`${LOG_PREFIX} ObjectType upsert failed:`, err.message);
+    return false;
+  }
+}
+
+// ============================================================================
 // HELPER
 // ============================================================================
 
@@ -276,4 +354,5 @@ export default {
   incrementalObjectDelete,
   incrementalLinkUpsert,
   incrementalLinkDelete,
+  incrementalObjectTypeUpsert,
 };

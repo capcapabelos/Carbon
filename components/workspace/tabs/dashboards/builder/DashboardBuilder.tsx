@@ -1,0 +1,1211 @@
+// components/workspace/tabs/dashboards/builder/DashboardBuilder.tsx — v3.0
+/**
+ * Dashboard Builder — Full dashboard authoring tool
+ *
+ * v3.0: Production pipeline — real charts with live data
+ *   - WidgetChart replaces all Mock charts (Recharts + useWidgetData)
+ *   - WidgetConfigPanel: dataset picker + Dimensions/Measures fields + slot binding
+ *   - Widgets bind to DashboardDataset via datasetId → query engine → Recharts
+ *   - datasets[] persisted in dashboard metadata alongside widgets[]
+ *
+ * v2.0: Hybrid data model + embedded SQL/Cypher editor
+ *   - DashboardDataset: query-based (SQL/Cypher) + reference-based (attached sources)
+ *   - DatasetEditorPanel replaces the old preview panel: Monaco editor on top,
+ *     results table below (Databricks-style layout)
+ *   - "+ Create from SQL" button in sidebar opens the embedded editor
+ *   - Auto-creates reference datasets when attaching sources via DataSourcePanel
+ *   - Graph/Knowledge types still use their specialized renderers
+ *
+ * v1.0: Clean separation from DashboardTab (home/listing)
+ *   - Full builder with Data tab + Page tab (Databricks-style)
+ *   - Data sidebar with grouped attached sources, graph preview, knowledge preview
+ *   - Page canvas with widget grid, floating toolbar, config panel
+ *   - AI-assisted widget generation
+ *   - Widget picker modal + Data browser (DataSourcePanel) modal
+ *   - Save/publish toolbar with Ctrl+S support
+ *   - All builder state is self-contained; parent only provides dashboard + callbacks
+ *
+ * Props:
+ *   dashboard       — the Dashboard object to edit
+ *   userId          — Clerk user ID
+ *   onBack          — navigate back to listing
+ *   onUpdate        — propagate dashboard mutations to parent
+ *   onSave          — persist dashboard to DB
+ */
+
+'use client';
+
+import React, {
+  useState, useCallback, useEffect, useRef, useMemo,
+} from 'react';
+import styles from '../dashboards.module.css';
+import { DataSourcePanel, type AttachedSource, type SourceField } from '../data';
+import GraphPreview from '../data/GraphPreview';
+import DatasetEditorPanel from './DatasetEditorPanel';
+import WidgetConfigPanel from './WidgetConfigPanel';
+import WidgetChart from './charts/WidgetChart';
+import type { DashboardDataset } from './types';
+import { uid as genId, inferRole } from './types';
+import { generateCypherForSource } from './cypherTemplates';
+import { clearWidgetDataCache } from './hooks/useWidgetData';
+
+// ============================================================================
+// TYPES (shared with DashboardTab — consider a shared types file)
+// ============================================================================
+
+export type WidgetType =
+  | 'kpi' | 'bar' | 'line' | 'area' | 'pie' | 'scatter'
+  | 'table' | 'heatmap' | 'funnel' | 'text' | 'donut';
+
+export interface DashboardWidget {
+  id: string;
+  type: WidgetType;
+  title: string;
+  config: Record<string, any>;
+  w: number;
+  h: number;
+  datasetId?: string;
+  sourceId?: string;       // deprecated — kept for backward compat
+  fieldX?: string;
+  fieldY?: string;
+  fieldColor?: string;
+  aggregation?: string;
+}
+
+export interface Dashboard {
+  id: string;
+  fileId?: string;
+  projectId?: string;
+  name: string;
+  description: string;
+  status: 'draft' | 'published' | 'archived';
+  widgets: DashboardWidget[];
+  datasets: DashboardDataset[];
+  attachedSources: AttachedSource[];
+  dismissedNodeIds: string[];
+  layout: string;
+  createdAt: string;
+  updatedAt: string;
+  starred: boolean;
+  tags: string[];
+}
+
+// ============================================================================
+// CONSTANTS
+// ============================================================================
+
+const WIDGET_CATALOG: { type: WidgetType; label: string; desc: string; icon: string }[] = [
+  { type: 'kpi',     label: 'KPI Counter',    desc: 'Key metric with delta',    icon: 'counter' },
+  { type: 'bar',     label: 'Bar Chart',      desc: 'Compare categories',       icon: 'bar' },
+  { type: 'line',    label: 'Line Chart',     desc: 'Trends over time',         icon: 'line' },
+  { type: 'area',    label: 'Area Chart',     desc: 'Volume trends',            icon: 'area' },
+  { type: 'pie',     label: 'Pie Chart',      desc: 'Proportions',              icon: 'pie' },
+  { type: 'donut',   label: 'Donut Chart',    desc: 'Proportional ring',        icon: 'donut' },
+  { type: 'scatter', label: 'Scatter Plot',   desc: 'Correlation analysis',     icon: 'scatter' },
+  { type: 'table',   label: 'Data Table',     desc: 'Tabular data view',        icon: 'table' },
+  { type: 'heatmap', label: 'Heatmap',        desc: 'Matrix intensity',         icon: 'heatmap' },
+  { type: 'funnel',  label: 'Funnel',         desc: 'Stage progression',        icon: 'funnel' },
+  { type: 'text',    label: 'Rich Text',      desc: 'Markdown / annotation',    icon: 'text' },
+];
+
+// ============================================================================
+// SVG ICONS
+// ============================================================================
+
+function WidgetIcon({ type, size = 18, color }: { type: string; size?: number; color?: string }) {
+  const c = color || 'currentColor';
+  const s = { width: size, height: size, flexShrink: 0 as const };
+  switch (type) {
+    case 'counter':
+    case 'kpi': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><rect x="2" y="4" width="14" height="10" rx="2" /><path d="M6 10V8M9 10V7M12 10V9" /></svg>;
+    case 'bar': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><rect x="3" y="10" width="3" height="5" rx="0.5" /><rect x="7.5" y="6" width="3" height="9" rx="0.5" /><rect x="12" y="3" width="3" height="12" rx="0.5" /></svg>;
+    case 'line': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.5"><path d="M2 14l4-5 3 2 4-6 3 3" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+    case 'area': return <svg style={s} viewBox="0 0 18 18" fill="none"><path d="M2 14l4-5 3 2 4-6 3 3V15H2z" fill={c} opacity=".15" /><path d="M2 14l4-5 3 2 4-6 3 3" stroke={c} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+    case 'pie': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><circle cx="9" cy="9" r="6" /><path d="M9 3v6h6" /><path d="M9 9l-4.24 4.24" /></svg>;
+    case 'donut': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="2.5"><circle cx="9" cy="9" r="5" /><path d="M9 4a5 5 0 013.54 8.54" stroke="#238551" strokeWidth="2.5" strokeLinecap="round" /></svg>;
+    case 'scatter': return <svg style={s} viewBox="0 0 18 18" fill={c}><circle cx="5" cy="12" r="1.5" /><circle cx="8" cy="7" r="1.5" /><circle cx="12" cy="10" r="1.5" /><circle cx="14" cy="5" r="1.5" /><circle cx="6" cy="5" r="1.5" opacity=".5" /></svg>;
+    case 'table': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><rect x="2" y="2" width="14" height="14" rx="2" /><path d="M2 6h14M2 10h14M7 2v14" /></svg>;
+    case 'heatmap': return <svg style={s} viewBox="0 0 18 18" fill="none"><rect x="2" y="2" width="4" height="4" rx="1" fill={c} opacity=".2" /><rect x="7" y="2" width="4" height="4" rx="1" fill={c} opacity=".6" /><rect x="12" y="2" width="4" height="4" rx="1" fill={c} opacity=".9" /><rect x="2" y="7" width="4" height="4" rx="1" fill={c} opacity=".5" /><rect x="7" y="7" width="4" height="4" rx="1" fill={c} opacity=".3" /><rect x="12" y="7" width="4" height="4" rx="1" fill={c} opacity=".7" /><rect x="2" y="12" width="4" height="4" rx="1" fill={c} opacity=".8" /><rect x="7" y="12" width="4" height="4" rx="1" fill={c} opacity=".4" /><rect x="12" y="12" width="4" height="4" rx="1" fill={c} opacity=".1" /></svg>;
+    case 'funnel': return <svg style={s} viewBox="0 0 18 18" fill={c} opacity=".6"><path d="M1 3h16l-3 4h-10zM4 8h10l-2 4H6zM6 13h6l-1.5 3h-3z" /></svg>;
+    case 'text': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><path d="M4 4h10M9 4v10M6 14h6" strokeLinecap="round" /></svg>;
+    default: return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><rect x="2" y="2" width="14" height="14" rx="2" /></svg>;
+  }
+}
+
+function SourceCategoryIcon({ type, size = 16 }: { type: string; size?: number }) {
+  const s = { width: size, height: size, flexShrink: 0 as const };
+  switch (type) {
+    case 'dataset': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.4"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>;
+    case 'object_type': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /></svg>;
+    case 'objects': return <svg style={s} viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="5" fill="#06B6D4" fillOpacity=".15" stroke="#06B6D4" strokeWidth="1.4" /><circle cx="9" cy="9" r="2" fill="#06B6D4" /></svg>;
+    case 'link_type': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="#7c3aed" strokeWidth="1.4"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>;
+    case 'knowledge': return <svg style={{ ...s, color: '#d4a82a' }} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
+    case 'twin_graph': return <img src="/icons/twin.png" alt="Twin" width={size} height={size} style={{ objectFit: 'contain' }} draggable={false} />;
+    default: return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="1.4"><rect x="3" y="3" width="12" height="12" rx="2" /></svg>;
+  }
+}
+
+// ============================================================================
+// SIDEBAR GROUP — collapsible section with optional checkboxes
+// ============================================================================
+
+const CHECKABLE_TYPES = new Set(['object_type', 'objects', 'link_type', 'dataset']);
+
+function SidebarCheckbox({ checked }: { checked: boolean }) {
+  return checked ? (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}><rect x="1" y="1" width="14" height="14" rx="3" fill="#2d72d2" /><path d="M4.5 8l2.5 2.5L11.5 5.5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+  ) : (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-border)" strokeWidth="1.3" style={{ flexShrink: 0 }}><rect x="1" y="1" width="14" height="14" rx="3" /></svg>
+  );
+}
+
+function SidebarGroup({ groupKey, label, sources, previewSourceId, userId, onSelect, onSelectSnippet, onDetach, collapsedSections, toggleSection, activeGraphSourceIds, toggleGraphSource }: {
+  groupKey: string; label: string; sources: AttachedSource[];
+  previewSourceId: string | null; userId: string;
+  onSelect: (id: string) => void; onSelectSnippet: (snippet: any) => void;
+  onDetach: (id: string) => void;
+  collapsedSections: Set<string>; toggleSection: (key: string) => void;
+  activeGraphSourceIds: Set<string>; toggleGraphSource: (id: string) => void;
+}) {
+  const collapsed = collapsedSections.has(groupKey);
+
+  return (
+    <div>
+      <div
+        onClick={() => toggleSection(groupKey)}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 6,
+          padding: '7px 12px 5px', cursor: 'pointer', userSelect: 'none',
+        }}
+      >
+        <svg width="8" height="8" viewBox="0 0 10 10" fill="var(--ws-text-quaternary)"
+          style={{ flexShrink: 0, transform: collapsed ? 'rotate(0deg)' : 'rotate(90deg)', transition: 'transform .12s' }}>
+          <path d="M3 1l5 4-5 4z" />
+        </svg>
+        <span style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.5px', color: 'var(--ws-text-quaternary)', flex: 1 }}>
+          {label}
+        </span>
+        <span style={{ fontSize: 10, color: 'var(--ws-text-quaternary)', fontWeight: 500 }}>{sources.length}</span>
+      </div>
+
+      {!collapsed && sources.map(src => (
+        src.type === 'knowledge' && src.meta?.folderType === 'folder' ? (
+          <KnowledgeSidebarFolder
+            key={src.id}
+            src={src}
+            previewSourceId={previewSourceId}
+            userId={userId}
+            onSelect={onSelect}
+            onSelectSnippet={onSelectSnippet}
+            onDetach={() => onDetach(src.id)}
+          />
+        ) : (
+          <div
+            key={src.id}
+            className={`${styles.dataSidebarItem} ${previewSourceId === src.id ? styles.dataSidebarItemActive : ''}`}
+            onClick={() => onSelect(src.id)}
+            style={{ gap: 6 }}
+          >
+            {CHECKABLE_TYPES.has(src.type) && (
+              <div onClick={e => { e.stopPropagation(); toggleGraphSource(src.id); }} style={{ cursor: 'pointer' }}>
+                <SidebarCheckbox checked={activeGraphSourceIds.has(src.id)} />
+              </div>
+            )}
+            <SourceCategoryIcon type={src.type} size={14} />
+            <span className={styles.dataSidebarItemName}>{src.displayName}</span>
+            <button className={styles.dataSidebarItemMenu} onClick={e => { e.stopPropagation(); onDetach(src.id); }} title="Remove">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><circle cx="6" cy="3" r="0.8" fill="currentColor" /><circle cx="6" cy="6" r="0.8" fill="currentColor" /><circle cx="6" cy="9" r="0.8" fill="currentColor" /></svg>
+            </button>
+          </div>
+        )
+      ))}
+    </div>
+  );
+}
+
+// ============================================================================
+// KNOWLEDGE SIDEBAR FOLDER
+// ============================================================================
+
+function KnowledgeSidebarFolder({ src, previewSourceId, userId, onSelect, onSelectSnippet, onDetach }: {
+  src: AttachedSource; previewSourceId: string | null; userId: string;
+  onSelect: (id: string) => void; onSelectSnippet: (snippet: any) => void; onDetach: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [snippets, setSnippets] = useState<any[]>([]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    if (!expanded || loaded || !userId) return;
+    (async () => {
+      try {
+        const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=knowledge&parentId=${src.id}`);
+        if (resp.ok) {
+          const data = await resp.json();
+          setSnippets((data.items || []).filter((i: any) => i.type === 'knowledge'));
+        }
+      } catch {}
+      setLoaded(true);
+    })();
+  }, [expanded, loaded, userId, src.id]);
+
+  return (
+    <div>
+      <div
+        className={`${styles.dataSidebarItem} ${previewSourceId === src.id ? styles.dataSidebarItemActive : ''}`}
+        style={{ gap: 4 }}
+      >
+        <button
+          onClick={e => { e.stopPropagation(); setExpanded(p => !p); }}
+          style={{ width: 16, height: 16, border: 'none', background: 'none', cursor: 'pointer', color: 'var(--ws-text-quaternary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform .12s' }}
+        >
+          <svg width="8" height="8" viewBox="0 0 10 10" fill="currentColor"><path d="M3 1l5 4-5 4z" /></svg>
+        </button>
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', overflow: 'hidden' }} onClick={() => onSelect(src.id)}>
+          <svg width="14" height="14" viewBox="0 0 18 18" fill="#d4a82a"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
+          <span className={styles.dataSidebarItemName}>{src.displayName}</span>
+        </div>
+        <button className={styles.dataSidebarItemMenu} onClick={e => { e.stopPropagation(); onDetach(); }} title="Remove">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><circle cx="6" cy="3" r="0.8" fill="currentColor" /><circle cx="6" cy="6" r="0.8" fill="currentColor" /><circle cx="6" cy="9" r="0.8" fill="currentColor" /></svg>
+        </button>
+      </div>
+      {expanded && (
+        <div style={{ paddingLeft: 12 }}>
+          {!loaded ? (
+            <div style={{ padding: '6px 8px', fontSize: 11, color: 'var(--ws-text-quaternary)' }}>Loading…</div>
+          ) : snippets.length === 0 ? (
+            <div style={{ padding: '6px 8px', fontSize: 11, color: 'var(--ws-text-quaternary)' }}>Empty folder</div>
+          ) : snippets.filter((s: any) => {
+            const excluded = src.meta?.excludedSnippetIds || [];
+            return !excluded.includes(s.id);
+          }).map((s: any) => {
+            const isActive = previewSourceId === s.id;
+            return (
+              <div
+                key={s.id}
+                className={`${styles.dataSidebarItem} ${isActive ? styles.dataSidebarItemActive : ''}`}
+                onClick={() => onSelectSnippet(s)}
+                style={{ paddingLeft: 8, fontSize: 12 }}
+              >
+                <svg width="12" height="12" viewBox="0 0 18 18" fill="none" stroke="#7c3aed" strokeWidth="1.3"><path d="M5 2h6l4 4v10a1 1 0 01-1 1H5a1 1 0 01-1-1V3a1 1 0 011-1z" /><path d="M11 2v4h4" /></svg>
+                <span className={styles.dataSidebarItemName} style={{ fontSize: 12 }}>{s.name}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// KNOWLEDGE PREVIEW — renders snippet ContentSection[] from metadata
+// ============================================================================
+
+interface ContentSection {
+  id: string; title: string;
+  type: 'prose' | 'keyvalue' | 'list' | 'table' | 'diagram' | 'chart' | 'map';
+  body: string; items?: string[]; rows?: { key: string; value: string }[];
+  headers?: string[]; tableRows?: string[][];
+}
+
+function KnowledgePreviewPane({ source, userId }: { source: AttachedSource; userId: string }) {
+  const [snippetData, setSnippetData] = useState<{ name: string; description: string; category: string; tags: string[]; content: ContentSection[] } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [childSnippets, setChildSnippets] = useState<any[]>([]);
+  const isFolder = source.meta?.folderType === 'folder' || source.meta?.type === 'folder';
+
+  useEffect(() => {
+    if (!userId || !source.id) return;
+    let cancelled = false;
+    setLoading(true);
+
+    (async () => {
+      try {
+        if (isFolder) {
+          const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=knowledge&parentId=${source.id}`);
+          if (resp.ok) {
+            const data = await resp.json();
+            if (!cancelled) setChildSnippets(data.items || []);
+          }
+        } else {
+          const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=knowledge_preview&id=${source.id}`);
+          if (resp.ok) {
+            const data = await resp.json();
+            if (!cancelled) setSnippetData(data);
+          }
+        }
+      } catch {}
+      finally { if (!cancelled) setLoading(false); }
+    })();
+    return () => { cancelled = true; };
+  }, [source.id, userId, isFolder]);
+
+  if (loading) {
+    return (
+      <div className={styles.dataPreviewEmpty}>
+        <div className={styles.spinner} />
+        <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', marginTop: 8 }}>Loading…</div>
+      </div>
+    );
+  }
+
+  if (isFolder) {
+    return (
+      <div className={styles.dataPreviewEmpty}>
+        <svg width="40" height="40" viewBox="0 0 18 18" fill="#d4a82a"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
+        <div className={styles.dataPreviewEmptyTitle}>{source.displayName}</div>
+        <div className={styles.dataPreviewEmptyDesc}>
+          {childSnippets.length > 0 ? `${childSnippets.length} snippets` : 'Empty folder'} — expand in the sidebar to select a snippet to preview.
+        </div>
+      </div>
+    );
+  }
+
+  if (!snippetData) {
+    return (
+      <div className={styles.dataPreviewEmpty}>
+        <SourceCategoryIcon type="knowledge" size={28} />
+        <div className={styles.dataPreviewEmptyTitle}>{source.displayName}</div>
+        <div className={styles.dataPreviewEmptyDesc}>No content available</div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+      <div className={styles.dataPreviewToolbar}>
+        <span className={styles.dataPreviewName}>{snippetData.name}</span>
+        <span className={styles.dataPreviewMeta}>{snippetData.category}</span>
+        <div className={styles.builderToolbarSpacer} />
+        {snippetData.tags.map(t => (
+          <span key={t} style={{ fontSize: 10, padding: '2px 8px', borderRadius: 3, background: 'rgba(45,114,210,.08)', color: '#2d72d2', fontWeight: 500 }}>{t}</span>
+        ))}
+      </div>
+      {snippetData.description && (
+        <div style={{ padding: '8px 20px', fontSize: 12, color: 'var(--ws-text-tertiary)', borderBottom: '1px solid var(--ws-border-subtle)', lineHeight: 1.5 }}>
+          {snippetData.description}
+        </div>
+      )}
+      <div style={{ flex: 1, overflow: 'auto', padding: '12px 20px' }}>
+        {(snippetData.content || []).map((section: ContentSection, idx: number) => (
+          <div key={`${section.id || idx}-${idx}`} style={{ marginBottom: 20 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 6 }}>{section.title}</div>
+            {section.type === 'prose' && (
+              <div style={{ fontSize: 13, color: 'var(--ws-text-secondary)', lineHeight: 1.65, whiteSpace: 'pre-wrap' }}>{section.body}</div>
+            )}
+            {section.type === 'keyvalue' && section.rows && (
+              <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
+                <tbody>
+                  {section.rows.map((r, i) => (
+                    <tr key={i} style={{ borderBottom: '1px solid var(--ws-border-subtle)' }}>
+                      <td style={{ padding: '5px 0', color: 'var(--ws-text-secondary)', fontWeight: 500, width: '35%' }}>{r.key}</td>
+                      <td style={{ padding: '5px 0', color: 'var(--ws-text)' }}>{r.value}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {section.type === 'list' && section.items && (
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: 'var(--ws-text-secondary)', lineHeight: 1.7 }}>
+                {section.items.map((item, i) => <li key={i}>{item}</li>)}
+              </ul>
+            )}
+            {section.type === 'table' && section.headers && section.tableRows && (
+              <table className={styles.previewTable} style={{ fontSize: 12 }}>
+                <thead><tr>{section.headers.map(h => <th key={h} className={styles.previewTh}>{h}</th>)}</tr></thead>
+                <tbody>
+                  {section.tableRows.map((row, i) => (
+                    <tr key={i} className={styles.previewTr}>
+                      {row.map((cell, j) => <td key={j} className={styles.previewTd}>{cell}</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ))}
+        {(!snippetData.content || snippetData.content.length === 0) && (
+          <div style={{ fontSize: 13, color: 'var(--ws-text-quaternary)', textAlign: 'center', padding: 24 }}>No content sections generated yet</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// PROPS
+// ============================================================================
+
+interface DashboardBuilderProps {
+  dashboard: Dashboard;
+  userId: string;
+  onBack: () => void;
+  onUpdate: (updated: Dashboard) => void;
+  onSave: (dashboard: Dashboard) => Promise<void>;
+}
+
+// ============================================================================
+// COMPONENT
+// ============================================================================
+
+export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, onSave }: DashboardBuilderProps) {
+  // Graph source types that render in NVL canvas (not in DatasetEditorPanel)
+  const graphSourceTypes = useMemo(() => new Set(['object_type', 'objects', 'link_type', 'twin_graph']), []);
+
+  // ── Local mirror of the dashboard (single source of truth while editing) ──
+  const [dash, setDash] = useState<Dashboard>(dashboard);
+
+  // Sync if parent replaces the dashboard reference (e.g. after save assigns fileId)
+  useEffect(() => {
+    if (dashboard.id !== dash.id || dashboard.fileId !== dash.fileId) {
+      setDash(dashboard);
+      clearWidgetDataCache(); // prevent stale data from previous dashboard
+    }
+  }, [dashboard.id, dashboard.fileId]);
+
+  // Propagate mutations upward
+  const updateDash = useCallback((updated: Dashboard) => {
+    setDash(updated);
+    onUpdate(updated);
+  }, [onUpdate]);
+
+  // ── Widget state ──
+  const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
+  const [showWidgetPicker, setShowWidgetPicker] = useState(false);
+
+  // ── Data source state ──
+  const [attachedSources, setAttachedSources] = useState<AttachedSource[]>(dashboard.attachedSources || []);
+  const [showDataBrowser, setShowDataBrowser] = useState(false);
+
+  // ── Dashboard datasets (hybrid model) ──
+  const [datasets, setDatasets] = useState<DashboardDataset[]>(dashboard.datasets || []);
+  const [isCreatingDataset, setIsCreatingDataset] = useState(false);
+  const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(null);
+  const selectedDataset = useMemo(() => datasets.find(d => d.id === selectedDatasetId) || null, [datasets, selectedDatasetId]);
+
+  // Auto-sync: ensure every attachedSource of type 'dataset' has a reference dataset.
+  // Only updates local state — does NOT call updateDash to avoid setState-during-render.
+  // The dashboard will persist datasets on next user-triggered save.
+  const syncedRef = useRef(false);
+  useEffect(() => {
+    if (syncedRef.current) return;
+    syncedRef.current = true;
+
+    setDatasets(prev => {
+      const existingSourceIds = new Set(prev.filter(d => d.sourceId).map(d => d.sourceId));
+      const missing = attachedSources.filter(src =>
+        src.type === 'dataset' && !existingSourceIds.has(src.id)
+      );
+      if (missing.length === 0) return prev;
+
+      return [...prev, ...missing.map(src => ({
+        id: genId('ref'),
+        name: src.displayName || src.name,
+        type: 'reference' as const,
+        sourceId: src.id,
+        sourceType: src.type as any,
+        attachedSource: src,
+        resultSchema: src.fields.map(f => ({
+          name: f.name, type: f.dataType, displayName: f.displayName, role: f.role,
+        })),
+      }))];
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Save/update a query-based dataset
+  const handleSaveDataset = useCallback((ds: DashboardDataset) => {
+    const exists = datasets.find(d => d.id === ds.id);
+    const next = exists ? datasets.map(d => d.id === ds.id ? ds : d) : [...datasets, ds];
+
+    setDatasets(next);
+    setIsCreatingDataset(false);
+    setSelectedDatasetId(ds.id);
+    setPreviewSourceId(null);
+
+    queueMicrotask(() => {
+      updateDash({ ...dash, datasets: next, updatedAt: new Date().toISOString() });
+    });
+  }, [dash, updateDash, datasets]);
+
+  // Auto-create reference datasets when attaching sources
+  const createRefDataset = useCallback((src: AttachedSource): DashboardDataset => ({
+    id: genId('ref'),
+    name: src.displayName || src.name,
+    type: 'reference',
+    sourceId: src.id,
+    sourceType: src.type as any,
+    attachedSource: src,
+    resultSchema: src.fields.map(f => ({
+      name: f.name, type: f.dataType, displayName: f.displayName, role: f.role,
+    })),
+  }), []);
+
+  // ── Sidebar collapse state ──
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
+  const toggleSection = useCallback((key: string) => {
+    setCollapsedSections(prev => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  }, []);
+
+  // ── Active graph sources ──
+  const [activeGraphSourceIds, setActiveGraphSourceIds] = useState<Set<string>>(new Set());
+  const toggleGraphSource = useCallback((srcId: string) => {
+    setActiveGraphSourceIds(prev => {
+      const n = new Set(prev);
+      if (n.has(srcId)) n.delete(srcId); else n.add(srcId);
+      return n;
+    });
+  }, []);
+  const activeGraphSources = useMemo(() =>
+    attachedSources.filter(s => activeGraphSourceIds.has(s.id)),
+    [attachedSources, activeGraphSourceIds],
+  );
+
+  // ── AI assistant ──
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+
+  // ── Save status ──
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'unsaved' | 'saving' | 'saved'>('idle');
+  const lastSavedRef = useRef('');
+
+  const getSnapshot = useCallback((d: Dashboard) =>
+    JSON.stringify({ w: d.widgets, ds: d.datasets, a: d.attachedSources, d: d.dismissedNodeIds, l: d.layout, n: d.name, desc: d.description, s: d.status, t: d.tags, star: d.starred }),
+  []);
+
+  // Set initial snapshot
+  useEffect(() => {
+    lastSavedRef.current = getSnapshot(dash);
+    setSaveStatus('idle');
+  }, [dash.fileId]);
+
+  // Track unsaved changes
+  useEffect(() => {
+    const snap = getSnapshot(dash);
+    if (lastSavedRef.current && snap !== lastSavedRef.current) {
+      setSaveStatus('unsaved');
+    }
+  }, [dash, getSnapshot]);
+
+  const handleSave = useCallback(async () => {
+    setSaveStatus('saving');
+    try {
+      await onSave(dash);
+      lastSavedRef.current = getSnapshot(dash);
+      setSaveStatus('saved');
+      setTimeout(() => setSaveStatus('idle'), 2000);
+    } catch {
+      setSaveStatus('unsaved');
+    }
+  }, [dash, onSave, getSnapshot]);
+
+  // Ctrl+S
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+        e.preventDefault();
+        handleSave();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [handleSave]);
+
+  // ── Builder tab state ──
+  const [builderTab, setBuilderTab] = useState<'data' | 'page'>('data');
+
+  // ── Data preview state ──
+  const [previewSourceId, setPreviewSourceId] = useState<string | null>(null);
+  const [snippetPreviewOverride, setSnippetPreviewOverride] = useState<AttachedSource | null>(null);
+  const previewSource = snippetPreviewOverride?.id === previewSourceId
+    ? snippetPreviewOverride
+    : attachedSources.find(s => s.id === previewSourceId) || null;
+
+  const selectPreview = useCallback((id: string) => {
+    setPreviewSourceId(id);
+    setSelectedDatasetId(null);      // clear query dataset → return to source's native view
+    setIsCreatingDataset(false);     // cancel any in-progress creation
+    if (snippetPreviewOverride && snippetPreviewOverride.id !== id) setSnippetPreviewOverride(null);
+  }, [snippetPreviewOverride]);
+
+  const selectSnippetPreview = useCallback((snippet: any) => {
+    const src: AttachedSource = {
+      id: snippet.id, type: 'knowledge', name: snippet.name, displayName: snippet.name,
+      meta: { folderType: 'knowledge', category: snippet.metadata?.category },
+      fields: [],
+    };
+    setSnippetPreviewOverride(src);
+    setPreviewSourceId(snippet.id);
+    setSelectedDatasetId(null);      // clear query dataset
+    setIsCreatingDataset(false);
+  }, []);
+
+  // Real preview data
+  const [previewRows, setPreviewRows] = useState<Record<string, any>[]>([]);
+  const [previewColumns, setPreviewColumns] = useState<{ name: string; type: string }[]>([]);
+  const [previewTotalRows, setPreviewTotalRows] = useState(0);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  useEffect(() => {
+    if (!previewSource || !userId) {
+      setPreviewRows([]); setPreviewColumns([]); setPreviewTotalRows(0);
+      return;
+    }
+    const graphTypes = new Set(['object_type', 'objects', 'link_type', 'twin_graph']);
+    if (graphTypes.has(previewSource.type)) {
+      setPreviewRows([]); setPreviewColumns([]); setPreviewTotalRows(0);
+      setPreviewLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setPreviewLoading(true);
+    setPreviewRows([]); setPreviewColumns([]); setPreviewTotalRows(0);
+
+    (async () => {
+      try {
+        if (previewSource.type === 'dataset') {
+          const resp = await fetch(`/api/datasets?userId=${userId}&datasetId=${previewSource.id}&rows=true&pageSize=100`);
+          if (resp.ok) {
+            const data = await resp.json();
+            const schemaArr = data.dataset?.schema || [];
+            const rows = (data.rows || []).map((r: any) => r.data || r);
+            if (!cancelled) {
+              setPreviewColumns(schemaArr.map((col: any) => ({ name: col.name || col.column_name, type: col.type || col.data_type || 'STRING' })));
+              setPreviewRows(rows);
+              setPreviewTotalRows(data.totalRows || rows.length);
+            }
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn('[DashboardBuilder] Preview fetch failed:', err);
+      } finally {
+        if (!cancelled) setPreviewLoading(false);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [previewSource, userId]);
+
+  // ── Widget helpers ──
+  const selectedWidget = dash.widgets.find(w => w.id === selectedWidgetId) || null;
+
+  const addWidget = useCallback((type: WidgetType) => {
+    const catalog = WIDGET_CATALOG.find(w => w.type === type);
+    const newWidget: DashboardWidget = {
+      id: `w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      type,
+      title: catalog?.label || type,
+      config: type === 'kpi' ? { value: '0', delta: '0%', deltaDir: 'up' } : { color: '#2d72d2' },
+      w: type === 'table' || type === 'line' || type === 'area' ? 2 : 1,
+      h: 1,
+    };
+    const updated = { ...dash, widgets: [...dash.widgets, newWidget], updatedAt: new Date().toISOString() };
+    updateDash(updated);
+    setShowWidgetPicker(false);
+    setSelectedWidgetId(newWidget.id);
+  }, [dash, updateDash]);
+
+  const removeWidget = useCallback((widgetId: string) => {
+    const updated = { ...dash, widgets: dash.widgets.filter(w => w.id !== widgetId), updatedAt: new Date().toISOString() };
+    updateDash(updated);
+    if (selectedWidgetId === widgetId) setSelectedWidgetId(null);
+  }, [dash, selectedWidgetId, updateDash]);
+
+  // Update a single widget's properties (used by WidgetConfigPanel)
+  const updateWidget = useCallback((widgetId: string, updates: Partial<DashboardWidget>) => {
+    const updated = {
+      ...dash,
+      widgets: dash.widgets.map(w => w.id === widgetId ? { ...w, ...updates } : w),
+      updatedAt: new Date().toISOString(),
+    };
+    updateDash(updated);
+  }, [dash, updateDash]);
+
+  // ── Data source attach/detach ──
+  const handleAttachSource = useCallback((src: AttachedSource) => {
+    const refDs = createRefDataset(src);
+    const nextSources = [...attachedSources, src];
+    const nextDatasets = [...datasets, refDs];
+
+    setAttachedSources(nextSources);
+    setDatasets(nextDatasets);
+    setSelectedDatasetId(refDs.id);
+    setPreviewSourceId(src.id);
+
+    // Defer parent update to next microtask to avoid setState-during-render
+    queueMicrotask(() => {
+      updateDash({
+        ...dash,
+        attachedSources: nextSources,
+        datasets: nextDatasets,
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  }, [dash, updateDash, attachedSources, datasets, createRefDataset]);
+
+  const handleDetachSource = useCallback((srcId: string) => {
+    const nextSources = attachedSources.filter(s => s.id !== srcId);
+    setAttachedSources(nextSources);
+    if (previewSourceId === srcId) setPreviewSourceId(null);
+
+    queueMicrotask(() => {
+      updateDash({ ...dash, attachedSources: nextSources });
+    });
+  }, [dash, previewSourceId, updateDash, attachedSources]);
+
+  // ── AI generation ──
+  const handleAiGenerate = useCallback(async () => {
+    if (!aiPrompt.trim()) return;
+    setAiLoading(true);
+    await new Promise(r => setTimeout(r, 1500));
+    const prompt = aiPrompt.toLowerCase();
+    const generated: DashboardWidget[] = [];
+    const uid = () => `w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    if (prompt.includes('revenue') || prompt.includes('sales') || prompt.includes('financial')) {
+      generated.push({ id: uid(), type: 'kpi', title: 'Total Revenue', config: { value: '$2.4M', delta: '+12.5%', deltaDir: 'up' }, w: 1, h: 1 });
+      generated.push({ id: uid(), type: 'line', title: 'Revenue Trend', config: { color: '#2d72d2' }, w: 2, h: 1 });
+      generated.push({ id: uid(), type: 'bar', title: 'Revenue by Segment', config: { color: '#238551' }, w: 1, h: 1 });
+    } else if (prompt.includes('user') || prompt.includes('customer') || prompt.includes('churn')) {
+      generated.push({ id: uid(), type: 'kpi', title: 'Active Users', config: { value: '84,293', delta: '+5.2%', deltaDir: 'up' }, w: 1, h: 1 });
+      generated.push({ id: uid(), type: 'kpi', title: 'Churn Rate', config: { value: '3.1%', delta: '-0.8%', deltaDir: 'down' }, w: 1, h: 1 });
+      generated.push({ id: uid(), type: 'funnel', title: 'User Journey', config: {}, w: 1, h: 1 });
+      generated.push({ id: uid(), type: 'area', title: 'User Growth', config: { color: '#7c3aed' }, w: 2, h: 1 });
+    } else if (prompt.includes('object') || prompt.includes('relationship') || prompt.includes('ontology')) {
+      generated.push({ id: uid(), type: 'donut', title: 'Object Distribution', config: { color: '#2d72d2' }, w: 1, h: 1 });
+      generated.push({ id: uid(), type: 'heatmap', title: 'Relationship Density', config: {}, w: 1, h: 1 });
+      generated.push({ id: uid(), type: 'table', title: 'Object Types Overview', config: {}, w: 2, h: 1 });
+    } else {
+      generated.push({ id: uid(), type: 'kpi', title: 'Primary Metric', config: { value: '1,234', delta: '+8%', deltaDir: 'up' }, w: 1, h: 1 });
+      generated.push({ id: uid(), type: 'bar', title: 'Distribution', config: { color: '#2d72d2' }, w: 1, h: 1 });
+      generated.push({ id: uid(), type: 'line', title: 'Trend Analysis', config: { color: '#238551' }, w: 2, h: 1 });
+    }
+
+    const updated = { ...dash, widgets: [...dash.widgets, ...generated], updatedAt: new Date().toISOString() };
+    updateDash(updated);
+    setAiPrompt('');
+    setAiLoading(false);
+  }, [aiPrompt, dash, updateDash]);
+
+  // ── Layout ──
+  const getLayoutCols = (layout: string) => {
+    switch (layout) {
+      case '3col': return 3;
+      case '1col': return 1;
+      default: return 2;
+    }
+  };
+
+  const cols = getLayoutCols(dash.layout);
+
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  // RENDER
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  return (
+    <div className={styles.builderContainer}>
+      {/* ── Top bar: title + actions ── */}
+      <div className={styles.builderToolbar}>
+        <button className={styles.builderBack} onClick={onBack} title="Back to dashboards">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M10 3L5 8l5 5" /></svg>
+        </button>
+        <input
+          className={styles.builderTitleInput}
+          value={dash.name}
+          onChange={e => {
+            const updated = { ...dash, name: e.target.value };
+            updateDash(updated);
+          }}
+        />
+        <div className={styles.builderToolbarSpacer} />
+
+        {/* Save status + button */}
+        <button
+          onClick={handleSave}
+          disabled={saveStatus === 'saving' || saveStatus === 'saved' || saveStatus === 'idle'}
+          style={{
+            display: 'inline-flex', alignItems: 'center', gap: 6,
+            padding: '6px 14px', borderRadius: 4, border: '1px solid var(--ws-border)',
+            background: saveStatus === 'unsaved' ? '#2d72d2' : 'var(--ws-bg-elevated)',
+            color: saveStatus === 'unsaved' ? '#fff' : 'var(--ws-text-secondary)',
+            fontSize: 12.5, fontWeight: 600, cursor: saveStatus === 'unsaved' ? 'pointer' : 'default',
+            fontFamily: 'inherit', transition: 'all .15s', opacity: saveStatus === 'idle' ? 0.6 : 1,
+          }}
+        >
+          {saveStatus === 'saving' ? (
+            <><svg width="12" height="12" viewBox="0 0 12 12" style={{ animation: 'gpSpin 0.7s linear infinite' }}><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="7 21" strokeLinecap="round" /></svg> Saving…</>
+          ) : saveStatus === 'saved' ? (
+            <><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#238551" strokeWidth="1.8"><path d="M2.5 6l2.5 2.5L9.5 4" /></svg> Saved</>
+          ) : saveStatus === 'unsaved' ? (
+            <><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 1v7M3 5l3 3 3-3M2 10h8" /></svg> Save</>
+          ) : (
+            <><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 1v7M3 5l3 3 3-3M2 10h8" /></svg> Saved</>
+          )}
+        </button>
+        <style>{`@keyframes gpSpin { to { transform: rotate(360deg); } }`}</style>
+
+        <button className={styles.builderAiBtn} onClick={() => { setBuilderTab('page'); setTimeout(() => document.getElementById('ai-prompt-input')?.focus(), 100); }}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" /><circle cx="8" cy="8" r="3" /></svg>
+          AI Assist
+        </button>
+        <button className={styles.builderPublishBtn}>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M2 14l12-6L2 2v4.5L10 8 2 9.5z" /></svg>
+          Publish
+        </button>
+      </div>
+
+      {/* ── Tab bar: Data | Page 1 | + ── */}
+      <div className={styles.builderTabBar}>
+        <button className={`${styles.builderTabBtn} ${builderTab === 'data' ? styles.builderTabBtnActive : ''}`} onClick={() => setBuilderTab('data')}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6h12M2 9h12M6 3v10" /></svg>
+          Data
+        </button>
+        <button className={`${styles.builderTabBtn} ${builderTab === 'page' ? styles.builderTabBtnActive : ''}`} onClick={() => setBuilderTab('page')}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="5" height="4" rx="1" /><rect x="9" y="2" width="5" height="6" rx="1" /><rect x="2" y="8" width="5" height="6" rx="1" /><rect x="9" y="10" width="5" height="4" rx="1" /></svg>
+          Untitled page
+        </button>
+        <button className={styles.builderTabBtnAdd} title="Add page">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 1v10M1 6h10" /></svg>
+        </button>
+      </div>
+
+      {/* ── TAB CONTENT ── */}
+      <div className={styles.builderBody}>
+
+        {/* ══════════════════════════════════════════════
+            DATA TAB — sidebar + preview area
+            ══════════════════════════════════════════════ */}
+        {builderTab === 'data' && (
+          <>
+            {/* Left: Datasets sidebar */}
+            <div className={styles.dataSidebar}>
+              <div className={styles.dataSidebarHeader}>
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6h12" /></svg>
+                <span className={styles.dataSidebarTitle}>Datasets</span>
+                <button className={styles.dataSidebarClose} title="Close">
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 2l8 8M10 2l-8 8" /></svg>
+                </button>
+              </div>
+
+              {/* Attached sources list — grouped by type */}
+              <div className={styles.dataSidebarList}>
+                {(() => {
+                  const groups: { key: string; label: string; sources: AttachedSource[] }[] = [
+                    { key: 'dataset', label: 'DATASETS', sources: attachedSources.filter(s => s.type === 'dataset') },
+                    { key: 'object_type', label: 'OBJECT TYPES', sources: attachedSources.filter(s => s.type === 'object_type') },
+                    { key: 'objects', label: 'OBJECTS', sources: attachedSources.filter(s => s.type === 'objects') },
+                    { key: 'link_type', label: 'RELATIONSHIPS', sources: attachedSources.filter(s => s.type === 'link_type') },
+                    { key: 'knowledge', label: 'KNOWLEDGE', sources: attachedSources.filter(s => s.type === 'knowledge') },
+                    { key: 'twin_graph', label: 'TWIN', sources: attachedSources.filter(s => s.type === 'twin_graph') },
+                  ];
+                  const activeGroups = groups.filter(g => g.sources.length > 0);
+                  if (activeGroups.length === 0) return null;
+                  return activeGroups.map(group => (
+                    <SidebarGroup
+                      key={group.key}
+                      groupKey={group.key}
+                      label={group.label}
+                      sources={group.sources}
+                      previewSourceId={previewSourceId}
+                      userId={userId}
+                      onSelect={selectPreview}
+                      onSelectSnippet={selectSnippetPreview}
+                      onDetach={handleDetachSource}
+                      collapsedSections={collapsedSections}
+                      toggleSection={toggleSection}
+                      activeGraphSourceIds={activeGraphSourceIds}
+                      toggleGraphSource={toggleGraphSource}
+                    />
+                  ));
+                })()}
+              </div>
+
+              {/* Actions */}
+              <div className={styles.dataSidebarActions}>
+                <button className={styles.dataSidebarActionBtn} onClick={() => { setIsCreatingDataset(true); setPreviewSourceId(null); setSelectedDatasetId(null); }}>
+                  <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="10" height="10" rx="1.5" /><path d="M5 7h4M7 5v4" /></svg>
+                  + Create from SQL
+                </button>
+                <button className={styles.dataSidebarActionBtn} onClick={() => setShowDataBrowser(true)}>
+                  <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" transform="scale(0.78)" /></svg>
+                  + Add data source
+                </button>
+                <button className={styles.dataSidebarActionBtn}>
+                  <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v9A1.5 1.5 0 005 14h6a1.5 1.5 0 001.5-1.5v-9A1.5 1.5 0 0011 2z" /><path d="M8 5v4M6 7h4" /></svg>
+                  Upload file
+                </button>
+              </div>
+            </div>
+
+            {/* Right: Preview area (hybrid model)
+                - Graph sources → GraphPreview (NVL canvas) with optional "Query in Cypher" button
+                - Knowledge sources → KnowledgePreviewPane
+                - Dataset sources → DatasetEditorPanel (SQL editor or preview table)
+                - Creating new → DatasetEditorPanel (empty editor)
+            */}
+            {previewSource && graphSourceTypes.has(previewSource.type) && !isCreatingDataset && selectedDataset?.type !== 'query' ? (
+              /* ── Graph sources: NVL canvas (primary view) ── */
+              <div className={styles.dataPreview} style={{ position: 'relative' }}>
+                <div className={styles.dataPreviewGraph}>
+                  <div className={styles.graphCanvas}>
+                    <GraphPreview
+                      activeSources={
+                        activeGraphSources.length > 0
+                          ? activeGraphSources
+                          : [previewSource]
+                      }
+                      userId={userId}
+                      dismissedNodeIds={dash.dismissedNodeIds || []}
+                      onDismissNode={(nodeId) => {
+                        const updated = {
+                          ...dash,
+                          dismissedNodeIds: [...(dash.dismissedNodeIds || []), nodeId],
+                          updatedAt: new Date().toISOString(),
+                        };
+                        updateDash(updated);
+                      }}
+                      onUntoggleSource={(sourceId) => {
+                        setActiveGraphSourceIds(prev => {
+                          const n = new Set(prev);
+                          n.delete(sourceId);
+                          return n;
+                        });
+                      }}
+                    />
+                  </div>
+                </div>
+                {/* Floating "Query in Cypher" button — opens the editor with a pre-generated query */}
+                <button
+                  onClick={() => {
+                    const tpl = generateCypherForSource(previewSource);
+                    const cypherDs: DashboardDataset = {
+                      id: `cypher-${previewSource.id}-${Date.now()}`,
+                      name: tpl.suggestedName,
+                      type: 'query',
+                      queryLanguage: 'cypher',
+                      query: tpl.query,
+                      queryStatus: 'idle',
+                      resultSchema: [],
+                    };
+                    setSelectedDatasetId(cypherDs.id);
+                    setDatasets(prev => [...prev, cypherDs]);
+                    setIsCreatingDataset(false);
+                    // Update dash
+                    const updated = { ...dash, datasets: [...datasets, cypherDs], updatedAt: new Date().toISOString() };
+                    updateDash(updated);
+                  }}
+                  style={{
+                    position: 'absolute', bottom: 16, right: 16,
+                    display: 'inline-flex', alignItems: 'center', gap: 6,
+                    padding: '7px 14px', borderRadius: 6,
+                    border: '1px solid rgba(124,58,237,0.3)', background: 'rgba(124,58,237,0.08)',
+                    color: '#7c3aed', fontSize: 12, fontWeight: 600,
+                    cursor: 'pointer', fontFamily: 'inherit',
+                    backdropFilter: 'blur(8px)', zIndex: 10,
+                  }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="1.5" y="1.5" width="11" height="11" rx="2" /><path d="M4.5 5l2 2-2 2M7.5 9h3" /></svg>
+                  Query in Cypher
+                </button>
+              </div>
+            ) : previewSource?.type === 'knowledge' && !isCreatingDataset && selectedDataset?.type !== 'query' ? (
+              /* ── Knowledge sources: specialized renderer ── */
+              <div className={styles.dataPreview}>
+                <KnowledgePreviewPane source={previewSource} userId={userId} />
+              </div>
+            ) : (
+              /* ── Datasets + SQL/Cypher editor ── */
+              <DatasetEditorPanel
+                dataset={(() => {
+                  if (isCreatingDataset) return null;
+                  if (selectedDataset?.type === 'query') return selectedDataset;
+                  if (previewSource) {
+                    return {
+                      id: previewSource.id,
+                      name: previewSource.displayName,
+                      type: 'reference' as const,
+                      sourceId: previewSource.id,
+                      sourceType: previewSource.type as any,
+                      attachedSource: previewSource,
+                      resultSchema: previewSource.fields.map(f => ({
+                        name: f.name, type: f.dataType, displayName: f.displayName, role: f.role,
+                      })),
+                    };
+                  }
+                  return null;
+                })()}
+                isCreating={isCreatingDataset}
+                userId={userId}
+                onSaveDataset={handleSaveDataset}
+                onCancelCreate={() => setIsCreatingDataset(false)}
+                previewRows={previewRows}
+                previewColumns={previewColumns}
+                previewTotalRows={previewTotalRows}
+                previewLoading={previewLoading}
+              />
+            )}
+          </>
+        )}
+
+        {/* ══════════════════════════════════════════════
+            PAGE TAB — canvas with widgets
+            ══════════════════════════════════════════════ */}
+        {builderTab === 'page' && (
+          <>
+            {/* Left: Global filters sidebar */}
+            <div className={styles.filterSidebar}>
+              <div className={styles.filterSidebarHeader}>
+                <span className={styles.filterSidebarTitle}>Global filters</span>
+                <button className={styles.filterSidebarAddBtn} title="Add filter">
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 1v10M1 6h10" /></svg>
+                </button>
+              </div>
+              <div className={styles.filterSidebarEmpty}>No global filters.</div>
+            </div>
+
+            {/* Center: Canvas */}
+            <div className={styles.builderCanvas} onClick={() => setSelectedWidgetId(null)}>
+              {dash.widgets.length === 0 ? (
+                <div className={styles.canvasEmpty}>
+                  <div className={styles.canvasEmptyTitle}>Add a visualization or filter to your page</div>
+                  <div className={styles.canvasEmptyDesc}>Select a tool then drag and draw to create your first dashboard widget.</div>
+
+                  {/* Bottom floating toolbar */}
+                  <div className={styles.canvasToolbar}>
+                    <button className={styles.canvasToolBtn} title="Select" style={{ background: 'rgba(45,114,210,.15)' }}>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><path d="M3 2l3 12 2.5-4.5L13 7z" /></svg>
+                    </button>
+                    <button className={styles.canvasToolBtn} title="Add visualization" onClick={() => setShowWidgetPicker(true)}>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 14l4-5 3 2 4-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    </button>
+                    <button className={styles.canvasToolBtn} title="Add text box">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
+                    </button>
+                    <button className={styles.canvasToolBtn} title="Add filter">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3h12l-4 5v4l-4 2V8z" /></svg>
+                    </button>
+                    <div className={styles.canvasToolDivider} />
+                    <button className={styles.canvasToolBtn} title="Undo">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M4 6h6a3 3 0 010 6H8M4 6l3-3M4 6l3 3" /></svg>
+                    </button>
+                    <button className={styles.canvasToolBtn} title="Redo">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M12 6H6a3 3 0 000 6h2M12 6l-3-3M12 6l-3 3" /></svg>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className={styles.builderCanvasGrid} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+                    {dash.widgets.map(widget => (
+                      <div
+                        key={widget.id}
+                        className={`${styles.widgetSlot} ${selectedWidgetId === widget.id ? styles.widgetSlotSelected : ''}`}
+                        style={{ gridColumn: `span ${Math.min(widget.w, cols)}` }}
+                        onClick={e => { e.stopPropagation(); setSelectedWidgetId(widget.id); }}
+                      >
+                        <div className={styles.widgetHeader}>
+                          <WidgetIcon type={widget.type} size={14} color="var(--ws-text-tertiary)" />
+                          <span className={styles.widgetTitle}>{widget.title}</span>
+                          <button className={styles.widgetHeaderBtn} onClick={e => { e.stopPropagation(); removeWidget(widget.id); }} title="Remove widget">
+                            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 2l8 8M10 2l-8 8" /></svg>
+                          </button>
+                        </div>
+                        <div className={styles.widgetBody}>
+                          <WidgetChart
+                            widget={widget}
+                            dataset={datasets.find(d => d.id === widget.datasetId)}
+                            userId={userId}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                    <div className={styles.addWidgetSlot} onClick={e => { e.stopPropagation(); setShowWidgetPicker(true); }}>
+                      <svg className={styles.addWidgetIcon} viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M16 8v16M8 16h16" /></svg>
+                      <span className={styles.addWidgetText}>Add widget</span>
+                    </div>
+                  </div>
+
+                  {/* Bottom floating toolbar */}
+                  <div className={styles.canvasToolbar}>
+                    <button className={styles.canvasToolBtn} title="Select" style={{ background: 'rgba(45,114,210,.15)' }}>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><path d="M3 2l3 12 2.5-4.5L13 7z" /></svg>
+                    </button>
+                    <button className={styles.canvasToolBtn} title="Add visualization" onClick={() => setShowWidgetPicker(true)}>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 14l4-5 3 2 4-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    </button>
+                    <button className={styles.canvasToolBtn} title="Add text box" onClick={() => addWidget('text')}>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
+                    </button>
+                    <button className={styles.canvasToolBtn} title="Add filter">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3h12l-4 5v4l-4 2V8z" /></svg>
+                    </button>
+                    <div className={styles.canvasToolDivider} />
+                    <button className={styles.canvasToolBtn} title="Undo"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M4 6h6a3 3 0 010 6H8M4 6l3-3M4 6l3 3" /></svg></button>
+                    <button className={styles.canvasToolBtn} title="Redo"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M12 6H6a3 3 0 000 6h2M12 6l-3-3M12 6l-3 3" /></svg></button>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Right: Config panel */}
+            {selectedWidget ? (
+              <WidgetConfigPanel
+                widget={selectedWidget}
+                datasets={datasets}
+                layoutCols={cols}
+                onUpdateWidget={(updates) => updateWidget(selectedWidget.id, updates)}
+                onClose={() => setSelectedWidgetId(null)}
+              />
+            ) : (
+              <div className={styles.configPanelHint}>
+                <span style={{ fontSize: 12, color: 'var(--ws-text-quaternary)' }}>Select a widget to configure</span>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* ── Data browser modal ── */}
+      {showDataBrowser && (
+        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowDataBrowser(false); }}>
+          <div className={styles.modal} style={{ width: 780, maxHeight: '80vh', display: 'flex', flexDirection: 'column' }}>
+            <DataSourcePanel
+              userId={userId}
+              attachedSources={attachedSources}
+              onConfirm={sources => {
+                sources.forEach(s => handleAttachSource(s));
+                setShowDataBrowser(false);
+                if (sources.length > 0) setPreviewSourceId(sources[sources.length - 1].id);
+              }}
+              onCancel={() => setShowDataBrowser(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Widget picker modal */}
+      {showWidgetPicker && (
+        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowWidgetPicker(false); }}>
+          <div className={styles.modal} style={{ width: 520 }}>
+            <div className={styles.modalHeader}><h3 className={styles.modalTitle}>Add widget</h3></div>
+            <div className={styles.modalBody}>
+              <div className={styles.widgetPicker}>
+                {WIDGET_CATALOG.map(w => (
+                  <button key={w.type} className={styles.widgetPickerItem} onClick={() => addWidget(w.type)}>
+                    <WidgetIcon type={w.type} size={24} color="#2d72d2" />
+                    <span className={styles.widgetPickerItemLabel}>{w.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className={styles.modalFooter}>
+              <button className={styles.modalCancelBtn} onClick={() => setShowWidgetPicker(false)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

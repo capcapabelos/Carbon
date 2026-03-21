@@ -25,7 +25,9 @@ import { type MathEquationSettings } from './sidebar/MathEquationConfig';
 interface FolioDoc {
   id: string;
   name: string;
+  project_id?: string;
   project_name?: string;
+  parent_id?: string | null;
   folder_name?: string;
   metadata?: { content?: string };
   pinned?: boolean;
@@ -2079,8 +2081,30 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
           <rect x="3" y="3" width="14" height="14" rx="2"/><path d="M3 7h14"/>
         </svg>
         <span className={styles.breadcrumbSep}>›</span>
-        {doc.project_name && (<><span className={styles.breadcrumbLink} onClick={onBack}>{doc.project_name}</span><span className={styles.breadcrumbSep}>›</span></>)}
-        {doc.folder_name && (<><span className={styles.breadcrumbLink} onClick={onBack}>{doc.folder_name}</span><span className={styles.breadcrumbSep}>›</span></>)}
+        {doc.project_name && (
+          <>
+            <span className={styles.breadcrumbLink} onClick={() => {
+              if (onNavigate && doc.project_id) {
+                onNavigate({ type: 'project', projectId: doc.project_id, itemId: doc.project_id, name: doc.project_name || '' });
+              } else {
+                onBack();
+              }
+            }}>{doc.project_name}</span>
+            <span className={styles.breadcrumbSep}>›</span>
+          </>
+        )}
+        {doc.folder_name && (
+          <>
+            <span className={styles.breadcrumbLink} onClick={() => {
+              if (onNavigate && doc.project_id && doc.parent_id) {
+                onNavigate({ type: 'folder', projectId: doc.project_id, itemId: doc.parent_id, name: doc.folder_name || '', projectName: doc.project_name });
+              } else {
+                onBack();
+              }
+            }}>{doc.folder_name}</span>
+            <span className={styles.breadcrumbSep}>›</span>
+          </>
+        )}
         <span className={styles.breadcrumbCurrent}>
           {doc.name}
           <svg className={`${styles.breadcrumbStar} ${starred ? styles.breadcrumbStarActive : ''}`} viewBox="0 0 16 16" fill={starred ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.2" onClick={() => setStarred(p => !p)}>

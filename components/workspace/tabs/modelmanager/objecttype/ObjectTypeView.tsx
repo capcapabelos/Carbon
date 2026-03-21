@@ -238,6 +238,22 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
     } catch {}
   }, [objectTypeId, userId]);
 
+  // ── Inline field changes (persists immediately via PUT) ──
+  const handleFieldChanged = useCallback(async (updates: Record<string, any>) => {
+    // Optimistic update
+    setObjectType(prev => prev ? { ...prev, ...updates } : prev);
+    try {
+      const res = await fetch('/api/model', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, id: objectTypeId, updates }),
+      });
+      if (!res.ok) loadData(); // Revert on failure
+    } catch {
+      loadData();
+    }
+  }, [userId, objectTypeId, loadData]);
+
   // ── Net button rendering ──
   const renderNetButton = () => {
     if (netPulling || netStatus === 'pulling') {
@@ -400,9 +416,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                     objectCount={objectCount}
                     userId={userId}
                     onDeleted={onBack}
-                    onEdit={() => {
-                      // TODO: open edit mode for properties/links
-                    }}
+                    onFieldChanged={handleFieldChanged}
                   />
 
                   {objectCount > 0 && hasGeoProperties && (
