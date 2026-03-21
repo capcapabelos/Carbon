@@ -20,6 +20,7 @@ import type { DeckProps } from '@deck.gl/core';
 import { ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import styles from './objects.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // 3D Model Rendering
 import { useThreeJsObjectLayer, detect3DModelType, type TrackedEntity } from '@/lib/3d/three-map-layer';
@@ -67,6 +68,7 @@ export interface ObjectTypeMapViewProps {
   objectTypeId: string;
   objectTypeName: string;
   objectTypeColor: string;
+  objectTypeIcon?: string;
   userId: string;
   onSelectObject?: (obj: { id: string; name: string }) => void;
 }
@@ -262,7 +264,7 @@ function DeckOverlay(props: DeckProps) {
 // ═══════════════════════════════════════════════════════════════════
 
 export default function ObjectTypeMapView({
-  objectTypeId, objectTypeName, objectTypeColor, userId, onSelectObject,
+  objectTypeId, objectTypeName, objectTypeColor, objectTypeIcon, userId, onSelectObject,
 }: ObjectTypeMapViewProps) {
   const mapRef = useRef<MapRef>(null);
   const animRef = useRef<number | null>(null);
@@ -576,7 +578,7 @@ export default function ObjectTypeMapView({
               <div style={{ minWidth: 180, fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, paddingBottom: 6, borderBottom: '1px solid #eaeef2' }}>
                   <div style={{ width: 16, height: 16, borderRadius: 4, background: objectTypeColor, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg>
+                    {renderIconByName(objectTypeIcon || 'cube', 9, 'white')}
                   </div>
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 12, color: '#24292f' }}>{hoveredEntity.name}</div>
@@ -628,7 +630,7 @@ export default function ObjectTypeMapView({
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
               <div style={{ width: 24, height: 24, borderRadius: 5, background: objectTypeColor, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg>
+                {renderIconByName(objectTypeIcon || 'cube', 12, 'white')}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 600, fontSize: 13, color: '#24292f' }}>{ent.name}</div>

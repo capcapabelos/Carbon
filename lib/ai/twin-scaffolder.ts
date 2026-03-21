@@ -1,6 +1,13 @@
 // ═══════════════════════════════════════════════════════════════════
-// lib/ai/twin-scaffolder.ts — Twin Knowledge Scaffold Engine v3.0
+// lib/ai/twin-scaffolder.ts — Twin Knowledge Scaffold Engine v3.1
 // ═══════════════════════════════════════════════════════════════════
+//
+// v3.1: DeepWiki-level Overview — the Twin Overview snippet now
+//       generates architectural narrative instead of a flat entity
+//       list. Structure: Identity paragraph → Core Architecture →
+//       Data Stack table → Major Subsystems with cross-references →
+//       Relationship Topology → Community Structure → Diagram →
+//       Charts → Maps. Inspired by Devin AI's DeepWiki.
 //
 // v3.0: Geo Map visualizations — point_map, choropleth, geo_heatmap.
 //       Reads :Object nodes with location spatial index from Neo4j.
@@ -1422,12 +1429,12 @@ function planGlobalStructure(
     name: 'Twin Overview', icon: ICON.overview, color: SC.focus,
     graphNodeId: null, graphLabel: null,
     metadata: {
-      description: `${vitals.typeCount} entity types with ${vitals.totalObjects.toLocaleString()} total objects across ${vitals.communityCount} communities`,
+      description: `Comprehensive overview of the data ecosystem — ${vitals.typeCount} entity types, ${vitals.totalObjects.toLocaleString()} records, architecture, data flow, and subsystem reference`,
       category: 'overview', focusEntities: allNames, relatedEntities: [],
-      reason: 'Root-level awareness of the entire digital twin',
-      suggestedPrompt: 'Give me a complete overview of my data ecosystem. What are the key entities, how healthy are they, and what should I focus on first?',
+      reason: 'Root-level architectural understanding of the entire digital twin',
+      suggestedPrompt: 'Give me a complete overview of my data ecosystem. What is the architecture, how do the entities relate, and what should I focus on?',
       sourcePatterns: [], autoPopulate: true,
-      tags: ['overview', 'twin', 'health', 'scope'], origin: 'twin_scaffold',
+      tags: ['overview', 'twin', 'architecture', 'ecosystem'], origin: 'twin_scaffold',
       objectCount: vitals.totalObjects, healthScore: vitals.avgHealth, riskScore: vitals.avgRisk,
     },
   });
@@ -2101,42 +2108,205 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
       // ══════════ OVERVIEW SNIPPETS ══════════
 
       if (meta.category === 'overview' && snippet.name === 'Twin Overview') {
-        // ── DeepWiki pattern: Narrative first, visuals as supporting evidence ──
+        // ═══════════════════════════════════════════════════════════
+        // DeepWiki-level Overview — architectural narrative, not an
+        // inventory. Structure:
+        //   1. Identity paragraph: what IS this ecosystem
+        //   2. Core architecture: layers, subsystems, relationships
+        //   3. Technology/data stack: sources, services, storage
+        //   4. Major subsystems: each entity with role + cross-refs
+        //   5. Data flow + critical path
+        //   6. Ecosystem diagram (supporting visual)
+        //   7. Quantitative evidence (charts)
+        //   8. Geographic context (maps if available)
+        // ═══════════════════════════════════════════════════════════
 
-        // 1. NARRATIVE: What is this ecosystem?
-        if (globalSynthesis) sections.push({ id: 'narrative', title: 'Twin Narrative', type: 'prose', body: globalSynthesis });
+        // ── 1. IDENTITY: What is this ecosystem? ──
+        const totalRecords = types.reduce((s, t) => s + t.totalObjects, 0);
+        const sourceServices = [...new Set(types.map(t => t.sourceService).filter(Boolean))];
+        const hubs = types.filter(t => t.hubScore > 0.6);
+        const bridges = types.filter(t => t.bridgeScore > 0.3 && t.hubScore <= 0.6);
+        const healthAvg = vitals.avgHealth;
+        const healthLabel = healthAvg >= 0.8 ? 'healthy' : healthAvg >= 0.6 ? 'moderate' : healthAvg >= 0.4 ? 'degraded' : 'critical';
 
-        // 2. ENTITY DESCRIPTIONS: The components of the ecosystem
+        let identityText = '';
+        if (globalSynthesis) {
+          identityText = globalSynthesis;
+        } else {
+          // Generate a DeepWiki-style identity paragraph from the graph structure
+          identityText = `This digital twin represents a data ecosystem of ${types.length} entity type${types.length !== 1 ? 's' : ''} comprising ${totalRecords.toLocaleString()} total records`;
+          if (sourceServices.length > 0) {
+            identityText += `, sourced from ${sourceServices.join(', ')}`;
+          }
+          identityText += `. The ecosystem is currently in ${healthLabel} state (${pct(healthAvg)} average health)`;
+          if (communities.length > 1) {
+            identityText += `, organized into ${communities.length} communities`;
+          }
+          identityText += '.';
+
+          // Add the structural insight
+          if (hubs.length > 0) {
+            identityText += ` ${hubs.map(h => h.name).join(' and ')} ${hubs.length === 1 ? 'serves' : 'serve'} as the central hub${hubs.length !== 1 ? 's' : ''}, connecting the majority of data flows.`;
+          }
+          if (criticalPath.length > 0) {
+            const pathStr = criticalPath.map(p => p.from).concat(criticalPath[criticalPath.length - 1]?.to || '').filter(Boolean);
+            if (pathStr.length >= 2) {
+              identityText += ` The critical data path runs ${pathStr.join(' → ')}.`;
+            }
+          }
+        }
+        sections.push({ id: 'identity', title: 'Ecosystem Overview', type: 'prose', body: identityText });
+
+        // ── 2. CORE ARCHITECTURE: Layers and roles ──
+        const sources = types.filter(t => t.flowRole === 'source');
+        const transforms = types.filter(t => t.flowRole === 'transform');
+        const sinks = types.filter(t => t.flowRole === 'sink');
+        const isolated = types.filter(t => t.flowRole === 'isolated' || !t.flowRole);
+
+        let archText = '';
+        if (sources.length > 0 || transforms.length > 0 || sinks.length > 0) {
+          archText += 'The ecosystem follows a layered data architecture:\n\n';
+          if (sources.length > 0) {
+            archText += `**Data sources** — ${sources.map(t => `${t.name} (${t.totalObjects.toLocaleString()} records)`).join(', ')}. `;
+            archText += 'These entities originate data that flows into the rest of the ecosystem.\n\n';
+          }
+          if (transforms.length > 0) {
+            archText += `**Processing layer** — ${transforms.map(t => `${t.name} (${t.totalObjects.toLocaleString()} records)`).join(', ')}. `;
+            archText += 'These entities transform, enrich, or aggregate data from upstream sources.\n\n';
+          }
+          if (sinks.length > 0) {
+            archText += `**Consumers** — ${sinks.map(t => `${t.name} (${t.totalObjects.toLocaleString()} records)`).join(', ')}. `;
+            archText += 'These entities are the final consumers of data in the ecosystem.\n\n';
+          }
+          if (isolated.length > 0 && (sources.length > 0 || transforms.length > 0 || sinks.length > 0)) {
+            archText += `**Standalone** — ${isolated.map(t => t.name).join(', ')}. `;
+            archText += 'These entities operate independently without strong data flow dependencies.';
+          }
+        } else {
+          // No flow roles computed — describe by connectivity
+          const byDegree = [...types].sort((a, b) => b.degree - a.degree);
+          if (byDegree.length >= 2) {
+            archText += 'The ecosystem is organized around a hub-and-spoke topology. ';
+            archText += `${byDegree[0].name} (degree ${byDegree[0].degree}) is the most connected entity`;
+            if (byDegree[1].degree > 0) {
+              archText += `, followed by ${byDegree[1].name} (degree ${byDegree[1].degree})`;
+            }
+            archText += '. ';
+            const leafs = byDegree.filter(t => t.degree <= 1);
+            if (leafs.length > 0) {
+              archText += `${leafs.map(t => t.name).join(', ')} ${leafs.length === 1 ? 'is a' : 'are'} leaf entit${leafs.length === 1 ? 'y' : 'ies'} with minimal connections.`;
+            }
+          }
+        }
+        if (archText.trim()) {
+          sections.push({ id: 'architecture', title: 'Core Architecture', type: 'prose', body: archText.trim() });
+        }
+
+        // ── 3. DATA STACK: Sources, services, storage ──
+        if (sourceServices.length > 0 || types.some(t => jp(t.dataLineage))) {
+          const stackRows: string[][] = [];
+          for (const t of types) {
+            const lineage = jp(t.dataLineage);
+            const service = t.sourceService || '—';
+            const freshness = lineage?.freshness || lineage?.reliability?.freshness || '—';
+            const schema = jp(t.schemaAnalysis);
+            const colCount = schema?.columns?.length || schema?.properties?.length || '—';
+            stackRows.push([t.name, service, String(colCount), String(t.totalObjects.toLocaleString()), String(freshness)]);
+          }
+          if (stackRows.length > 0) {
+            sections.push({ id: 'data-stack', title: 'Data Stack', type: 'table', body: '', headers: ['Entity', 'Source', 'Properties', 'Records', 'Freshness'], tableRows: stackRows });
+          }
+        }
+
+        // ── 4. MAJOR SUBSYSTEMS: Each entity with role + cross-refs ──
+        // This is the DeepWiki hallmark: each subsystem gets a short
+        // description with a cross-reference to its full profile page.
         for (const t of types) {
           const ctx = jp(t.crossTypeContext);
-          let typeText = `**${t.name}**`;
-          if (t.description) typeText += ` — ${t.description}`;
-          typeText += ` (${t.totalObjects.toLocaleString()} records`;
-          if (t.sourceService) typeText += `, from ${t.sourceService}`;
-          typeText += ')';
-          if (ctx?.workspaceRole) typeText += `\n${ctx.workspaceRole}`;
-          if (ctx?.dataFlow) typeText += `\n${ctx.dataFlow}`;
-          sections.push({ id: `type-${t.name}`, title: t.name, type: 'prose', body: typeText });
+          const pop = jp(t.populationAnalysis);
+          const schema = jp(t.schemaAnalysis);
+
+          let entityText = `**${t.name}**`;
+          if (t.description) entityText += ` — ${t.description}`;
+          entityText += ` (${t.totalObjects.toLocaleString()} records`;
+          if (t.sourceService) entityText += `, from ${t.sourceService}`;
+          entityText += ')';
+
+          // Role in the ecosystem
+          if (ctx?.workspaceRole) entityText += `\n${ctx.workspaceRole}`;
+          else if (t.hubScore > 0.6) entityText += `\nServes as a central hub connecting ${t.degree} other entities.`;
+          else if (t.bridgeScore > 0.3) entityText += `\nActs as a bridge between different parts of the ecosystem.`;
+          else if (t.flowRole && t.flowRole !== 'isolated') entityText += `\nFlow role: ${t.flowRole} (depth ${t.flowDepth}).`;
+
+          // Data flow context
+          if (ctx?.dataFlow) entityText += `\n${ctx.dataFlow}`;
+
+          // Key schema insight
+          if (schema?.identitySignature) entityText += `\nIdentity: ${schema.identitySignature}`;
+          else if (schema?.purpose) entityText += `\n${schema.purpose}`;
+
+          // Population highlight
+          if (pop?.segments?.length > 0) {
+            const topSeg = pop.segments[0];
+            entityText += `\nLargest segment: ${topSeg.name}${topSeg.percentage ? ` (${topSeg.percentage}%)` : ''}`;
+          }
+
+          // Health + cross-reference
+          const qual = t.healthScore >= 0.8 ? 'Healthy' : t.healthScore >= 0.6 ? 'Moderate' : t.healthScore >= 0.4 ? 'Degraded' : 'Critical';
+          entityText += `\nHealth: ${qual} (${pct(t.healthScore)})`;
+          entityText += `\n→ For detailed schema, segments, and metrics, see the ${t.name} Profile.`;
+
+          sections.push({ id: `subsystem-${t.name}`, title: t.name, type: 'prose', body: entityText });
         }
 
-        // 3. COMMUNITY STRUCTURE: How entities relate
+        // ── 5. RELATIONSHIP TOPOLOGY ──
+        if (connections.length > 0) {
+          let relText = `The ecosystem has ${connections.length} discovered connection${connections.length !== 1 ? 's' : ''} between entities:\n\n`;
+
+          // Group connections by type
+          const byType = new Map<string, TwinConnection[]>();
+          for (const c of connections) {
+            const key = c.relType.replace(/_/g, ' ').toLowerCase();
+            if (!byType.has(key)) byType.set(key, []);
+            byType.get(key)!.push(c);
+          }
+          for (const [relType, conns] of byType) {
+            relText += `**${relType}**: `;
+            relText += conns.map(c => `${c.fromName} → ${c.toName}${c.meaning ? ` (${c.meaning})` : ''}`).join(', ');
+            relText += '\n\n';
+          }
+
+          if (criticalPath.length > 0) {
+            const pathStr = criticalPath.map(p => p.from).concat(criticalPath[criticalPath.length - 1]?.to || '').filter(Boolean);
+            relText += `**Critical path**: ${pathStr.join(' → ')} — the longest dependency chain in the ecosystem.`;
+          }
+
+          sections.push({ id: 'relationships', title: 'Relationship Topology', type: 'prose', body: relText.trim() });
+        }
+
+        // ── 6. COMMUNITY STRUCTURE ──
         if (communities.length > 0) {
-          const commTexts = communities.map(c => `**${c.memberNames.join(', ')}** — ${c.memberCount} types, ${c.totalObjects.toLocaleString()} records`);
-          sections.push({ id: 'communities', title: 'Community Structure', type: 'prose', body: commTexts.join('\n\n') });
+          let commText = `The ecosystem organizes into ${communities.length} communit${communities.length === 1 ? 'y' : 'ies'}:\n\n`;
+          for (const c of communities) {
+            commText += `**Community ${c.label}** — ${c.memberNames.join(', ')}`;
+            commText += ` (${c.memberCount} types, ${c.totalObjects.toLocaleString()} records, avg health ${pct(c.avgHealth)})`;
+            commText += '\n\n';
+          }
+          sections.push({ id: 'communities', title: 'Community Structure', type: 'prose', body: commText.trim() });
         }
 
-        // 4. DIAGRAM: Visual ecosystem map supporting the descriptions above
+        // ── 7. ECOSYSTEM DIAGRAM (supporting visual) ──
         const ecosystemDiagram = generateEcosystemDiagram(intel);
         if (ecosystemDiagram) sections.push({ id: 'diagram-ecosystem', title: 'Ecosystem Map', type: 'diagram', body: ecosystemDiagram, diagramType: 'graph' });
 
-        // 5. CHARTS: Quantitative evidence
+        // ── 8. CHARTS: Quantitative evidence ──
         const recordChart = buildRecordCountChart(types);
         if (recordChart) sections.push(chartSection('chart-records', 'Records by Entity', recordChart));
 
         const dualChart = buildDualAxisRecordsHealthChart(types);
         if (dualChart) sections.push(chartSection('chart-dual-overview', 'Records vs Health', dualChart));
 
-        // 6. MAPS: Geographic context (if available)
+        // ── 9. MAPS: Geographic context ──
         if (hasLocatable) {
           const ecoMap = buildEcosystemPointMap(locatableObjects, types);
           if (ecoMap) sections.push(mapSection('map-ecosystem', 'Entity Locations', ecoMap));

@@ -1,6 +1,6 @@
 // lib/logger/net-sync-listener.ts
 // ═══════════════════════════════════════════════════════════════════
-// Net Sync Listener v2.0 — Incremental Twin Sync
+// Net Sync Listener v2.1 — Incremental Twin Sync + Knowledge Reactor
 // ═══════════════════════════════════════════════════════════════════
 //
 // PURPOSE:
@@ -11,6 +11,15 @@
 //        Creates/deletes individual :Object nodes and :LINKED_TO edges.
 //        NO full sync. NO full recompute. Constant time.
 //     3. WARM PATH — debounced AI enrichment evaluation (2s debounce)
+//     4. KNOWLEDGE REACTOR — debounced scaffold trigger (30s debounce)
+//        Keeps Knowledge view as a crystalline mirror of the twin graph.
+//
+// v2.1 CHANGES:
+//   - Added Knowledge Sync Reactor integration: after incremental sync
+//     completes, notifies the reactor which accumulates changes and
+//     triggers scaffoldTwinKnowledge with intelligent debounce/coalesce.
+//   - Schema changes also notify the reactor for high-priority scaffold.
+//   - Reactor cleanup on shutdown.
 //
 // v2.0 CHANGES:
 //   - Replaced full neo4j-sync (O(n) — reads ALL objects) with
@@ -53,6 +62,15 @@ async function getEnqueueNetworkerJob() {
     _enqueueNetworkerJob = mod.enqueueNetworkerJob;
   }
   return _enqueueNetworkerJob;
+}
+
+let _knowledgeReactor: typeof import('@/lib/ai/knowledge-sync-reactor') | null = null;
+
+async function getKnowledgeReactor() {
+  if (!_knowledgeReactor) {
+    _knowledgeReactor = await import('@/lib/ai/knowledge-sync-reactor');
+  }
+  return _knowledgeReactor;
 }
 
 const supabaseAdmin = createClient(
@@ -360,6 +378,30 @@ async function flushIncrementalSync(
     `+${batch.objectUpserts.size}obj -${batch.objectDeletes.size}obj ` +
     `+${batch.linkUpserts.size}links -${batch.linkDeletes.size}links`,
   );
+
+  // ── Knowledge Reactor: notify scaffold of graph changes ──
+  // The reactor accumulates, debounces, and coalesces rapid-fire
+  // mutations into a single scaffold run. Zero-LLM, delta-aware.
+  const totalChanges =
+    batch.objectUpserts.size +
+    batch.objectDeletes.size +
+    batch.linkUpserts.size +
+    batch.linkDeletes.size;
+
+  if (totalChanges > 0) {
+    try {
+      const reactor = await getKnowledgeReactor();
+      reactor.notifyIncrementalChange(userId, {
+        objects_upserted: batch.objectUpserts.size,
+        objects_deleted: batch.objectDeletes.size,
+        links_upserted: batch.linkUpserts.size,
+        links_deleted: batch.linkDeletes.size,
+      });
+    } catch (err: any) {
+      // Non-blocking: scaffold failure must never break incremental sync
+      console.error(`${LOG_PREFIX} Knowledge reactor notify failed:`, err.message);
+    }
+  }
 }
 
 // ============================================================================
@@ -538,6 +580,13 @@ async function connect(): Promise<void> {
         const WARM_MUTATION_TYPES = ['schema_changed', 'link_type_deleted', 'object_type_deleted'];
         if (WARM_MUTATION_TYPES.includes(payload.mutationType)) {
           debounceWarmPath(payload.userId, payload.objectTypeId);
+
+          // Schema changes are high-signal for knowledge — notify reactor
+          if (payload.mutationType === 'schema_changed') {
+            getKnowledgeReactor().then(reactor => {
+              reactor.notifyIncrementalChange(payload.userId, { schema_changed: 1 });
+            }).catch(() => {}); // fire-and-forget
+          }
         }
       } catch (err: any) {
         console.error(`${LOG_PREFIX} Failed to parse notification:`, err.message);
@@ -612,6 +661,12 @@ export async function stopNetSyncListener(): Promise<void> {
   }
   syncTimers.clear();
   syncBatches.clear();
+
+  // Shutdown knowledge reactor
+  try {
+    const reactor = await getKnowledgeReactor();
+    reactor.shutdown();
+  } catch {} // best effort
 
   // Disconnect PG
   if (pgClient) {

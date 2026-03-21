@@ -23,6 +23,7 @@
 
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import styles from './dataSource.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ============================================================================
 // TYPES (exported for DashboardTab)
@@ -283,7 +284,7 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
               <span className={styles.subFilterLabel}>Object type:</span>
               <select className={styles.subFilterSelect} value={selectedObjectTypeId || ''} onChange={e => setSelectedObjectTypeId(e.target.value || null)}>
                 <option value="">Select type…</option>
-                {objectTypes.map(ot => <option key={ot.id} value={ot.id}>{ot.icon} {ot.name}</option>)}
+                {objectTypes.map(ot => <option key={ot.id} value={ot.id}>{ot.name}</option>)}
               </select>
             </div>
           )}
@@ -321,7 +322,7 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
                 return (
                   <div key={ot.id} className={`${styles.item} ${sel ? styles.itemSelected : ''}`} onClick={() => toggleStaged('object_type', ot)}>
                     <Check checked={sel} disabled={committed} />
-                    <span style={{ fontSize: 18 }}>{ot.icon || '📦'}</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24 }}>{renderIconByName(ot.icon || 'cube', 18, ot.color || '#2d72d2')}</span>
                     <div className={styles.itemInfo}>
                       <span className={styles.itemName}>{ot.plural_name || ot.name}</span>
                       <span className={styles.itemMeta}>{ot.record_count?.toLocaleString() || 0} records · {ot.property_count || 0} properties{ot.dataset_name ? ` · ${ot.dataset_name}` : ''}</span>

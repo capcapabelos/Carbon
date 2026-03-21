@@ -26,6 +26,7 @@ import {
   FileText, Database, X,
 } from 'lucide-react';
 import s from './page.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ============================================================================
 // TYPES
@@ -250,6 +251,7 @@ interface OmniResult {
   name: string;
   subtitle?: string;
   color?: string;
+  icon?: string;
   objectTypeId?: string;
   fileType?: string;
   action: () => void;
@@ -316,7 +318,7 @@ function OmniSearch({ darkMode, userId }: { darkMode: boolean; userId?: string }
           for (const t of (data.objectTypes || [])) {
             items.push({
               id: `type-${t.id}`, category: 'objectType', name: t.name,
-              subtitle: 'Object type', color: t.color,
+              subtitle: 'Object type', color: t.color, icon: t.icon || 'cube',
               action: () => ws.navigateTo({
                 id: `model-${Date.now()}`, type: 'model', label: 'Model Manager',
                 deepState: { objectTypeId: t.id },
@@ -328,6 +330,7 @@ function OmniSearch({ darkMode, userId }: { darkMode: boolean; userId?: string }
             items.push({
               id: `obj-${o.id}`, category: 'object', name: o.name,
               subtitle: o.objectTypeName, color: o.objectTypeColor,
+              icon: o.objectTypeIcon || o.icon || 'cube',
               objectTypeId: o.objectTypeId,
               action: () => ws.navigateTo({
                 id: `model-${Date.now()}`, type: 'model', label: 'Model Manager',
@@ -497,8 +500,8 @@ function OmniSearch({ darkMode, userId }: { darkMode: boolean; userId?: string }
                         const Icon = appDef?.icon || CatIcon;
                         return <Icon size={14} />;
                       })()}
-                      {item.category === 'objectType' && <Cuboid size={12} />}
-                      {item.category === 'object' && <div style={{ width: 6, height: 6, borderRadius: 2, background: item.color }} />}
+                      {item.category === 'objectType' && renderIconByName(item.icon || 'cube', 12, 'white')}
+                      {item.category === 'object' && renderIconByName(item.icon || 'cube', 10, item.color || '#2d72d2')}
                       {item.category === 'file' && FIcon && <FIcon size={13} />}
                     </div>
                     <div className={s.omniItemText}>

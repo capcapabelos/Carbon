@@ -367,6 +367,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
               objectId={selectedObject.id}
               objectName={selectedObject.name}
               objectTypeName={objectType.name}
+              objectTypeIcon={objectType.icon}
               objectTypeColor={objectType.color}
               objectTypeId={objectType.id}
               userId={userId}
@@ -425,6 +426,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                         objectTypeId={objectTypeId}
                         objectTypeName={objectType.name}
                         objectTypeColor={objectType.color}
+                        objectTypeIcon={objectType.icon}
                         userId={userId}
                         onSelectObject={(obj) => setSelectedObject(obj)}
                       />
@@ -459,6 +461,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                     objectTypeId={objectTypeId}
                     objectTypeName={objectType.name}
                     objectTypeColor={objectType.color}
+                    objectTypeIcon={objectType.icon}
                     userId={userId}
                     onSelectObject={(obj) => setSelectedObject(obj)}
                   />

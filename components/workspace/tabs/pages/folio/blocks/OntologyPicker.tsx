@@ -13,6 +13,7 @@
 
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import styles from './ontologyPicker.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ============================================================================
 // TYPES
@@ -89,7 +90,7 @@ export default function OntologyPicker({ userId, onSelect, onClose }: OntologyPi
         name: t.name,
         plural_name: t.plural_name || t.name + 's',
         description: t.description || '',
-        icon: t.icon || '📦',
+        icon: t.icon || 'cube',
         color: t.color || '#2d72d2',
         record_count: t.record_count ?? 0,
         property_count: t.property_count ?? 0,
@@ -185,7 +186,7 @@ export default function OntologyPicker({ userId, onSelect, onClose }: OntologyPi
           </svg>
           {selectedType && tab === 'objects' && (
             <span className={styles.typeChip} style={{ background: selectedType.color }}>
-              {selectedType.icon} {selectedType.name}
+              {renderIconByName(selectedType.icon || 'cube', 12, 'white')} {selectedType.name}
               <svg
                 className={styles.typeChipClose}
                 width={12} height={12} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2"
@@ -252,7 +253,7 @@ export default function OntologyPicker({ userId, onSelect, onClose }: OntologyPi
                     className={`${styles.typeRow} ${selectedType?.id === ot.id ? styles.typeRowActive : ''}`}
                     onClick={() => handleTypeDrillDown(ot)}
                   >
-                    <div className={styles.typeIcon} style={{ background: ot.color + '18' }}>{ot.icon}</div>
+                    <div className={styles.typeIcon} style={{ background: ot.color + '18' }}>{renderIconByName(ot.icon || 'cube', 16, ot.color)}</div>
                     <div className={styles.typeInfo}>
                       <span className={styles.typeName} style={{ background: ot.color }}>{ot.name}</span>
                       {ot.description && <div className={styles.typeDesc}>{ot.description}</div>}
@@ -282,7 +283,7 @@ export default function OntologyPicker({ userId, onSelect, onClose }: OntologyPi
                     className={`${styles.sidebarType} ${selectedType?.id === ot.id ? styles.sidebarTypeActive : ''}`}
                     onClick={() => { setSelectedType(ot); setSelectedObject(null); setSearch(''); }}
                   >
-                    <span className={styles.sidebarIcon}>{ot.icon}</span>
+                    <span className={styles.sidebarIcon}>{renderIconByName(ot.icon || 'cube', 14, ot.color)}</span>
                     <span className={styles.sidebarName}>{ot.name}</span>
                     <svg className={styles.sidebarBrowse} viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4">
                       <rect x="1" y="1" width="12" height="12" rx="2" />
@@ -309,7 +310,7 @@ export default function OntologyPicker({ userId, onSelect, onClose }: OntologyPi
                         onDoubleClick={() => handleSelectObject(obj)}
                       >
                         <div className={styles.objectHeader}>
-                          <span className={styles.objectTypeIcon} style={{ color: selectedType.color }}>{selectedType.icon}</span>
+                          <span className={styles.objectTypeIcon} style={{ color: selectedType.color }}>{renderIconByName(selectedType.icon || 'cube', 14, selectedType.color)}</span>
                           <span className={styles.objectName}>{obj.name}</span>
                         </div>
                         <div className={styles.objectProps}>{formatProps(obj.properties)}</div>

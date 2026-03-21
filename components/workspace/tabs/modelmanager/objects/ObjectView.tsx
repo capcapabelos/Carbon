@@ -12,8 +12,9 @@ import styles from './objects.module.css';
 import ObjectMapView from './ObjectMapView';
 import { toast } from 'sonner';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
-export interface ObjectViewProps { objectId: string; objectName: string; objectTypeName: string; objectTypeColor: string; objectTypeId: string; userId: string; onBack: () => void; }
+export interface ObjectViewProps { objectId: string; objectName: string; objectTypeName: string; objectTypeIcon?: string; objectTypeColor: string; objectTypeId: string; userId: string; onBack: () => void; }
 interface PropertyDef { id: string; column_name: string; display_name: string; data_type: string; role: string | null; }
 interface LinkItem { id: string; direction: 'out' | 'in'; linkTypeName: string; linkTypeId: string; relatedName: string; relatedId: string; relatedTypeName: string; relatedTypeId: string; relatedTypeColor: string; relatedProperties: Record<string, any>; confidence: number; }
 interface PendingLink { id: string; direction: 'outgoing' | 'incoming'; targetTypeName: string; targetObjectName: string; targetTypeId: string | null; targetObjectId: string | null; relationship: string; confidence: number; sourceContext: string | null; status: string; typeExists: boolean; objectExists: boolean; }
@@ -57,7 +58,7 @@ const GREEN_BTN_STYLE: React.CSSProperties = {
   lineHeight: '1',
 };
 
-export default function ObjectView({ objectId, objectName, objectTypeName, objectTypeColor, objectTypeId, userId, onBack }: ObjectViewProps) {
+export default function ObjectView({ objectId, objectName, objectTypeName, objectTypeIcon, objectTypeColor, objectTypeId, userId, onBack }: ObjectViewProps) {
   const ws = useWorkspace();
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [rawProperties, setRawProperties] = useState<Record<string, any>>({});
@@ -193,7 +194,7 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
     <div className={styles.container}>
       {/* Header */}
       <div className={styles.header}>
-        <div className={styles.headerIcon} style={{ background: objectTypeColor }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg></div>
+        <div className={styles.headerIcon} style={{ background: objectTypeColor }}>{renderIconByName(objectTypeIcon || 'cube', 18, 'white')}</div>
         <div className={styles.headerInfo}><div className={styles.headerName}>{objectName}</div><div className={styles.headerMeta}><span className={styles.headerMetaType}>{objectTypeName}</span><span>·</span><span>{objectId.substring(0, 8)}…</span></div></div>
         <div className={styles.headerActions}>
           <button className={styles.headerBtn} title="Refresh" onClick={() => { loadObject(); loadLinks(); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg></button>
@@ -226,7 +227,7 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
 
             {linksLoading ? (<div className={styles.loading}><div className={styles.spinner} /> Loading links…</div>) : (<>
               {linkGroups.length > 0 && (<div className={styles.linksSection}><div className={styles.linksSectionHeader}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" /></svg>Links</div>
-                {linkGroups.map(g => { const col = collapsedGroups.has(g.typeId); const vis = col ? [] : g.links.slice(0, 5); return (<div key={g.typeId} className={styles.linkGroup}><div className={styles.linkGroupHeader} onClick={() => toggleGroup(g.typeId)}><div className={styles.linkGroupIcon} style={{ background: g.typeColor }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg></div><span className={styles.linkGroupName}>{g.typeName}</span><span className={styles.linkGroupCount}>{g.links.length}</span><svg className={`${styles.linkGroupChevron} ${!col ? styles.linkGroupChevronOpen : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="6 9 12 15 18 9" /></svg></div>{!col && <>{vis.map(l => (<div key={l.id} className={styles.linkItem}><svg className={styles.linkItemChevron} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="9 18 15 12 9 6" /></svg><span className={styles.linkItemName}>{l.relatedName}</span></div>))}{g.links.length > 5 && <button className={styles.linkShowMore} onClick={() => setActiveTab(g.typeId)}>Viewing {vis.length} of {g.links.length} · Show more</button>}</>}</div>); })}
+                {linkGroups.map(g => { const col = collapsedGroups.has(g.typeId); const vis = col ? [] : g.links.slice(0, 5); return (<div key={g.typeId} className={styles.linkGroup}><div className={styles.linkGroupHeader} onClick={() => toggleGroup(g.typeId)}><div className={styles.linkGroupIcon} style={{ background: g.typeColor }}>{renderIconByName('cube', 12, 'white')}</div><span className={styles.linkGroupName}>{g.typeName}</span><span className={styles.linkGroupCount}>{g.links.length}</span><svg className={`${styles.linkGroupChevron} ${!col ? styles.linkGroupChevronOpen : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="6 9 12 15 18 9" /></svg></div>{!col && <>{vis.map(l => (<div key={l.id} className={styles.linkItem}><svg className={styles.linkItemChevron} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="9 18 15 12 9 6" /></svg><span className={styles.linkItemName}>{l.relatedName}</span></div>))}{g.links.length > 5 && <button className={styles.linkShowMore} onClick={() => setActiveTab(g.typeId)}>Viewing {vis.length} of {g.links.length} · Show more</button>}</>}</div>); })}
               </div>)}
               {linkGroups.length === 0 && pendingLinks.length === 0 && (<div className={styles.emptyState}><svg className={styles.emptyStateIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" /></svg><div className={styles.emptyStateTitle}>No linked objects</div><div className={styles.emptyStateText}>This object doesn&apos;t have any relationships yet.</div></div>)}
               {/* ── "+ Create a Link" button — centered, matching + New source ── */}
@@ -252,7 +253,7 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
           const g = linkGroups.find(x => x.typeId === activeTab); if (!g) return null;
           const pk = new Set<string>(); g.links.forEach(l => Object.keys(l.relatedProperties || {}).forEach(k => pk.add(k)));
           const cols = Array.from(pk).filter(k => !['id', 'name', 'primary_key', 'object_type_id', 'user_id', 'status', 'created_at', 'updated_at', 'extraction_id'].includes(k)).slice(0, 7);
-          return (<div style={{ overflow: 'auto', padding: 24, maxWidth: 960, margin: '0 auto', width: '100%' }}><table className={styles.linkedTable}><thead><tr><th>Title</th>{cols.map(c => <th key={c}>{c.replace(/_/g, ' ')}</th>)}</tr></thead><tbody>{g.links.map(l => (<tr key={l.id}><td><span className={styles.linkedTableIcon} style={{ background: g.typeColor }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg></span>{l.relatedName}</td>{cols.map(c => <td key={c}>{getValue(l.relatedProperties?.[c]) || '—'}</td>)}</tr>))}</tbody></table></div>);
+          return (<div style={{ overflow: 'auto', padding: 24, maxWidth: 960, margin: '0 auto', width: '100%' }}><table className={styles.linkedTable}><thead><tr><th>Title</th>{cols.map(c => <th key={c}>{c.replace(/_/g, ' ')}</th>)}</tr></thead><tbody>{g.links.map(l => (<tr key={l.id}><td><span className={styles.linkedTableIcon} style={{ background: g.typeColor }}>{renderIconByName('cube', 10, 'white')}</span>{l.relatedName}</td>{cols.map(c => <td key={c}>{getValue(l.relatedProperties?.[c]) || '—'}</td>)}</tr>))}</tbody></table></div>);
         })()}
       </div>
     </div>

@@ -10,6 +10,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { renderIconByName } from './objecttype';
 
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
@@ -18,6 +19,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 interface ObjectType {
   id: string;
   name: string;
+  icon?: string;
   color: string;
   objectCount?: number;
 }
@@ -73,6 +75,12 @@ export default function ObjectExplorer({
   const selectedType = useMemo(
     () => filterTypeId ? objectTypes.find(t => t.id === filterTypeId) : null,
     [filterTypeId, objectTypes]
+  );
+
+  // Helper: resolve icon for a given type ID
+  const iconForType = useCallback((typeId: string) =>
+    objectTypes.find(t => t.id === typeId)?.icon || 'cube',
+    [objectTypes]
   );
 
   const filteredTypes = useMemo(() => {
@@ -220,9 +228,7 @@ export default function ObjectExplorer({
             {selectedType ? (
               <>
                 <span style={{ width: 14, height: 14, borderRadius: 3, background: selectedType.color, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5">
-                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                  </svg>
+                  {renderIconByName(selectedType.icon || 'cube', 8, 'white')}
                 </span>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedType.name}</span>
               </>
@@ -329,15 +335,13 @@ export default function ObjectExplorer({
                 }}
               >
                 <span style={{ width: 14, height: 14, borderRadius: 3, background: t.color, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5">
-                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                  </svg>
+                  {renderIconByName(t.icon || 'cube', 8, 'white')}
                 </span>
                 <span style={{ flex: 1 }}>{t.name}</span>
                 {t.objectCount != null && (
                   <span style={{ fontSize: 11, color: '#8b949e', fontWeight: 500, display: 'flex', alignItems: 'center', gap: 3 }}>
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#8b949e" strokeWidth="2">
-                      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+                      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" />
                     </svg>
                     {fmtCount(t.objectCount)}
                   </span>
@@ -361,9 +365,7 @@ export default function ObjectExplorer({
           {/* Header */}
           <div style={{ padding: '8px 14px', borderBottom: '1px solid #eaeef2', display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 14, height: 14, borderRadius: 3, background: selectedType?.color || '#2d72d2', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-              <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5">
-                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-              </svg>
+              {renderIconByName(selectedType?.icon || 'cube', 8, 'white')}
             </span>
             <span style={{ fontSize: 12, fontWeight: 600, color: '#24292f' }}>{selectedType?.name}</span>
             <span style={{ fontSize: 11, color: '#8b949e', marginLeft: 'auto' }}>
@@ -479,9 +481,7 @@ export default function ObjectExplorer({
                     width: 24, height: 24, borderRadius: 4, background: r.objectTypeColor,
                     display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginTop: 1,
                   }}>
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2">
-                      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                    </svg>
+                    {renderIconByName(iconForType(r.objectTypeId), 12, 'white')}
                   </span>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 13, fontWeight: 600, color: '#24292f', lineHeight: 1.2 }}>{r.name}</div>
@@ -524,9 +524,7 @@ export default function ObjectExplorer({
                     width: 24, height: 24, borderRadius: 4, background: t.color,
                     display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                   }}>
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2">
-                      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                    </svg>
+                    {renderIconByName(t.icon || 'cube', 12, 'white')}
                   </span>
                   <div style={{ flex: 1 }}>
                     <div style={{ fontSize: 13, fontWeight: 600, color: '#24292f' }}>{t.name}</div>

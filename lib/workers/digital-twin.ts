@@ -1,24 +1,18 @@
 // lib/workers/digital-twin.ts
 // ═══════════════════════════════════════════════════════════════════
-// Digital Twin Worker v7.0 — EMBEDDING-AWARE PIPELINE
+// Digital Twin Worker v7.1 — EMBEDDING-AWARE + KNOWLEDGE REACTOR
 // ═══════════════════════════════════════════════════════════════════
 //
-// v7.0 CHANGES (from v6.0):
+// v7.1 CHANGES (from v7.0):
 // ─────────────────────────────────────────────────────────────────
 // ADDED:
-//   - Step 1.5: Embedding generation (Gemini gemini-embedding-001).
-//     Runs AFTER extraction so all nodes exist before being embedded.
-//     Delta-only: skips nodes where embeddingAt >= lastSyncAt.
-//     Non-blocking: if GEMINI_API_KEY is not set, the step is a no-op.
+//   - Step 6 now increments scaffold_generation via the Knowledge
+//     Sync Reactor after scaffold completes. This lets the frontend
+//     detect fresh enriched Knowledge data via generation polling
+//     instead of relying on heartbeat timers.
+//   - Lazy import of notifyPipelineScaffoldComplete from reactor.
 //
-//   - ensureVectorIndexes() called during pre-check — creates cosine
-//     similarity vector indexes for each embeddable label (tier-safe).
-//
-//   - persistTwinState extended with nodesEmbedded count.
-//
-// UNCHANGED:
-//   - All v6.0 engines (Extract, Connect, Compute, Analytics, Synthesis, Scaffold)
-//   - Resilient engine runner, fingerprinting, public API
+// v7.0 (retained): Embedding generation, vector indexes, all engines.
 //
 // ENGINE EXECUTION ORDER:
 //   ┌─────────────────────────────────────────────────────────────┐
@@ -343,6 +337,17 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
       } else {
         const { scaffoldTwinKnowledge } = await import('@/lib/ai/twin-scaffolder');
         const scaffoldResult = await scaffoldTwinKnowledge(userId, twinProjectId, extractionChanged);
+
+        // ── v7.1: Bump scaffold generation so frontend detects fresh data ──
+        try {
+          const { notifyPipelineScaffoldComplete } = await import(
+            '@/lib/ai/knowledge-sync-reactor'
+          );
+          await notifyPipelineScaffoldComplete(userId);
+        } catch (genErr: any) {
+          workerLogger.warn({ userId, err: genErr.message },
+            '📁 [Twin] Step 6 — Generation bump failed (non-fatal)');
+        }
 
         workerLogger.info({
           userId, projectId: twinProjectId,

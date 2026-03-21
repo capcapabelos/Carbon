@@ -19,7 +19,7 @@ import { CreateObjectWizard, type ObjectTypeConfig } from './newobjecttype';
 import AutoDetectWizard from './objectnode/AutoDetectWizard';
 import NewObjectModal from './NewObjectModal';
 import ObjectExplorer from './ObjectExplorer';
-import { ObjectTypeView } from './objecttype';
+import { ObjectTypeView, renderIconByName } from './objecttype';
 import TrackingSection from './TrackingSection';
 
 // ============================================================================
@@ -28,7 +28,7 @@ import TrackingSection from './TrackingSection';
 
 interface ObjectTypeRecord {
   id: string; name: string; pluralName: string; description: string;
-  color: string; sourceService: string; sourceName: string;
+  icon: string; color: string; sourceService: string; sourceName: string;
   datasetName: string; datasetId: string; propertyCount: number;
   linkCount: number; objectCount: number; status: 'active' | 'draft' | 'archived';
   createdAt: string;
@@ -53,7 +53,7 @@ function mapObjectType(ot: any): ObjectTypeRecord {
   return {
     id: ot.id, name: ot.name,
     pluralName: ot.plural_name || ot.pluralName || ot.name + 's',
-    description: ot.description || '', color: ot.color || '#2d72d2',
+    description: ot.description || '', icon: ot.icon || 'cube', color: ot.color || '#2d72d2',
     sourceService: ot.source_service || ot.sourceService || '',
     sourceName: ot.dataset_name || ot.datasetName || '',
     datasetName: ot.dataset_name || ot.datasetName || '',
@@ -287,7 +287,7 @@ export default function ModelTab() {
           <>
             <div style={{ padding: '20px 24px 0' }}>
               <ObjectExplorer
-                objectTypes={objectTypes.map(o => ({ id: o.id, name: o.name, color: o.color, objectCount: o.objectCount }))}
+                objectTypes={objectTypes.map(o => ({ id: o.id, name: o.name, icon: o.icon, color: o.color, objectCount: o.objectCount }))}
                 userId={userId}
                 onSelectObjectType={(id) => setSelectedObjectTypeId(id)}
                 onSelectObject={(typeId, objId, objName) => { setSelectedObjectNav({ objectTypeId: typeId, objectId: objId, objectName: objName }); setSelectedObjectTypeId(typeId); }}
@@ -321,7 +321,7 @@ export default function ModelTab() {
                         <div key={obj.id} className={`${styles.objectCard} ${isH ? styles.objectCardHover : ''}`} onMouseEnter={() => setHoveredCard(obj.id)} onMouseLeave={() => setHoveredCard(null)} onClick={() => setSelectedObjectTypeId(obj.id)} style={{ cursor: 'pointer' }}>
                           <div className={styles.objectCardTop}>
                             <div className={styles.objectCardIconCube} style={{ background: `${obj.color}12`, border: `1px solid ${obj.color}25` }}>
-                              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={obj.color} strokeWidth="1.6" strokeLinecap="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" /></svg>
+                              {renderIconByName(obj.icon || 'cube', 20, obj.color)}
                             </div>
                             <span className={styles.objectCardStatus} data-status={obj.status} />
                           </div>

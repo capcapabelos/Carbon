@@ -23,6 +23,7 @@
 'use client';
 
 import React, { useState, useCallback, useMemo } from 'react';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ─────────────────────────────────────────────────────────────────
 // TYPES
@@ -46,6 +47,7 @@ interface Props {
   objectTypeId: string;
   objectTypeName: string;
   objectTypeColor?: string;
+  objectTypeIcon?: string;
   /** Properties defined on this object type — for primary key selection and schema validation */
   properties?: Array<{ column_name: string; display_name: string; type?: string; data_type?: string; role?: string }>;
   userId: string;
@@ -171,7 +173,7 @@ function formatPropName(key: string): string {
 // ─────────────────────────────────────────────────────────────────
 
 export default function MaterializePendingModal({
-  data, objectTypeId, objectTypeName, objectTypeColor, properties, userId, onClose, onComplete,
+  data, objectTypeId, objectTypeName, objectTypeColor, objectTypeIcon, properties, userId, onClose, onComplete,
 }: Props) {
   const [name, setName] = useState(data.targetObjectName || '');
   const [editableProps, setEditableProps] = useState<Record<string, any>>(() => {
@@ -281,10 +283,7 @@ export default function MaterializePendingModal({
         {/* Header */}
         <div style={S.header}>
           <span style={S.headerTitle}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={objectTypeColor || '#2d72d2'} strokeWidth="1.8" strokeLinecap="round">
-              <path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z" />
-              <polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" />
-            </svg>
+            {renderIconByName(objectTypeIcon || 'cube', 18, objectTypeColor || '#2d72d2')}
             Materialize as {objectTypeName}
           </span>
           <button style={S.closeBtn} onClick={onClose}>

@@ -1,17 +1,21 @@
 // app/api/model/twin/route.ts
 // ═══════════════════════════════════════════════════════════════════
-// Digital Twin API v10.0 — Text2Cypher + Cypher Workspace
+// Digital Twin API v11.0 — Knowledge Sync Reactor
 // ═══════════════════════════════════════════════════════════════════
 //
-// v10.0 CHANGES (from v9.0):
+// v11.0 CHANGES (from v10.0):
 // ─────────────────────────────────────────────────────────────────
 // ADDED:
-//   - 'text2cypher' action: Natural language → Cypher generation.
-//     Schema-aware, few-shot prompted, Gemini Flash powered.
-//     Returns { cypher, explanation, confidence }.
-//   - 'text2cypher-fix' action: Self-healing. Sends failed Cypher +
-//     error back to LLM for correction. Max 2 retries.
+//   - GET 'scaffold-status': Returns scaffold generation counter +
+//     last indexed timestamp. Frontend polls this every 10s to detect
+//     when new Knowledge data is available. Single metadata read.
+//   - POST 'refresh-knowledge': Two modes:
+//       mode='quick' — Tier 1 structural refresh (~2s). Updates
+//         object counts + re-scaffolds with existing enrichment.
+//       mode='full'  — Enqueues full Digital Twin pipeline.
+//         All engines re-run, Tier 2 scaffold at the end.
 //
+// v10.0 (retained): text2cypher, text2cypher-fix.
 // v9.0 (retained): Smart read-only filter, CYPHER 25 passthrough.
 // ═══════════════════════════════════════════════════════════════════
 
@@ -165,6 +169,24 @@ function injectUserIdFilter(cypher: string, _userId: string): string {
 export async function GET(req: NextRequest) {
   const { userId } = await auth();
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  // ── v11.0: scaffold-status — lightweight generation polling ──
+  const url = new URL(req.url);
+  const getAction = url.searchParams.get('action');
+
+  if (getAction === 'scaffold-status') {
+    const projectId = url.searchParams.get('projectId');
+    if (!projectId) {
+      return NextResponse.json({ error: 'projectId required' }, { status: 400 });
+    }
+    try {
+      const { getScaffoldGeneration } = await import('@/lib/ai/knowledge-sync-reactor');
+      const result = await getScaffoldGeneration(userId);
+      return NextResponse.json(result);
+    } catch (err: any) {
+      return NextResponse.json({ generation: 0, updatedAt: null });
+    }
+  }
 
   try {
     const userResult = await neo4jQuery<any>(
@@ -348,6 +370,40 @@ export async function POST(req: NextRequest) {
         } catch {
           return NextResponse.json({ exists: false, active: 0, stale: 0, folders: 0, snippets: 0, lastUpdated: null, lastTwinGen: null });
         }
+      }
+
+      // ════════════════════════════════════════════════════════════
+      // KNOWLEDGE REFRESH — v11.0: Two-tier reactive sync
+      // ════════════════════════════════════════════════════════════
+
+      case 'refresh-knowledge': {
+        const { mode = 'quick' } = body;
+        const { quickRefresh, fullRefresh } = await import(
+          '@/lib/ai/knowledge-sync-reactor'
+        );
+
+        if (mode === 'full') {
+          const result = await fullRefresh(userId);
+          return NextResponse.json({
+            success: result.success,
+            jobId: result.jobId,
+            mode: 'full',
+            message: 'Full pipeline enqueued. Knowledge will update when engines complete.',
+          });
+        }
+
+        // Quick: Tier 1 structural refresh — updates counts + re-scaffolds
+        const result = await quickRefresh(userId);
+        return NextResponse.json({
+          success: result.success,
+          generation: result.generation,
+          updatedAt: new Date().toISOString(),
+          mode: 'quick',
+          foldersCreated: result.foldersCreated,
+          snippetsCreated: result.snippetsCreated,
+          totalItems: result.totalItems,
+          durationMs: result.durationMs,
+        });
       }
 
       // ════════════════════════════════════════════════════════════
@@ -1513,7 +1569,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           error: `Unknown action: ${action}`,
           validActions: [
-            'weave', 'rebuild', 'scaffold-knowledge', 'knowledge-status',
+            'weave', 'rebuild', 'scaffold-knowledge', 'knowledge-status', 'refresh-knowledge',
             'graph', 'twin-graph', 'instances',
             'metrics', 'communities', 'health', 'flow', 'risks',
             'connections', 'cascade', 'path', 'community', 'similarity',

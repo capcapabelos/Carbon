@@ -13,6 +13,7 @@ import {
   Search, Network, Brain, Plug, FolderOpen,
   Cuboid, Layers, FileText, Database,
 } from 'lucide-react';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
@@ -25,6 +26,7 @@ interface SearchResult {
   subtitle?: string;
   path?: string;
   color?: string;
+  icon?: string;
   badge?: string;
   nav: { type: TabType; deepState?: Record<string, any> };
 }
@@ -116,10 +118,10 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
         if (res.ok) {
           const data = await res.json();
           for (const tp of (data.objectTypes || [])) {
-            items.push({ id: `type-${tp.id}`, category: 'objectType', name: tp.name, subtitle: 'Object type', color: tp.color, badge: 'Object Types', nav: { type: 'model', deepState: { objectTypeId: tp.id } } });
+            items.push({ id: `type-${tp.id}`, category: 'objectType', name: tp.name, subtitle: 'Object type', color: tp.color, icon: tp.icon || 'cube', badge: 'Object Types', nav: { type: 'model', deepState: { objectTypeId: tp.id } } });
           }
           for (const o of (data.objects || [])) {
-            items.push({ id: `obj-${o.id}`, category: 'object', name: o.name, subtitle: o.objectTypeName, color: o.objectTypeColor, badge: 'Objects', nav: { type: 'model', deepState: { objectTypeId: o.objectTypeId, objectId: o.id, objectName: o.name } } });
+            items.push({ id: `obj-${o.id}`, category: 'object', name: o.name, subtitle: o.objectTypeName, color: o.objectTypeColor, icon: o.objectTypeIcon || o.icon || 'cube', badge: 'Objects', nav: { type: 'model', deepState: { objectTypeId: o.objectTypeId, objectId: o.id, objectName: o.name } } });
           }
           for (const f of (data.files || [])) {
             items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'Files', nav: { type: 'files', deepState: { projectId: f.projectId, fileId: f.id, fileName: f.name, parentId: f.parentId } } });
@@ -298,12 +300,12 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
                     )}
                     {item.category === 'objectType' && (
                       <div style={{ width: 28, height: 28, borderRadius: 7, background: item.color, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <Cuboid size={12} style={{ color: 'white' }} />
+                        {renderIconByName(item.icon || 'cube', 12, 'white')}
                       </div>
                     )}
                     {item.category === 'object' && (
                       <div style={{ width: 28, height: 28, borderRadius: 7, background: `${item.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <div style={{ width: 7, height: 7, borderRadius: 2, background: item.color }} />
+                        {renderIconByName(item.icon || 'cube', 12, item.color || '#2d72d2')}
                       </div>
                     )}
                     {item.category === 'file' && FIcon && (

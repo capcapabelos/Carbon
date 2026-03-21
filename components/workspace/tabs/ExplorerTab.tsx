@@ -23,6 +23,7 @@ import {
   Search, Filter, X, Loader2, ChevronDown, ChevronRight, ChevronLeft,
   Box, Link2, Tag, SortAsc, SortDesc, AlertTriangle,
 } from 'lucide-react';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ============================================================================
 // TYPES
@@ -380,6 +381,7 @@ export default function ExplorerTab({ tab }: ExplorerTabProps) {
         {/* Results list */}
         {objects.map((obj, i) => (
           <ResultRow key={obj.id} obj={obj} darkMode={darkMode} index={i}
+            typeIcon={ontologyTypes.find(t => t.id === obj.typeId)?.icon || undefined}
             onClick={() => ws.openObject(obj.id, obj.name, obj.typeName, obj.typeColor || undefined)} />
         ))}
 
@@ -431,8 +433,8 @@ export default function ExplorerTab({ tab }: ExplorerTabProps) {
 // RESULT ROW
 // ============================================================================
 
-function ResultRow({ obj, darkMode, index, onClick }: {
-  obj: ExplorerObject; darkMode: boolean; index: number; onClick: () => void;
+function ResultRow({ obj, darkMode, index, typeIcon, onClick }: {
+  obj: ExplorerObject; darkMode: boolean; index: number; typeIcon?: string; onClick: () => void;
 }) {
   const [h, setH] = useState(false);
   const color = obj.typeColor || TYPE_COLORS[obj.typeId] || '#607D8B';
@@ -465,7 +467,7 @@ function ResultRow({ obj, darkMode, index, onClick }: {
         background: `${color}12`, border: `1px solid ${color}20`,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}>
-        <Box size={16} style={{ color }} />
+        {renderIconByName(typeIcon || 'cube', 16, color)}
       </div>
 
       {/* Content */}

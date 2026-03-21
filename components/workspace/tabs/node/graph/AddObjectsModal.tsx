@@ -10,6 +10,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import styles from './graph.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ─────────────────────────────────────────────────────────────────
 // TYPES
@@ -18,6 +19,7 @@ import styles from './graph.module.css';
 interface ObjectType {
   id: string;
   name: string;
+  icon: string;
   color: string;
   objectCount: number;
 }
@@ -78,6 +80,7 @@ export default function AddObjectsModal({ userId, onClose, onAdd }: Props) {
           setObjectTypes(data.objectTypes.map((ot: any) => ({
             id: ot.id,
             name: ot.name,
+            icon: ot.icon || 'cube',
             color: ot.color || '#2d72d2',
             objectCount: ot.object_count ?? ot.objectCount ?? 0,
           })));
@@ -284,9 +287,7 @@ export default function AddObjectsModal({ userId, onClose, onAdd }: Props) {
                       onClick={() => toggleObject(obj.id)}
                     >
                       <div className={styles.modalObjectIcon} style={{ background: `${selectedType?.color || '#2d72d2'}18` }}>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={selectedType?.color || '#2d72d2'} strokeWidth="1.8">
-                          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                        </svg>
+                        {renderIconByName(selectedType?.icon || 'cube', 14, selectedType?.color || '#2d72d2')}
                       </div>
                       <div className={styles.modalObjectInfo}>
                         <div className={styles.modalObjectName}>{obj.name || obj.primary_key}</div>

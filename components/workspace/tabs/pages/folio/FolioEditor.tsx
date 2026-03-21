@@ -9,6 +9,7 @@
 'use client';
 
 import React, { useState, useCallback, useRef, useEffect } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import styles from './folio.module.css';
 import { BlockPicker, BlockHandle, ResourcePicker, OntologyPicker, type ResourceItem, type OntologySelection } from './blocks';
 import { BlockSidebar, type BlockData, type CurrentDateSettings, type LaTeXSettings, type TableSettings } from './sidebar';
@@ -17,6 +18,13 @@ import { QUOTE_STYLES, type QuoteSettings } from './sidebar/QuoteConfig';
 import { type ToggleSettings } from './sidebar/ToggleConfig';
 import { type CodeBlockSettings, LANGUAGES } from './sidebar/CodeBlockConfig';
 import { type MathEquationSettings } from './sidebar/MathEquationConfig';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+
+/** Convert an icon name to an inline SVG HTML string (for DOM manipulation contexts) */
+function iconSvg(name: string, size: number, color: string): string {
+  try { return renderToStaticMarkup(renderIconByName(name, size, color) as React.ReactElement); }
+  catch { return ''; }
+}
 
 // ============================================================================
 // TYPES
@@ -1571,7 +1579,8 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     const obj = selection.object;
     const ot = selection.objectType;
     const color = ot.color || '#2d72d2';
-    const icon = ot.icon || '📦';
+    const iconName = ot.icon || 'cube';
+    const iconHtml = iconSvg(iconName, 14, color);
 
     // ── OBJECT PROPERTY — inline span ──
     if (pending === 'object-property') {
@@ -1579,7 +1588,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       const settings = {
         objectId: obj.id, objectName: obj.name,
         objectTypeId: ot.id, objectTypeName: ot.name,
-        objectTypeIcon: icon, objectTypeColor: color,
+        objectTypeIcon: iconName, objectTypeColor: color,
         properties: obj.properties,
         displayProperty: '', showIcon: true,
         showPropertiesOnHover: false, showPropertyName: false,
@@ -1594,7 +1603,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       span.setAttribute('data-block-settings', JSON.stringify(settings));
       span.setAttribute('contenteditable', 'false');
       
-      span.textContent = `${icon} ${obj.name}`;
+      span.innerHTML = `${iconHtml} ${obj.name}`;
       span.style.cssText = `display:inline;padding:1px 8px;background:${color}14;border:1px solid ${color}40;border-radius:4px;font-size:13px;font-weight:500;color:${color};cursor:pointer;user-select:none;vertical-align:baseline;white-space:nowrap;`;
 
       const saved = savedSelRange.current;
@@ -1625,7 +1634,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       const settings = {
         objectId: obj.id, objectName: obj.name,
         objectTypeId: ot.id, objectTypeName: ot.name,
-        objectTypeIcon: icon, objectTypeColor: color,
+        objectTypeIcon: iconName, objectTypeColor: color,
         properties: obj.properties,
         mediaProperty: '', mediaUrl: '', mediaType: 'unknown' as const,
         showCaption: false, captionText: '', fitMode: 'contain' as const,
@@ -1664,7 +1673,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         font-size: 12px; color: var(--ws-text-secondary);
         box-sizing: border-box;
       `;
-      header.innerHTML = `<span style="font-size:14px">${icon}</span><span style="font-weight:600;color:var(--ws-text)">${obj.name}</span>`;
+      header.innerHTML = `<span style="display:inline-flex;align-items:center">${iconSvg(iconName, 14, color)}</span><span style="font-weight:600;color:var(--ws-text)">${obj.name}</span>`;
       card.appendChild(header);
 
       // Placeholder
@@ -1737,13 +1746,14 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       metadata: resource.metadata || {},
     });
 
-    // Type icon map
+    // Type icon map (emoji for generic resource types, SVG for object_type)
     const typeIcons: Record<string, string> = {
       project: '📁', folder: '📂', dataset: '📊', page: '📄',
-      graph: '🔗', object_type: '📦', notebook: '📓',
+      graph: '🔗', notebook: '📓',
       dashboard: '📈', file: '📎',
     };
-    const icon = typeIcons[resource.type] || '📄';
+    const isObjectType = resource.type === 'object_type';
+    const icon = isObjectType ? iconSvg('cube', 12, '#2d72d2') : (typeIcons[resource.type] || '📄');
 
     const link = document.createElement('span');
     link.setAttribute('data-block-id', blockId);
@@ -1751,7 +1761,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     link.setAttribute('data-block-inline', 'true');
     link.setAttribute('data-block-nav', navTarget);
     link.setAttribute('contenteditable', 'false');
-    link.textContent = `${icon} ${resource.name}`;
+    link.innerHTML = `${icon} ${resource.name}`;
     link.title = resource.path;
 
     // Insert at saved caret position (captured before BlockPicker opened)
@@ -1823,8 +1833,8 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         displayText = s.customEmptyValue;
       }
       // Build display with optional icon
-      const icon = s.showIcon ? (s.objectTypeIcon || '📦') + ' ' : '';
-      el.textContent = icon + displayText;
+      const iconStr = s.showIcon ? iconSvg(s.objectTypeIcon || 'cube', 12, s.objectTypeColor || '#2d72d2') + ' ' : '';
+      el.innerHTML = iconStr + displayText;
       // Update color
       const color = s.objectTypeColor || '#2d72d2';
       el.style.color = color;
@@ -1892,7 +1902,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       // Update header
       const header = card.querySelector('div') as HTMLElement;
       if (header && header.style.borderBottom) {
-        header.innerHTML = `<span style="font-size:14px">${s.objectTypeIcon || '📦'}</span><span style="font-weight:600;color:var(--ws-text)">${s.objectName}</span>`;
+        header.innerHTML = `<span style="display:inline-flex;align-items:center">${iconSvg(s.objectTypeIcon || 'cube', 14, s.objectTypeColor || '#2d72d2')}</span><span style="font-weight:600;color:var(--ws-text)">${s.objectName}</span>`;
       }
     }
 

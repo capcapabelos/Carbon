@@ -1,6 +1,11 @@
 // components/workspace/tabs/twin/folders/TwinKnowledgeView.tsx
 // ═══════════════════════════════════════════════════════════════════
-// Twin Knowledge View v5.0 — Charts + Maps in Knowledge Sections
+// Twin Knowledge View v5.1 — Reactive Sync + DeepWiki Refresh
+//
+// v5.1: Knowledge Sync Reactor integration. Generation-based polling
+//       replaces time-based heartbeat. DeepWiki-style "Refresh this
+//       knowledge" panel shows last indexed timestamp + manual trigger.
+//       Auto-detects stale knowledge via scaffold_generation counter.
 //
 // v5.0: SectionRenderer handles 'map' ContentSections from the
 //       twin-scaffolder v3.0. buildSections maps type='map' to the
@@ -165,39 +170,128 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
   }, [chat]);
 
   // ════════════════════════════════════════════════════════════
-  // SCAFFOLD-AWARE LIVE SYNC
+  // REACTIVE KNOWLEDGE SYNC — Generation-based polling
+  // ════════════════════════════════════════════════════════════
+  // Instead of time-based heartbeat, we poll scaffold_generation
+  // from the server. When generation increments, we refetch.
+  // This is how DeepWiki detects "wiki updated" — generation counter.
+
+  const [scaffoldGen, setScaffoldGen] = useState<number>(0);
+  const [lastIndexedAt, setLastIndexedAt] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [showRefreshPanel, setShowRefreshPanel] = useState(false);
+  const genPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Poll scaffold generation every 10s — lightweight (single row read)
+  useEffect(() => {
+    if (!userId || !projectId) return;
+
+    const pollGeneration = async () => {
+      try {
+        const res = await fetch(`/api/model/twin?action=scaffold-status&projectId=${projectId}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const serverGen = data.generation || 0;
+        const serverUpdatedAt = data.updatedAt || null;
+
+        if (serverUpdatedAt) setLastIndexedAt(serverUpdatedAt);
+
+        if (serverGen > scaffoldGen) {
+          setScaffoldGen(serverGen);
+          // New generation detected — refetch knowledge
+          knowledge.refetch();
+          setJustRefreshed(true);
+          setTimeout(() => setJustRefreshed(false), 3000);
+        }
+      } catch {
+        // Silent — polling failure is not critical
+      }
+    };
+
+    // Initial check
+    pollGeneration();
+
+    // Poll every 10s (more efficient than 20s heartbeat because
+    // it's a single metadata field read, not a full project_files query)
+    genPollRef.current = setInterval(pollGeneration, 10_000);
+
+    return () => {
+      if (genPollRef.current) {
+        clearInterval(genPollRef.current);
+        genPollRef.current = null;
+      }
+    };
+  }, [userId, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ════════════════════════════════════════════════════════════
+  // MANUAL REFRESH — DeepWiki-style "Refresh this knowledge"
+  // Quick: re-scaffolds with current enrichment + fresh counts
+  // Full: enqueues complete Digital Twin pipeline (takes longer)
   // ════════════════════════════════════════════════════════════
 
-  const baselineGenRef = useRef<number>(0);
+  const handleQuickRefresh = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      const res = await fetch('/api/model/twin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'refresh-knowledge', mode: 'quick', projectId }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.generation) setScaffoldGen(data.generation);
+        if (data.updatedAt) setLastIndexedAt(data.updatedAt);
+        await knowledge.refetch();
+        setJustRefreshed(true);
+        setTimeout(() => setJustRefreshed(false), 3000);
+      }
+    } catch (err) {
+      console.error('[TwinKnowledge] Quick refresh failed:', err);
+    } finally {
+      setRefreshing(false);
+      setShowRefreshPanel(false);
+    }
+  }, [refreshing, knowledge, projectId]);
+
+  const handleFullRefresh = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await fetch('/api/model/twin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'refresh-knowledge', mode: 'full', projectId }),
+      });
+      // Full refresh enqueues a pipeline job — it'll take a while.
+      // Start fast-polling to detect when it finishes.
+      if (!fastPollRef.current) {
+        fastPollRef.current = setInterval(() => { knowledge.refetch(); }, 8_000);
+        fastPollTimeoutRef.current = setTimeout(() => {
+          if (fastPollRef.current) { clearInterval(fastPollRef.current); fastPollRef.current = null; }
+        }, 300_000); // poll for up to 5 minutes
+      }
+    } catch (err) {
+      console.error('[TwinKnowledge] Full refresh failed:', err);
+    } finally {
+      setRefreshing(false);
+      setShowRefreshPanel(false);
+    }
+  }, [refreshing, knowledge, projectId]);
+
+  // Legacy heartbeat for backward compat (extended to 300s, lower frequency)
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const heartbeatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fastPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const fastPollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (knowledge.maxTwinGen > 0 && baselineGenRef.current === 0) {
-      baselineGenRef.current = knowledge.maxTwinGen;
-    }
-  }, [knowledge.maxTwinGen]);
-
-  useEffect(() => {
-    if (baselineGenRef.current > 0 && knowledge.maxTwinGen > baselineGenRef.current) {
-      if (heartbeatRef.current) { clearInterval(heartbeatRef.current); heartbeatRef.current = null; }
-      if (heartbeatTimeoutRef.current) { clearTimeout(heartbeatTimeoutRef.current); heartbeatTimeoutRef.current = null; }
-      if (fastPollRef.current) { clearInterval(fastPollRef.current); fastPollRef.current = null; }
-      if (fastPollTimeoutRef.current) { clearTimeout(fastPollTimeoutRef.current); fastPollTimeoutRef.current = null; }
-      baselineGenRef.current = knowledge.maxTwinGen;
-      setJustRefreshed(true);
-      setTimeout(() => setJustRefreshed(false), 3000);
-    }
-  }, [knowledge.maxTwinGen]);
-
-  useEffect(() => {
     if (!userId || !projectId) return;
-    heartbeatRef.current = setInterval(() => { knowledge.refetch(); }, 20_000);
+    // Reduced frequency — generation polling handles the fast path now
+    heartbeatRef.current = setInterval(() => { knowledge.refetch(); }, 30_000);
     heartbeatTimeoutRef.current = setTimeout(() => {
       if (heartbeatRef.current) { clearInterval(heartbeatRef.current); heartbeatRef.current = null; }
-    }, 180_000);
+    }, 300_000); // Extended from 180s to 300s
     return () => {
       if (heartbeatRef.current) { clearInterval(heartbeatRef.current); heartbeatRef.current = null; }
       if (heartbeatTimeoutRef.current) { clearTimeout(heartbeatTimeoutRef.current); heartbeatTimeoutRef.current = null; }
@@ -323,7 +417,100 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
           {justRefreshed && (
             <span style={{ fontSize: 10, color: '#10b981', marginLeft: 6, opacity: 1, transition: 'opacity 0.5s' }}>✓ Updated</span>
           )}
+
+          {/* DeepWiki-style refresh trigger */}
+          {!chatMode && tree.length > 0 && (
+            <button
+              onClick={() => setShowRefreshPanel(v => !v)}
+              title="Refresh knowledge"
+              style={{
+                marginLeft: 'auto', background: 'none', border: 'none',
+                color: refreshing ? 'var(--ws-accent, #10b981)' : 'var(--ws-text-tertiary)',
+                cursor: 'pointer', padding: '2px 4px', borderRadius: 4,
+                display: 'flex', alignItems: 'center', flexShrink: 0,
+                transition: 'color 0.15s',
+              }}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+                style={{ animation: refreshing ? 'twinSpin 1s linear infinite' : 'none' }}>
+                <path d="M1.5 8a6.5 6.5 0 0 1 11.3-4.4M14.5 8a6.5 6.5 0 0 1-11.3 4.4" />
+                <path d="M13.5 1v3.5H10M2.5 15v-3.5H6" />
+              </svg>
+            </button>
+          )}
         </div>
+
+        {/* ═══ REFRESH PANEL — DeepWiki style ═══ */}
+        {showRefreshPanel && !chatMode && (
+          <div style={{
+            margin: '0 8px 8px', padding: '12px 14px', borderRadius: 10,
+            background: 'var(--ws-bg-elevated, #1a1a1a)', border: '1px solid var(--ws-border-strong, #333)',
+            position: 'relative', boxShadow: '0 4px 12px var(--ws-shadow, rgba(0,0,0,0.3))',
+          }}>
+            <button
+              onClick={() => setShowRefreshPanel(false)}
+              style={{
+                position: 'absolute', top: 8, right: 8, background: 'none', border: 'none',
+                color: 'var(--ws-text-tertiary)', cursor: 'pointer', padding: '2px',
+                fontSize: 14, lineHeight: 1,
+              }}
+            >✕</button>
+
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 4 }}>
+              Refresh this knowledge
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--ws-text-secondary)', marginBottom: 10, lineHeight: 1.4 }}>
+              {lastIndexedAt ? (
+                <>Last indexed: {timeAgo(lastIndexedAt)} <span style={{ color: 'var(--ws-text-tertiary)' }}>({scaffoldGen ? `gen ${scaffoldGen}` : '—'})</span></>
+              ) : (
+                <>Not yet indexed</>
+              )}
+            </div>
+
+            <button
+              onClick={handleQuickRefresh}
+              disabled={refreshing}
+              style={{
+                width: '100%', padding: '8px 0', borderRadius: 8, border: 'none',
+                background: refreshing
+                  ? 'var(--ws-bg-subtle, #2a2a2a)'
+                  : 'linear-gradient(135deg, #10b981, #059669)',
+                color: refreshing ? 'var(--ws-text-tertiary)' : '#fff',
+                fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
+                cursor: refreshing ? 'wait' : 'pointer',
+                transition: 'all 0.15s',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+              }}
+            >
+              {refreshing ? (
+                <><span style={{
+                  display: 'inline-block', width: 8, height: 8, borderRadius: '50%',
+                  border: '2px solid var(--ws-text-tertiary)', borderTopColor: 'transparent',
+                  animation: 'twinSpin 0.6s linear infinite',
+                }} />Refreshing…</>
+              ) : 'Quick refresh'}
+            </button>
+
+            <button
+              onClick={handleFullRefresh}
+              disabled={refreshing}
+              style={{
+                width: '100%', marginTop: 6, padding: '7px 0', borderRadius: 8,
+                border: '1px solid var(--ws-border-strong, #333)',
+                background: 'var(--ws-bg-subtle, #1e1e1e)',
+                color: 'var(--ws-text-secondary)', fontSize: 11, fontFamily: 'inherit',
+                cursor: refreshing ? 'wait' : 'pointer',
+                transition: 'all 0.15s',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
+              }}
+            >
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M2 2v5h5M14 14V9H9" /><path d="M13.5 6.5A6 6 0 0 0 3 3.5M2.5 9.5A6 6 0 0 0 13 12.5" />
+              </svg>
+              Full rebuild (re-analyze everything)
+            </button>
+          </div>
+        )}
 
         {chatMode ? (
           <div className={s.treeContainer}>

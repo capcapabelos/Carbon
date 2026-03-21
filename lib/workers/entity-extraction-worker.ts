@@ -188,6 +188,7 @@ interface ProposedObjectType {
   name: string;
   pluralName: string;
   description: string;
+  icon: string;
   color: string;
   datasetId: string;
   datasetName: string;
@@ -943,6 +944,96 @@ function buildDatasetBlocks(ds: DatasetContent, maxBlockSize: number): string[] 
 }
 
 // ============================================================================
+// ICON INFERENCE — maps entity type names to Blueprint icon names
+// ============================================================================
+// Pure deterministic post-processor. No AI call needed.
+// Matches type name keywords against semantic categories to pick
+// the most fitting Blueprint icon. Falls back to 'cube'.
+
+const ICON_RULES: Array<{ keywords: string[]; icon: string }> = [
+  // People & organizations
+  { keywords: ['person', 'people', 'user', 'employee', 'staff', 'worker', 'researcher', 'author', 'scientist', 'developer', 'engineer', 'doctor', 'patient', 'student', 'teacher', 'professor', 'analyst', 'manager', 'director', 'agent', 'suspect', 'witness', 'victim', 'citizen', 'member', 'passenger', 'pilot', 'driver', 'athlete', 'player', 'artist', 'musician'], icon: 'person' },
+  { keywords: ['team', 'group', 'crew', 'squad', 'unit', 'department', 'division'], icon: 'people' },
+  { keywords: ['company', 'organization', 'corporation', 'enterprise', 'firm', 'agency', 'institution', 'foundation', 'ngo', 'government', 'ministry', 'bureau'], icon: 'office' },
+  // Documents & media
+  { keywords: ['document', 'report', 'paper', 'article', 'publication', 'manuscript', 'thesis', 'dissertation', 'patent', 'filing', 'brief', 'memo', 'letter', 'certificate'], icon: 'document' },
+  { keywords: ['file', 'attachment', 'asset', 'resource'], icon: 'folder-close' },
+  { keywords: ['book', 'journal', 'magazine', 'manual', 'guide', 'handbook'], icon: 'book' },
+  { keywords: ['email', 'message', 'correspondence', 'notification'], icon: 'envelope' },
+  { keywords: ['image', 'photo', 'picture', 'screenshot', 'media', 'video', 'recording'], icon: 'media' },
+  // Location & places
+  { keywords: ['location', 'place', 'site', 'venue', 'address', 'coordinate', 'waypoint', 'landmark'], icon: 'map-marker' },
+  { keywords: ['country', 'nation', 'state', 'province', 'region', 'territory', 'district', 'county', 'zone'], icon: 'globe' },
+  { keywords: ['city', 'town', 'village', 'municipality', 'urban'], icon: 'home' },
+  { keywords: ['building', 'facility', 'warehouse', 'factory', 'plant', 'campus', 'hospital', 'clinic', 'school', 'university', 'station', 'terminal', 'port', 'airport', 'base', 'headquarters'], icon: 'office' },
+  // Transport & vehicles
+  { keywords: ['vehicle', 'car', 'automobile', 'suv', 'van', 'sedan'], icon: 'drive-time' },
+  { keywords: ['truck', 'lorry', 'trailer', 'freight'], icon: 'truck' },
+  { keywords: ['ship', 'vessel', 'boat', 'tanker', 'carrier', 'barge', 'yacht', 'ferry'], icon: 'cargo-ship' },
+  { keywords: ['aircraft', 'airplane', 'plane', 'jet', 'flight', 'airline'], icon: 'airplane' },
+  { keywords: ['train', 'railway', 'locomotive', 'rail', 'metro', 'subway'], icon: 'train' },
+  { keywords: ['helicopter', 'chopper', 'rotorcraft'], icon: 'helicopter' },
+  { keywords: ['drone', 'uav', 'unmanned'], icon: 'drone' },
+  { keywords: ['rocket', 'missile', 'satellite', 'spacecraft', 'launch'], icon: 'rocket' },
+  { keywords: ['taxi', 'cab', 'rideshare', 'uber', 'lyft'], icon: 'taxi' },
+  { keywords: ['route', 'path', 'trip', 'journey', 'itinerary', 'trajectory', 'delivery'], icon: 'route' },
+  // Finance & commerce
+  { keywords: ['payment', 'transaction', 'transfer', 'invoice', 'bill', 'receipt', 'expense', 'revenue', 'income'], icon: 'dollar' },
+  { keywords: ['account', 'bank', 'wallet', 'fund', 'portfolio', 'budget'], icon: 'bank-account' },
+  { keywords: ['product', 'item', 'good', 'merchandise', 'commodity', 'inventory', 'stock', 'sku'], icon: 'shopping-cart' },
+  { keywords: ['order', 'purchase', 'sale', 'deal', 'contract', 'agreement'], icon: 'clipboard' },
+  { keywords: ['price', 'cost', 'rate', 'fee', 'charge', 'tariff'], icon: 'credit-card' },
+  // Tech & infrastructure
+  { keywords: ['server', 'node', 'cluster', 'instance', 'host', 'machine', 'vm', 'container'], icon: 'server' },
+  { keywords: ['database', 'schema', 'table', 'dataset', 'datastore', 'repository', 'registry'], icon: 'database' },
+  { keywords: ['api', 'endpoint', 'service', 'microservice', 'integration', 'webhook', 'connector'], icon: 'data-connection' },
+  { keywords: ['network', 'connection', 'link', 'interface', 'protocol', 'channel'], icon: 'globe-network' },
+  { keywords: ['device', 'sensor', 'equipment', 'instrument', 'hardware', 'component', 'module', 'unit'], icon: 'cog' },
+  { keywords: ['software', 'application', 'app', 'program', 'system', 'platform', 'tool'], icon: 'application' },
+  { keywords: ['code', 'repository', 'commit', 'branch', 'pull', 'package', 'library', 'module'], icon: 'code' },
+  // Events & time
+  { keywords: ['event', 'incident', 'occurrence', 'activity', 'action', 'operation', 'mission', 'campaign'], icon: 'timeline-events' },
+  { keywords: ['meeting', 'appointment', 'session', 'conference', 'hearing', 'trial'], icon: 'calendar' },
+  { keywords: ['schedule', 'timeline', 'plan', 'phase', 'milestone', 'deadline', 'period'], icon: 'gantt-chart' },
+  // Science & research
+  { keywords: ['experiment', 'study', 'trial', 'test', 'analysis', 'assessment', 'evaluation'], icon: 'lab-test' },
+  { keywords: ['sample', 'specimen', 'material', 'substance', 'compound', 'chemical', 'element'], icon: 'flask' },
+  { keywords: ['species', 'organism', 'animal', 'plant', 'gene', 'protein', 'cell', 'bacteria', 'virus'], icon: 'diagnosis' },
+  // Legal & security
+  { keywords: ['law', 'regulation', 'statute', 'rule', 'policy', 'legislation', 'ordinance', 'compliance'], icon: 'take-action' },
+  { keywords: ['case', 'lawsuit', 'claim', 'dispute', 'litigation', 'prosecution'], icon: 'briefcase' },
+  { keywords: ['crime', 'offense', 'violation', 'infraction', 'fraud', 'theft'], icon: 'warning-sign' },
+  { keywords: ['weapon', 'arms', 'firearm', 'explosive', 'munition', 'ammunition'], icon: 'ammunition' },
+  { keywords: ['threat', 'risk', 'hazard', 'vulnerability', 'alert', 'warning'], icon: 'error' },
+  // Energy & industry
+  { keywords: ['energy', 'power', 'electricity', 'grid', 'generator', 'turbine', 'solar', 'wind', 'nuclear'], icon: 'flash' },
+  { keywords: ['oil', 'gas', 'petroleum', 'fuel', 'pipeline', 'refinery', 'well', 'rig'], icon: 'oil-field' },
+  { keywords: ['mine', 'mineral', 'ore', 'quarry', 'extraction'], icon: 'rig' },
+  // Projects & work
+  { keywords: ['project', 'initiative', 'program', 'workstream', 'sprint', 'epic'], icon: 'projects' },
+  { keywords: ['task', 'ticket', 'issue', 'bug', 'request', 'work-item', 'story'], icon: 'issue' },
+  { keywords: ['tag', 'label', 'category', 'classification', 'taxonomy', 'topic', 'keyword'], icon: 'tag' },
+];
+
+function inferIconForType(typeName: string): string {
+  const lower = typeName.toLowerCase().replace(/[_\-\s]+/g, ' ');
+  const words = lower.split(' ');
+
+  for (const rule of ICON_RULES) {
+    for (const word of words) {
+      // Check if any keyword matches as a whole word or as a substring
+      for (const kw of rule.keywords) {
+        if (word === kw || word.startsWith(kw) || kw.startsWith(word.replace(/s$/, ''))) {
+          return rule.icon;
+        }
+      }
+    }
+  }
+
+  return 'cube'; // Default ontology icon
+}
+
+// ============================================================================
 // PHASE 4: MERGE CHUNK RESULTS
 // ============================================================================
 
@@ -1000,6 +1091,7 @@ function mergeChunkResults(results: ExtractionResult[]): ExtractionResult {
         const merged: ProposedObjectType = {
           ...ot,
           tempId: `temp_${tempCounter++}`,
+          icon: inferIconForType(ot.name),
           color: colorPool[(typeMap.size) % colorPool.length],
         };
         typeMap.set(normalizedName, merged);
@@ -1130,6 +1222,7 @@ function parseAIResponse(text: string, contents: DatasetContent[]): ExtractionRe
         name: ot.name,
         pluralName: ot.pluralName || `${ot.name}s`,
         description: ot.description || '',
+        icon: inferIconForType(ot.name),
         color: ot.color || '#2d72d2',
         datasetId: ds?.datasetId || ot.datasetId,
         datasetName: ds?.datasetName || ot.datasetName,
