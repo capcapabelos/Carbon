@@ -36,14 +36,23 @@
 'use client';
 
 import React, { useMemo, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import {
   BarChart, Bar, LineChart, Line, AreaChart, Area,
   PieChart, Pie, Cell, ScatterChart, Scatter,
-  XAxis, YAxis, CartesianGrid, Tooltip, Legend,
+  XAxis, YAxis, ZAxis, CartesianGrid, Tooltip, Legend,
   ResponsiveContainer,
 } from 'recharts';
 import type { DashboardWidget, DashboardDataset, WidgetFilter } from '../types';
 import { useWidgetData, buildWidgetRequest } from '../hooks/useWidgetData';
+
+// Lazy-load map components (heavy deps: maplibre-gl, react-map-gl)
+const PointMapViz = dynamic(() => import('./WidgetMapViz').then(m => m.PointMapViz), {
+  ssr: false, loading: () => <div style={{ width: '100%', height: '100%', background: 'var(--ws-bg-subtle)', borderRadius: 6 }} />,
+});
+const ChoroplethViz = dynamic(() => import('./WidgetMapViz').then(m => m.ChoroplethViz), {
+  ssr: false, loading: () => <div style={{ width: '100%', height: '100%', background: 'var(--ws-bg-subtle)', borderRadius: 6 }} />,
+});
 
 // ============================================================================
 // PROPS
@@ -221,12 +230,15 @@ export default function WidgetChart({ widget, dataset, userId, globalFilters = [
   }
 
   // ── Fields not configured ──
-  const needsXY = !['kpi', 'table', 'text'].includes(widget.type);
-  if (needsXY && !widget.fieldX && !widget.fieldY) {
-    return <Placeholder icon="fields" message="Configure fields" hint="Assign X and Y axis in the config panel" />;
-  }
-  if (widget.type === 'kpi' && !widget.fieldY) {
-    return <Placeholder icon="fields" message="Select a measure" hint="Assign a Y-axis field for the KPI value" />;
+  const hasMinFields = (() => {
+    if (['table', 'text'].includes(widget.type)) return true;
+    if (widget.type === 'kpi') return !!widget.fieldY;
+    if (widget.type === 'point_map') return !!widget.fieldX || (!!widget.fieldLat && !!widget.fieldLng);
+    if (widget.type === 'choropleth') return !!widget.fieldX && !!widget.fieldY;
+    return !!widget.fieldX || !!widget.fieldY;
+  })();
+  if (!hasMinFields) {
+    return <Placeholder icon="fields" message="Configure fields" hint="Assign fields in the config panel" />;
   }
 
   // ── Loading ──
@@ -260,6 +272,8 @@ export default function WidgetChart({ widget, dataset, userId, globalFilters = [
     case 'table': return <TableViz rows={rows} />;
     case 'heatmap': return <HeatmapViz rows={rows} xKey={xKey} color={color} />;
     case 'funnel': return <FunnelViz rows={rows} xKey={xKey} color={color} />;
+    case 'point_map': return <PointMapViz rows={rows} widget={widget} />;
+    case 'choropleth': return <ChoroplethViz rows={rows} widget={widget} />;
     default: return <Placeholder icon="error" message={`Unknown: ${widget.type}`} />;
   }
 }
@@ -322,7 +336,7 @@ function BarViz({ rows, xKey, widget, color, onClickBar }: { rows: any[]; xKey: 
         <XAxis dataKey={xKey} tick={{ fontSize: 11, fill: 'var(--ws-text-tertiary)' }} tickLine={false} axisLine={{ stroke: 'var(--ws-border-subtle)' }} interval="preserveStartEnd" />
         <YAxis tick={{ fontSize: 11, fill: 'var(--ws-text-tertiary)' }} tickLine={false} axisLine={false} tickFormatter={formatAxis} width={52} />
         <Tooltip content={<ChartTooltip />} />
-        <Bar dataKey="value" fill={color} radius={[3, 3, 0, 0]} maxBarSize={40} cursor="pointer"
+        <Bar dataKey={widget.fieldY || 'value'} fill={color} radius={[3, 3, 0, 0]} maxBarSize={40} cursor="pointer"
           onClick={(entry: any) => onClickBar(xKey, entry?.[xKey])} />
       </BarChart>
     </ResponsiveContainer>
@@ -356,7 +370,7 @@ function LineViz({ rows, xKey, widget, color }: { rows: any[]; xKey: string; wid
         <XAxis dataKey={xKey} tick={{ fontSize: 11, fill: 'var(--ws-text-tertiary)' }} tickLine={false} interval="preserveStartEnd" />
         <YAxis tick={{ fontSize: 11, fill: 'var(--ws-text-tertiary)' }} tickLine={false} axisLine={false} tickFormatter={formatAxis} width={52} />
         <Tooltip content={<ChartTooltip />} />
-        <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2} dot={{ r: 3, fill: color, strokeWidth: 0 }} activeDot={{ r: 5, stroke: color, strokeWidth: 2, fill: '#fff' }} />
+        <Line type="monotone" dataKey={widget.fieldY || 'value'} stroke={color} strokeWidth={2} dot={{ r: 3, fill: color, strokeWidth: 0 }} activeDot={{ r: 5, stroke: color, strokeWidth: 2, fill: '#fff' }} />
       </LineChart>
     </ResponsiveContainer>
   );
@@ -377,7 +391,7 @@ function AreaViz({ rows, xKey, widget, color }: { rows: any[]; xKey: string; wid
         <XAxis dataKey={xKey} tick={{ fontSize: 11, fill: 'var(--ws-text-tertiary)' }} tickLine={false} interval="preserveStartEnd" />
         <YAxis tick={{ fontSize: 11, fill: 'var(--ws-text-tertiary)' }} tickLine={false} axisLine={false} tickFormatter={formatAxis} width={52} />
         <Tooltip content={<ChartTooltip />} />
-        <Area type="monotone" dataKey="value" stroke={color} fill={`url(#grad-${widget.id})`} strokeWidth={2} />
+        <Area type="monotone" dataKey={widget.fieldY || 'value'} stroke={color} fill={`url(#grad-${widget.id})`} strokeWidth={2} />
       </AreaChart>
     </ResponsiveContainer>
   );
@@ -386,6 +400,7 @@ function AreaViz({ rows, xKey, widget, color }: { rows: any[]; xKey: string; wid
 // ── PIE / DONUT ──
 function PieViz({ rows, xKey, widget, isDonut, onClick }: { rows: any[]; xKey: string; widget: DashboardWidget; isDonut: boolean; onClick: (f: string, v: any) => void }) {
   const total = rows.reduce((sum, r) => sum + (Number(r.value) || 0), 0);
+  const showLabels = rows.length <= 6;
 
   return (
     <ResponsiveContainer width="100%" height="100%">
@@ -394,27 +409,39 @@ function PieViz({ rows, xKey, widget, isDonut, onClick }: { rows: any[]; xKey: s
           data={rows}
           dataKey="value"
           nameKey={xKey}
-          cx="50%" cy="50%"
-          innerRadius={isDonut ? '50%' : 0}
-          outerRadius="78%"
+          cx="50%" cy={rows.length > 6 ? '45%' : '50%'}
+          innerRadius={isDonut ? '45%' : 0}
+          outerRadius={showLabels ? '70%' : '80%'}
           paddingAngle={rows.length > 1 ? 2 : 0}
           cursor="pointer"
           onClick={(entry: any) => onClick(xKey, entry?.[xKey])}
-          label={({ name, percent }: any) =>
-            rows.length <= 8 ? `${String(name).slice(0, 10)} ${Math.round(percent * 100)}%` : undefined
-          }
-          labelLine={rows.length <= 8}
+          label={showLabels ? ({ name, percent }: any) => {
+            const label = String(name);
+            const truncated = label.length > 14 ? label.slice(0, 12) + '…' : label;
+            return `${truncated} ${Math.round(percent * 100)}%`;
+          } : false}
+          labelLine={showLabels}
         >
           {rows.map((_, i) => (
             <Cell key={i} fill={COLORS[i % COLORS.length]} />
           ))}
         </Pie>
         <Tooltip content={<ChartTooltip />} />
-        {rows.length <= 10 && <Legend wrapperStyle={{ fontSize: 11 }} />}
-        {/* Donut center label */}
+        {rows.length <= 12 && (
+          <Legend
+            layout="horizontal"
+            verticalAlign="bottom"
+            align="center"
+            wrapperStyle={{ fontSize: 11, paddingTop: 4 }}
+            formatter={(value: any) => {
+              const s = String(value);
+              return s.length > 18 ? s.slice(0, 16) + '…' : s;
+            }}
+          />
+        )}
         {isDonut && total > 0 && (
-          <text x="50%" y="50%" textAnchor="middle" dominantBaseline="central"
-            style={{ fontSize: 18, fontWeight: 700, fill: 'var(--ws-text)' }}>
+          <text x="50%" y={rows.length > 6 ? '45%' : '50%'} textAnchor="middle" dominantBaseline="central"
+            style={{ fontSize: 20, fontWeight: 700, fill: 'var(--ws-text)' }}>
             {formatNumber(total)}
           </text>
         )}
@@ -425,16 +452,21 @@ function PieViz({ rows, xKey, widget, isDonut, onClick }: { rows: any[]; xKey: s
 
 // ── SCATTER ──
 function ScatterViz({ rows, xKey, widget, color }: { rows: any[]; xKey: string; widget: DashboardWidget; color: string }) {
+  const sizeKey = widget.fieldSize;
+  const yKey = widget.fieldY || 'value';
+
   return (
     <ResponsiveContainer width="100%" height="100%">
       <ScatterChart margin={{ top: 8, right: 8, bottom: 4, left: 0 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--ws-border-subtle, #e1e5ea)" />
         <XAxis dataKey={xKey} tick={{ fontSize: 11, fill: 'var(--ws-text-tertiary)' }} tickLine={false} name={xKey} tickFormatter={formatAxis} />
-        <YAxis dataKey="value" tick={{ fontSize: 11, fill: 'var(--ws-text-tertiary)' }} tickLine={false} axisLine={false} name={widget.fieldY} tickFormatter={formatAxis} width={52} />
+        <YAxis dataKey={yKey} tick={{ fontSize: 11, fill: 'var(--ws-text-tertiary)' }} tickLine={false} axisLine={false} name={widget.fieldY} tickFormatter={formatAxis} width={52} />
+        {sizeKey && <ZAxis dataKey={sizeKey} range={[20, 400]} name={sizeKey} />}
+        {!sizeKey && <ZAxis range={[60, 60]} />}
         <Tooltip content={<ChartTooltip />} cursor={{ strokeDasharray: '3 3' }} />
         <Scatter data={rows} fill={color}>
           {rows.map((_, i) => (
-            <Cell key={i} fill={color} fillOpacity={0.6 + Math.random() * 0.4} />
+            <Cell key={i} fill={color} fillOpacity={0.65} />
           ))}
         </Scatter>
       </ScatterChart>
@@ -502,19 +534,30 @@ const tdStyle: React.CSSProperties = {
 // ── HEATMAP ──
 function HeatmapViz({ rows, xKey, color }: { rows: any[]; xKey: string; color: string }) {
   const maxVal = Math.max(...rows.map(r => Math.abs(Number(r.value) || 0)), 1);
+  const cols = Math.max(3, Math.min(8, Math.ceil(Math.sqrt(rows.length))));
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, width: '100%', height: '100%', padding: 6, alignContent: 'flex-start', overflow: 'auto' }}>
-      {rows.slice(0, 60).map((row, i) => {
+    <div style={{
+      display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 4,
+      width: '100%', height: '100%', padding: 8, alignContent: 'center',
+    }}>
+      {rows.slice(0, 48).map((row, i) => {
         const intensity = Math.abs(Number(row.value) || 0) / maxVal;
+        const label = String(row[xKey] ?? '');
         return (
-          <div key={i} title={`${row[xKey]}: ${formatNumber(row.value, false)}`} style={{
-            flex: '1 0 48px', minHeight: 32, borderRadius: 4, background: color,
-            opacity: 0.12 + intensity * 0.75,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: 10, fontWeight: 600,
-            color: intensity > 0.5 ? '#fff' : 'var(--ws-text-secondary)',
+          <div key={i} title={`${label}: ${formatNumber(row.value, false)}`} style={{
+            borderRadius: 6, background: color,
+            opacity: 0.1 + intensity * 0.8,
+            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+            padding: '6px 4px', minHeight: 40,
+            fontSize: 10, fontWeight: 600, gap: 2,
+            color: intensity > 0.45 ? '#fff' : 'var(--ws-text-secondary)',
           }}>
-            {String(row[xKey] ?? '').slice(0, 8)}
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
+              {label.length > 12 ? label.slice(0, 10) + '…' : label}
+            </span>
+            <span style={{ fontSize: 9, opacity: 0.8, fontFamily: "'SF Mono', monospace" }}>
+              {formatNumber(row.value)}
+            </span>
           </div>
         );
       })}
@@ -525,19 +568,26 @@ function HeatmapViz({ rows, xKey, color }: { rows: any[]; xKey: string; color: s
 // ── FUNNEL ──
 function FunnelViz({ rows, xKey, color }: { rows: any[]; xKey: string; color: string }) {
   const maxVal = Math.max(...rows.map(r => Math.abs(Number(r.value) || 0)), 1);
+  const items = rows.slice(0, 10);
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width: '100%', padding: '8px 12px', alignItems: 'center' }}>
-      {rows.slice(0, 8).map((row, i) => {
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%', height: '100%', padding: '12px 16px', justifyContent: 'center', alignItems: 'center' }}>
+      {items.map((row, i) => {
         const pct = (Math.abs(Number(row.value) || 0) / maxVal) * 100;
+        const opacity = 0.4 + (1 - i / Math.max(items.length, 1)) * 0.5;
+        const ci = COLORS[i % COLORS.length];
         return (
           <div key={i} style={{
-            width: `${Math.max(pct, 20)}%`, height: 30, borderRadius: 4,
-            background: color, opacity: 0.3 + (1 - i / Math.max(rows.length, 1)) * 0.55,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: 11, fontWeight: 600, color: 'var(--ws-text-secondary)', gap: 8,
+            width: `${Math.max(pct, 25)}%`, flex: '1 1 0', minHeight: 28, maxHeight: 48, borderRadius: 6,
+            background: ci, opacity,
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            padding: '0 12px',
+            fontSize: 12, fontWeight: 600, color: '#fff',
+            transition: 'width .3s ease',
           }}>
-            <span>{row[xKey] || ''}</span>
-            <span style={{ opacity: 0.6, fontFamily: "'SF Mono', monospace", fontSize: 10 }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {row[xKey] || ''}
+            </span>
+            <span style={{ fontFamily: "'SF Mono', monospace", fontSize: 11, flexShrink: 0, marginLeft: 8 }}>
               {formatNumber(row.value)}
             </span>
           </div>
@@ -546,6 +596,8 @@ function FunnelViz({ rows, xKey, color }: { rows: any[]; xKey: string; color: st
     </div>
   );
 }
+
+// Map components are lazy-loaded from WidgetMapViz.tsx via dynamic imports at top of file
 
 // ============================================================================
 // PLACEHOLDER STATES

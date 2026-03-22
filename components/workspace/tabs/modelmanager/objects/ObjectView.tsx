@@ -194,7 +194,7 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
     <div className={styles.container}>
       {/* Header */}
       <div className={styles.header}>
-        <div className={styles.headerIcon} style={{ background: objectTypeColor }}>{renderIconByName(objectTypeIcon || 'cube', 18, 'white')}</div>
+        <div className={styles.headerIcon} style={{ background: objectTypeColor }}>{renderIconByName(objectTypeIcon || 'cube', 16, 'white')}</div>
         <div className={styles.headerInfo}><div className={styles.headerName}>{objectName}</div><div className={styles.headerMeta}><span className={styles.headerMetaType}>{objectTypeName}</span><span>·</span><span>{objectId.substring(0, 8)}…</span></div></div>
         <div className={styles.headerActions}>
           <button className={styles.headerBtn} title="Refresh" onClick={() => { loadObject(); loadLinks(); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg></button>

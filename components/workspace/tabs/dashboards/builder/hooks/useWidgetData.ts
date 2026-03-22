@@ -47,6 +47,8 @@ export interface WidgetDataRequest {
   fieldX?: string;
   fieldY?: string;
   fieldColor?: string;
+  fieldSize?: string;
+  fieldTooltip?: string;
   fields?: string[];
   aggregation?: Aggregation;
   filters?: WidgetFilter[];
@@ -80,6 +82,7 @@ function getCacheKey(req: WidgetDataRequest): string {
   return JSON.stringify({
     s: req.sourceId, q: req.datasetQuery, l: req.datasetLanguage,
     x: req.fieldX, y: req.fieldY, c: req.fieldColor,
+    sz: req.fieldSize, tt: req.fieldTooltip,
     a: req.aggregation, f: req.filters, m: req.mode,
     o: req.orderBy, lm: req.limit, p: req.queryParams,
   });
@@ -98,10 +101,18 @@ export function buildWidgetRequest(
   if (!dataset) return null;
   if (widget.type === 'text') return null;
 
-  // Determine mode
-  let mode: 'aggregate' | 'raw' | 'kpi' = 'aggregate';
-  if (widget.type === 'table') mode = 'raw';
-  if (widget.type === 'kpi') mode = 'kpi';
+  // Determine mode — only aggregate when both X+Y are present and aggregation is active
+  const agg = widget.aggregation || 'SUM';
+  let mode: 'aggregate' | 'raw' | 'kpi' = 'raw';
+  if (widget.type === 'kpi') {
+    mode = 'kpi';
+  } else if (widget.type === 'table' || widget.type === 'point_map') {
+    mode = 'raw';
+  } else if (widget.type === 'choropleth' && widget.fieldX && widget.fieldY) {
+    mode = 'aggregate';
+  } else if (widget.fieldX && widget.fieldY && agg !== 'NONE') {
+    mode = 'aggregate';
+  }
 
   // Merge filters
   const filters: WidgetFilter[] = [...globalFilters];
@@ -112,10 +123,12 @@ export function buildWidgetRequest(
     fieldX: widget.fieldX,
     fieldY: widget.fieldY,
     fieldColor: widget.fieldColor,
-    aggregation: (widget.aggregation || 'SUM') as Aggregation,
+    fieldSize: widget.fieldSize,
+    fieldTooltip: widget.fieldTooltip,
+    aggregation: agg as Aggregation,
     filters: filters.length > 0 ? filters : undefined,
     mode,
-    limit: widget.type === 'table' ? 200 : 100,
+    limit: widget.type === 'table' ? 200 : widget.type === 'point_map' ? 1000 : 100,
   };
 
   if (dataset.type === 'query' && dataset.query) {
@@ -209,9 +222,13 @@ export function useWidgetData(request: WidgetDataRequest | null): UseWidgetDataR
     }
     const newKey = getCacheKey(request);
     if (newKey === requestRef.current) return;
-    requestRef.current = newKey;
 
-    const timer = setTimeout(() => fetchData(request), 150);
+    // Set ref INSIDE the timer so that if cleanup cancels it (e.g. StrictMode
+    // double-render), the next effect will correctly re-fire the fetch
+    const timer = setTimeout(() => {
+      requestRef.current = newKey;
+      fetchData(request);
+    }, 150);
     return () => clearTimeout(timer);
   }, [request, fetchData]);
 

@@ -131,20 +131,20 @@
 
 /* Builder canvas */
 .builderCanvas { flex:1; overflow:auto; padding:20px; min-width:0; background:var(--ws-bg); }
-.builderCanvasGrid { display:grid; gap:16px; min-height:100%; }
+.builderCanvasGrid { display:grid; gap:16px; min-height:100%; grid-auto-rows:minmax(260px, auto); }
 
 /* Widget slot */
-.widgetSlot { background:var(--ws-bg-elevated); border:1px solid var(--ws-border-strong); border-radius:6px; overflow:hidden; display:flex; flex-direction:column; min-height:200px; position:relative; transition:border-color .15s; }
+.widgetSlot { background:var(--ws-bg-elevated); border:1px solid var(--ws-border-strong); border-radius:8px; overflow:hidden; display:flex; flex-direction:column; min-height:0; position:relative; transition:border-color .15s, box-shadow .15s; }
 .widgetSlot:hover { border-color:var(--ws-border); }
-.widgetSlotSelected { border-color:#2d72d2; box-shadow:0 0 0 1px #2d72d2; }
+.widgetSlotSelected { border-color:#2d72d2; box-shadow:0 0 0 1px #2d72d2; overflow:visible; }
 .widgetHeader { display:flex; align-items:center; padding:10px 14px; gap:8px; border-bottom:1px solid var(--ws-border-subtle); flex-shrink:0; }
 .widgetTitle { font-size:13px; font-weight:600; color:var(--ws-text); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .widgetHeaderBtn { width:24px; height:24px; border:none; background:none; color:var(--ws-text-quaternary); cursor:pointer; border-radius:3px; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
 .widgetHeaderBtn:hover { background:var(--ws-bg-hover); color:var(--ws-text-secondary); }
-.widgetBody { flex:1; padding:12px 14px; display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative; }
+.widgetBody { flex:1; padding:8px 10px; display:flex; align-items:stretch; justify-content:center; overflow:hidden; position:relative; min-height:180px; }
 
 /* Add widget placeholder */
-.addWidgetSlot { background:var(--ws-bg-elevated); border:2px dashed var(--ws-border); border-radius:6px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; min-height:200px; cursor:pointer; transition:all .15s; padding:24px; }
+.addWidgetSlot { background:var(--ws-bg-elevated); border:2px dashed var(--ws-border); border-radius:8px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; min-height:0; cursor:pointer; transition:all .15s; padding:24px; }
 .addWidgetSlot:hover { border-color:#2d72d2; background:rgba(45,114,210,.03); }
 .addWidgetIcon { width:32px; height:32px; color:var(--ws-text-quaternary); }
 .addWidgetText { font-size:13px; font-weight:500; color:var(--ws-text-tertiary); }

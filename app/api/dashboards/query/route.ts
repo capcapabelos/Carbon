@@ -36,6 +36,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
+import { neo4jQuery } from '@/lib/db/neo4j';
 
 // ============================================================================
 // CONFIG
@@ -245,33 +246,26 @@ async function executeQueryDataset(
   req: QueryRequest,
 ): Promise<{ rows: any[]; error?: string }> {
 
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000');
-
   if (language === 'cypher') {
-    // Cypher → /api/model/twin
+    // Direct Neo4j call — avoids auth issues from internal HTTP fetch
     try {
-      const resp = await fetch(`${baseUrl}/api/model/twin`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, action: 'query', cypher: query }),
-        signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
-      });
-      const data = await resp.json();
-      if (!resp.ok || data.error) return { rows: [], error: data.error || 'Cypher execution failed' };
-
-      const records = data.results || data.records || [];
+      const records = await neo4jQuery(query, { userId }, 'READ');
       let rows = records.map((r: any) => {
         if (r.properties) return r.properties;
         const flat: Record<string, any> = {};
         for (const [k, v] of Object.entries(r)) {
           if (v && typeof v === 'object' && 'properties' in (v as any)) {
             Object.entries((v as any).properties).forEach(([pk, pv]) => { flat[`${k}.${pk}`] = pv; });
-          } else { flat[k] = v; }
+          } else {
+            // Handle Neo4j Integer types
+            flat[k] = (v && typeof v === 'object' && 'low' in (v as any) && 'high' in (v as any))
+              ? (v as any).low
+              : v;
+          }
         }
         return flat;
       });
 
-      // Apply widget aggregation in-memory
       rows = aggregateInMemory(rows, req);
       return { rows };
     } catch (err: any) {
@@ -279,20 +273,81 @@ async function executeQueryDataset(
     }
   }
 
-  // SQL → /api/sql-editor/execute (internal mode)
+  // SQL — resolve and execute directly via Supabase (no internal HTTP)
   try {
-    const resp = await fetch(`${baseUrl}/api/sql-editor/execute`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, query, mode: 'internal', limit: MAX_LIMIT }),
-      signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
+    // Build catalog
+    const { data: dsData } = await supabaseAdmin
+      .from('datasets')
+      .select('id, name, display_name, schema')
+      .eq('user_id', userId)
+      .order('updated_at', { ascending: false })
+      .limit(500);
+
+    if (!dsData?.length) return { rows: [], error: 'No datasets found' };
+
+    const catalog = new Map<string, DatasetSchema>();
+    for (const ds of dsData) {
+      const entry: DatasetSchema = {
+        id: ds.id, name: ds.name,
+        display_name: ds.display_name || ds.name,
+        schema: (ds.schema || []) as any[],
+      };
+      catalog.set(ds.name.toLowerCase(), entry);
+      if (ds.display_name && ds.display_name.toLowerCase() !== ds.name.toLowerCase()) {
+        catalog.set(ds.display_name.toLowerCase(), entry);
+      }
+    }
+
+    // Extract tables and resolve
+    const tablePattern = /(?:FROM|JOIN)\s+"([^"]+)"/gi;
+    const unquotedPattern = /(?:FROM|JOIN)\s+([a-zA-Z_]\w*)/gi;
+    const reserved = new Set(['SELECT','WHERE','ORDER','GROUP','HAVING','LIMIT','OFFSET','UNION','AS','ON','AND','OR','NOT','IN','EXISTS','BETWEEN','LIKE','IS','NULL','JOIN','LEFT','RIGHT','INNER','OUTER','CROSS','FULL','NATURAL']);
+    const tableNames: string[] = [];
+    let m;
+    while ((m = tablePattern.exec(query)) !== null) {
+      const name = m[1].trim();
+      if (name && !tableNames.includes(name)) tableNames.push(name);
+    }
+    while ((m = unquotedPattern.exec(query)) !== null) {
+      const name = m[1].trim();
+      if (!reserved.has(name.toUpperCase()) && !tableNames.includes(name)) tableNames.push(name);
+    }
+
+    if (tableNames.length === 0) return { rows: [], error: 'Could not identify table names in query' };
+
+    // Resolve all tables
+    const resolved: Array<{ userTable: string; dataset: DatasetSchema }> = [];
+    for (const table of tableNames) {
+      const ds = catalog.get(table.toLowerCase());
+      if (!ds) return { rows: [], error: `Table "${table}" not found. Available: ${Array.from(catalog.values()).map(d => d.display_name).slice(0, 15).join(', ')}` };
+      resolved.push({ userTable: table, dataset: ds });
+    }
+
+    // Build CTE query
+    const limit = Math.min(req.limit || DEFAULT_LIMIT, MAX_LIMIT);
+    const ctes = resolved.map(({ userTable, dataset }, idx) => {
+      const colExtracts = dataset.schema.map(col => {
+        const cast = jsonbCast(col.type);
+        return cast
+          ? `(data->>'${col.name}')${cast} AS "${col.name}"`
+          : `data->>'${col.name}' AS "${col.name}"`;
+      });
+      return `"${userTable}" AS (\n  SELECT ${colExtracts.join(', ')}\n  FROM dataset_rows\n  WHERE dataset_id = $${idx + 1}\n)`;
     });
-    const data = await resp.json();
-    if (!data.success) return { rows: [], error: data.error || 'SQL execution failed' };
 
-    let rows = data.data || [];
+    const paramIds = resolved.map(r => r.dataset.id);
+    const withClause = `WITH ${ctes.join(',\n')}`;
 
-    // Apply widget aggregation in-memory if needed
+    // Replace table references in user query and append limit
+    let userSql = query.trim().replace(/;\s*$/, '');
+    if (!/\bLIMIT\b/i.test(userSql)) userSql += ` LIMIT ${limit}`;
+
+    const finalSql = `${withClause}\n${userSql}`;
+    const { rows: resultRows, error: execErr } = await executeSql(finalSql, paramIds);
+
+    if (execErr) return { rows: [], error: execErr };
+
+    let rows = resultRows;
     rows = aggregateInMemory(rows, req);
     return { rows };
   } catch (err: any) {

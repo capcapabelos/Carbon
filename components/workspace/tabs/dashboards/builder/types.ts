@@ -98,7 +98,8 @@ export interface QueryHistoryEntry {
 
 export type WidgetType =
   | 'kpi' | 'bar' | 'line' | 'area' | 'pie' | 'scatter'
-  | 'table' | 'heatmap' | 'funnel' | 'text' | 'donut';
+  | 'table' | 'heatmap' | 'funnel' | 'text' | 'donut'
+  | 'point_map' | 'choropleth';
 
 export interface DashboardWidget {
   id: string;
@@ -112,6 +113,10 @@ export interface DashboardWidget {
   fieldX?: string;
   fieldY?: string;
   fieldColor?: string;
+  fieldSize?: string;           // scatter dot sizing
+  fieldTooltip?: string;        // extra tooltip field
+  fieldLat?: string;            // latitude for map widgets
+  fieldLng?: string;            // longitude for map widgets
   aggregation?: string;
 }
 

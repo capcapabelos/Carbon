@@ -60,7 +60,8 @@ import { clearWidgetDataCache } from './hooks/useWidgetData';
 
 export type WidgetType =
   | 'kpi' | 'bar' | 'line' | 'area' | 'pie' | 'scatter'
-  | 'table' | 'heatmap' | 'funnel' | 'text' | 'donut';
+  | 'table' | 'heatmap' | 'funnel' | 'text' | 'donut'
+  | 'point_map' | 'choropleth';
 
 export interface DashboardWidget {
   id: string;
@@ -74,6 +75,10 @@ export interface DashboardWidget {
   fieldX?: string;
   fieldY?: string;
   fieldColor?: string;
+  fieldSize?: string;
+  fieldTooltip?: string;
+  fieldLat?: string;
+  fieldLng?: string;
   aggregation?: string;
 }
 
@@ -109,8 +114,10 @@ const WIDGET_CATALOG: { type: WidgetType; label: string; desc: string; icon: str
   { type: 'scatter', label: 'Scatter Plot',   desc: 'Correlation analysis',     icon: 'scatter' },
   { type: 'table',   label: 'Data Table',     desc: 'Tabular data view',        icon: 'table' },
   { type: 'heatmap', label: 'Heatmap',        desc: 'Matrix intensity',         icon: 'heatmap' },
-  { type: 'funnel',  label: 'Funnel',         desc: 'Stage progression',        icon: 'funnel' },
-  { type: 'text',    label: 'Rich Text',      desc: 'Markdown / annotation',    icon: 'text' },
+  { type: 'funnel',     label: 'Funnel',          desc: 'Stage progression',        icon: 'funnel' },
+  { type: 'point_map',  label: 'Point Map',       desc: 'Points on a globe',        icon: 'point_map' },
+  { type: 'choropleth', label: 'Choropleth Map',  desc: 'Regions by value',         icon: 'choropleth' },
+  { type: 'text',       label: 'Rich Text',       desc: 'Markdown / annotation',    icon: 'text' },
 ];
 
 // ============================================================================
@@ -132,6 +139,8 @@ function WidgetIcon({ type, size = 18, color }: { type: string; size?: number; c
     case 'table': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><rect x="2" y="2" width="14" height="14" rx="2" /><path d="M2 6h14M2 10h14M7 2v14" /></svg>;
     case 'heatmap': return <svg style={s} viewBox="0 0 18 18" fill="none"><rect x="2" y="2" width="4" height="4" rx="1" fill={c} opacity=".2" /><rect x="7" y="2" width="4" height="4" rx="1" fill={c} opacity=".6" /><rect x="12" y="2" width="4" height="4" rx="1" fill={c} opacity=".9" /><rect x="2" y="7" width="4" height="4" rx="1" fill={c} opacity=".5" /><rect x="7" y="7" width="4" height="4" rx="1" fill={c} opacity=".3" /><rect x="12" y="7" width="4" height="4" rx="1" fill={c} opacity=".7" /><rect x="2" y="12" width="4" height="4" rx="1" fill={c} opacity=".8" /><rect x="7" y="12" width="4" height="4" rx="1" fill={c} opacity=".4" /><rect x="12" y="12" width="4" height="4" rx="1" fill={c} opacity=".1" /></svg>;
     case 'funnel': return <svg style={s} viewBox="0 0 18 18" fill={c} opacity=".6"><path d="M1 3h16l-3 4h-10zM4 8h10l-2 4H6zM6 13h6l-1.5 3h-3z" /></svg>;
+    case 'point_map': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><circle cx="9" cy="7" r="3.5" /><path d="M9 10.5L5.5 16h7z" fill={c} opacity=".3" /><circle cx="4.5" cy="13" r="1" fill={c} opacity=".5" /><circle cx="14" cy="12" r="1" fill={c} opacity=".5" /></svg>;
+    case 'choropleth': return <svg style={s} viewBox="0 0 18 18" fill="none"><path d="M2 4l4-1 4 1 6-1v12l-6 1-4-1-4 1z" stroke={c} strokeWidth="1.3" fill={c} opacity=".1" /><path d="M6 3v12M10 4v12" stroke={c} strokeWidth="1" opacity=".35" /></svg>;
     case 'text': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><path d="M4 4h10M9 4v10M6 14h6" strokeLinecap="round" /></svg>;
     default: return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><rect x="2" y="2" width="14" height="14" rx="2" /></svg>;
   }
@@ -430,6 +439,129 @@ interface DashboardBuilderProps {
 }
 
 // ============================================================================
+// WIDGET SLOT WITH RESIZE HANDLES — Databricks-style
+// ============================================================================
+
+function WidgetSlotWithHandles({
+  widget, isSelected, cols, onSelect, onResize, children,
+}: {
+  widget: DashboardWidget; isSelected: boolean; cols: number;
+  onSelect: () => void; onResize: (w: number, h: number) => void;
+  children: React.ReactNode;
+}) {
+  const slotRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{
+    handle: string; startX: number; startY: number;
+    startW: number; startH: number; cellW: number; cellH: number;
+  } | null>(null);
+
+  const handleMouseDown = useCallback((e: React.MouseEvent, handle: string) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const slot = slotRef.current;
+    if (!slot) return;
+
+    const grid = slot.parentElement;
+    if (!grid) return;
+    const gridRect = grid.getBoundingClientRect();
+    const gap = 16;
+    const cellW = (gridRect.width - gap * (cols - 1)) / cols;
+    const cellH = 260; // matches grid-auto-rows minmax
+
+    dragRef.current = {
+      handle, startX: e.clientX, startY: e.clientY,
+      startW: widget.w, startH: widget.h || 1,
+      cellW, cellH,
+    };
+
+    const onMouseMove = (ev: MouseEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const dx = ev.clientX - d.startX;
+      const dy = ev.clientY - d.startY;
+
+      let newW = d.startW;
+      let newH = d.startH;
+
+      // Horizontal handles
+      if (d.handle.includes('r')) {
+        newW = Math.max(1, Math.min(cols, Math.round(d.startW + dx / (d.cellW + gap))));
+      }
+      if (d.handle.includes('l')) {
+        newW = Math.max(1, Math.min(cols, Math.round(d.startW - dx / (d.cellW + gap))));
+      }
+
+      // Vertical handles
+      if (d.handle.includes('b')) {
+        newH = Math.max(1, Math.round(d.startH + dy / (d.cellH + gap)));
+      }
+      if (d.handle.includes('t')) {
+        newH = Math.max(1, Math.round(d.startH - dy / (d.cellH + gap)));
+      }
+
+      if (newW !== widget.w || newH !== (widget.h || 1)) {
+        onResize(newW, newH);
+      }
+    };
+
+    const onMouseUp = () => {
+      dragRef.current = null;
+      document.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('mouseup', onMouseUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+
+    document.body.style.cursor = handle.length === 1
+      ? (handle === 'l' || handle === 'r' ? 'ew-resize' : 'ns-resize')
+      : (handle === 'tl' || handle === 'br' ? 'nwse-resize' : 'nesw-resize');
+    document.body.style.userSelect = 'none';
+    document.addEventListener('mousemove', onMouseMove);
+    document.addEventListener('mouseup', onMouseUp);
+  }, [widget.w, widget.h, cols, onResize]);
+
+  // Handle positions: 8 points (4 corners + 4 edges)
+  const handles = isSelected ? [
+    { id: 'tl', style: { top: -4, left: -4, cursor: 'nwse-resize' } },
+    { id: 't',  style: { top: -4, left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' } },
+    { id: 'tr', style: { top: -4, right: -4, cursor: 'nesw-resize' } },
+    { id: 'r',  style: { top: '50%', right: -4, transform: 'translateY(-50%)', cursor: 'ew-resize' } },
+    { id: 'br', style: { bottom: -4, right: -4, cursor: 'nwse-resize' } },
+    { id: 'b',  style: { bottom: -4, left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' } },
+    { id: 'bl', style: { bottom: -4, left: -4, cursor: 'nesw-resize' } },
+    { id: 'l',  style: { top: '50%', left: -4, transform: 'translateY(-50%)', cursor: 'ew-resize' } },
+  ] : [];
+
+  return (
+    <div
+      ref={slotRef}
+      className={`${styles.widgetSlot} ${isSelected ? styles.widgetSlotSelected : ''}`}
+      style={{ gridColumn: `span ${Math.min(widget.w, cols)}`, gridRow: `span ${widget.h || 1}` }}
+      onClick={e => { e.stopPropagation(); onSelect(); }}
+    >
+      {children}
+      {/* Resize handles */}
+      {handles.map(h => (
+        <div
+          key={h.id}
+          onMouseDown={e => handleMouseDown(e, h.id)}
+          style={{
+            position: 'absolute',
+            width: 8, height: 8,
+            borderRadius: '50%',
+            background: '#2d72d2',
+            border: '2px solid var(--ws-bg-elevated)',
+            boxShadow: '0 0 0 1px #2d72d2',
+            zIndex: 10,
+            ...h.style,
+          } as React.CSSProperties}
+        />
+      ))}
+    </div>
+  );
+}
+
+// ============================================================================
 // COMPONENT
 // ============================================================================
 
@@ -496,6 +628,39 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
       }))];
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Refresh attached source metadata (icon, color) from the server on mount
+  // so that changes made in Model Manager are reflected in the sidebar
+  useEffect(() => {
+    if (!userId || attachedSources.length === 0) return;
+    const objectTypeSources = attachedSources.filter(s =>
+      s.type === 'object_type' || s.meta?.promotedFrom === 'object_type'
+    );
+    if (objectTypeSources.length === 0) return;
+
+    (async () => {
+      try {
+        const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=object_type`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const freshTypes = new Map<string, { icon: string; color: string }>();
+        for (const ot of (data.items || [])) {
+          freshTypes.set(ot.id, { icon: ot.icon, color: ot.color });
+        }
+
+        let changed = false;
+        const updated = attachedSources.map(src => {
+          const fresh = freshTypes.get(src.id);
+          if (!fresh) return src;
+          if (src.meta?.icon === fresh.icon && src.meta?.color === fresh.color) return src;
+          changed = true;
+          return { ...src, meta: { ...src.meta, icon: fresh.icon, color: fresh.color } };
+        });
+
+        if (changed) setAttachedSources(updated);
+      } catch { /* silent */ }
+    })();
+  }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Save/update a query-based dataset
   // When an object_type source's query runs successfully, promote it to a dataset in the sidebar
@@ -574,16 +739,24 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   }, [dash, getSnapshot]);
 
   const handleSave = useCallback(async () => {
+    // Merge local state into dash to ensure datasets/sources are current
+    const toSave: Dashboard = {
+      ...dash,
+      datasets,
+      attachedSources,
+      updatedAt: new Date().toISOString(),
+    };
     setSaveStatus('saving');
     try {
-      await onSave(dash);
-      lastSavedRef.current = getSnapshot(dash);
+      await onSave(toSave);
+      setDash(toSave);
+      lastSavedRef.current = getSnapshot(toSave);
       setSaveStatus('saved');
       setTimeout(() => setSaveStatus('idle'), 2000);
     } catch {
       setSaveStatus('unsaved');
     }
-  }, [dash, onSave, getSnapshot]);
+  }, [dash, datasets, attachedSources, onSave, getSnapshot]);
 
   // Ctrl+S
   useEffect(() => {
@@ -747,11 +920,13 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   const updateWidget = useCallback((widgetId: string, updates: Partial<DashboardWidget>) => {
     const updated = {
       ...dash,
+      datasets,
+      attachedSources,
       widgets: dash.widgets.map(w => w.id === widgetId ? { ...w, ...updates } : w),
       updatedAt: new Date().toISOString(),
     };
     updateDash(updated);
-  }, [dash, updateDash]);
+  }, [dash, datasets, attachedSources, updateDash]);
 
   // ── Data source attach/detach ──
   const handleAttachSource = useCallback((src: AttachedSource) => {
@@ -773,11 +948,17 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
         })()
       : createRefDataset(src);
 
-    setAttachedSources(prev => [...prev, src]);
-    setDatasets(prev => [...prev, newDs]);
+    const nextSources = [...attachedSources, src];
+    const nextDatasets = [...datasets, newDs];
+    setAttachedSources(nextSources);
+    setDatasets(nextDatasets);
     setSelectedDatasetId(newDs.id);
     setPreviewSourceId(src.id);
-  }, [createRefDataset]);
+
+    queueMicrotask(() => {
+      updateDash({ ...dash, attachedSources: nextSources, datasets: nextDatasets, updatedAt: new Date().toISOString() });
+    });
+  }, [dash, updateDash, attachedSources, datasets, createRefDataset]);
 
   // Batch attach: called from DataSourcePanel onConfirm with all selected sources
   const handleAttachSources = useCallback((sources: AttachedSource[]) => {
@@ -822,13 +1003,25 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
   const handleDetachSource = useCallback((srcId: string) => {
     const nextSources = attachedSources.filter(s => s.id !== srcId);
+    const removedDatasetIds = new Set(datasets.filter(d => d.sourceId === srcId).map(d => d.id));
+    const nextDatasets = datasets.filter(d => d.sourceId !== srcId);
+
     setAttachedSources(nextSources);
+    setDatasets(nextDatasets);
     if (previewSourceId === srcId) setPreviewSourceId(null);
+    if (selectedDatasetId && removedDatasetIds.has(selectedDatasetId)) setSelectedDatasetId(null);
+
+    // Clear widget bindings that pointed to removed datasets
+    const nextWidgets = dash.widgets.map(w =>
+      w.datasetId && removedDatasetIds.has(w.datasetId)
+        ? { ...w, datasetId: undefined, fieldX: undefined, fieldY: undefined, fieldColor: undefined, fieldSize: undefined, fieldTooltip: undefined, fieldLat: undefined, fieldLng: undefined }
+        : w
+    );
 
     queueMicrotask(() => {
-      updateDash({ ...dash, attachedSources: nextSources });
+      updateDash({ ...dash, attachedSources: nextSources, datasets: nextDatasets, widgets: nextWidgets, updatedAt: new Date().toISOString() });
     });
-  }, [dash, previewSourceId, updateDash, attachedSources]);
+  }, [dash, previewSourceId, selectedDatasetId, updateDash, attachedSources, datasets]);
 
   // ── AI generation ──
   const handleAiGenerate = useCallback(async () => {
@@ -1114,11 +1307,13 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                 <>
                   <div className={styles.builderCanvasGrid} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
                     {dash.widgets.map(widget => (
-                      <div
+                      <WidgetSlotWithHandles
                         key={widget.id}
-                        className={`${styles.widgetSlot} ${selectedWidgetId === widget.id ? styles.widgetSlotSelected : ''}`}
-                        style={{ gridColumn: `span ${Math.min(widget.w, cols)}` }}
-                        onClick={e => { e.stopPropagation(); setSelectedWidgetId(widget.id); }}
+                        widget={widget}
+                        isSelected={selectedWidgetId === widget.id}
+                        cols={cols}
+                        onSelect={() => setSelectedWidgetId(widget.id)}
+                        onResize={(w, h) => updateWidget(widget.id, { w, h })}
                       >
                         <div className={styles.widgetHeader}>
                           <WidgetIcon type={widget.type} size={14} color="var(--ws-text-tertiary)" />
@@ -1134,7 +1329,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                             userId={userId}
                           />
                         </div>
-                      </div>
+                      </WidgetSlotWithHandles>
                     ))}
                     <div className={styles.addWidgetSlot} onClick={e => { e.stopPropagation(); setShowWidgetPicker(true); }}>
                       <svg className={styles.addWidgetIcon} viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M16 8v16M8 16h16" /></svg>

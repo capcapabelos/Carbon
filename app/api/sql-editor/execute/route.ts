@@ -69,31 +69,22 @@ interface DatasetCatalogEntry {
  */
 function extractTableNames(sql: string): string[] {
   const tables: string[] = [];
-  // Match FROM and JOIN clauses
-  const pattern = /(?:FROM|JOIN)\s+["']?([a-zA-Z_][\w\s]*?)["']?(?:\s+(?:AS\s+)?[a-zA-Z_]\w*)?(?:\s*(?:WHERE|ON|JOIN|LEFT|RIGHT|INNER|OUTER|CROSS|ORDER|GROUP|HAVING|LIMIT|UNION|;|\)|$))/gi;
+  const reserved = new Set(['SELECT', 'WHERE', 'ORDER', 'GROUP', 'HAVING', 'LIMIT', 'OFFSET', 'UNION', 'INTERSECT', 'EXCEPT', 'AS', 'ON', 'AND', 'OR', 'NOT', 'IN', 'EXISTS', 'BETWEEN', 'LIKE', 'IS', 'NULL', 'TRUE', 'FALSE', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'FULL', 'NATURAL']);
 
+  // Quoted names: FROM "my table" or FROM 'my table'
+  const quoted = /(?:FROM|JOIN)\s+["']([^"']+)["']/gi;
   let match;
-  while ((match = pattern.exec(sql)) !== null) {
-    const name = match[1].trim().replace(/["']/g, '');
-    if (name && !tables.includes(name)) {
-      tables.push(name);
-    }
-  }
-
-  // Simpler fallback: also try direct FROM/JOIN + quoted name
-  const simple = /(?:FROM|JOIN)\s+"([^"]+)"/gi;
-  while ((match = simple.exec(sql)) !== null) {
+  while ((match = quoted.exec(sql)) !== null) {
     const name = match[1].trim();
     if (name && !tables.includes(name)) {
       tables.push(name);
     }
   }
 
-  // Unquoted fallback
+  // Unquoted identifiers: FROM table_name
   const unquoted = /(?:FROM|JOIN)\s+([a-zA-Z_]\w*)/gi;
   while ((match = unquoted.exec(sql)) !== null) {
     const name = match[1].trim();
-    const reserved = new Set(['SELECT', 'WHERE', 'ORDER', 'GROUP', 'HAVING', 'LIMIT', 'OFFSET', 'UNION', 'INTERSECT', 'EXCEPT', 'AS', 'ON', 'AND', 'OR', 'NOT', 'IN', 'EXISTS', 'BETWEEN', 'LIKE', 'IS', 'NULL', 'TRUE', 'FALSE', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'FULL', 'NATURAL']);
     if (!reserved.has(name.toUpperCase()) && !tables.includes(name)) {
       tables.push(name);
     }
