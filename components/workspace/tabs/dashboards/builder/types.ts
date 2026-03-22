@@ -5,6 +5,8 @@
  * Central type file for the hybrid data model:
  *   - DashboardDataset: a named dataset within a dashboard (query-based or reference-based)
  *   - Widget types, filter types, etc.
+ *   - PlanNode for EXPLAIN/PROFILE query plans
+ *   - QueryHistoryEntry for query history tracking
  */
 
 import type { AttachedSource, SourceField } from '../data';
@@ -33,6 +35,9 @@ export interface DashboardDataset {
   queryStatus?: 'idle' | 'running' | 'success' | 'error';
   queryError?: string;
 
+  // ── Query parameters (user-defined $param values) ──
+  queryParams?: Record<string, string>;
+
   // ── Reference-based datasets (attached sources) ──
   sourceId?: string;                     // platform source UUID
   sourceType?: 'dataset' | 'object_type' | 'objects' | 'link_type' | 'knowledge' | 'twin_graph';
@@ -52,6 +57,39 @@ export interface DatasetColumn {
   type: string;                          // 'text' | 'bigint' | 'numeric' | 'boolean' | 'timestamp' | etc.
   displayName?: string;
   role?: 'dimension' | 'measure' | 'temporal';
+}
+
+// ============================================================================
+// EXPLAIN / PROFILE — query plan types
+// ============================================================================
+
+/**
+ * Node in an EXPLAIN/PROFILE plan tree.
+ * Works for both SQL (EXPLAIN ANALYZE) and Cypher (EXPLAIN/PROFILE).
+ */
+export interface PlanNode {
+  operatorType: string;                  // e.g. 'NodeByLabelScan', 'Seq Scan', 'Filter'
+  arguments?: Record<string, any>;       // operator-specific args
+  identifiers?: string[];                // variables in scope
+  dbHits?: number | null;                // Neo4j: db hits (PROFILE only)
+  rows?: number | null;                  // actual rows processed (PROFILE only)
+  estRows?: number | null;               // estimated rows (EXPLAIN)
+  children?: PlanNode[];                 // child operators
+}
+
+// ============================================================================
+// QUERY HISTORY
+// ============================================================================
+
+export interface QueryHistoryEntry {
+  id: string;
+  query: string;
+  language: 'sql' | 'cypher';
+  executedAt: string;                    // ISO timestamp
+  executionTimeMs: number;
+  rowCount: number;
+  status: 'success' | 'error';
+  error?: string;
 }
 
 // ============================================================================

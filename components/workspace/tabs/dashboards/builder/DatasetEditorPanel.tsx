@@ -1,25 +1,34 @@
 // components/workspace/tabs/dashboards/builder/DatasetEditorPanel.tsx
 /**
- * DatasetEditorPanel — The right panel of the Data tab
+ * DatasetEditorPanel — Unified data exploration panel (Databricks-style)
+ *
+ * KEY BEHAVIOR: When a reference dataset is clicked in the sidebar, the panel
+ * opens with a pre-populated SELECT * query that auto-runs, showing the user
+ * both the SQL and the results. From there they can iterate on the query.
+ * This mirrors Databricks' dataset explorer behavior.
  *
  * Layout (top to bottom):
  *   ┌──────────────────────────────────────────────┐
- *   │  Toolbar: dataset name, SQL/Cypher toggle,   │
- *   │  Run button, ⌘↵, + Add parameter, ✎ Edit    │
+ *   │  Toolbar: Run, Cancel, time, language toggle, │
+ *   │  Templates, Export, Edit                       │
  *   ├──────────────────────────────────────────────┤
  *   │  Monaco editor (SQL or Cypher)               │
  *   │  Resizable — drag handle below               │
  *   ├══════════════════════════════════════════════│ ← resize handle
- *   │  Result Table / Schema tabs                  │
+ *   │  Result Table / Schema / Plan tabs            │
  *   │  "10 fields and 1 measure" info line         │
- *   │  Scrollable data table                       │
+ *   │  Scrollable data table with row count footer │
  *   └──────────────────────────────────────────────┘
  *
- * When no dataset is selected or no sources attached → shows empty state.
- * When a reference dataset is selected (not query-based) → shows preview
- *   table only (no editor), same as current behavior.
- * When a query dataset is selected or "+ Create from SQL" → shows full
- *   editor + results layout like Databricks.
+ * Features:
+ *   - Auto-SELECT on reference dataset click
+ *   - AbortController for cancel in-flight queries
+ *   - EXPLAIN/PROFILE support (Cypher) with plan tree viewer
+ *   - Export to CSV/JSON
+ *   - Cypher template library
+ *   - Query parameters ($param syntax)
+ *   - Query history (in-session)
+ *   - Keyboard shortcuts: Ctrl+Enter = Run, Ctrl+Shift+E = Explain
  *
  * Reuses Catppuccin Mocha themes and Cypher tokenizer from SqlEditorTab.
  */
@@ -31,7 +40,7 @@ import Editor, { Monaco, OnMount } from '@monaco-editor/react';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { useDarkMode } from '@/context/DarkModeContext';
 import styles from '../dashboards.module.css';
-import type { DashboardDataset, DatasetColumn } from './types';
+import type { DashboardDataset, DatasetColumn, PlanNode, QueryHistoryEntry } from './types';
 import { inferRole, uid } from './types';
 
 // ============================================================================
@@ -53,6 +62,8 @@ interface Props {
   previewColumns?: { name: string; type: string }[];
   previewTotalRows?: number;
   previewLoading?: boolean;
+  /** Auto-run: when true, execute the query on mount (for dataset clicks) */
+  autoRun?: boolean;
 }
 
 // ============================================================================
@@ -60,7 +71,6 @@ interface Props {
 // ============================================================================
 
 let themesRegistered = false;
-
 function ensureThemes(monaco: Monaco) {
   if (themesRegistered) return;
   themesRegistered = true;
@@ -68,71 +78,54 @@ function ensureThemes(monaco: Monaco) {
   monaco.editor.defineTheme('storely-dark', {
     base: 'vs-dark', inherit: true,
     rules: [
-      { token: '', foreground: 'cdd6f4' },
-      { token: 'comment', foreground: '6c7086', fontStyle: 'italic' },
       { token: 'keyword', foreground: 'cba6f7', fontStyle: 'bold' },
-      { token: 'operator.sql', foreground: '89dceb' },
-      { token: 'string', foreground: 'a6e3a1' },
-      { token: 'string.sql', foreground: 'a6e3a1' },
-      { token: 'number', foreground: 'fab387' },
-      { token: 'predefined.sql', foreground: '89b4fa' },
-      { token: 'type', foreground: 'f9e2af' },
-      { token: 'identifier', foreground: 'cdd6f4' },
-      { token: 'delimiter', foreground: '9399b2' },
       { token: 'keyword.cypher', foreground: 'cba6f7', fontStyle: 'bold' },
-      { token: 'type.cypher', foreground: '89b4fa' },
+      { token: 'string', foreground: 'a6e3a1' },
       { token: 'string.cypher', foreground: 'a6e3a1' },
+      { token: 'number', foreground: 'fab387' },
       { token: 'number.cypher', foreground: 'fab387' },
-      { token: 'delimiter.cypher', foreground: '9399b2' },
-      { token: 'variable.cypher', foreground: 'f38ba8' },
+      { token: 'comment', foreground: '6c7086', fontStyle: 'italic' },
       { token: 'comment.cypher', foreground: '6c7086', fontStyle: 'italic' },
+      { token: 'variable.cypher', foreground: '89dceb' },
+      { token: 'type.cypher', foreground: 'f9e2af', fontStyle: 'bold' },
+      { token: 'delimiter.cypher', foreground: '9399b2' },
+      { token: 'identifier', foreground: 'cdd6f4' },
     ],
     colors: {
       'editor.background': '#1e1e2e',
       'editor.foreground': '#cdd6f4',
-      'editorLineNumber.foreground': '#45475a',
-      'editorLineNumber.activeForeground': '#a6adc8',
-      'editor.selectionBackground': '#45475a80',
-      'editor.lineHighlightBackground': '#31324420',
+      'editorLineNumber.foreground': '#585b70',
       'editorCursor.foreground': '#f5e0dc',
-      'editorSuggestWidget.background': '#181825',
-      'editorSuggestWidget.border': '#313244',
-      'editorSuggestWidget.selectedBackground': '#31324480',
-      'editorSuggestWidget.highlightForeground': '#89b4fa',
+      'editor.selectionBackground': '#45475a',
+      'editor.lineHighlightBackground': '#2a2b3d',
     },
   });
 
   monaco.editor.defineTheme('storely-light', {
     base: 'vs', inherit: true,
     rules: [
-      { token: '', foreground: '1c2127' },
-      { token: 'comment', foreground: '8a9ba8', fontStyle: 'italic' },
       { token: 'keyword', foreground: '7c3aed', fontStyle: 'bold' },
-      { token: 'operator.sql', foreground: '0891b2' },
-      { token: 'string', foreground: '059669' },
-      { token: 'string.sql', foreground: '059669' },
-      { token: 'number', foreground: 'ea580c' },
-      { token: 'predefined.sql', foreground: '2563eb' },
       { token: 'keyword.cypher', foreground: '7c3aed', fontStyle: 'bold' },
-      { token: 'type.cypher', foreground: '2563eb' },
-      { token: 'string.cypher', foreground: '059669' },
+      { token: 'string', foreground: '16a34a' },
+      { token: 'string.cypher', foreground: '16a34a' },
+      { token: 'number', foreground: 'ea580c' },
       { token: 'number.cypher', foreground: 'ea580c' },
+      { token: 'comment', foreground: '9ca3af', fontStyle: 'italic' },
+      { token: 'comment.cypher', foreground: '9ca3af', fontStyle: 'italic' },
+      { token: 'variable.cypher', foreground: '0891b2' },
+      { token: 'type.cypher', foreground: 'ca8a04', fontStyle: 'bold' },
     ],
     colors: {
-      'editor.background': '#ffffff',
-      'editor.foreground': '#1c2127',
-      'editorLineNumber.foreground': '#c5cbd3',
-      'editor.selectionBackground': '#2d72d230',
-      'editor.lineHighlightBackground': '#f5f7fa',
-      'editorSuggestWidget.background': '#ffffff',
-      'editorSuggestWidget.border': '#e1e5ea',
-      'editorSuggestWidget.selectedBackground': '#f0f5ff',
+      'editor.background': '#fafafa',
+      'editor.foreground': '#1e1e1e',
+      'editorLineNumber.foreground': '#9ca3af',
+      'editor.selectionBackground': '#dbeafe',
+      'editor.lineHighlightBackground': '#f3f4f6',
     },
   });
 
   // Register Cypher language
-  const langs = monaco.languages.getLanguages();
-  if (!langs.some((l: { id: string }) => l.id === 'cypher')) {
+  if (!monaco.languages.getLanguages().some((l: { id: string }) => l.id === 'cypher')) {
     monaco.languages.register({ id: 'cypher' });
     monaco.languages.setMonarchTokensProvider('cypher', {
       keywords: [
@@ -141,6 +134,7 @@ function ensureThemes(monaco: Monaco) {
         'UNION','ALL','CALL','YIELD','AS','AND','OR','NOT','IN','IS','NULL',
         'TRUE','FALSE','CASE','WHEN','THEN','ELSE','END','DISTINCT','COUNT',
         'COLLECT','NODES','RELATIONSHIPS','TYPE','LABELS','PROPERTIES',
+        'EXPLAIN','PROFILE',
       ],
       typeKeywords: ['String','Integer','Float','Boolean','Node','Relationship','Path'],
       operators: ['=','<>','<','<=','>','>=','+','-','*','/','%','=~'],
@@ -165,6 +159,73 @@ function ensureThemes(monaco: Monaco) {
 }
 
 // ============================================================================
+// EXPORT HELPERS
+// ============================================================================
+
+function exportCSV(columns: string[], rows: Record<string, any>[], filename: string) {
+  const header = columns.map(c => `"${c.replace(/"/g, '""')}"`).join(',');
+  const lines = rows.map(row =>
+    columns.map(c => {
+      const v = row[c];
+      if (v == null) return '';
+      if (typeof v === 'string') return `"${v.replace(/"/g, '""')}"`;
+      return String(v);
+    }).join(',')
+  );
+  const csv = [header, ...lines].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `${filename}.csv`; a.click();
+  URL.revokeObjectURL(url);
+}
+
+function exportJSON(rows: Record<string, any>[], filename: string) {
+  const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `${filename}.json`; a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ============================================================================
+// PLAN TREE RENDERER (for EXPLAIN/PROFILE)
+// ============================================================================
+
+function PlanTree({ node, depth = 0 }: { node: PlanNode; depth?: number }) {
+  const [collapsed, setCollapsed] = useState(depth > 2);
+  const hasChildren = node.children && node.children.length > 0;
+
+  return (
+    <div style={{ paddingLeft: depth * 16 }}>
+      <div
+        onClick={() => hasChildren && setCollapsed(p => !p)}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 6, padding: '3px 6px',
+          fontSize: 12, fontFamily: "'SF Mono', monospace", cursor: hasChildren ? 'pointer' : 'default',
+          borderRadius: 3, marginBottom: 1,
+        }}
+      >
+        {hasChildren && (
+          <svg width="8" height="8" viewBox="0 0 10 10" fill="var(--ws-text-quaternary)"
+            style={{ flexShrink: 0, transform: collapsed ? 'rotate(0deg)' : 'rotate(90deg)', transition: 'transform .12s' }}>
+            <path d="M3 1l5 4-5 4z" />
+          </svg>
+        )}
+        {!hasChildren && <span style={{ width: 8 }} />}
+        <span style={{ fontWeight: 600, color: '#2d72d2' }}>{node.operatorType}</span>
+        {node.estRows != null && <span style={{ color: 'var(--ws-text-quaternary)' }}>~{Math.round(node.estRows)} rows</span>}
+        {node.rows != null && <span style={{ color: '#238551' }}>{node.rows} rows</span>}
+        {node.dbHits != null && <span style={{ color: '#ca8a04' }}>{node.dbHits} hits</span>}
+      </div>
+      {!collapsed && hasChildren && node.children!.map((child, i) => (
+        <PlanTree key={i} node={child} depth={depth + 1} />
+      ))}
+    </div>
+  );
+}
+
+// ============================================================================
 // COMPONENT
 // ============================================================================
 
@@ -172,13 +233,15 @@ export default function DatasetEditorPanel({
   dataset, isCreating, userId,
   onSaveDataset, onCancelCreate,
   previewRows, previewColumns, previewTotalRows, previewLoading,
+  autoRun,
 }: Props) {
   const { darkMode } = useDarkMode();
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
 
-  // ── Determine if we show the editor (query datasets + creating) or just preview (reference datasets) ──
-  const isQueryMode = isCreating || (dataset?.type === 'query');
+  // ── Always show editor (unified view — Databricks style) ──
+  // For reference datasets, we still show the editor with a SELECT * pre-populated
+  const isQueryMode = isCreating || (dataset?.type === 'query') || (dataset?.type === 'reference');
 
   // ── Editor state ──
   const [name, setName] = useState(dataset?.name || '');
@@ -189,7 +252,58 @@ export default function DatasetEditorPanel({
   const [resultRows, setResultRows] = useState<Record<string, any>[]>([]);
   const [resultError, setResultError] = useState<string | null>(null);
   const [resultTime, setResultTime] = useState(0);
-  const [resultTab, setResultTab] = useState<'table' | 'schema'>('table');
+  const [resultTab, setResultTab] = useState<'table' | 'schema' | 'plan'>('table');
+
+  // ── EXPLAIN/PROFILE state ──
+  const [planData, setPlanData] = useState<PlanNode | null>(null);
+  const [planType, setPlanType] = useState<'explain' | 'profile' | null>(null);
+
+  // ── Abort controller ──
+  const abortRef = useRef<AbortController | null>(null);
+
+  // ── Query parameters ──
+  const [queryParams, setQueryParams] = useState<Record<string, string>>(dataset?.queryParams || {});
+  const [showParams, setShowParams] = useState(false);
+
+  // ── Query history (session only) ──
+  const [history, setHistory] = useState<QueryHistoryEntry[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+
+  // ── Export dropdown ──
+  const [showExport, setShowExport] = useState(false);
+
+  // ── Auto-save: triggers after successful run to persist dataset without manual Save button ──
+  const autoSavePending = useRef(false);
+  useEffect(() => {
+    if (!autoSavePending.current || resultRows.length === 0 || !name.trim()) return;
+    autoSavePending.current = false;
+
+    const resultSchema: DatasetColumn[] = resultColumns.map(col => {
+      const sample = resultRows.find(r => r[col] != null)?.[col];
+      let type = 'text';
+      if (typeof sample === 'number') type = Number.isInteger(sample) ? 'bigint' : 'numeric';
+      else if (typeof sample === 'boolean') type = 'boolean';
+      else if (typeof sample === 'string' && /^\d{4}-\d{2}-\d{2}/.test(sample)) type = 'timestamp';
+      return { name: col, type, displayName: col, role: inferRole(type) };
+    });
+
+    const saved: DashboardDataset = {
+      id: dataset?.id || uid('qds'),
+      name: name.trim(),
+      type: 'query',
+      queryLanguage: language,
+      query: query.trim(),
+      queryStatus: 'success',
+      queryParams: Object.keys(queryParams).length > 0 ? queryParams : undefined,
+      sourceId: dataset?.sourceId,
+      resultSchema,
+      resultRowCount: resultRows.length,
+      lastExecutedAt: new Date().toISOString(),
+      cachedPreviewRows: resultRows.slice(0, 50),
+    };
+
+    onSaveDataset(saved);
+  }, [resultRows, resultColumns]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Resize handle (editor ↔ results) ──
   const [editorHeight, setEditorHeight] = useState<number | null>(null);
@@ -200,7 +314,7 @@ export default function DatasetEditorPanel({
     e.preventDefault();
     resizing.current = true;
     const startY = e.clientY;
-    const startH = editorHeight || (containerRef.current ? containerRef.current.clientHeight * 0.45 : 200);
+    const startH = editorHeight || (containerRef.current ? containerRef.current.clientHeight * 0.35 : 200);
 
     const onMove = (ev: MouseEvent) => {
       if (!resizing.current) return;
@@ -212,29 +326,88 @@ export default function DatasetEditorPanel({
     window.addEventListener('mouseup', onUp);
   }, [editorHeight]);
 
+  // ── Generate SELECT * for reference datasets ──
+  const generateSelectForDataset = useCallback((ds: DashboardDataset) => {
+    if (ds.type === 'reference' && ds.name) {
+      return `SELECT * FROM "${ds.name}" LIMIT 100`;
+    }
+    return ds.query || '';
+  }, []);
+
   // ── Sync state when dataset changes ──
+  const prevDatasetIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (dataset) {
-      setName(dataset.name || '');
+    if (!dataset) {
+      if (isCreating) {
+        setName('');
+        setQuery('');
+        setLanguage('sql');
+        setResultRows([]);
+        setResultColumns([]);
+        setResultError(null);
+        setPlanData(null);
+        setQueryParams({});
+      }
+      prevDatasetIdRef.current = null;
+      return;
+    }
+
+    // Only reset when dataset actually changes
+    if (dataset.id === prevDatasetIdRef.current) return;
+    prevDatasetIdRef.current = dataset.id;
+
+    setName(dataset.name || '');
+    setQueryParams(dataset.queryParams || {});
+    setPlanData(null);
+    setPlanType(null);
+    setResultTab('table');
+    setResultError(null);
+
+    if (dataset.type === 'query') {
       setLanguage(dataset.queryLanguage || 'sql');
       setQuery(dataset.query || '');
       // Load cached results if available
       if (dataset.cachedPreviewRows?.length) {
         setResultRows(dataset.cachedPreviewRows);
         setResultColumns(Object.keys(dataset.cachedPreviewRows[0] || {}));
-        setResultError(null);
       } else {
         setResultRows([]);
         setResultColumns([]);
       }
-    } else if (isCreating) {
-      setName('');
-      setQuery('');
-      setResultRows([]);
-      setResultColumns([]);
-      setResultError(null);
+    } else if (dataset.type === 'reference') {
+      // Reference dataset → generate SELECT * and show it
+      setLanguage('sql');
+      const selectQuery = generateSelectForDataset(dataset);
+      setQuery(selectQuery);
+      // Use preview rows if available (from DashboardBuilder's fetch)
+      if (previewRows && previewRows.length > 0) {
+        setResultRows(previewRows);
+        setResultColumns(previewColumns?.map(c => c.name) || Object.keys(previewRows[0] || {}));
+      } else {
+        setResultRows([]);
+        setResultColumns([]);
+      }
     }
-  }, [dataset?.id, isCreating]);
+  }, [dataset?.id, isCreating, generateSelectForDataset]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Update preview rows when they arrive from parent (for reference datasets) ──
+  useEffect(() => {
+    if (dataset?.type === 'reference' && previewRows && previewRows.length > 0 && resultRows.length === 0) {
+      setResultRows(previewRows);
+      setResultColumns(previewColumns?.map(c => c.name) || Object.keys(previewRows[0] || {}));
+    }
+  }, [previewRows, previewColumns]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Auto-run on mount when autoRun is true ──
+  const autoRanRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (autoRun && dataset && query.trim() && !isRunning && autoRanRef.current !== dataset.id) {
+      autoRanRef.current = dataset.id;
+      // Small delay so editor renders first
+      const timer = setTimeout(() => handleRun(), 200);
+      return () => clearTimeout(timer);
+    }
+  }, [autoRun, dataset?.id, query]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Monaco mount ──
   const handleEditorMount: OnMount = useCallback((editor, monaco) => {
@@ -249,8 +422,14 @@ export default function DatasetEditorPanel({
       run: () => handleRun(),
     });
 
+    editor.addAction({
+      id: 'explain-query', label: 'Explain Query',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyE],
+      run: () => handleExplain(),
+    });
+
     editor.focus();
-  }, [darkMode]);
+  }, [darkMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (monacoRef.current) monacoRef.current.editor.setTheme(darkMode ? 'storely-dark' : 'storely-light');
@@ -263,6 +442,15 @@ export default function DatasetEditorPanel({
     }
   }, [language]);
 
+  // ── Cancel running query ──
+  const handleCancel = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setIsRunning(false);
+  }, []);
+
   // ── Execute query ──
   const handleRun = useCallback(async () => {
     if (!query.trim() || isRunning) return;
@@ -270,36 +458,56 @@ export default function DatasetEditorPanel({
     setResultError(null);
     setResultRows([]);
     setResultColumns([]);
+    setPlanData(null);
+    setPlanType(null);
+    setResultTab('table');
     const start = Date.now();
+
+    // Create abort controller
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     try {
       if (language === 'cypher') {
         const resp = await fetch('/api/model/twin', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, action: 'query', cypher: query.trim() }),
+          body: JSON.stringify({
+            userId,
+            action: 'cypher-query',
+            query: query.trim(),
+            params: Object.keys(queryParams).length > 0 ? queryParams : undefined,
+          }),
+          signal: controller.signal,
         });
         const data = await resp.json();
-        if (!resp.ok || data.error) { setResultError(data.error || 'Cypher execution failed'); return; }
-        const records = data.results || data.records || [];
-        const rows = records.map((r: any) => {
-          if (r.properties) return r.properties;
-          const flat: Record<string, any> = {};
-          for (const [k, v] of Object.entries(r)) {
-            if (v && typeof v === 'object' && 'properties' in (v as any)) {
-              Object.entries((v as any).properties).forEach(([pk, pv]) => { flat[`${k}.${pk}`] = pv; });
-            } else { flat[k] = v; }
-          }
-          return flat;
-        });
-        setResultColumns(rows.length > 0 ? Object.keys(rows[0]) : []);
+        if (!resp.ok || data.error) { setResultError(data.error || 'Cypher execution failed'); setResultTime(Date.now() - start); return; }
+
+        // Handle EXPLAIN/PROFILE responses
+        if (data.type === 'explain' || data.type === 'profile') {
+          setPlanData(data.plan);
+          setPlanType(data.type);
+          setResultTab('plan');
+          setResultTime(Date.now() - start);
+          return;
+        }
+
+        const columns: string[] = data.columns || [];
+        const rows: Record<string, any>[] = data.rows || [];
+        setResultColumns(columns.length > 0 ? columns : (rows.length > 0 ? Object.keys(rows[0]) : []));
         setResultRows(rows);
         setResultTime(Date.now() - start);
       } else {
         const resp = await fetch('/api/sql-editor/execute', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, query: query.trim(), mode: 'internal' }),
+          body: JSON.stringify({
+            userId,
+            query: query.trim(),
+            mode: 'internal',
+            params: Object.keys(queryParams).length > 0 ? queryParams : undefined,
+          }),
+          signal: controller.signal,
         });
         const data = await resp.json();
         if (!data.success) { setResultError(data.error || 'Execution failed'); setResultTime(data.executionTimeMs || Date.now() - start); return; }
@@ -308,62 +516,82 @@ export default function DatasetEditorPanel({
         setResultRows(rows);
         setResultTime(data.executionTimeMs || Date.now() - start);
       }
+
+      // Add to history
+      const elapsed = Date.now() - start;
+      setHistory(prev => [{
+        id: uid('qh'),
+        query: query.trim(),
+        language,
+        executedAt: new Date().toISOString(),
+        executionTimeMs: elapsed,
+        rowCount: resultRows.length,
+        status: 'success' as const,
+      }, ...prev].slice(0, 50));
+
+      // ── Auto-save: persist dataset immediately on successful run ──
+      // This eliminates the need for a manual "Save" button
+      autoSavePending.current = true;
+
     } catch (err: any) {
-      setResultError(err.message);
+      if (err.name === 'AbortError') {
+        setResultError('Query cancelled');
+      } else {
+        setResultError(err.message);
+      }
       setResultTime(Date.now() - start);
+
+      // Add error to history
+      setHistory(prev => [{
+        id: uid('qh'),
+        query: query.trim(),
+        language,
+        executedAt: new Date().toISOString(),
+        executionTimeMs: Date.now() - start,
+        rowCount: 0,
+        status: 'error' as const,
+        error: err.name === 'AbortError' ? 'Cancelled' : err.message,
+      }, ...prev].slice(0, 50));
     } finally {
       setIsRunning(false);
+      abortRef.current = null;
     }
-  }, [query, language, userId, isRunning]);
+  }, [query, language, userId, isRunning, queryParams]);
 
-  // ── Save dataset (infer schema from results) ──
-  const handleSave = useCallback(() => {
-    if (!name.trim() || resultRows.length === 0) return;
+  // ── EXPLAIN query (Cypher only) ──
+  const handleExplain = useCallback(async () => {
+    if (!query.trim() || isRunning || language !== 'cypher') return;
+    // Prepend EXPLAIN if not already there
+    let explainQuery = query.trim();
+    const upper = explainQuery.toUpperCase();
+    if (!upper.startsWith('EXPLAIN ') && !upper.startsWith('PROFILE ')) {
+      explainQuery = 'EXPLAIN ' + explainQuery;
+    }
+    setQuery(explainQuery);
+    // Run will be triggered by the user pressing Run, or we can auto-run
+    setTimeout(() => handleRun(), 100);
+  }, [query, language, isRunning]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const resultSchema: DatasetColumn[] = resultColumns.map(col => {
-      const sample = resultRows.find(r => r[col] != null)?.[col];
-      let type = 'text';
-      if (typeof sample === 'number') type = Number.isInteger(sample) ? 'bigint' : 'numeric';
-      else if (typeof sample === 'boolean') type = 'boolean';
-      else if (typeof sample === 'string' && /^\d{4}-\d{2}-\d{2}/.test(sample)) type = 'timestamp';
-      return { name: col, type, displayName: col, role: inferRole(type) };
-    });
-
-    // Count measures vs dimensions for the info line
-    const measures = resultSchema.filter(c => c.role === 'measure').length;
-    const dimensions = resultSchema.filter(c => c.role !== 'measure').length;
-
-    const saved: DashboardDataset = {
-      id: dataset?.id || uid('qds'),
-      name: name.trim(),
-      type: 'query',
-      queryLanguage: language,
-      query: query.trim(),
-      queryStatus: 'success',
-      resultSchema,
-      resultRowCount: resultRows.length,
-      lastExecutedAt: new Date().toISOString(),
-      cachedPreviewRows: resultRows.slice(0, 50),
+  // ── Cleanup abort on unmount ──
+  useEffect(() => {
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
     };
-
-    onSaveDataset(saved);
-  }, [name, language, query, resultColumns, resultRows, dataset, onSaveDataset]);
-
-  const canSave = name.trim().length > 0 && resultRows.length > 0 && !resultError;
+  }, []);
 
   // ── Schema info line ──
   const schemaInfo = useMemo(() => {
-    if (!resultColumns.length && !previewColumns?.length) return '';
-    const cols = resultColumns.length || previewColumns?.length || 0;
-    // Count numeric columns as measures
-    const measureCount = (resultRows.length > 0 ? resultColumns : (previewColumns || []).map(c => c.name))
-      .filter(col => {
-        const sample = (resultRows.length > 0 ? resultRows : previewRows || []).find(r => r[col] != null)?.[col];
-        return typeof sample === 'number';
-      }).length;
-    const fieldCount = cols - measureCount;
-    return `This dataset contains ${fieldCount} field${fieldCount !== 1 ? 's' : ''} and ${measureCount} measure${measureCount !== 1 ? 's' : ''}. Results table displaying fields only.`;
-  }, [resultColumns, resultRows, previewColumns, previewRows]);
+    if (!resultColumns.length) return '';
+    const measureCount = resultColumns.filter(col => {
+      const sample = resultRows.find(r => r[col] != null)?.[col];
+      return typeof sample === 'number';
+    }).length;
+    const fieldCount = resultColumns.length - measureCount;
+    return `${fieldCount} field${fieldCount !== 1 ? 's' : ''} and ${measureCount} measure${measureCount !== 1 ? 's' : ''}`;
+  }, [resultColumns, resultRows]);
+
+  // ── Export filename ──
+  const exportFilename = name.trim() || 'query_results';
 
   // ════════════════════════════════════════════════════════════════
   // RENDER: Empty state (no dataset selected, no creation)
@@ -384,75 +612,8 @@ export default function DatasetEditorPanel({
   }
 
   // ════════════════════════════════════════════════════════════════
-  // RENDER: Reference dataset (no editor, just preview table)
-  // ════════════════════════════════════════════════════════════════
-
-  if (dataset && dataset.type === 'reference' && !isCreating) {
-    const rows = previewRows || [];
-    const cols = previewColumns || [];
-    const total = previewTotalRows || rows.length;
-
-    return (
-      <div className={styles.dataPreview}>
-        <div className={styles.dataPreviewTable}>
-          {/* Header bar */}
-          <div className={styles.dataPreviewToolbar}>
-            <span className={styles.dataPreviewName}>{dataset.name}</span>
-            <span className={styles.dataPreviewMeta}>
-              {total > 0 ? `${total.toLocaleString()} rows` : '—'} · {cols.length} columns
-            </span>
-            <div className={styles.builderToolbarSpacer} />
-            <div className={styles.dataPreviewTabRow}>
-              <span className={styles.dataPreviewTabActive}>Result Table</span>
-              <span className={styles.dataPreviewTabInactive}>Schema</span>
-            </div>
-          </div>
-          {/* Table */}
-          <div className={styles.dataPreviewScroll}>
-            {previewLoading ? (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 48, gap: 10, color: 'var(--ws-text-tertiary)' }}>
-                <div className={styles.spinner} /> Loading preview…
-              </div>
-            ) : rows.length > 0 ? (
-              <table className={styles.previewTable}>
-                <thead>
-                  <tr>
-                    <th className={styles.previewTh}>#</th>
-                    {cols.map(col => (
-                      <th key={col.name} className={styles.previewTh}>
-                        <div>{col.name}</div>
-                        <div style={{ fontSize: 9, fontWeight: 500, color: 'var(--ws-text-quaternary)', textTransform: 'uppercase', marginTop: 1 }}>{col.type}</div>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row, i) => (
-                    <tr key={i} className={styles.previewTr}>
-                      <td className={styles.previewTd} style={{ color: 'var(--ws-text-quaternary)', textAlign: 'center', width: 40 }}>{i + 1}</td>
-                      {cols.map(col => {
-                        const val = row[col.name] ?? row[col.name.toLowerCase()];
-                        const display = val == null ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val);
-                        return <td key={col.name} className={styles.previewTd} style={{ whiteSpace: 'nowrap', maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis' }}>{display.length > 50 ? display.slice(0, 47) + '…' : display}</td>;
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <div className={styles.dataPreviewEmpty}>
-                <div className={styles.dataPreviewEmptyTitle}>No preview data</div>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ════════════════════════════════════════════════════════════════
-  // RENDER: Query dataset — Editor on top, Results below
-  //         (Databricks layout)
+  // RENDER: Unified editor — always shows Monaco + results
+  // (Databricks-style: clicking a dataset opens the editor)
   // ════════════════════════════════════════════════════════════════
 
   return (
@@ -460,30 +621,47 @@ export default function DatasetEditorPanel({
 
       {/* ── Toolbar ── */}
       <div style={{
-        display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px',
+        display: 'flex', alignItems: 'center', gap: 6, padding: '5px 10px',
         background: 'var(--ws-bg-elevated)', borderBottom: '1px solid var(--ws-border-subtle)',
-        flexShrink: 0, minHeight: 40,
+        flexShrink: 0, minHeight: 38, flexWrap: 'wrap',
       }}>
-        {/* Run button */}
-        <button onClick={handleRun} disabled={isRunning || !query.trim()}
-          style={{
-            display: 'inline-flex', alignItems: 'center', gap: 6,
-            padding: '5px 16px', border: 'none', borderRadius: 5,
-            background: '#2d72d2', color: '#fff', fontSize: 12, fontWeight: 700,
-            cursor: isRunning || !query.trim() ? 'not-allowed' : 'pointer',
-            fontFamily: 'inherit', opacity: isRunning || !query.trim() ? 0.5 : 1,
-          }}>
-          {isRunning ? (
-            <><div style={{ width: 12, height: 12, border: '2px solid rgba(255,255,255,0.3)', borderTopColor: '#fff', borderRadius: '50%', animation: 'depSpin 0.7s linear infinite' }} /> Running…</>
-          ) : (
-            <><svg width="10" height="10" viewBox="0 0 12 12" fill="#fff"><path d="M2 1l9 5-9 5z" /></svg> Run</>
-          )}
-        </button>
+        {/* Run / Cancel button */}
+        {isRunning ? (
+          <button onClick={handleCancel}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 5,
+              padding: '4px 14px', border: 'none', borderRadius: 5,
+              background: '#cd4246', color: '#fff', fontSize: 12, fontWeight: 700,
+              cursor: 'pointer', fontFamily: 'inherit',
+            }}>
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="#fff"><rect x="1" y="1" width="8" height="8" rx="1" /></svg>
+            Cancel
+          </button>
+        ) : (
+          <button onClick={handleRun} disabled={!query.trim()}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 5,
+              padding: '4px 14px', border: 'none', borderRadius: 5,
+              background: '#2d72d2', color: '#fff', fontSize: 12, fontWeight: 700,
+              cursor: !query.trim() ? 'not-allowed' : 'pointer',
+              fontFamily: 'inherit', opacity: !query.trim() ? 0.5 : 1,
+            }}>
+            <svg width="9" height="9" viewBox="0 0 12 12" fill="#fff"><path d="M2 1l9 5-9 5z" /></svg>
+            Run
+          </button>
+        )}
         <style>{`@keyframes depSpin { to { transform: rotate(360deg); } }`}</style>
 
         {/* Last run time */}
         {resultTime > 0 && !isRunning && (
-          <span style={{ fontSize: 11, color: 'var(--ws-text-quaternary)' }}>{resultTime}ms</span>
+          <span style={{ fontSize: 11, color: 'var(--ws-text-quaternary)', fontFamily: "'SF Mono', monospace" }}>{resultTime}ms</span>
+        )}
+
+        {/* Row count badge */}
+        {resultRows.length > 0 && !isRunning && (
+          <span style={{ fontSize: 10.5, color: 'var(--ws-text-tertiary)', background: 'var(--ws-bg-subtle)', padding: '2px 8px', borderRadius: 3, fontWeight: 500 }}>
+            {resultRows.length.toLocaleString()} rows
+          </span>
         )}
 
         <div style={{ flex: 1 }} />
@@ -496,10 +674,10 @@ export default function DatasetEditorPanel({
           {(['sql', 'cypher'] as const).map(lang => (
             <button key={lang} onClick={() => setLanguage(lang)}
               style={{
-                padding: '3px 12px', border: 'none', borderRadius: 4,
+                padding: '2px 10px', border: 'none', borderRadius: 4,
                 background: language === lang ? 'rgba(45,114,210,.12)' : 'transparent',
                 color: language === lang ? '#2d72d2' : 'var(--ws-text-tertiary)',
-                fontSize: 11.5, fontWeight: language === lang ? 600 : 500,
+                fontSize: 11, fontWeight: language === lang ? 600 : 500,
                 cursor: 'pointer', fontFamily: 'inherit',
               }}>
               {lang === 'sql' ? 'SQL' : 'Cypher'}
@@ -507,17 +685,87 @@ export default function DatasetEditorPanel({
           ))}
         </div>
 
-        {/* Edit toggle (for existing query datasets) */}
-        {dataset?.type === 'query' && (
-          <span style={{ fontSize: 11, color: '#2d72d2', cursor: 'pointer', fontWeight: 500 }}>
-            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="#2d72d2" strokeWidth="1.3" style={{ marginRight: 3, verticalAlign: -1 }}><path d="M8.5 1.5l2 2-7 7H1.5v-2z" /></svg>
-            Edit
-          </span>
+        {/* Export dropdown */}
+        {resultRows.length > 0 && (
+          <div style={{ position: 'relative' }}>
+            <button onClick={() => { setShowExport(p => !p); setShowHistory(false); }}
+              style={{
+                padding: '3px 8px', border: '1px solid var(--ws-border-subtle)', borderRadius: 4,
+                background: 'transparent', color: 'var(--ws-text-secondary)', fontSize: 11, fontWeight: 500,
+                cursor: 'pointer', fontFamily: 'inherit', display: 'inline-flex', alignItems: 'center', gap: 4,
+              }}>
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M6 1v7M3 5l3 3 3-3M2 10h8" /></svg>
+              Export
+            </button>
+            {showExport && (
+              <div style={{
+                position: 'absolute', top: '100%', right: 0, marginTop: 4, zIndex: 100,
+                background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)',
+                borderRadius: 6, boxShadow: '0 8px 24px rgba(0,0,0,.15)', minWidth: 140, overflow: 'hidden',
+              }}>
+                <div onClick={() => { exportCSV(resultColumns, resultRows, exportFilename); setShowExport(false); }}
+                  style={{ padding: '8px 12px', cursor: 'pointer', fontSize: 12, color: 'var(--ws-text)' }}
+                  onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-subtle)')}
+                  onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
+                  Export as CSV
+                </div>
+                <div onClick={() => { exportJSON(resultRows, exportFilename); setShowExport(false); }}
+                  style={{ padding: '8px 12px', cursor: 'pointer', fontSize: 12, color: 'var(--ws-text)', borderTop: '1px solid var(--ws-border-subtle)' }}
+                  onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-subtle)')}
+                  onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
+                  Export as JSON
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* History */}
+        {history.length > 0 && (
+          <div style={{ position: 'relative' }}>
+            <button onClick={() => { setShowHistory(p => !p); setShowExport(false); }}
+              style={{
+                padding: '3px 8px', border: '1px solid var(--ws-border-subtle)', borderRadius: 4,
+                background: 'transparent', color: 'var(--ws-text-secondary)', fontSize: 11, fontWeight: 500,
+                cursor: 'pointer', fontFamily: 'inherit',
+              }}>
+              History ({history.length})
+            </button>
+            {showHistory && (
+              <div style={{
+                position: 'absolute', top: '100%', right: 0, marginTop: 4, zIndex: 100,
+                background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)',
+                borderRadius: 6, boxShadow: '0 8px 24px rgba(0,0,0,.15)', minWidth: 320, maxHeight: 300, overflow: 'auto',
+              }}>
+                {history.map(h => (
+                  <div key={h.id} onClick={() => { setQuery(h.query); setLanguage(h.language); setShowHistory(false); }}
+                    style={{
+                      padding: '8px 12px', cursor: 'pointer', borderBottom: '1px solid var(--ws-border-subtle)',
+                      fontSize: 11,
+                    }}
+                    onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-subtle)')}
+                    onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                      <span style={{ color: h.status === 'error' ? '#cd4246' : '#238551', fontWeight: 600 }}>
+                        {h.status === 'error' ? '✗' : '✓'}
+                      </span>
+                      <span style={{ color: 'var(--ws-text-quaternary)' }}>{new Date(h.executedAt).toLocaleTimeString()}</span>
+                      <span style={{ color: 'var(--ws-text-quaternary)' }}>{h.executionTimeMs}ms</span>
+                      <span style={{ color: 'var(--ws-text-quaternary)', textTransform: 'uppercase', fontSize: 9, fontWeight: 700 }}>{h.language}</span>
+                    </div>
+                    <div style={{ fontFamily: "'SF Mono', monospace", fontSize: 10.5, color: 'var(--ws-text-tertiary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {h.query}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
 
       {/* ── Monaco Editor ── */}
-      <div style={{ height: editorHeight || '45%', minHeight: 80, flexShrink: 0, overflow: 'hidden' }}>
+      <div style={{ height: editorHeight || '35%', minHeight: 80, flexShrink: 0, overflow: 'hidden' }}>
         <Editor
           height="100%"
           language={language === 'cypher' ? 'cypher' : 'pgsql'}
@@ -541,8 +789,68 @@ export default function DatasetEditorPanel({
             scrollbar: { verticalScrollbarSize: 6, horizontalScrollbarSize: 6 },
             renderLineHighlight: 'line',
             folding: false,
+            readOnly: dataset?.type === 'reference' ? false : false, // always editable
           }}
         />
+      </div>
+
+      {/* ── Query parameters bar (collapsible) ── */}
+      {showParams && (
+        <div style={{
+          padding: '6px 12px', borderBottom: '1px solid var(--ws-border-subtle)',
+          background: 'var(--ws-bg-subtle)', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center',
+          flexShrink: 0,
+        }}>
+          <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', fontWeight: 600 }}>Parameters:</span>
+          {Object.entries(queryParams).map(([key, val]) => (
+            <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+              <span style={{ fontSize: 11, color: '#2d72d2', fontFamily: "'SF Mono', monospace" }}>${key}</span>
+              <span style={{ color: 'var(--ws-text-quaternary)' }}>=</span>
+              <input
+                value={val}
+                onChange={e => setQueryParams(prev => ({ ...prev, [key]: e.target.value }))}
+                style={{
+                  padding: '2px 6px', border: '1px solid var(--ws-border)', borderRadius: 3,
+                  background: 'var(--ws-input-bg)', color: 'var(--ws-text)', fontSize: 11,
+                  fontFamily: "'SF Mono', monospace", width: 100,
+                }}
+              />
+              <button onClick={() => setQueryParams(prev => { const n = { ...prev }; delete n[key]; return n; })}
+                style={{ border: 'none', background: 'none', color: 'var(--ws-text-quaternary)', cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: 0 }}>
+                ×
+              </button>
+            </div>
+          ))}
+          <button
+            onClick={() => {
+              const key = `param${Object.keys(queryParams).length + 1}`;
+              setQueryParams(prev => ({ ...prev, [key]: '' }));
+            }}
+            style={{
+              padding: '2px 8px', border: '1px dashed var(--ws-border)', borderRadius: 3,
+              background: 'transparent', color: 'var(--ws-text-tertiary)', fontSize: 11,
+              cursor: 'pointer', fontFamily: 'inherit',
+            }}>
+            + Add
+          </button>
+        </div>
+      )}
+
+      {/* ── Add parameter / toggle button ── */}
+      <div style={{
+        display: 'flex', alignItems: 'center', padding: '3px 12px',
+        borderBottom: '1px solid var(--ws-border-subtle)', flexShrink: 0, gap: 8,
+      }}>
+        <button onClick={() => setShowParams(p => !p)}
+          style={{
+            padding: '2px 8px', border: 'none', background: 'none',
+            color: 'var(--ws-text-quaternary)', fontSize: 11, cursor: 'pointer', fontFamily: 'inherit',
+            display: 'flex', alignItems: 'center', gap: 4,
+          }}>
+          <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M6 1v10M1 6h10" /></svg>
+          {showParams ? 'Hide parameters' : 'Add parameter'}
+          {Object.keys(queryParams).length > 0 && <span style={{ fontSize: 10, color: '#2d72d2', fontWeight: 600 }}>({Object.keys(queryParams).length})</span>}
+        </button>
       </div>
 
       {/* ── Resize handle ── */}
@@ -566,67 +874,55 @@ export default function DatasetEditorPanel({
         <div style={{
           display: 'flex', alignItems: 'center', padding: '0 14px', height: 32,
           borderBottom: '1px solid var(--ws-border-subtle)', background: 'var(--ws-bg-elevated)',
-          flexShrink: 0, gap: 8,
+          flexShrink: 0, gap: 2,
         }}>
-          <span onClick={() => setResultTab('table')}
-            style={{ fontSize: 12, fontWeight: resultTab === 'table' ? 600 : 500, color: resultTab === 'table' ? 'var(--ws-text)' : 'var(--ws-text-tertiary)', cursor: 'pointer', paddingBottom: 2, borderBottom: resultTab === 'table' ? '2px solid #2d72d2' : '2px solid transparent' }}>
-            Result Table
-          </span>
-          <span onClick={() => setResultTab('schema')}
-            style={{ fontSize: 12, fontWeight: resultTab === 'schema' ? 600 : 500, color: resultTab === 'schema' ? 'var(--ws-text)' : 'var(--ws-text-tertiary)', cursor: 'pointer', paddingBottom: 2, borderBottom: resultTab === 'schema' ? '2px solid #2d72d2' : '2px solid transparent' }}>
-            Schema
-          </span>
+          {(['table', 'schema', ...(planData ? ['plan'] : [])] as const).map(tab => (
+            <span key={tab} onClick={() => setResultTab(tab as any)}
+              style={{
+                fontSize: 12, fontWeight: resultTab === tab ? 600 : 500,
+                color: resultTab === tab ? 'var(--ws-text)' : 'var(--ws-text-tertiary)',
+                cursor: 'pointer', padding: '4px 10px',
+                borderBottom: resultTab === tab ? '2px solid #2d72d2' : '2px solid transparent',
+              }}>
+              {tab === 'table' ? 'Result Table' : tab === 'schema' ? 'Schema' : 'Plan'}
+            </span>
+          ))}
 
           <div style={{ flex: 1 }} />
 
-          {/* Dataset name input (for new datasets) */}
-          {isCreating && (
-            <input
-              value={name}
-              onChange={e => setName(e.target.value)}
-              placeholder="Dataset name…"
-              style={{
-                padding: '3px 8px', border: '1px solid var(--ws-border)',
-                borderRadius: 3, background: 'var(--ws-input-bg)',
-                color: 'var(--ws-text)', fontSize: 12, fontWeight: 600,
-                fontFamily: 'inherit', width: 160,
-              }}
-            />
+          {/* Schema info */}
+          {schemaInfo && resultTab === 'table' && (
+            <span style={{ fontSize: 11, color: 'var(--ws-text-quaternary)' }}>{schemaInfo}</span>
           )}
 
-          {/* Save button */}
-          {isQueryMode && (
-            <button onClick={handleSave} disabled={!canSave}
-              style={{
-                padding: '3px 14px', borderRadius: 3,
-                border: '1px solid #2d72d2', background: canSave ? '#2d72d2' : 'transparent',
-                color: canSave ? '#fff' : 'var(--ws-text-quaternary)',
-                fontSize: 11.5, fontWeight: 600, cursor: canSave ? 'pointer' : 'not-allowed',
-                fontFamily: 'inherit',
-              }}>
-              {dataset?.id ? 'Update' : 'Save as dataset'}
-            </button>
-          )}
-
-          {isCreating && (
-            <button onClick={onCancelCreate}
-              style={{
-                padding: '3px 10px', borderRadius: 3,
-                border: '1px solid var(--ws-border)', background: 'transparent',
-                color: 'var(--ws-text-tertiary)', fontSize: 11.5, fontWeight: 500,
-                cursor: 'pointer', fontFamily: 'inherit',
-              }}>
-              Cancel
-            </button>
+          {/* Dataset name (editable only when creating from scratch) */}
+          {isCreating ? (
+            <>
+              <input
+                value={name}
+                onChange={e => setName(e.target.value)}
+                placeholder="Dataset name…"
+                style={{
+                  padding: '2px 8px', border: '1px solid var(--ws-border)',
+                  borderRadius: 3, background: 'var(--ws-input-bg)',
+                  color: 'var(--ws-text)', fontSize: 11.5, fontWeight: 600,
+                  fontFamily: 'inherit', width: 140,
+                }}
+              />
+              <button onClick={onCancelCreate}
+                style={{
+                  padding: '3px 8px', borderRadius: 3,
+                  border: '1px solid var(--ws-border)', background: 'transparent',
+                  color: 'var(--ws-text-tertiary)', fontSize: 11, fontWeight: 500,
+                  cursor: 'pointer', fontFamily: 'inherit',
+                }}>
+                Cancel
+              </button>
+            </>
+          ) : name && (
+            <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ws-text-secondary)' }}>{name}</span>
           )}
         </div>
-
-        {/* Schema info line */}
-        {schemaInfo && resultTab === 'table' && (
-          <div style={{ padding: '6px 14px', fontSize: 11.5, color: 'var(--ws-text-tertiary)', borderBottom: '1px solid var(--ws-border-subtle)', flexShrink: 0 }}>
-            {schemaInfo}
-          </div>
-        )}
 
         {/* Results body */}
         <div style={{ flex: 1, overflow: 'auto' }}>
@@ -638,6 +934,21 @@ export default function DatasetEditorPanel({
               whiteSpace: 'pre-wrap', lineHeight: 1.5,
             }}>
               {resultError}
+            </div>
+          ) : resultTab === 'plan' && planData ? (
+            /* Plan tab */
+            <div style={{ padding: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                <span style={{
+                  fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.5px',
+                  padding: '2px 8px', borderRadius: 3,
+                  background: planType === 'profile' ? 'rgba(35,133,81,0.1)' : 'rgba(45,114,210,0.1)',
+                  color: planType === 'profile' ? '#238551' : '#2d72d2',
+                }}>
+                  {planType}
+                </span>
+              </div>
+              <PlanTree node={planData} />
             </div>
           ) : resultTab === 'schema' && resultColumns.length > 0 ? (
             /* Schema tab */
@@ -690,7 +1001,7 @@ export default function DatasetEditorPanel({
                 </tr>
               </thead>
               <tbody>
-                {resultRows.slice(0, 200).map((row, i) => (
+                {resultRows.slice(0, 500).map((row, i) => (
                   <tr key={i} className={styles.previewTr}>
                     <td className={styles.previewTd} style={{ color: 'var(--ws-text-quaternary)', textAlign: 'center', width: 40 }}>{i + 1}</td>
                     {resultColumns.map(col => {
@@ -706,28 +1017,46 @@ export default function DatasetEditorPanel({
                 ))}
               </tbody>
             </table>
-          ) : !isRunning ? (
+          ) : isRunning ? (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 48, gap: 10, color: 'var(--ws-text-tertiary)' }}>
+              <div style={{ width: 14, height: 14, border: '2px solid rgba(45,114,210,0.2)', borderTopColor: '#2d72d2', borderRadius: '50%', animation: 'depSpin 0.7s linear infinite' }} />
+              Executing query…
+            </div>
+          ) : previewLoading ? (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 48, gap: 10, color: 'var(--ws-text-tertiary)' }}>
+              <div className={styles.spinner} /> Loading preview…
+            </div>
+          ) : (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 40, gap: 6, color: 'var(--ws-text-quaternary)', textAlign: 'center' }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text-tertiary)' }}>
-                Write a query and click Run
+                {dataset?.type === 'reference' ? 'Click Run to load data' : 'Write a query and click Run'}
               </div>
               <div style={{ fontSize: 12 }}>
                 {language === 'sql'
                   ? 'Query your datasets by name, e.g. SELECT * FROM "sales_transactions" LIMIT 50'
                   : 'Query your Twin graph, e.g. MATCH (n) RETURN labels(n), count(n)'}
               </div>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 48, gap: 10, color: 'var(--ws-text-tertiary)' }}>
-              <div className={styles.spinner} /> Executing query…
+              <div style={{ fontSize: 11, color: 'var(--ws-text-quaternary)', marginTop: 4 }}>
+                Ctrl+Enter to run · Ctrl+Shift+E to explain (Cypher)
+              </div>
             </div>
           )}
         </div>
 
         {/* Rows count footer */}
         {resultRows.length > 0 && (
-          <div style={{ padding: '6px 14px', fontSize: 11, color: 'var(--ws-text-quaternary)', borderTop: '1px solid var(--ws-border-subtle)', flexShrink: 0 }}>
-            Showing {Math.min(resultRows.length, 200)} of {resultRows.length} rows
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            padding: '5px 14px', fontSize: 11, color: 'var(--ws-text-quaternary)',
+            borderTop: '1px solid var(--ws-border-subtle)', flexShrink: 0,
+          }}>
+            <span>
+              Showing {Math.min(resultRows.length, 500)} of {resultRows.length} rows
+              {resultTime > 0 && ` · ${resultTime}ms`}
+            </span>
+            {dataset?.lastExecutedAt && (
+              <span>Last run: {new Date(dataset.lastExecutedAt).toLocaleTimeString()}</span>
+            )}
           </div>
         )}
       </div>

@@ -71,11 +71,7 @@ interface Props {
 
 const SOURCE_CATEGORIES: { id: DataSourceType; label: string; desc: string; icon: string }[] = [
   { id: 'dataset',      label: 'Datasets',       desc: 'Ingested tables & files',      icon: 'dataset' },
-  { id: 'object_type',  label: 'Object Types',   desc: 'Semantic model entities',       icon: 'object_type' },
-  { id: 'objects',      label: 'Objects',         desc: 'Individual entity records',     icon: 'object' },
-  { id: 'link_type',    label: 'Relationships',   desc: 'Link types between entities',   icon: 'link' },
-  { id: 'knowledge',    label: 'Knowledge',       desc: 'Twin folders & documents',      icon: 'folder' },
-  { id: 'twin_graph',   label: 'Twin Graph',      desc: 'Neo4j graph statistics',        icon: 'graph' },
+  { id: 'object_type',  label: 'Object Types',   desc: 'Semantic model entities — each type becomes a queryable dataset with all its instances as rows',       icon: 'object_type' },
 ];
 
 // ============================================================================

@@ -1,10 +1,14 @@
-// components/workspace/tabs/dashboards/builder/hooks/useWidgetData.ts — v2.0
+// components/workspace/tabs/dashboards/builder/hooks/useWidgetData.ts — v2.1
 /**
  * useWidgetData — Fetches data for a dashboard widget (hybrid model)
  *
+ * v2.1: queryParams support
+ *   - Propagates dataset.queryParams into the request body
+ *   - buildWidgetRequest() merges params from dataset
+ *
  * Supports two dataset types:
  *   1. Reference datasets: sends sourceId + fieldX/Y/agg to /api/dashboards/query
- *   2. Query datasets: sends the embedded SQL/Cypher + fieldX/Y/agg
+ *   2. Query datasets: sends the embedded SQL/Cypher + fieldX/Y/agg + params
  *
  * The hook resolves the widget's datasetId → DashboardDataset, determines which
  * path to take, and returns chart-ready rows.
@@ -14,6 +18,7 @@
  *   - 150ms debounce on config changes
  *   - Request deduplication + abort on unmount
  *   - Global filter merging
+ *   - Query parameter injection
  */
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -34,6 +39,9 @@ export interface WidgetDataRequest {
   // Query path
   datasetQuery?: string;
   datasetLanguage?: 'sql' | 'cypher';
+
+  // Query parameters (substituted into the query)
+  queryParams?: Record<string, string>;
 
   // Widget bindings
   fieldX?: string;
@@ -73,7 +81,7 @@ function getCacheKey(req: WidgetDataRequest): string {
     s: req.sourceId, q: req.datasetQuery, l: req.datasetLanguage,
     x: req.fieldX, y: req.fieldY, c: req.fieldColor,
     a: req.aggregation, f: req.filters, m: req.mode,
-    o: req.orderBy, lm: req.limit,
+    o: req.orderBy, lm: req.limit, p: req.queryParams,
   });
 }
 
@@ -111,11 +119,12 @@ export function buildWidgetRequest(
   };
 
   if (dataset.type === 'query' && dataset.query) {
-    // Query-based: send the embedded SQL/Cypher
+    // Query-based: send the embedded SQL/Cypher + params
     return {
       ...base,
       datasetQuery: dataset.query,
       datasetLanguage: dataset.queryLanguage || 'sql',
+      queryParams: dataset.queryParams,
     };
   }
 

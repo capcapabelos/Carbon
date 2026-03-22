@@ -40,7 +40,8 @@ import React, {
 } from 'react';
 import styles from '../dashboards.module.css';
 import { DataSourcePanel, type AttachedSource, type SourceField } from '../data';
-import GraphPreview from '../data/GraphPreview';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+// GraphPreview removed — graph sources now project to tabular via Cypher in the editor
 import DatasetEditorPanel from './DatasetEditorPanel';
 import WidgetConfigPanel from './WidgetConfigPanel';
 import WidgetChart from './charts/WidgetChart';
@@ -48,6 +49,10 @@ import type { DashboardDataset } from './types';
 import { uid as genId, inferRole } from './types';
 import { generateCypherForSource } from './cypherTemplates';
 import { clearWidgetDataCache } from './hooks/useWidgetData';
+
+// ============================================================================
+// GRAPH SOURCE COMPOSITION — multi-select → single Cypher query
+// ============================================================================
 
 // ============================================================================
 // TYPES (shared with DashboardTab — consider a shared types file)
@@ -132,40 +137,36 @@ function WidgetIcon({ type, size = 18, color }: { type: string; size?: number; c
   }
 }
 
-function SourceCategoryIcon({ type, size = 16 }: { type: string; size?: number }) {
+function SourceCategoryIcon({ type, size = 16, meta }: { type: string; size?: number; meta?: Record<string, any> }) {
   const s = { width: size, height: size, flexShrink: 0 as const };
+
+  // Object types (and datasets promoted from object_type) show their real Blueprint icon + color
+  if (meta?.icon && (type === 'object_type' || meta?.promotedFrom === 'object_type')) {
+    const color = meta.color || '#2d72d2';
+    return (
+      <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        {renderIconByName(meta.icon, size, color)}
+      </span>
+    );
+  }
+
   switch (type) {
     case 'dataset': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.4"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>;
     case 'object_type': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /></svg>;
-    case 'objects': return <svg style={s} viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="5" fill="#06B6D4" fillOpacity=".15" stroke="#06B6D4" strokeWidth="1.4" /><circle cx="9" cy="9" r="2" fill="#06B6D4" /></svg>;
-    case 'link_type': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="#7c3aed" strokeWidth="1.4"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>;
-    case 'knowledge': return <svg style={{ ...s, color: '#d4a82a' }} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
-    case 'twin_graph': return <img src="/icons/twin.png" alt="Twin" width={size} height={size} style={{ objectFit: 'contain' }} draggable={false} />;
     default: return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="1.4"><rect x="3" y="3" width="12" height="12" rx="2" /></svg>;
   }
 }
 
 // ============================================================================
-// SIDEBAR GROUP — collapsible section with optional checkboxes
+// SIDEBAR GROUP — collapsible section
 // ============================================================================
 
-const CHECKABLE_TYPES = new Set(['object_type', 'objects', 'link_type', 'dataset']);
-
-function SidebarCheckbox({ checked }: { checked: boolean }) {
-  return checked ? (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}><rect x="1" y="1" width="14" height="14" rx="3" fill="#2d72d2" /><path d="M4.5 8l2.5 2.5L11.5 5.5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
-  ) : (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-border)" strokeWidth="1.3" style={{ flexShrink: 0 }}><rect x="1" y="1" width="14" height="14" rx="3" /></svg>
-  );
-}
-
-function SidebarGroup({ groupKey, label, sources, previewSourceId, userId, onSelect, onSelectSnippet, onDetach, collapsedSections, toggleSection, activeGraphSourceIds, toggleGraphSource }: {
+function SidebarGroup({ groupKey, label, sources, previewSourceId, userId, onSelect, onSelectSnippet, onDetach, collapsedSections, toggleSection }: {
   groupKey: string; label: string; sources: AttachedSource[];
   previewSourceId: string | null; userId: string;
   onSelect: (id: string) => void; onSelectSnippet: (snippet: any) => void;
   onDetach: (id: string) => void;
   collapsedSections: Set<string>; toggleSection: (key: string) => void;
-  activeGraphSourceIds: Set<string>; toggleGraphSource: (id: string) => void;
 }) {
   const collapsed = collapsedSections.has(groupKey);
 
@@ -189,35 +190,18 @@ function SidebarGroup({ groupKey, label, sources, previewSourceId, userId, onSel
       </div>
 
       {!collapsed && sources.map(src => (
-        src.type === 'knowledge' && src.meta?.folderType === 'folder' ? (
-          <KnowledgeSidebarFolder
-            key={src.id}
-            src={src}
-            previewSourceId={previewSourceId}
-            userId={userId}
-            onSelect={onSelect}
-            onSelectSnippet={onSelectSnippet}
-            onDetach={() => onDetach(src.id)}
-          />
-        ) : (
-          <div
-            key={src.id}
-            className={`${styles.dataSidebarItem} ${previewSourceId === src.id ? styles.dataSidebarItemActive : ''}`}
-            onClick={() => onSelect(src.id)}
-            style={{ gap: 6 }}
-          >
-            {CHECKABLE_TYPES.has(src.type) && (
-              <div onClick={e => { e.stopPropagation(); toggleGraphSource(src.id); }} style={{ cursor: 'pointer' }}>
-                <SidebarCheckbox checked={activeGraphSourceIds.has(src.id)} />
-              </div>
-            )}
-            <SourceCategoryIcon type={src.type} size={14} />
-            <span className={styles.dataSidebarItemName}>{src.displayName}</span>
-            <button className={styles.dataSidebarItemMenu} onClick={e => { e.stopPropagation(); onDetach(src.id); }} title="Remove">
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><circle cx="6" cy="3" r="0.8" fill="currentColor" /><circle cx="6" cy="6" r="0.8" fill="currentColor" /><circle cx="6" cy="9" r="0.8" fill="currentColor" /></svg>
-            </button>
-          </div>
-        )
+        <div
+          key={src.id}
+          className={`${styles.dataSidebarItem} ${previewSourceId === src.id ? styles.dataSidebarItemActive : ''}`}
+          onClick={() => onSelect(src.id)}
+          style={{ gap: 6 }}
+        >
+          <SourceCategoryIcon type={src.type} size={14} meta={src.meta} />
+          <span className={styles.dataSidebarItemName}>{src.displayName}</span>
+          <button className={styles.dataSidebarItemMenu} onClick={e => { e.stopPropagation(); onDetach(src.id); }} title="Remove">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><circle cx="6" cy="3" r="0.8" fill="currentColor" /><circle cx="6" cy="6" r="0.8" fill="currentColor" /><circle cx="6" cy="9" r="0.8" fill="currentColor" /></svg>
+          </button>
+        </div>
       ))}
     </div>
   );
@@ -450,8 +434,8 @@ interface DashboardBuilderProps {
 // ============================================================================
 
 export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, onSave }: DashboardBuilderProps) {
-  // Graph source types that render in NVL canvas (not in DatasetEditorPanel)
-  const graphSourceTypes = useMemo(() => new Set(['object_type', 'objects', 'link_type', 'twin_graph']), []);
+  // Graph source types that get auto-converted to Cypher query datasets
+  const graphSourceTypes = useMemo(() => new Set(['object_type']), []);
 
   // ── Local mirror of the dashboard (single source of truth while editing) ──
   const [dash, setDash] = useState<Dashboard>(dashboard);
@@ -514,19 +498,34 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Save/update a query-based dataset
+  // When an object_type source's query runs successfully, promote it to a dataset in the sidebar
   const handleSaveDataset = useCallback((ds: DashboardDataset) => {
     const exists = datasets.find(d => d.id === ds.id);
-    const next = exists ? datasets.map(d => d.id === ds.id ? ds : d) : [...datasets, ds];
+    const nextDatasets = exists ? datasets.map(d => d.id === ds.id ? ds : d) : [...datasets, ds];
 
-    setDatasets(next);
+    // Promote: if this dataset came from an object_type source, change the source's type to 'dataset'
+    // so it moves from OBJECT TYPES group to DATASETS group in the sidebar
+    let nextSources = attachedSources;
+    if (ds.sourceId) {
+      const src = attachedSources.find(s => s.id === ds.sourceId);
+      if (src && src.type === 'object_type') {
+        nextSources = attachedSources.map(s =>
+          s.id === ds.sourceId
+            ? { ...s, type: 'dataset' as const, displayName: ds.name, meta: { ...s.meta, promotedFrom: 'object_type' } }
+            : s
+        );
+        setAttachedSources(nextSources);
+      }
+    }
+
+    setDatasets(nextDatasets);
     setIsCreatingDataset(false);
     setSelectedDatasetId(ds.id);
-    setPreviewSourceId(null);
 
     queueMicrotask(() => {
-      updateDash({ ...dash, datasets: next, updatedAt: new Date().toISOString() });
+      updateDash({ ...dash, datasets: nextDatasets, attachedSources: nextSources, updatedAt: new Date().toISOString() });
     });
-  }, [dash, updateDash, datasets]);
+  }, [dash, updateDash, datasets, attachedSources]);
 
   // Auto-create reference datasets when attaching sources
   const createRefDataset = useCallback((src: AttachedSource): DashboardDataset => ({
@@ -548,19 +547,6 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   }, []);
 
   // ── Active graph sources ──
-  const [activeGraphSourceIds, setActiveGraphSourceIds] = useState<Set<string>>(new Set());
-  const toggleGraphSource = useCallback((srcId: string) => {
-    setActiveGraphSourceIds(prev => {
-      const n = new Set(prev);
-      if (n.has(srcId)) n.delete(srcId); else n.add(srcId);
-      return n;
-    });
-  }, []);
-  const activeGraphSources = useMemo(() =>
-    attachedSources.filter(s => activeGraphSourceIds.has(s.id)),
-    [attachedSources, activeGraphSourceIds],
-  );
-
   // ── AI assistant ──
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
@@ -623,10 +609,54 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
   const selectPreview = useCallback((id: string) => {
     setPreviewSourceId(id);
-    setSelectedDatasetId(null);      // clear query dataset → return to source's native view
-    setIsCreatingDataset(false);     // cancel any in-progress creation
+    setIsCreatingDataset(false);
     if (snippetPreviewOverride && snippetPreviewOverride.id !== id) setSnippetPreviewOverride(null);
-  }, [snippetPreviewOverride]);
+
+    const src = attachedSources.find(s => s.id === id);
+    if (!src) { setSelectedDatasetId(null); return; }
+
+    // For object_type sources: check if already has a Cypher query dataset, else create one
+    if (src.type === 'object_type') {
+      const existingCypher = datasets.find(d => d.type === 'query' && d.sourceId === id);
+      if (existingCypher) {
+        setSelectedDatasetId(existingCypher.id);
+      } else {
+        // Auto-create a query dataset from the object type template
+        const tpl = generateCypherForSource(src);
+        const cypherDs: DashboardDataset = {
+          id: genId('qds'),
+          name: tpl.suggestedName,
+          type: 'query',
+          queryLanguage: 'cypher',
+          query: tpl.query,
+          queryStatus: 'idle',
+          sourceId: id,
+          resultSchema: [],
+        };
+        const next = [...datasets, cypherDs];
+        setDatasets(next);
+        setSelectedDatasetId(cypherDs.id);
+        queueMicrotask(() => {
+          updateDash({ ...dash, datasets: next, updatedAt: new Date().toISOString() });
+        });
+      }
+      return;
+    }
+
+    // For dataset sources: find the corresponding dataset (query or reference)
+    // Promoted object_types have a query dataset linked by sourceId
+    const queryDs = datasets.find(d => d.type === 'query' && d.sourceId === id);
+    if (queryDs) {
+      setSelectedDatasetId(queryDs.id);
+      return;
+    }
+    const refDs = datasets.find(d => d.type === 'reference' && d.sourceId === id);
+    if (refDs) {
+      setSelectedDatasetId(refDs.id);
+    } else {
+      setSelectedDatasetId(null);
+    }
+  }, [snippetPreviewOverride, datasets, attachedSources, dash, updateDash]);
 
   const selectSnippetPreview = useCallback((snippet: any) => {
     const src: AttachedSource = {
@@ -725,16 +755,61 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
   // ── Data source attach/detach ──
   const handleAttachSource = useCallback((src: AttachedSource) => {
-    const refDs = createRefDataset(src);
-    const nextSources = [...attachedSources, src];
-    const nextDatasets = [...datasets, refDs];
+    // For object_types, auto-create a Cypher query dataset
+    // For datasets, create a reference dataset
+    const newDs: DashboardDataset = src.type === 'object_type'
+      ? (() => {
+          const tpl = generateCypherForSource(src);
+          return {
+            id: genId('qds'),
+            name: tpl.suggestedName,
+            type: 'query' as const,
+            queryLanguage: 'cypher' as const,
+            query: tpl.query,
+            queryStatus: 'idle' as const,
+            sourceId: src.id,
+            resultSchema: [],
+          };
+        })()
+      : createRefDataset(src);
+
+    setAttachedSources(prev => [...prev, src]);
+    setDatasets(prev => [...prev, newDs]);
+    setSelectedDatasetId(newDs.id);
+    setPreviewSourceId(src.id);
+  }, [createRefDataset]);
+
+  // Batch attach: called from DataSourcePanel onConfirm with all selected sources
+  const handleAttachSources = useCallback((sources: AttachedSource[]) => {
+    if (sources.length === 0) return;
+
+    const newDatasets: DashboardDataset[] = sources.map(src => {
+      if (src.type === 'object_type') {
+        const tpl = generateCypherForSource(src);
+        return {
+          id: genId('qds'),
+          name: tpl.suggestedName,
+          type: 'query' as const,
+          queryLanguage: 'cypher' as const,
+          query: tpl.query,
+          queryStatus: 'idle' as const,
+          sourceId: src.id,
+          resultSchema: [],
+        };
+      }
+      return createRefDataset(src);
+    });
+
+    const nextSources = [...attachedSources, ...sources];
+    const nextDatasets = [...datasets, ...newDatasets];
 
     setAttachedSources(nextSources);
     setDatasets(nextDatasets);
-    setSelectedDatasetId(refDs.id);
-    setPreviewSourceId(src.id);
+    // Select the last added
+    const lastDs = newDatasets[newDatasets.length - 1];
+    setSelectedDatasetId(lastDs.id);
+    setPreviewSourceId(sources[sources.length - 1].id);
 
-    // Defer parent update to next microtask to avoid setState-during-render
     queueMicrotask(() => {
       updateDash({
         ...dash,
@@ -895,10 +970,6 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                   const groups: { key: string; label: string; sources: AttachedSource[] }[] = [
                     { key: 'dataset', label: 'DATASETS', sources: attachedSources.filter(s => s.type === 'dataset') },
                     { key: 'object_type', label: 'OBJECT TYPES', sources: attachedSources.filter(s => s.type === 'object_type') },
-                    { key: 'objects', label: 'OBJECTS', sources: attachedSources.filter(s => s.type === 'objects') },
-                    { key: 'link_type', label: 'RELATIONSHIPS', sources: attachedSources.filter(s => s.type === 'link_type') },
-                    { key: 'knowledge', label: 'KNOWLEDGE', sources: attachedSources.filter(s => s.type === 'knowledge') },
-                    { key: 'twin_graph', label: 'TWIN', sources: attachedSources.filter(s => s.type === 'twin_graph') },
                   ];
                   const activeGroups = groups.filter(g => g.sources.length > 0);
                   if (activeGroups.length === 0) return null;
@@ -915,8 +986,6 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                       onDetach={handleDetachSource}
                       collapsedSections={collapsedSections}
                       toggleSection={toggleSection}
-                      activeGraphSourceIds={activeGraphSourceIds}
-                      toggleGraphSource={toggleGraphSource}
                     />
                   ));
                 })()}
@@ -924,6 +993,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
               {/* Actions */}
               <div className={styles.dataSidebarActions}>
+
                 <button className={styles.dataSidebarActionBtn} onClick={() => { setIsCreatingDataset(true); setPreviewSourceId(null); setSelectedDatasetId(null); }}>
                   <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="10" height="10" rx="1.5" /><path d="M5 7h4M7 5v4" /></svg>
                   + Create from SQL
@@ -939,78 +1009,14 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
               </div>
             </div>
 
-            {/* Right: Preview area (hybrid model)
-                - Graph sources → GraphPreview (NVL canvas) with optional "Query in Cypher" button
-                - Knowledge sources → KnowledgePreviewPane
-                - Dataset sources → DatasetEditorPanel (SQL editor or preview table)
+            {/* Right: Preview area (unified editor model)
+                - All source types → DatasetEditorPanel (SQL for datasets, Cypher for graph sources)
+                - Knowledge sources → KnowledgePreviewPane (specialized renderer)
                 - Creating new → DatasetEditorPanel (empty editor)
+                Graph sources no longer use GraphPreview — they auto-generate a Cypher
+                projection query and open in the editor, producing tabular output for widgets.
             */}
-            {previewSource && graphSourceTypes.has(previewSource.type) && !isCreatingDataset && selectedDataset?.type !== 'query' ? (
-              /* ── Graph sources: NVL canvas (primary view) ── */
-              <div className={styles.dataPreview} style={{ position: 'relative' }}>
-                <div className={styles.dataPreviewGraph}>
-                  <div className={styles.graphCanvas}>
-                    <GraphPreview
-                      activeSources={
-                        activeGraphSources.length > 0
-                          ? activeGraphSources
-                          : [previewSource]
-                      }
-                      userId={userId}
-                      dismissedNodeIds={dash.dismissedNodeIds || []}
-                      onDismissNode={(nodeId) => {
-                        const updated = {
-                          ...dash,
-                          dismissedNodeIds: [...(dash.dismissedNodeIds || []), nodeId],
-                          updatedAt: new Date().toISOString(),
-                        };
-                        updateDash(updated);
-                      }}
-                      onUntoggleSource={(sourceId) => {
-                        setActiveGraphSourceIds(prev => {
-                          const n = new Set(prev);
-                          n.delete(sourceId);
-                          return n;
-                        });
-                      }}
-                    />
-                  </div>
-                </div>
-                {/* Floating "Query in Cypher" button — opens the editor with a pre-generated query */}
-                <button
-                  onClick={() => {
-                    const tpl = generateCypherForSource(previewSource);
-                    const cypherDs: DashboardDataset = {
-                      id: `cypher-${previewSource.id}-${Date.now()}`,
-                      name: tpl.suggestedName,
-                      type: 'query',
-                      queryLanguage: 'cypher',
-                      query: tpl.query,
-                      queryStatus: 'idle',
-                      resultSchema: [],
-                    };
-                    setSelectedDatasetId(cypherDs.id);
-                    setDatasets(prev => [...prev, cypherDs]);
-                    setIsCreatingDataset(false);
-                    // Update dash
-                    const updated = { ...dash, datasets: [...datasets, cypherDs], updatedAt: new Date().toISOString() };
-                    updateDash(updated);
-                  }}
-                  style={{
-                    position: 'absolute', bottom: 16, right: 16,
-                    display: 'inline-flex', alignItems: 'center', gap: 6,
-                    padding: '7px 14px', borderRadius: 6,
-                    border: '1px solid rgba(124,58,237,0.3)', background: 'rgba(124,58,237,0.08)',
-                    color: '#7c3aed', fontSize: 12, fontWeight: 600,
-                    cursor: 'pointer', fontFamily: 'inherit',
-                    backdropFilter: 'blur(8px)', zIndex: 10,
-                  }}
-                >
-                  <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="1.5" y="1.5" width="11" height="11" rx="2" /><path d="M4.5 5l2 2-2 2M7.5 9h3" /></svg>
-                  Query in Cypher
-                </button>
-              </div>
-            ) : previewSource?.type === 'knowledge' && !isCreatingDataset && selectedDataset?.type !== 'query' ? (
+            {previewSource?.type === 'knowledge' && !isCreatingDataset && !selectedDataset ? (
               /* ── Knowledge sources: specialized renderer ── */
               <div className={styles.dataPreview}>
                 <KnowledgePreviewPane source={previewSource} userId={userId} />
@@ -1021,7 +1027,11 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                 dataset={(() => {
                   if (isCreatingDataset) return null;
                   if (selectedDataset?.type === 'query') return selectedDataset;
+                  if (selectedDataset?.type === 'reference') return selectedDataset;
                   if (previewSource) {
+                    // Find existing reference dataset for this source
+                    const refDs = datasets.find(d => d.type === 'reference' && d.sourceId === previewSource.id);
+                    if (refDs) return refDs;
                     return {
                       id: previewSource.id,
                       name: previewSource.displayName,
@@ -1039,11 +1049,16 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                 isCreating={isCreatingDataset}
                 userId={userId}
                 onSaveDataset={handleSaveDataset}
-                onCancelCreate={() => setIsCreatingDataset(false)}
+                onCancelCreate={() => { setIsCreatingDataset(false); }}
                 previewRows={previewRows}
                 previewColumns={previewColumns}
                 previewTotalRows={previewTotalRows}
                 previewLoading={previewLoading}
+                autoRun={!!(
+                  selectedDataset?.type === 'reference' ||
+                  (selectedDataset?.type === 'query' && selectedDataset.queryStatus === 'idle') ||
+                  (previewSource?.type === 'dataset' && !isCreatingDataset && !selectedDataset)
+                )}
               />
             )}
           </>
@@ -1175,9 +1190,8 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
               userId={userId}
               attachedSources={attachedSources}
               onConfirm={sources => {
-                sources.forEach(s => handleAttachSource(s));
+                handleAttachSources(sources);
                 setShowDataBrowser(false);
-                if (sources.length > 0) setPreviewSourceId(sources[sources.length - 1].id);
               }}
               onCancel={() => setShowDataBrowser(false)}
             />
