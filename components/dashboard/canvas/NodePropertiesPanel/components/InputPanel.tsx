@@ -403,12 +403,8 @@ export function InputPanel({
     [workflowContext]
   );
 
-  // Source node name (direct upstream node that fed data, e.g. "Get many rows")
-  const sourceNodeName = triggerSourceLabel || '';
-
-  // Trigger label — resolved from the actual trigger node in the workflow
-  // Falls back to manual execution only if no trigger node exists
-  const triggerLabel = workflowTriggerLabel || "When clicking 'Execute workflow'";
+  // Source node name — the direct upstream node that fed data to this one
+  const sourceNodeName = triggerSourceLabel || 'Previous node';
 
   return (
     <div className={`${styles.container} ${darkMode ? styles.dark : ''}`}>
@@ -448,18 +444,20 @@ export function InputPanel({
             )}
           </div>
         ) : (
-          /* ── DATA FROM UPSTREAM: source node + trigger branch + variables ── */
+          /* ── DATA FROM UPSTREAM ── */
           <div className={styles.inputContentWrapper}>
 
-            {/* ── 1. SOURCE NODE DATA (the direct upstream node output) ── */}
+            {/* ── 1. SOURCE NODE DATA — output from the direct upstream node ── */}
             <details className={styles.sourceNodeSection} open>
               <summary className={styles.sourceNodeSummary}>
                 <ChevronDown size={12} className={styles.contextChevron} />
                 <Zap size={13} className={styles.sourceNodeBolt} />
                 <span className={styles.sourceNodeName}>
-                  {sourceNodeName || 'Previous node'}
+                  {sourceNodeName}
                 </span>
-                <span className={styles.sourceNodeBadge}>{data.length} items</span>
+                <span className={styles.sourceNodeBadge}>
+                  {data.length} {data.length === 1 ? 'item' : 'items'}
+                </span>
               </summary>
               <div className={styles.sourceNodeBody}>
                 {displayMode === 'schema' ? (
@@ -472,22 +470,7 @@ export function InputPanel({
               </div>
             </details>
 
-            {/* ── 2. TRIGGER BRANCH (real trigger node label) ── */}
-            <details className={styles.contextSection}>
-              <summary className={styles.sourceNodeSummary}>
-                <ChevronDown size={12} className={styles.contextChevron} />
-                <Zap size={13} className={styles.sourceNodeBolt} />
-                <span className={styles.sourceNodeName}>{triggerLabel}</span>
-                <span className={styles.triggerSourceBolt}>&#9889;</span>
-              </summary>
-              <div className={styles.triggerBranchBody}>
-                <span className={styles.triggerBranchMsg}>
-                  No fields – node executed, but no items were sent on this branch
-                </span>
-              </div>
-            </details>
-
-            {/* ── 3. VARIABLES AND CONTEXT ── */}
+            {/* ── 2. VARIABLES AND CONTEXT ── */}
             <details className={styles.contextSection}>
               <summary className={styles.contextSummary}>
                 <ChevronDown size={12} className={styles.contextChevron} />

@@ -165,6 +165,29 @@
   transform: scale(0.97);
 }
 
+/* Publish Button */
+.toolBtnPublish {
+  background: rgba(34, 197, 94, 0.1);
+  color: #22c55e;
+  font-weight: 600;
+}
+
+.toolBtnPublish:hover {
+  background: rgba(34, 197, 94, 0.2);
+}
+
+/* Active Button (workflow is live) */
+.toolBtnActive {
+  background: #22c55e;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.toolBtnActive:hover {
+  background: #16a34a;
+  color: #ffffff;
+}
+
 /* Danger Button */
 .toolBtnDanger {
   color: var(--color-danger);
@@ -750,4 +773,83 @@
 @keyframes agentPulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.4; transform: scale(0.85); }
+}
+
+/* ===== EMPTY CANVAS STATE — n8n-style ===== */
+.emptyCanvasOverlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.emptyCanvasCards {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  pointer-events: auto;
+}
+
+.emptyCanvasCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  width: 160px;
+  height: 140px;
+  background: transparent;
+  border: 2px dashed rgba(255, 255, 255, 0.15);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.2s var(--canvas-transition);
+  padding: 16px;
+}
+
+.emptyCanvasCard:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.emptyCanvasCard:active {
+  transform: scale(0.97);
+}
+
+.emptyCanvasCardIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.5);
+  transition: all 0.2s var(--canvas-transition);
+}
+
+.emptyCanvasCard:hover .emptyCanvasCardIcon {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.emptyCanvasCardLabel {
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.5);
+  letter-spacing: 0.01em;
+  transition: color 0.2s var(--canvas-transition);
+}
+
+.emptyCanvasCard:hover .emptyCanvasCardLabel {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.emptyCanvasOr {
+  font-size: 13px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.3);
+  user-select: none;
 }

@@ -4,7 +4,21 @@
       "Bash(find /c/storelyAI -path */api/* -name *supabase* -o -path */api/* -name *execute*)",
       "Bash(find /c/storelyAI/lib/canvas -name *.ts -type f)",
       "Bash(grep -r \"useLoadOptions\\\\|loadOptions\" /c/storelyAI/hooks --include=*.ts --include=*.tsx)",
-      "Bash(xargs grep:*)"
+      "Bash(xargs grep:*)",
+      "Bash(grep -E \"\\\\.\\(tsx|ts|jsx|js\\)$\")",
+      "Bash(grep -E \"\\\\.\\(ts|tsx\\)$\")",
+      "Bash(find /c/storelyAI -path */components/dashboard/canvas/properties/* -type f)",
+      "Read(//c/Users/PC/AppData/Local/Temp/claude/c--storelyAI/339cc6eb-43d8-48e1-8cb1-1200b838f93a/tasks/**)",
+      "Bash(find /c/storelyAI -name *.sql -type f)",
+      "Bash(find /c/storelyAI/app/api -name *workflow* -o -name *execute*)",
+      "Bash(find /c/storelyAI/components/dashboard/canvas -type f -name *.ts*)",
+      "Bash(find /c/storelyAI -name *.sql -o -name *schema* -o -name *migration*)",
+      "Bash(ls -la /c/storelyAI/app/api/canvas-workflows/[id]/)",
+      "Bash(grep -r getWorkflowExecutionQueue /c/storelyAI --include=*.ts --include=*.tsx)",
+      "Bash(find /c/storelyAI -name *.sql -o -name *migration* -o -name *schema*)",
+      "Bash(grep -r proposed_workflows /c/storelyAI --include=*.ts --include=*.tsx)",
+      "Bash(grep -r .add\\\\\\(/c/storelyAI/lib/workers --include=*.ts)",
+      "Bash(grep -r \"emitRealtimeEvent\\\\|subscribeToUser\\\\|stream\" /c/storelyAI/app/api --include=*.ts)"
     ]
   }
 }

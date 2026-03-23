@@ -40,6 +40,7 @@ export const QUEUE_NAMES = {
   STUDIO_DIGEST: 'studio-digest',
   STUDIO_TRAINING_PAIRS: 'studio-training-pairs',
   STUDIO_TRAINING_STATUS: 'studio-training-status',
+  CANVAS_WORKFLOW_EXECUTION: 'canvas-workflow-execution',
 } as const;
 
 export enum JobPriority { CRITICAL = 1, HIGH = 2, NORMAL = 3, LOW = 4 }
@@ -63,12 +64,13 @@ const neo4jSyncQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.N
 const digitalTwinQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.DIGITAL_TWIN), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.DIGITAL_TWIN).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 30000 }, priority: JobPriority.LOW, removeOnComplete: { age: 3600, count: 50 }, removeOnFail: { age: 86400, count: 100 } } };
 const studioDigestQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_DIGEST), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_DIGEST).defaultJobOptions, attempts: 2, backoff: { type: 'fixed', delay: 2000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 600, count: 200 }, removeOnFail: { age: 300, count: 100 } } };
 const studioTrainingPairsQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_TRAINING_PAIRS), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_TRAINING_PAIRS).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 3600, count: 100 }, removeOnFail: { age: 1800, count: 50 } } };
+const canvasWorkflowExecutionQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.CANVAS_WORKFLOW_EXECUTION), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.CANVAS_WORKFLOW_EXECUTION).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 5000 }, priority: JobPriority.HIGH, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 1000 } } };
 const studioTrainingStatusQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_TRAINING_STATUS), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_TRAINING_STATUS).defaultJobOptions, attempts: 1, backoff: { type: 'fixed', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 300, count: 50 }, removeOnFail: { age: 600, count: 50 } } };
 
 // QUEUE SINGLETONS
 let shopifyWebhooksQueue: Queue | null = null; let slackWebhooksQueue: Queue | null = null; let gmailWebhooksQueue: Queue | null = null; let outlookWebhooksQueue: Queue | null = null; let metaWebhooksQueue: Queue | null = null; let persistenceQueue: Queue | null = null; let dataIngestionQueue: Queue | null = null; let workflowExecutionQueue: Queue | null = null; let profileSyncQueue: Queue | null = null; let cloudflarePollingQueue: Queue | null = null; let hubspotPollingQueue: Queue | null = null; let figmaPollingQueue: Queue | null = null; let notionPollingQueue: Queue | null = null; let drivePollingQueue: Queue | null = null; let entityExtractionQueue: Queue | null = null; let objectPopulationQueue: Queue | null = null;
 // let positionIngestionQueue: Queue | null = null; // no borrar
-let networkerQueue: Queue | null = null; let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null;
+let networkerQueue: Queue | null = null; let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null;
 
 // QUEUE GETTERS
 export const getProfileSyncQueue = (): Queue => { if (!profileSyncQueue) { profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig); profileSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue initialized'); } return profileSyncQueue; };
@@ -94,6 +96,7 @@ export const getDigitalTwinQueue = (): Queue => { if (!digitalTwinQueue) { digit
 export const getStudioDigestQueue = (): Queue => { if (!studioDigestQueue) { studioDigestQueue = new Queue(QUEUE_NAMES.STUDIO_DIGEST, studioDigestQueueConfig); studioDigestQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.STUDIO_DIGEST }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.STUDIO_DIGEST }, 'Queue initialized (Studio Digest)'); } return studioDigestQueue; };
 export const getStudioTrainingPairsQueue = (): Queue => { if (!studioTrainingPairsQueue) { studioTrainingPairsQueue = new Queue(QUEUE_NAMES.STUDIO_TRAINING_PAIRS, studioTrainingPairsQueueConfig); studioTrainingPairsQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.STUDIO_TRAINING_PAIRS }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.STUDIO_TRAINING_PAIRS }, 'Queue initialized (Studio Training Pairs)'); } return studioTrainingPairsQueue; };
 export const getStudioTrainingStatusQueue = (): Queue => { if (!studioTrainingStatusQueue) { studioTrainingStatusQueue = new Queue(QUEUE_NAMES.STUDIO_TRAINING_STATUS, studioTrainingStatusQueueConfig); studioTrainingStatusQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.STUDIO_TRAINING_STATUS }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.STUDIO_TRAINING_STATUS }, 'Queue initialized (Studio Training Status)'); } return studioTrainingStatusQueue; };
+export const getCanvasWorkflowExecutionQueue = (): Queue => { if (!canvasWorkflowExecutionQueue) { canvasWorkflowExecutionQueue = new Queue(QUEUE_NAMES.CANVAS_WORKFLOW_EXECUTION, canvasWorkflowExecutionQueueConfig); canvasWorkflowExecutionQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.CANVAS_WORKFLOW_EXECUTION }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.CANVAS_WORKFLOW_EXECUTION }, 'Queue initialized (Canvas Workflow Execution)'); } return canvasWorkflowExecutionQueue; };
 
 // AGGREGATE
 export const getAllQueues = (): Queue[] => [
@@ -106,6 +109,7 @@ export const getAllQueues = (): Queue[] => [
   // getPositionIngestionQueue(), // no borrar
   getNetworkerQueue(), getNeo4jSyncQueue(), getDigitalTwinQueue(),
   getStudioDigestQueue(), getStudioTrainingPairsQueue(), getStudioTrainingStatusQueue(),
+  getCanvasWorkflowExecutionQueue(),
 ];
 
 export const closeAllQueues = async (): Promise<void> => {
@@ -119,6 +123,7 @@ export const closeAllQueues = async (): Promise<void> => {
     // positionIngestionQueue, // no borrar
     networkerQueue, neo4jSyncQueue, digitalTwinQueue,
     studioDigestQueue, studioTrainingPairsQueue, studioTrainingStatusQueue,
+    canvasWorkflowExecutionQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -137,6 +142,7 @@ export const closeAllQueues = async (): Promise<void> => {
   // positionIngestionQueue = null; // no borrar
   networkerQueue = null; neo4jSyncQueue = null; digitalTwinQueue = null;
   studioDigestQueue = null; studioTrainingPairsQueue = null; studioTrainingStatusQueue = null;
+  canvasWorkflowExecutionQueue = null;
 };
 
 const getQueueMap = (): Record<string, () => Queue> => ({
@@ -163,6 +169,7 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.STUDIO_DIGEST]: getStudioDigestQueue,
   [QUEUE_NAMES.STUDIO_TRAINING_PAIRS]: getStudioTrainingPairsQueue,
   [QUEUE_NAMES.STUDIO_TRAINING_STATUS]: getStudioTrainingStatusQueue,
+  [QUEUE_NAMES.CANVAS_WORKFLOW_EXECUTION]: getCanvasWorkflowExecutionQueue,
 });
 
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {

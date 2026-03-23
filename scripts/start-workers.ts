@@ -59,6 +59,7 @@ import { default as startDriveWorker } from '../lib/workers/drive-worker';
 import { createPersistenceWorker, shutdownPersistenceWorker } from '../lib/workers/persistence-worker';
 import { startDataIngestionWorker } from '../lib/workers/data-ingestion-worker';
 import { startWorkflowExecutionWorker } from '../lib/workers/execution-worker';
+import { startCanvasExecutionWorker } from '../lib/workers/canvas-execution-worker';
 import { createBusinessProfileWorker } from '../lib/workers/business-profile-worker';
 
 // ============================================================================
@@ -318,6 +319,7 @@ async function startWorkers(): Promise<void> {
     workers.push(createPersistenceWorker());
     workers.push(startDataIngestionWorker());
     workers.push(startWorkflowExecutionWorker());
+    workers.push(startCanvasExecutionWorker());
 
     // ── ENTITY EXTRACTION WORKER (v4.1) ──
     if (CONFIG.ENABLE_ENTITY_EXTRACTION) {

@@ -348,19 +348,7 @@ function BpIcon({ name, size = 18, color = 'currentColor' }: { name: string; siz
 }
 
 function TwinIcon({ size = 22 }: { size?: number }) {
-  return (
-    <img
-      src="/icons/twin.png"
-      alt="Twin Graph"
-      width={size}
-      height={size}
-      draggable={false}
-      style={{
-        objectFit: 'contain',
-        filter: 'drop-shadow(0 0 2px rgba(200, 45, 45, 0.20))',
-      }}
-    />
-  );
+  return <BpIcon name="graph" size={size} color="#B91C1C" />;
 }
 
 // ============================================================================
@@ -383,7 +371,7 @@ function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: Re
   if (iconType === 'search') return <Search size={size} style={{ color }} />;
   if (iconType === 'model') return <Cuboid size={size} style={{ color }} />;
   if (iconType === 'settings') return <Settings size={size} style={{ color }} />;
-  if (iconType === 'twin') return <img src="/icons/twin.png" alt="Twin" width={size} height={size} style={{ objectFit: 'contain' }} draggable={false} />;
+  if (iconType === 'twin') return <BpIcon name="graph" size={size} color={color} />;
   if (iconType === 'studio') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.4"><path d="M9 2l6 3.5v7L9 16l-6-3.5v-7L9 2z" /><path d="M3 5.5L9 9l6-3.5" /><path d="M9 16V9" /></svg>;
   if (iconType === 'dashboard') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.3"><rect x="2" y="2" width="6" height="4" rx="1" /><rect x="10" y="2" width="6" height="7" rx="1" /><rect x="2" y="8" width="6" height="8" rx="1" /><rect x="10" y="11" width="6" height="5" rx="1" /></svg>;
   if (iconType === 'page') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>;

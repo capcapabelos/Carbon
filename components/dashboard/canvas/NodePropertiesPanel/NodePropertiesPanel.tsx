@@ -60,6 +60,8 @@ export interface NodePropertiesPanelProps {
   triggerSourceLabel?: string;
   /** Display name of the workflow's trigger node (e.g. "Schedule Trigger", "Webhook") */
   workflowTriggerLabel?: string;
+  /** Execute the full workflow starting from a trigger node */
+  onExecuteWorkflow?: (triggerNodeId: string) => void;
 }
 
 type ActiveTab = 'input' | 'settings' | 'output';
@@ -80,6 +82,7 @@ export function NodePropertiesPanel({
   workflowContext,
   triggerSourceLabel,
   workflowTriggerLabel,
+  onExecuteWorkflow,
 }: NodePropertiesPanelProps) {
   // ============ State ============
   const [activeTab, setActiveTab] = useState<ActiveTab>('settings');
@@ -258,6 +261,11 @@ export function NodePropertiesPanel({
       toast.success('Execution successful!', {
         description: `Completed in ${result.executionTime}ms`,
       });
+
+      // For trigger nodes: execute the full workflow chain so downstream nodes get data
+      if (isTriggerNode && onExecuteWorkflow) {
+        onExecuteWorkflow(node.id);
+      }
     } else {
       onUpdateNode(node.id, {
         lastOutput: [],
@@ -270,7 +278,7 @@ export function NodePropertiesPanel({
         description: result.error || 'An error occurred',
       });
     }
-  }, [node, previousNodeOutput, execute, needsCredentials, hasCredentials, onUpdateNode]);
+  }, [node, previousNodeOutput, execute, needsCredentials, hasCredentials, onUpdateNode, isTriggerNode, onExecuteWorkflow]);
 
   const handleDelete = useCallback(() => {
     onDeleteNode?.(node.id);
@@ -319,15 +327,20 @@ export function NodePropertiesPanel({
   }, []);
 
   // ============ Calculate Panel Widths ============
-  // Settings panel stays fixed width (~420px via 28%), Input/Output split the rest
+  // Trigger nodes: 2-column layout (settings left, output right) — no input panel
+  // Action nodes: 3-column layout (input, settings, output)
   const panelWidths = useMemo(() => {
+    if (isTriggerNode) {
+      // Triggers: settings (left) + output (right), no input panel
+      return { left: 0, main: 40, right: 60 };
+    }
     if (!hasInputPanel) {
       return { left: 0, main: 34, right: 66 };
     }
     const mainFixed = 28; // Settings stays compact
     const side = (100 - mainFixed) / 2;
     return { left: side, main: mainFixed, right: side };
-  }, [hasInputPanel]);
+  }, [hasInputPanel, isTriggerNode]);
 
   // ============ Portal Target ============
   const [mounted, setMounted] = useState(false);
@@ -379,49 +392,38 @@ export function NodePropertiesPanel({
 
           {/* ============ MAIN CONTENT ============ */}
           <main className={styles.main}>
-            {/* INPUT PANEL (Left) */}
-            {hasInputPanel && (
+            {/* INPUT PANEL (Left) — only for non-trigger action nodes */}
+            {!isTriggerNode && hasInputPanel && (
               <div
                 className={`${styles.column} ${styles.dataColumn}`}
                 style={{ width: `${panelWidths.left}%` }}
               >
-                {showTriggerPanel ? (
-                  <TriggerPanel
-                    node={node}
-                    nodeDefinition={nodeDefinition!}
-                    triggerConfig={triggerPanelConfig!}
-                    onExecute={handleExecute}
-                    isRunning={isExecuting}
-                    darkMode={darkMode}
-                  />
-                ) : (
-                  <InputPanel
-                    data={
-                      executionState.inputData.length > 0
-                        ? executionState.inputData
-                        : previousNodeOutput.length > 0
-                          ? previousNodeOutput
-                          : (node.data?.lastInput || [])
-                    }
-                    isRunning={false}
-                    darkMode={darkMode}
-                    workflowContext={workflowContext}
-                    isTriggerNode={isTriggerNode}
-                    triggerSourceLabel={triggerSourceLabel}
-                    workflowTriggerLabel={workflowTriggerLabel}
-                    onExecutePrevious={handleExecute}
-                  />
-                )}
+                <InputPanel
+                  data={
+                    executionState.inputData.length > 0
+                      ? executionState.inputData
+                      : previousNodeOutput.length > 0
+                        ? previousNodeOutput
+                        : (node.data?.lastInput || [])
+                  }
+                  isRunning={false}
+                  darkMode={darkMode}
+                  workflowContext={workflowContext}
+                  isTriggerNode={isTriggerNode}
+                  triggerSourceLabel={triggerSourceLabel}
+                  workflowTriggerLabel={workflowTriggerLabel}
+                  onExecutePrevious={handleExecute}
+                />
               </div>
             )}
 
-            {/* SETTINGS PANEL (Center) */}
+            {/* SETTINGS PANEL — Left for triggers, Center for actions */}
             <div
               className={styles.column}
               style={{ width: `${panelWidths.main}%` }}
             >
-              {/* Drag Handle */}
-              {hasInputPanel && (
+              {/* Drag Handle — only between input and settings */}
+              {!isTriggerNode && hasInputPanel && (
                 <div
                   className={styles.dragHandle}
                   onMouseDown={handleDragStart}

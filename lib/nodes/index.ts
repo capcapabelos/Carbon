@@ -51,7 +51,7 @@ export { jiraNode, jiraTriggerNode } from './jira';
 export { scheduleTriggerNode } from './scheduleTrigger';
 export { linearNode, linearTriggerNode } from './linear';
 export { mailchimpNode, mailchimpTriggerNode } from './mailchimp';
-export { cronNode } from './cron';
+
 export { wooCommerceNode, wooCommerceTriggerNode } from './woocommerce';
 export { googleBigQueryNode } from './googlebigquery';
 export { webhookNode } from './webhook';
@@ -139,7 +139,7 @@ import { jiraNode, jiraTriggerNode } from './jira';
 import { scheduleTriggerNode } from './scheduleTrigger';
 import { linearNode, linearTriggerNode } from './linear';
 import { mailchimpNode, mailchimpTriggerNode } from './mailchimp';
-import { cronNode } from './cron';
+
 import { wooCommerceNode, wooCommerceTriggerNode } from './woocommerce';
 import { googleBigQueryNode } from './googlebigquery';
 import { webhookNode } from './webhook';
@@ -230,7 +230,7 @@ export const appNodes: INodeTypeDescription[] = [
   salesforceNode, salesforceTriggerNode,
   quickBooksNode,
   workflowTriggerNode, manualTriggerNode,
-  scheduleTriggerNode, cronNode,
+  scheduleTriggerNode,
   webhookNode, setNode,
   // 🔥 NEW: HTTP Request (1)
   httpRequestNode,

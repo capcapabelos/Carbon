@@ -48,7 +48,10 @@ export type RealtimeEventType =
   | 'health:update'
   | 'sync:started' | 'sync:completed' | 'sync:error'
   | 'position:update' | 'metric:update' | 'signal:processed'
-  | 'system:backpressure' | 'system:reconnect';
+  | 'system:backpressure' | 'system:reconnect'
+  | 'workflow:node-started' | 'workflow:node-success' | 'workflow:node-error'
+  | 'workflow:edge-running' | 'workflow:edge-success' | 'workflow:edge-error'
+  | 'workflow:execution-started' | 'workflow:execution-complete' | 'workflow:execution-error';
 
 export interface RealtimeEvent {
   type: RealtimeEventType;

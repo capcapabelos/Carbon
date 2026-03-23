@@ -5,9 +5,9 @@
 'use client';
 
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
-import { 
+import {
   X, Layers, Save, Play, Undo2, Redo2, Cloud, Loader2,
-  CheckCircle2, ChevronLeft, Grid3X3, Bot
+  CheckCircle2, ChevronLeft, Grid3X3, Bot, Plus, Sparkles, Zap, Pause
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '@clerk/nextjs';
@@ -62,10 +62,9 @@ import {
 } from '../edges';
 
 // Constants
-import { 
-  GRID_SIZE, 
-  NodeConnectionTypes, 
-  DRAG_EVENT_DATA_KEY,
+import {
+  GRID_SIZE,
+  NodeConnectionTypes,
   type NodeConnectionType,
 } from '../constants';
 
@@ -85,6 +84,9 @@ import { useNodeExecution } from '@/hooks/useNodeExecution';
 
 // Node Connections (graph traversal for workflow execution)
 import { useNodeConnections } from '../use/useNodeConnections';
+
+// Workflow Execution Stream (SSE for live server-side execution animations)
+import { useWorkflowExecutionStream } from '@/hooks/useWorkflowExecutionStream';
 
 // Models
 import {
@@ -280,6 +282,10 @@ interface ToolbarProps {
   agentStatus?: string;
   isAgentChatOpen?: boolean;
   onToggleAgentChat?: () => void;
+  // Publish/Activate
+  isActive?: boolean;
+  onToggleActive?: () => void;
+  isActivating?: boolean;
 }
 
 function Toolbar({
@@ -303,6 +309,9 @@ function Toolbar({
   agentStatus,
   isAgentChatOpen,
   onToggleAgentChat,
+  isActive = false,
+  onToggleActive,
+  isActivating = false,
 }: ToolbarProps) {
   const isMac = typeof window !== 'undefined' && navigator.platform.toUpperCase().indexOf('MAC') >= 0;
   const cmdKey = isMac ? '⌘' : 'Ctrl';
@@ -419,37 +428,29 @@ function Toolbar({
           <Play size={16} />
           <span>Execute</span>
         </button>
+
+        {onToggleActive && (
+          <>
+            <div className={styles.toolbarDivider} />
+            <button
+              className={`${styles.toolBtn} ${isActive ? styles.toolBtnActive : styles.toolBtnPublish}`}
+              onClick={onToggleActive}
+              disabled={isActivating || readOnly}
+              title={isActive ? 'Deactivate Workflow' : 'Publish Workflow'}
+            >
+              {isActivating ? (
+                <Loader2 size={16} className={styles.spinning} />
+              ) : isActive ? (
+                <Pause size={16} />
+              ) : (
+                <Zap size={16} />
+              )}
+              <span>{isActivating ? 'Working...' : isActive ? 'Active' : 'Publish'}</span>
+            </button>
+          </>
+        )}
       </div>
     </div>
-  );
-}
-
-// ============================================================================
-// DROP ZONE INDICATOR — Foundry / Windows 11 aesthetic
-// ============================================================================
-
-function DropZoneOverlay({ darkMode }: { darkMode: boolean }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.15 }}
-      className={styles.dropOverlay}
-    >
-      <div className={styles.dropBorder}>
-        <div className={styles.dropContent}>
-          {/* Geometric Foundry-style icon */}
-          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" className={styles.dropIcon}>
-            <rect x="4" y="4" width="8" height="8" rx="2" strokeWidth="1.4" stroke="currentColor" opacity="0.5" />
-            <rect x="16" y="4" width="8" height="8" rx="2" strokeWidth="1.4" stroke="currentColor" opacity="0.5" />
-            <rect x="10" y="16" width="8" height="8" rx="2" strokeWidth="1.4" stroke="currentColor" />
-            <path d="M8 12v4M20 12v4M14 12v4" strokeWidth="1.2" stroke="currentColor" strokeLinecap="round" opacity="0.35" />
-          </svg>
-          <span className={styles.dropLabel}>Drop to place</span>
-        </div>
-      </div>
-    </motion.div>
   );
 }
 
@@ -493,6 +494,47 @@ function ErrorState({
         <button className={styles.errorButton} onClick={onRetry}>
           Try Again
         </button>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// EMPTY CANVAS STATE — n8n-style "Add first step" / "Build with AI"
+// ============================================================================
+
+function EmptyCanvasState({
+  darkMode,
+  onAddFirstStep,
+  onBuildWithAI,
+  hasAgent,
+}: {
+  darkMode: boolean;
+  onAddFirstStep: () => void;
+  onBuildWithAI: () => void;
+  hasAgent: boolean;
+}) {
+  return (
+    <div className={styles.emptyCanvasOverlay}>
+      <div className={styles.emptyCanvasCards}>
+        <button className={styles.emptyCanvasCard} onClick={onAddFirstStep}>
+          <div className={styles.emptyCanvasCardIcon}>
+            <Plus size={28} strokeWidth={1.5} />
+          </div>
+          <span className={styles.emptyCanvasCardLabel}>Add first step...</span>
+        </button>
+
+        {hasAgent && (
+          <>
+            <span className={styles.emptyCanvasOr}>or</span>
+            <button className={styles.emptyCanvasCard} onClick={onBuildWithAI}>
+              <div className={styles.emptyCanvasCardIcon}>
+                <Sparkles size={28} strokeWidth={1.5} />
+              </div>
+              <span className={styles.emptyCanvasCardLabel}>Build with AI</span>
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -568,7 +610,6 @@ function CanvasBodyInner({
   const [connectingHandle, setConnectingHandle] = useState<ConnectStartEvent | undefined>();
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [pendingConnection, setPendingConnection] = useState<PendingConnection | null>(null);
-  const [isDragOver, setIsDragOver] = useState(false);
   const [isCanvasReady, setIsCanvasReady] = useState(false);
   const [initStatus, setInitStatus] = useState<'idle' | 'loading' | 'creating' | 'ready' | 'error'>('idle');
   const [currentWorkflowId, setCurrentWorkflowId] = useState<string | null>(propWorkflowId || null);
@@ -664,6 +705,129 @@ function CanvasBodyInner({
     () => nodes.filter(node => node.selected).map(node => node.id),
     [nodes]
   );
+
+  // ============ WORKFLOW ACTIVATION (Publish/Active) ============
+  const [isWorkflowActive, setIsWorkflowActive] = useState(false);
+  const [isActivating, setIsActivating] = useState(false);
+
+  // Sync active state from loaded workflow
+  useEffect(() => {
+    if (workflow) {
+      setIsWorkflowActive(!!workflow.isActive);
+    }
+  }, [workflow]);
+
+  // Check if workflow has a schedule trigger (only those can be published)
+  const hasScheduleTrigger = useMemo(() => {
+    return nodes.some((n) => {
+      const name = (n.data?.nodeName || '').toLowerCase();
+      return name.includes('scheduletrigger') || name.includes('schedule');
+    });
+  }, [nodes]);
+
+  const handleToggleActive = useCallback(async () => {
+    if (!currentWorkflowId || !userId) return;
+    setIsActivating(true);
+    try {
+      if (isWorkflowActive) {
+        await fetch(`/api/canvas-workflows/${currentWorkflowId}/activate`, {
+          method: 'DELETE',
+          headers: { 'X-User-Id': userId },
+        });
+        setIsWorkflowActive(false);
+        toast.success('Workflow deactivated');
+      } else {
+        // Save first to ensure latest state is persisted
+        if (isDirty) await saveWorkflow(true);
+        const res = await fetch(`/api/canvas-workflows/${currentWorkflowId}/activate`, {
+          method: 'POST',
+          headers: { 'X-User-Id': userId },
+        });
+        const data = await res.json();
+        if (data.success) {
+          setIsWorkflowActive(true);
+          toast.success('Workflow published!', { description: 'It will now run on schedule.' });
+        } else {
+          toast.error('Failed to activate', { description: data.error });
+        }
+      }
+    } catch (err: any) {
+      toast.error('Error', { description: err.message });
+    } finally {
+      setIsActivating(false);
+    }
+  }, [currentWorkflowId, userId, isWorkflowActive, isDirty, saveWorkflow]);
+
+  // ============ SSE EXECUTION STREAM (live animations from server) ============
+  // Helper to find edge by source+target
+  const findEdgeId = useCallback((sourceId: string, targetId: string): string | null => {
+    const edge = edgesRef.current.find(
+      (e) => e.source === sourceId && e.target === targetId
+    );
+    return edge?.id || null;
+  }, []);
+
+  useWorkflowExecutionStream({
+    workflowId: currentWorkflowId || '',
+    userId: userId || '',
+    enabled: isWorkflowActive && !!currentWorkflowId && !!userId,
+    onNodeStarted: useCallback((nodeId: string) => {
+      setNodes((nds) => nds.map((n) =>
+        n.id === nodeId ? { ...n, data: { ...n.data, execution: { status: 'running', running: true } } } : n
+      ));
+    }, [setNodes]),
+    onNodeSuccess: useCallback((nodeId: string, outputData: any[], itemCount: number) => {
+      setNodes((nds) => nds.map((n) =>
+        n.id === nodeId ? {
+          ...n, data: {
+            ...n.data,
+            execution: { status: 'success', running: false },
+            lastOutput: outputData,
+            lastOutputStatus: 'success',
+            lastOutputTimestamp: new Date().toISOString(),
+          }
+        } : n
+      ));
+    }, [setNodes]),
+    onNodeError: useCallback((nodeId: string) => {
+      setNodes((nds) => nds.map((n) =>
+        n.id === nodeId ? { ...n, data: { ...n.data, execution: { status: 'error', running: false } } } : n
+      ));
+    }, [setNodes]),
+    onEdgeRunning: useCallback((sourceId: string, targetId: string) => {
+      const edgeId = findEdgeId(sourceId, targetId);
+      if (edgeId) {
+        setEdges((eds) => eds.map((e) =>
+          e.id === edgeId ? { ...e, data: { ...e.data, isRunning: true, isSuccess: false, hasError: false } } : e
+        ));
+      }
+    }, [findEdgeId, setEdges]),
+    onEdgeSuccess: useCallback((sourceId: string, targetId: string, itemCount: number) => {
+      const edgeId = findEdgeId(sourceId, targetId);
+      if (edgeId) {
+        setEdges((eds) => eds.map((e) =>
+          e.id === edgeId ? { ...e, data: { ...e.data, isRunning: false, isSuccess: true, hasError: false, itemCount } } : e
+        ));
+      }
+    }, [findEdgeId, setEdges]),
+    onEdgeError: useCallback((sourceId: string, targetId: string) => {
+      const edgeId = findEdgeId(sourceId, targetId);
+      if (edgeId) {
+        setEdges((eds) => eds.map((e) =>
+          e.id === edgeId ? { ...e, data: { ...e.data, isRunning: false, isSuccess: false, hasError: true } } : e
+        ));
+      }
+    }, [findEdgeId, setEdges]),
+    onExecutionStarted: useCallback((_executionId: string, totalNodes: number) => {
+      toast.info(`Scheduled execution started (${totalNodes} nodes)`);
+    }, []),
+    onExecutionComplete: useCallback((_executionId: string, _total: number, _success: number, totalTime: number) => {
+      toast.success(`Scheduled execution completed in ${(totalTime / 1000).toFixed(1)}s`);
+    }, []),
+    onExecutionError: useCallback((_executionId: string, error?: string) => {
+      toast.error('Scheduled execution failed', { description: error });
+    }, []),
+  });
 
   // ============ BACK NAVIGATION ============
   const handleBack = useCallback(() => {
@@ -998,7 +1162,7 @@ function CanvasBodyInner({
     
     if (!dragData.nodes || dragData.nodes.length === 0) return { nodes, edges };
 
-    const horizontalSpacing = GRID_SIZE * 12;
+    const horizontalSpacing = GRID_SIZE * 8;
     const wfId = dragData.workflowId || `temp_${Date.now()}`;
     const wfName = dragData.workflowName || 'Workflow';
 
@@ -1401,58 +1565,9 @@ function CanvasBodyInner({
   const onConnectEnd = useCallback(() => { setConnectingHandle(undefined); }, []);
 
   // ============================================================================
-  // DRAG & DROP
+  // DRAG & DROP — DISABLED
+  // Nodes are added exclusively via handle "+" connectors or palette click.
   // ============================================================================
-  
-  const handleDragOver = useCallback((event: React.DragEvent) => {
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-    setIsDragOver(true);
-  }, []);
-
-  const handleDragLeave = useCallback((event: React.DragEvent) => {
-    if (!reactFlowWrapper.current?.contains(event.relatedTarget as globalThis.Node)) {
-      setIsDragOver(false);
-    }
-  }, []);
-
-  const handleDrop = useCallback((event: React.DragEvent) => {
-    event.preventDefault();
-    setIsDragOver(false);
-
-    let dragData: DragData | null = null;
-    const dataString = event.dataTransfer.getData(DRAG_EVENT_DATA_KEY) || event.dataTransfer.getData('text/plain');
-    if (dataString) { try { dragData = JSON.parse(dataString); } catch { return; } }
-    if (!dragData) return;
-
-    const position = reactFlowInstance.screenToFlowPosition({ x: event.clientX, y: event.clientY });
-
-    if (dragData.type === 'workflow') {
-      const { nodes: newNodes, edges: newEdges } = createNodesFromWorkflow(dragData, position);
-      if (newNodes.length > 0) {
-        history.recordNodesAdd(newNodes);
-        newEdges.forEach(edge => history.recordEdgeAdd(edge));
-        setNodes((nds) => [...nds, ...newNodes]);
-        setEdges((eds) => [...eds, ...newEdges]);
-        setTimeout(() => {
-          handleSelectNode(newNodes[0].id);
-          if (newNodes.length > 2) reactFlowInstance.fitView({ padding: 0.2, nodes: newNodes, duration: 300 });
-        }, 50);
-        toast.info(`Workflow "${dragData.workflowName}" added`, { description: 'Configure the steps and click Finish' });
-      }
-      return;
-    }
-
-    if (!dragData.nodes?.length) return;
-
-    const newNodes: Node[] = [];
-    dragData.nodes.forEach((nodeData, index) => {
-      newNodes.push(createNode(nodeData, { x: position.x + (index * GRID_SIZE * 8), y: position.y }));
-    });
-    if (newNodes.length > 0) history.recordNodesAdd(newNodes);
-    setNodes((nds) => [...nds, ...newNodes]);
-    if (newNodes.length > 0) setTimeout(() => handleSelectNode(newNodes[0].id), 50);
-  }, [reactFlowInstance, createNode, createNodesFromWorkflow, setNodes, setEdges, handleSelectNode, history]);
 
   // ============================================================================
   // EVENT HANDLERS
@@ -1553,7 +1668,7 @@ function CanvasBodyInner({
     let position = { x: 250 + Math.random() * 100, y: 100 + nodesRef.current.length * 80 };
     if (pendingConnection) {
       const sourceNode = nodesRef.current.find(n => n.id === pendingConnection.sourceNodeId);
-      if (sourceNode) position = { x: sourceNode.position.x + 250, y: sourceNode.position.y };
+      if (sourceNode) position = { x: sourceNode.position.x + GRID_SIZE * 8, y: sourceNode.position.y };
     }
 
     const newNode = createNode(nodeData, position);
@@ -1583,7 +1698,7 @@ function CanvasBodyInner({
     if (nodesRef.current.length > 0) {
       const rightmostNode = nodesRef.current.reduce((max, node) => 
         node.position.x > max.position.x ? node : max, nodesRef.current[0]);
-      startPosition = { x: rightmostNode.position.x + GRID_SIZE * 15, y: rightmostNode.position.y };
+      startPosition = { x: rightmostNode.position.x + GRID_SIZE * 10, y: rightmostNode.position.y };
     }
     
     const { nodes: newNodes, edges: newEdges } = createNodesFromWorkflow(workflowData, startPosition);
@@ -1839,6 +1954,9 @@ function CanvasBodyInner({
           agentStatus={agent.status}
           isAgentChatOpen={isAgentChatOpen}
           onToggleAgentChat={toggleAgentChat}
+          isActive={isWorkflowActive}
+          onToggleActive={hasScheduleTrigger ? handleToggleActive : undefined}
+          isActivating={isActivating}
         />
 
         {/* Error Banner */}
@@ -1878,18 +1996,10 @@ function CanvasBodyInner({
           </AnimatePresence>
 
           {/* Canvas Area */}
-          <div 
-            ref={reactFlowWrapper} 
-            className={`${styles.canvasArea} ${isDragOver ? styles.dragOver : ''}`} 
-            onDragOver={handleDragOver} 
-            onDragLeave={handleDragLeave} 
-            onDrop={handleDrop}
+          <div
+            ref={reactFlowWrapper}
+            className={styles.canvasArea}
           >
-            {/* Drop Zone — Foundry style */}
-            <AnimatePresence>
-              {isDragOver && <DropZoneOverlay darkMode={darkMode} />}
-            </AnimatePresence>
-
             {/* ReactFlow */}
             <ReactFlow
               nodes={nodes}
@@ -1949,6 +2059,18 @@ function CanvasBodyInner({
               />
             </ReactFlow>
 
+            {/* Empty Canvas State — n8n style */}
+            {nodes.length === 0 && (
+              <EmptyCanvasState
+                darkMode={darkMode}
+                onAddFirstStep={() => setIsPaletteOpen(true)}
+                onBuildWithAI={() => {
+                  if (hasAgent) toggleAgentChat();
+                }}
+                hasAgent={hasAgent}
+              />
+            )}
+
             <KeyboardShortcutsHint />
           </div>
 
@@ -1976,20 +2098,16 @@ function CanvasBodyInner({
       }
       return undefined;
     })()}
-    workflowTriggerLabel={(() => {
-      // Find the trigger node in the workflow to get its real display name
-      const triggerNode = nodesRef.current.find(n => {
-        if (n.type !== 'n8nNode') return false;
-        const nodeName = (n.data?.nodeName || n.data?.type || n.data?.name || '').toLowerCase();
-        return nodeName.includes('trigger') ||
-          n.data?.render?.options?.trigger === true ||
-          (Array.isArray(n.data?.inputs) && n.data.inputs.length === 0);
-      });
-      if (triggerNode) {
-        return triggerNode.data?.label || triggerNode.data?.name || undefined;
+    previousNodeOutput={(() => {
+      // Get the upstream node's last output to feed as input data
+      const incoming = getIncomingConnections(selectedNode.id);
+      if (incoming.length > 0) {
+        const srcNode = nodesRef.current.find(n => n.id === incoming[0].sourceNodeId);
+        return srcNode?.data?.lastOutput || [];
       }
-      return undefined;
+      return [];
     })()}
+    onExecuteWorkflow={handleExecuteWorkflow}
   />
 )}
 

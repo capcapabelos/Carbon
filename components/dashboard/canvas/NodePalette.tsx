@@ -8,16 +8,15 @@
 
 import { 
   Search, Zap, ChevronRight, ChevronLeft, ChevronDown,
-  GripVertical, Bot, Workflow, Loader2, Inbox, RefreshCw,
+  Bot, Workflow, Loader2, Inbox, RefreshCw,
   Play, Clock, Webhook, MousePointer, Settings, Cpu,
 } from 'lucide-react';
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { useUser } from "@clerk/nextjs";
 import { createClient } from '@supabase/supabase-js';
 import { NodeRegistry, type PaletteNode } from '@/lib/canvas';
-import { DRAG_EVENT_DATA_KEY } from './constants';
-import WorkflowPaletteItem, { 
-  type WorkflowData, getWorkflowDragData 
+import WorkflowPaletteItem, {
+  type WorkflowData, getWorkflowDragData
 } from './WorkflowPaletteItem';
 import styles from './NodePalette.module.css';
 
@@ -94,7 +93,6 @@ const CONFIGURABLE_STATUSES = ['needs_configuration', 'incomplete', 'draft'];
 const CORE_TRIGGER_NAMES = [
   'manualTrigger', 'n8n-nodes-base.manualTrigger',
   'scheduleTrigger', 'n8n-nodes-base.scheduleTrigger',
-  'cronTrigger', 'n8n-nodes-base.cron',
   'webhook', 'n8n-nodes-base.webhook',
   'webhookTrigger', 'n8n-nodes-base.webhookTrigger',
   'executeWorkflowTrigger', 'n8n-nodes-base.executeWorkflowTrigger',
@@ -356,20 +354,6 @@ function paletteNodeToNodeData(node: PaletteNode, presetParams?: Record<string, 
   };
 }
 
-function getNodeDragData(nodeData: NodeData) {
-  return {
-    type: 'node',
-    nodes: [{
-      type: nodeData.name, name: nodeData.displayName, displayName: nodeData.displayName,
-      description: nodeData.description, icon: nodeData.icon ? String(nodeData.icon) : undefined,
-      trigger: nodeData.trigger, isAI: nodeData.isAI,
-      inputs: nodeData.inputs, outputs: nodeData.outputs,
-      category: nodeData.category, parameters: nodeData.presetParams || {},
-    }],
-    connections: [],
-  };
-}
-
 // ============================================================================
 // SERVICE ICON
 // ============================================================================
@@ -396,12 +380,12 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState<'nodes' | 'workflows'>('nodes');
   const [currentView, setCurrentView] = useState<PaletteView>({ type: 'main' });
-  const [draggingItem, setDraggingItem] = useState<string | null>(null);
+  // draggingItem removed — nodes are added via click only
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(['actions', 'triggers']));
   const [workflows, setWorkflows] = useState<WorkflowData[]>([]);
   const [workflowsLoading, setWorkflowsLoading] = useState(false);
   const [workflowsError, setWorkflowsError] = useState<string | null>(null);
-  const dragGhostRef = useRef<HTMLDivElement>(null);
+  // dragGhostRef removed — no more drag-and-drop
   
   const supabase = useMemo(() => createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!), []);
@@ -561,57 +545,6 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
     setExpandedSections(prev => { const n = new Set(prev); n.has(section) ? n.delete(section) : n.add(section); return n; });
   }, []);
 
-  const handleActionDragStart = useCallback((e: React.DragEvent, action: ExtractedAction, sourceNode: PaletteNode) => {
-    const nodeData = paletteNodeToNodeData(sourceNode, action.presetParams);
-    nodeData.displayName = action.displayName;
-    const dragData = getNodeDragData(nodeData);
-    e.dataTransfer.setData(DRAG_EVENT_DATA_KEY, JSON.stringify(dragData));
-    e.dataTransfer.setData('text/plain', JSON.stringify(dragData));
-    e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.dropEffect = 'copy';
-    if (dragGhostRef.current) {
-      const gl = dragGhostRef.current.querySelector('.ghost-label');
-      if (gl) gl.textContent = action.displayName;
-      dragGhostRef.current.style.display = 'flex';
-      e.dataTransfer.setDragImage(dragGhostRef.current, 50, 25);
-      requestAnimationFrame(() => { if (dragGhostRef.current) dragGhostRef.current.style.display = 'none'; });
-    }
-    setDraggingItem(action.id);
-  }, []);
-
-  const handleNodeDragStart = useCallback((e: React.DragEvent, node: PaletteNode) => {
-    const dragData = getNodeDragData(paletteNodeToNodeData(node));
-    e.dataTransfer.setData(DRAG_EVENT_DATA_KEY, JSON.stringify(dragData));
-    e.dataTransfer.setData('text/plain', JSON.stringify(dragData));
-    e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.dropEffect = 'copy';
-    if (dragGhostRef.current) {
-      const gl = dragGhostRef.current.querySelector('.ghost-label');
-      if (gl) gl.textContent = node.displayName;
-      dragGhostRef.current.style.display = 'flex';
-      e.dataTransfer.setDragImage(dragGhostRef.current, 50, 25);
-      requestAnimationFrame(() => { if (dragGhostRef.current) dragGhostRef.current.style.display = 'none'; });
-    }
-    setDraggingItem(node.name);
-  }, []);
-
-  const handleWorkflowDragStart = useCallback((e: React.DragEvent, workflow: WorkflowData) => {
-    const dragData = getWorkflowDragData(workflow);
-    e.dataTransfer.setData(DRAG_EVENT_DATA_KEY, JSON.stringify(dragData));
-    e.dataTransfer.setData('text/plain', JSON.stringify(dragData));
-    e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.dropEffect = 'copy';
-    if (dragGhostRef.current) {
-      const gl = dragGhostRef.current.querySelector('.ghost-label');
-      if (gl) gl.textContent = workflow.title || workflow.name || 'Workflow';
-      dragGhostRef.current.style.display = 'flex';
-      dragGhostRef.current.classList.add(styles.workflowGhost);
-      e.dataTransfer.setDragImage(dragGhostRef.current, 50, 25);
-      requestAnimationFrame(() => {
-        if (dragGhostRef.current) { dragGhostRef.current.style.display = 'none'; dragGhostRef.current.classList.remove(styles.workflowGhost); }
-      });
-    }
-    setDraggingItem(workflow.id);
-  }, []);
-
-  const handleDragEnd = useCallback(() => setDraggingItem(null), []);
   const handleActionClick = useCallback((action: ExtractedAction, sourceNode: PaletteNode) => {
     const nd = paletteNodeToNodeData(sourceNode, action.presetParams); nd.displayName = action.displayName; onAddNode(nd);
   }, [onAddNode]);
@@ -682,9 +615,8 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
                 </div>
                 <div className={styles.sectionContent}>
                   {filteredCoreTriggers.map((node) => (
-                    <div key={node.name} draggable onDragStart={(e) => handleNodeDragStart(e, node)} onDragEnd={handleDragEnd}
-                      onClick={() => handleNodeClick(node)} className={`${styles.nodeItem} ${draggingItem === node.name ? styles.dragging : ''}`}>
-                      <div className={styles.dragHandle}><GripVertical size={12} /></div>
+                    <div key={node.name}
+                      onClick={() => handleNodeClick(node)} className={styles.nodeItem}>
                       <div className={styles.nodeItemIcon}>{renderTriggerIcon(node)}</div>
                       <div className={styles.nodeItemContent}>
                         <div className={styles.nodeItemName}>{node.displayName}</div>
@@ -706,10 +638,9 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
                 </div>
                 <div className={styles.sectionContent}>
                   {filteredInSuiteNodes.map((node) => (
-                    <div key={node.name} draggable onDragStart={(e) => handleNodeDragStart(e, node)} onDragEnd={handleDragEnd}
+                    <div key={node.name}
                       onClick={() => handleNodeClick(node)}
-                      className={`${styles.nodeItem} ${styles.inSuiteItem} ${draggingItem === node.name ? styles.dragging : ''}`}>
-                      <div className={styles.dragHandle}><GripVertical size={12} /></div>
+                      className={`${styles.nodeItem} ${styles.inSuiteItem}`}>
                       <div className={styles.nodeItemIcon}>
                         <span className={styles.inSuiteNodeIcon}>{IN_SUITE_ICONS[node.name] || '🧬'}</span>
                       </div>
@@ -751,9 +682,8 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
                 </div>
                 <div className={styles.sectionContent}>
                   {filteredHelperNodes.map((node) => (
-                    <div key={node.name} draggable onDragStart={(e) => handleNodeDragStart(e, node)} onDragEnd={handleDragEnd}
-                      onClick={() => handleNodeClick(node)} className={`${styles.nodeItem} ${draggingItem === node.name ? styles.dragging : ''}`}>
-                      <div className={styles.dragHandle}><GripVertical size={12} /></div>
+                    <div key={node.name}
+                      onClick={() => handleNodeClick(node)} className={styles.nodeItem}>
                       <div className={styles.nodeItemIcon}><ServiceIcon nodeName={node.name} size={18} fallbackIcon={<Settings size={18} />} /></div>
                       <div className={styles.nodeItemContent}>
                         <div className={styles.nodeItemName}>{node.displayName}</div>
@@ -787,11 +717,9 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
                       <div key={group.resource} className={styles.actionGroup}>
                         <div className={styles.actionGroupHeader}>{group.displayName.toUpperCase()}</div>
                         {group.actions.map((action) => (
-                          <div key={action.id} draggable
-                            onDragStart={(e) => handleActionDragStart(e, action, currentView.app.actionNodes[0])}
-                            onDragEnd={handleDragEnd}
+                          <div key={action.id}
                             onClick={() => handleActionClick(action, currentView.app.actionNodes[0])}
-                            className={`${styles.actionItem} ${draggingItem === action.id ? styles.dragging : ''}`}>
+                            className={styles.actionItem}>
                             <div className={styles.actionItemIcon}><ServiceIcon nodeName={currentView.app.name} size={16} /></div>
                             <span className={styles.actionItemName}>{action.displayName}</span>
                           </div>
@@ -812,11 +740,9 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
                 {expandedSections.has('triggers') && (
                   <div className={styles.collapsibleContent}>
                     {filteredAppContent.triggers.map((trigger) => (
-                      <div key={trigger.id} draggable
-                        onDragStart={(e) => handleActionDragStart(e, trigger, currentView.app.triggerNodes[0])}
-                        onDragEnd={handleDragEnd}
+                      <div key={trigger.id}
                         onClick={() => handleActionClick(trigger, currentView.app.triggerNodes[0])}
-                        className={`${styles.actionItem} ${styles.triggerItem} ${draggingItem === trigger.id ? styles.dragging : ''}`}>
+                        className={`${styles.actionItem} ${styles.triggerItem}`}>
                         <div className={styles.actionItemIcon}><ServiceIcon nodeName={currentView.app.name} size={16} /></div>
                         <span className={styles.actionItemName}>{trigger.displayName}</span>
                         <Zap size={10} className={styles.triggerIndicator} />
@@ -847,8 +773,8 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
           {!workflowsLoading && !workflowsError && filteredWorkflows.length > 0 && (
             <div className={styles.workflowItems}>
               {filteredWorkflows.map((wf) => (
-                <WorkflowPaletteItem key={wf.id} workflow={wf} isDragging={draggingItem === wf.id}
-                  onDragStart={handleWorkflowDragStart} onDragEnd={handleDragEnd} onClick={handleWorkflowClick} />
+                <WorkflowPaletteItem key={wf.id} workflow={wf} isDragging={false}
+                  onDragStart={() => {}} onDragEnd={() => {}} onClick={handleWorkflowClick} />
               ))}
             </div>
           )}
@@ -861,11 +787,6 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
         </div>
       )}
 
-      {/* Drag Ghost */}
-      <div ref={dragGhostRef} className={styles.dragGhost} style={{ display: 'none' }}>
-        <div className="ghost-icon"><Zap size={20} /></div>
-        <span className="ghost-label">Node</span>
-      </div>
     </div>
   );
 }

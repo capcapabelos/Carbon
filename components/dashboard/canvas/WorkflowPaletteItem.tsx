@@ -209,11 +209,8 @@ export default function WorkflowPaletteItem({
 
   return (
     <div
-      draggable
-      onDragStart={(e) => onDragStart(e, workflow)}
-      onDragEnd={onDragEnd}
       onClick={() => onClick(workflow)}
-      className={`${styles.wfCard} ${isDragging ? styles.wfCardDragging : ''}`}
+      className={styles.wfCard}
     >
       {/* Icono principal */}
       <div className={styles.wfCardIcon}>

@@ -6,23 +6,25 @@
 
 import React, { useState, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Play, 
-  Trash2, 
-  Copy, 
-  Settings, 
-  ChevronDown, 
+import {
+  Play,
+  Trash2,
+  Copy,
+  Settings,
+  ChevronDown,
   ChevronRight,
   Check,
   Info,
   AlertCircle,
   Loader2,
+  Plus,
 } from 'lucide-react';
 import type { Node } from 'reactflow';
-import type { 
-  INodeTypeDescription, 
+import type {
+  INodeTypeDescription,
   INodeProperties,
   INodePropertyOptions,
+  INodePropertyCollection,
 } from '@/lib/canvas/types/index';
 
 // 🔥 Importar CredentialSelector
@@ -544,19 +546,258 @@ function JsonField({ property, value, onChange, readOnly }: PropertyFieldProps) 
   );
 }
 
+// ============================================================================
+// DISPLAY OPTIONS EVALUATOR — shared helper for sub-property visibility
+// ============================================================================
+
+function isPropertyVisible(prop: INodeProperties, siblingValues: Record<string, any>): boolean {
+  const displayOptions = prop.displayOptions;
+  if (!displayOptions) return true;
+
+  if (displayOptions.show) {
+    for (const [key, conditions] of Object.entries(displayOptions.show)) {
+      if (key.startsWith('@')) continue;
+      const currentValue = siblingValues[key];
+      const conditionsArray = conditions as any[];
+      if (currentValue === undefined && conditionsArray?.length > 0) return false;
+      if (!conditionsArray?.some((c: any) => currentValue === c)) return false;
+    }
+  }
+
+  if (displayOptions.hide) {
+    for (const [key, conditions] of Object.entries(displayOptions.hide)) {
+      const currentValue = siblingValues[key];
+      const conditionsArray = conditions as any[];
+      if (conditionsArray?.some((c: any) => currentValue === c)) return false;
+    }
+  }
+
+  return true;
+}
+
+// ============================================================================
+// FIXED COLLECTION ENTRY — single entry within a multipleValues group
+// ============================================================================
+
+function FixedCollectionEntry({
+  index,
+  entryValues,
+  subProperties,
+  onEntryChange,
+  onRemove,
+  canRemove,
+  groupDisplayName,
+  readOnly,
+  darkMode,
+  nodeType,
+}: {
+  index: number;
+  entryValues: Record<string, any>;
+  subProperties: INodeProperties[];
+  onEntryChange: (index: number, name: string, value: any) => void;
+  onRemove: (index: number) => void;
+  canRemove: boolean;
+  groupDisplayName: string;
+  readOnly?: boolean;
+  darkMode?: boolean;
+  nodeType?: string;
+}) {
+  const [isExpanded, setIsExpanded] = useState(true);
+
+  // Build effective values: defaults + user values
+  const effectiveValues = useMemo(() => {
+    const defaults: Record<string, any> = {};
+    subProperties.forEach((p) => {
+      if (p.default !== undefined) defaults[p.name] = p.default;
+    });
+    return { ...defaults, ...entryValues };
+  }, [entryValues, subProperties]);
+
+  // Filter sub-properties by displayOptions against sibling values
+  const visibleProps = useMemo(
+    () => subProperties.filter((p) => isPropertyVisible(p, effectiveValues)),
+    [subProperties, effectiveValues]
+  );
+
+  return (
+    <div className={styles.fixedCollectionEntry}>
+      <div className={styles.fixedCollectionEntryHeader}>
+        <button
+          type="button"
+          className={styles.collectionHeader}
+          onClick={() => setIsExpanded(!isExpanded)}
+        >
+          <ChevronRight
+            size={14}
+            className={`${styles.collectionChevron} ${isExpanded ? styles.expanded : ''}`}
+          />
+          <span>{groupDisplayName} {index + 1}</span>
+        </button>
+        {canRemove && !readOnly && (
+          <button
+            type="button"
+            className={styles.fixedCollectionRemoveBtn}
+            onClick={() => onRemove(index)}
+            title="Remove"
+          >
+            <Trash2 size={12} />
+          </button>
+        )}
+      </div>
+
+      <AnimatePresence>
+        {isExpanded && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className={styles.collectionContent}
+          >
+            {visibleProps.map((subProp) => (
+              <PropertyField
+                key={subProp.name}
+                property={subProp}
+                value={effectiveValues[subProp.name]}
+                onChange={(name, val) => onEntryChange(index, name, val)}
+                allValues={effectiveValues}
+                readOnly={readOnly}
+                darkMode={darkMode}
+                nodeType={nodeType}
+              />
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+// ============================================================================
+// COLLECTION FIELD — handles both collection and fixedCollection types
+// ============================================================================
+
 function CollectionField({ property, value, onChange, allValues, readOnly, darkMode, nodeType }: PropertyFieldProps) {
+  const isFixedCollection = property.type === 'fixedCollection';
+  const multipleValues = property.typeOptions?.multipleValues === true;
+
+  // ── fixedCollection: options are INodePropertyCollection[] with { name, displayName, values }
+  if (isFixedCollection) {
+    const groups = (property.options || []).filter(
+      (o): o is INodePropertyCollection => 'values' in o
+    );
+
+    // Current collection value: { [groupName]: [...entries] }
+    const collectionValue: Record<string, any[]> = value ?? property.default ?? {};
+
+    const handleEntryChange = (groupName: string, index: number, fieldName: string, fieldValue: any) => {
+      const entries = [...(collectionValue[groupName] || [])];
+      entries[index] = { ...entries[index], [fieldName]: fieldValue };
+      onChange(property.name, { ...collectionValue, [groupName]: entries });
+    };
+
+    const handleAddEntry = (groupName: string, subProperties: INodeProperties[]) => {
+      const defaults: Record<string, any> = {};
+      subProperties.forEach((p) => {
+        if (p.default !== undefined) defaults[p.name] = p.default;
+      });
+      const entries = [...(collectionValue[groupName] || []), defaults];
+      onChange(property.name, { ...collectionValue, [groupName]: entries });
+    };
+
+    const handleRemoveEntry = (groupName: string, index: number) => {
+      const entries = [...(collectionValue[groupName] || [])];
+      entries.splice(index, 1);
+      onChange(property.name, { ...collectionValue, [groupName]: entries });
+    };
+
+    // Count total entries across all groups
+    const totalEntries = Object.values(collectionValue).reduce(
+      (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
+      0
+    );
+
+    return (
+      <div className={styles.collection}>
+        <div className={styles.fixedCollectionTitle}>
+          <span>{property.displayName}</span>
+          {multipleValues && (
+            <button
+              type="button"
+              className={styles.fixedCollectionAddBtn}
+              onClick={() => {
+                if (groups.length > 0) handleAddEntry(groups[0].name, groups[0].values);
+              }}
+              disabled={readOnly}
+              title={property.placeholder || 'Add Rule'}
+            >
+              <Plus size={14} />
+            </button>
+          )}
+        </div>
+
+        {groups.map((group) => {
+          const entries: Record<string, any>[] = Array.isArray(collectionValue[group.name])
+            ? collectionValue[group.name]
+            : [];
+
+          if (entries.length === 0 && !multipleValues) {
+            // Single-value mode with no entry: show fields directly
+            return null;
+          }
+
+          return (
+            <div key={group.name}>
+              {entries.map((entry, idx) => (
+                <FixedCollectionEntry
+                  key={idx}
+                  index={idx}
+                  entryValues={entry || {}}
+                  subProperties={group.values}
+                  onEntryChange={(i, name, val) => handleEntryChange(group.name, i, name, val)}
+                  onRemove={(i) => handleRemoveEntry(group.name, i)}
+                  canRemove={multipleValues && entries.length > 1}
+                  groupDisplayName={group.displayName}
+                  readOnly={readOnly}
+                  darkMode={darkMode}
+                  nodeType={nodeType}
+                />
+              ))}
+            </div>
+          );
+        })}
+
+        {multipleValues && !readOnly && (
+          <button
+            type="button"
+            className={styles.fixedCollectionAddRule}
+            onClick={() => {
+              if (groups.length > 0) handleAddEntry(groups[0].name, groups[0].values);
+            }}
+          >
+            <Plus size={14} />
+            <span>{property.placeholder || 'Add Rule'}</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  // ── Regular collection: flat sub-properties
   const [isExpanded, setIsExpanded] = useState(false);
   const collectionValues = value ?? {};
-  const subProperties = (property.options || []) as INodeProperties[];
-  
+  const subProperties = (property.options || []).filter(
+    (p): p is INodeProperties => 'type' in p
+  );
+
   const handleSubChange = (name: string, newValue: any) => {
     onChange(property.name, { ...collectionValues, [name]: newValue });
   };
-  
-  const filledCount = Object.keys(collectionValues).filter(k => 
+
+  const filledCount = Object.keys(collectionValues).filter(k =>
     collectionValues[k] !== undefined && collectionValues[k] !== ''
   ).length;
-  
+
   return (
     <div className={styles.collection}>
       <button
@@ -564,39 +805,37 @@ function CollectionField({ property, value, onChange, allValues, readOnly, darkM
         onClick={() => setIsExpanded(!isExpanded)}
         type="button"
       >
-        <ChevronRight 
-          size={16} 
-          className={`${styles.collectionChevron} ${isExpanded ? styles.expanded : ''}`} 
+        <ChevronRight
+          size={16}
+          className={`${styles.collectionChevron} ${isExpanded ? styles.expanded : ''}`}
         />
         <span>{property.placeholder || 'Options'}</span>
         {filledCount > 0 && (
           <span className={styles.collectionBadge}>{filledCount}</span>
         )}
       </button>
-      
+
       <AnimatePresence>
         {isExpanded && (
           <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.2 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
             className={styles.collectionContent}
           >
-            {subProperties
-              .filter((p): p is INodeProperties => 'type' in p)
-              .map((subProp) => (
-                <PropertyField
-                  key={subProp.name}
-                  property={subProp}
-                  value={collectionValues[subProp.name]}
-                  onChange={handleSubChange}
-                  allValues={collectionValues}
-                  readOnly={readOnly}
-                  darkMode={darkMode}
-                  nodeType={nodeType}
-                />
-              ))}
+            {subProperties.map((subProp) => (
+              <PropertyField
+                key={subProp.name}
+                property={subProp}
+                value={collectionValues[subProp.name]}
+                onChange={handleSubChange}
+                allValues={collectionValues}
+                readOnly={readOnly}
+                darkMode={darkMode}
+                nodeType={nodeType}
+              />
+            ))}
           </motion.div>
         )}
       </AnimatePresence>

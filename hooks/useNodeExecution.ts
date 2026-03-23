@@ -9,6 +9,20 @@ import { useAuth } from '@clerk/nextjs';
 import type { Node } from 'reactflow';
 
 // ============================================================================
+// HELPERS
+// ============================================================================
+
+function getOrdinalSuffix(day: number): string {
+  if (day >= 11 && day <= 13) return 'th';
+  switch (day % 10) {
+    case 1: return 'st';
+    case 2: return 'nd';
+    case 3: return 'rd';
+    default: return 'th';
+  }
+}
+
+// ============================================================================
 // TYPES
 // ============================================================================
 
@@ -113,11 +127,52 @@ export function useNodeExecution(): UseNodeExecutionReturn {
         (Array.isArray(node.data?.inputs) && node.data.inputs.length === 0);
 
       if (isTriggerNode) {
+        const now = new Date();
+        const isScheduleTrigger = nodeType.toLowerCase().includes('schedule') ||
+          nodeType.toLowerCase().includes('cron');
+
+        // Build rich output data — mirrors n8n's Schedule Trigger output
+        let triggerOutput: Record<string, any>;
+        if (isScheduleTrigger) {
+          const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+          const months = ['January', 'February', 'March', 'April', 'May', 'June',
+            'July', 'August', 'September', 'October', 'November', 'December'];
+          const hours = now.getHours();
+          const minutes = now.getMinutes();
+          const ampm = hours >= 12 ? 'pm' : 'am';
+          const h12 = hours % 12 || 12;
+          const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+          const offsetMin = -now.getTimezoneOffset();
+          const offsetH = String(Math.floor(Math.abs(offsetMin) / 60)).padStart(2, '0');
+          const offsetM = String(Math.abs(offsetMin) % 60).padStart(2, '0');
+          const offsetSign = offsetMin >= 0 ? '+' : '-';
+          const utcLabel = `UTC${offsetSign}${offsetH}:${offsetM}`;
+
+          triggerOutput = {
+            timestamp: now.toISOString(),
+            'Readable date': `${months[now.getMonth()]} ${now.getDate()}${getOrdinalSuffix(now.getDate())} ${now.getFullYear()}, ${h12}:${String(minutes).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')} ${ampm}`,
+            'Readable time': `${h12}:${String(minutes).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')} ${ampm}`,
+            'Day of week': daysOfWeek[now.getDay()],
+            Year: now.getFullYear(),
+            Month: months[now.getMonth()],
+            'Day of month': now.getDate(),
+            Hour: String(now.getHours()).padStart(2, '0'),
+            Minute: String(minutes).padStart(2, '0'),
+            Second: String(now.getSeconds()).padStart(2, '0'),
+            Timezone: `${tz} (${utcLabel})`,
+          };
+        } else {
+          triggerOutput = {
+            triggered: true,
+            timestamp: now.toISOString(),
+          };
+        }
+
         const result: ExecutionResult = {
           success: true,
-          data: [{ json: { triggered: true, timestamp: new Date().toISOString() } }],
+          data: [{ json: triggerOutput }],
           executionTime: Date.now() - startTime,
-          timestamp: new Date().toISOString(),
+          timestamp: now.toISOString(),
           meta: { nodeType, trigger: true },
         };
 

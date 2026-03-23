@@ -97,8 +97,8 @@ class NodeRegistryClass {
   has(name: string): boolean { return this.nodes.has(name); }
 
   // ── Filters ──
-  getTriggers(): INodeTypeDescription[] { return this.getAll().filter(n => n.group?.includes('trigger')); }
-  getActions(): INodeTypeDescription[] { return this.getAll().filter(n => !n.group?.includes('trigger')); }
+  getTriggers(): INodeTypeDescription[] { return this.getAll().filter(n => n.group?.includes('trigger') && !n.hidden); }
+  getActions(): INodeTypeDescription[] { return this.getAll().filter(n => !n.group?.includes('trigger') && !n.hidden); }
 
   getAINodes(): INodeTypeDescription[] {
     return this.getAll().filter(node => {
@@ -153,7 +153,7 @@ class NodeRegistryClass {
     const triggers: PaletteNode[] = [];
     const actions: PaletteNode[] = [];
     for (const node of this.getAll()) {
-      if (!node?.name) continue;
+      if (!node?.name || node.hidden) continue;
       const p = this.toPaletteNode(node);
       (p.isTrigger ? triggers : actions).push(p);
     }

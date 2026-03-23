@@ -23,6 +23,7 @@ import type { Node as NvlNode, HitTargets } from '@neo4j-nvl/base';
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
 import { useAuth } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 import { useTwinGraph, getDefaultLabelColor } from './hooks/useTwinGraph';
 import type { TwinGraphNode, TwinGraphEdge, NodeLabelStyle, RelTypeStyle } from './hooks/useTwinGraph';
@@ -361,12 +362,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
         {/* v7.1: Foundry-style — icon in red box, "Twin" label outside */}
         <div style={twinTitleWrapStyle}>
           <div style={twinIconBoxStyle}>
-            <img
-              src="/icons/twin.png"
-              alt="Twin"
-              style={twinLogoStyle}
-              draggable={false}
-            />
+{renderIconByName('graph', 20, '#B91C1C')}
           </div>
           <span style={twinLabelStyle}>Twin Graph</span>
         </div>
