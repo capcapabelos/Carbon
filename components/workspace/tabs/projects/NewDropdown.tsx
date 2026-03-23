@@ -12,6 +12,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import styles from './projects.module.css';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 
 // ============================================================================
 // TYPES
@@ -121,12 +122,7 @@ function ItemIcon({ type }: { type: string }) {
         </svg>
       );
     case 'dataset':
-      return (
-        <svg className={styles.newDropdownItemIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <rect x="2" y="3" width="14" height="12" rx="2" />
-          <path d="M2 7h14M2 11h14M7 3v12" />
-        </svg>
-      );
+      return renderDatasetIcon(18);
     case 'object_type':
       return (
         <svg className={`${styles.newDropdownItemIcon} ${styles.newDropdownItemObjectIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4">

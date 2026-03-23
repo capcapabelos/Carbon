@@ -23,6 +23,7 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useWorkspace } from '../../WorkspaceShell';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 import styles from './projects.module.css';
 import NewDropdown from './NewDropdown';
 import FileContextMenu from './FileContextMenu';
@@ -103,7 +104,7 @@ function FileTypeIcon({ type }: { type: string }) {
     case 'folder':
       return <svg className={`${styles.pdFileIcon} ${styles.pdFolderIcon}`} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
     case 'dataset':
-      return <svg className={`${styles.pdFileIcon} ${styles.pdDatasetIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>;
+      return renderDatasetIcon(18);
     case 'page':
       return <svg className={`${styles.pdFileIcon} ${styles.pdPageIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>;
     case 'file':
@@ -478,49 +479,56 @@ export default function ProjectDetailView({
     }
   }, [project.name, project.id, trackRecent]);
 
+  // ── Breadcrumb path builder for recents ──
+  const filePath = useCallback((name: string) => {
+    const parts = [project.name, ...folderStack.map(f => f.name), name];
+    return parts.join(' > ');
+  }, [project.name, folderStack]);
+
   // ── Navigation: open non-folder file types ──
   const handleOpenFile = useCallback(async (file: ProjectFile) => {
+    // Helper: track this file as recent
+    const track = (iconType: string, navType: string, deepState?: Record<string, any>) => {
+      trackRecent({
+        key: `${file.type}:${file.id}`,
+        iconType: iconType as any,
+        label: file.name,
+        path: filePath(file.name),
+        nav: { viewType: navType as any, viewLabel: file.name, deepState },
+      });
+    };
+
     // ── Graph → Node tab editor ──
     if (file.type === 'graph') {
-      // source_id is the primary reference; metadata.node_graph_id is secondary
       const graphId = file.source_id || file.metadata?.node_graph_id;
       if (!graphId) {
         toast.error('Graph reference not found — no source_id or metadata.node_graph_id');
         return;
       }
-      ws.navigateTo({
-        type: 'graph',
-        label: 'Node',
-        deepState: { graphId, graphName: file.name },
-      });
+      const ds = { graphId, graphName: file.name };
+      ws.navigateTo({ type: 'graph', label: 'Node', deepState: ds });
+      track('graph', 'graph', ds);
       return;
     }
 
     // ── Object type → Model Manager (ObjectTypeView) ──
     if (file.type === 'object_type') {
-      // source_id is primary; metadata.object_type_id or .objectTypeId is secondary
       const objectTypeId = file.source_id || file.metadata?.object_type_id || file.metadata?.objectTypeId;
       if (!objectTypeId) {
         toast.error('Object type reference not found — no source_id or metadata');
         return;
       }
-      ws.navigateTo({
-        type: 'model',
-        label: 'Model',
-        deepState: { objectTypeId },
-      });
+      const ds = { objectTypeId };
+      ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
+      track('object_type', 'model', ds);
       return;
     }
 
     // ── Object → Model Manager (ObjectTypeView → specific object) ──
     if (file.type === 'object') {
-      // For objects we need both the type ID and the object ID
-      // Support both snake_case (new) and camelCase (legacy) metadata keys
       const objectTypeId = file.metadata?.object_type_id || file.metadata?.objectTypeId;
       const objectId = file.source_id || file.metadata?.object_id || file.metadata?.objectId;
       if (!objectTypeId || !objectId) {
-        // Fallback: if we only have source_id, try to navigate to model tab
-        // and let it figure out the type from the object
         if (objectId && !objectTypeId) {
           toast.error('Missing object type reference — cannot determine which type this object belongs to');
           return;
@@ -528,20 +536,15 @@ export default function ProjectDetailView({
         toast.error('Object reference not found — no source_id or metadata');
         return;
       }
-      ws.navigateTo({
-        type: 'model',
-        label: 'Model',
-        deepState: {
-          objectTypeId,
-          objectId,
-          objectName: file.name,
-        },
-      });
+      const ds = { objectTypeId, objectId, objectName: file.name };
+      ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
+      track('object', 'model', ds);
       return;
     }
 
     // ── Link → open URL in new tab ──
     if (file.type === 'link' && file.url) {
+      track('link', 'files');
       window.open(file.url, '_blank', 'noopener');
       return;
     }
@@ -553,47 +556,32 @@ export default function ProjectDetailView({
         toast.error('Workflow reference not found — no source_id');
         return;
       }
-      ws.navigateTo({
-        type: 'workflows',
-        label: 'Canvas',
-        deepState: { workflowId, workflowName: file.name },
-      });
+      const ds = { workflowId, workflowName: file.name };
+      ws.navigateTo({ type: 'workflows', label: 'Canvas', deepState: ds });
+      track('workflow', 'workflows', ds);
       return;
     }
 
     // ── Dashboard → Dashboards tab with deep navigation ──
     if (file.type === 'dashboard') {
-      ws.navigateTo({
-        type: 'dashboards',
-        label: 'Dashboards',
-        deepState: {
-          dashboardFileId: file.id,
-          dashboardName: file.name,
-          projectId: file.project_id,
-        },
-      });
+      const ds = { dashboardFileId: file.id, dashboardName: file.name, projectId: file.project_id };
+      ws.navigateTo({ type: 'dashboards', label: 'Dashboards', deepState: ds });
+      track('dashboard', 'dashboards', ds);
       return;
     }
 
     // ── Page → Pages app (Folio editor) ──
     if (file.type === 'page') {
-      ws.navigateTo({
-        type: 'pages',
-        label: 'Pages',
-        deepState: {
-          pageFileId: file.id,
-          pageName: file.name,
-          projectId: file.project_id,
-          projectName: project.name,
-        },
-      });
+      const ds = { pageFileId: file.id, pageName: file.name, projectId: file.project_id, projectName: project.name };
+      ws.navigateTo({ type: 'pages', label: 'Pages', deepState: ds });
+      track('page', 'pages', ds);
       return;
     }
 
-    // Future: dataset → preview, page → editor, notebook → notebook view, etc.
     // ── Dataset → open DatasetPreviewView ──
     if (file.type === 'dataset') {
       setPreviewingFile(file);
+      track('dataset', 'files', { projectId: project.id, folderId: currentParentId, previewFileId: file.id });
       return;
     }
 
@@ -615,10 +603,9 @@ export default function ProjectDetailView({
           toast.error(err.error || 'Failed to parse file');
           return;
         }
-        // Refresh file list (type may have changed to 'dataset')
         await fetchFiles(currentParentId);
-        // Open preview with the updated file (now a dataset)
         setPreviewingFile({ ...file, type: 'dataset' });
+        track('dataset', 'files', { projectId: project.id, folderId: currentParentId, previewFileId: file.id });
       } catch (err) {
         toast.error('Failed to parse file');
       } finally {
@@ -626,7 +613,7 @@ export default function ProjectDetailView({
       }
       return;
     }
-  }, [ws, userId, fetchFiles, currentParentId]);
+  }, [ws, userId, fetchFiles, currentParentId, trackRecent, filePath, project.id, project.name]);
 
   const handleBreadcrumbClick = useCallback((index: number) => {
     if (index < 0) setFolderStack([]);

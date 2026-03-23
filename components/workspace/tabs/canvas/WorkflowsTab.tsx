@@ -188,7 +188,7 @@ export default function WorkflowsTab() {
   const userId = user?.id || '';
   const { darkMode } = useDarkMode();
   const ws = useWorkspace();
-  const { currentView } = ws;
+  const { currentView, trackRecent } = ws;
 
   const savedNav = useRef(restoreNav());
   const ds0 = (currentView as any)?.deepState;
@@ -524,7 +524,12 @@ export default function WorkflowsTab() {
   /** Open a sheet from folder view → editor */
   const handleOpenSheet = useCallback((wf: CanvasWorkflow) => {
     setActiveWorkflow(wf); setWorkflowName(wf.name); setView('editor');
-  }, []);
+    trackRecent({
+      key: `workflow:${wf.id}`, iconType: 'workflow', label: wf.name,
+      path: `Canvas > ${wf.name}`, color: '#F59E0B',
+      nav: { viewType: 'workflows', viewLabel: wf.name, deepState: { workflowId: wf.id, workflowName: wf.name } },
+    });
+  }, [trackRecent]);
 
   /** Back from editor → folder view */
   const handleBackFromEditor = useCallback(() => {

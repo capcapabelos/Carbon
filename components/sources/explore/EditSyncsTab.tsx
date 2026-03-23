@@ -13,6 +13,7 @@
 'use client';
 
 import React, { useState, useCallback, useMemo } from 'react';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import syncStyles from './syncs/syncs.module.css';
 
@@ -293,9 +294,7 @@ export default function EditSyncsTab({
                   </span>
 
                   {/* Table icon */}
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" opacity="0.5" style={{ flexShrink: 0 }}>
-                    <rect x="2" y="3" width="20" height="18" rx="2" />
-                  </svg>
+                  {renderDatasetIcon(14)}
 
                   {/* Sync info */}
                   <div className={styles.editSyncsItemInfo} style={{ minWidth: 0 }}>

@@ -13,6 +13,7 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { SourceResource } from './ExploreSource';
@@ -200,9 +201,7 @@ export default function SyncPanel({
               return (
                 <div key={resource.id} className={styles.expSyncItem}>
                   <div className={styles.expSyncItemIcon}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                      <rect x="2" y="3" width="20" height="18" rx="2" />
-                    </svg>
+                    {renderDatasetIcon(14)}
                   </div>
                   <div className={styles.expSyncItemInfo}>
                     <span className={styles.expSyncItemName}>

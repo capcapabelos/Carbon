@@ -24,6 +24,7 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import styles from './dataSource.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 
 // ============================================================================
 // TYPES (exported for DashboardTab)
@@ -82,7 +83,7 @@ function SourceIcon({ type, size = 16, color }: { type: string; size?: number; c
   const c = color || 'currentColor';
   const s = { width: size, height: size, flexShrink: 0 as const };
   switch (type) {
-    case 'dataset': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>;
+    case 'dataset': return renderDatasetIcon(size, c);
     case 'object_type': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /><path d="M2.5 5.75L9 9.5l6.5-3.75" /><path d="M9 16V9.5" /></svg>;
     case 'object': return <svg style={s} viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="5" fill={c} fillOpacity="0.15" stroke={c} strokeWidth="1.4" /><circle cx="9" cy="9" r="2" fill={c} /></svg>;
     case 'link': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>;

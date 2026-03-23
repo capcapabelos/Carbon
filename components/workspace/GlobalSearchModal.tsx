@@ -11,9 +11,10 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace, type TabType } from './WorkspaceShell';
 import {
   Search, Network, Brain, Plug, FolderOpen,
-  Cuboid, Layers, FileText, Database,
+  Cuboid, Layers, FileText,
 } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
@@ -172,7 +173,7 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
 
   const fileIcon = (type?: string) => {
     if (type === 'folder') return FolderOpen;
-    if (type === 'dataset') return Database;
+    if (type === 'dataset') return FileText; // placeholder — overridden in render
     return FileText;
   };
 
@@ -312,7 +313,9 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
                       <div style={{ width: 28, height: 28, borderRadius: 7, background: t.bgSecondary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                         {item.path === 'folder'
                           ? <FolderOpen size={14} style={{ color: '#E8A838' }} />
-                          : <FIcon size={13} style={{ color: t.textSecondary }} />}
+                          : item.path === 'dataset'
+                            ? renderDatasetIcon(13)
+                            : <FIcon size={13} style={{ color: t.textSecondary }} />}
                       </div>
                     )}
 

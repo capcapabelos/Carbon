@@ -20,6 +20,7 @@ import styles from '@/components/workspace/tabs/modelmanager/modelmanager.module
 import FileBrowserModal, { type BrowsedItem } from '@/components/workspace/tabs/modelmanager/FileBrowserModal';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 
 // ─────────────────────────────────────────────────────────────────
 // TYPES
@@ -365,7 +366,7 @@ export default function NewObjectWizard({
 
                     {selectedDataset ? (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px', borderRadius: 8, border: '1px solid var(--ws-border, #e5e7eb)', background: 'var(--ws-bg-elevated, #fff)' }}>
-                        <svg width="20" height="20" viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.5"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>
+                        {renderDatasetIcon(20)}
                         <div style={{ flex: 1 }}>
                           <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)' }}>{selectedDataset.displayName || selectedDataset.name}</div>
                           <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', marginTop: 2 }}>Dataset selected</div>

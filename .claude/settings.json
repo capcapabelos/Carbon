@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -r \"dataset.*icon\\\\|icon.*dataset\" c:storelyAIcomponentsworkspace --include=*.tsx)",
+      "Bash(grep -r \"case ''dataset''\" c:\\\\storelyAI\\\\components --include=\"*.tsx\")",
+      "Bash(grep -r \"iconType.*dataset\\\\|''''dataset''''\" c:storelyAIcomponentsworkspace --include=*.tsx)",
+      "Bash(grep -rn \"case ''dataset''\" c:\\\\storelyAI\\\\components\\\\workspace --include=\"*.tsx\")",
+      "Bash(grep -n \"case ''dataset''\" c:\\\\storelyAI\\\\components\\\\workspace\\\\tabs\\\\dashboards\\\\builder\\\\DashboardBuilder.tsx)",
+      "Bash(grep -rn \"interface RecentItem\\\\|type RecentItem\" /c/storelyAI --include=*.tsx --include=*.ts)"
+    ],
+    "additionalDirectories": [
+      "c:\\storelyAI\\lib"
+    ]
+  }
+}

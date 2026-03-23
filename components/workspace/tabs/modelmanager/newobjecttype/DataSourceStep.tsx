@@ -11,6 +11,7 @@ import styles from '../modelmanager.module.css';
 import type { SourceSelection } from './CreateObjectWizard';
 import FileBrowserModal from '../FileBrowserModal';
 import type { BrowsedItem } from '../FileBrowserModal';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 
 interface DataSourceStepProps {
   value: SourceSelection | null;
@@ -70,7 +71,7 @@ export default function DataSourceStep({ value, onChange, showTip, onDismissTip,
       {value ? (
         <div className={styles.dsSelectedCard}>
           <div className={styles.dsSelectedIcon}>
-            {value.sourceService === 'dataset' && <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#238551" strokeWidth="1.5"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>}
+            {value.sourceService === 'dataset' && renderDatasetIcon(18)}
             {value.sourceService === 'page' && <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#7c3aed" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /></svg>}
             {value.sourceService === 'file' && <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /></svg>}
           </div>

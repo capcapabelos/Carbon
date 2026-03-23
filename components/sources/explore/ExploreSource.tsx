@@ -13,6 +13,7 @@
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 import SyncPanel from './SyncPanel';
 
 // ============================================================================
@@ -337,9 +338,7 @@ export default function ExploreSource({
                         }}
                       >
                         <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1c2127', minWidth: 0 }}>
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill={isActive ? '#2d72d2' : '#8a9ba8'} style={{ flexShrink: 0 }}>
-                            <rect x="2" y="3" width="20" height="18" rx="2" />
-                          </svg>
+                          {renderDatasetIcon(14, isActive ? '#2d72d2' : '#8a9ba8')}
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
                         </span>
                         <span
@@ -492,15 +491,10 @@ export default function ExploreSource({
                     width: 28, height: 28, border: 'none', borderRadius: 3, background: 'none',
                     color: '#5c7080', cursor: 'pointer', fontSize: 16,
                   }}>←</button>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="#5c7080">
-                    {previewResource.type === 'table' ? (
-                      <rect x="2" y="3" width="20" height="18" rx="2" />
-                    ) : previewResource.type === 'page' ? (
-                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    ) : (
-                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    )}
-                  </svg>
+                  {previewResource.type === 'table'
+                    ? renderDatasetIcon(16, '#5c7080')
+                    : <svg width="16" height="16" viewBox="0 0 24 24" fill="#5c7080"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /></svg>
+                  }
                   <span style={{ fontSize: 14, fontWeight: 600, color: '#1c2127' }}>
                     {previewResource.type === 'table'
                       ? `"${previewResource.path.includes('.') ? previewResource.path.split('.')[0] : 'public'}"."${previewResource.name}"`

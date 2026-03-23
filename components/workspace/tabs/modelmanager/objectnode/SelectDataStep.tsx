@@ -11,6 +11,7 @@ import styles from '../modelmanager.module.css';
 import type { SelectedDataItem } from './AutoDetectWizard';
 import FileBrowserModal from '../FileBrowserModal';
 import type { BrowsedItem } from '../FileBrowserModal';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 
 interface SelectDataStepProps {
   selectedItems: SelectedDataItem[];
@@ -21,7 +22,7 @@ interface SelectDataStepProps {
 function TypeIcon({ type }: { type: string }) {
   switch (type) {
     case 'dataset':
-      return <svg width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="#238551" strokeWidth="1.5"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>;
+      return renderDatasetIcon(14);
     case 'page':
       return <svg width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="#7c3aed" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /></svg>;
     default:

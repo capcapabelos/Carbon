@@ -81,6 +81,7 @@ import {
   PanelLeftClose, PanelLeftOpen, Star,
 } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 import dynamic from 'next/dynamic';
 
 const ObjectTab         = dynamic(() => import('./tabs/ObjectTab'),                  { loading: () => <ViewLoader />, ssr: false });
@@ -358,7 +359,7 @@ function TwinIcon({ size = 22 }: { size?: number }) {
 function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: RecentIconType; iconName?: string; color: string; size?: number }) {
   if (iconType === 'folder') return <svg width={size} height={size} viewBox="0 0 18 18" fill={color}><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
   if (iconType === 'project') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" fill={color} /><path d="M9 7l.7 1.5 1.6.2-1.2 1.1.3 1.6L9 10.6l-1.4.8.3-1.6-1.2-1.1 1.6-.2z" fill="#fff" fillOpacity="0.8" /></svg>;
-  if (iconType === 'dataset') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>;
+  if (iconType === 'dataset') return renderDatasetIcon(size, color);
   if (iconType === 'notebook') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><rect x="4" y="2" width="10" height="14" rx="1.5" /><path d="M7 5h4M7 8h4M7 11h2" /><path d="M2 5h2M2 9h2M2 13h2" /></svg>;
   if (iconType === 'source') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><ellipse cx="9" cy="5" rx="5" ry="2" /><path d="M4 5v8c0 1.1 2.24 2 5 2s5-.9 5-2V5" /><path d="M4 9c0 1.1 2.24 2 5 2s5-.9 5-2" /></svg>;
   if (iconType === 'object') return iconName ? renderIconByName(iconName, size, color) : <svg width={size} height={size} viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="5" fill={color} fillOpacity="0.2" stroke={color} strokeWidth="1.5" /><circle cx="9" cy="9" r="2" fill={color} /></svg>;
@@ -379,7 +380,7 @@ function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: Re
 }
 
 const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
-  folder: '#E8A838', project: '#E8A838', dataset: '#5C7CFA', notebook: '#845EF7',
+  folder: '#E8A838', project: '#E8A838', dataset: DATASET_COLOR, notebook: '#845EF7',
   source: '#2D8659', object: '#06B6D4', link: '#6366f1', app: '#26A69A',
   file: '#78909C', workflow: '#F59E0B', graph: '#34D399',
   search: '#6366f1', model: '#E07B39', settings: '#8E8E93',

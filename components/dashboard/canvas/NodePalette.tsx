@@ -697,7 +697,7 @@ export default function NodePalette({ onAddNode, darkMode, isEmpty = false }: No
             </div>
           </div>
 
-        ) : (
+        ) : (currentView.type === 'app-detail' || currentView.type === 'insuite-detail') ? (
           /* ── APP / IN-SUITE DETAIL VIEW (actions + triggers) ── */
           <div className={styles.nodeList}>
             {filteredAppContent.actions.length > 0 && (
@@ -761,7 +761,7 @@ export default function NodePalette({ onAddNode, darkMode, isEmpty = false }: No
                 <span className={styles.emptyHint}>Try a different search term</span></div>
             )}
           </div>
-        )
+        ) : null
       }
 
     </div>

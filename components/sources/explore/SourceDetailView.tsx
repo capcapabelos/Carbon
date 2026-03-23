@@ -18,6 +18,7 @@
 
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import Image from 'next/image';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
@@ -1031,7 +1032,7 @@ export default function SourceDetailView({
 
                         {/* Dataset */}
                         <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="#5c7080" style={{ flexShrink: 0 }}><rect x="2" y="3" width="20" height="18" rx="2" /></svg>
+                          {renderDatasetIcon(14, '#5c7080')}
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{truncateSyncName(sync.name)}</span>
                         </span>
 
@@ -1288,7 +1289,7 @@ export default function SourceDetailView({
                       {items.map(item => (
                         <div key={item.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 16px 5px 42px', fontSize: 13, color: '#1c2127' }}>
                           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="#5c7080"><rect x="2" y="3" width="20" height="18" rx="2" /></svg>
+                            {renderDatasetIcon(14, '#5c7080')}
                             {item.name}
                           </span>
                           <button style={{

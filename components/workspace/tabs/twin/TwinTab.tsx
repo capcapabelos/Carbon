@@ -23,6 +23,7 @@ import type { Node as NvlNode, HitTargets } from '@neo4j-nvl/base';
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
 import { useAuth } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
+import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 import { useTwinGraph, getDefaultLabelColor } from './hooks/useTwinGraph';
@@ -89,7 +90,17 @@ const twinLabelStyle: React.CSSProperties = {
 
 export default function TwinTab() {
   const { userId } = useAuth();
+  const { trackRecent } = useWorkspace();
   const { config, loaded, save, saveNow } = useTwinViewConfig(userId ?? null);
+
+  // Track as recent on mount
+  useEffect(() => {
+    trackRecent({
+      key: 'twin', iconType: 'twin', label: 'Digital Twin',
+      path: 'Twin', color: '#EF4444',
+      nav: { viewType: 'twin', viewLabel: 'Digital Twin' },
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!loaded) {
     return (

@@ -18,6 +18,7 @@
 'use client';
 
 import React, { useState, useCallback, useEffect } from 'react';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 import styles from './outputfolder.module.css';
 
 // ============================================================================
@@ -254,9 +255,9 @@ export default function DataSourceSelector({ userId, selected, onSelectionChange
       {/* ── Tabs ── */}
       <div className={styles.tabs}>
         {([
-          { id: 'datasets' as SourceTab, label: 'Datasets', icon: '▤' },
-          { id: 'knowledge' as SourceTab, label: 'Knowledge', icon: '◈' },
-          { id: 'twin' as SourceTab, label: 'Twin Graph', icon: '◇' },
+          { id: 'datasets' as SourceTab, label: 'Datasets', icon: renderDatasetIcon(14) as React.ReactNode },
+          { id: 'knowledge' as SourceTab, label: 'Knowledge', icon: '◈' as React.ReactNode },
+          { id: 'twin' as SourceTab, label: 'Twin Graph', icon: '◇' as React.ReactNode },
         ]).map(t => (
           <button key={t.id} className={`${styles.tab} ${tab === t.id ? styles.tabActive : ''}`} onClick={() => setTab(t.id)}>
             <span className={styles.tabIcon}>{t.icon}</span>

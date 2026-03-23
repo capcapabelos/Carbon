@@ -34,6 +34,7 @@ import CellInspector from './menu/CellInspector';
 import type { CellInspectorData } from './menu/CellInspector';
 import type { MenuContext, RowMenuAction, ColumnMenuAction } from './menu/GridContextMenu';
 import type { Project, ProjectFile } from './ProjectDetailView';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 
 // ============================================================================
 // TYPES
@@ -674,10 +675,7 @@ export default function DatasetPreviewView({
             {/* Sidebar */}
             <div className={styles.dpSidebar}>
               <div className={styles.dpSidebarTitle}>
-                <svg className={styles.dpSidebarTitleIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <rect x="2" y="3" width="14" height="12" rx="2" />
-                  <path d="M2 7h14M2 11h14M7 3v12" />
-                </svg>
+                {renderDatasetIcon(16)}
                 {fileName}
               </div>
 
@@ -831,10 +829,7 @@ export default function DatasetPreviewView({
               {/* Grid toolbar */}
               <div className={styles.dpGridToolbar}>
                 <div className={styles.dpGridTitle}>
-                  <svg className={styles.dpGridTitleIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
-                    <rect x="2" y="3" width="14" height="12" rx="2" />
-                    <path d="M2 7h14M2 11h14M7 3v12" />
-                  </svg>
+                  {renderDatasetIcon(16)}
                   {fileName}
                 </div>
                 <div className={styles.dpGridStats}>

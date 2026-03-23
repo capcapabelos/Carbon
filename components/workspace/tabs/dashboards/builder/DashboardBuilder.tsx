@@ -41,6 +41,7 @@ import React, {
 import styles from '../dashboards.module.css';
 import { DataSourcePanel, type AttachedSource, type SourceField } from '../data';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 // GraphPreview removed — graph sources now project to tabular via Cypher in the editor
 import DatasetEditorPanel from './DatasetEditorPanel';
 import WidgetConfigPanel from './WidgetConfigPanel';
@@ -168,7 +169,7 @@ function SourceCategoryIcon({ type, size = 16, meta }: { type: string; size?: nu
   }
 
   switch (type) {
-    case 'dataset': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.4"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>;
+    case 'dataset': return renderDatasetIcon(size);
     case 'object_type': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /></svg>;
     default: return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="1.4"><rect x="3" y="3" width="12" height="12" rx="2" /></svg>;
   }

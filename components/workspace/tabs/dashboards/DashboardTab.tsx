@@ -262,7 +262,7 @@ export default function DashboardTab() {
   const userId = user?.id || '';
   const ws = useWorkspace();
   const { trackRecent } = ws;
-  const deepState = (ws as any).deepState as Record<string, any> | undefined;
+  const deepState = (ws.currentView as any)?.deepState as Record<string, any> | undefined;
 
   const savedNav = useRef(restoreDashNav());
 
@@ -310,7 +310,7 @@ export default function DashboardTab() {
   const selectDashboard = useCallback((dash: Dashboard) => {
     setSelectedDashboard(dash);
     trackRecent({
-      key: `dashboard:${dash.id}`, iconType: 'graph', label: dash.name,
+      key: `dashboard:${dash.id}`, iconType: 'dashboard', label: dash.name,
       path: `Dashboards > ${dash.name}`, color: '#2d72d2',
       nav: { viewType: 'dashboards' as any, viewLabel: 'Dashboards', deepState: { dashboardId: dash.id } },
     });
@@ -319,8 +319,9 @@ export default function DashboardTab() {
   // ── Deep navigation: auto-open dashboard from ProjectDetailView click ──
   const deepHandled = useRef(false);
   useEffect(() => {
-    if (deepHandled.current || !deepState?.dashboardFileId || dashboards.length === 0) return;
-    const target = dashboards.find(d => d.fileId === deepState.dashboardFileId || d.id === deepState.dashboardFileId);
+    const deepId = deepState?.dashboardFileId || deepState?.dashboardId;
+    if (deepHandled.current || !deepId || dashboards.length === 0) return;
+    const target = dashboards.find(d => d.fileId === deepId || d.id === deepId);
     if (target) {
       selectDashboard(target);
       deepHandled.current = true;

@@ -45,6 +45,7 @@ import {
 } from 'recharts';
 import type { DashboardWidget, DashboardDataset, WidgetFilter } from '../types';
 import { useWidgetData, buildWidgetRequest } from '../hooks/useWidgetData';
+import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 
 // Lazy-load map components (heavy deps: maplibre-gl, react-map-gl)
 const PointMapViz = dynamic(() => import('./WidgetMapViz').then(m => m.PointMapViz), {
@@ -605,7 +606,7 @@ function FunnelViz({ rows, xKey, color }: { rows: any[]; xKey: string; color: st
 
 function Placeholder({ icon, message, hint, isError }: { icon: string; message: string; hint?: string; isError?: boolean }) {
   const iconEl = icon === 'dataset' ? (
-    <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke={isError ? '#cd4246' : 'var(--ws-text-quaternary)'} strokeWidth="1.2"><rect x="4" y="5" width="20" height="18" rx="3" /><path d="M4 10h20M10 5v5" /></svg>
+    renderDatasetIcon(28, isError ? '#cd4246' : DATASET_COLOR)
   ) : icon === 'fields' ? (
     <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.2"><path d="M8 8v12M14 12v8M20 6v14" strokeLinecap="round" /></svg>
   ) : icon === 'empty' ? (

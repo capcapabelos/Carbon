@@ -22,6 +22,7 @@ import Editor, { Monaco, OnMount } from '@monaco-editor/react';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { useWorkspace } from '../../WorkspaceShell';
 import { useDarkMode } from '@/context/DarkModeContext';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 import styles from './SqlEditorTab.module.css';
 
 // ============================================================================
@@ -40,7 +41,7 @@ interface SchemaItem {
 interface SchemaGroup {
   id: string;
   label: string;
-  icon: string;
+  icon: React.ReactNode;
   items: SchemaItem[];
 }
 
@@ -320,6 +321,15 @@ export default function SqlEditorTab() {
   const { darkMode } = useDarkMode();
   const userId = (ws.currentView as any)?.userId || '';
 
+  // Track as recent on mount
+  useEffect(() => {
+    ws.trackRecent({
+      key: 'sql-editor', iconType: 'search', label: 'SQL Editor',
+      path: 'SQL Editor', color: '#a6e3a1',
+      nav: { viewType: 'sql-editor', viewLabel: 'SQL Editor' },
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Monaco refs
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
@@ -456,7 +466,7 @@ export default function SqlEditorTab() {
       })));
 
       const groups: SchemaGroup[] = [
-        { id: 'datasets', label: 'Datasets', icon: '📊', items: datasetItems },
+        { id: 'datasets', label: 'Datasets', icon: renderDatasetIcon(14), items: datasetItems },
         { id: 'objects', label: 'Object Types', icon: '🔷', items: objectItems },
       ];
 

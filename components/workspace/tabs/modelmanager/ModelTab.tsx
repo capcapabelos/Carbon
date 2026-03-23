@@ -99,7 +99,7 @@ function restoreModelTabNav(): ModelTabNavState | null {
 export default function ModelTab() {
   const { user } = useUser();
   const userId = user?.id || '';
-  const { currentView } = useWorkspace();
+  const { currentView, trackRecent } = useWorkspace();
 
   // Restore from session (only on first mount, before deepState overrides)
   const savedNav = useRef(restoreModelTabNav());
@@ -227,6 +227,30 @@ export default function ModelTab() {
     loadObjectTypes();
   }, [loadObjectTypes]);
 
+  // ── Track object type / object selection as recent ──
+  const handleSelectObjectType = useCallback((id: string) => {
+    setSelectedObjectTypeId(id);
+    const ot = objectTypes.find(o => o.id === id);
+    if (ot) {
+      trackRecent({
+        key: `object_type:${id}`, iconType: 'object_type', iconName: ot.icon,
+        label: ot.name, path: `Model > ${ot.name}`, color: ot.color || '#2d72d2',
+        nav: { viewType: 'model', viewLabel: ot.name, deepState: { objectTypeId: id } },
+      });
+    }
+  }, [objectTypes, trackRecent]);
+
+  const handleSelectObject = useCallback((typeId: string, objId: string, objName: string) => {
+    setSelectedObjectNav({ objectTypeId: typeId, objectId: objId, objectName: objName });
+    setSelectedObjectTypeId(typeId);
+    const ot = objectTypes.find(o => o.id === typeId);
+    trackRecent({
+      key: `object:${objId}`, iconType: 'object', iconName: ot?.icon,
+      label: objName, path: `Model > ${ot?.name || 'Type'} > ${objName}`, color: ot?.color || '#06B6D4',
+      nav: { viewType: 'model', viewLabel: objName, deepState: { objectTypeId: typeId, objectId: objId, objectName: objName } },
+    });
+  }, [objectTypes, trackRecent]);
+
   // ═══ SIDEBAR (shared) ═══
   const renderSidebar = (fromDrillDown: boolean) => (
     <div className={styles.sidebar}>
@@ -286,8 +310,8 @@ export default function ModelTab() {
               <ObjectExplorer
                 objectTypes={objectTypes.map(o => ({ id: o.id, name: o.name, icon: o.icon, color: o.color, objectCount: o.objectCount }))}
                 userId={userId}
-                onSelectObjectType={(id) => setSelectedObjectTypeId(id)}
-                onSelectObject={(typeId, objId, objName) => { setSelectedObjectNav({ objectTypeId: typeId, objectId: objId, objectName: objName }); setSelectedObjectTypeId(typeId); }}
+                onSelectObjectType={handleSelectObjectType}
+                onSelectObject={handleSelectObject}
               />
             </div>
             <div style={{ padding: '0 24px' }}>
@@ -315,7 +339,7 @@ export default function ModelTab() {
                     {filteredObjects.map(obj => {
                       const isH = hoveredCard === obj.id;
                       return (
-                        <div key={obj.id} className={`${styles.objectCard} ${isH ? styles.objectCardHover : ''}`} onMouseEnter={() => setHoveredCard(obj.id)} onMouseLeave={() => setHoveredCard(null)} onClick={() => setSelectedObjectTypeId(obj.id)} style={{ cursor: 'pointer' }}>
+                        <div key={obj.id} className={`${styles.objectCard} ${isH ? styles.objectCardHover : ''}`} onMouseEnter={() => setHoveredCard(obj.id)} onMouseLeave={() => setHoveredCard(null)} onClick={() => handleSelectObjectType(obj.id)} style={{ cursor: 'pointer' }}>
                           <div className={styles.objectCardTop}>
                             <div className={styles.objectCardIconCube} style={{ background: `${obj.color}12`, border: `1px solid ${obj.color}25` }}>
                               {renderIconByName(obj.icon || 'cube', 20, obj.color)}
