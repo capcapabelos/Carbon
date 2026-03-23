@@ -199,7 +199,7 @@ export const linearNode: INodeTypeDescription = {
       displayName: 'Team Name or ID',
       name: 'teamId',
       type: 'options',
-      description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+      description: 'Choose from the list, or specify an ID using an ',
       typeOptions: {
         loadOptionsMethod: 'getTeams',
       },
@@ -243,7 +243,7 @@ export const linearNode: INodeTypeDescription = {
           displayName: 'Assignee Name or ID',
           name: 'assigneeId',
           type: 'options',
-          description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+          description: 'Choose from the list, or specify an ID using an ',
           typeOptions: {
             loadOptionsMethod: 'getUsers',
           },
@@ -273,7 +273,7 @@ export const linearNode: INodeTypeDescription = {
           displayName: 'State Name or ID',
           name: 'stateId',
           type: 'options',
-          description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+          description: 'Choose from the list, or specify an ID using an ',
           typeOptions: {
             loadOptionsMethod: 'getStates',
             loadOptionsDependsOn: ['teamId'],
@@ -362,7 +362,7 @@ export const linearNode: INodeTypeDescription = {
           displayName: 'Assignee Name or ID',
           name: 'assigneeId',
           type: 'options',
-          description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+          description: 'Choose from the list, or specify an ID using an ',
           typeOptions: {
             loadOptionsMethod: 'getUsers',
           },
@@ -392,7 +392,7 @@ export const linearNode: INodeTypeDescription = {
           displayName: 'State Name or ID',
           name: 'stateId',
           type: 'options',
-          description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+          description: 'Choose from the list, or specify an ID using an ',
           typeOptions: {
             loadOptionsMethod: 'getStates',
           },
@@ -402,7 +402,7 @@ export const linearNode: INodeTypeDescription = {
           displayName: 'Team Name or ID',
           name: 'teamId',
           type: 'options',
-          description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+          description: 'Choose from the list, or specify an ID using an ',
           typeOptions: {
             loadOptionsMethod: 'getTeams',
           },

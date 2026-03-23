@@ -643,36 +643,6 @@ export default function WorkflowsTab() {
 
     return (
       <div className={styles.root}>
-        {/* ── Persistent top nav ── */}
-        <div className={styles.canvasTopNav}>
-          <span className={styles.canvasTopNavIcon}>{renderIconByName('flow-branch', 20, '#F59E0B')}</span>
-          <span className={styles.canvasTopNavTitle}>Canvas</span>
-        </div>
-        <div className={styles.editorBar}>
-          <div className={styles.editorBarLeft}>
-            <button className={styles.editorBackBtn} onClick={handleBackFromEditor}>
-              <IconBack /> <span>{activeFolder ? activeFolder.folderName : 'Projects'}</span>
-            </button>
-            <div className={styles.editorBarDivider} />
-            <span className={styles.editorTitle}>{workflowName || activeWorkflow.name}</span>
-          </div>
-          <div className={styles.editorBarRight}>
-            {/* Agent toggle in editor */}
-            {projectAgent.hasAgent && (
-              <button
-                className={`${styles.agentBtn} ${styles.agentBtnActive} ${styles.agentBtnCompact}`}
-                onClick={() => projectAgent.setChatOpen(!projectAgent.isChatOpen)}
-                title="Toggle agent chat"
-              >
-                <span className={styles.agentDot} />
-                <IconAgent />
-                <span>{projectAgent.selectedModel?.name || 'Agent'}</span>
-              </button>
-            )}
-            <span className={styles.editorMeta}>Edited {timeAgo(activeWorkflow.updatedAt)}</span>
-          </div>
-        </div>
-
         <div className={styles.editorCanvas}>
           <div className={styles.editorCanvasInner}>
             <CanvasBody
@@ -690,6 +660,8 @@ export default function WorkflowsTab() {
               folderPath={activeFolder?.folderPath || null}
               isChatOpen={projectAgent.isChatOpen}
               onToggleChat={() => projectAgent.setChatOpen(!projectAgent.isChatOpen)}
+              breadcrumbLabel={activeFolder ? activeFolder.folderName : 'Projects'}
+              onBreadcrumbBack={handleBackFromEditor}
             />
           </div>
         </div>

@@ -166,7 +166,7 @@ export const awsCredentialsProperties: INodeProperties[] = [
 export class Aws implements ICredentialType {
   name = 'aws';
   displayName = 'AWS';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/aws/';
+  documentationUrl = '';
   authValue = 'iam';
   properties: INodeProperties[] = awsCredentialsProperties;
 }

@@ -5,7 +5,7 @@ export class HttpQueryAuth implements ICredentialType {
   name = 'httpQueryAuth';
   displayName = 'Query Auth';
   authValue = 'httpQueryAuth';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/httprequest/';
+  documentationUrl = '';
 
   properties = [
     {

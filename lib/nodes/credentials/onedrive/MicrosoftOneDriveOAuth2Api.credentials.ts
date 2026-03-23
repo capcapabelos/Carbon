@@ -5,7 +5,7 @@ import type { ICredentialType, INodeProperties } from '../types';
 export class MicrosoftOneDriveOAuth2Api implements ICredentialType {
   name = 'microsoftOneDriveOAuth2Api';
   displayName = 'Microsoft Drive OAuth2 API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/';
+  documentationUrl = '';
   
   extends = ['microsoftOAuth2Api'];
 

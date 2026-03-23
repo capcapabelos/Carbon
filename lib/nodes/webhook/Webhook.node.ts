@@ -360,7 +360,7 @@ export const webhookNode: INodeTypeDescription = {
     resources: {
       primaryDocumentation: [
         {
-          url: 'https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/',
+          url: '',
         },
       ],
     },

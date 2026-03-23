@@ -43,7 +43,7 @@ export { gmailNode, gmailTriggerNode } from './gmail';
 export { shopifyNode, shopifyTriggerNode } from './shopify';
 export { kafkaNode, kafkaTriggerNode } from './kafka';
 export { oracleSqlNode } from './oracle';
-export { redisNode, redisTriggerNode } from './redis';
+export { redisNode } from './redis';
 export { slackNode, slackTriggerNode } from './slack';
 export { manualTriggerNode } from './manualTrigger';
 export { postgresNode, postgresTriggerNode } from './postgres';
@@ -72,7 +72,7 @@ export { microsoftSqlNode } from './microsoft-sql';
 export { microsoftTeamsNode, microsoftTeamsTriggerNode } from './microsoft-teams';
 export { microsoftToDoNode } from './microsoft-todo';
 export { codeNode } from './code';
-export { langChainCodeNode } from './langchain-code';
+// langChainCodeNode removed — consolidated into Code node
 export { mySqlNode } from './mysql';
 export { awsDynamoDbNode } from './dynamodb';
 export { boxNode, boxTriggerNode } from './box';
@@ -101,10 +101,9 @@ export { awsSqsNode } from './aws/sqs/AwsSqs.node';
 
 // ── In-Suite node exports ──
 export {
-  twinQueryNode, twinWriteNode,
-  canvasTriggerNode, decisionGateNode,
-  dataTableNode,
-  alertNode, eventLogNode, reportNode,
+  ontologyManagerNode, objectOperationsNode, linkOperationsNode,
+  twinQueryNode, datasetPipelineNode, trainingPipelineNode,
+  projectFilesNode, alertReportNode,
   inSuiteNodes, IN_SUITE_NODE_NAMES, inSuiteNodesByName,
 } from './insuite';
 
@@ -131,7 +130,7 @@ import { gmailNode, gmailTriggerNode } from './gmail';
 import { shopifyNode, shopifyTriggerNode } from './shopify';
 import { kafkaNode, kafkaTriggerNode } from './kafka';
 import { oracleSqlNode } from './oracle';
-import { redisNode, redisTriggerNode } from './redis';
+import { redisNode } from './redis';
 import { slackNode, slackTriggerNode } from './slack';
 import { manualTriggerNode } from './manualTrigger';
 import { postgresNode, postgresTriggerNode } from './postgres';
@@ -160,7 +159,7 @@ import { microsoftSqlNode } from './microsoft-sql';
 import { microsoftTeamsNode, microsoftTeamsTriggerNode } from './microsoft-teams';
 import { microsoftToDoNode } from './microsoft-todo';
 import { codeNode } from './code';
-import { langChainCodeNode } from './langchain-code';
+// langChainCodeNode removed
 import { mySqlNode } from './mysql';
 import { awsDynamoDbNode } from './dynamodb';
 import { boxNode, boxTriggerNode } from './box';
@@ -169,7 +168,12 @@ import { hubspotNode, hubspotTriggerNode } from './hubspot';
 import { salesforceNode, salesforceTriggerNode } from './salesforce';
 import { quickBooksNode } from './quickbooks';
 import { figmaTriggerNode } from './figma';
-import { inSuiteNodes } from './insuite';
+import {
+  inSuiteNodes,
+  ontologyManagerNode, objectOperationsNode, linkOperationsNode,
+  twinQueryNode, datasetPipelineNode, trainingPipelineNode,
+  projectFilesNode, alertReportNode,
+} from './insuite';
 
 // 🔥 NEW imports
 import { httpRequestNode } from './http/HttpRequest.node';
@@ -199,7 +203,7 @@ export const appNodes: INodeTypeDescription[] = [
   postgresNode, postgresTriggerNode,
   jiraNode, jiraTriggerNode,
   npmNode, functionNode, functionItemNode, n8nNode,
-  codeNode, langChainCodeNode,
+  codeNode,
   googleCalendarNode,
   notionNode, notionTriggerNode,
   linearNode, linearTriggerNode,
@@ -213,7 +217,7 @@ export const appNodes: INodeTypeDescription[] = [
   supabaseNode,
   airtableNode, airtableTriggerNode,
   oracleSqlNode,
-  redisNode, redisTriggerNode,
+  redisNode,
   googleBigQueryNode,
   azureStorageNode,
   microsoftOneDriveNode, microsoftOneDriveTriggerNode,

@@ -43,15 +43,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!operation) {
+    // 3. ── Normalize and find executor ──
+    const normalizedType = normalizeNodeType(nodeType);
+
+    // operation is required for most nodes, but generic nodes like
+    // HTTP Request and Set don't use resource/operation
+    const isInSuiteNode = ['ontologymanager', 'objectoperations', 'linkoperations', 'twinquery',
+      'datasetpipeline', 'trainingpipeline', 'projectfiles', 'alertreport'].includes(normalizedType);
+    const isGenericNode = normalizedType.includes('http') || normalizedType === 'set' || normalizedType === 'code' || isInSuiteNode;
+    if (!operation && !isGenericNode) {
       return NextResponse.json(
         { success: false, error: 'operation is required' },
         { status: 400 }
       );
     }
-
-    // 3. ── Normalize and find executor ──
-    const normalizedType = normalizeNodeType(nodeType);
 
     if (!hasExecutor(nodeType)) {
       return NextResponse.json(
@@ -81,7 +86,12 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (!credentials) {
+    // Some nodes don't need credentials (Set, HTTP Request with auth=none)
+    const authMode = parameters?.authentication || 'none';
+    const noCredentialsNeeded = isGenericNode &&
+      (normalizedType === 'set' || normalizedType === 'code' || isInSuiteNode || authMode === 'none');
+
+    if (!credentials && !noCredentialsNeeded) {
       return NextResponse.json(
         {
           success: false,
@@ -104,7 +114,7 @@ export async function POST(request: NextRequest) {
       resource: resource || '',
       operation,
       parameters: parameters || {},
-      credentials,
+      credentials: credentials || {},
       userId,
     });
 

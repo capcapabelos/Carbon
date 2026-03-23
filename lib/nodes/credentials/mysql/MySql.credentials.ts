@@ -204,7 +204,7 @@ export const mySqlCredentialsProperties: INodeProperties[] = [
 export class MySql implements ICredentialType {
   name = 'mySql';
   displayName = 'MySQL';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/mysql/';
+  documentationUrl = '';
   authValue = 'mySql';
   properties: INodeProperties[] = mySqlCredentialsProperties;
 }

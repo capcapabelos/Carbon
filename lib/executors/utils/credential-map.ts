@@ -233,7 +233,7 @@ hubspottrigger: {
     credentialType: 'quickBooksOAuth2Api',
   },
 
-  // ── Stripe ── (no credential class in registry — placeholder)
+  // ── Stripe ──
   stripe: {
     serviceType: 'stripe',
     credentialType: 'stripeApi',
@@ -285,7 +285,7 @@ hubspottrigger: {
     credentialType: 'redis',
   },
 
-  // MongoDB (no credential class in registry — placeholder)
+  // ── MongoDB ──
   mongodb: {
     serviceType: 'mongodb',
     credentialType: 'mongoDb',

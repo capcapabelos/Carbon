@@ -18,6 +18,7 @@ import {
   AlertCircle,
   Loader2,
   Plus,
+  Pencil,
 } from 'lucide-react';
 import type { Node } from 'reactflow';
 import type {
@@ -29,6 +30,15 @@ import type {
 
 // 🔥 Importar CredentialSelector
 import { CredentialSelector } from './CredentialSelector';
+
+// 🔥 Webhook URL helper
+import { getWebhookUrl } from './WebhookPanel';
+
+// 🔥 Expression Editor + Modal + Icon
+import { ExpressionEditor } from './ExpressionEditor';
+import { ExpressionModal } from './ExpressionModal';
+import { CodeEditorModal } from './CodeEditorModal';
+import { FxIcon } from './FxIcon';
 
 // 🔥 Dynamic options loading
 import { useLoadOptions, type LoadedOption } from '@/hooks/useLoadOptions';
@@ -54,6 +64,10 @@ interface NodeSettingsProps {
   // 🔥 Nuevas props para credenciales
   hasCredentials?: boolean;
   onCredentialsSaved?: () => void;
+  // 🔥 Webhook URL section
+  isWebhook?: boolean;
+  webhookPath?: string;
+  webhookHttpMethod?: string;
 }
 
 interface PropertyFieldProps {
@@ -64,6 +78,20 @@ interface PropertyFieldProps {
   readOnly?: boolean;
   darkMode?: boolean;
   nodeType?: string;
+  /** Whether this field is currently in expression mode */
+  isExpression?: boolean;
+  /** Toggle between fixed/expression mode */
+  onToggleExpression?: () => void;
+  /** Input data from previous node for expression preview */
+  inputData?: any;
+  /** Open the full expression modal for this field */
+  onOpenExpressionModal?: () => void;
+  /** Global expression fields set — passed to sub-fields in collections */
+  _expressionFields?: Set<string>;
+  /** Global toggle — passed to sub-fields in collections */
+  _toggleExpression?: (key: string) => void;
+  /** Global modal opener — passed to sub-fields in collections */
+  _openExprModal?: (key: string) => void;
 }
 
 // ============================================================================
@@ -225,13 +253,58 @@ function getServiceType(nodeName: string): string {
 // PROPERTY FIELD COMPONENTS
 // ============================================================================
 
-function StringField({ property, value, onChange, readOnly }: PropertyFieldProps) {
+function StringField({ property, value, onChange, readOnly, darkMode }: PropertyFieldProps) {
   const isPassword = property.typeOptions?.password;
   const rows = property.typeOptions?.rows;
   const editor = property.typeOptions?.editor;
-  
-  // Textarea for multiple rows or code editor
-  if ((rows && rows > 1) || editor) {
+  const isCodeEditor = editor === 'jsEditor' || editor === 'codeNodeEditor' || editor === 'pyEditor';
+  const [codeModalOpen, setCodeModalOpen] = useState(false);
+
+  // Code editor fields — show inline preview + pencil to open full editor
+  if (isCodeEditor) {
+    const codeValue = value ?? property.default ?? '';
+    const lineCount = String(codeValue).split('\n').length;
+    return (
+      <>
+        <div className={styles.codeEditorWrapper}>
+          <div className={styles.codeEditorInlineNumbers}>
+            {String(codeValue).split('\n').slice(0, 6).map((_, i) => (
+              <div key={i} className={styles.codeEditorLineNum}>{i + 1}</div>
+            ))}
+          </div>
+          <textarea
+            value={codeValue}
+            onChange={(e) => onChange(property.name, e.target.value)}
+            rows={Math.min(lineCount + 1, 8)}
+            disabled={readOnly}
+            className={styles.codeEditorTextarea}
+            spellCheck={false}
+          />
+          <button
+            type="button"
+            className={styles.codeEditorExpandBtn}
+            onClick={() => setCodeModalOpen(true)}
+            title="Open full editor"
+          >
+            <Pencil size={13} />
+          </button>
+        </div>
+        {codeModalOpen && (
+          <CodeEditorModal
+            title={`Edit ${property.displayName}`}
+            value={codeValue}
+            onSave={(val) => onChange(property.name, val)}
+            onClose={() => setCodeModalOpen(false)}
+            language={editor === 'pyEditor' ? 'python' : 'javascript'}
+            darkMode={darkMode}
+          />
+        )}
+      </>
+    );
+  }
+
+  // Textarea for multiple rows
+  if (rows && rows > 1) {
     return (
       <textarea
         value={value ?? property.default ?? ''}
@@ -239,12 +312,12 @@ function StringField({ property, value, onChange, readOnly }: PropertyFieldProps
         placeholder={property.placeholder || `Enter ${property.displayName.toLowerCase()}...`}
         rows={rows || 4}
         disabled={readOnly}
-        className={`${styles.textarea} ${editor ? styles.codeEditor : ''}`}
-        spellCheck={!editor}
+        className={styles.textarea}
+        spellCheck={false}
       />
     );
   }
-  
+
   return (
     <input
       type={isPassword ? 'password' : 'text'}
@@ -478,34 +551,86 @@ function OptionsField({ property, value, onChange, readOnly, allValues, nodeType
 
 function MultiOptionsField({ property, value, onChange, readOnly }: PropertyFieldProps) {
   const options = (property.options || []) as INodePropertyOptions[];
-  const selectedValues = Array.isArray(value) ? value : [];
-  
+  const selectedValues: any[] = Array.isArray(value) ? value : [];
+  const [isOpen, setIsOpen] = useState(false);
+  const dropdownRef = React.useRef<HTMLDivElement>(null);
+
   const toggleOption = (optionValue: any) => {
     if (readOnly) return;
-    
     const newValues = selectedValues.includes(optionValue)
       ? selectedValues.filter(v => v !== optionValue)
       : [...selectedValues, optionValue];
-    
     onChange(property.name, newValues);
   };
-  
+
+  // Display label: show selected option names
+  const displayLabel = useMemo(() => {
+    if (selectedValues.length === 0) return 'Select...';
+    const names = selectedValues
+      .map(v => options.find(o => o.value === v)?.name || String(v))
+      .slice(0, 2);
+    return selectedValues.length > 2
+      ? `${names.join(', ')} +${selectedValues.length - 2}`
+      : names.join(', ');
+  }, [selectedValues, options]);
+
+  // Close on outside click
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const handle = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as HTMLElement)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handle);
+    return () => document.removeEventListener('mousedown', handle);
+  }, [isOpen]);
+
   return (
-    <div className={styles.multiOptions}>
-      {options.map((option) => (
-        <label 
-          key={String(option.value)} 
-          className={`${styles.checkbox} ${selectedValues.includes(option.value) ? styles.checked : ''}`}
-        >
-          <input
-            type="checkbox"
-            checked={selectedValues.includes(option.value)}
-            onChange={() => toggleOption(option.value)}
-            disabled={readOnly}
-          />
-          <span className={styles.checkboxLabel}>{option.name}</span>
-        </label>
-      ))}
+    <div className={styles.selectWrapper} ref={dropdownRef}>
+      <button
+        type="button"
+        className={styles.selectButton}
+        onClick={() => !readOnly && setIsOpen(!isOpen)}
+        disabled={readOnly}
+      >
+        <span>{displayLabel}</span>
+        <ChevronDown size={16} className={`${styles.selectChevron} ${isOpen ? styles.open : ''}`} />
+      </button>
+
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -8, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.96 }}
+            transition={{ duration: 0.15 }}
+            className={styles.selectDropdown}
+          >
+            <div className={styles.selectOptionsList}>
+              {options.map((option) => {
+                const isSelected = selectedValues.includes(option.value);
+                return (
+                  <button
+                    key={String(option.value)}
+                    type="button"
+                    className={`${styles.selectOption} ${isSelected ? styles.selected : ''}`}
+                    onClick={() => toggleOption(option.value)}
+                  >
+                    <div className={styles.optionContent}>
+                      <span className={styles.optionName}>{option.name}</span>
+                      {option.description && (
+                        <span className={styles.optionDescription}>{option.description}</span>
+                      )}
+                    </div>
+                    {isSelected && <Check size={16} />}
+                  </button>
+                );
+              })}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -590,6 +715,11 @@ function FixedCollectionEntry({
   readOnly,
   darkMode,
   nodeType,
+  expressionFields,
+  onToggleExpression,
+  inputData,
+  onOpenExpressionModal,
+  entryKeyPrefix,
 }: {
   index: number;
   entryValues: Record<string, any>;
@@ -601,6 +731,11 @@ function FixedCollectionEntry({
   readOnly?: boolean;
   darkMode?: boolean;
   nodeType?: string;
+  expressionFields?: Set<string>;
+  onToggleExpression?: (key: string) => void;
+  inputData?: any;
+  onOpenExpressionModal?: (key: string) => void;
+  entryKeyPrefix?: string;
 }) {
   const [isExpanded, setIsExpanded] = useState(true);
 
@@ -654,18 +789,25 @@ function FixedCollectionEntry({
             transition={{ duration: 0.15 }}
             className={styles.collectionContent}
           >
-            {visibleProps.map((subProp) => (
-              <PropertyField
-                key={subProp.name}
-                property={subProp}
-                value={effectiveValues[subProp.name]}
-                onChange={(name, val) => onEntryChange(index, name, val)}
-                allValues={effectiveValues}
-                readOnly={readOnly}
-                darkMode={darkMode}
-                nodeType={nodeType}
-              />
-            ))}
+            {visibleProps.map((subProp) => {
+              const exprKey = entryKeyPrefix ? `${entryKeyPrefix}.${subProp.name}` : subProp.name;
+              return (
+                <PropertyField
+                  key={subProp.name}
+                  property={subProp}
+                  value={effectiveValues[subProp.name]}
+                  onChange={(name, val) => onEntryChange(index, name, val)}
+                  allValues={effectiveValues}
+                  readOnly={readOnly}
+                  darkMode={darkMode}
+                  nodeType={nodeType}
+                  isExpression={expressionFields?.has(exprKey)}
+                  onToggleExpression={onToggleExpression ? () => onToggleExpression(exprKey) : undefined}
+                  inputData={inputData}
+                  onOpenExpressionModal={onOpenExpressionModal ? () => onOpenExpressionModal(exprKey) : undefined}
+                />
+              );
+            })}
           </motion.div>
         )}
       </AnimatePresence>
@@ -677,7 +819,7 @@ function FixedCollectionEntry({
 // COLLECTION FIELD — handles both collection and fixedCollection types
 // ============================================================================
 
-function CollectionField({ property, value, onChange, allValues, readOnly, darkMode, nodeType }: PropertyFieldProps) {
+function CollectionField({ property, value, onChange, allValues, readOnly, darkMode, nodeType, inputData, _expressionFields, _toggleExpression, _openExprModal }: PropertyFieldProps) {
   const isFixedCollection = property.type === 'fixedCollection';
   const multipleValues = property.typeOptions?.multipleValues === true;
 
@@ -761,6 +903,11 @@ function CollectionField({ property, value, onChange, allValues, readOnly, darkM
                   readOnly={readOnly}
                   darkMode={darkMode}
                   nodeType={nodeType}
+                  expressionFields={_expressionFields}
+                  onToggleExpression={_toggleExpression}
+                  inputData={inputData}
+                  onOpenExpressionModal={_openExprModal}
+                  entryKeyPrefix={`${property.name}.${group.name}[${idx}]`}
                 />
               ))}
             </div>
@@ -824,18 +971,28 @@ function CollectionField({ property, value, onChange, allValues, readOnly, darkM
             transition={{ duration: 0.15 }}
             className={styles.collectionContent}
           >
-            {subProperties.map((subProp) => (
-              <PropertyField
-                key={subProp.name}
-                property={subProp}
-                value={collectionValues[subProp.name]}
-                onChange={handleSubChange}
-                allValues={collectionValues}
-                readOnly={readOnly}
-                darkMode={darkMode}
-                nodeType={nodeType}
-              />
-            ))}
+            {subProperties.map((subProp) => {
+              const exprKey = `${property.name}.${subProp.name}`;
+              return (
+                <PropertyField
+                  key={subProp.name}
+                  property={subProp}
+                  value={collectionValues[subProp.name]}
+                  onChange={handleSubChange}
+                  allValues={collectionValues}
+                  readOnly={readOnly}
+                  darkMode={darkMode}
+                  nodeType={nodeType}
+                  isExpression={_expressionFields?.has(exprKey)}
+                  onToggleExpression={_toggleExpression ? () => _toggleExpression(exprKey) : undefined}
+                  inputData={inputData}
+                  onOpenExpressionModal={_openExprModal ? () => _openExprModal(exprKey) : undefined}
+                  _expressionFields={_expressionFields}
+                  _toggleExpression={_toggleExpression}
+                  _openExprModal={_openExprModal}
+                />
+              );
+            })}
           </motion.div>
         )}
       </AnimatePresence>
@@ -856,16 +1013,93 @@ function NoticeField({ property }: PropertyFieldProps) {
 // MAIN PROPERTY FIELD RENDERER
 // ============================================================================
 
+// ============================================================================
+// NESTED VALUE HELPERS — for compound keys like "fields.values[0].stringValue"
+// ============================================================================
+
+function getNestedValue(obj: Record<string, any>, path: string): any {
+  if (!path || !obj) return undefined;
+  // Simple flat key first
+  if (path in obj) return obj[path];
+  // Parse path: split on . and [N]
+  const parts = path.replace(/\[(\d+)\]/g, '.$1').split('.');
+  let current: any = obj;
+  for (const part of parts) {
+    if (current === null || current === undefined) return undefined;
+    current = current[part];
+  }
+  return current;
+}
+
+function setNestedValue(obj: Record<string, any>, path: string, value: any): Record<string, any> {
+  if (!path) return obj;
+  // Simple flat key
+  if (!path.includes('.') && !path.includes('[')) {
+    return { ...obj, [path]: value };
+  }
+  const result = JSON.parse(JSON.stringify(obj)); // deep clone
+  const parts = path.replace(/\[(\d+)\]/g, '.$1').split('.');
+  let current: any = result;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const key = parts[i];
+    const nextKey = parts[i + 1];
+    if (!(key in current) || current[key] === null || current[key] === undefined) {
+      current[key] = /^\d+$/.test(nextKey) ? [] : {};
+    }
+    current = current[key];
+  }
+  current[parts[parts.length - 1]] = value;
+  return result;
+}
+
+// Fields that never get an expression toggle
+const NO_EXPRESSION_TYPES = new Set([
+  'boolean', 'collection', 'fixedCollection', 'multiOptions', 'color', 'hidden', 'notice',
+  'button', 'credentials', 'curlImport', 'resourceLocator', 'resourceMapper',
+  'filter', 'assignmentCollection', 'workflowSelector',
+]);
+const NO_EXPRESSION_NAMES = new Set([
+  'resource', 'operation', 'authentication', 'genericAuthType', 'nodeCredentialType',
+  'mode', 'specifyQuery', 'specifyHeaders', 'specifyBody', 'contentType',
+  'multipleMethods',
+]);
+
+function canFieldUseExpression(property: INodeProperties): boolean {
+  if ((property as any).noDataExpression) return false;
+  if (NO_EXPRESSION_TYPES.has(property.type as string)) return false;
+  if (NO_EXPRESSION_NAMES.has(property.name)) return false;
+  if ((property as any).isNodeSetting) return false;
+  return true;
+}
+
 function PropertyField(props: PropertyFieldProps) {
-  const { property } = props;
-  
+  const { property, isExpression, onToggleExpression, inputData } = props;
+
   // Hidden fields
   if (property.type === 'hidden') return null;
-  
+
   // Notice fields (no label wrapper)
   if (property.type === 'notice') return <NoticeField {...props} />;
-  
+
+  const supportsExpression = canFieldUseExpression(property);
+
   const renderField = () => {
+    // If in expression mode, render ExpressionEditor instead of the native field
+    if (isExpression && supportsExpression) {
+      return (
+        <ExpressionEditor
+          value={typeof props.value === 'string' ? props.value : String(props.value ?? '')}
+          onChange={(val) => props.onChange(property.name, val)}
+          inputData={inputData}
+          placeholder={property.placeholder || `e.g. {{ $json.${property.name} }}`}
+          readOnly={props.readOnly}
+          darkMode={props.darkMode}
+          multiline={property.type === 'json' || (property.typeOptions as any)?.rows > 1}
+          onOpenModal={props.onOpenExpressionModal}
+        />
+      );
+    }
+
     switch (property.type) {
       case 'string': return <StringField {...props} />;
       case 'number': return <NumberField {...props} />;
@@ -890,7 +1124,29 @@ function PropertyField(props: PropertyFieldProps) {
         return <StringField {...props} />;
     }
   };
-  
+
+  // Expression toggle button (Fixed / Expression)
+  const expressionToggle = supportsExpression && onToggleExpression ? (
+    <div className={styles.exprToggle}>
+      <button
+        type="button"
+        className={`${styles.exprToggleBtn} ${!isExpression ? styles.exprToggleActive : ''}`}
+        onClick={isExpression ? onToggleExpression : undefined}
+      >
+        Fixed
+      </button>
+      <button
+        type="button"
+        className={`${styles.exprToggleBtn} ${styles.exprToggleFx} ${isExpression ? styles.exprToggleActive : ''}`}
+        onClick={!isExpression ? onToggleExpression : undefined}
+        title="Expression"
+      >
+        <FxIcon size={12} />
+        <span>Expression</span>
+      </button>
+    </div>
+  ) : null;
+
   // Boolean fields render inline with label
   if (property.type === 'boolean') {
     return (
@@ -908,13 +1164,16 @@ function PropertyField(props: PropertyFieldProps) {
       </div>
     );
   }
-  
+
   return (
     <div className={styles.field}>
-      <label className={styles.fieldLabel}>
-        {property.displayName}
-        {property.required && <span className={styles.required}>*</span>}
-      </label>
+      <div className={styles.fieldLabelRow}>
+        <label className={styles.fieldLabel}>
+          {property.displayName}
+          {property.required && <span className={styles.required}>*</span>}
+        </label>
+        {expressionToggle}
+      </div>
       {renderField()}
       {property.description && (
         <p className={styles.fieldHint}>{property.description}</p>
@@ -922,6 +1181,105 @@ function PropertyField(props: PropertyFieldProps) {
       {property.hint && (
         <p className={styles.fieldHint}>{property.hint}</p>
       )}
+    </div>
+  );
+}
+
+// ============================================================================
+// WEBHOOK URL SECTION — renders Test/Production URL tabs inside Settings
+// ============================================================================
+
+function WebhookUrlSection({
+  webhookPath,
+  httpMethod,
+  darkMode,
+}: {
+  webhookPath: string;
+  httpMethod: string;
+  darkMode?: boolean;
+}) {
+  const [activeTab, setActiveTab] = useState<'test' | 'production'>('test');
+  const [copied, setCopied] = useState(false);
+  const copyRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // If no path yet, show a placeholder
+  const displayPath = webhookPath || '...';
+
+  const url = React.useMemo(
+    () => webhookPath ? getWebhookUrl(webhookPath, activeTab) : '',
+    [webhookPath, activeTab]
+  );
+
+  const methodColors: Record<string, string> = {
+    GET: '#22c55e',
+    POST: '#3b82f6',
+    PUT: '#f59e0b',
+    PATCH: '#a855f7',
+    DELETE: '#ef4444',
+    HEAD: '#6b7280',
+  };
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopied(true);
+    if (copyRef.current) clearTimeout(copyRef.current);
+    copyRef.current = setTimeout(() => setCopied(false), 2000);
+  };
+
+  React.useEffect(() => {
+    return () => { if (copyRef.current) clearTimeout(copyRef.current); };
+  }, []);
+
+  return (
+    <div className={styles.webhookUrlSection}>
+      <label className={styles.webhookUrlLabel}>Webhook URLs</label>
+
+      {/* Tab switcher */}
+      <div className={styles.webhookUrlTabs}>
+        <button
+          className={`${styles.webhookUrlTab} ${activeTab === 'test' ? styles.webhookUrlTabActive : ''}`}
+          onClick={() => setActiveTab('test')}
+        >
+          Test URL
+        </button>
+        <button
+          className={`${styles.webhookUrlTab} ${activeTab === 'production' ? styles.webhookUrlTabActive : ''}`}
+          onClick={() => setActiveTab('production')}
+        >
+          Production URL
+        </button>
+      </div>
+
+      {/* URL row */}
+      <div className={styles.webhookUrlRow}>
+        <span
+          className={styles.webhookMethodBadge}
+          style={{ background: methodColors[httpMethod] || '#6b7280' }}
+        >
+          {httpMethod}
+        </span>
+        <div className={styles.webhookUrlText}>
+          <code>{url || `Generating URL${displayPath}`}</code>
+        </div>
+        {url && (
+          <button
+            className={styles.webhookCopyBtn}
+            onClick={handleCopy}
+            title={copied ? 'Copied!' : 'Copy URL'}
+          >
+            {copied ? <Check size={13} /> : <Copy size={13} />}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -944,7 +1302,74 @@ export function NodeSettings({
   darkMode = false,
   hasCredentials = false,
   onCredentialsSaved,
+  isWebhook = false,
+  webhookPath = '',
+  webhookHttpMethod = 'GET',
 }: NodeSettingsProps) {
+  // 🔥 Expression mode state — tracks which fields are in expression mode
+  const [expressionFields, setExpressionFields] = useState<Set<string>>(() => {
+    const initial = new Set<string>();
+    const params = parameters || {};
+    for (const [key, val] of Object.entries(params)) {
+      if (typeof val === 'string' && val.startsWith('=')) {
+        initial.add(key);
+      }
+    }
+    return initial;
+  });
+
+  // Pending parameter changes from toggleExpression — deferred to useEffect
+  // to avoid calling setState on parent during render. Uses queue for safety.
+  const pendingParamChanges = React.useRef<Array<{ name: string; value: any }>>([]);
+  const [paramChangeFlush, setParamChangeFlush] = useState(0);
+
+  React.useEffect(() => {
+    if (pendingParamChanges.current.length > 0) {
+      const changes = [...pendingParamChanges.current];
+      pendingParamChanges.current = [];
+      for (const { name, value } of changes) {
+        onParameterChange(name, value);
+      }
+    }
+  }, [paramChangeFlush, onParameterChange]);
+
+  const toggleExpression = useCallback((fieldName: string) => {
+    setExpressionFields(prev => {
+      const next = new Set(prev);
+      if (next.has(fieldName)) {
+        next.delete(fieldName);
+        const currentVal = getNestedValue(parameters, fieldName);
+        if (typeof currentVal === 'string' && currentVal.startsWith('=')) {
+          pendingParamChanges.current.push({ name: fieldName, value: '' });
+        }
+      } else {
+        next.add(fieldName);
+        const currentVal = getNestedValue(parameters, fieldName);
+        if (currentVal !== undefined && typeof currentVal === 'string' && !currentVal.startsWith('=')) {
+          pendingParamChanges.current.push({ name: fieldName, value: `={{ ${currentVal} }}` });
+        } else if (currentVal === undefined || currentVal === '') {
+          pendingParamChanges.current.push({ name: fieldName, value: '=' });
+        }
+      }
+      return next;
+    });
+    setParamChangeFlush(n => n + 1); // trigger the effect
+  }, [parameters]);
+
+  // Expression modal state — which field has the full editor open
+  const [exprModalField, setExprModalField] = useState<string | null>(null);
+
+  // All input items from previous node (for modal item navigation)
+  const prevNodeItems = useMemo(() => {
+    return node.data?.lastInput || node.data?.previousOutput || [];
+  }, [node.data]);
+
+  // Input data from previous node (for expression preview)
+  const prevNodeData = useMemo(() => {
+    const lastOutput = node.data?.lastInput?.[0] || node.data?.previousOutput?.[0];
+    return lastOutput || null;
+  }, [node.data]);
+
   // Separate main properties from options/additional fields
 const { mainProps, optionProps } = useMemo(() => {
   const main: INodeProperties[] = [];
@@ -974,7 +1399,34 @@ const { mainProps, optionProps } = useMemo(() => {
 }, [properties]);
 
   // 🔥 Determinar si el nodo necesita credenciales
-  const nodeCredentials = nodeDefinition?.credentials || [];
+  // Filter credentials by their displayOptions — e.g. webhook only needs
+  // credentials when authentication !== 'none'
+  const nodeCredentials = useMemo(() => {
+    const allCreds = nodeDefinition?.credentials || [];
+    return allCreds.filter((cred: any) => {
+      const displayOpts = cred.displayOptions;
+      if (!displayOpts) return true;
+
+      if (displayOpts.show) {
+        for (const [key, conditions] of Object.entries(displayOpts.show)) {
+          const currentValue = parameters[key];
+          const conditionsArray = conditions as any[];
+          if (currentValue === undefined && conditionsArray?.length > 0) return false;
+          if (!conditionsArray?.some((c: any) => currentValue === c)) return false;
+        }
+      }
+
+      if (displayOpts.hide) {
+        for (const [key, conditions] of Object.entries(displayOpts.hide)) {
+          const currentValue = parameters[key];
+          const conditionsArray = conditions as any[];
+          if (conditionsArray?.some((c: any) => currentValue === c)) return false;
+        }
+      }
+
+      return true;
+    });
+  }, [nodeDefinition, parameters]);
   const needsCredentials = nodeCredentials.length > 0;
   const serviceType = nodeDefinition?.name ? getServiceType(nodeDefinition.name) : '';
 
@@ -1026,6 +1478,15 @@ const { mainProps, optionProps } = useMemo(() => {
       
       {/* Scrollable Content */}
       <div className={styles.content}>
+        {/* 🔥 WEBHOOK URLs SECTION — Test/Production URLs at top of settings */}
+        {isWebhook && (
+          <WebhookUrlSection
+            webhookPath={webhookPath || parameters.path || ''}
+            httpMethod={webhookHttpMethod || parameters.httpMethod || 'GET'}
+            darkMode={darkMode}
+          />
+        )}
+
         {/* 🔥 CREDENTIAL SELECTOR - Antes de las propiedades */}
         {needsCredentials && (
           <CredentialSelector
@@ -1062,9 +1523,16 @@ const { mainProps, optionProps } = useMemo(() => {
                 readOnly={readOnly}
                 darkMode={darkMode}
                 nodeType={nodeTypeName}
+                isExpression={expressionFields.has(prop.name)}
+                onToggleExpression={() => toggleExpression(prop.name)}
+                inputData={prevNodeData}
+                onOpenExpressionModal={() => setExprModalField(prop.name)}
+                _expressionFields={expressionFields}
+                _toggleExpression={toggleExpression}
+                _openExprModal={setExprModalField}
               />
             ))}
-            
+
             {/* Options/Additional Fields Section */}
             {optionProps.length > 0 && (
               <div className={styles.section}>
@@ -1081,6 +1549,13 @@ const { mainProps, optionProps } = useMemo(() => {
                     allValues={parameters}
                     readOnly={readOnly}
                     darkMode={darkMode}
+                    isExpression={expressionFields.has(prop.name)}
+                    onToggleExpression={() => toggleExpression(prop.name)}
+                    inputData={prevNodeData}
+                    onOpenExpressionModal={() => setExprModalField(prop.name)}
+                    _expressionFields={expressionFields}
+                    _toggleExpression={toggleExpression}
+                    _openExprModal={setExprModalField}
                   />
                 ))}
               </div>
@@ -1105,6 +1580,28 @@ const { mainProps, optionProps } = useMemo(() => {
             </>
           )}
         </div>
+      )}
+      {/* 🔥 Expression Modal — full editor overlay */}
+      {exprModalField && (
+        <ExpressionModal
+          value={getNestedValue(parameters, exprModalField) || '='}
+          onSave={(val) => {
+            // For simple keys, use onParameterChange directly
+            // For nested keys, rebuild the params object
+            if (!exprModalField.includes('.') && !exprModalField.includes('[')) {
+              onParameterChange(exprModalField, val);
+            } else {
+              const updated = setNestedValue(parameters, exprModalField, val);
+              // Find the top-level key and update it
+              const topKey = exprModalField.split(/[.\[]/)[0];
+              onParameterChange(topKey, updated[topKey]);
+            }
+          }}
+          onClose={() => setExprModalField(null)}
+          inputData={prevNodeItems}
+          sourceNodeLabel={node.data?.label || 'Previous node'}
+          darkMode={darkMode}
+        />
       )}
     </div>
   );

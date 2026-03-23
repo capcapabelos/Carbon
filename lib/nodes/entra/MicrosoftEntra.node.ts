@@ -682,10 +682,10 @@ export const microsoftEntraNode: INodeTypeDescription = {
     alias: ['azure', 'active directory', 'ad', 'entra', 'microsoft', 'identity'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.microsoftentra/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/' },
+        { url: '' },
       ],
     },
   },

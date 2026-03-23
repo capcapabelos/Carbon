@@ -80,7 +80,7 @@ export const googleBigQueryNode: INodeTypeDescription = {
         },
       },
       default: '',
-      description: 'The ID of the project. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+      description: 'The ID of the project. Choose from the list, or specify an ID using an .',
     },
     // Dataset ID (for create)
     {
@@ -99,7 +99,7 @@ export const googleBigQueryNode: INodeTypeDescription = {
         },
       },
       default: '',
-      description: 'The ID of the dataset. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+      description: 'The ID of the dataset. Choose from the list, or specify an ID using an .',
     },
     // Table ID (for create)
     {
@@ -118,7 +118,7 @@ export const googleBigQueryNode: INodeTypeDescription = {
         },
       },
       default: '',
-      description: 'The ID of the table. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+      description: 'The ID of the table. Choose from the list, or specify an ID using an .',
     },
     // Columns / Values (for create)
     {
@@ -251,7 +251,7 @@ export const googleBigQueryNode: INodeTypeDescription = {
             loadOptionsDependsOn: ['projectId'],
           },
           default: '',
-          description: 'If not set, all table names in the query string must be qualified in the format "datasetId.tableId". Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+          description: 'If not set, all table names in the query string must be qualified in the format "datasetId.tableId". Choose from the list, or specify an ID using an .',
         },
         {
           displayName: 'Dry Run',

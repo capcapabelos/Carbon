@@ -1,0 +1,48 @@
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
+
+export const objectOperationsNode: INodeTypeDescription = {
+  displayName: 'Object Operations',
+  name: 'storely-insuite.objectOperations',
+  icon: 'fa:cube',
+  iconColor: '#E07B39',
+  group: ['transform'],
+  version: [1],
+  defaultVersion: 1,
+  description: 'Create, read, update, delete, and search Objects in the knowledge graph',
+  defaults: { name: 'Object Operations' },
+  inputs: ['main'],
+  outputs: ['main'],
+  credentials: [],
+  properties: [
+    {
+      displayName: 'Operation',
+      name: 'operation',
+      type: 'options',
+      noDataExpression: true,
+      options: [
+        { name: 'Create', value: 'create', description: 'Create a new Object' },
+        { name: 'Get', value: 'get', description: 'Get a single Object by ID' },
+        { name: 'Get Many', value: 'getAll', description: 'Get multiple Objects with filters' },
+        { name: 'Update', value: 'update', description: 'Update an existing Object' },
+        { name: 'Delete', value: 'delete', description: 'Delete one or more Objects' },
+        { name: 'Bulk Create', value: 'bulkCreate', description: 'Create many Objects from input data' },
+        { name: 'Search', value: 'search', description: 'Full-text search across Objects' },
+        { name: 'Extract from Dataset', value: 'extract', description: 'Extract Objects from a Dataset' },
+      ],
+      default: 'getAll',
+    },
+    { displayName: 'Object Type ID', name: 'objectTypeId', type: 'string', default: '', required: true, description: 'The Object Type to operate on' },
+    { displayName: 'Object ID', name: 'objectId', type: 'string', default: '', displayOptions: { show: { operation: ['get', 'update', 'delete'] } } },
+    { displayName: 'Name', name: 'name', type: 'string', default: '', displayOptions: { show: { operation: ['create', 'update'] } } },
+    { displayName: 'Properties', name: 'properties', type: 'json', default: '{}', displayOptions: { show: { operation: ['create', 'update'] } }, description: 'Object properties as JSON' },
+    { displayName: 'Search Query', name: 'searchQuery', type: 'string', default: '', displayOptions: { show: { operation: ['search'] } } },
+    { displayName: 'Limit', name: 'limit', type: 'number', default: 50, displayOptions: { show: { operation: ['getAll', 'search'] } } },
+    { displayName: 'Dataset ID', name: 'datasetId', type: 'string', default: '', displayOptions: { show: { operation: ['bulkCreate', 'extract'] } } },
+    { displayName: 'Name Column', name: 'nameColumn', type: 'string', default: '', displayOptions: { show: { operation: ['bulkCreate'] } }, description: 'Column from dataset to use as Object name' },
+    { displayName: 'Object IDs', name: 'objectIds', type: 'string', default: '', displayOptions: { show: { operation: ['delete'] } }, description: 'Comma-separated IDs to delete' },
+  ],
+  codex: {
+    categories: ['StorelyAI', 'In-Suite'],
+    alias: ['object', 'entity', 'instance', 'CRUD', 'knowledge graph'],
+  },
+};

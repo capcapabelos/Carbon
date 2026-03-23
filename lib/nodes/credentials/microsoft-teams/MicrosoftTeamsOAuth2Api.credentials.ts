@@ -14,7 +14,7 @@ const defaultScopes = [
 export class MicrosoftTeamsOAuth2Api implements ICredentialType {
   name = 'microsoftTeamsOAuth2Api';
   displayName = 'Microsoft Teams OAuth2 API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/';
+  documentationUrl = '';
   
   extends = ['microsoftOAuth2Api'];
   

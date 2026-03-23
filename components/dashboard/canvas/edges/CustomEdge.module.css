@@ -99,7 +99,7 @@
 /* ===== DARK MODE ===== */
 
 :global([data-theme="dark"]) .customEdge {
-  --edge-color: #4b5563;
+  --edge-color: #4a4a4a;
   --edge-color-selected: #818cf8;
   --edge-color-error: #f87171;
   --edge-color-running: #60a5fa;
@@ -107,19 +107,19 @@
 }
 
 :global([data-theme="dark"]) .deleteButton {
-  background: #450a0a;
+  background: rgba(239, 68, 68, 0.12);
   color: #f87171;
-  border-color: #7f1d1d;
+  border-color: rgba(239, 68, 68, 0.2);
 }
 
 :global([data-theme="dark"]) .itemBadge {
-  background: #374151;
-  color: #9ca3af;
-  border-color: #4b5563;
+  background: #2b2b2b;
+  color: #8a8a8a;
+  border-color: rgba(255, 255, 255, 0.08);
 }
 
 :global([data-theme="dark"]) .successBadge {
-  background: #064e3b;
+  background: rgba(52, 211, 153, 0.12);
   color: #34d399;
-  border-color: #065f46;
+  border-color: rgba(52, 211, 153, 0.2);
 }

@@ -534,10 +534,10 @@ export const microsoftDynamicsCrmNode: INodeTypeDescription = {
     alias: ['dynamics', 'microsoft', 'crm', 'd365', 'dynamics365'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.microsoftdynamicscrm/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/' },
+        { url: '' },
       ],
     },
   },

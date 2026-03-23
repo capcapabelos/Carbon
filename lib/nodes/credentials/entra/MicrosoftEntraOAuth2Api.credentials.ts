@@ -19,7 +19,7 @@ const defaultScopes = [
 export class MicrosoftEntraOAuth2Api implements ICredentialType {
   name = 'microsoftEntraOAuth2Api';
   displayName = 'Microsoft Entra ID (Azure Active Directory) API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/';
+  documentationUrl = '';
   
   extends = ['microsoftOAuth2Api'];
 

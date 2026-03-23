@@ -1,0 +1,162 @@
+/* ExpressionEditor.module.css — the fx expression input */
+
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border-color-light, #e5e7eb);
+}
+
+.dark.container {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+/* ===== INPUT ROW ===== */
+
+.inputRow {
+  display: flex;
+  align-items: center;
+  background: #1a1a2e;
+  padding: 0;
+  min-height: 36px;
+}
+
+.fxBadge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  height: 100%;
+  min-height: 36px;
+  background: #2d2d5e;
+  color: #a78bfa;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  flex-shrink: 0;
+}
+
+.expressionInput {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #22c55e;
+  font-size: 12.5px;
+  font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+  padding: 8px 10px;
+  min-width: 0;
+  resize: none;
+}
+
+.expressionInput::placeholder {
+  color: rgba(255, 255, 255, 0.25);
+}
+
+.expressionInput:disabled {
+  opacity: 0.5;
+}
+
+.openModalBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-width: 30px;
+  height: 100%;
+  min-height: 36px;
+  border: none;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+  transition: all 0.12s;
+  flex-shrink: 0;
+}
+
+.openModalBtn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #a78bfa;
+}
+
+/* ===== PREVIEW ROW ===== */
+
+.previewRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--input-bg-color, #f3f4f6);
+  border-top: 1px solid var(--border-color-light, #e5e7eb);
+  min-height: 28px;
+}
+
+.dark .previewRow {
+  background: rgba(0, 0, 0, 0.2);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+.previewLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-color-secondary, #6b7280);
+  flex-shrink: 0;
+}
+
+.previewItemBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  background: var(--text-color-primary, #1f2937);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.dark .previewItemBadge {
+  background: rgba(255, 255, 255, 0.15);
+  color: #e5e5e7;
+}
+
+.previewValue {
+  font-size: 11.5px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  color: var(--text-color-secondary, #6b7280);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.previewError {
+  color: #ef4444;
+}
+
+/* ===== TIP ===== */
+
+.tip {
+  font-size: 11px;
+  color: var(--text-color-secondary, #6b7280);
+  padding: 6px 10px;
+  margin: 0;
+  border-top: 1px solid var(--border-color-light, #e5e7eb);
+  background: var(--input-bg-color, #f3f4f6);
+}
+
+.dark .tip {
+  border-color: rgba(255, 255, 255, 0.06);
+  background: rgba(0, 0, 0, 0.15);
+}
+
+.tip strong {
+  color: var(--text-color-primary, #1f2937);
+}
+
+.dark .tip strong {
+  color: #e5e5e7;
+}

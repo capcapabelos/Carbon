@@ -109,7 +109,7 @@ export const awsAssumeRoleCredentialsProperties: INodeProperties[] = [
 export class AwsAssumeRole implements ICredentialType {
   name = 'awsAssumeRole';
   displayName = 'AWS Assume Role';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/aws/';
+  documentationUrl = '';
   authValue = 'assumeRole';
   properties: INodeProperties[] = awsAssumeRoleCredentialsProperties;
 }

@@ -443,7 +443,7 @@ export const mySqlNode: INodeTypeDescription = {
     categories: ['Data & Storage'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.mysql/' },
+        { url: '' },
       ],
     },
   },

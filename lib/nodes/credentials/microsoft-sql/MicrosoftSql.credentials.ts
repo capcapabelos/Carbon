@@ -5,7 +5,7 @@ import type { ICredentialType, INodeProperties, ICredentialTestRequest } from '.
 export class MicrosoftSqlCredentials implements ICredentialType {
   name = 'microsoftSql';
   displayName = 'Microsoft SQL';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/microsoftsql/';
+  documentationUrl = '';
   
   // Para el sistema de tabs
   authValue = 'sqlAuth';

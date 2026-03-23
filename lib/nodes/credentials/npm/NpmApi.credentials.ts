@@ -24,7 +24,7 @@ export const npmApiCredentialsProperties: INodeProperties[] = [
 export class NpmApi implements ICredentialType {
   name = 'npmApi';
   displayName = 'NPM API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/npm/';
+  documentationUrl = '';
   
   // Auth value for credential tabs
   authValue = 'npmApi';

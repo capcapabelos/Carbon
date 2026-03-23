@@ -330,10 +330,10 @@ export const googleSheetsNode: INodeTypeDescription = {
     alias: ['CSV', 'Sheet', 'Spreadsheet', 'GS'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.googlesheets/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/google/oauth-single-service/' },
+        { url: '' },
       ],
     },
   },

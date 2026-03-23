@@ -763,5 +763,32 @@ export {
 export { 
   s3AllCredentials, 
   s3AuthValueMap,
-  type S3CredentialType 
+  type S3CredentialType
 } from './s3';
+
+// ============================================================================
+// HUBSPOT OAUTH2 + DEVELOPER
+// ============================================================================
+export { HubspotOAuth2Api, hubspotOAuth2ApiCredentials } from './hubspot/HubspotOAuth2Api.credentials';
+export { HubspotDeveloperApi } from './hubspot/HubspotDeveloperApi.credentials';
+
+// ============================================================================
+// AZURE STORAGE
+// ============================================================================
+export { AzureStorageSharedKeyApi, azureStorageSharedKeyApiCredentials } from './azurestorage/AzureStorageSharedKeyApi.credentials';
+export { AzureStorageOAuth2Api, azureStorageOAuth2ApiCredentials } from './azurestorage/AzureStorageOAuth2Api.credentials';
+
+// ============================================================================
+// STRIPE
+// ============================================================================
+export { StripeApi, stripeApiCredentials } from './stripe/StripeApi.credentials';
+
+// ============================================================================
+// MONGODB
+// ============================================================================
+export { MongoDb, mongoDbCredentials } from './mongodb/MongoDb.credentials';
+
+// ============================================================================
+// GOOGLE DRIVE
+// ============================================================================
+export { GoogleDriveOAuth2Api, googleDriveOAuth2ApiCredentials } from './googledrive/GoogleDriveOAuth2Api.credentials';

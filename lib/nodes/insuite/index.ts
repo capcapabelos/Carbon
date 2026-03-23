@@ -1,32 +1,36 @@
 // lib/nodes/insuite/index.ts
-// In-Suite Nodes — Operational utilities powered by the Canvas Organism
+// In-Suite Nodes — automate StorelyAI platform features from Canvas Workflows
 
 import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
+import { ontologyManagerNode } from './ontologyManager/OntologyManager.node';
+import { objectOperationsNode } from './objectOperations/ObjectOperations.node';
+import { linkOperationsNode } from './linkOperations/LinkOperations.node';
 import { twinQueryNode } from './twinQuery/TwinQuery.node';
-import { twinWriteNode } from './twinWrite/TwinWrite.node';
-import { canvasTriggerNode } from './canvasTrigger/CanvasTrigger.node';
-import { decisionGateNode } from './decisionGate/DecisionGate.node';
-import { dataTableNode } from './dataTable/DataTable.node';
-import { alertNode } from './alert/Alert.node';
-import { eventLogNode } from './eventLog/EventLog.node';
-import { reportNode } from './report/Report.node';
+import { datasetPipelineNode } from './datasetPipeline/DatasetPipeline.node';
+import { trainingPipelineNode } from './trainingPipeline/TrainingPipeline.node';
+import { projectFilesNode } from './projectFiles/ProjectFiles.node';
+import { alertReportNode } from './alertReport/AlertReport.node';
 
+export { ontologyManagerNode } from './ontologyManager/OntologyManager.node';
+export { objectOperationsNode } from './objectOperations/ObjectOperations.node';
+export { linkOperationsNode } from './linkOperations/LinkOperations.node';
 export { twinQueryNode } from './twinQuery/TwinQuery.node';
-export { twinWriteNode } from './twinWrite/TwinWrite.node';
-export { canvasTriggerNode } from './canvasTrigger/CanvasTrigger.node';
-export { decisionGateNode } from './decisionGate/DecisionGate.node';
-export { dataTableNode } from './dataTable/DataTable.node';
-export { alertNode } from './alert/Alert.node';
-export { eventLogNode } from './eventLog/EventLog.node';
-export { reportNode } from './report/Report.node';
+export { datasetPipelineNode } from './datasetPipeline/DatasetPipeline.node';
+export { trainingPipelineNode } from './trainingPipeline/TrainingPipeline.node';
+export { projectFilesNode } from './projectFiles/ProjectFiles.node';
+export { alertReportNode } from './alertReport/AlertReport.node';
 
 /** All 8 in-suite nodes */
 export const inSuiteNodes: INodeTypeDescription[] = [
-  twinQueryNode, twinWriteNode,
-  canvasTriggerNode, decisionGateNode,
-  dataTableNode,
-  alertNode, eventLogNode, reportNode,
+  ontologyManagerNode,
+  objectOperationsNode,
+  linkOperationsNode,
+  twinQueryNode,
+  datasetPipelineNode,
+  trainingPipelineNode,
+  projectFilesNode,
+  alertReportNode,
 ];
 
 /** Fast lookup set */

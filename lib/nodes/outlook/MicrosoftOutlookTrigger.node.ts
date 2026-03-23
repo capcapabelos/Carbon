@@ -174,10 +174,10 @@ export const microsoftOutlookTriggerNode: INodeTypeDescription = {
     alias: ['email', 'microsoft', 'outlook', 'mail', 'trigger'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/trigger-nodes/n8n-nodes-base.microsoftoutlooktrigger/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/' },
+        { url: '' },
       ],
     },
   },

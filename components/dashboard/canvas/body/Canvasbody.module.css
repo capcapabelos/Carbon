@@ -17,9 +17,21 @@
   --canvas-transition: cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
-/* Dark mode - Variables específicas */
+/* Dark mode - n8n-style neutral dark palette (no blue tint) */
 .darkMode {
   --canvas-warning: #ffd60a;
+
+  /* Override globals to pure neutral darks — scoped to canvas only */
+  --color-background-main: #1b1b1b;
+  --card-bg-light: #232323;
+  --card-bg-rgb: 35, 35, 35;
+  --input-bg-color: #2e2e2e;
+  --border-color-light: rgba(255, 255, 255, 0.08);
+  --border-color-dark: #4a4a4a;
+  --text-color-primary: #f0f0f0;
+  --text-color-secondary: #9a9a9a;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 
 /* ===== MAIN CONTAINER ===== */
@@ -99,6 +111,47 @@
 }
 
 .backBtn svg {
+  flex-shrink: 0;
+}
+
+/* ===== CANVAS ICON + BREADCRUMB (Unified Nav) ===== */
+.toolbarCanvasIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+
+.breadcrumbBtn {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 10px 0 4px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--canvas-radius-md);
+  font-size: 13px;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-color-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.breadcrumbBtn:hover {
+  background: var(--input-bg-color);
+  border-color: var(--border-color-light);
+  color: var(--text-color-primary);
+}
+
+.breadcrumbBtn:active {
+  transform: scale(0.97);
+}
+
+.breadcrumbBtn svg {
   flex-shrink: 0;
 }
 
@@ -403,16 +456,20 @@
   overflow: hidden;
 }
 
-/* ===== NODE PALETTE ===== */
+/* ===== NODE PALETTE — overlay, no layout shift ===== */
 .nodePalette {
-  width: 280px;
+  width: 360px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
   background: var(--card-bg-light);
   border-right: 1px solid var(--border-color-light);
-  flex-shrink: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
   z-index: 20;
+  box-shadow: 4px 0 12px rgba(0, 0, 0, 0.08);
 }
 
 /* ===== CANVAS AREA ===== */
@@ -640,9 +697,9 @@
 /* ===== RESPONSIVE ===== */
 @media (max-width: 1024px) {
   .nodePalette {
-    width: 240px;
+    width: 250px;
   }
-  
+
   .toolBtn span {
     display: none;
   }
@@ -667,12 +724,7 @@
   }
   
   .nodePalette {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    z-index: 30;
-    box-shadow: var(--shadow-lg);
+    width: 240px;
   }
   
   .historyGroup {
@@ -689,13 +741,44 @@
   }
 }
 
-/* ===== DARK MODE OVERRIDES ===== */
+/* ===== DARK MODE OVERRIDES — n8n-style ===== */
 .darkMode .toolbar {
-  background: var(--card-bg-light);
+  background: #1b1b1b;
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+
+.darkMode .canvasArea {
+  background: #1b1b1b;
+}
+
+/* Dark mode empty canvas state */
+.darkMode .emptyCanvasCard {
+  --empty-border: rgba(255, 255, 255, 0.15);
+  --empty-border-hover: rgba(255, 255, 255, 0.35);
+  --empty-bg-hover: rgba(255, 255, 255, 0.04);
+}
+
+.darkMode .emptyCanvasCardIcon {
+  --empty-icon-bg: rgba(255, 255, 255, 0.06);
+  --empty-icon-color: rgba(255, 255, 255, 0.5);
+  --empty-icon-bg-hover: rgba(255, 255, 255, 0.1);
+  --empty-icon-color-hover: rgba(255, 255, 255, 0.8);
+}
+
+.darkMode .emptyCanvasCardLabel,
+.darkMode .emptyCanvasOr {
+  --empty-label: rgba(255, 255, 255, 0.5);
+  --empty-label-hover: rgba(255, 255, 255, 0.8);
+}
+
+.darkMode .nodePalette {
+  background: #1b1b1b;
+  border-right-color: rgba(255, 255, 255, 0.06);
+  box-shadow: 4px 0 16px rgba(0, 0, 0, 0.35);
 }
 
 .darkMode .historyBtn::after {
-  background: var(--card-bg-light);
+  background: #232323;
   color: var(--text-color-primary);
 }
 
@@ -704,7 +787,47 @@
 }
 
 .darkMode .shortcutsHint {
-  background: var(--card-bg-light);
+  background: #232323;
+}
+
+.darkMode .backBtn {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.darkMode .backBtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.darkMode .breadcrumbBtn {
+  color: #9a9a9a;
+}
+
+.darkMode .breadcrumbBtn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f0f0f0;
+}
+
+.darkMode .toolBtn {
+  color: #9a9a9a;
+}
+
+.darkMode .toolBtn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f0f0f0;
+}
+
+.darkMode .toolBtn.active {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f0f0f0;
+}
+
+.darkMode .toolbarDivider {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.darkMode .saveStatus {
+  color: #9a9a9a;
 }
 
 .contextBadge {
@@ -802,7 +925,7 @@
   width: 160px;
   height: 140px;
   background: transparent;
-  border: 2px dashed rgba(255, 255, 255, 0.15);
+  border: 2px dashed var(--empty-border, rgba(0, 0, 0, 0.15));
   border-radius: 12px;
   cursor: pointer;
   transition: all 0.2s var(--canvas-transition);
@@ -810,8 +933,8 @@
 }
 
 .emptyCanvasCard:hover {
-  border-color: rgba(255, 255, 255, 0.35);
-  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--empty-border-hover, rgba(0, 0, 0, 0.35));
+  background: var(--empty-bg-hover, rgba(0, 0, 0, 0.03));
 }
 
 .emptyCanvasCard:active {
@@ -824,32 +947,32 @@
   justify-content: center;
   width: 52px;
   height: 52px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--empty-icon-bg, rgba(0, 0, 0, 0.05));
   border-radius: 10px;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--empty-icon-color, rgba(0, 0, 0, 0.4));
   transition: all 0.2s var(--canvas-transition);
 }
 
 .emptyCanvasCard:hover .emptyCanvasCardIcon {
-  background: rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.8);
+  background: var(--empty-icon-bg-hover, rgba(0, 0, 0, 0.08));
+  color: var(--empty-icon-color-hover, rgba(0, 0, 0, 0.7));
 }
 
 .emptyCanvasCardLabel {
   font-size: 13px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--empty-label, rgba(0, 0, 0, 0.45));
   letter-spacing: 0.01em;
   transition: color 0.2s var(--canvas-transition);
 }
 
 .emptyCanvasCard:hover .emptyCanvasCardLabel {
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--empty-label-hover, rgba(0, 0, 0, 0.75));
 }
 
 .emptyCanvasOr {
   font-size: 13px;
   font-weight: 400;
-  color: rgba(255, 255, 255, 0.3);
+  color: var(--empty-label, rgba(0, 0, 0, 0.3));
   user-select: none;
 }

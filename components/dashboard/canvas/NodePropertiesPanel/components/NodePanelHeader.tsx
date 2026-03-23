@@ -9,6 +9,7 @@ import { X, Zap, Bot, ExternalLink, Edit2, Check } from 'lucide-react';
 import type { Node } from 'reactflow';
 import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 import styles from './NodePanelHeader.module.css';
+import { renderInSuiteIcon } from '@/lib/nodes/insuite/icons';
 
 // ============================================================================
 // TYPES
@@ -29,6 +30,10 @@ interface NodePanelHeaderProps {
 // ============================================================================
 
 function renderNodeIcon(icon: any, nodeName: string): React.ReactNode {
+  // In-suite nodes: use BpIcon from workspace shell
+  const inSuiteEl = renderInSuiteIcon(nodeName, 20);
+  if (inSuiteEl) return inSuiteEl;
+
   // No icon provided
   if (!icon) {
     return <span className={styles.iconFallback}>{nodeName.charAt(0).toUpperCase()}</span>;

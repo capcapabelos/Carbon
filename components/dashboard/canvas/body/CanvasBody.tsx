@@ -13,6 +13,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '@clerk/nextjs';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ReactFlow imports
 import ReactFlow, {
@@ -165,6 +166,9 @@ interface CanvasBodyProps {
   folderPath?: string | null;
   isChatOpen?: boolean;
   onToggleChat?: () => void;
+  // Breadcrumb — unified toolbar
+  breadcrumbLabel?: string;
+  onBreadcrumbBack?: () => void;
 }
 
 interface PendingConnection {
@@ -286,6 +290,9 @@ interface ToolbarProps {
   isActive?: boolean;
   onToggleActive?: () => void;
   isActivating?: boolean;
+  // Breadcrumb — unified toolbar
+  breadcrumbLabel?: string;
+  onBreadcrumbBack?: () => void;
 }
 
 function Toolbar({
@@ -312,6 +319,8 @@ function Toolbar({
   isActive = false,
   onToggleActive,
   isActivating = false,
+  breadcrumbLabel,
+  onBreadcrumbBack,
 }: ToolbarProps) {
   const isMac = typeof window !== 'undefined' && navigator.platform.toUpperCase().indexOf('MAC') >= 0;
   const cmdKey = isMac ? '⌘' : 'Ctrl';
@@ -329,16 +338,35 @@ function Toolbar({
     <div className={styles.toolbar}>
       {/* Left Section */}
       <div className={styles.toolbarLeft}>
-        <button
-          className={styles.backBtn}
-          onClick={onBack}
-          title="Back to Dashboard"
-        >
-          <ChevronLeft size={18} />
-          <span>Back</span>
-        </button>
-
-        <div className={styles.toolbarDivider} />
+        {/* Canvas icon + breadcrumb (unified nav) */}
+        {onBreadcrumbBack ? (
+          <>
+            <span className={styles.toolbarCanvasIcon}>
+              {renderIconByName('flow-branch', 18, '#F59E0B')}
+            </span>
+            <button
+              className={styles.breadcrumbBtn}
+              onClick={onBreadcrumbBack}
+              title="Back"
+            >
+              <ChevronLeft size={14} />
+              <span>{breadcrumbLabel || 'Back'}</span>
+            </button>
+            <div className={styles.toolbarDivider} />
+          </>
+        ) : (
+          <>
+            <button
+              className={styles.backBtn}
+              onClick={onBack}
+              title="Back to Dashboard"
+            >
+              <ChevronLeft size={18} />
+              <span>Back</span>
+            </button>
+            <div className={styles.toolbarDivider} />
+          </>
+        )}
 
         <button
           className={`${styles.toolBtn} ${isPaletteOpen ? styles.active : ''}`}
@@ -588,6 +616,8 @@ function CanvasBodyInner({
   folderPath: propFolderPath,
   isChatOpen: propIsChatOpen,
   onToggleChat: propOnToggleChat,
+  breadcrumbLabel,
+  onBreadcrumbBack,
 }: CanvasBodyProps) {
   // ============ Auth & Router ============
   const { userId } = useAuth();
@@ -1109,7 +1139,21 @@ function CanvasBodyInner({
     const isAI = nodeData.isAI || (registryNode && NodeRegistry.getNodeCategory(registryNode) === 'ai') || false;
     const inputs = canvasData?.inputs || nodeData.inputs || [{ type: 'main', index: 0 }];
     const outputs = canvasData?.outputs || nodeData.outputs || [{ type: 'main', index: 0 }];
-    const nodeParams = nodeData.params || nodeData.parameters || {};
+    // Merge presetParams (operation/resource from palette) into node parameters
+    const nodeParams = {
+      ...(nodeData.params || nodeData.parameters || {}),
+      ...(nodeData.presetParams || {}),
+    };
+
+    // 🔥 Auto-generate UUID path for webhook nodes
+    const isWebhook = (nodeType || '').toLowerCase().includes('webhook');
+    if (isWebhook && !nodeParams.path) {
+      const uuid = crypto.randomUUID();
+      nodeParams.path = uuid;
+      nodeParams.httpMethod = nodeParams.httpMethod || 'GET';
+      nodeParams.authentication = nodeParams.authentication || 'none';
+      nodeParams.responseMode = nodeParams.responseMode || 'onReceived';
+    }
     
     return {
       id: newNodeId,
@@ -1665,9 +1709,57 @@ function CanvasBodyInner({
   }, [contextMenu, handleDelete, handleDuplicate, handleCopy, setNodes, handleTidyUp]);
 
   const handleAddNode = useCallback((nodeData: any) => {
+    const wasEmpty = nodesRef.current.length === 0;
+
+    // ── Resolve which source handle to connect to ──
+    // Priority: 1) explicit pendingConnection (user clicked +)
+    //           2) auto-detect single free output handle
+    //           3) none → spawn disconnected
+    let autoSource: PendingConnection | null = pendingConnection;
+
+    if (!autoSource) {
+      // Collect all output handles that have no edge leaving them
+      const currentEdges = edgesRef.current;
+      const occupiedSources = new Set(
+        currentEdges.map(e => `${e.source}::${e.sourceHandle ?? ''}`)
+      );
+
+      const freeHandles: PendingConnection[] = [];
+      for (const node of nodesRef.current) {
+        const desc = NodeRegistry.getByName(node.data?.type || node.data?.name || '');
+        const outputs = desc?.outputs
+          ? (Array.isArray(desc.outputs) ? desc.outputs : [])
+          : [];
+
+        outputs.forEach((out: any, idx: number) => {
+          const outType = typeof out === 'string' ? out : out.type || 'main';
+          const handleId = `outputs/${outType}/${idx}`;
+          const key = `${node.id}::${handleId}`;
+          if (!occupiedSources.has(key)) {
+            freeHandles.push({ sourceNodeId: node.id, sourceHandleId: handleId });
+          }
+        });
+
+        // Fallback: if node has no described outputs, check default main/0
+        if (outputs.length === 0) {
+          const handleId = 'outputs/main/0';
+          const key = `${node.id}::${handleId}`;
+          if (!occupiedSources.has(key)) {
+            freeHandles.push({ sourceNodeId: node.id, sourceHandleId: handleId });
+          }
+        }
+      }
+
+      // Auto-connect only when exactly one free handle exists
+      if (freeHandles.length === 1) {
+        autoSource = freeHandles[0];
+      }
+    }
+
+    // ── Position ──
     let position = { x: 250 + Math.random() * 100, y: 100 + nodesRef.current.length * 80 };
-    if (pendingConnection) {
-      const sourceNode = nodesRef.current.find(n => n.id === pendingConnection.sourceNodeId);
+    if (autoSource) {
+      const sourceNode = nodesRef.current.find(n => n.id === autoSource!.sourceNodeId);
       if (sourceNode) position = { x: sourceNode.position.x + GRID_SIZE * 8, y: sourceNode.position.y };
     }
 
@@ -1675,13 +1767,17 @@ function CanvasBodyInner({
     history.recordNodeAdd(newNode);
     setNodes((nds) => [...nds, newNode]);
 
-    if (pendingConnection) {
-      const connectionType = getConnectionTypeFromHandle(pendingConnection.sourceHandleId);
+    // Close palette after placing the first trigger so the next open shows full categories
+    if (wasEmpty) setIsPaletteOpen(false);
+
+    // ── Create edge ──
+    if (autoSource) {
+      const connectionType = getConnectionTypeFromHandle(autoSource.sourceHandleId);
       const targetHandle = getDefaultInputHandle(nodeData.type || nodeData.name);
       const newEdge: Edge<CustomEdgeData> = {
-        id: `e-${pendingConnection.sourceNodeId}-${newNode.id}-${Date.now()}`,
-        source: pendingConnection.sourceNodeId,
-        sourceHandle: pendingConnection.sourceHandleId,
+        id: `e-${autoSource.sourceNodeId}-${newNode.id}-${Date.now()}`,
+        source: autoSource.sourceNodeId,
+        sourceHandle: autoSource.sourceHandleId,
         target: newNode.id,
         targetHandle,
         type: 'custom',
@@ -1689,7 +1785,7 @@ function CanvasBodyInner({
       };
       history.recordEdgeAdd(newEdge);
       setEdges((eds) => addEdge(newEdge, eds));
-      setPendingConnection(null);
+      if (pendingConnection) setPendingConnection(null);
     }
   }, [createNode, setNodes, setEdges, pendingConnection, history]);
 
@@ -1744,20 +1840,52 @@ function CanvasBodyInner({
       adjacency.set(edge.source, children);
     });
 
-    // BFS from trigger to get execution order
-    const executionOrder: { nodeId: string; parentEdgeId?: string }[] = [];
-    const visited = new Set<string>();
-    const queue: { nodeId: string; parentEdgeId?: string }[] = [{ nodeId: triggerNodeId }];
+    // Build in-degree map (how many parents each node has within the reachable graph)
+    const inDegree = new Map<string, number>();
+    const reachable = new Set<string>();
 
+    // First pass: find all reachable nodes from trigger via BFS
+    {
+      const q = [triggerNodeId];
+      while (q.length > 0) {
+        const nid = q.shift()!;
+        if (reachable.has(nid)) continue;
+        reachable.add(nid);
+        (adjacency.get(nid) || []).forEach(c => q.push(c.nodeId));
+      }
+    }
+
+    // Count in-degrees only for reachable nodes
+    reachable.forEach(nid => inDegree.set(nid, 0));
+    allEdges.forEach(edge => {
+      if (reachable.has(edge.source) && reachable.has(edge.target)) {
+        inDegree.set(edge.target, (inDegree.get(edge.target) || 0) + 1);
+      }
+    });
+
+    // Topological sort (Kahn's algorithm) — respects parallel branches
+    // Nodes with in-degree 0 execute first; convergence nodes wait for all parents
+    const executionOrder: { nodeId: string; parentEdgeId?: string }[] = [];
+    const queue: { nodeId: string; parentEdgeId?: string }[] = [];
+
+    // Start with trigger (in-degree 0)
+    if (inDegree.get(triggerNodeId) === 0) {
+      queue.push({ nodeId: triggerNodeId });
+    }
+
+    const processed = new Set<string>();
     while (queue.length > 0) {
       const current = queue.shift()!;
-      if (visited.has(current.nodeId)) continue;
-      visited.add(current.nodeId);
+      if (processed.has(current.nodeId)) continue;
+      processed.add(current.nodeId);
       executionOrder.push(current);
 
       const children = adjacency.get(current.nodeId) || [];
       children.forEach((child) => {
-        if (!visited.has(child.nodeId)) {
+        const newDeg = (inDegree.get(child.nodeId) || 1) - 1;
+        inDegree.set(child.nodeId, newDeg);
+        // Only add to queue when ALL parents have been processed
+        if (newDeg <= 0 && !processed.has(child.nodeId)) {
           queue.push({ nodeId: child.nodeId, parentEdgeId: child.edgeId });
         }
       });
@@ -1767,35 +1895,85 @@ function CanvasBodyInner({
 
     toast.info('Executing workflow...', { duration: 2000 });
 
-    // Execute nodes sequentially
-    let lastOutputData: any[] = [];
-    let hasError = false;
+    // Track each node's output by ID
+    const nodeOutputs = new Map<string, any[]>();
+
+    // Build reverse map: nodeId → parent nodeIds
+    const parentMap = new Map<string, string[]>();
+    allEdges.forEach((edge) => {
+      const parents = parentMap.get(edge.target) || [];
+      parents.push(edge.source);
+      parentMap.set(edge.target, parents);
+    });
+
+    // Group execution order into levels — nodes at same depth execute in parallel
+    const nodeLevels: string[][] = [];
+    const nodeLevel = new Map<string, number>();
 
     for (const step of executionOrder) {
-      const node = allNodes.find(n => n.id === step.nodeId);
-      if (!node) continue;
+      const parents = parentMap.get(step.nodeId) || [];
+      const maxParentLevel = parents.reduce((max, pid) => {
+        return Math.max(max, nodeLevel.get(pid) ?? -1);
+      }, -1);
+      const level = maxParentLevel + 1;
+      nodeLevel.set(step.nodeId, level);
 
-      // Mark incoming edge as running
-      if (step.parentEdgeId) {
-        updateEdgeState(step.parentEdgeId, { isRunning: true, isSuccess: false, hasError: false });
+      while (nodeLevels.length <= level) nodeLevels.push([]);
+      nodeLevels[level].push(step.nodeId);
+    }
+
+    let hasError = false;
+
+    // Execute level by level — nodes within a level run in parallel
+    for (const level of nodeLevels) {
+      if (hasError) break;
+
+      // 1. Mark all nodes + edges in this level as running simultaneously
+      for (const nodeId of level) {
+        const incomingEdges = allEdges.filter(e => e.target === nodeId && reachable.has(e.source));
+        incomingEdges.forEach(e => {
+          updateEdgeState(e.id, { isRunning: true, isSuccess: false, hasError: false });
+        });
+        updateNodeExecutionState(nodeId, { status: 'running', running: true });
       }
 
-      // Mark node as running
-      updateNodeExecutionState(step.nodeId, { status: 'running', running: true });
+      // Small visual delay so user sees ALL running animations at once
+      await new Promise(resolve => setTimeout(resolve, 350));
 
-      // Small visual delay so user sees the running animation
-      await new Promise(resolve => setTimeout(resolve, 400));
+      // 2. Execute all nodes in this level in parallel
+      const results = await Promise.allSettled(
+        level.map(async (nodeId) => {
+          const node = allNodes.find(n => n.id === nodeId);
+          if (!node) throw new Error('Node not found');
 
-      try {
-        // Execute the node
-        const result = await nodeExecution.execute(node, lastOutputData);
+          // Collect input from parent(s)
+          const parents = parentMap.get(nodeId) || [];
+          let inputData: any[] = [];
+          for (const pid of parents) {
+            inputData = inputData.concat(nodeOutputs.get(pid) || []);
+          }
+
+          const result = await nodeExecution.execute(node, inputData);
+          return { nodeId, node, result, inputData };
+        })
+      );
+
+      // 3. Process results
+      for (const settled of results) {
+        if (settled.status === 'rejected') {
+          hasError = true;
+          continue;
+        }
+
+        const { nodeId, node, result, inputData } = settled.value;
+        const incomingEdges = allEdges.filter(e => e.target === nodeId && reachable.has(e.source));
 
         if (result.success) {
           const outputData = Array.isArray(result.data) ? result.data : [result.data];
+          nodeOutputs.set(nodeId, outputData);
 
-          // Mark node as success + persist output data
           setNodes((nds) => nds.map((n) =>
-            n.id === step.nodeId
+            n.id === nodeId
               ? {
                   ...n,
                   data: {
@@ -1805,58 +1983,46 @@ function CanvasBodyInner({
                     lastOutputStatus: 'success',
                     lastOutputError: undefined,
                     lastOutputTimestamp: new Date().toISOString(),
-                    lastInput: lastOutputData,
+                    lastInput: inputData,
                   },
                 }
               : n
           ));
 
-          // Mark incoming edge as success with item count
-          const outputItems = outputData.length;
-          if (step.parentEdgeId) {
-            updateEdgeState(step.parentEdgeId, {
-              isRunning: false,
-              isSuccess: true,
-              hasError: false,
-              itemCount: outputItems,
+          incomingEdges.forEach(e => {
+            updateEdgeState(e.id, {
+              isRunning: false, isSuccess: true, hasError: false,
+              itemCount: outputData.length,
             });
-          }
-
-          lastOutputData = outputData;
+          });
         } else {
-          throw new Error(result.error || 'Execution failed');
+          hasError = true;
+          nodeOutputs.set(nodeId, []);
+
+          setNodes((nds) => nds.map((n) =>
+            n.id === nodeId
+              ? {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    execution: { status: 'error', running: false },
+                    lastOutput: [],
+                    lastOutputStatus: 'error',
+                    lastOutputError: result.error,
+                    lastOutputTimestamp: new Date().toISOString(),
+                  },
+                }
+              : n
+          ));
+
+          incomingEdges.forEach(e => {
+            updateEdgeState(e.id, { isRunning: false, isSuccess: false, hasError: true });
+          });
+
+          toast.error(`Error in "${node.data?.label || 'node'}"`, {
+            description: result.error,
+          });
         }
-      } catch (err: any) {
-        hasError = true;
-
-        // Mark node as error + persist
-        setNodes((nds) => nds.map((n) =>
-          n.id === step.nodeId
-            ? {
-                ...n,
-                data: {
-                  ...n.data,
-                  execution: { status: 'error', running: false },
-                  lastOutput: [],
-                  lastOutputStatus: 'error',
-                  lastOutputError: err.message,
-                  lastOutputTimestamp: new Date().toISOString(),
-                },
-              }
-            : n
-        ));
-
-        // Mark incoming edge as error
-        if (step.parentEdgeId) {
-          updateEdgeState(step.parentEdgeId, { isRunning: false, isSuccess: false, hasError: true });
-        }
-
-        toast.error(`Error in "${node.data?.label || 'node'}"`, {
-          description: err.message,
-        });
-
-        // Stop execution on error
-        break;
       }
     }
 
@@ -1957,6 +2123,8 @@ function CanvasBodyInner({
           isActive={isWorkflowActive}
           onToggleActive={hasScheduleTrigger ? handleToggleActive : undefined}
           isActivating={isActivating}
+          breadcrumbLabel={breadcrumbLabel}
+          onBreadcrumbBack={onBreadcrumbBack}
         />
 
         {/* Error Banner */}
@@ -1980,16 +2148,17 @@ function CanvasBodyInner({
           <AnimatePresence>
             {isPaletteOpen && (
               <motion.div 
-                initial={{ x: -280, opacity: 0 }} 
-                animate={{ x: 0, opacity: 1 }} 
-                exit={{ x: -280, opacity: 0 }}
+                initial={{ x: -360, opacity: 0 }}
+                animate={{ x: 0, opacity: 1 }}
+                exit={{ x: -360, opacity: 0 }}
                 transition={{ type: 'spring', stiffness: 300, damping: 30 }}
                 className={styles.nodePalette}
               >
-                <NodePalette 
-                  onAddNode={handleAddNode} 
-                  onAddWorkflow={handleAddWorkflow} 
-                  darkMode={darkMode} 
+                <NodePalette
+                  onAddNode={handleAddNode}
+                  onAddWorkflow={handleAddWorkflow}
+                  darkMode={darkMode}
+                  isEmpty={nodes.length === 0}
                 />
               </motion.div>
             )}
@@ -2106,6 +2275,34 @@ function CanvasBodyInner({
         return srcNode?.data?.lastOutput || [];
       }
       return [];
+    })()}
+    inputChain={(() => {
+      // Build full chain of upstream nodes from trigger → this node
+      const chain: { nodeId: string; label: string; data: any[] }[] = [];
+      const visited = new Set<string>();
+      const walk = (nodeId: string) => {
+        if (visited.has(nodeId)) return;
+        visited.add(nodeId);
+        const inc = getIncomingConnections(nodeId);
+        // Recurse into parents first (so trigger is first in array)
+        for (const conn of inc) {
+          walk(conn.sourceNodeId);
+        }
+        const nd = nodesRef.current.find(n => n.id === nodeId);
+        if (nd) {
+          chain.push({
+            nodeId: nd.id,
+            label: nd.data?.label || nd.data?.name || 'Node',
+            data: nd.data?.lastOutput || [],
+          });
+        }
+      };
+      // Start from the immediate parents of selectedNode
+      const inc = getIncomingConnections(selectedNode.id);
+      for (const conn of inc) {
+        walk(conn.sourceNodeId);
+      }
+      return chain;
     })()}
     onExecuteWorkflow={handleExecuteWorkflow}
   />

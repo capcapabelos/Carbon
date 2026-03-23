@@ -314,7 +314,7 @@ export const setNode: INodeTypeDescription = {
     resources: {
       primaryDocumentation: [
         {
-          url: 'https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.set/',
+          url: '',
         },
       ],
     },

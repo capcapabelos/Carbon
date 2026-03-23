@@ -14,7 +14,7 @@ const scopes = [
 export class GmailOAuth2Api implements ICredentialType {
   name = 'gmailOAuth2';
   displayName = 'Gmail OAuth2 API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/google/oauth-single-service/';
+  documentationUrl = '';
   authValue = 'oAuth2';
   extends = ['googleOAuth2Api'];
   

@@ -72,7 +72,7 @@ export const slackOAuth2ApiCredentialsProperties: INodeProperties[] = [
     default: 'body',
   },
   {
-    displayName: 'If you get an Invalid Scopes error, make sure you add the correct one <a target="_blank" href="https://docs.n8n.io/integrations/builtin/credentials/slack/#using-oauth">here</a> to your Slack integration',
+    displayName: 'If you get an Invalid Scopes error, make sure you have the correct scopes configured in your Slack app',
     name: 'notice',
     type: 'notice',
     default: '',
@@ -85,7 +85,7 @@ export const slackOAuth2ApiCredentialsProperties: INodeProperties[] = [
 export class SlackOAuth2Api implements ICredentialType {
   name = 'slackOAuth2Api';
   displayName = 'Slack OAuth2 API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/slack/';
+  documentationUrl = '';
   extends = ['oAuth2Api'];
   properties: INodeProperties[] = slackOAuth2ApiCredentialsProperties;
   

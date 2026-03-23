@@ -5,7 +5,7 @@ import type { ICredentialType, INodeProperties } from '../types';
 export class MicrosoftDynamicsOAuth2Api implements ICredentialType {
   name = 'microsoftDynamicsOAuth2Api';
   displayName = 'Microsoft Dynamics OAuth2 API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/';
+  documentationUrl = '';
   
   extends = ['microsoftOAuth2Api'];
 

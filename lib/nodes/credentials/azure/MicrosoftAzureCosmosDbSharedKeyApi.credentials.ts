@@ -5,7 +5,7 @@ import type { ICredentialType, INodeProperties } from '../types';
 export class MicrosoftAzureCosmosDbSharedKeyApi implements ICredentialType {
   name = 'microsoftAzureCosmosDbSharedKeyApi';
   displayName = 'Microsoft Azure Cosmos DB API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/azurecosmosdb/';
+  documentationUrl = '';
   icon = 'file:icons/azure.svg';
 
   // Para el sistema de tabs

@@ -24,6 +24,7 @@ import {
   extractServiceFromNodeName as extractServiceFromName,
   getServiceIconUrl,
 } from '@/lib/nodes/service-utils';
+import { renderInSuiteIcon } from '@/lib/nodes/insuite/icons';
 
 // ============================================================================
 // TYPES
@@ -123,6 +124,10 @@ function NodeIcon({ icon, nodeName, disabled, isTrigger, isConfiguration }: Node
   const serviceIconUrl = useMemo(() => getServiceIconUrl(nodeName), [nodeName]);
 
   const renderIconContent = () => {
+    // In-suite nodes: use BpIcon from workspace shell
+    const inSuiteEl = renderInSuiteIcon(nodeName, 22);
+    if (inSuiteEl) return inSuiteEl;
+
     if (serviceIconUrl && !imgError) {
       return (
         <img

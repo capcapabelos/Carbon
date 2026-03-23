@@ -376,37 +376,51 @@
    ============================================================================ */
 
 body[data-theme='dark'] .node {
-  background: var(--card-bg-light);
-  border-color: var(--border-color-light);
+  background: #2b2b2b;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+body[data-theme='dark'] .node:hover {
+  border-color: rgba(255, 255, 255, 0.15);
+}
+
+body[data-theme='dark'] .node.selected {
+  border-color: rgba(255, 255, 255, 0.2);
 }
 
 body[data-theme='dark'] .initialIcon {
-  color: var(--text-color-primary);
+  color: #f0f0f0;
 }
 
 body[data-theme='dark'] .handleInput,
 body[data-theme='dark'] .handleOutput {
-  background: var(--border-color-dark) !important;
-  border-color: var(--card-bg-light) !important;
+  background: #4a4a4a !important;
+  border-color: #2b2b2b !important;
 }
 
 body[data-theme='dark'] .plusLine {
-  background: var(--border-color-light);
+  background: rgba(255, 255, 255, 0.1);
 }
 
 body[data-theme='dark'] .plusCircle {
-  background: var(--card-bg-light);
-  border-color: var(--border-color-light);
-  color: var(--text-color-secondary);
+  background: #2b2b2b;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #9a9a9a;
+}
+
+body[data-theme='dark'] .plusCircle:hover {
+  background: #3a3a3a;
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #f0f0f0;
 }
 
 body[data-theme='dark'] .settingsButton {
-  color: var(--text-color-secondary);
+  color: #9a9a9a;
 }
 
 body[data-theme='dark'] .settingsButton:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--text-color-primary);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f0f0f0;
 }
 
 .node.validationError {
@@ -556,7 +570,7 @@ body[data-theme='dark'] .settingsButton:hover {
 
 :global(.dark) .validationBadge,
 :global(.dark-flow) .validationBadge {
-  border-color: #1f2937;
+  border-color: #1b1b1b;
 }
 
 /* ── Orchestrator base modifier ── */

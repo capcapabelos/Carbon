@@ -79,7 +79,7 @@ export const jwtAuthCredentialsProperties: INodeProperties[] = [
 export class JwtAuth implements ICredentialType {
   name = 'jwtAuth';
   displayName = 'JWT Auth';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/jwt/';
+  documentationUrl = '';
   
   authValue = 'jwtAuth';
   

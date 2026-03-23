@@ -188,6 +188,23 @@ import { HttpDigestAuth } from './http/HttpDigestAuth.credentials';
 // 🔥 S3 credentials
 import { S3 } from './s3/S3.credentials';
 
+// 🔥 HubSpot OAuth2 + Developer (were missing from registry)
+import { HubspotOAuth2Api } from './hubspot/HubspotOAuth2Api.credentials';
+import { HubspotDeveloperApi } from './hubspot/HubspotDeveloperApi.credentials';
+
+// 🔥 Azure Storage (were missing — credential-map referenced non-existent types)
+import { AzureStorageSharedKeyApi } from './azurestorage/AzureStorageSharedKeyApi.credentials';
+import { AzureStorageOAuth2Api } from './azurestorage/AzureStorageOAuth2Api.credentials';
+
+// 🔥 Stripe
+import { StripeApi } from './stripe/StripeApi.credentials';
+
+// 🔥 MongoDB
+import { MongoDb } from './mongodb/MongoDb.credentials';
+
+// 🔥 Google Drive
+import { GoogleDriveOAuth2Api } from './googledrive/GoogleDriveOAuth2Api.credentials';
+
 // ============================================================================
 // REGISTRO AUTOMÁTICO
 // ============================================================================
@@ -374,6 +391,23 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   
   // 🔥 S3 (1 tipo - S3 compatible endpoints)
   new S3(),
+
+  // 🔥 HubSpot OAuth2 + Developer
+  new HubspotOAuth2Api(),
+  new HubspotDeveloperApi(),
+
+  // 🔥 Azure Storage
+  new AzureStorageSharedKeyApi(),
+  new AzureStorageOAuth2Api(),
+
+  // 🔥 Stripe
+  new StripeApi(),
+
+  // 🔥 MongoDB
+  new MongoDb(),
+
+  // 🔥 Google Drive
+  new GoogleDriveOAuth2Api(),
 ];
 
 credentialLoader.registerMany(ALL_CREDENTIALS);

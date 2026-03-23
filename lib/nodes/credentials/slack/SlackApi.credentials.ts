@@ -30,7 +30,7 @@ export const slackApiCredentialsProperties: INodeProperties[] = [
     description: 'The signature secret is used to verify the authenticity of requests sent by Slack',
   },
   {
-    displayName: 'We strongly recommend setting up a <a href="https://docs.n8n.io/integrations/builtin/trigger-nodes/n8n-nodes-base.slacktrigger/#verify-the-webhook" target="_blank">signing secret</a> to ensure the authenticity of requests.',
+    displayName: 'We strongly recommend setting up a to ensure the authenticity of requests.',
     name: 'notice',
     type: 'notice',
     default: '',
@@ -48,7 +48,7 @@ export const slackApiCredentialsProperties: INodeProperties[] = [
 export class SlackApi implements ICredentialType {
   name = 'slackApi';
   displayName = 'Slack API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/slack/';
+  documentationUrl = '';
   properties: INodeProperties[] = slackApiCredentialsProperties;
   
   // Auth value para el mapeo

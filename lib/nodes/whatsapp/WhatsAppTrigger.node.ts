@@ -90,10 +90,10 @@ export const whatsappTriggerNode: INodeTypeDescription = {
     categories: ['Communication'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/trigger-nodes/n8n-nodes-base.whatsapptrigger/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/whatsapp/' },
+        { url: '' },
       ],
     },
   },

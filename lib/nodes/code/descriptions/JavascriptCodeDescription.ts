@@ -25,7 +25,7 @@ export const javascriptCodeDescription: INodeProperties[] = [
     type: 'string',
     default: jsCodeRunOnceForAllItems,
     description:
-      'JavaScript code to execute. <a href="https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.code/">How to write code</a>',
+      'JavaScript code to execute. ',
     noDataExpression: true,
     displayOptions: {
       show: {
@@ -44,7 +44,7 @@ export const javascriptCodeDescription: INodeProperties[] = [
     type: 'string',
     default: jsCodeRunOnceForEachItem,
     description:
-      'JavaScript code to execute. <a href="https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.code/">How to write code</a>',
+      'JavaScript code to execute. ',
     noDataExpression: true,
     displayOptions: {
       show: {

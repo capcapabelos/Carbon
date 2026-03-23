@@ -315,10 +315,10 @@ export const microsoftGraphSecurityNode: INodeTypeDescription = {
     alias: ['microsoft', 'graph', 'security', 'secure score', 'compliance'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.microsoftgraphsecurity/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/' },
+        { url: '' },
       ],
     },
   },

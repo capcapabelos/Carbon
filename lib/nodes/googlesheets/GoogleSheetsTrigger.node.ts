@@ -221,7 +221,7 @@ export const googleSheetsTriggerNode: INodeTypeDescription = {
     alias: ['CSV', 'Spreadsheet', 'GS'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/trigger-nodes/n8n-nodes-base.googlesheetstrigger/' },
+        { url: '' },
       ],
     },
   },

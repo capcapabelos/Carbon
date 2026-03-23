@@ -1,0 +1,55 @@
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
+
+export const projectFilesNode: INodeTypeDescription = {
+  displayName: 'Project Files',
+  name: 'storely-insuite.projectFiles',
+  icon: 'fa:folder-open',
+  iconColor: '#4FC3F7',
+  group: ['transform'],
+  version: [1],
+  defaultVersion: 1,
+  description: 'Create, manage, and organize Projects, Folders, and Files',
+  defaults: { name: 'Project Files' },
+  inputs: ['main'],
+  outputs: ['main'],
+  credentials: [],
+  properties: [
+    {
+      displayName: 'Resource',
+      name: 'resource',
+      type: 'options',
+      noDataExpression: true,
+      options: [
+        { name: 'Project', value: 'project', description: 'Create and manage Projects' },
+        { name: 'File', value: 'file', description: 'Create, upload, and manage Files' },
+        { name: 'Folder', value: 'folder', description: 'Create and manage Folders' },
+        { name: 'Page (Folio)', value: 'page', description: 'Create and manage Pages/Folios' },
+      ],
+      default: 'project',
+    },
+    {
+      displayName: 'Operation',
+      name: 'operation',
+      type: 'options',
+      noDataExpression: true,
+      options: [
+        { name: 'Create', value: 'create', description: 'Create a new item' },
+        { name: 'Get', value: 'get', description: 'Get item details' },
+        { name: 'List', value: 'list', description: 'List items' },
+        { name: 'Update', value: 'update', description: 'Update item metadata' },
+        { name: 'Delete', value: 'delete', description: 'Delete an item' },
+      ],
+      default: 'create',
+    },
+    { displayName: 'Name', name: 'name', type: 'string', default: '', displayOptions: { show: { operation: ['create', 'update'] } } },
+    { displayName: 'Project ID', name: 'projectId', type: 'string', default: '', description: 'Parent project for the item' },
+    { displayName: 'Item ID', name: 'itemId', type: 'string', default: '', displayOptions: { show: { operation: ['get', 'update', 'delete'] } } },
+    { displayName: 'Parent Folder ID', name: 'parentId', type: 'string', default: '', displayOptions: { show: { resource: ['file', 'folder'], operation: ['create'] } } },
+    { displayName: 'Content', name: 'content', type: 'json', default: '{}', displayOptions: { show: { resource: ['page'], operation: ['create', 'update'] } }, description: 'Page content blocks as JSON' },
+    { displayName: 'Metadata', name: 'metadata', type: 'json', default: '{}', displayOptions: { show: { operation: ['create', 'update'] } }, description: 'Additional metadata as JSON' },
+  ],
+  codex: {
+    categories: ['StorelyAI', 'In-Suite'],
+    alias: ['project', 'file', 'folder', 'page', 'folio', 'document'],
+  },
+};

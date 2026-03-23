@@ -16,7 +16,7 @@ export const manualTriggerNode: INodeTypeDescription = {
   version: [1],
   defaultVersion: 1,
   subtitle: '',
-  description: 'Runs the flow on clicking a button in n8n',
+  description: 'Runs the flow when manually triggered',
   eventTriggerDescription: '',
   maxNodes: 1,
   defaults: {

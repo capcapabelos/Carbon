@@ -28,7 +28,7 @@ export const httpBasicAuthCredentialsProperties: INodeProperties[] = [
 export class HttpBasicAuth implements ICredentialType {
   name = 'httpBasicAuth';
   displayName = 'HTTP Basic Auth';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/httprequest/';
+  documentationUrl = '';
   
   authValue = 'basicAuth';
   

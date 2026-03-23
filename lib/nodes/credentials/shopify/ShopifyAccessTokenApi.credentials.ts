@@ -5,7 +5,7 @@ import type { ICredentialType, INodeProperties } from '@/lib/canvas/types/index'
 export class ShopifyAccessTokenApi implements ICredentialType {
   name = 'shopifyAccessTokenApi';
   displayName = 'Shopify Access Token';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/shopify/';
+  documentationUrl = '';
   authValue = 'accessToken';
   
   properties: INodeProperties[] = [

@@ -74,7 +74,7 @@ export const redisCredentialsProperties: INodeProperties[] = [
 export class Redis implements ICredentialType {
   name = 'redis';
   displayName = 'Redis';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/redis/';
+  documentationUrl = '';
   properties: INodeProperties[] = redisCredentialsProperties;
   
   // Auth value para el mapeo

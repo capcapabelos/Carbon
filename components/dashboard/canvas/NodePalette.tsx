@@ -6,24 +6,19 @@
 
 'use client';
 
-import { 
+import {
   Search, Zap, ChevronRight, ChevronLeft, ChevronDown,
-  Bot, Workflow, Loader2, Inbox, RefreshCw,
-  Play, Clock, Webhook, MousePointer, Settings, Cpu,
+  Play, Clock, Webhook, MousePointer, Settings,
 } from 'lucide-react';
-import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
-import { useUser } from "@clerk/nextjs";
-import { createClient } from '@supabase/supabase-js';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderInSuiteIcon } from '@/lib/nodes/insuite/icons';
+import { useState, useMemo, useCallback } from 'react';
 import { NodeRegistry, type PaletteNode } from '@/lib/canvas';
-import WorkflowPaletteItem, {
-  type WorkflowData, getWorkflowDragData
-} from './WorkflowPaletteItem';
 import styles from './NodePalette.module.css';
 
-import { 
-  SERVICE_ICON_MAP, SERVICE_KEYWORDS,
+import {
   extractServiceFromNodeName as extractServiceFromName,
-  getServiceIconUrl, normalizeServiceName,
+  getServiceIconUrl,
 } from '@/lib/nodes/service-utils';
 
 // ============================================================================
@@ -45,13 +40,19 @@ interface NodeData {
 
 interface NodePaletteProps {
   onAddNode: (nodeData: NodeData) => void;
-  onAddWorkflow?: (workflowData: any) => void;
+  onAddWorkflow?: (workflowData: any) => void; // kept for API compat
   darkMode: boolean;
+  /** When true, canvas is empty — only show triggers */
+  isEmpty?: boolean;
 }
 
-type PaletteView = 
+type CategoryId = 'triggers' | 'insuite' | 'apps' | 'core';
+
+type PaletteView =
   | { type: 'main' }
-  | { type: 'app-detail'; app: AppGroup };
+  | { type: 'category'; category: CategoryId }
+  | { type: 'app-detail'; app: AppGroup }
+  | { type: 'insuite-detail'; app: AppGroup };
 
 interface ExtractedAction {
   id: string;
@@ -88,8 +89,6 @@ interface NodePropertyOption {
   action?: string;
 }
 
-const CONFIGURABLE_STATUSES = ['needs_configuration', 'incomplete', 'draft'];
-
 const CORE_TRIGGER_NAMES = [
   'manualTrigger', 'n8n-nodes-base.manualTrigger',
   'scheduleTrigger', 'n8n-nodes-base.scheduleTrigger',
@@ -123,13 +122,10 @@ const HELPER_NODE_NAMES = [
   'stickyNote', 'n8n-nodes-base.stickyNote', 'debug', 'n8n-nodes-base.debug',
 ];
 
-// 🧬 In-Suite icon map: node name → emoji
-const IN_SUITE_ICONS: Record<string, string> = {
-  twinQuery: '🔍', twinWrite: '✏️',
-  canvasTrigger: '⚡', decisionGate: '🚦',
-  dataTable: '🗄️',
-  alert: '🔔', eventLog: '📋', report: '📄',
-};
+/** Render in-suite node icon (wrapper for JSX usage in palette) */
+function InSuiteIcon({ nodeName, size = 16 }: { nodeName: string; size?: number }) {
+  return renderInSuiteIcon(nodeName, size) ?? <span style={{ width: size, height: size }} />;
+}
 
 // ============================================================================
 // TYPE GUARDS
@@ -224,9 +220,13 @@ function extractActionsFromNode(node: PaletteNode): ActionGroup[] {
     const resourceValue = getOptionValue(resourceOption);
     if (!resourceValue) continue;
     const resourceName = getOptionName(resourceOption) || capitalizeFirst(resourceValue);
-    const operationProp = properties.find((p: any) => 
+    // Look for resource-specific operation prop first, then fallback to generic
+    const operationProp = properties.find((p: any) =>
       OPERATION_PROP_NAMES.includes(p.name) && p.type === 'options' &&
-      p.displayOptions?.show?.resource?.includes(resourceValue));
+      p.displayOptions?.show?.resource?.includes(resourceValue))
+      || properties.find((p: any) =>
+        OPERATION_PROP_NAMES.includes(p.name) && p.type === 'options' &&
+        !p.displayOptions?.show?.resource);
     if (!operationProp?.options) continue;
     const actions: ExtractedAction[] = [];
     for (const op of operationProp.options) {
@@ -375,27 +375,16 @@ function ServiceIcon({ nodeName, fallbackIcon, size = 24, className }: ServiceIc
 // MAIN COMPONENT
 // ============================================================================
 
-export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: NodePaletteProps) {
-  const { user } = useUser();
+export default function NodePalette({ onAddNode, darkMode, isEmpty = false }: NodePaletteProps) {
   const [searchTerm, setSearchTerm] = useState('');
-  const [activeTab, setActiveTab] = useState<'nodes' | 'workflows'>('nodes');
   const [currentView, setCurrentView] = useState<PaletteView>({ type: 'main' });
-  // draggingItem removed — nodes are added via click only
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(['actions', 'triggers']));
-  const [workflows, setWorkflows] = useState<WorkflowData[]>([]);
-  const [workflowsLoading, setWorkflowsLoading] = useState(false);
-  const [workflowsError, setWorkflowsError] = useState<string | null>(null);
-  // dragGhostRef removed — no more drag-and-drop
-  
-  const supabase = useMemo(() => createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!), []);
   
   const paletteGroups = useMemo(() => NodeRegistry.getGroupedForPalette(), []);
-  const stats = useMemo(() => NodeRegistry.getStats(), []);
   const allNodes = useMemo(() => paletteGroups.flatMap(g => g.nodes), [paletteGroups]);
 
   // ========== Classification: Core Triggers / In-Suite / Apps / Helpers ==========
-  const { coreTriggers, inSuiteNodes, helperNodes, appGroups } = useMemo(() => {
+  const { coreTriggers, inSuiteAppGroups, helperNodes, appGroups } = useMemo(() => {
     const triggers: PaletteNode[] = [];
     const inSuite: PaletteNode[] = [];
     const helpers: PaletteNode[] = [];
@@ -404,10 +393,10 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
     allNodes.forEach(node => {
       // 1. Core Triggers (Manual, Schedule, Webhook, etc.)
       if (node.isTrigger && isCoreTrigger(node)) { triggers.push(node); return; }
-      
+
       // 2. In-Suite Organism Nodes (new!)
       if (node.isInSuite) { inSuite.push(node); return; }
-      
+
       // 3. Helper/Utility Nodes (Set, Code, IF, etc.)
       if (!node.isTrigger && isHelperNode(node)) { helpers.push(node); return; }
 
@@ -440,11 +429,28 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
       }
     });
 
+    // Build AppGroup for each in-suite node (advanced detail view)
+    const inSuiteGroups: AppGroup[] = inSuite.map(node => {
+      const extractedActions = extractActionsFromNode(node);
+      const extractedTriggers = node.isTrigger ? extractTriggersFromNode(node) : [];
+      return {
+        name: node.name,
+        displayName: node.displayName,
+        icon: null, // uses emoji via IN_SUITE_ICONS
+        actionNodes: node.isTrigger ? [] : [node],
+        triggerNodes: node.isTrigger ? [node] : [],
+        extractedActions,
+        extractedTriggers,
+        totalActions: extractedActions.reduce((s, g) => s + g.actions.length, 0),
+        totalTriggers: extractedTriggers.length,
+      };
+    });
+
     const sortedApps = Array.from(appMap.values())
       .filter(app => app.totalActions > 0 || app.totalTriggers > 0)
       .sort((a, b) => a.displayName.localeCompare(b.displayName));
 
-    return { coreTriggers: triggers, inSuiteNodes: inSuite, helperNodes: helpers, appGroups: sortedApps };
+    return { coreTriggers: triggers, inSuiteAppGroups: inSuiteGroups, helperNodes: helpers, appGroups: sortedApps };
   }, [allNodes]);
 
   // ========== Filters ==========
@@ -454,13 +460,12 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
     return coreTriggers.filter(n => n.displayName.toLowerCase().includes(q) || n.description.toLowerCase().includes(q));
   }, [coreTriggers, searchTerm]);
 
-  const filteredInSuiteNodes = useMemo(() => {
-    if (!searchTerm.trim()) return inSuiteNodes;
+  const filteredInSuiteGroups = useMemo(() => {
+    if (!searchTerm.trim()) return inSuiteAppGroups;
     const q = searchTerm.toLowerCase().trim();
-    return inSuiteNodes.filter(n =>
-      n.displayName.toLowerCase().includes(q) || n.description.toLowerCase().includes(q) ||
-      n.tags.some(t => t.toLowerCase().includes(q)));
-  }, [inSuiteNodes, searchTerm]);
+    return inSuiteAppGroups.filter(g =>
+      g.displayName.toLowerCase().includes(q) || g.name.toLowerCase().includes(q));
+  }, [inSuiteAppGroups, searchTerm]);
 
   const filteredHelperNodes = useMemo(() => {
     if (!searchTerm.trim()) return helperNodes;
@@ -475,7 +480,7 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
   }, [appGroups, searchTerm]);
 
   const filteredAppContent = useMemo(() => {
-    if (currentView.type !== 'app-detail') return { actions: [], triggers: [] };
+    if (currentView.type !== 'app-detail' && currentView.type !== 'insuite-detail') return { actions: [], triggers: [] };
     const { app } = currentView;
     if (!searchTerm.trim()) return { actions: app.extractedActions, triggers: app.extractedTriggers };
     const q = searchTerm.toLowerCase().trim();
@@ -487,59 +492,6 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
     };
   }, [currentView, searchTerm]);
 
-  const filteredWorkflows = useMemo(() => {
-    if (!searchTerm.trim()) return workflows;
-    const q = searchTerm.toLowerCase().trim();
-    return workflows.filter(wf => {
-      const title = wf.title || wf.name || '';
-      const desc = wf.description || wf.reasoning || '';
-      return title.toLowerCase().includes(q) || desc.toLowerCase().includes(q);
-    });
-  }, [workflows, searchTerm]);
-
-  // ========== Fetch Workflows ==========
-  const fetchWorkflows = useCallback(async () => {
-    if (!user) return;
-    try {
-      setWorkflowsLoading(true); setWorkflowsError(null);
-      const { data, error } = await supabase.from('proposed_workflows').select('*')
-        .eq('user_id', user.id).in('status', CONFIGURABLE_STATUSES)
-        .order('strategic_priority', { ascending: false, nullsFirst: false })
-        .order('created_at', { ascending: false }).limit(20);
-      if (error) throw error;
-      setWorkflows(data || []);
-    } catch (err: any) {
-      console.error("Error fetching workflows", err);
-      setWorkflowsError("Error loading workflows");
-    } finally { setWorkflowsLoading(false); }
-  }, [user, supabase]);
-
-  useEffect(() => {
-    if (activeTab === 'workflows' && workflows.length === 0 && !workflowsLoading) fetchWorkflows();
-  }, [activeTab, workflows.length, workflowsLoading, fetchWorkflows]);
-
-  useEffect(() => {
-    if (!user) return;
-    const channel = supabase
-      .channel(`palette-workflows-${user.id}`)
-      .on('postgres_changes', 
-        { event: '*', schema: 'public', table: 'proposed_workflows', filter: `user_id=eq.${user.id}` }, 
-        (payload) => {
-          if (payload.eventType === 'INSERT') {
-            const nw = payload.new as WorkflowData;
-            if (CONFIGURABLE_STATUSES.includes(nw.status || '')) setWorkflows(prev => [nw, ...prev]);
-          } else if (payload.eventType === 'UPDATE') {
-            const uw = payload.new as WorkflowData;
-            if (!CONFIGURABLE_STATUSES.includes(uw.status || '')) setWorkflows(prev => prev.filter(w => w.id !== uw.id));
-            else setWorkflows(prev => prev.map(w => w.id === uw.id ? uw : w));
-          } else if (payload.eventType === 'DELETE') {
-            const did = (payload.old as any)?.id;
-            if (did) setWorkflows(prev => prev.filter(w => w.id !== did));
-          }
-        }).subscribe();
-    return () => { supabase.removeChannel(channel); };
-  }, [user, supabase]);
-
   // ========== Handlers ==========
   const toggleSection = useCallback((section: string) => {
     setExpandedSections(prev => { const n = new Set(prev); n.has(section) ? n.delete(section) : n.add(section); return n; });
@@ -549,9 +501,15 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
     const nd = paletteNodeToNodeData(sourceNode, action.presetParams); nd.displayName = action.displayName; onAddNode(nd);
   }, [onAddNode]);
   const handleNodeClick = useCallback((node: PaletteNode) => { onAddNode(paletteNodeToNodeData(node)); }, [onAddNode]);
+  const handleCategoryClick = useCallback((cat: CategoryId) => { setSearchTerm(''); setCurrentView({ type: 'category', category: cat }); }, []);
   const handleAppClick = useCallback((app: AppGroup) => { setSearchTerm(''); setCurrentView({ type: 'app-detail', app }); }, []);
-  const handleBackClick = useCallback(() => { setSearchTerm(''); setCurrentView({ type: 'main' }); }, []);
-  const handleWorkflowClick = useCallback((wf: WorkflowData) => { onAddWorkflow?.(getWorkflowDragData(wf)); }, [onAddWorkflow]);
+  const handleInSuiteClick = useCallback((app: AppGroup) => { setSearchTerm(''); setCurrentView({ type: 'insuite-detail', app }); }, []);
+  const handleBackClick = useCallback(() => {
+    setSearchTerm('');
+    if (currentView.type === 'app-detail') setCurrentView({ type: 'category', category: 'apps' });
+    else if (currentView.type === 'insuite-detail') setCurrentView({ type: 'category', category: 'insuite' });
+    else setCurrentView({ type: 'main' });
+  }, [currentView.type]);
 
   const renderTriggerIcon = (node: PaletteNode) => {
     const n = node.name.toLowerCase();
@@ -561,148 +519,186 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
     return <Play size={18} />;
   };
 
+  // ========== Category metadata ==========
+  const CATEGORIES: { id: CategoryId; title: string; description: string; bpIcon: string; count: number }[] = useMemo(() => [
+    { id: 'triggers',  title: 'Triggers',          description: 'Start your workflow with a trigger event',                bpIcon: 'lightning',      count: coreTriggers.length },
+    { id: 'insuite',   title: 'Actions in Suite',   description: 'Automate Model Manager, Twin, Datasets and more',        bpIcon: 'cube',           count: inSuiteAppGroups.length },
+    { id: 'apps',      title: 'Action in an app',   description: 'Do something in an app like Slack, Airtable or Notion',  bpIcon: 'globe-network',  count: appGroups.length },
+    { id: 'core',      title: 'Core',               description: 'Run code, make HTTP requests, set webhooks, etc.',       bpIcon: 'code',           count: helperNodes.length },
+  ], [coreTriggers.length, inSuiteAppGroups.length, appGroups.length, helperNodes.length]);
+
   // ========== RENDER ==========
+
+  // Determine header
+  const headerTitle = useMemo(() => {
+    if (currentView.type === 'category') return CATEGORIES.find(c => c.id === currentView.category)?.title || 'Nodes';
+    if (currentView.type === 'app-detail' || currentView.type === 'insuite-detail') return currentView.app.displayName;
+    return isEmpty ? 'What triggers this workflow?' : 'What happens next?';
+  }, [currentView, CATEGORIES, isEmpty]);
+
+  const headerIcon = useMemo(() => {
+    if (currentView.type === 'category') {
+      const cat = CATEGORIES.find(c => c.id === currentView.category);
+      return cat ? renderIconByName(cat.bpIcon, 20, 'currentColor') : null;
+    }
+    if (currentView.type === 'insuite-detail') return <InSuiteIcon nodeName={currentView.app.name} size={24} />;
+    if (currentView.type === 'app-detail') return <ServiceIcon nodeName={currentView.app.name} size={24} />;
+    return null;
+  }, [currentView, CATEGORIES]);
+
+  const searchPlaceholder = useMemo(() => {
+    if (currentView.type === 'app-detail' || currentView.type === 'insuite-detail') return `Search ${currentView.app.displayName} Actions...`;
+    if (currentView.type === 'category') {
+      const cat = CATEGORIES.find(c => c.id === currentView.category);
+      return `Search ${cat?.title || 'nodes'}...`;
+    }
+    return 'Search nodes...';
+  }, [currentView, CATEGORIES]);
+
   return (
     <div className={`${styles.palette} ${darkMode ? styles.dark : ''}`}>
-      
+
       {/* Header */}
       {currentView.type === 'main' ? (
         <div className={styles.header}>
-          <h3 className={styles.title}>{activeTab === 'nodes' ? 'Nodes' : 'Workflows'}</h3>
-          <span className={styles.badge}>{activeTab === 'nodes' ? stats.total : workflows.length}</span>
+          <h3 className={styles.title}>{headerTitle}</h3>
+          {isEmpty && <p className={styles.subtitle}>A trigger is a step that starts your workflow</p>}
         </div>
       ) : (
         <div className={styles.detailHeader}>
           <button className={styles.backButton} onClick={handleBackClick}><ChevronLeft size={18} /></button>
-          <ServiceIcon nodeName={currentView.app.name} size={24} />
-          <h3 className={styles.detailTitle}>{currentView.app.displayName}</h3>
-        </div>
-      )}
-
-      {/* Tabs */}
-      {currentView.type === 'main' && (
-        <div className={styles.tabsContainer}>
-          <button className={`${styles.tab} ${activeTab === 'nodes' ? styles.activeTab : ''}`} onClick={() => setActiveTab('nodes')}>
-            <Zap size={14} /><span>Nodes</span>
-          </button>
-          <button className={`${styles.tab} ${activeTab === 'workflows' ? styles.activeTab : ''}`} onClick={() => setActiveTab('workflows')}>
-            <Workflow size={14} /><span>Workflows</span>
-            {workflows.length > 0 && <span className={styles.tabBadge}>{workflows.length}</span>}
-          </button>
+          {headerIcon}
+          <h3 className={styles.detailTitle}>{headerTitle}</h3>
         </div>
       )}
 
       {/* Search */}
       <div className={styles.searchWrapper}>
         <Search size={16} className={styles.searchIcon} />
-        <input type="text"
-          placeholder={currentView.type === 'app-detail' ? `Search ${currentView.app.displayName} Actions...`
-            : activeTab === 'nodes' ? "Search nodes..." : "Search workflows..."}
+        <input type="text" placeholder={searchPlaceholder}
           value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className={styles.searchInput} />
       </div>
 
-      {/* Content */}
-      {activeTab === 'nodes' ? (
+      {/* ================================================================
+          CONTENT
+          ================================================================ */}
+      {/* ── MAIN ── */}
+      {
         currentView.type === 'main' ? (
-          <div className={styles.nodeList}>
-
-            {/* ── Core Triggers ── */}
-            {filteredCoreTriggers.length > 0 && (
-              <div className={styles.section}>
-                <div className={styles.sectionHeader}>
-                  <Zap size={14} className={styles.sectionIcon} /><span>Core Triggers</span>
-                  <span className={styles.sectionCount}>{filteredCoreTriggers.length}</span>
-                </div>
-                <div className={styles.sectionContent}>
-                  {filteredCoreTriggers.map((node) => (
-                    <div key={node.name}
-                      onClick={() => handleNodeClick(node)} className={styles.nodeItem}>
-                      <div className={styles.nodeItemIcon}>{renderTriggerIcon(node)}</div>
-                      <div className={styles.nodeItemContent}>
-                        <div className={styles.nodeItemName}>{node.displayName}</div>
-                        <div className={styles.nodeItemDescription}>{node.description}</div>
-                      </div>
-                      <span className={styles.triggerBadge}><Zap size={10} /></span>
+          isEmpty ? (
+            /* Empty canvas: show triggers directly */
+            <div className={styles.nodeList}>
+              <div className={styles.sectionContent}>
+                {filteredCoreTriggers.map((node) => (
+                  <div key={node.name} onClick={() => handleNodeClick(node)} className={styles.nodeItem}>
+                    <div className={styles.nodeItemIcon}>{renderTriggerIcon(node)}</div>
+                    <div className={styles.nodeItemContent}>
+                      <div className={styles.nodeItemName}>{node.displayName}</div>
+                      <div className={styles.nodeItemDescription}>{node.description}</div>
                     </div>
-                  ))}
-                </div>
+                    <ChevronRight size={14} className={styles.appItemArrow} />
+                  </div>
+                ))}
+                {filteredCoreTriggers.length === 0 && (
+                  <div className={styles.emptyState}><Search size={32} /><p>No triggers found</p></div>
+                )}
               </div>
-            )}
-
-            {/* ── 🧬 In-Suite Organism Nodes ── */}
-            {filteredInSuiteNodes.length > 0 && (
-              <div className={styles.section}>
-                <div className={styles.sectionHeader}>
-                  <Cpu size={14} className={styles.sectionIcon} /><span>Canvas Organism</span>
-                  <span className={styles.sectionCount}>{filteredInSuiteNodes.length}</span>
-                </div>
-                <div className={styles.sectionContent}>
-                  {filteredInSuiteNodes.map((node) => (
-                    <div key={node.name}
-                      onClick={() => handleNodeClick(node)}
-                      className={`${styles.nodeItem} ${styles.inSuiteItem}`}>
-                      <div className={styles.nodeItemIcon}>
-                        <span className={styles.inSuiteNodeIcon}>{IN_SUITE_ICONS[node.name] || '🧬'}</span>
-                      </div>
-                      <div className={styles.nodeItemContent}>
-                        <div className={styles.nodeItemName}>{node.displayName}</div>
-                        <div className={styles.nodeItemDescription}>{node.description}</div>
-                      </div>
-                      {node.isTrigger && <span className={styles.triggerBadge}><Zap size={10} /></span>}
-                      <span className={styles.inSuiteBadge}>organism</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* ── Apps ── */}
-            <div className={styles.section}>
-              <div className={styles.sectionHeader}>
-                <Settings size={14} className={styles.sectionIcon} /><span>Action in an app</span>
-                <span className={styles.sectionCount}>{filteredAppGroups.length}</span>
-              </div>
+            </div>
+          ) : (
+            /* Normal: category cards */
+            <div className={styles.nodeList}>
               <div className={styles.appList}>
-                {filteredAppGroups.map((app) => (
-                  <div key={app.name} className={styles.appItem} onClick={() => handleAppClick(app)}>
-                    <div className={styles.appItemIcon}><ServiceIcon nodeName={app.name} size={22} /></div>
-                    <div className={styles.appItemName}>{app.displayName}</div>
+                {CATEGORIES.map(cat => (
+                  <div key={cat.id} className={styles.categoryCard} onClick={() => handleCategoryClick(cat.id)}>
+                    <div className={`${styles.categoryIcon} ${styles[`catIcon_${cat.id}`] || ''}`}>
+                      {renderIconByName(cat.bpIcon, 22, 'currentColor')}
+                    </div>
+                    <div className={styles.categoryContent}>
+                      <div className={styles.categoryTitle}>{cat.title}</div>
+                      <div className={styles.categoryDesc}>{cat.description}</div>
+                    </div>
                     <ChevronRight size={16} className={styles.appItemArrow} />
                   </div>
                 ))}
               </div>
             </div>
+          )
 
-            {/* ── Helper/Utility ── */}
-            {filteredHelperNodes.length > 0 && (
-              <div className={styles.section}>
-                <div className={styles.sectionHeader}>
-                  <Settings size={14} className={styles.sectionIcon} /><span>Data &amp; Flow</span>
-                  <span className={styles.sectionCount}>{filteredHelperNodes.length}</span>
+        /* ── CATEGORY: List of nodes inside a category ── */
+        ) : currentView.type === 'category' && currentView.category === 'triggers' ? (
+          <div className={styles.nodeList}>
+            <div className={styles.sectionContent}>
+              {filteredCoreTriggers.map((node) => (
+                <div key={node.name} onClick={() => handleNodeClick(node)} className={styles.nodeItem}>
+                  <div className={styles.nodeItemIcon}>{renderTriggerIcon(node)}</div>
+                  <div className={styles.nodeItemContent}>
+                    <div className={styles.nodeItemName}>{node.displayName}</div>
+                    <div className={styles.nodeItemDescription}>{node.description}</div>
+                  </div>
+                  <span className={styles.triggerBadge}><Zap size={10} /></span>
                 </div>
-                <div className={styles.sectionContent}>
-                  {filteredHelperNodes.map((node) => (
-                    <div key={node.name}
-                      onClick={() => handleNodeClick(node)} className={styles.nodeItem}>
-                      <div className={styles.nodeItemIcon}><ServiceIcon nodeName={node.name} size={18} fallbackIcon={<Settings size={18} />} /></div>
-                      <div className={styles.nodeItemContent}>
-                        <div className={styles.nodeItemName}>{node.displayName}</div>
-                        <div className={styles.nodeItemDescription}>{node.description}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {filteredCoreTriggers.length === 0 && filteredInSuiteNodes.length === 0 && filteredAppGroups.length === 0 && filteredHelperNodes.length === 0 && (
-              <div className={styles.emptyState}>
-                <Zap size={32} /><p>No nodes found</p><span className={styles.emptyHint}>Try a different search term</span>
-              </div>
-            )}
+              ))}
+              {filteredCoreTriggers.length === 0 && (
+                <div className={styles.emptyState}><Search size={32} /><p>No triggers found</p></div>
+              )}
+            </div>
           </div>
+
+        ) : currentView.type === 'category' && currentView.category === 'insuite' ? (
+          <div className={styles.nodeList}>
+            <div className={styles.appList}>
+              {filteredInSuiteGroups.map((group) => (
+                <div key={group.name} className={`${styles.appItem} ${styles.inSuiteItem}`}
+                  onClick={() => handleInSuiteClick(group)}>
+                  <div className={styles.appItemIcon}>
+                    <InSuiteIcon nodeName={group.name} size={22} />
+                  </div>
+                  <div className={styles.appItemName}>{group.displayName}</div>
+                  <ChevronRight size={16} className={styles.appItemArrow} />
+                </div>
+              ))}
+              {filteredInSuiteGroups.length === 0 && (
+                <div className={styles.emptyState}><Search size={32} /><p>No nodes found</p></div>
+              )}
+            </div>
+          </div>
+
+        ) : currentView.type === 'category' && currentView.category === 'apps' ? (
+          <div className={styles.nodeList}>
+            <div className={styles.appList}>
+              {filteredAppGroups.map((app) => (
+                <div key={app.name} className={styles.appItem} onClick={() => handleAppClick(app)}>
+                  <div className={styles.appItemIcon}><ServiceIcon nodeName={app.name} size={22} /></div>
+                  <div className={styles.appItemName}>{app.displayName}</div>
+                  <ChevronRight size={16} className={styles.appItemArrow} />
+                </div>
+              ))}
+              {filteredAppGroups.length === 0 && (
+                <div className={styles.emptyState}><Search size={32} /><p>No apps found</p></div>
+              )}
+            </div>
+          </div>
+
+        ) : currentView.type === 'category' && currentView.category === 'core' ? (
+          <div className={styles.nodeList}>
+            <div className={styles.sectionContent}>
+              {filteredHelperNodes.map((node) => (
+                <div key={node.name} onClick={() => handleNodeClick(node)} className={styles.nodeItem}>
+                  <div className={styles.nodeItemIcon}><ServiceIcon nodeName={node.name} size={18} fallbackIcon={<Settings size={18} />} /></div>
+                  <div className={styles.nodeItemContent}>
+                    <div className={styles.nodeItemName}>{node.displayName}</div>
+                    <div className={styles.nodeItemDescription}>{node.description}</div>
+                  </div>
+                </div>
+              ))}
+              {filteredHelperNodes.length === 0 && (
+                <div className={styles.emptyState}><Search size={32} /><p>No nodes found</p></div>
+              )}
+            </div>
+          </div>
+
         ) : (
-          /* APP DETAIL VIEW */
+          /* ── APP / IN-SUITE DETAIL VIEW (actions + triggers) ── */
           <div className={styles.nodeList}>
             {filteredAppContent.actions.length > 0 && (
               <div className={styles.collapsibleSection}>
@@ -720,7 +716,11 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
                           <div key={action.id}
                             onClick={() => handleActionClick(action, currentView.app.actionNodes[0])}
                             className={styles.actionItem}>
-                            <div className={styles.actionItemIcon}><ServiceIcon nodeName={currentView.app.name} size={16} /></div>
+                            <div className={styles.actionItemIcon}>
+                              {currentView.type === 'insuite-detail'
+                                ? <InSuiteIcon nodeName={currentView.app.name} size={16} />
+                                : <ServiceIcon nodeName={currentView.app.name} size={16} />}
+                            </div>
                             <span className={styles.actionItemName}>{action.displayName}</span>
                           </div>
                         ))}
@@ -743,7 +743,11 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
                       <div key={trigger.id}
                         onClick={() => handleActionClick(trigger, currentView.app.triggerNodes[0])}
                         className={`${styles.actionItem} ${styles.triggerItem}`}>
-                        <div className={styles.actionItemIcon}><ServiceIcon nodeName={currentView.app.name} size={16} /></div>
+                        <div className={styles.actionItemIcon}>
+                          {currentView.type === 'insuite-detail'
+                            ? <InSuiteIcon nodeName={currentView.app.name} size={16} />
+                            : <ServiceIcon nodeName={currentView.app.name} size={16} />}
+                        </div>
                         <span className={styles.actionItemName}>{trigger.displayName}</span>
                         <Zap size={10} className={styles.triggerIndicator} />
                       </div>
@@ -758,34 +762,7 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
             )}
           </div>
         )
-      ) : (
-        /* WORKFLOWS TAB */
-        <div className={styles.workflowList}>
-          <div className={styles.workflowActions}>
-            <button className={styles.refreshBtn} onClick={fetchWorkflows} disabled={workflowsLoading}>
-              <RefreshCw size={14} className={workflowsLoading ? styles.spinning : ''} /><span>Refresh</span>
-            </button>
-          </div>
-          {workflowsLoading && workflows.length === 0 && (
-            <div className={styles.loadingState}><Loader2 size={24} className={styles.spinner} /><span>Loading workflows...</span></div>
-          )}
-          {workflowsError && (<div className={styles.errorState}><span>⚠️ {workflowsError}</span><button onClick={fetchWorkflows}>Retry</button></div>)}
-          {!workflowsLoading && !workflowsError && filteredWorkflows.length > 0 && (
-            <div className={styles.workflowItems}>
-              {filteredWorkflows.map((wf) => (
-                <WorkflowPaletteItem key={wf.id} workflow={wf} isDragging={false}
-                  onDragStart={() => {}} onDragEnd={() => {}} onClick={handleWorkflowClick} />
-              ))}
-            </div>
-          )}
-          {!workflowsLoading && !workflowsError && filteredWorkflows.length === 0 && (
-            <div className={styles.emptyState}><Inbox size={32} />
-              <p>{workflows.length > 0 ? 'No workflows match your search' : 'No workflows to configure'}</p>
-              <span className={styles.emptyHint}>{workflows.length > 0 ? 'Try a different search term' : 'AI-generated workflows will appear here.'}</span>
-            </div>
-          )}
-        </div>
-      )}
+      }
 
     </div>
   );

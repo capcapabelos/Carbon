@@ -5,7 +5,7 @@ export class HttpBasicAuth implements ICredentialType {
   name = 'httpBasicAuth';
   displayName = 'Basic Auth';
   authValue = 'httpBasicAuth';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/httprequest/';
+  documentationUrl = '';
 
   properties = [
     {

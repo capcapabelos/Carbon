@@ -340,10 +340,10 @@ export const telegramNode: INodeTypeDescription = {
     alias: ['human', 'form', 'wait', 'hitl', 'approval', 'bot'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.telegram/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/telegram/' },
+        { url: '' },
       ],
     },
   },

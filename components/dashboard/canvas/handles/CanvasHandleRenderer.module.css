@@ -267,8 +267,8 @@
 
 :global(.dark) .dot,
 :global(.dark-flow) .dot {
-  background: #1f2937;
-  border-color: #6b7280;
+  background: #1b1b1b;
+  border-color: #5a5a5a;
 }
 
 :global(.dark) .handleContainer:hover .dot,
@@ -276,25 +276,25 @@
 :global(.dark-flow) .handleContainer:hover .dot,
 :global(.dark-flow) .hovered .dot {
   border-color: #60a5fa;
-  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.3);
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.25);
 }
 
 :global(.dark) .connected .dot,
 :global(.dark-flow) .connected .dot {
-  background: #3b82f6;
-  border-color: #3b82f6;
+  background: #5a5a5a;
+  border-color: #5a5a5a;
 }
 
 :global(.dark) .diamond,
 :global(.dark-flow) .diamond {
-  background: #1f2937;
+  background: #1b1b1b;
   border-color: #a78bfa;
 }
 
 :global(.dark) .handleContainer:hover .diamond,
 :global(.dark-flow) .handleContainer:hover .diamond {
   border-color: #8b5cf6;
-  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.3);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.25);
 }
 
 :global(.dark) .connected .diamond,
@@ -305,13 +305,13 @@
 
 :global(.dark) .label,
 :global(.dark-flow) .label {
-  background: #1f2937;
-  color: #9ca3af;
+  background: #232323;
+  color: #8a8a8a;
 }
 
 :global(.dark) .plusLine,
 :global(.dark-flow) .plusLine {
-  background: #6b7280;
+  background: #4a4a4a;
 }
 
 :global(.dark) .handleContainer:hover .plusLine,
@@ -321,9 +321,9 @@
 
 :global(.dark) .plusButton,
 :global(.dark-flow) .plusButton {
-  background: #1f2937;
-  border-color: #6b7280;
-  color: #9ca3af;
+  background: #232323;
+  border-color: #4a4a4a;
+  color: #8a8a8a;
 }
 
 :global(.dark) .plusButton:hover,

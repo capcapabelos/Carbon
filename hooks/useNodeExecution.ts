@@ -7,6 +7,7 @@
 import { useState, useCallback } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import type { Node } from 'reactflow';
+import { resolveAllExpressions, buildContext } from '@/lib/expressions/resolver';
 
 // ============================================================================
 // HELPERS
@@ -186,23 +187,48 @@ export function useNodeExecution(): UseNodeExecutionReturn {
         return result;
       }
 
-      if (!operation) {
+      // Some nodes don't use resource/operation (HTTP Request, Set/Edit Fields)
+      const lowerType = nodeType.toLowerCase();
+      const isInSuiteNode = lowerType.includes('storely-insuite.');
+      const isGenericNode = lowerType.includes('httprequest') ||
+        lowerType === 'http' ||
+        lowerType.includes('.set') ||
+        lowerType === 'set' ||
+        lowerType === 'code' ||
+        lowerType.includes('.code') ||
+        isInSuiteNode;
+
+      if (!operation && !isGenericNode) {
         throw new Error('No operation selected — choose an operation in the node settings');
       }
 
       // ── Clean parameters (remove control fields) ──
+      // For generic nodes: keep all params — they ARE the config
+      const controlFields = isGenericNode
+        ? ['resource', 'operation']
+        : ['authentication', 'resource', 'operation'];
+
       const cleanParams: Record<string, any> = {};
       for (const [key, value] of Object.entries(parameters)) {
         // Skip empty values
         if (value === undefined || value === null || value === '') continue;
         // Skip control fields that the server doesn't need
-        if (['authentication', 'resource', 'operation'].includes(key)) continue;
+        if (controlFields.includes(key)) continue;
         // Skip empty objects
         if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) continue;
         cleanParams[key] = value;
       }
 
-      console.log('[useNodeExecution] Executing:', { nodeType, resource, operation, paramKeys: Object.keys(cleanParams) });
+      // ── Resolve expressions before sending to API ──
+      const exprContext = buildContext(inputData?.[0]);
+      const resolvedParams = resolveAllExpressions(cleanParams, exprContext);
+
+      // Inject inputData for nodes that process it server-side (Code, Set)
+      if (isGenericNode && inputData.length > 0) {
+        resolvedParams.inputData = inputData;
+      }
+
+      console.log('[useNodeExecution] Executing:', { nodeType, resource, operation, paramKeys: Object.keys(resolvedParams) });
 
       // ── Single API call — server handles everything ──
       const response = await fetch('/api/integrations/execute', {
@@ -215,7 +241,7 @@ export function useNodeExecution(): UseNodeExecutionReturn {
           nodeType,
           resource,
           operation,
-          parameters: cleanParams,
+          parameters: resolvedParams,
         }),
       });
 

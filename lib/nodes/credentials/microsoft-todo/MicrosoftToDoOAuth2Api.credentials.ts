@@ -5,7 +5,7 @@ import type { ICredentialType, INodeProperties } from '../types';
 export class MicrosoftToDoOAuth2Api implements ICredentialType {
   name = 'microsoftToDoOAuth2Api';
   displayName = 'Microsoft To Do OAuth2 API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/';
+  documentationUrl = '';
   
   extends = ['microsoftOAuth2Api'];
   

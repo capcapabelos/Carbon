@@ -100,6 +100,14 @@ import { kafkaExecutor } from './services/kafka.executor';
 import { npmExecutor } from './services/npm.executor';
 import { n8nExecutor } from './services/n8n.executor';
 
+// Core / Generic
+import { httpRequestExecutor } from './services/httpRequest.executor';
+import { setExecutor } from './services/set.executor';
+import { codeExecutor } from './services/code.executor';
+
+// In-Suite (StorelyAI platform automation)
+import { insuiteExecutor } from './services/insuite.executor';
+
 // ============================================================================
 // REGISTRY MAP
 // ============================================================================
@@ -270,6 +278,27 @@ const executorMap = new Map<string, ServiceExecutor>([
   // ═══════════════════════════════════════════════════════════════════════════
   ['npm', npmExecutor],
   ['n8n', n8nExecutor],
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CORE / GENERIC
+  // ═══════════════════════════════════════════════════════════════════════════
+  ['httprequest', httpRequestExecutor],
+  ['http', httpRequestExecutor],                            // alias
+  ['set', setExecutor],
+  ['editfields', setExecutor],                              // alias
+  ['code', codeExecutor],
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // IN-SUITE (StorelyAI platform nodes)
+  // ═══════════════════════════════════════════════════════════════════════════
+  ['ontologymanager', insuiteExecutor],
+  ['objectoperations', insuiteExecutor],
+  ['linkoperations', insuiteExecutor],
+  ['twinquery', insuiteExecutor],
+  ['datasetpipeline', insuiteExecutor],
+  ['trainingpipeline', insuiteExecutor],
+  ['projectfiles', insuiteExecutor],
+  ['alertreport', insuiteExecutor],
 ]);
 
 // ============================================================================

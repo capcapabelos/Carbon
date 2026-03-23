@@ -5,7 +5,7 @@ import type { ICredentialType, INodeProperties, ICredentialTestRequest } from '.
 export class N8nApi implements ICredentialType {
   name = 'n8nApi';
   displayName = 'n8n API';
-  documentationUrl = 'https://docs.n8n.io/api/authentication/';
+  documentationUrl = '';
   
   // Para el sistema de tabs
   authValue = 'apiKey';

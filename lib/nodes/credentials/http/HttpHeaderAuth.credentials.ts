@@ -5,7 +5,7 @@ export class HttpHeaderAuth implements ICredentialType {
   name = 'httpHeaderAuth';
   displayName = 'Header Auth';
   authValue = 'httpHeaderAuth';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/httprequest/';
+  documentationUrl = '';
 
   properties = [
     {

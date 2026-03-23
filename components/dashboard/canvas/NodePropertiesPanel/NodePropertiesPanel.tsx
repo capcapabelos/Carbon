@@ -35,6 +35,7 @@ import { useCredentials } from '@/hooks/useCredentials';
 // Sub-components (dentro de ./components/)
 import { NodePanelHeader } from './components/NodePanelHeader';
 import { TriggerPanel } from './components/TriggerPanel';
+import { WebhookPanel } from './components/WebhookPanel';
 import { InputPanel, OutputPanel } from './components/InputPanel';
 import type { WorkflowContext } from './components/InputPanel';
 import { NodeSettings } from './components/NodeSettings';
@@ -62,6 +63,8 @@ export interface NodePropertiesPanelProps {
   workflowTriggerLabel?: string;
   /** Execute the full workflow starting from a trigger node */
   onExecuteWorkflow?: (triggerNodeId: string) => void;
+  /** Full chain of upstream node outputs, ordered trigger → previous node */
+  inputChain?: { nodeId: string; label: string; data: any[] }[];
 }
 
 type ActiveTab = 'input' | 'settings' | 'output';
@@ -83,6 +86,7 @@ export function NodePropertiesPanel({
   triggerSourceLabel,
   workflowTriggerLabel,
   onExecuteWorkflow,
+  inputChain = [],
 }: NodePropertiesPanelProps) {
   // ============ State ============
   const [activeTab, setActiveTab] = useState<ActiveTab>('settings');
@@ -162,7 +166,17 @@ export function NodePropertiesPanel({
     return panel || null;
   }, [nodeDefinition, isTriggerNode]);
 
-  const showTriggerPanel = isTriggerNode && triggerPanelConfig !== null;
+  // ============ Webhook Detection ============
+  const isWebhookNode = useMemo(() => {
+    const name = (nodeDefinition?.name || '').toLowerCase();
+    return name.includes('webhook');
+  }, [nodeDefinition]);
+
+  // Webhook listening state
+  const [isWebhookListening, setIsWebhookListening] = useState(false);
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const showTriggerPanel = isTriggerNode && triggerPanelConfig !== null && !isWebhookNode;
   const hasInputPanel = !isTriggerNode || showTriggerPanel;
 
   const parameters = useMemo(() => {
@@ -174,29 +188,147 @@ export function NodePropertiesPanel({
 
     const defaults: Record<string, any> = {};
     nodeDefinition.properties.forEach((prop: any) => {
-      if (prop.default !== undefined) {
-        defaults[prop.name] = prop.default;
+      if (prop.default === undefined) return;
+      // When multiple properties share the same name (e.g. httpMethod as
+      // single-options vs multiOptions), only keep the one whose
+      // displayOptions match the current defaults (first-visible wins).
+      if (prop.name in defaults && prop.displayOptions) {
+        const show = prop.displayOptions.show;
+        if (show) {
+          const visible = Object.entries(show).every(([key, conds]: [string, any]) => {
+            const cur = defaults[key];
+            return conds?.some((c: any) => cur === c);
+          });
+          if (!visible) return; // skip — this variant's condition isn't met
+        }
       }
+      defaults[prop.name] = prop.default;
     });
     return defaults;
   }, [nodeDefinition]);
 
   const effectiveParameters = useMemo(() => {
-    return { ...defaultValues, ...parameters };
+    const merged = { ...defaultValues, ...parameters };
+    // Fix corrupted data: if httpMethod was saved as array (from old
+    // multiOptions bug) but multipleMethods is false, normalize to string
+    if (Array.isArray(merged.httpMethod) && !merged.multipleMethods) {
+      merged.httpMethod = merged.httpMethod[0] || 'GET';
+    }
+    return merged;
   }, [defaultValues, parameters]);
 
-  const needsCredentials = (nodeDefinition?.credentials?.length || 0) > 0;
+  // ============ Webhook path & method (must be after effectiveParameters) ============
+  const webhookPath = useMemo(() => {
+    return effectiveParameters.path || '';
+  }, [effectiveParameters]);
+
+  useEffect(() => {
+    if (isWebhookNode && !webhookPath) {
+      const uuid = crypto.randomUUID();
+      const newParams = { ...effectiveParameters, path: uuid };
+      onUpdateNode(node.id, { parameters: newParams, params: newParams });
+    }
+  }, [isWebhookNode, webhookPath]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const webhookHttpMethod = useMemo(() => {
+    return effectiveParameters.httpMethod || 'GET';
+  }, [effectiveParameters]);
+
+  // Polling for test events when webhook is listening
+  useEffect(() => {
+    if (!isWebhookListening || !webhookPath) return;
+
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/webhook-test/${webhookPath}?poll=true`);
+        const data = await res.json();
+        if (data.event) {
+          setIsWebhookListening(false);
+
+          // Store as node output → appears in OutputPanel (right column)
+          const outputData = [data.event];
+          onUpdateNode(node.id, {
+            lastOutput: outputData,
+            lastOutputStatus: 'success',
+            lastOutputError: undefined,
+            lastOutputTimestamp: Date.now(),
+            execution: { status: 'success', running: false },
+          });
+
+          toast.success('Webhook event received!', {
+            description: `${data.event.method} request captured`,
+          });
+
+          // Trigger the full workflow chain from this node
+          if (onExecuteWorkflow) {
+            onExecuteWorkflow(node.id);
+          }
+        }
+      } catch {
+        // Silent — poll will retry
+      }
+    };
+
+    pollIntervalRef.current = setInterval(poll, 1500);
+    return () => {
+      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+    };
+  }, [isWebhookListening, webhookPath, node.id, onUpdateNode]);
+
+  // Clean up polling on unmount
+  useEffect(() => {
+    return () => {
+      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+    };
+  }, []);
+
+  const handleStartListening = useCallback(() => {
+    setIsWebhookListening(true);
+  }, []);
+
+  const handleStopListening = useCallback(() => {
+    setIsWebhookListening(false);
+    if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+  }, []);
+
+  // Filter credentials by displayOptions (same logic as NodeSettings)
+  // so webhook with auth='none' doesn't block the Test button
+  const activeCredentials = useMemo(() => {
+    const allCreds = nodeDefinition?.credentials || [];
+    return allCreds.filter((cred: any) => {
+      const displayOpts = cred.displayOptions;
+      if (!displayOpts) return true;
+      if (displayOpts.show) {
+        for (const [key, conditions] of Object.entries(displayOpts.show)) {
+          const currentValue = effectiveParameters[key];
+          const conditionsArray = conditions as any[];
+          if (currentValue === undefined && conditionsArray?.length > 0) return false;
+          if (!conditionsArray?.some((c: any) => currentValue === c)) return false;
+        }
+      }
+      if (displayOpts.hide) {
+        for (const [key, conditions] of Object.entries(displayOpts.hide)) {
+          const currentValue = effectiveParameters[key];
+          const conditionsArray = conditions as any[];
+          if (conditionsArray?.some((c: any) => currentValue === c)) return false;
+        }
+      }
+      return true;
+    });
+  }, [nodeDefinition, effectiveParameters]);
+  const needsCredentials = activeCredentials.length > 0;
   const hasCredentials = hasCredentialsFor(serviceType);
 
   // ============ Visible Properties ============
   const visibleProperties = useMemo((): INodeProperties[] => {
     if (!nodeDefinition || !nodeDefinition.properties) return [];
 
+    const seenNames = new Set<string>();
+
     return nodeDefinition.properties.filter((prop: any) => {
       const displayOptions = prop.displayOptions;
-      if (!displayOptions) return true;
 
-      if (displayOptions.show) {
+      if (displayOptions?.show) {
         for (const [key, conditions] of Object.entries(displayOptions.show)) {
           if (key.startsWith('@')) continue;
 
@@ -213,7 +345,7 @@ export function NodePropertiesPanel({
         }
       }
 
-      if (displayOptions.hide) {
+      if (displayOptions?.hide) {
         for (const [key, conditions] of Object.entries(displayOptions.hide)) {
           const currentValue = effectiveParameters[key];
           const conditionsArray = conditions as any[];
@@ -223,6 +355,12 @@ export function NodePropertiesPanel({
           }
         }
       }
+
+      // Deduplicate: when multiple properties share the same name
+      // (e.g. httpMethod as options vs multiOptions), keep only the
+      // first one that passes displayOptions filtering.
+      if (seenNames.has(prop.name)) return false;
+      seenNames.add(prop.name);
 
       return true;
     });
@@ -330,6 +468,10 @@ export function NodePropertiesPanel({
   // Trigger nodes: 2-column layout (settings left, output right) — no input panel
   // Action nodes: 3-column layout (input, settings, output)
   const panelWidths = useMemo(() => {
+    if (isWebhookNode) {
+      // Webhook: 3-column — WebhookPanel (left) + Settings (center) + Output (right)
+      return { left: 32, main: 32, right: 36 };
+    }
     if (isTriggerNode) {
       // Triggers: settings (left) + output (right), no input panel
       return { left: 0, main: 40, right: 60 };
@@ -340,7 +482,7 @@ export function NodePropertiesPanel({
     const mainFixed = 28; // Settings stays compact
     const side = (100 - mainFixed) / 2;
     return { left: side, main: mainFixed, right: side };
-  }, [hasInputPanel, isTriggerNode]);
+  }, [hasInputPanel, isTriggerNode, isWebhookNode]);
 
   // ============ Portal Target ============
   const [mounted, setMounted] = useState(false);
@@ -392,8 +534,26 @@ export function NodePropertiesPanel({
 
           {/* ============ MAIN CONTENT ============ */}
           <main className={styles.main}>
-            {/* INPUT PANEL (Left) — only for non-trigger action nodes */}
-            {!isTriggerNode && hasInputPanel && (
+            {/* WEBHOOK PANEL (Left) — replaces InputPanel for webhook nodes */}
+            {isWebhookNode && (
+              <div
+                className={`${styles.column} ${styles.dataColumn}`}
+                style={{ width: `${panelWidths.left}%` }}
+              >
+                <WebhookPanel
+                  node={node}
+                  webhookPath={webhookPath}
+                  httpMethod={webhookHttpMethod}
+                  darkMode={darkMode}
+                  isListening={isWebhookListening}
+                  onStartListening={handleStartListening}
+                  onStopListening={handleStopListening}
+                />
+              </div>
+            )}
+
+            {/* INPUT PANEL (Left) — only for non-trigger, non-webhook action nodes */}
+            {!isTriggerNode && !isWebhookNode && hasInputPanel && (
               <div
                 className={`${styles.column} ${styles.dataColumn}`}
                 style={{ width: `${panelWidths.left}%` }}
@@ -413,6 +573,7 @@ export function NodePropertiesPanel({
                   triggerSourceLabel={triggerSourceLabel}
                   workflowTriggerLabel={workflowTriggerLabel}
                   onExecutePrevious={handleExecute}
+                  inputChain={inputChain}
                 />
               </div>
             )}
@@ -447,6 +608,9 @@ export function NodePropertiesPanel({
                   darkMode={darkMode}
                   hasCredentials={hasCredentials}
                   onCredentialsSaved={handleCredentialsSaved}
+                  isWebhook={isWebhookNode}
+                  webhookPath={webhookPath}
+                  webhookHttpMethod={webhookHttpMethod}
                 />
               </div>
             </div>

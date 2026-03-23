@@ -243,7 +243,7 @@ export const mailchimpNode: INodeTypeDescription = {
       },
       default: '',
       required: true,
-      description: 'List of lists. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+      description: 'List of lists. Choose from the list, or specify an ID using an .',
     },
     {
       displayName: 'Email',
@@ -384,7 +384,7 @@ export const mailchimpNode: INodeTypeDescription = {
       },
       default: '',
       required: true,
-      description: 'List of lists. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+      description: 'List of lists. Choose from the list, or specify an ID using an .',
     },
     {
       displayName: 'Email',
@@ -417,7 +417,7 @@ export const mailchimpNode: INodeTypeDescription = {
       },
       default: '',
       required: true,
-      description: 'List of lists. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+      description: 'List of lists. Choose from the list, or specify an ID using an .',
     },
     {
       displayName: 'Email',
@@ -479,7 +479,7 @@ export const mailchimpNode: INodeTypeDescription = {
       },
       default: '',
       required: true,
-      description: 'List of lists. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+      description: 'List of lists. Choose from the list, or specify an ID using an .',
     },
     {
       displayName: 'Return All',
@@ -589,7 +589,7 @@ export const mailchimpNode: INodeTypeDescription = {
       },
       default: '',
       required: true,
-      description: 'List of lists. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+      description: 'List of lists. Choose from the list, or specify an ID using an .',
     },
     {
       displayName: 'Email',
@@ -723,7 +723,7 @@ export const mailchimpNode: INodeTypeDescription = {
       },
       default: '',
       required: true,
-      description: 'List of lists. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+      description: 'List of lists. Choose from the list, or specify an ID using an .',
     },
     {
       displayName: 'Email',
@@ -794,13 +794,13 @@ export const mailchimpNode: INodeTypeDescription = {
       },
       default: '',
       required: true,
-      description: 'List of lists. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+      description: 'List of lists. Choose from the list, or specify an ID using an .',
     },
     {
       displayName: 'Group Category Name or ID',
       name: 'groupCategory',
       type: 'options',
-      description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+      description: 'Choose from the list, or specify an ID using an ',
       typeOptions: {
         loadOptionsMethod: 'getGroupCategories',
         loadOptionsDependsOn: ['list'],
@@ -912,7 +912,7 @@ export const mailchimpNode: INodeTypeDescription = {
             loadOptionsMethod: 'getLists',
           },
           default: '',
-          description: 'List of lists. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+          description: 'List of lists. Choose from the list, or specify an ID using an .',
         },
         {
           displayName: 'Since Create Time',

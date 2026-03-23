@@ -55,7 +55,7 @@ export const s3CredentialsProperties: INodeProperties[] = [
 export class S3 implements ICredentialType {
   name = 's3';
   displayName = 'S3';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/s3/';
+  documentationUrl = '';
   authValue = 's3';
   properties: INodeProperties[] = s3CredentialsProperties;
 }

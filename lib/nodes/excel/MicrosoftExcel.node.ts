@@ -472,10 +472,10 @@ export const microsoftExcelNode: INodeTypeDescription = {
     alias: ['excel', 'sheet', 'csv', 'spreadsheet', 'microsoft', 'xlsx', 'xls'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.microsoftexcel/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/' },
+        { url: '' },
       ],
     },
   },

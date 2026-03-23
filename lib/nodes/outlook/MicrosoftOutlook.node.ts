@@ -791,10 +791,10 @@ export const microsoftOutlookNode: INodeTypeDescription = {
     alias: ['email', 'human', 'form', 'wait', 'hitl', 'approval', 'microsoft', 'mail'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.microsoftoutlook/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/' },
+        { url: '' },
       ],
     },
   },

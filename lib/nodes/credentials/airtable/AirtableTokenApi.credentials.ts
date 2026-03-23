@@ -5,7 +5,7 @@ import type { ICredentialType, INodeProperties } from '@/lib/canvas/types/index'
 export class AirtableTokenApi implements ICredentialType {
   name = 'airtableTokenApi';
   displayName = 'Airtable Personal Access Token';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/airtable/';
+  documentationUrl = '';
   authValue = 'airtableTokenApi';
   
   properties: INodeProperties[] = [

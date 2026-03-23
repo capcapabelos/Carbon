@@ -55,7 +55,7 @@ export const slackTriggerNode: INodeTypeDescription = {
       inactive: 'Waiting for Slack events...\n\nThis trigger will start the workflow when events occur in Slack.',
       active: 'Listening for Slack events on the configured channels.',
     },
-    activationHint: 'Set up a webhook in your Slack app to enable this node.',
+    activationHint: 'Configure your Slack app credentials to enable this trigger.',
   },
 
   properties: [
@@ -69,7 +69,7 @@ export const slackTriggerNode: INodeTypeDescription = {
 
     // ---------- Notice ----------
     {
-      displayName: 'Set up a webhook in your Slack app to enable this node. <a href="https://docs.n8n.io/integrations/builtin/trigger-nodes/n8n-nodes-base.slacktrigger/#configure-a-webhook-in-slack" target="_blank">More info</a>. We also recommend setting up a <a href="https://docs.n8n.io/integrations/builtin/trigger-nodes/n8n-nodes-base.slacktrigger/#verify-the-webhook" target="_blank">signing secret</a> to ensure the authenticity of requests.',
+      displayName: 'Configure your Slack app credentials and select the events you want to listen to. We recommend setting up a signing secret for security.',
       name: 'notice',
       type: 'notice',
       default: '',

@@ -5,7 +5,7 @@ import type { ICredentialType, INodeProperties } from '@/lib/canvas/types/index'
 export class Kafka implements ICredentialType {
   name = 'kafka';
   displayName = 'Kafka';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/kafka/';
+  documentationUrl = '';
   authValue = 'kafka';
   
   properties: INodeProperties[] = [

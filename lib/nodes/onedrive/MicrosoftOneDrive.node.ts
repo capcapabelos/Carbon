@@ -554,10 +554,10 @@ export const microsoftOneDriveNode: INodeTypeDescription = {
     alias: ['onedrive', 'microsoft', 'drive', 'cloud', 'storage', 'file'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.microsoftonedrive/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/' },
+        { url: '' },
       ],
     },
   },

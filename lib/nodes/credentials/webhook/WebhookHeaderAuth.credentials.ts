@@ -28,7 +28,7 @@ export const httpHeaderAuthCredentialsProperties: INodeProperties[] = [
 export class HttpHeaderAuth implements ICredentialType {
   name = 'httpHeaderAuth';
   displayName = 'HTTP Header Auth';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/httprequest/';
+  documentationUrl = '';
   
   authValue = 'headerAuth';
   

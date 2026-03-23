@@ -20,7 +20,7 @@ const scopes = [
 export class MicrosoftOutlookOAuth2Api implements ICredentialType {
   name = 'microsoftOutlookOAuth2Api';
   displayName = 'Microsoft Outlook OAuth2 API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/';
+  documentationUrl = '';
   
   extends = ['microsoftOAuth2Api'];
 

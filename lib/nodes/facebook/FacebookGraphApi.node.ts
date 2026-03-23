@@ -189,10 +189,10 @@ export const facebookGraphApiNode: INodeTypeDescription = {
     categories: ['Marketing & Content', 'Development'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.facebookgraphapi/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/facebookgraph/' },
+        { url: '' },
       ],
     },
   },

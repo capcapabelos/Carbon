@@ -5,7 +5,7 @@ export class HttpDigestAuth implements ICredentialType {
   name = 'httpDigestAuth';
   displayName = 'Digest Auth';
   authValue = 'httpDigestAuth';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/httprequest/';
+  documentationUrl = '';
 
   properties = [
     {

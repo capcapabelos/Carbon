@@ -1,0 +1,45 @@
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
+
+export const datasetPipelineNode: INodeTypeDescription = {
+  displayName: 'Dataset Pipeline',
+  name: 'storely-insuite.datasetPipeline',
+  icon: 'fa:database',
+  iconColor: '#2D8659',
+  group: ['transform'],
+  version: [1],
+  defaultVersion: 1,
+  description: 'Create, ingest, and manage Datasets in the data catalog',
+  defaults: { name: 'Dataset Pipeline' },
+  inputs: ['main'],
+  outputs: ['main'],
+  credentials: [],
+  properties: [
+    {
+      displayName: 'Operation',
+      name: 'operation',
+      type: 'options',
+      noDataExpression: true,
+      options: [
+        { name: 'Create Dataset', value: 'create', description: 'Create a new Dataset' },
+        { name: 'Ingest Data', value: 'ingest', description: 'Add rows to an existing Dataset' },
+        { name: 'Get Rows', value: 'getRows', description: 'Read rows from a Dataset' },
+        { name: 'Parse File', value: 'parse', description: 'Parse a file into structured data' },
+        { name: 'List Datasets', value: 'list', description: 'List all Datasets' },
+      ],
+      default: 'create',
+    },
+    { displayName: 'Dataset Name', name: 'name', type: 'string', default: '', displayOptions: { show: { operation: ['create'] } }, description: 'Name for the new Dataset' },
+    { displayName: 'Dataset ID', name: 'datasetId', type: 'string', default: '', displayOptions: { show: { operation: ['ingest', 'getRows'] } } },
+    { displayName: 'Rows', name: 'rows', type: 'json', default: '[]', displayOptions: { show: { operation: ['create', 'ingest'] } }, description: 'Array of row objects to insert' },
+    { displayName: 'Source ID', name: 'sourceId', type: 'string', default: '', displayOptions: { show: { operation: ['create'] } } },
+    { displayName: 'File ID', name: 'fileId', type: 'string', default: '', displayOptions: { show: { operation: ['parse'] } } },
+    { displayName: 'Format', name: 'format', type: 'options', options: [{ name: 'CSV', value: 'csv' }, { name: 'JSON', value: 'json' }, { name: 'Excel', value: 'excel' }], default: 'csv', displayOptions: { show: { operation: ['parse'] } } },
+    { displayName: 'Page', name: 'page', type: 'number', default: 1, displayOptions: { show: { operation: ['getRows'] } } },
+    { displayName: 'Page Size', name: 'pageSize', type: 'number', default: 100, displayOptions: { show: { operation: ['getRows'] } } },
+    { displayName: 'Project ID', name: 'projectId', type: 'string', default: '', displayOptions: { show: { operation: ['list'] } } },
+  ],
+  codex: {
+    categories: ['StorelyAI', 'In-Suite'],
+    alias: ['dataset', 'data', 'ingest', 'CSV', 'rows', 'catalog'],
+  },
+};

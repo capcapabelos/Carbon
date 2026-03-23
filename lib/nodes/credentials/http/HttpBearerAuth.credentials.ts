@@ -5,7 +5,7 @@ export class HttpBearerAuth implements ICredentialType {
   name = 'httpBearerAuth';
   displayName = 'Bearer Auth';
   authValue = 'httpBearerAuth';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/httprequest/';
+  documentationUrl = '';
 
   properties = [
     {

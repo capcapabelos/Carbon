@@ -39,7 +39,7 @@ export const functionItemNode: INodeTypeDescription = {
       },
       type: 'string',
       default: `// Code here will run once per input item.
-// More info and help: https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.functionitem/
+
 // Tip: You can use luxon for dates and $jmespath for querying JSON structures
 
 // Add a new field called 'myNewField' to the JSON of the item
@@ -62,7 +62,7 @@ return item;`,
     resources: {
       primaryDocumentation: [
         {
-          url: 'https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.code/',
+          url: '',
         },
       ],
     },

@@ -113,10 +113,10 @@ export const telegramTriggerNode: INodeTypeDescription = {
     categories: ['Communication'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/trigger-nodes/n8n-nodes-base.telegramtrigger/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/telegram/' },
+        { url: '' },
       ],
     },
   },

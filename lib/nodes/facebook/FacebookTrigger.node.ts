@@ -93,7 +93,7 @@ export const facebookTriggerNode: INodeTypeDescription = {
     categories: ['Marketing & Content'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/trigger-nodes/n8n-nodes-base.facebooktrigger/' },
+        { url: '' },
       ],
     },
   },

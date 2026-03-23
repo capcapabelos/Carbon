@@ -28,7 +28,7 @@ const defaultScopes = ['openid', 'offline_access', 'Files.ReadWrite'];
 export class MicrosoftExcelOAuth2Api implements ICredentialType {
   name = 'microsoftExcelOAuth2Api';
   displayName = 'Microsoft Excel OAuth2 API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/';
+  documentationUrl = '';
 
   extends = ['microsoftOAuth2Api'];
 

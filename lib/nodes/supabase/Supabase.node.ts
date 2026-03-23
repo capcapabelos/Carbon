@@ -314,10 +314,10 @@ export const supabaseNode: INodeTypeDescription = {
     categories: ['Data & Storage'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.supabase/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/supabase/' },
+        { url: '' },
       ],
     },
   },

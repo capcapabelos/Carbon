@@ -368,10 +368,10 @@ export const azureStorageNode: INodeTypeDescription = {
     alias: ['azure', 'blob', 'storage', 'microsoft', 'cloud'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.azurestorage/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/' },
+        { url: '' },
       ],
     },
   },

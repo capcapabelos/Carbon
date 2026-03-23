@@ -243,12 +243,12 @@ export const npmNode: INodeTypeDescription = {
     resources: {
       primaryDocumentation: [
         {
-          url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.npm/',
+          url: '',
         },
       ],
       credentialDocumentation: [
         {
-          url: 'https://docs.n8n.io/integrations/builtin/credentials/npm/',
+          url: '',
         },
       ],
     },

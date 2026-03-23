@@ -418,7 +418,7 @@ export const wooCommerceNode: INodeTypeDescription = {
             loadOptionsMethod: 'getCategories',
           },
           default: [],
-          description: 'List of categories. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+          description: 'List of categories. Choose from the list, or specify IDs using an .',
         },
         {
           displayName: 'Description',

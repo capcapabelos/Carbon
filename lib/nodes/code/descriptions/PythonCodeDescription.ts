@@ -24,7 +24,7 @@ export const pythonCodeDescription: INodeProperties[] = [
     type: 'string',
     default: pythonCodeRunOnceForAllItems,
     description:
-      'Python code to execute. <a href="https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.code/">How to write code</a>',
+      'Python code to execute. ',
     noDataExpression: true,
     displayOptions: {
       show: {
@@ -43,7 +43,7 @@ export const pythonCodeDescription: INodeProperties[] = [
     type: 'string',
     default: pythonCodeRunOnceForEachItem,
     description:
-      'Python code to execute. <a href="https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.code/">How to write code</a>',
+      'Python code to execute. ',
     noDataExpression: true,
     displayOptions: {
       show: {

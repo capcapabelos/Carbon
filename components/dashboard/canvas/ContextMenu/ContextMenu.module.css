@@ -136,12 +136,12 @@
 :global(.dark) .menu,
 :global([data-theme="dark"]) .menu,
 :global(body.dark) .menu {
-  background: var(--card-bg-light, #1f2937);
-  border-color: var(--border-color-light, rgba(255, 255, 255, 0.08));
+  background: #232323;
+  border-color: rgba(255, 255, 255, 0.08);
   box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.04),
-    0 4px 8px rgba(0, 0, 0, 0.2),
-    0 12px 24px rgba(0, 0, 0, 0.3);
+    0 0 0 1px rgba(255, 255, 255, 0.03),
+    0 4px 8px rgba(0, 0, 0, 0.3),
+    0 12px 24px rgba(0, 0, 0, 0.4);
 }
 
 :global(.dark) .item,

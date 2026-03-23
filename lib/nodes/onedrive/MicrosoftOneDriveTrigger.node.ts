@@ -280,10 +280,10 @@ export const microsoftOneDriveTriggerNode: INodeTypeDescription = {
     alias: ['onedrive', 'microsoft', 'drive', 'cloud', 'storage', 'file', 'trigger'],
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/trigger-nodes/n8n-nodes-base.microsoftonedrivetrigger/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/' },
+        { url: '' },
       ],
     },
   },

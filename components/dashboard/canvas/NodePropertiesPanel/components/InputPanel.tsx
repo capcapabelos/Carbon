@@ -26,6 +26,13 @@ export interface WorkflowContext {
   isActive: boolean;
 }
 
+/** A single link in the upstream node chain (trigger → ... → previous node) */
+export interface InputChainEntry {
+  nodeId: string;
+  label: string;
+  data: any[];
+}
+
 interface InputPanelProps {
   data: any[];
   isRunning?: boolean;
@@ -40,6 +47,8 @@ interface InputPanelProps {
   workflowTriggerLabel?: string;
   /** Callback to request execution of previous nodes */
   onExecutePrevious?: () => void;
+  /** Full chain of upstream node outputs, ordered trigger → previous node */
+  inputChain?: InputChainEntry[];
 }
 
 interface OutputPanelProps {
@@ -394,6 +403,7 @@ export function InputPanel({
   triggerSourceLabel,
   workflowTriggerLabel,
   onExecutePrevious,
+  inputChain = [],
 }: InputPanelProps) {
   const [displayMode, setDisplayMode] = useState<DisplayMode>('schema');
   const hasData = data.length > 0;
@@ -414,7 +424,9 @@ export function InputPanel({
           <span className={styles.title}>INPUT</span>
         </div>
         <div className={styles.headerRight}>
-          {hasData && <ModeToggle mode={displayMode} onChange={setDisplayMode} />}
+          {(hasData || inputChain.some(e => (e.data?.length || 0) > 0)) && (
+            <ModeToggle mode={displayMode} onChange={setDisplayMode} />
+          )}
         </div>
       </div>
 
@@ -425,8 +437,8 @@ export function InputPanel({
             <Loader2 size={24} className={styles.spinning} />
             <p>Fetching data...</p>
           </div>
-        ) : !hasData ? (
-          /* ── EMPTY STATE: no data from upstream ── */
+        ) : inputChain.length === 0 && !hasData ? (
+          /* ── EMPTY STATE: nothing connected upstream ── */
           <div className={styles.empty}>
             <ArrowRightToLine size={32} className={styles.emptyIcon} />
             <p className={styles.emptyTitle}>No input data</p>
@@ -444,33 +456,82 @@ export function InputPanel({
             )}
           </div>
         ) : (
-          /* ── DATA FROM UPSTREAM ── */
+          /* ── UPSTREAM CHAIN — always show connected nodes, even without data ── */
           <div className={styles.inputContentWrapper}>
 
-            {/* ── 1. SOURCE NODE DATA — output from the direct upstream node ── */}
-            <details className={styles.sourceNodeSection} open>
-              <summary className={styles.sourceNodeSummary}>
-                <ChevronDown size={12} className={styles.contextChevron} />
-                <Zap size={13} className={styles.sourceNodeBolt} />
-                <span className={styles.sourceNodeName}>
-                  {sourceNodeName}
-                </span>
-                <span className={styles.sourceNodeBadge}>
-                  {data.length} {data.length === 1 ? 'item' : 'items'}
-                </span>
-              </summary>
-              <div className={styles.sourceNodeBody}>
-                {displayMode === 'schema' ? (
-                  <SchemaView data={data} />
-                ) : displayMode === 'table' ? (
-                  <TableView data={data} />
-                ) : (
-                  <pre className={styles.jsonView}>{JSON.stringify(data, null, 2)}</pre>
-                )}
-              </div>
-            </details>
+            {/* ── NODE CHAIN: show each upstream node, nearest first ── */}
+            {inputChain.length > 0 ? (
+              [...inputChain].reverse().map((entry, idx) => {
+                const isFirst = idx === 0;
+                const entryData = entry.data || [];
+                const entryHasData = entryData.length > 0;
+                return (
+                  <details key={entry.nodeId} className={styles.sourceNodeSection} open={isFirst}>
+                    <summary className={styles.sourceNodeSummary}>
+                      <ChevronDown size={12} className={styles.contextChevron} />
+                      <Zap size={13} className={styles.sourceNodeBolt} />
+                      <span className={styles.sourceNodeName}>
+                        {entry.label}
+                      </span>
+                      {entryHasData && (
+                        <span className={styles.sourceNodeBadge}>
+                          {entryData.length} {entryData.length === 1 ? 'item' : 'items'}
+                        </span>
+                      )}
+                    </summary>
+                    <div className={styles.sourceNodeBody}>
+                      {!entryHasData ? (
+                        <div className={styles.chainEmptyState}>
+                          {onExecutePrevious ? (
+                            <>
+                              <button className={styles.executePrevBtn} onClick={onExecutePrevious}>
+                                Execute previous nodes
+                              </button>
+                              <span className={styles.chainEmptyText}>to view input data</span>
+                            </>
+                          ) : (
+                            <span className={styles.chainEmptyText}>
+                              No output data — execute this node first
+                            </span>
+                          )}
+                        </div>
+                      ) : displayMode === 'schema' ? (
+                        <SchemaView data={entryData} />
+                      ) : displayMode === 'table' ? (
+                        <TableView data={entryData} />
+                      ) : (
+                        <pre className={styles.jsonView}>{JSON.stringify(entryData, null, 2)}</pre>
+                      )}
+                    </div>
+                  </details>
+                );
+              })
+            ) : hasData ? (
+              /* Fallback: data but no chain info */
+              <details className={styles.sourceNodeSection} open>
+                <summary className={styles.sourceNodeSummary}>
+                  <ChevronDown size={12} className={styles.contextChevron} />
+                  <Zap size={13} className={styles.sourceNodeBolt} />
+                  <span className={styles.sourceNodeName}>
+                    {sourceNodeName}
+                  </span>
+                  <span className={styles.sourceNodeBadge}>
+                    {data.length} {data.length === 1 ? 'item' : 'items'}
+                  </span>
+                </summary>
+                <div className={styles.sourceNodeBody}>
+                  {displayMode === 'schema' ? (
+                    <SchemaView data={data} />
+                  ) : displayMode === 'table' ? (
+                    <TableView data={data} />
+                  ) : (
+                    <pre className={styles.jsonView}>{JSON.stringify(data, null, 2)}</pre>
+                  )}
+                </div>
+              </details>
+            ) : null}
 
-            {/* ── 2. VARIABLES AND CONTEXT ── */}
+            {/* ── VARIABLES AND CONTEXT ── */}
             <details className={styles.contextSection}>
               <summary className={styles.contextSummary}>
                 <ChevronDown size={12} className={styles.contextChevron} />

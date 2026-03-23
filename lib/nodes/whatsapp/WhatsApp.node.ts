@@ -279,10 +279,10 @@ export const whatsappNode: INodeTypeDescription = {
     },
     resources: {
       primaryDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/app-nodes/n8n-nodes-base.whatsapp/' },
+        { url: '' },
       ],
       credentialDocumentation: [
-        { url: 'https://docs.n8n.io/integrations/builtin/credentials/whatsapp/' },
+        { url: '' },
       ],
     },
   },

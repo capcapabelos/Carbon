@@ -70,7 +70,7 @@ export const linearTriggerNode: INodeTypeDescription = {
       displayName: 'Team Name or ID',
       name: 'teamId',
       type: 'options',
-      description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+      description: 'Choose from the list, or specify an ID using an ',
       typeOptions: {
         loadOptionsMethod: 'getTeams',
       },

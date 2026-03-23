@@ -5,7 +5,7 @@ import type { ICredentialType, INodeProperties } from '../types';
 export class MicrosoftOAuth2Api implements ICredentialType {
   name = 'microsoftOAuth2Api';
   displayName = 'Microsoft OAuth2 API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/';
+  documentationUrl = '';
   icon = 'file:icons/microsoft.svg';
 
   // Para el sistema de tabs

@@ -5,7 +5,7 @@ import type { ICredentialType, INodeProperties } from '../types';
 export class MicrosoftGraphSecurityOAuth2Api implements ICredentialType {
   name = 'microsoftGraphSecurityOAuth2Api';
   displayName = 'Microsoft Graph Security OAuth2 API';
-  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/microsoft/';
+  documentationUrl = '';
   
   extends = ['microsoftOAuth2Api'];
 
