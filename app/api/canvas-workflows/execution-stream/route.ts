@@ -45,12 +45,17 @@ export async function GET(request: NextRequest) {
       });
 
       const channel = `rt:${userId}`;
+      console.log(`[execution-stream] SSE connection opened for user=${userId} workflow=${workflowId} channel=${channel}`);
 
       subscriber.connect().then(() => {
         subscriber!.subscribe(channel, (err) => {
           if (err) {
             console.error('[execution-stream] Subscribe error:', err);
             controller.close();
+          } else {
+            console.log(`[execution-stream] Subscribed to ${channel}`);
+            // Send initial connected event
+            controller.enqueue(encoder.encode('event: connected\ndata: {"status":"ok"}\n\n'));
           }
         });
       }).catch((err) => {
@@ -69,6 +74,7 @@ export async function GET(request: NextRequest) {
 
           // Map event type to SSE event name (strip 'workflow:' prefix)
           const sseEventName = eventType.replace('workflow:', '');
+          console.log(`[execution-stream] Forwarding ${sseEventName} for workflow=${workflowId}`);
 
           const sseData = `event: ${sseEventName}\ndata: ${JSON.stringify(event.payload)}\n\n`;
           controller.enqueue(encoder.encode(sseData));

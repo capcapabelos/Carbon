@@ -258,9 +258,11 @@ async function processCanvasExecution(job: Job<CanvasExecutionJobData>): Promise
   const executionOrder = bfsExecutionOrder(triggerNode.id, adj);
 
   // Emit execution started
-  await emitRealtimeEvent(userId, 'workflow:execution-started', {
+  workerLogger.info({ workflowId, executionId, totalNodes: executionOrder.length, userId }, `${LOG_PREFIX} Emitting execution-started to rt:${userId}`);
+  const emitResult = await emitRealtimeEvent(userId, 'workflow:execution-started', {
     workflowId, executionId, totalNodes: executionOrder.length,
   });
+  workerLogger.info({ emitResult }, `${LOG_PREFIX} emitRealtimeEvent result`);
 
   // 4. Execute nodes sequentially
   let lastOutputData: any[] = [];
