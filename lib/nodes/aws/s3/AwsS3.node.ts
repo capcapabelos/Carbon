@@ -4,7 +4,6 @@
 
 import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
-import s3Icon from './s3.svg';
 
 /**
  * AWS S3 Node - Simple Storage Service
@@ -14,7 +13,7 @@ import s3Icon from './s3.svg';
 export const awsS3Node: INodeTypeDescription = {
   displayName: 'AWS S3',
   name: 'n8n-nodes-base.awsS3',
-  icon: s3Icon,
+  icon: 'file:s3.svg',
   iconColor: '#FF9900',
   group: ['output'],
   version: [1, 2],
