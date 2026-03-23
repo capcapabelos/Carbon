@@ -371,6 +371,10 @@ export class CredentialLoader {
   }
 
   getAuthType(credentialName: string): string {
+    // First: use the actual authValue from the credential class (source of truth)
+    const cred = this.get(credentialName);
+    if (cred?.authValue) return cred.authValue;
+    // Fallback: infer from name (legacy, less reliable)
     return inferAuthType(credentialName);
   }
 

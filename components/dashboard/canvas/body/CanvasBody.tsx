@@ -80,6 +80,12 @@ import {
 // Persistence Hook
 import { useWorkflowPersistence } from '../use/useWorkflowPersistence';
 
+// Node Execution
+import { useNodeExecution } from '@/hooks/useNodeExecution';
+
+// Node Connections (graph traversal for workflow execution)
+import { useNodeConnections } from '../use/useNodeConnections';
+
 // Models
 import {
   BulkCommand,
@@ -591,6 +597,8 @@ function CanvasBodyInner({
     getUpstreamNodes,
   } = useCanvasTraversal();
   const history = useCanvasHistory();
+  const nodeExecution = useNodeExecution();
+  const { getOutgoingConnections, getIncomingConnections } = useNodeConnections();
 
   // ============ Canvas Agent ============
   const hasAgent = !!(propAgentConfig && propAgentConfig.modelId);
@@ -1197,10 +1205,22 @@ function CanvasBodyInner({
   }, [setEdges, history]);
 
   const updateEdgeState = useCallback((edgeId: string, state: Partial<CustomEdgeData>) => {
-    setEdges((eds) => eds.map((edge) => 
+    setEdges((eds) => eds.map((edge) =>
       edge.id === edgeId ? { ...edge, data: { ...edge.data, ...state } as CustomEdgeData } : edge
     ));
   }, [setEdges]);
+
+  /** Update execution state on a node (running / success / error) */
+  const updateNodeExecutionState = useCallback((
+    nodeId: string,
+    execState: { status?: string; running?: boolean; waiting?: boolean }
+  ) => {
+    setNodes((nds) => nds.map((n) =>
+      n.id === nodeId
+        ? { ...n, data: { ...n.data, execution: { ...n.data?.execution, ...execState } } }
+        : n
+    ));
+  }, [setNodes]);
 
   // ============================================================================
   // NODE DRAG HANDLERS
@@ -1445,7 +1465,24 @@ function CanvasBodyInner({
     if (pendingConnection) setPendingConnection(null);
   }, [contextMenu, pendingConnection]);
 
+  // Ref for executeWorkflow to avoid circular dependency with handleNodeClick
+  const executeWorkflowRef = useRef<(triggerNodeId: string) => void>(() => {});
+
   const handleNodeClick: NodeMouseHandler = useCallback((_, node) => {
+    // Manual Trigger nodes: fire the workflow instead of opening properties
+    const nodeName = node.data?.nodeName || '';
+    const isTrigger = node.data?.render?.options?.trigger === true;
+    const isManualTrigger = isTrigger && (
+      nodeName.includes('manualTrigger') ||
+      nodeName.includes('ManualTrigger') ||
+      (node.data?.label || '').toLowerCase().includes('execute workflow')
+    );
+
+    if (isManualTrigger) {
+      executeWorkflowRef.current(node.id);
+      return;
+    }
+
     setSelectedNode(node);
     setSelectedEdgeId(null);
   }, []);
@@ -1563,20 +1600,192 @@ function CanvasBodyInner({
     }
   }, [createNodesFromWorkflow, setNodes, setEdges, handleSelectNode, history, reactFlowInstance]);
 
-  const handleExecuteCanvas = useCallback(() => {
-    edgesRef.current.forEach((edge) => {
-      updateEdgeState(edge.id, { isRunning: true, isSuccess: false, hasError: false });
+  // ============================================================================
+  // WORKFLOW EXECUTION ENGINE
+  // ============================================================================
+
+  /**
+   * Execute workflow starting from a specific trigger node.
+   * Walks the graph in topological order, executes each node,
+   * and animates edges as data flows through.
+   */
+  const handleExecuteWorkflow = useCallback(async (triggerNodeId: string) => {
+    const allNodes = nodesRef.current;
+    const allEdges = edgesRef.current;
+
+    // Reset all edge/node states
+    allEdges.forEach((edge) => {
+      updateEdgeState(edge.id, { isRunning: false, isSuccess: false, hasError: false, itemCount: undefined });
     });
-    setTimeout(() => {
-      edgesRef.current.forEach((edge, index) => {
-        setTimeout(() => {
-          updateEdgeState(edge.id, { isRunning: false, isSuccess: true, itemCount: Math.floor(Math.random() * 10) + 1 });
-        }, index * 500);
+    allNodes.forEach((n) => {
+      updateNodeExecutionState(n.id, { status: 'idle', running: false });
+    });
+
+    // Build adjacency list from edges
+    const adjacency = new Map<string, { nodeId: string; edgeId: string }[]>();
+    allEdges.forEach((edge) => {
+      const children = adjacency.get(edge.source) || [];
+      children.push({ nodeId: edge.target, edgeId: edge.id });
+      adjacency.set(edge.source, children);
+    });
+
+    // BFS from trigger to get execution order
+    const executionOrder: { nodeId: string; parentEdgeId?: string }[] = [];
+    const visited = new Set<string>();
+    const queue: { nodeId: string; parentEdgeId?: string }[] = [{ nodeId: triggerNodeId }];
+
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      if (visited.has(current.nodeId)) continue;
+      visited.add(current.nodeId);
+      executionOrder.push(current);
+
+      const children = adjacency.get(current.nodeId) || [];
+      children.forEach((child) => {
+        if (!visited.has(child.nodeId)) {
+          queue.push({ nodeId: child.nodeId, parentEdgeId: child.edgeId });
+        }
       });
-    }, 1000);
+    }
+
+    if (executionOrder.length === 0) return;
+
     toast.info('Executing workflow...', { duration: 2000 });
+
+    // Execute nodes sequentially
+    let lastOutputData: any[] = [];
+    let hasError = false;
+
+    for (const step of executionOrder) {
+      const node = allNodes.find(n => n.id === step.nodeId);
+      if (!node) continue;
+
+      // Mark incoming edge as running
+      if (step.parentEdgeId) {
+        updateEdgeState(step.parentEdgeId, { isRunning: true, isSuccess: false, hasError: false });
+      }
+
+      // Mark node as running
+      updateNodeExecutionState(step.nodeId, { status: 'running', running: true });
+
+      // Small visual delay so user sees the running animation
+      await new Promise(resolve => setTimeout(resolve, 400));
+
+      try {
+        // Execute the node
+        const result = await nodeExecution.execute(node, lastOutputData);
+
+        if (result.success) {
+          const outputData = Array.isArray(result.data) ? result.data : [result.data];
+
+          // Mark node as success + persist output data
+          setNodes((nds) => nds.map((n) =>
+            n.id === step.nodeId
+              ? {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    execution: { status: 'success', running: false },
+                    lastOutput: outputData,
+                    lastOutputStatus: 'success',
+                    lastOutputError: undefined,
+                    lastOutputTimestamp: new Date().toISOString(),
+                    lastInput: lastOutputData,
+                  },
+                }
+              : n
+          ));
+
+          // Mark incoming edge as success with item count
+          const outputItems = outputData.length;
+          if (step.parentEdgeId) {
+            updateEdgeState(step.parentEdgeId, {
+              isRunning: false,
+              isSuccess: true,
+              hasError: false,
+              itemCount: outputItems,
+            });
+          }
+
+          lastOutputData = outputData;
+        } else {
+          throw new Error(result.error || 'Execution failed');
+        }
+      } catch (err: any) {
+        hasError = true;
+
+        // Mark node as error + persist
+        setNodes((nds) => nds.map((n) =>
+          n.id === step.nodeId
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  execution: { status: 'error', running: false },
+                  lastOutput: [],
+                  lastOutputStatus: 'error',
+                  lastOutputError: err.message,
+                  lastOutputTimestamp: new Date().toISOString(),
+                },
+              }
+            : n
+        ));
+
+        // Mark incoming edge as error
+        if (step.parentEdgeId) {
+          updateEdgeState(step.parentEdgeId, { isRunning: false, isSuccess: false, hasError: true });
+        }
+
+        toast.error(`Error in "${node.data?.label || 'node'}"`, {
+          description: err.message,
+        });
+
+        // Stop execution on error
+        break;
+      }
+    }
+
+    if (!hasError) {
+      toast.success('Workflow executed successfully!', { duration: 3000 });
+    }
+
     onExecute?.();
-  }, [onExecute, updateEdgeState]);
+  }, [onExecute, updateEdgeState, updateNodeExecutionState, nodeExecution]);
+
+  // Keep ref in sync for handleNodeClick
+  useEffect(() => {
+    executeWorkflowRef.current = handleExecuteWorkflow;
+  }, [handleExecuteWorkflow]);
+
+  /** Toolbar execute — find the trigger node and fire the workflow */
+  const handleExecuteCanvas = useCallback(() => {
+    // Find the first manual trigger node
+    const triggerNode = nodesRef.current.find((n) => {
+      const nodeName = n.data?.nodeName || '';
+      const isTrigger = n.data?.render?.options?.trigger === true;
+      return isTrigger && (
+        nodeName.includes('manualTrigger') ||
+        nodeName.includes('ManualTrigger') ||
+        nodeName.includes('Trigger')
+      );
+    });
+
+    if (triggerNode) {
+      handleExecuteWorkflow(triggerNode.id);
+    } else {
+      // No trigger found — execute from the first node with no inputs
+      const rootNodes = nodesRef.current.filter((n) => {
+        return !edgesRef.current.some((e) => e.target === n.id);
+      });
+      if (rootNodes.length > 0) {
+        handleExecuteWorkflow(rootNodes[0].id);
+      } else {
+        toast.error('No trigger node found', {
+          description: 'Add a Manual Trigger to start the workflow.',
+        });
+      }
+    }
+  }, [handleExecuteWorkflow]);
 
   // ============================================================================
   // RENDER
@@ -1753,6 +1962,34 @@ function CanvasBodyInner({
     onDuplicateNode={(id: string) => handleDuplicate([id])}
     darkMode={darkMode}
     readOnly={readOnly}
+    workflowContext={{
+      workflowId: currentWorkflowId || '',
+      workflowName: workflowName || 'My workflow',
+      isActive: false,
+    }}
+    triggerSourceLabel={(() => {
+      // Find the upstream node connected to this one to show its label
+      const incoming = getIncomingConnections(selectedNode.id);
+      if (incoming.length > 0) {
+        const srcNode = nodesRef.current.find(n => n.id === incoming[0].sourceNodeId);
+        return srcNode?.data?.label || srcNode?.data?.name || incoming[0].sourceNodeName || undefined;
+      }
+      return undefined;
+    })()}
+    workflowTriggerLabel={(() => {
+      // Find the trigger node in the workflow to get its real display name
+      const triggerNode = nodesRef.current.find(n => {
+        if (n.type !== 'n8nNode') return false;
+        const nodeName = (n.data?.nodeName || n.data?.type || n.data?.name || '').toLowerCase();
+        return nodeName.includes('trigger') ||
+          n.data?.render?.options?.trigger === true ||
+          (Array.isArray(n.data?.inputs) && n.data.inputs.length === 0);
+      });
+      if (triggerNode) {
+        return triggerNode.data?.label || triggerNode.data?.name || undefined;
+      }
+      return undefined;
+    })()}
   />
 )}
 

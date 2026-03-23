@@ -42,8 +42,11 @@ export interface UseCredentialsReturn {
   fetchCredentials: (serviceType?: string) => Promise<Credential[]>;
   saveCredentials: (serviceType: string, credentialType: string, credentials: Record<string, any>) => Promise<boolean>;
   testCredentials: (serviceType: string, credentialType: string, credentials: Record<string, any>) => Promise<CredentialTestResult>;
-  deleteCredentials: (serviceType: string, credentialType: string) => Promise<boolean>;
+  deleteCredentials: (serviceType: string, credentialType?: string) => Promise<boolean>;
   
+  // Fetch saved credential values (for edit mode)
+  fetchCredentialData: (serviceType: string) => Promise<Record<string, any> | null>;
+
   // Helpers
   hasCredentialsFor: (serviceType: string, credentialType?: string) => boolean;
   getCredential: (serviceType: string, credentialType?: string) => Credential | undefined;
@@ -210,7 +213,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
   
   const deleteCredentials = useCallback(async (
     svcType: string,
-    credType: string
+    credType?: string
   ): Promise<boolean> => {
     if (!userId) {
       setError('User not authenticated');
@@ -222,16 +225,13 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
     setError(null);
 
     try {
-      const params = new URLSearchParams({
-        serviceType: resolvedSvc,
-        credentialType: credType,
-      });
+      // If no credType given, delete ALL credentials for this service
+      const params = new URLSearchParams({ serviceType: resolvedSvc });
+      if (credType) params.set('credentialType', credType);
 
       const response = await fetch(`/api/credentials?${params.toString()}`, {
         method: 'DELETE',
-        headers: {
-          'X-User-Id': userId,
-        },
+        headers: { 'X-User-Id': userId },
       });
 
       const result = await response.json();
@@ -240,9 +240,12 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
         throw new Error(result.error || 'Failed to delete credentials');
       }
 
-      // Actualizar estado local
-      setCredentials(prev => 
-        prev.filter(c => !(c.service_type === resolvedSvc && c.credential_type === credType))
+      // Update local state
+      setCredentials(prev =>
+        prev.filter(c => !(
+          c.service_type === resolvedSvc &&
+          (credType ? c.credential_type === credType : true)
+        ))
       );
 
       return true;
@@ -277,9 +280,39 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
   }, [credentials]);
 
   // ============================================================================
+  // FETCH CREDENTIAL DATA (for edit mode — returns actual saved values)
+  // ============================================================================
+
+  const fetchCredentialData = useCallback(async (
+    svcType: string
+  ): Promise<Record<string, any> | null> => {
+    if (!userId) return null;
+
+    const resolvedSvc = resolveServiceType(svcType);
+    try {
+      const params = new URLSearchParams({
+        serviceType: resolvedSvc,
+        includeData: 'true',
+      });
+
+      const response = await fetch(`/api/credentials?${params.toString()}`, {
+        headers: { 'X-User-Id': userId },
+      });
+
+      const result = await response.json();
+      if (!result.success || !result.data?.length) return null;
+
+      // Return the first credential's data
+      return result.data[0].data || null;
+    } catch {
+      return null;
+    }
+  }, [userId]);
+
+  // ============================================================================
   // AUTO FETCH
   // ============================================================================
-  
+
   useEffect(() => {
     if (autoFetch && userId) {
       fetchCredentials();
@@ -294,6 +327,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
     saveCredentials,
     testCredentials,
     deleteCredentials,
+    fetchCredentialData,
     hasCredentialsFor,
     getCredential,
   };

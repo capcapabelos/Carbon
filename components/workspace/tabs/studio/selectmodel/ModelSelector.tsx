@@ -424,7 +424,7 @@ function tagColor(tag: string): { bg: string; fg: string } {
     'fast': { bg: 'rgba(34,197,94,0.1)', fg: '#4ade80' },
     'cheap': { bg: 'rgba(34,197,94,0.1)', fg: '#4ade80' },
     'balanced': { bg: 'rgba(59,130,246,0.1)', fg: '#60a5fa' },
-    'powerful': { bg: 'rgba(139,92,246,0.1)', fg: '#a78bfa' },
+    'powerful': { bg: 'rgba(139,92,246,0.1)', fg: '#8B5CF6' },
     'frontier': { bg: 'rgba(251,146,60,0.1)', fg: '#fb923c' },
     'coding': { bg: 'rgba(236,72,153,0.1)', fg: '#ec4899' },
     'reasoning': { bg: 'rgba(251,191,36,0.1)', fg: '#fbbf24' },

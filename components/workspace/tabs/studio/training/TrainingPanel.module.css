@@ -243,7 +243,7 @@
 .costTitle {
   font-size: 11.5px;
   font-weight: 600;
-  color: #a78bfa;
+  color: #8B5CF6;
   text-transform: uppercase;
   letter-spacing: 0.3px;
 }
@@ -276,13 +276,13 @@
 .costTotalLabel {
   font-size: 13px;
   font-weight: 600;
-  color: #a78bfa;
+  color: #8B5CF6;
 }
 
 .costTotalValue {
   font-size: 18px;
   font-weight: 700;
-  color: #a78bfa;
+  color: #8B5CF6;
   font-variant-numeric: tabular-nums;
 }
 

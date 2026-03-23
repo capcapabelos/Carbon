@@ -26,6 +26,7 @@ import styles from './dashboards.module.css';
 import type { AttachedSource } from './data';
 import DashboardBuilder, { type Dashboard, type DashboardWidget } from './builder/DashboardBuilder';
 import ProjectLocationPicker from '../projects/ProjectLocationPicker';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ============================================================================
 // TYPES
@@ -195,14 +196,7 @@ const TEMPLATES: Dashboard[] = [
 // ============================================================================
 
 function DashboardIcon({ size = 20 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4">
-      <rect x="2" y="2" width="7" height="5" rx="1.5" />
-      <rect x="11" y="2" width="7" height="8" rx="1.5" />
-      <rect x="2" y="9" width="7" height="9" rx="1.5" />
-      <rect x="11" y="12" width="7" height="6" rx="1.5" />
-    </svg>
-  );
+  return renderIconByName('page-layout', size, '#2d72d2') ?? <span />;
 }
 
 function WidgetIcon({ type, size = 18, color }: { type: string; size?: number; color?: string }) {

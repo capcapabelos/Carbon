@@ -67,10 +67,10 @@ interface RecentEvent {
 // ============================================================================
 
 const COLORS: Record<string, string> = {
-  nerveCenter: '#06B6D4', workflows: '#30D158', aiStudio: '#FF2D92',
-  integrations: '#FF9500', canvas: '#BF5AF2', accent: '#6366f1',
+  nerveCenter: '#34D399', workflows: '#30D158', aiStudio: '#FF2D92',
+  integrations: '#2D8659', canvas: '#F59E0B', accent: '#6366f1',
   success: '#22c55e', warning: '#f59e0b', danger: '#ef4444', info: '#3b82f6',
-  files: '#4FC3F7', model: '#FF6B6B', twin: '#10B981',
+  files: '#4FC3F7', model: '#E07B39', twin: '#EF4444',
 };
 
 const TYPE_COLORS: Record<string, string> = {
@@ -258,13 +258,13 @@ interface OmniResult {
 }
 
 const WORKSPACE_APPS = [
-  { id: 'nerve-center', name: 'Nerve Center', desc: 'Knowledge graph explorer', color: '#06B6D4', icon: Network, key: 'openGraph' },
-  { id: 'canvas', name: 'Canvas', desc: 'Visual workflow builder', color: '#BF5AF2', icon: Layers, key: 'openWorkflows' },
-  { id: 'digital-twin', name: 'Digital Twin', desc: 'Build & simulate twin models', color: '#10B981', icon: Target, key: 'openTwin' },
+  { id: 'nerve-center', name: 'Nerve Center', desc: 'Knowledge graph explorer', color: '#34D399', icon: Network, key: 'openGraph' },
+  { id: 'canvas', name: 'Canvas', desc: 'Visual workflow builder', color: '#F59E0B', icon: Layers, key: 'openWorkflows' },
+  { id: 'digital-twin', name: 'Digital Twin', desc: 'Build & simulate twin models', color: '#EF4444', icon: Target, key: 'openTwin' },
   { id: 'files', name: 'Files', desc: 'File & folder manager', color: '#4FC3F7', icon: FolderOpen, key: 'openFiles' },
-  { id: 'model', name: 'Model Manager', desc: 'Ontology model builder', color: '#FF6B6B', icon: Cuboid, key: 'openModel' },
+  { id: 'model', name: 'Model Manager', desc: 'Ontology model builder', color: '#E07B39', icon: Cuboid, key: 'openModel' },
   { id: 'ai-studio', name: 'AI Studio', desc: 'AI assistants & agents', color: '#FF2D92', icon: Brain, key: 'openAI' },
-  { id: 'integrations', name: 'Data Connection', desc: 'Connected services', color: '#FF9500', icon: Plug, key: 'openIntegrations' },
+  { id: 'integrations', name: 'Data Connection', desc: 'Connected services', color: '#2D8659', icon: Plug, key: 'openIntegrations' },
 ] as const;
 
 function OmniSearch({ darkMode, userId }: { darkMode: boolean; userId?: string }) {
@@ -716,7 +716,7 @@ export default function WorkspaceHome() {
         <SectionHead title="Workspace" icon={Layers} darkMode={darkMode} />
         <div className={s.modulesGrid}>
           <ModuleCard icon={Network} title="Nerve Center" color={COLORS.nerveCenter} description="Knowledge graph explorer. Visualize entities, relationships, and patterns." onClick={() => ws.openGraph()} stats={health ? `${health.total_objects} entities · ${health.total_links} links` : undefined} darkMode={darkMode} delayClass={s.delay1} />
-          <ModuleCard icon={Network} title="Canvas" color="#BF5AF2" description="Visual workflow builder. Design, connect, and automate your business processes." onClick={() => ws.openWorkflows()} darkMode={darkMode} delayClass={s.delay2} />
+          <ModuleCard icon={Network} title="Canvas" color={COLORS.canvas} description="Visual workflow builder. Design, connect, and automate your business processes." onClick={() => ws.openWorkflows()} darkMode={darkMode} delayClass={s.delay2} />
           <ModuleCard customIcon={<DigitalTwinIcon size={22} />} title="Digital Twin" color={COLORS.twin} description="Build and simulate digital twin models on an interactive canvas." onClick={() => ws.openTwin()} darkMode={darkMode} delayClass={s.delay3} />
           <ModuleCard icon={FolderOpen} title="Files" color={COLORS.files} description="File & folder organizer. Manage documents, imports, and exports in one place." onClick={() => ws.openFiles()} darkMode={darkMode} delayClass={s.delay4} />
           <ModuleCard icon={Cuboid} title="Model Manager" color={COLORS.model} description="Ontology model builder. Create, version, and manage your data schemas." onClick={() => ws.openModel()} darkMode={darkMode} delayClass={s.delay5} />

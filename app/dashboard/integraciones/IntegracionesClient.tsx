@@ -342,7 +342,7 @@ export default function IntegracionesClient({
           )}
           {(activeView === 'overview' || activeView === 'sources') ? (
             <>
-              <DatabaseIcon size={18} className={styles.topBarIcon} />
+              <DatabaseIcon size={20} className={styles.topBarIcon} />
               <nav className={styles.navTabs}>
                 {MAIN_TABS.map(tab => (
                   <button key={tab.id} className={`${styles.navTab} ${activeView === tab.id ? styles.navTabActive : ''}`} onClick={() => setActiveView(tab.id)}>{tab.label}</button>

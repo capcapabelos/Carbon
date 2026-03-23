@@ -642,7 +642,7 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
                   >
                     {f === 'all' ? 'All phases' : (
                       <>
-                        <span className={styles.filterDropdownDot} style={{ background: f === 'seed' ? '#a78bfa' : f === 'expand' ? '#60a5fa' : '#4ade80' }} />
+                        <span className={styles.filterDropdownDot} style={{ background: f === 'seed' ? '#8B5CF6' : f === 'expand' ? '#60a5fa' : '#4ade80' }} />
                         {phaseLabel(f)}
                       </>
                     )}
@@ -985,7 +985,7 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
                 </span>
               )}
               {turnCount(activePair.messages) > 1 && (
-                <span style={{ fontSize: 11, color: '#a78bfa', background: 'rgba(167,139,250,0.08)', padding: '2px 8px', borderRadius: 4, border: '1px solid rgba(167,139,250,0.15)' }}>
+                <span style={{ fontSize: 11, color: '#8B5CF6', background: 'rgba(139,92,246,0.08)', padding: '2px 8px', borderRadius: 4, border: '1px solid rgba(139,92,246,0.15)' }}>
                   {turnCount(activePair.messages)} turns
                 </span>
               )}

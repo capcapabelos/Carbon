@@ -613,7 +613,7 @@ export default function ObjectTypeMapView({
         {isStreaming && connectionState === 'polling_fallback' && <span style={{ color: '#d4a017' }}>● polling</span>}
         {hasLiveData && !isStreaming && <span style={{ color: '#1a7f37' }}>● live</span>}
         {hasTrails && !hasLiveData && !isStreaming && <span style={{ color: objectTypeColor }}>● simulated</span>}
-        {has3DConfig && modelType && <span style={{ color: '#a78bfa' }}>◆ 3D {modelType}</span>}
+        {has3DConfig && modelType && <span style={{ color: '#8B5CF6' }}>◆ 3D {modelType}</span>}
       </div>
 
       {/* Selected panel */}

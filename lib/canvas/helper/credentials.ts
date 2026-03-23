@@ -199,25 +199,38 @@ export async function getUserCredentials(
   credentialType?: string
 ): Promise<UserCredentials | null> {
   try {
-    let query = supabase
+    const svc = serviceType.toLowerCase();
+
+    // 1. Try exact match first (serviceType + credentialType)
+    if (credentialType) {
+      const { data } = await supabase
+        .from('user_credentials')
+        .select('encrypted_data')
+        .eq('user_id', userId)
+        .eq('service_type', svc)
+        .eq('credential_type', credentialType)
+        .single();
+
+      if (data?.encrypted_data) {
+        return data.encrypted_data as UserCredentials;
+      }
+    }
+
+    // 2. Fallback: any credential for this service (handles type mismatches)
+    const { data } = await supabase
       .from('user_credentials')
       .select('encrypted_data')
       .eq('user_id', userId)
-      .eq('service_type', serviceType.toLowerCase());
+      .eq('service_type', svc)
+      .limit(1)
+      .single();
 
-    if (credentialType) {
-      query = query.eq('credential_type', credentialType);
+    if (data?.encrypted_data) {
+      return data.encrypted_data as UserCredentials;
     }
 
-    const { data, error } = await query.single();
-
-    if (error || !data) {
-      console.warn(`[Credentials] No credentials found for ${serviceType}/${credentialType || 'any'}:`, error?.message);
-      return null;
-    }
-
-    // TODO: Desencriptar en producción
-    return data.encrypted_data as UserCredentials;
+    console.warn(`[Credentials] No credentials found for ${serviceType}/${credentialType || 'any'}`);
+    return null;
   } catch (error) {
     console.error('[Credentials] Error fetching credentials:', error);
     return null;

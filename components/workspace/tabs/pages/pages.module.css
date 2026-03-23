@@ -30,7 +30,7 @@
 .topBarIcon {
   width: 22px;
   height: 22px;
-  color: #7c3aed;
+  color: #FBBF24;
   flex-shrink: 0;
 }
 .topBarTitle {
@@ -64,8 +64,8 @@
 }
 .topBarSearchInput:focus {
   outline: none;
-  border-color: #7c3aed;
-  box-shadow: 0 0 0 1px #7c3aed;
+  border-color: #FBBF24;
+  box-shadow: 0 0 0 1px #FBBF24;
   background: var(--ws-bg-elevated);
 }
 .topBarSearchInput::placeholder {
@@ -79,8 +79,8 @@
 .newDocBtn {
   padding: 6px 16px;
   border-radius: 3px;
-  border: 1px solid #7c3aed;
-  background: #7c3aed;
+  border: 1px solid #FBBF24;
+  background: #FBBF24;
   color: #fff;
   font-size: 13px;
   font-weight: 600;
@@ -160,7 +160,7 @@
 }
 .newDocDropdownItem:hover {
   background: rgba(124, 58, 237, 0.1);
-  color: #7c3aed;
+  color: #FBBF24;
 }
 .newDocDropdownIcon {
   width: 16px;
@@ -197,7 +197,7 @@
   transition: all 0.15s;
 }
 .heroCard:hover {
-  border-color: #7c3aed;
+  border-color: #FBBF24;
   box-shadow: 0 2px 8px rgba(124, 58, 237, 0.08);
 }
 .heroCardIcon {
@@ -251,8 +251,8 @@
 }
 .filterBtnActive {
   background: rgba(124, 58, 237, 0.12);
-  border-color: #7c3aed;
-  color: #7c3aed;
+  border-color: #FBBF24;
+  color: #FBBF24;
 }
 
 /* ── Documents table ── */
@@ -305,7 +305,7 @@
 .docsNameIcon {
   width: 18px;
   height: 18px;
-  color: #7c3aed;
+  color: #FBBF24;
   flex-shrink: 0;
 }
 .docsNameInfo {
@@ -335,7 +335,7 @@
 .docsTypeBadge {
   font-size: 12px;
   font-weight: 500;
-  color: #7c3aed;
+  color: #FBBF24;
   background: rgba(124, 58, 237, 0.08);
   padding: 2px 8px;
   border-radius: 3px;
@@ -507,8 +507,8 @@
 }
 .modalInput:focus {
   outline: none;
-  border-color: #7c3aed;
-  box-shadow: 0 0 0 1px #7c3aed;
+  border-color: #FBBF24;
+  box-shadow: 0 0 0 1px #FBBF24;
 }
 .modalInput::placeholder {
   color: var(--ws-text-tertiary);
@@ -525,8 +525,8 @@
 }
 .modalSelect:focus {
   outline: none;
-  border-color: #7c3aed;
-  box-shadow: 0 0 0 1px #7c3aed;
+  border-color: #FBBF24;
+  box-shadow: 0 0 0 1px #FBBF24;
 }
 .modalFooter {
   display: flex;
@@ -554,8 +554,8 @@
 .modalCreateBtn {
   padding: 7px 16px;
   border-radius: 3px;
-  border: 1px solid #7c3aed;
-  background: #7c3aed;
+  border: 1px solid #FBBF24;
+  background: #FBBF24;
   color: #fff;
   font-size: 13px;
   font-weight: 600;
@@ -751,7 +751,7 @@
   width: 18px;
   height: 18px;
   border: 2px solid var(--ws-border-subtle);
-  border-top-color: #7c3aed;
+  border-top-color: #FBBF24;
   border-radius: 50%;
   animation: pgSpin 0.7s linear infinite;
 }
@@ -786,7 +786,7 @@
 }
 .ctxMenuItem:hover {
   background: rgba(124, 58, 237, 0.1);
-  color: #7c3aed;
+  color: #FBBF24;
 }
 .ctxMenuItemDanger {
   color: var(--ws-text);

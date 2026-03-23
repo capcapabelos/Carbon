@@ -305,15 +305,15 @@ const RECENTS_W = 320;
 
 const C: Record<string, string> = {
   home: '#007AFF', object: '#06B6D4', explorer: '#6366f1',
-  graph: '#06B6D4', analysis: '#f59e0b',
-  workflows: '#BF5AF2', integrations: '#FF9500', 'ai-studio': '#FF2D92',
-  settings: '#8E8E93', files: '#4FC3F7', model: '#FF6B6B',
+  graph: '#34D399', analysis: '#f59e0b',
+  workflows: '#F59E0B', integrations: '#2D8659', 'ai-studio': '#FF2D92',
+  settings: '#8E8E93', files: '#4FC3F7', model: '#E07B39',
   search: '#6366f1', notifications: '#f59e0b',
   recents: '#78909C', ciro: '#10B981',
-  twin: '#c82d2d',
-  studio: '#a78bfa',
+  twin: '#EF4444',
+  studio: '#8B5CF6',
   dashboards: '#2d72d2',
-  pages: '#7c3aed',
+  pages: '#FBBF24',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -327,11 +327,11 @@ const VIEW_ICONS: Record<TabType, any> = {
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
-  home: 'Home', object: 'Object', explorer: 'Explorer', graph: 'Node',
+  home: 'Home', object: 'Object', explorer: 'Explorer', graph: 'Nerve Center',
   analysis: 'Analysis', workflows: 'Canvas',
   integrations: 'Data Connection', 'ai-studio': 'AI Studio',
   settings: 'Settings', files: 'Files', model: 'Model Manager',
-  twin: 'Twin',
+  twin: 'Twin Graph',
   studio: 'Training Studio',
   dashboards: 'Dashboards',
   'sql-editor': 'SQL Editor',
@@ -342,36 +342,16 @@ const VIEW_LABELS: Record<TabType, string> = {
 // CUSTOM SIDEBAR ICONS
 // ============================================================================
 
-function NodeGraphIcon({ size = 18, style }: { size?: number; style?: React.CSSProperties }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" style={style}>
-      <circle cx="9" cy="9" r="6" />
-      <circle cx="9" cy="9" r="2" fill="rgba(45,114,210,0.15)" />
-    </svg>
-  );
-}
-
-function ModelManagerIcon({ size = 22 }: { size?: number }) {
-  return (
-    <img
-      src="/icons/model.png"
-      alt="Data Connection"
-      width={size}
-      height={size}
-      draggable={false}
-      style={{
-        objectFit: 'contain',
-        filter: 'drop-shadow(0 0 2px rgba(255, 149, 0, 0.20))',
-      }}
-    />
-  );
+// Blueprint icon wrappers — uses renderIconByName from IconColorPicker
+function BpIcon({ name, size = 18, color = 'currentColor' }: { name: string; size?: number; color?: string }) {
+  return renderIconByName(name, size, color) ?? <span style={{ width: size, height: size }} />;
 }
 
 function TwinIcon({ size = 22 }: { size?: number }) {
   return (
     <img
       src="/icons/twin.png"
-      alt="Twin"
+      alt="Twin Graph"
       width={size}
       height={size}
       draggable={false}
@@ -380,91 +360,6 @@ function TwinIcon({ size = 22 }: { size?: number }) {
         filter: 'drop-shadow(0 0 2px rgba(200, 45, 45, 0.20))',
       }}
     />
-  );
-}
-
-function CanvasIcon({ size = 22 }: { size?: number }) {
-  return (
-    <img
-      src="/icons/canvas.png"
-      alt="Canvas"
-      width={size}
-      height={size}
-      draggable={false}
-      style={{
-        objectFit: 'contain',
-        filter: 'drop-shadow(0 0 2px rgba(191, 90, 242, 0.20))',
-      }}
-    />
-  );
-}
-
-function DataConnectionIcon({ size = 22 }: { size?: number }) {
-  return (
-    <img
-      src="/icons/data.png"
-      alt="Data Connection"
-      width={size}
-      height={size}
-      draggable={false}
-      style={{
-        objectFit: 'contain',
-        filter: 'drop-shadow(0 0 2px rgba(255, 149, 0, 0.20))',
-      }}
-    />
-  );
-}
-
-function FolderIcon({ size = 22 }: { size?: number }) {
-  return (
-    <img
-      src="/icons/folder.png"
-      alt="Files"
-      width={size}
-      height={size}
-      draggable={false}
-      style={{
-        objectFit: 'contain',
-        filter: 'drop-shadow(0 0 2px rgba(79, 195, 247, 0.20))',
-      }}
-    />
-  );
-}
-
-function StudioIcon({ size = 22 }: { size?: number }) {
-  return (
-    <img
-      src="/icons/studio.webp"
-      alt="Training Studio"
-      width={size}
-      height={size}
-      draggable={false}
-      style={{
-        objectFit: 'contain',
-        filter: 'drop-shadow(0 0 2px rgba(167, 139, 250, 0.20))',
-      }}
-    />
-  );
-}
-
-function DashboardsIcon({ size = 22 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.3">
-      <rect x="2" y="2" width="8" height="5.5" rx="1.5" />
-      <rect x="12" y="2" width="8" height="8.5" rx="1.5" />
-      <rect x="2" y="9.5" width="8" height="10.5" rx="1.5" />
-      <rect x="12" y="12.5" width="8" height="7.5" rx="1.5" />
-    </svg>
-  );
-}
-
-function SqlEditorIcon({ size = 18 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M3 4h12M3 8h8M3 12h5" />
-      <path d="M14 10l-2.5 2.5L14 15" />
-      <path d="M16.5 10l-2.5 2.5 2.5 2.5" strokeOpacity="0.5" />
-    </svg>
   );
 }
 
@@ -497,13 +392,13 @@ function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: Re
 
 const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
   folder: '#E8A838', project: '#E8A838', dataset: '#5C7CFA', notebook: '#845EF7',
-  source: '#FF9500', object: '#06B6D4', link: '#6366f1', app: '#26A69A',
-  file: '#78909C', workflow: '#BF5AF2', graph: '#06B6D4',
-  search: '#6366f1', model: '#FF6B6B', settings: '#8E8E93',
-  twin: '#c82d2d',
-  studio: '#a78bfa', object_type: '#2d72d2',
+  source: '#2D8659', object: '#06B6D4', link: '#6366f1', app: '#26A69A',
+  file: '#78909C', workflow: '#F59E0B', graph: '#34D399',
+  search: '#6366f1', model: '#E07B39', settings: '#8E8E93',
+  twin: '#EF4444',
+  studio: '#8B5CF6', object_type: '#2d72d2',
   dashboard: '#2d72d2',
-  page: '#7c3aed',
+  page: '#FBBF24',
 };
 
 function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
@@ -692,14 +587,14 @@ function ToolRail({
 
   // Map app id → icon component
   const appIcons: Record<string, React.ReactNode> = {
-    'model-manager': <ModelManagerIcon size={18} />,
-    'node-graph': <NodeGraphIcon size={18} />,
+    'model-manager': <BpIcon name="cube" size={18} color={C.model} />,
+    'node-graph': <BpIcon name="layout" size={18} color={C.graph} />,
     'twin': <TwinIcon size={22} />,
-    'canvas': <CanvasIcon size={22} />,
-    'dashboards': <DashboardsIcon size={20} />,
-    'data-connection': <DataConnectionIcon size={22} />,
-    'training-studio': <StudioIcon size={22} />,
-    'pages': <svg width={18} height={18} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>,
+    'canvas': <BpIcon name="flow-branch" size={18} color={C.workflows} />,
+    'dashboards': <BpIcon name="page-layout" size={18} color={C.dashboards} />,
+    'data-connection': <BpIcon name="database" size={18} color={C.integrations} />,
+    'training-studio': <BpIcon name="layers" size={18} color={C.studio} />,
+    'pages': <BpIcon name="document" size={18} color={C.pages} />,
   };
 
   const Btn = ({ icon: Icon, label, active, color, onClick, badge, customIcon }: { icon?: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; customIcon?: React.ReactNode }) => {
@@ -731,15 +626,15 @@ function ToolRail({
       <Div />
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2, flex: 1, paddingTop: 4, overflowY: 'auto', overflowX: 'hidden' }}>
         {/* ── Fixed: Home ── */}
-        <Btn icon={Home} label="Home" active={currentView.type === 'home'} color={C.home} onClick={onOpenHome} />
-        <Btn icon={Search} label="Search…" active={false} color={C.search} onClick={onOpenGlobalSearch} />
-        <Btn icon={Bell} label="Notifications" active={activePanel === 'notifications'} color={C.notifications} onClick={() => onTogglePanel('notifications')} badge={0} />
+        <Btn label="Home" active={currentView.type === 'home'} color={C.home} onClick={onOpenHome} customIcon={<BpIcon name="home" size={18} color={currentView.type === 'home' ? C.home : undefined} />} />
+        <Btn label="Search…" active={false} color={C.search} onClick={onOpenGlobalSearch} customIcon={<BpIcon name="search" size={18} />} />
+        <Btn label="Notifications" active={activePanel === 'notifications'} color={C.notifications} onClick={() => onTogglePanel('notifications')} badge={0} customIcon={<BpIcon name="notifications" size={18} />} />
         <Div />
         {/* ── Fixed: Files (always visible, like Palantir's "Files") ── */}
         <Label text="Files" />
-        <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} customIcon={<FolderIcon size={22} />} />
+        <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} customIcon={<BpIcon name="folder-open" size={18} color={currentView.type === 'files' ? C.files : undefined} />} />
         {/* ── Applications button (3×3 grid icon) ── */}
-        <Btn label="Applications" active={false} color="#8E8E93" onClick={onOpenAppsModal} customIcon={<AppsGridDots size={18} />} />
+        <Btn label="Applications" active={false} color="#8E8E93" onClick={onOpenAppsModal} customIcon={<BpIcon name="layout-grid" size={18} />} />
         <Div />
         {/* ── APPLICATIONS section: only favorites + currently active ── */}
         {visibleApps.length > 0 && (
@@ -772,12 +667,12 @@ function ToolRail({
         )}
         {/* ── Tools ── */}
         <Label text="Tools" />
-        <Btn icon={Clock} label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} />
-        <Btn label="SQL Editor" active={currentView.type === 'sql-editor'} color="#a6e3a1" onClick={onOpenSqlEditor} customIcon={<SqlEditorIcon size={18} />} />
+        <Btn label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} customIcon={<BpIcon name="history" size={18} />} />
+        <Btn label="SQL Editor" active={currentView.type === 'sql-editor'} color="#a6e3a1" onClick={onOpenSqlEditor} customIcon={<BpIcon name="console" size={18} />} />
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2 }}>
         <Div />
-        <Btn icon={darkMode ? Sun : Moon} label={darkMode ? 'Light mode' : 'Dark mode'} onClick={onToggleDarkMode} />
+        <Btn label={darkMode ? 'Light mode' : 'Dark mode'} onClick={onToggleDarkMode} customIcon={darkMode ? <BpIcon name="flash" size={18} /> : <BpIcon name="moon" size={18} />} />
         <Btn icon={MessageCircleQuestion} label="Ask Ciro" color={C.ciro} onClick={onOpenAskCiro} />
         {isLoaded && isSignedIn && (
           <div style={{ marginTop: 6, padding: expanded ? '4px 12px' : '4px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -853,14 +748,14 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   // Build app definitions (with React icons) — memoized
   const appDefinitions = useMemo<AppDefinition[]>(() => [
-    { id: 'model-manager', name: 'Model Manager', description: 'Define and manage ontology object types, link types, and data models.', category: 'Models', icon: <ModelManagerIcon size={18} />, color: C.model, viewType: 'model' },
-    { id: 'node-graph', name: 'Node', description: 'Visualize and analyze complex relationships between objects and systems.', category: 'Analytics & Operations', icon: <NodeGraphIcon size={18} />, color: C.graph, viewType: 'graph' },
-    { id: 'twin', name: 'Twin', description: 'Build and interact with a digital twin of your real-world operations.', category: 'Analytics & Operations', icon: <TwinIcon size={18} />, color: C.twin, viewType: 'twin' },
-    { id: 'canvas', name: 'Canvas', description: 'Design and orchestrate automated workflows with a visual editor.', category: 'Application Development', icon: <CanvasIcon size={18} />, color: C.workflows, viewType: 'workflows' },
-    { id: 'dashboards', name: 'Dashboards', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <DashboardsIcon size={18} />, color: C.dashboards, viewType: 'dashboards' },
-    { id: 'data-connection', name: 'Data Connection', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <DataConnectionIcon size={18} />, color: C.integrations, viewType: 'integrations' },
-    { id: 'training-studio', name: 'Training Studio', description: 'Train, fine-tune, and evaluate machine learning models.', category: 'AI / ML', icon: <StudioIcon size={18} />, color: C.studio, viewType: 'studio' },
-    { id: 'pages', name: 'Page', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <svg width={18} height={18} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>, color: C.pages, viewType: 'pages' },
+    { id: 'model-manager', name: 'Model Manager', description: 'Define and manage ontology object types, link types, and data models.', category: 'Models', icon: <BpIcon name="cube" size={18} color={C.model} />, color: C.model, viewType: 'model' },
+    { id: 'node-graph', name: 'Nerve Center', description: 'Visualize and analyze complex relationships between objects and systems.', category: 'Analytics & Operations', icon: <BpIcon name="layout" size={18} color={C.graph} />, color: C.graph, viewType: 'graph' },
+    { id: 'twin', name: 'Twin Graph', description: 'Build and interact with a digital twin of your real-world operations.', category: 'Analytics & Operations', icon: <TwinIcon size={18} />, color: C.twin, viewType: 'twin' },
+    { id: 'canvas', name: 'Canvas', description: 'Design and orchestrate automated workflows with a visual editor.', category: 'Application Development', icon: <BpIcon name="flow-branch" size={18} color={C.workflows} />, color: C.workflows, viewType: 'workflows' },
+    { id: 'dashboards', name: 'Dashboards', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <BpIcon name="page-layout" size={18} color={C.dashboards} />, color: C.dashboards, viewType: 'dashboards' },
+    { id: 'data-connection', name: 'Data Connection', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <BpIcon name="database" size={18} color={C.integrations} />, color: C.integrations, viewType: 'integrations' },
+    { id: 'training-studio', name: 'Training Studio', description: 'Train, fine-tune, and evaluate machine learning models.', category: 'AI / ML', icon: <BpIcon name="layers" size={18} color={C.studio} />, color: C.studio, viewType: 'studio' },
+    { id: 'pages', name: 'Page', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <BpIcon name="document" size={18} color={C.pages} />, color: C.pages, viewType: 'pages' },
   ], []);
 
   // handleOpenApp defined after navigateTo
@@ -961,12 +856,12 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   }, [navigateTo, trackRecent]);
 
   const openExplorer     = useCallback((q?: string) => navigateTo({ id: 'explorer', type: 'explorer', label: q ? `Search: ${q}` : 'Explorer', query: q }), [navigateTo]);
-  const openGraph        = useCallback(() => navigateTo({ id: 'graph', type: 'graph', label: 'Node' }), [navigateTo]);
+  const openGraph        = useCallback(() => navigateTo({ id: 'graph', type: 'graph', label: 'Nerve Center' }), [navigateTo]);
   const openWorkflows    = useCallback(() => navigateTo({ id: 'workflows', type: 'workflows', label: 'Canvas' }), [navigateTo]);
   const openIntegrations = useCallback(() => navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' }), [navigateTo]);
   const openFiles        = useCallback(() => navigateTo({ id: 'files', type: 'files', label: 'Files' }), [navigateTo]);
   const openModel        = useCallback(() => navigateTo({ id: 'model', type: 'model', label: 'Model Manager' }), [navigateTo]);
-  const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Twin' }), [navigateTo]);
+  const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Twin Graph' }), [navigateTo]);
   const openStudio       = useCallback(() => navigateTo({ id: 'studio', type: 'studio', label: 'Training Studio' }), [navigateTo]);
   const openDashboards   = useCallback(() => navigateTo({ id: 'dashboards', type: 'dashboards', label: 'Dashboards' }), [navigateTo]);
   const openSqlEditor    = useCallback(() => navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' }), [navigateTo]);

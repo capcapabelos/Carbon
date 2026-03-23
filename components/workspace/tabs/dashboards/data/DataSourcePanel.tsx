@@ -389,7 +389,7 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
               {activeCategory === 'twin_graph' && (twinStats ? (
                 <div className={`${styles.item} ${isStagedOrAttached('twin-graph') ? styles.itemSelected : ''}`} onClick={() => toggleStaged('twin_graph', twinStats)}>
                   <Check checked={isStagedOrAttached('twin-graph')} disabled={alreadyAttachedIds.has('twin-graph')} />
-                  <SourceIcon type="graph" size={18} color="#c82d2d" />
+                  <SourceIcon type="graph" size={18} color="#EF4444" />
                   <div className={styles.itemInfo}>
                     <span className={styles.itemName}>Twin Graph</span>
                     <span className={styles.itemMeta}>{twinStats.nodeCount ?? '?'} nodes · {twinStats.edgeCount ?? '?'} edges · {twinStats.labelCount ?? '?'} labels</span>

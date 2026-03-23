@@ -106,6 +106,8 @@ export interface DashboardWidget {
   type: WidgetType;
   title: string;
   config: Record<string, any>;
+  x?: number;              // grid column position (0-based)
+  y?: number;              // grid row position
   w: number;
   h: number;
   datasetId?: string;           // → DashboardDataset.id (NEW: replaces sourceId)

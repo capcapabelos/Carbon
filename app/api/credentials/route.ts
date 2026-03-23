@@ -29,9 +29,15 @@ export async function GET(req: NextRequest) {
     const serviceType = searchParams.get('serviceType');
     const credentialType = searchParams.get('credentialType');
 
+    // If includeData=true, return the encrypted_data (for edit mode)
+    const includeData = searchParams.get('includeData') === 'true';
+    const selectFields = includeData
+      ? 'id, service_type, credential_type, encrypted_data, created_at, updated_at'
+      : 'id, service_type, credential_type, created_at, updated_at';
+
     let query = supabase
       .from('user_credentials')
-      .select('id, service_type, credential_type, created_at, updated_at')
+      .select(selectFields)
       .eq('user_id', userId);
 
     if (serviceType) {
@@ -50,8 +56,10 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: data.map(cred => ({
+      data: data.map((cred: any) => ({
         ...cred,
+        // Only include credential values if explicitly requested
+        ...(includeData && cred.encrypted_data ? { data: cred.encrypted_data } : {}),
         hasCredentials: true,
       })),
     });
@@ -153,19 +161,25 @@ export async function DELETE(req: NextRequest) {
     const serviceType = searchParams.get('serviceType');
     const credentialType = searchParams.get('credentialType');
 
-    if (!serviceType || !credentialType) {
+    if (!serviceType) {
       return NextResponse.json(
-        { success: false, error: 'serviceType and credentialType are required' },
+        { success: false, error: 'serviceType is required' },
         { status: 400 }
       );
     }
 
-    const { error } = await supabase
+    let query = supabase
       .from('user_credentials')
       .delete()
       .eq('user_id', userId)
-      .eq('service_type', serviceType)
-      .eq('credential_type', credentialType);
+      .eq('service_type', serviceType);
+
+    // If credentialType is provided, filter by it; otherwise delete ALL for this service
+    if (credentialType) {
+      query = query.eq('credential_type', credentialType);
+    }
+
+    const { error } = await query;
 
     if (error) {
       throw error;

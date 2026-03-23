@@ -28,6 +28,9 @@ import type {
 // 🔥 Importar CredentialSelector
 import { CredentialSelector } from './CredentialSelector';
 
+// 🔥 Dynamic options loading
+import { useLoadOptions, type LoadedOption } from '@/hooks/useLoadOptions';
+
 import styles from './NodeSettings.module.css';
 
 // ============================================================================
@@ -58,6 +61,7 @@ interface PropertyFieldProps {
   allValues: Record<string, any>;
   readOnly?: boolean;
   darkMode?: boolean;
+  nodeType?: string;
 }
 
 // ============================================================================
@@ -285,55 +289,185 @@ function BooleanField({ property, value, onChange, readOnly }: PropertyFieldProp
   );
 }
 
-function OptionsField({ property, value, onChange, readOnly }: PropertyFieldProps) {
+function OptionsField({ property, value, onChange, readOnly, allValues, nodeType }: PropertyFieldProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const options = (property.options || []) as INodePropertyOptions[];
-  const selectedOption = options.find(o => o.value === value) || options.find(o => o.value === property.default);
-  
+  const [searchQuery, setSearchQuery] = useState('');
+  const dropdownRef = React.useRef<HTMLDivElement>(null);
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
+
+  // Detect if this property uses dynamic loading
+  const loadMethod = property.typeOptions?.loadOptionsMethod;
+  const loadDependsOn = property.typeOptions?.loadOptionsDependsOn || [];
+
+  // Build dependency values for the API call
+  const depValues = React.useMemo(() => {
+    const deps: Record<string, any> = {};
+    loadDependsOn.forEach((key: string) => {
+      if (allValues[key] !== undefined) deps[key] = allValues[key];
+    });
+    return deps;
+  }, [loadDependsOn.join(','), ...loadDependsOn.map(k => allValues[k])]);
+
+  // Dynamic options loading
+  const {
+    options: dynamicOptions,
+    isLoading: isDynamicLoading,
+    error: dynamicError,
+  } = useLoadOptions({
+    nodeType: nodeType || '',
+    method: loadMethod,
+    dependencyValues: depValues,
+    enabled: !!loadMethod && !!nodeType,
+  });
+
+  // Merge static + dynamic options
+  const staticOptions = (property.options || []) as INodePropertyOptions[];
+  const allOptions: { name: string; value: any; description?: string }[] = loadMethod
+    ? dynamicOptions
+    : staticOptions;
+
+  // Show search input when there are many options (>6)
+  const showSearch = allOptions.length > 6;
+
+  // Filter options by search query
+  const filteredOptions = useMemo(() => {
+    if (!searchQuery.trim()) return allOptions;
+    const q = searchQuery.toLowerCase();
+    return allOptions.filter(o =>
+      o.name.toLowerCase().includes(q) ||
+      String(o.value).toLowerCase().includes(q) ||
+      (o.description && o.description.toLowerCase().includes(q))
+    );
+  }, [allOptions, searchQuery]);
+
+  const selectedOption = allOptions.find(o => o.value === value) || allOptions.find(o => o.value === property.default);
+
+  // Close dropdown on click outside
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as HTMLElement)) {
+        setIsOpen(false);
+        setSearchQuery('');
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isOpen]);
+
+  // Auto-focus search input when dropdown opens
+  React.useEffect(() => {
+    if (isOpen && showSearch) {
+      // Small delay to let the dropdown animate in
+      const timer = setTimeout(() => searchInputRef.current?.focus(), 50);
+      return () => clearTimeout(timer);
+    }
+  }, [isOpen, showSearch]);
+
+  const handleToggle = () => {
+    if (readOnly || isDynamicLoading) return;
+    if (isOpen) {
+      setIsOpen(false);
+      setSearchQuery('');
+    } else {
+      setIsOpen(true);
+    }
+  };
+
   return (
-    <div className={styles.selectWrapper}>
+    <div className={styles.selectWrapper} ref={dropdownRef}>
       <button
         type="button"
         className={styles.selectButton}
-        onClick={() => !readOnly && setIsOpen(!isOpen)}
-        disabled={readOnly}
+        onClick={handleToggle}
+        disabled={readOnly || isDynamicLoading}
       >
-        <span>{selectedOption?.name || 'Select...'}</span>
-        <ChevronDown size={16} className={`${styles.selectChevron} ${isOpen ? styles.open : ''}`} />
+        <span>
+          {isDynamicLoading
+            ? 'Loading...'
+            : selectedOption?.name || (value || 'Select...')}
+        </span>
+        {isDynamicLoading ? (
+          <Loader2 size={16} className={styles.spinning} />
+        ) : (
+          <ChevronDown size={16} className={`${styles.selectChevron} ${isOpen ? styles.open : ''}`} />
+        )}
       </button>
-      
+
+      {dynamicError && (
+        <p className={styles.fieldHint} style={{ color: '#ef4444', fontSize: '11px', marginTop: '4px' }}>
+          {dynamicError}
+        </p>
+      )}
+
       <AnimatePresence>
         {isOpen && (
-          <>
-            <div className={styles.selectBackdrop} onClick={() => setIsOpen(false)} />
-            <motion.div
-              initial={{ opacity: 0, y: -8, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.96 }}
-              transition={{ duration: 0.15 }}
-              className={styles.selectDropdown}
-            >
-              {options.map((option) => (
-                <button
-                  key={String(option.value)}
-                  type="button"
-                  className={`${styles.selectOption} ${option.value === value ? styles.selected : ''}`}
-                  onClick={() => {
-                    onChange(property.name, option.value);
-                    setIsOpen(false);
+          <motion.div
+            initial={{ opacity: 0, y: -8, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.96 }}
+            transition={{ duration: 0.15 }}
+            className={styles.selectDropdown}
+          >
+            {/* Search filter input */}
+            {showSearch && (
+              <div className={styles.selectSearchWrapper}>
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  className={styles.selectSearchInput}
+                  placeholder="Search..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Select first match on Enter
+                    if (e.key === 'Enter' && filteredOptions.length > 0) {
+                      onChange(property.name, filteredOptions[0].value);
+                      setIsOpen(false);
+                      setSearchQuery('');
+                    }
+                    // Close on Escape
+                    if (e.key === 'Escape') {
+                      setIsOpen(false);
+                      setSearchQuery('');
+                    }
                   }}
-                >
-                  <div className={styles.optionContent}>
-                    <span className={styles.optionName}>{option.name}</span>
-                    {option.description && (
-                      <span className={styles.optionDescription}>{option.description}</span>
-                    )}
-                  </div>
-                  {option.value === value && <Check size={16} />}
-                </button>
-              ))}
-            </motion.div>
-          </>
+                />
+              </div>
+            )}
+
+            {/* Options list */}
+            <div className={styles.selectOptionsList}>
+              {filteredOptions.length === 0 ? (
+                <div className={styles.selectOption} style={{ opacity: 0.5, cursor: 'default' }}>
+                  <span className={styles.optionName}>
+                    {isDynamicLoading ? 'Loading...' : searchQuery ? 'No matches found' : 'No options available'}
+                  </span>
+                </div>
+              ) : (
+                filteredOptions.map((option) => (
+                  <button
+                    key={String(option.value)}
+                    type="button"
+                    className={`${styles.selectOption} ${option.value === value ? styles.selected : ''}`}
+                    onClick={() => {
+                      onChange(property.name, option.value);
+                      setIsOpen(false);
+                      setSearchQuery('');
+                    }}
+                  >
+                    <div className={styles.optionContent}>
+                      <span className={styles.optionName}>{option.name}</span>
+                      {option.description && (
+                        <span className={styles.optionDescription}>{option.description}</span>
+                      )}
+                    </div>
+                    {option.value === value && <Check size={16} />}
+                  </button>
+                ))
+              )}
+            </div>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>
@@ -410,7 +544,7 @@ function JsonField({ property, value, onChange, readOnly }: PropertyFieldProps) 
   );
 }
 
-function CollectionField({ property, value, onChange, allValues, readOnly, darkMode }: PropertyFieldProps) {
+function CollectionField({ property, value, onChange, allValues, readOnly, darkMode, nodeType }: PropertyFieldProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const collectionValues = value ?? {};
   const subProperties = (property.options || []) as INodeProperties[];
@@ -460,6 +594,7 @@ function CollectionField({ property, value, onChange, allValues, readOnly, darkM
                   allValues={collectionValues}
                   readOnly={readOnly}
                   darkMode={darkMode}
+                  nodeType={nodeType}
                 />
               ))}
           </motion.div>
@@ -604,6 +739,9 @@ const { mainProps, optionProps } = useMemo(() => {
   const needsCredentials = nodeCredentials.length > 0;
   const serviceType = nodeDefinition?.name ? getServiceType(nodeDefinition.name) : '';
 
+  // Node type for dynamic options loading
+  const nodeTypeName = nodeDefinition?.name || node.data?.nodeName || '';
+
   // ============ Render ============
   return (
     <div className={`${styles.container} ${darkMode ? styles.dark : ''}`}>
@@ -684,6 +822,7 @@ const { mainProps, optionProps } = useMemo(() => {
                 allValues={parameters}
                 readOnly={readOnly}
                 darkMode={darkMode}
+                nodeType={nodeTypeName}
               />
             ))}
             

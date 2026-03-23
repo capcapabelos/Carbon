@@ -168,7 +168,7 @@
   padding: 1px 7px;
   font-size: 10px;
   font-weight: 600;
-  color: #a78bfa;
+  color: #8B5CF6;
   background: rgba(167, 139, 250, 0.1);
   border-radius: 3px;
   text-transform: uppercase;
@@ -209,7 +209,7 @@
 
 .purposeActionBtn:hover {
   background: var(--ws-bg-hover, rgba(255, 255, 255, 0.04));
-  color: #a78bfa;
+  color: #8B5CF6;
 }
 
 .expandBtn {
@@ -532,11 +532,11 @@
 }
 
 .taskCardCustom .taskCardLabel {
-  color: #a78bfa;
+  color: #8B5CF6;
 }
 
 .taskCardCustom.taskCardActive {
-  border-color: #a78bfa;
+  border-color: #8B5CF6;
   border-style: solid;
   background: rgba(167, 139, 250, 0.05);
   box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.2);

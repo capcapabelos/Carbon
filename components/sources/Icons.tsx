@@ -1,13 +1,10 @@
 // components/sources/Icons.tsx
 // Shared icon components for the Data Connection / Sources module
 
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+
 export const DatabaseIcon = ({ size = 16, className = '' }: { size?: number; className?: string }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
-    <ellipse cx="12" cy="5" rx="9" ry="3" />
-    <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
-    <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-  </svg>
+  <span className={className} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('database', size, '#2D8659')}</span>
 );
 
 export const PlugIcon = ({ size = 16, className = '' }: { size?: number; className?: string }) => (

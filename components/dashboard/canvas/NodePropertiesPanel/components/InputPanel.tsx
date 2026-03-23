@@ -1,82 +1,428 @@
 // components/dashboard/canvas/NodePropertiesPanel/components/InputPanel.tsx
-// Panel de datos de entrada
+// Input & Output panels — n8n-style with execution context
+// v4.0: Correct section order — source data first, trigger branch, then variables
 
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { Database, Table2, Code2, Loader2, ChevronDown } from 'lucide-react';
+import {
+  Database, Loader2,
+  ChevronLeft, ChevronRight, AlertTriangle,
+  ChevronDown, ChevronRight as ChevronRightIcon,
+  Play, Clock, Calendar, Variable, Cpu, Workflow, Zap,
+  ArrowRightToLine,
+} from 'lucide-react';
 import styles from './DataPanel.module.css';
 
 // ============================================================================
 // TYPES
 // ============================================================================
 
+type DisplayMode = 'schema' | 'table' | 'json';
+
+export interface WorkflowContext {
+  workflowId: string;
+  workflowName: string;
+  isActive: boolean;
+}
+
 interface InputPanelProps {
   data: any[];
   isRunning?: boolean;
   darkMode?: boolean;
+  /** Workflow-level context for execution variables */
+  workflowContext?: WorkflowContext;
+  /** Whether this node is a trigger */
+  isTriggerNode?: boolean;
+  /** Display name of the direct source node feeding this one (e.g. "Get many rows") */
+  triggerSourceLabel?: string;
+  /** Display name of the workflow's trigger node (e.g. "Schedule Trigger", "Webhook") */
+  workflowTriggerLabel?: string;
+  /** Callback to request execution of previous nodes */
+  onExecutePrevious?: () => void;
 }
 
-type DisplayMode = 'table' | 'json' | 'schema';
+interface OutputPanelProps {
+  data: any[];
+  status: 'idle' | 'running' | 'success' | 'error';
+  error?: string;
+  darkMode?: boolean;
+}
 
 // ============================================================================
-// COMPONENT
+// TYPE TAG HELPER — determines the n8n-style type indicator for a value
+// ============================================================================
+
+function getTypeTag(value: any): { tag: string; label: string } {
+  if (value === null || value === undefined) return { tag: '☐', label: 'null' };
+  if (typeof value === 'boolean') return { tag: '☐', label: 'boolean' };
+  if (typeof value === 'number') return { tag: '#', label: 'number' };
+  if (typeof value === 'string') return { tag: 'T', label: 'string' };
+  if (Array.isArray(value)) return { tag: '[ ]', label: 'array' };
+  if (typeof value === 'object') return { tag: '⊙', label: 'object' };
+  return { tag: 'T', label: 'unknown' };
+}
+
+// ============================================================================
+// RECURSIVE SCHEMA FIELD — renders a single field, supports nested objects
+// ============================================================================
+
+function SchemaField({
+  fieldKey,
+  value,
+  depth = 0,
+}: {
+  fieldKey: string;
+  value: any;
+  depth?: number;
+}) {
+  const [isOpen, setIsOpen] = useState(depth < 1); // auto-expand first level
+  const typeInfo = getTypeTag(value);
+  const isExpandable = typeof value === 'object' && value !== null && !Array.isArray(value);
+  const isArray = Array.isArray(value);
+
+  return (
+    <div className={styles.schemaFieldGroup}>
+      <div
+        className={styles.schemaFieldRow}
+        style={{ paddingLeft: `${depth * 16 + 8}px` }}
+      >
+        {/* Expand chevron for objects */}
+        {isExpandable ? (
+          <button
+            className={styles.schemaExpandBtn}
+            onClick={() => setIsOpen(!isOpen)}
+          >
+            {isOpen ? <ChevronDown size={10} /> : <ChevronRightIcon size={10} />}
+          </button>
+        ) : (
+          <span className={styles.schemaExpandSpacer} />
+        )}
+
+        {/* Type tag */}
+        <span className={styles.schemaTypeTag} title={typeInfo.label}>
+          {typeInfo.tag}
+        </span>
+
+        {/* Key */}
+        <span className={styles.schemaFieldKey}>{fieldKey}</span>
+
+        {/* Value (only for primitives) */}
+        {!isExpandable && !isArray && (
+          <span className={styles.schemaFieldValue}>
+            {value === null ? '[null]' : value === undefined ? '' : String(value)}
+          </span>
+        )}
+
+        {/* Array preview */}
+        {isArray && (
+          <span className={styles.schemaFieldValue}>
+            {JSON.stringify(value).length > 120
+              ? JSON.stringify(value).slice(0, 120) + '...'
+              : JSON.stringify(value)}
+          </span>
+        )}
+      </div>
+
+      {/* Nested object children */}
+      {isExpandable && isOpen && (
+        <div className={styles.schemaNestedFields}>
+          {Object.entries(value).map(([k, v]) => (
+            <SchemaField key={k} fieldKey={k} value={v} depth={depth + 1} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// SCHEMA VIEW — n8n-style with type tags and collapsible nested objects
+// ============================================================================
+
+function SchemaView({ data }: { data: any[] }) {
+  if (data.length === 0) return null;
+
+  // For schema view, show first item's fields as a tree
+  const item = data[0];
+  if (typeof item !== 'object' || item === null) {
+    return (
+      <div className={styles.schemaView}>
+        <SchemaField fieldKey="value" value={item} />
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.schemaView}>
+      {Object.entries(item).map(([key, value]) => (
+        <SchemaField key={key} fieldKey={key} value={value} />
+      ))}
+    </div>
+  );
+}
+
+// ============================================================================
+// TABLE VIEW with Pagination
+// ============================================================================
+
+const PAGE_SIZE = 25;
+
+function TableView({ data }: { data: any[] }) {
+  const [page, setPage] = useState(0);
+
+  const tableHeaders = useMemo(() => {
+    if (data.length === 0) return [];
+    const first = data[0];
+    if (typeof first === 'object' && first !== null) return Object.keys(first);
+    return ['value'];
+  }, [data]);
+
+  const totalPages = Math.ceil(data.length / PAGE_SIZE);
+  const pageData = data.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+
+  return (
+    <div className={styles.tableContainer}>
+      <div className={styles.tableWrapper}>
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th className={styles.indexCol}>#</th>
+              {tableHeaders.map(h => <th key={h}>{h}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {pageData.map((item, idx) => (
+              <tr key={idx}>
+                <td className={styles.indexCol}>{page * PAGE_SIZE + idx}</td>
+                {tableHeaders.map(h => (
+                  <td key={h} title={typeof item === 'object' && item !== null ? formatCellTitle(item[h]) : ''}>
+                    {typeof item === 'object' && item !== null
+                      ? formatCellValue(item[h])
+                      : formatCellValue(item)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {totalPages > 1 && (
+        <div className={styles.pagination}>
+          <button className={styles.pageBtn} disabled={page === 0} onClick={() => setPage(p => p - 1)}>
+            <ChevronLeft size={14} />
+          </button>
+          {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
+            const pageNum = totalPages <= 5
+              ? i
+              : Math.max(0, Math.min(page - 2, totalPages - 5)) + i;
+            return (
+              <button
+                key={pageNum}
+                className={`${styles.pageBtn} ${pageNum === page ? styles.pageBtnActive : ''}`}
+                onClick={() => setPage(pageNum)}
+              >
+                {pageNum + 1}
+              </button>
+            );
+          })}
+          <button className={styles.pageBtn} disabled={page >= totalPages - 1} onClick={() => setPage(p => p + 1)}>
+            <ChevronRight size={14} />
+          </button>
+          <span className={styles.pageInfo}>Page Size {PAGE_SIZE}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// MODE TOGGLE
+// ============================================================================
+
+function ModeToggle({
+  mode,
+  onChange,
+}: {
+  mode: DisplayMode;
+  onChange: (m: DisplayMode) => void;
+}) {
+  return (
+    <div className={styles.modeToggle}>
+      <button className={`${styles.modeBtn} ${mode === 'schema' ? styles.active : ''}`} onClick={() => onChange('schema')}>
+        Schema
+      </button>
+      <button className={`${styles.modeBtn} ${mode === 'table' ? styles.active : ''}`} onClick={() => onChange('table')}>
+        Table
+      </button>
+      <button className={`${styles.modeBtn} ${mode === 'json' ? styles.active : ''}`} onClick={() => onChange('json')}>
+        JSON
+      </button>
+    </div>
+  );
+}
+
+// ============================================================================
+// EXECUTION CONTEXT — $now, $today, $vars, $execution, $workflow
+// ============================================================================
+
+interface ContextVariable {
+  key: string;
+  icon: React.ReactNode;
+  isGroup: boolean;
+  value?: string;
+  description?: string;
+  children?: { key: string; type: string; value: string }[];
+}
+
+function buildExecutionContext(ctx?: WorkflowContext): ContextVariable[] {
+  const now = new Date();
+  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  return [
+    {
+      key: '$now',
+      icon: <Clock size={13} />,
+      isGroup: false,
+      value: now.toISOString(),
+    },
+    {
+      key: '$today',
+      icon: <Calendar size={13} />,
+      isGroup: false,
+      value: todayMidnight.toISOString(),
+    },
+    {
+      key: '$vars',
+      icon: <Variable size={13} />,
+      isGroup: true,
+      description: 'Create variables that can be used across workflows',
+      children: [],
+    },
+    {
+      key: '$execution',
+      icon: <Cpu size={13} />,
+      isGroup: true,
+      children: [
+        { key: 'id', type: 'T', value: '[filled at execution time]' },
+        { key: 'mode', type: 'T', value: 'test' },
+        { key: 'resumeUrl', type: 'T', value: "The URL for resuming a 'Wait' node" },
+      ],
+    },
+    {
+      key: '$workflow',
+      icon: <Workflow size={13} />,
+      isGroup: true,
+      children: [
+        { key: 'id', type: 'T', value: ctx?.workflowId || '' },
+        { key: 'name', type: 'T', value: ctx?.workflowName || 'My workflow' },
+        { key: 'active', type: '☐', value: ctx?.isActive ? 'true' : 'false' },
+      ],
+    },
+  ];
+}
+
+// ============================================================================
+// CONTEXT TREE — collapsible variable sections
+// ============================================================================
+
+function ContextTree({ variables }: { variables: ContextVariable[] }) {
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const toggle = (key: string) => setExpanded(prev => ({ ...prev, [key]: !prev[key] }));
+
+  return (
+    <div className={styles.contextTree}>
+      {variables.map((v) => {
+        const isOpen = expanded[v.key] ?? false;
+
+        if (!v.isGroup) {
+          return (
+            <div key={v.key} className={styles.contextRow}>
+              <span className={styles.contextIcon}>{v.icon}</span>
+              <span className={styles.contextTypeTag}>T</span>
+              <span className={styles.contextKey}>{v.key}</span>
+              <span className={styles.contextValue}>{v.value}</span>
+            </div>
+          );
+        }
+
+        return (
+          <div key={v.key} className={styles.contextGroup}>
+            <button className={styles.contextGroupHeader} onClick={() => toggle(v.key)}>
+              {isOpen ? <ChevronDown size={12} /> : <ChevronRightIcon size={12} />}
+              <span className={styles.contextIcon}>{v.icon}</span>
+              <span className={styles.contextGroupKey}>{v.key}</span>
+            </button>
+            {isOpen && (
+              <div className={styles.contextGroupBody}>
+                {v.description && (
+                  <p className={styles.contextDescription}>
+                    {v.description}{' '}
+                    <a href="#" className={styles.contextLink}>here</a>
+                  </p>
+                )}
+                {v.children && v.children.map((child) => (
+                  <div key={child.key} className={styles.contextRow}>
+                    <span className={styles.contextTypeTag}>{child.type}</span>
+                    <span className={styles.contextChildKey}>{child.key}</span>
+                    <span className={styles.contextValue}>{child.value}</span>
+                  </div>
+                ))}
+                {(!v.children || v.children.length === 0) && !v.description && (
+                  <span className={styles.contextEmpty}>No items</span>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ============================================================================
+// INPUT PANEL
 // ============================================================================
 
 export function InputPanel({
   data = [],
   isRunning = false,
   darkMode = false,
+  workflowContext,
+  isTriggerNode = false,
+  triggerSourceLabel,
+  workflowTriggerLabel,
+  onExecutePrevious,
 }: InputPanelProps) {
-  const [displayMode, setDisplayMode] = useState<DisplayMode>('table');
-  const [selectedRun, setSelectedRun] = useState(0);
-  
+  const [displayMode, setDisplayMode] = useState<DisplayMode>('schema');
   const hasData = data.length > 0;
-  
-  // Get keys from first item for table headers
-  const tableHeaders = useMemo(() => {
-    if (!hasData) return [];
-    const firstItem = data[0];
-    if (typeof firstItem === 'object' && firstItem !== null) {
-      return Object.keys(firstItem);
-    }
-    return ['value'];
-  }, [data, hasData]);
-  
+
+  const contextVariables = useMemo(
+    () => buildExecutionContext(workflowContext),
+    [workflowContext]
+  );
+
+  // Source node name (direct upstream node that fed data, e.g. "Get many rows")
+  const sourceNodeName = triggerSourceLabel || '';
+
+  // Trigger label — resolved from the actual trigger node in the workflow
+  // Falls back to manual execution only if no trigger node exists
+  const triggerLabel = workflowTriggerLabel || "When clicking 'Execute workflow'";
+
   return (
     <div className={`${styles.container} ${darkMode ? styles.dark : ''}`}>
-      {/* Header */}
+      {/* ===== HEADER ===== */}
       <div className={styles.header}>
         <div className={styles.headerLeft}>
-          <Database size={14} />
-          <span className={styles.title}>Input</span>
-          {hasData && (
-            <span className={styles.badge}>{data.length} items</span>
-          )}
+          <span className={styles.title}>INPUT</span>
         </div>
-        
         <div className={styles.headerRight}>
-          {/* Display Mode Toggle */}
-          <div className={styles.modeToggle}>
-            <button
-              className={`${styles.modeBtn} ${displayMode === 'table' ? styles.active : ''}`}
-              onClick={() => setDisplayMode('table')}
-              title="Table view"
-            >
-              <Table2 size={14} />
-            </button>
-            <button
-              className={`${styles.modeBtn} ${displayMode === 'json' ? styles.active : ''}`}
-              onClick={() => setDisplayMode('json')}
-              title="JSON view"
-            >
-              <Code2 size={14} />
-            </button>
-          </div>
+          {hasData && <ModeToggle mode={displayMode} onChange={setDisplayMode} />}
         </div>
       </div>
-      
-      {/* Content */}
+
+      {/* ===== CONTENT ===== */}
       <div className={styles.content}>
         {isRunning ? (
           <div className={styles.empty}>
@@ -84,44 +430,74 @@ export function InputPanel({
             <p>Fetching data...</p>
           </div>
         ) : !hasData ? (
+          /* ── EMPTY STATE: no data from upstream ── */
           <div className={styles.empty}>
-            <Database size={32} className={styles.emptyIcon} />
+            <ArrowRightToLine size={32} className={styles.emptyIcon} />
             <p className={styles.emptyTitle}>No input data</p>
-            <span className={styles.emptyText}>
-              Execute previous nodes to see input data here
-            </span>
-          </div>
-        ) : displayMode === 'table' ? (
-          <div className={styles.tableWrapper}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th className={styles.indexCol}>#</th>
-                  {tableHeaders.map(header => (
-                    <th key={header}>{header}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {data.map((item, idx) => (
-                  <tr key={idx}>
-                    <td className={styles.indexCol}>{idx}</td>
-                    {tableHeaders.map(header => (
-                      <td key={header}>
-                        {typeof item === 'object' && item !== null
-                          ? formatCellValue(item[header])
-                          : formatCellValue(item)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {onExecutePrevious ? (
+              <>
+                <button className={styles.executePrevBtn} onClick={onExecutePrevious}>
+                  Execute previous nodes
+                </button>
+                <span className={styles.emptyText}>to view input data</span>
+              </>
+            ) : (
+              <span className={styles.emptyText}>
+                Execute previous nodes to view input data
+              </span>
+            )}
           </div>
         ) : (
-          <pre className={styles.jsonView}>
-            {JSON.stringify(data, null, 2)}
-          </pre>
+          /* ── DATA FROM UPSTREAM: source node + trigger branch + variables ── */
+          <div className={styles.inputContentWrapper}>
+
+            {/* ── 1. SOURCE NODE DATA (the direct upstream node output) ── */}
+            <details className={styles.sourceNodeSection} open>
+              <summary className={styles.sourceNodeSummary}>
+                <ChevronDown size={12} className={styles.contextChevron} />
+                <Zap size={13} className={styles.sourceNodeBolt} />
+                <span className={styles.sourceNodeName}>
+                  {sourceNodeName || 'Previous node'}
+                </span>
+                <span className={styles.sourceNodeBadge}>{data.length} items</span>
+              </summary>
+              <div className={styles.sourceNodeBody}>
+                {displayMode === 'schema' ? (
+                  <SchemaView data={data} />
+                ) : displayMode === 'table' ? (
+                  <TableView data={data} />
+                ) : (
+                  <pre className={styles.jsonView}>{JSON.stringify(data, null, 2)}</pre>
+                )}
+              </div>
+            </details>
+
+            {/* ── 2. TRIGGER BRANCH (real trigger node label) ── */}
+            <details className={styles.contextSection}>
+              <summary className={styles.sourceNodeSummary}>
+                <ChevronDown size={12} className={styles.contextChevron} />
+                <Zap size={13} className={styles.sourceNodeBolt} />
+                <span className={styles.sourceNodeName}>{triggerLabel}</span>
+                <span className={styles.triggerSourceBolt}>&#9889;</span>
+              </summary>
+              <div className={styles.triggerBranchBody}>
+                <span className={styles.triggerBranchMsg}>
+                  No fields – node executed, but no items were sent on this branch
+                </span>
+              </div>
+            </details>
+
+            {/* ── 3. VARIABLES AND CONTEXT ── */}
+            <details className={styles.contextSection}>
+              <summary className={styles.contextSummary}>
+                <ChevronDown size={12} className={styles.contextChevron} />
+                Variables and context
+              </summary>
+              <div className={styles.contextBody}>
+                <ContextTree variables={contextVariables} />
+              </div>
+            </details>
+          </div>
         )}
       </div>
     </div>
@@ -132,13 +508,6 @@ export function InputPanel({
 // OUTPUT PANEL
 // ============================================================================
 
-interface OutputPanelProps {
-  data: any[];
-  status: 'idle' | 'running' | 'success' | 'error';
-  error?: string;
-  darkMode?: boolean;
-}
-
 export function OutputPanel({
   data = [],
   status = 'idle',
@@ -146,60 +515,28 @@ export function OutputPanel({
   darkMode = false,
 }: OutputPanelProps) {
   const [displayMode, setDisplayMode] = useState<DisplayMode>('table');
-  
   const hasData = data.length > 0;
-  
-  // Get keys from first item for table headers
-  const tableHeaders = useMemo(() => {
-    if (!hasData) return [];
-    const firstItem = data[0];
-    if (typeof firstItem === 'object' && firstItem !== null) {
-      return Object.keys(firstItem);
-    }
-    return ['value'];
-  }, [data, hasData]);
-  
-  const statusColors = {
+
+  const statusColors: Record<string, string> = {
     idle: styles.statusIdle,
     running: styles.statusRunning,
     success: styles.statusSuccess,
     error: styles.statusError,
   };
-  
+
   return (
     <div className={`${styles.container} ${darkMode ? styles.dark : ''}`}>
-      {/* Header */}
       <div className={styles.header}>
         <div className={styles.headerLeft}>
           <div className={`${styles.statusDot} ${statusColors[status]}`} />
           <span className={styles.title}>Output</span>
-          {hasData && (
-            <span className={styles.badge}>{data.length} items</span>
-          )}
+          {hasData && <span className={styles.badge}>{data.length} items</span>}
         </div>
-        
         <div className={styles.headerRight}>
-          {/* Display Mode Toggle */}
-          <div className={styles.modeToggle}>
-            <button
-              className={`${styles.modeBtn} ${displayMode === 'table' ? styles.active : ''}`}
-              onClick={() => setDisplayMode('table')}
-              title="Table view"
-            >
-              <Table2 size={14} />
-            </button>
-            <button
-              className={`${styles.modeBtn} ${displayMode === 'json' ? styles.active : ''}`}
-              onClick={() => setDisplayMode('json')}
-              title="JSON view"
-            >
-              <Code2 size={14} />
-            </button>
-          </div>
+          <ModeToggle mode={displayMode} onChange={setDisplayMode} />
         </div>
       </div>
-      
-      {/* Content */}
+
       <div className={styles.content}>
         {status === 'running' ? (
           <div className={styles.empty}>
@@ -208,49 +545,22 @@ export function OutputPanel({
           </div>
         ) : status === 'error' ? (
           <div className={`${styles.empty} ${styles.error}`}>
-            <div className={styles.errorIcon}>⚠️</div>
+            <AlertTriangle size={28} className={styles.errorIconSvg} />
             <p className={styles.emptyTitle}>Execution failed</p>
             <span className={styles.errorText}>{error || 'An error occurred'}</span>
           </div>
         ) : !hasData ? (
           <div className={styles.empty}>
             <Database size={32} className={styles.emptyIcon} />
-            <p className={styles.emptyTitle}>No output data yet</p>
-            <span className={styles.emptyText}>
-              Execute the node to see output data
-            </span>
+            <p className={styles.emptyTitle}>No output data</p>
+            <span className={styles.emptyText}>Execute step</span>
           </div>
+        ) : displayMode === 'schema' ? (
+          <SchemaView data={data} />
         ) : displayMode === 'table' ? (
-          <div className={styles.tableWrapper}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th className={styles.indexCol}>#</th>
-                  {tableHeaders.map(header => (
-                    <th key={header}>{header}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {data.map((item, idx) => (
-                  <tr key={idx}>
-                    <td className={styles.indexCol}>{idx}</td>
-                    {tableHeaders.map(header => (
-                      <td key={header}>
-                        {typeof item === 'object' && item !== null
-                          ? formatCellValue(item[header])
-                          : formatCellValue(item)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <TableView data={data} />
         ) : (
-          <pre className={styles.jsonView}>
-            {JSON.stringify(data, null, 2)}
-          </pre>
+          <pre className={styles.jsonView}>{JSON.stringify(data, null, 2)}</pre>
         )}
       </div>
     </div>
@@ -264,12 +574,14 @@ export function OutputPanel({
 function formatCellValue(value: any): string {
   if (value === null) return 'null';
   if (value === undefined) return '';
-  if (typeof value === 'object') {
-    return JSON.stringify(value);
-  }
-  if (typeof value === 'boolean') {
-    return value ? 'true' : 'false';
-  }
+  if (typeof value === 'object') return JSON.stringify(value);
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  return String(value);
+}
+
+function formatCellTitle(value: any): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'object') return JSON.stringify(value, null, 2);
   return String(value);
 }
 

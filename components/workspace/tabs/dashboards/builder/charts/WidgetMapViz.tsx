@@ -222,15 +222,17 @@ export function PointMapViz({ rows, widget }: { rows: any[]; widget: DashboardWi
 
   const onLoad = useCallback(() => {
     applyGlobe(mapRef);
-    const map = mapRef.current?.getMap?.();
-    if (map && points.length > 1) {
-      let mnLat = 90, mxLat = -90, mnLng = 180, mxLng = -180;
-      for (const p of points) {
-        if (p.lat < mnLat) mnLat = p.lat; if (p.lat > mxLat) mxLat = p.lat;
-        if (p.lng < mnLng) mnLng = p.lng; if (p.lng > mxLng) mxLng = p.lng;
+    try {
+      const map = mapRef.current?.getMap?.();
+      if (map && typeof map.fitBounds === 'function' && points.length > 1) {
+        let mnLat = 90, mxLat = -90, mnLng = 180, mxLng = -180;
+        for (const p of points) {
+          if (p.lat < mnLat) mnLat = p.lat; if (p.lat > mxLat) mxLat = p.lat;
+          if (p.lng < mnLng) mnLng = p.lng; if (p.lng > mxLng) mxLng = p.lng;
+        }
+        map.fitBounds([[mnLng, mnLat], [mxLng, mxLat]], { padding: 60, maxZoom: 10, duration: 1200 });
       }
-      map.fitBounds([[mnLng, mnLat], [mxLng, mxLat]], { padding: 60, maxZoom: 10, duration: 1200 });
-    }
+    } catch { /* map not ready */ }
   }, [points]);
 
   // Re-apply globe on style swap

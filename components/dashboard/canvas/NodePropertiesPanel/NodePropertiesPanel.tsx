@@ -36,6 +36,7 @@ import { useCredentials } from '@/hooks/useCredentials';
 import { NodePanelHeader } from './components/NodePanelHeader';
 import { TriggerPanel } from './components/TriggerPanel';
 import { InputPanel, OutputPanel } from './components/InputPanel';
+import type { WorkflowContext } from './components/InputPanel';
 import { NodeSettings } from './components/NodeSettings';
 
 import styles from './NodePropertiesPanel.module.css';
@@ -53,6 +54,12 @@ export interface NodePropertiesPanelProps {
   darkMode?: boolean;
   readOnly?: boolean;
   previousNodeOutput?: any[];
+  /** Workflow-level context for execution variables ($workflow, $execution, etc.) */
+  workflowContext?: WorkflowContext;
+  /** Label of the upstream source node */
+  triggerSourceLabel?: string;
+  /** Display name of the workflow's trigger node (e.g. "Schedule Trigger", "Webhook") */
+  workflowTriggerLabel?: string;
 }
 
 type ActiveTab = 'input' | 'settings' | 'output';
@@ -70,11 +77,14 @@ export function NodePropertiesPanel({
   darkMode = false,
   readOnly = false,
   previousNodeOutput = [],
+  workflowContext,
+  triggerSourceLabel,
+  workflowTriggerLabel,
 }: NodePropertiesPanelProps) {
   // ============ State ============
   const [activeTab, setActiveTab] = useState<ActiveTab>('settings');
   const [isDragging, setIsDragging] = useState(false);
-  const [mainPanelWidth, setMainPanelWidth] = useState(50);
+  const [mainPanelWidth, setMainPanelWidth] = useState(36);
   const modalRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -236,15 +246,31 @@ export function NodePropertiesPanel({
     const result = await execute(node, previousNodeOutput);
 
     if (result.success) {
+      const outputData = Array.isArray(result.data) ? result.data : [result.data];
+      // Persist output in node.data so it survives page refresh
+      onUpdateNode(node.id, {
+        lastOutput: outputData,
+        lastOutputStatus: 'success',
+        lastOutputError: undefined,
+        lastOutputTimestamp: result.timestamp,
+        execution: { status: 'success', running: false },
+      });
       toast.success('Execution successful!', {
         description: `Completed in ${result.executionTime}ms`,
       });
     } else {
+      onUpdateNode(node.id, {
+        lastOutput: [],
+        lastOutputStatus: 'error',
+        lastOutputError: result.error,
+        lastOutputTimestamp: result.timestamp,
+        execution: { status: 'error', running: false },
+      });
       toast.error('Execution failed', {
         description: result.error || 'An error occurred',
       });
     }
-  }, [node, previousNodeOutput, execute, needsCredentials, hasCredentials]);
+  }, [node, previousNodeOutput, execute, needsCredentials, hasCredentials, onUpdateNode]);
 
   const handleDelete = useCallback(() => {
     onDeleteNode?.(node.id);
@@ -293,16 +319,15 @@ export function NodePropertiesPanel({
   }, []);
 
   // ============ Calculate Panel Widths ============
+  // Settings panel stays fixed width (~420px via 28%), Input/Output split the rest
   const panelWidths = useMemo(() => {
     if (!hasInputPanel) {
-      return { left: 0, main: 40, right: 60 };
+      return { left: 0, main: 34, right: 66 };
     }
-
-    const left = (100 - mainPanelWidth) / 2;
-    const right = (100 - mainPanelWidth) / 2;
-
-    return { left, main: mainPanelWidth, right };
-  }, [mainPanelWidth, hasInputPanel]);
+    const mainFixed = 28; // Settings stays compact
+    const side = (100 - mainFixed) / 2;
+    return { left: side, main: mainFixed, right: side };
+  }, [hasInputPanel]);
 
   // ============ Portal Target ============
   const [mounted, setMounted] = useState(false);
@@ -371,11 +396,20 @@ export function NodePropertiesPanel({
                   />
                 ) : (
                   <InputPanel
-                    data={executionState.inputData.length > 0
-                      ? executionState.inputData
-                      : previousNodeOutput}
+                    data={
+                      executionState.inputData.length > 0
+                        ? executionState.inputData
+                        : previousNodeOutput.length > 0
+                          ? previousNodeOutput
+                          : (node.data?.lastInput || [])
+                    }
                     isRunning={false}
                     darkMode={darkMode}
+                    workflowContext={workflowContext}
+                    isTriggerNode={isTriggerNode}
+                    triggerSourceLabel={triggerSourceLabel}
+                    workflowTriggerLabel={workflowTriggerLabel}
+                    onExecutePrevious={handleExecute}
                   />
                 )}
               </div>
@@ -421,9 +455,17 @@ export function NodePropertiesPanel({
               style={{ width: `${panelWidths.right}%` }}
             >
               <OutputPanel
-                data={executionState.outputData}
-                status={executionState.status}
-                error={executionState.result?.error}
+                data={
+                  executionState.outputData.length > 0
+                    ? executionState.outputData
+                    : (node.data?.lastOutput || [])
+                }
+                status={
+                  executionState.status !== 'idle'
+                    ? executionState.status
+                    : (node.data?.lastOutputStatus || 'idle')
+                }
+                error={executionState.result?.error || node.data?.lastOutputError}
                 darkMode={darkMode}
               />
             </div>

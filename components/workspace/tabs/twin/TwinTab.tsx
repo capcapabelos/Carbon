@@ -368,7 +368,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
               draggable={false}
             />
           </div>
-          <span style={twinLabelStyle}>Twin</span>
+          <span style={twinLabelStyle}>Twin Graph</span>
         </div>
         <div className={styles.toolbarDivider} />
 

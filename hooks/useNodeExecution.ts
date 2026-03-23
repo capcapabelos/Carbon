@@ -107,6 +107,30 @@ export function useNodeExecution(): UseNodeExecutionReturn {
         throw new Error('Cannot determine node type');
       }
 
+      // ── Trigger nodes don't need an operation — they just fire ──
+      const isTriggerNode = nodeType.toLowerCase().includes('trigger') ||
+        node.data?.render?.options?.trigger === true ||
+        (Array.isArray(node.data?.inputs) && node.data.inputs.length === 0);
+
+      if (isTriggerNode) {
+        const result: ExecutionResult = {
+          success: true,
+          data: [{ json: { triggered: true, timestamp: new Date().toISOString() } }],
+          executionTime: Date.now() - startTime,
+          timestamp: new Date().toISOString(),
+          meta: { nodeType, trigger: true },
+        };
+
+        setState({
+          status: 'success',
+          result,
+          inputData,
+          outputData: result.data,
+        });
+
+        return result;
+      }
+
       if (!operation) {
         throw new Error('No operation selected — choose an operation in the node settings');
       }

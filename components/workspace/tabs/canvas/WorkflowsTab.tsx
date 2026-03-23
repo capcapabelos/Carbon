@@ -19,6 +19,7 @@ import CanvasPreview from '@/components/dashboard/canvas/preview/CanvasPreview';
 import WorkflowOutputFolderModal from './outputfolder/WorkflowOutputFolderModal';
 import type { WorkflowFolderResult } from './outputfolder/WorkflowOutputFolderModal';
 import styles from './workflows.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // Agent
 import { useProjectAgent } from './useagent/useProjectAgent';
@@ -628,6 +629,10 @@ export default function WorkflowsTab() {
     if (!activeWorkflow) {
       return (
         <div className={styles.root}>
+          <div className={styles.canvasTopNav}>
+            <span className={styles.canvasTopNavIcon}>{renderIconByName('flow-branch', 20, '#F59E0B')}</span>
+            <span className={styles.canvasTopNavTitle}>Canvas</span>
+          </div>
           <div className={styles.center}>
             <span className={styles.muted}>Workflow not found.</span>
             <button className={styles.btnGhost} onClick={handleBackToHome}>← Back</button>
@@ -638,6 +643,11 @@ export default function WorkflowsTab() {
 
     return (
       <div className={styles.root}>
+        {/* ── Persistent top nav ── */}
+        <div className={styles.canvasTopNav}>
+          <span className={styles.canvasTopNavIcon}>{renderIconByName('flow-branch', 20, '#F59E0B')}</span>
+          <span className={styles.canvasTopNavTitle}>Canvas</span>
+        </div>
         <div className={styles.editorBar}>
           <div className={styles.editorBarLeft}>
             <button className={styles.editorBackBtn} onClick={handleBackFromEditor}>
@@ -697,6 +707,11 @@ export default function WorkflowsTab() {
 
     return (
       <div className={styles.root}>
+        {/* ── Persistent top nav ── */}
+        <div className={styles.canvasTopNav}>
+          <span className={styles.canvasTopNavIcon}>{renderIconByName('flow-branch', 20, '#F59E0B')}</span>
+          <span className={styles.canvasTopNavTitle}>Canvas</span>
+        </div>
         <div className={styles.pageWrap}>
           <div className={styles.folderPageInner}>
 
@@ -809,6 +824,11 @@ export default function WorkflowsTab() {
 
   return (
     <div className={styles.root}>
+      {/* ── Persistent top nav ── */}
+      <div className={styles.canvasTopNav}>
+        <span className={styles.canvasTopNavIcon}>{renderIconByName('flow-branch', 20, '#F59E0B')}</span>
+        <span className={styles.canvasTopNavTitle}>Canvas</span>
+      </div>
       <div className={styles.pageWrap}>
         <div className={styles.pageInner}>
 

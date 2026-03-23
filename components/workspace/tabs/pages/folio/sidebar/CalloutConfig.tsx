@@ -41,7 +41,7 @@ const PRESETS: Array<{
   { id: 'success', label: 'Success', icon: '✅', bg: 'rgba(35,133,81,0.06)',   border: 'rgba(35,133,81,0.25)',   text: '#1a7a4a', accent: '#238551' },
   { id: 'warning', label: 'Warning', icon: '⚠️', bg: 'rgba(212,168,42,0.08)',  border: 'rgba(212,168,42,0.3)',   text: '#8a6d1b', accent: '#d4a82a' },
   { id: 'danger',  label: 'Danger',  icon: '🚨', bg: 'rgba(219,55,55,0.06)',   border: 'rgba(219,55,55,0.2)',    text: '#b52a2a', accent: '#db3737' },
-  { id: 'tip',     label: 'Tip',     icon: '💡', bg: 'rgba(124,58,237,0.06)',   border: 'rgba(124,58,237,0.2)',   text: '#6d33cc', accent: '#7c3aed' },
+  { id: 'tip',     label: 'Tip',     icon: '💡', bg: 'rgba(251,191,36,0.06)',   border: 'rgba(251,191,36,0.2)',   text: '#c89b1e', accent: '#FBBF24' },
   { id: 'note',    label: 'Note',    icon: '📝', bg: 'var(--ws-bg-subtle)',      border: 'var(--ws-border-strong)', text: 'var(--ws-text-secondary)', accent: 'var(--ws-text-tertiary)' },
 ];
 

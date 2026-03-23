@@ -311,7 +311,10 @@ export async function POST(req: NextRequest) {
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
-    const body = await req.json();
+    let body: any;
+    try { body = await req.json(); } catch {
+      return NextResponse.json({ error: 'Invalid or empty JSON body' }, { status: 400 });
+    }
     const { action } = body;
 
     switch (action) {

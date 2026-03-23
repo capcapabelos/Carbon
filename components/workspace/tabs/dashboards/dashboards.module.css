@@ -131,17 +131,17 @@
 
 /* Builder canvas */
 .builderCanvas { flex:1; overflow:auto; padding:20px; min-width:0; background:var(--ws-bg); }
-.builderCanvasGrid { display:grid; gap:16px; min-height:100%; grid-auto-rows:minmax(260px, auto); }
+.builderCanvasGrid { min-height:100%; }
 
 /* Widget slot */
-.widgetSlot { background:var(--ws-bg-elevated); border:1px solid var(--ws-border-strong); border-radius:8px; overflow:hidden; display:flex; flex-direction:column; min-height:0; position:relative; transition:border-color .15s, box-shadow .15s; }
+.widgetSlot { background:var(--ws-bg-elevated); border:1px solid var(--ws-border-strong); border-radius:8px; overflow:hidden; display:flex; flex-direction:column; height:100%; position:relative; transition:border-color .15s, box-shadow .15s; }
 .widgetSlot:hover { border-color:var(--ws-border); }
-.widgetSlotSelected { border-color:#2d72d2; box-shadow:0 0 0 1px #2d72d2; overflow:visible; }
+.widgetSlotSelected { border-color:#2d72d2; box-shadow:0 0 0 2px #2d72d2; overflow:visible; }
 .widgetHeader { display:flex; align-items:center; padding:10px 14px; gap:8px; border-bottom:1px solid var(--ws-border-subtle); flex-shrink:0; }
 .widgetTitle { font-size:13px; font-weight:600; color:var(--ws-text); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .widgetHeaderBtn { width:24px; height:24px; border:none; background:none; color:var(--ws-text-quaternary); cursor:pointer; border-radius:3px; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
 .widgetHeaderBtn:hover { background:var(--ws-bg-hover); color:var(--ws-text-secondary); }
-.widgetBody { flex:1; padding:8px 10px; display:flex; align-items:stretch; justify-content:center; overflow:hidden; position:relative; min-height:180px; }
+.widgetBody { flex:1; padding:8px 10px; display:flex; align-items:stretch; justify-content:center; overflow:hidden; position:relative; min-height:0; border-radius:0 0 8px 8px; }
 
 /* Add widget placeholder */
 .addWidgetSlot { background:var(--ws-bg-elevated); border:2px dashed var(--ws-border); border-radius:8px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; min-height:0; cursor:pointer; transition:all .15s; padding:24px; }
@@ -149,6 +149,26 @@
 .addWidgetIcon { width:32px; height:32px; color:var(--ws-text-quaternary); }
 .addWidgetText { font-size:13px; font-weight:500; color:var(--ws-text-tertiary); }
 .addWidgetHint { font-size:11px; color:var(--ws-text-quaternary); }
+
+/* react-grid-layout overrides */
+.builderCanvasGrid :global(.react-grid-item.react-grid-placeholder) { background:rgba(45,114,210,0.12); border:2px dashed #2d72d2; border-radius:8px; opacity:1; }
+/* Hide handles by default, show on selected widget */
+.builderCanvasGrid :global(.react-grid-item > .react-resizable-handle) { width:10px; height:10px; background:none; opacity:0; transition:opacity .15s; }
+.widgetSlotSelected :global(.react-resizable-handle) { opacity:1 !important; }
+.builderCanvasGrid :global(.react-grid-item > .react-resizable-handle::after) { content:''; position:absolute; width:8px; height:8px; border-radius:50%; background:#2d72d2; border:2px solid var(--ws-bg-elevated); box-shadow:0 0 0 1px #2d72d2; right:0; bottom:0; }
+/* Corner handles */
+.builderCanvasGrid :global(.react-grid-item > .react-resizable-handle-se) { bottom:-4px; right:-4px; cursor:nwse-resize; }
+.builderCanvasGrid :global(.react-grid-item > .react-resizable-handle-sw) { bottom:-4px; left:-4px; cursor:nesw-resize; }
+.builderCanvasGrid :global(.react-grid-item > .react-resizable-handle-ne) { top:-4px; right:-4px; cursor:nesw-resize; }
+.builderCanvasGrid :global(.react-grid-item > .react-resizable-handle-nw) { top:-4px; left:-4px; cursor:nwse-resize; }
+/* Edge handles */
+.builderCanvasGrid :global(.react-grid-item > .react-resizable-handle-e) { right:-4px; top:50%; transform:translateY(-50%); cursor:ew-resize; }
+.builderCanvasGrid :global(.react-grid-item > .react-resizable-handle-w) { left:-4px; top:50%; transform:translateY(-50%); cursor:ew-resize; }
+.builderCanvasGrid :global(.react-grid-item > .react-resizable-handle-n) { top:-4px; left:50%; transform:translateX(-50%); cursor:ns-resize; }
+.builderCanvasGrid :global(.react-grid-item > .react-resizable-handle-s) { bottom:-4px; left:50%; transform:translateX(-50%); cursor:ns-resize; }
+/* Drag/resize feedback */
+.builderCanvasGrid :global(.react-grid-item.react-draggable-dragging) { z-index:100; box-shadow:0 8px 32px rgba(0,0,0,0.24); opacity:0.9; }
+.builderCanvasGrid :global(.react-grid-item.resizing) { z-index:100; }
 
 /* ── Config panel (right sidebar) ── */
 .configPanel { width:300px; border-left:1px solid var(--ws-border-strong); background:var(--ws-bg-elevated); overflow-y:auto; flex-shrink:0; display:flex; flex-direction:column; }

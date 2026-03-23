@@ -36,6 +36,7 @@ import TrainingPanel from './training/TrainingPanel';
 import { PlaygroundTab } from './playground';
 import { ApiExportTab } from './export';
 import styles from './studio.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ============================================================================
 // TYPES
@@ -258,7 +259,7 @@ export default function StudioTab() {
         iconType: 'studio',
         label: run.name || 'Training run',
         path: `Studio > ${run.name || 'Training'}`,
-        color: '#a78bfa',
+        color: '#8B5CF6',
         nav: { viewType: 'studio', viewLabel: 'Training Studio', deepState: { runId: run.id } },
       });
     }
@@ -281,7 +282,7 @@ export default function StudioTab() {
       iconType: 'studio',
       label: run.name,
       path: `Studio > ${run.name}`,
-      color: '#a78bfa',
+      color: '#8B5CF6',
       nav: { viewType: 'studio', viewLabel: 'Training Studio', deepState: { runId: run.id } },
     });
   }, [trackRecent]);
@@ -508,7 +509,7 @@ export default function StudioTab() {
                 {metrics.phase_breakdown && (
                   <>
                     <div className={styles.statCard} style={{ borderColor: 'rgba(139,92,246,0.15)' }}>
-                      <span className={styles.statValue} style={{ color: '#a78bfa' }}>{metrics.phase_breakdown.seed}</span>
+                      <span className={styles.statValue} style={{ color: '#8B5CF6' }}>{metrics.phase_breakdown.seed}</span>
                       <span className={styles.statLabel}>Seed</span>
                     </div>
                     <div className={styles.statCard} style={{ borderColor: 'rgba(59,130,246,0.15)' }}>
@@ -866,11 +867,7 @@ export default function StudioTab() {
   return (
     <div className={styles.container}>
       <div className={styles.topNav}>
-        <svg className={styles.topNavLogo} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <path d="M12 2L2 7l10 5 10-5-10-5z" />
-          <path d="M2 17l10 5 10-5" />
-          <path d="M2 12l10 5 10-5" />
-        </svg>
+        <span className={styles.topNavLogo}>{renderIconByName('layers', 22, '#8B5CF6')}</span>
         {([
           { id: 'models' as TopTab, label: 'Models' },
           { id: 'runs' as TopTab, label: 'Training Runs' },

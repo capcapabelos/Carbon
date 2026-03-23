@@ -21,6 +21,7 @@ import { useWorkspace } from '../../WorkspaceShell';
 import ProjectLocationPicker, { type LocationSelection } from '../projects/ProjectLocationPicker';
 import { FolioEditor } from './folio';
 import styles from './pages.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ============================================================================
 // TYPES
@@ -85,12 +86,8 @@ function pushRecentLocation(loc: RecentLocation) {
 // ============================================================================
 
 function PageDocIcon({ size = 18, style }: { size?: number; style?: React.CSSProperties }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" style={style}>
-      <path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" />
-      <path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" />
-    </svg>
-  );
+  const color = style?.color as string || '#FBBF24';
+  return <span style={style}>{renderIconByName('document', size, color)}</span>;
 }
 
 function FolderIcon16() {
@@ -605,7 +602,7 @@ export default function PageTab() {
     <div className={styles.container}>
       {/* ── Top bar ── */}
       <div className={styles.topBar}>
-        <PageDocIcon size={22} style={{ color: '#7c3aed' }} />
+        <PageDocIcon size={22} style={{ color: '#FBBF24' }} />
         <span className={styles.topBarTitle}>Page</span>
         <div className={styles.topBarSearch}>
           <svg className={styles.topBarSearchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
@@ -621,7 +618,7 @@ export default function PageTab() {
       <div className={styles.heroSection}>
         <div className={styles.heroCards}>
           <div className={styles.heroCard} onClick={openSaveModal}>
-            <div className={styles.heroCardIcon} style={{ background: 'rgba(124,58,237,0.1)' }}><PageDocIcon size={18} style={{ color: '#7c3aed' }} /></div>
+            <div className={styles.heroCardIcon} style={{ background: 'rgba(251,191,36,0.1)' }}><PageDocIcon size={18} style={{ color: '#FBBF24' }} /></div>
             <span className={styles.heroCardTitle}>Document</span>
             <span className={styles.heroCardDesc}>Create a rich-text document that integrates and embeds content from other applications.</span>
           </div>
@@ -662,14 +659,14 @@ export default function PageTab() {
           ) : filtered.length === 0 ? (
             <div className={styles.docsEmpty}>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, padding: '20px 0' }}>
-                <div style={{ width: 56, height: 56, borderRadius: 14, background: 'rgba(124,58,237,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><PageDocIcon size={28} style={{ color: 'var(--ws-text-quaternary)' }} /></div>
+                <div style={{ width: 56, height: 56, borderRadius: 14, background: 'rgba(251,191,36,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><PageDocIcon size={28} style={{ color: 'var(--ws-text-quaternary)' }} /></div>
                 {filterTab === 'favorites' ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No favorited documents</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Star a document to add it to your favorites.</span></>) : searchQuery ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No results found</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Try a different search term.</span></>) : (<><span style={{ fontSize: 15, fontWeight: 600 }}>No documents yet</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, textAlign: 'center', lineHeight: 1.5 }}>Create your first document to start writing reports and collaborating.</span><button className={styles.newDocBtn} style={{ marginTop: 4 }} onClick={openSaveModal}>+ New document</button></>)}
               </div>
             </div>
           ) : filtered.map(doc => (
             <div key={doc.id} className={styles.docsRow} onClick={() => handleOpenDoc(doc)} onContextMenu={e => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, doc }); }}>
               <div className={styles.docsName}>
-                <PageDocIcon size={18} style={{ color: '#7c3aed' }} />
+                <PageDocIcon size={18} style={{ color: '#FBBF24' }} />
                 <div className={styles.docsNameInfo}>
                   <span className={styles.docsNameTitle}>{doc.name}</span>
                   {doc.folder_path && <span className={styles.docsNamePath}>{doc.folder_path}</span>}
@@ -722,7 +719,7 @@ export default function PageTab() {
               <div className={styles.modalField}>
                 <label className={styles.modalLabel}>File name</label>
                 <div className={styles.saveNameRow}>
-                  <PageDocIcon size={16} style={{ color: '#7c3aed', flexShrink: 0 }} />
+                  <PageDocIcon size={16} style={{ color: '#FBBF24', flexShrink: 0 }} />
                   <input className={styles.saveNameInput} value={newDocName} onChange={e => setNewDocName(e.target.value)} autoFocus onKeyDown={e => { if (e.key === 'Enter' && newDocName.trim() && selectedLocation && !isCreating) handleCreate(); }} />
                   {newDocName.trim() && <svg width={18} height={18} viewBox="0 0 18 18" fill="none" style={{ flexShrink: 0 }}><circle cx="9" cy="9" r="8" fill="#238551" /><path d="M5.5 9.5l2 2 5-5" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>}
                 </div>

@@ -49,6 +49,12 @@ import type { DashboardDataset } from './types';
 import { uid as genId, inferRole } from './types';
 import { generateCypherForSource } from './cypherTemplates';
 import { clearWidgetDataCache } from './hooks/useWidgetData';
+import RGL from 'react-grid-layout';
+const ReactGridLayout = RGL as any;
+import 'react-grid-layout/css/styles.css';
+import 'react-resizable/css/styles.css';
+
+type RGLLayout = { i: string; x: number; y: number; w: number; h: number; minW?: number; minH?: number };
 
 // ============================================================================
 // GRAPH SOURCE COMPOSITION — multi-select → single Cypher query
@@ -68,6 +74,8 @@ export interface DashboardWidget {
   type: WidgetType;
   title: string;
   config: Record<string, any>;
+  x?: number;
+  y?: number;
   w: number;
   h: number;
   datasetId?: string;
@@ -442,6 +450,166 @@ interface DashboardBuilderProps {
 // WIDGET SLOT WITH RESIZE HANDLES — Databricks-style
 // ============================================================================
 
+const GRID_GAP = 12;
+const GRID_ROW_H = 80;
+const DEFAULT_WIDGET_H = 3;
+
+// ============================================================================
+// CANVAS WITH GRID — react-grid-layout powered free-form canvas
+// ============================================================================
+
+function CanvasWithGrid({
+  widgets, datasets, cols, selectedWidgetId, userId,
+  onSelectWidget, onRemoveWidget, onLayoutChange, onShowWidgetPicker, addWidget,
+}: {
+  widgets: DashboardWidget[]; datasets: DashboardDataset[]; cols: number;
+  selectedWidgetId: string | null; userId: string;
+  onSelectWidget: (id: string | null) => void;
+  onRemoveWidget: (id: string) => void;
+  onLayoutChange: (widgets: DashboardWidget[]) => void;
+  onShowWidgetPicker: () => void;
+  addWidget: (type: WidgetType) => void;
+}) {
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [canvasWidth, setCanvasWidth] = useState(800);
+
+  // Measure canvas width
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        setCanvasWidth(entry.contentRect.width);
+      }
+    });
+    ro.observe(el);
+    setCanvasWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+
+  const layout = useMemo(() =>
+    widgets.map((w) => {
+      // Migrate old 2-3 col grid widths to 12-col grid
+      let ww = w.w || 4;
+      if (ww <= 3) ww = ww * 4; // 1→4, 2→8, 3→12
+      return {
+        i: w.id,
+        x: w.x ?? 0,
+        y: w.y ?? Infinity,
+        w: Math.min(ww, 12),
+        h: (!w.h || w.h === 1) ? DEFAULT_WIDGET_H : w.h,
+        minW: 2,
+        minH: 2,
+      };
+    }),
+  [widgets]);
+
+  const handleLayoutChange = useCallback((newLayout: any[]) => {
+    let changed = false;
+    const nextWidgets = widgets.map(w => {
+      const item = newLayout.find((l: any) => l.i === w.id);
+      if (!item) return w;
+      const curH = (!w.h || w.h === 1) ? DEFAULT_WIDGET_H : w.h;
+      if (w.x !== item.x || w.y !== item.y || w.w !== item.w || curH !== item.h) {
+        changed = true;
+        return { ...w, x: item.x, y: item.y, w: item.w, h: item.h };
+      }
+      return w;
+    });
+    if (changed) onLayoutChange(nextWidgets);
+  }, [widgets, onLayoutChange]);
+
+  if (widgets.length === 0) {
+    return (
+      <div className={styles.builderCanvas} onClick={() => onSelectWidget(null)} ref={canvasRef}>
+        <div className={styles.canvasEmpty}>
+          <div className={styles.canvasEmptyTitle}>Add a visualization or filter to your page</div>
+          <div className={styles.canvasEmptyDesc}>Select a tool then drag and draw to create your first dashboard widget.</div>
+          <div className={styles.canvasToolbar}>
+            <button className={styles.canvasToolBtn} title="Add visualization" onClick={() => onShowWidgetPicker()}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 14l4-5 3 2 4-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            </button>
+            <button className={styles.canvasToolBtn} title="Add text box" onClick={() => addWidget('text')}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.builderCanvas} onClick={() => onSelectWidget(null)} ref={canvasRef}>
+      <ReactGridLayout
+        className={styles.builderCanvasGrid}
+        layout={layout}
+        cols={cols}
+        rowHeight={GRID_ROW_H}
+        width={canvasWidth}
+        margin={[GRID_GAP, GRID_GAP]}
+        containerPadding={[0, 0]}
+        isDraggable
+        isResizable
+        draggableHandle={`.${styles.widgetHeader}`}
+        resizeHandles={['se', 'sw', 'ne', 'nw', 'e', 'w', 'n', 's']}
+        onLayoutChange={handleLayoutChange}
+        onDragStart={(...args: any[]) => { const item = args[1]; if (item?.i) onSelectWidget(item.i); }}
+        onResizeStart={(...args: any[]) => { const item = args[1]; if (item?.i) onSelectWidget(item.i); }}
+      >
+        {widgets.map(widget => (
+          <div
+            key={widget.id}
+            className={`${styles.widgetSlot} ${selectedWidgetId === widget.id ? styles.widgetSlotSelected : ''}`}
+            onClick={e => { e.stopPropagation(); onSelectWidget(widget.id); }}
+          >
+            <div className={styles.widgetHeader} style={{ cursor: 'grab' }}>
+              <WidgetIcon type={widget.type} size={14} color="var(--ws-text-tertiary)" />
+              <span className={styles.widgetTitle}>{widget.title}</span>
+              <button className={styles.widgetHeaderBtn} onClick={e => { e.stopPropagation(); onRemoveWidget(widget.id); }} title="Remove widget">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 2l8 8M10 2l-8 8" /></svg>
+              </button>
+            </div>
+            <div className={styles.widgetBody}>
+              <WidgetChart
+                widget={widget}
+                dataset={datasets.find(d => d.id === widget.datasetId)}
+                userId={userId}
+              />
+            </div>
+          </div>
+        ))}
+      </ReactGridLayout>
+
+      {/* Add widget button */}
+      <div style={{ display: 'flex', justifyContent: 'center', padding: '16px 0' }}>
+        <button
+          onClick={e => { e.stopPropagation(); onShowWidgetPicker(); }}
+          style={{
+            display: 'flex', alignItems: 'center', gap: 6,
+            padding: '8px 20px', border: '2px dashed var(--ws-border)',
+            borderRadius: 8, background: 'transparent',
+            color: 'var(--ws-text-tertiary)', fontSize: 13, fontWeight: 500,
+            cursor: 'pointer', fontFamily: 'inherit',
+          }}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M8 3v10M3 8h10" /></svg>
+          Add widget
+        </button>
+      </div>
+
+      {/* Floating toolbar */}
+      <div className={styles.canvasToolbar}>
+        <button className={styles.canvasToolBtn} title="Add visualization" onClick={e => { e.stopPropagation(); onShowWidgetPicker(); }}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 14l4-5 3 2 4-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </button>
+        <button className={styles.canvasToolBtn} title="Add text box" onClick={e => { e.stopPropagation(); addWidget('text'); }}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function WidgetSlotWithHandles({
   widget, isSelected, cols, onSelect, onResize, children,
 }: {
@@ -450,114 +618,172 @@ function WidgetSlotWithHandles({
   children: React.ReactNode;
 }) {
   const slotRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{
-    handle: string; startX: number; startY: number;
-    startW: number; startH: number; cellW: number; cellH: number;
-  } | null>(null);
+  const [liveSize, setLiveSize] = useState<{ w: number; h: number } | null>(null);
+  const liveSizeRef = useRef<{ w: number; h: number } | null>(null);
+
+  const wSpan = widget.w || 1;
+  // Migrate: h=1 from old 260px grid → use default for new 80px grid
+  const hSpan = (!widget.h || widget.h === 1) ? DEFAULT_WIDGET_H : widget.h;
 
   const handleMouseDown = useCallback((e: React.MouseEvent, handle: string) => {
     e.stopPropagation();
     e.preventDefault();
     const slot = slotRef.current;
     if (!slot) return;
-
     const grid = slot.parentElement;
     if (!grid) return;
-    const gridRect = grid.getBoundingClientRect();
-    const gap = 16;
-    const cellW = (gridRect.width - gap * (cols - 1)) / cols;
-    const cellH = 260; // matches grid-auto-rows minmax
 
-    dragRef.current = {
-      handle, startX: e.clientX, startY: e.clientY,
-      startW: widget.w, startH: widget.h || 1,
-      cellW, cellH,
+    const gridRect = grid.getBoundingClientRect();
+    const cellW = (gridRect.width - GRID_GAP * (cols - 1)) / cols;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const curW = wSpan;
+    const curH = hSpan;
+
+    const cursorMap: Record<string, string> = {
+      tl: 'nwse-resize', t: 'ns-resize', tr: 'nesw-resize',
+      l: 'ew-resize', r: 'ew-resize',
+      bl: 'nesw-resize', b: 'ns-resize', br: 'nwse-resize',
     };
+    document.body.style.cursor = cursorMap[handle] || 'default';
+    document.body.style.userSelect = 'none';
+
+    const unitW = cellW + GRID_GAP;
+    const unitH = GRID_ROW_H + GRID_GAP;
 
     const onMouseMove = (ev: MouseEvent) => {
-      const d = dragRef.current;
-      if (!d) return;
-      const dx = ev.clientX - d.startX;
-      const dy = ev.clientY - d.startY;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      let newW = curW;
+      let newH = curH;
 
-      let newW = d.startW;
-      let newH = d.startH;
+      const isCorner = handle.length === 2;
 
-      // Horizontal handles
-      if (d.handle.includes('r')) {
-        newW = Math.max(1, Math.min(cols, Math.round(d.startW + dx / (d.cellW + gap))));
-      }
-      if (d.handle.includes('l')) {
-        newW = Math.max(1, Math.min(cols, Math.round(d.startW - dx / (d.cellW + gap))));
+      if (isCorner) {
+        // Corner handles: resize both axes proportionally
+        // Use the larger delta to determine the dominant direction
+        const dCols = dx / unitW;
+        const dRows = dy / unitH;
+
+        if (handle === 'br') {
+          newW = Math.max(1, Math.min(cols, Math.round(curW + dCols)));
+          newH = Math.max(1, Math.round(curH + dRows));
+        } else if (handle === 'bl') {
+          newW = Math.max(1, Math.min(cols, Math.round(curW - dCols)));
+          newH = Math.max(1, Math.round(curH + dRows));
+        } else if (handle === 'tr') {
+          newW = Math.max(1, Math.min(cols, Math.round(curW + dCols)));
+          newH = Math.max(1, Math.round(curH - dRows));
+        } else if (handle === 'tl') {
+          newW = Math.max(1, Math.min(cols, Math.round(curW - dCols)));
+          newH = Math.max(1, Math.round(curH - dRows));
+        }
+      } else {
+        // Edge handles: resize single axis
+        if (handle === 'r') newW = Math.max(1, Math.min(cols, Math.round(curW + dx / unitW)));
+        if (handle === 'l') newW = Math.max(1, Math.min(cols, Math.round(curW - dx / unitW)));
+        if (handle === 'b') newH = Math.max(1, Math.round(curH + dy / unitH));
+        if (handle === 't') newH = Math.max(1, Math.round(curH - dy / unitH));
       }
 
-      // Vertical handles
-      if (d.handle.includes('b')) {
-        newH = Math.max(1, Math.round(d.startH + dy / (d.cellH + gap)));
-      }
-      if (d.handle.includes('t')) {
-        newH = Math.max(1, Math.round(d.startH - dy / (d.cellH + gap)));
-      }
-
-      if (newW !== widget.w || newH !== (widget.h || 1)) {
-        onResize(newW, newH);
-      }
+      const size = { w: newW, h: newH };
+      liveSizeRef.current = size;
+      setLiveSize(size);
     };
 
     const onMouseUp = () => {
-      dragRef.current = null;
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
+
+      const final = liveSizeRef.current;
+      if (final && (final.w !== curW || final.h !== curH)) {
+        onResize(final.w, final.h);
+      }
+      liveSizeRef.current = null;
+      setLiveSize(null);
     };
 
-    document.body.style.cursor = handle.length === 1
-      ? (handle === 'l' || handle === 'r' ? 'ew-resize' : 'ns-resize')
-      : (handle === 'tl' || handle === 'br' ? 'nwse-resize' : 'nesw-resize');
-    document.body.style.userSelect = 'none';
     document.addEventListener('mousemove', onMouseMove);
     document.addEventListener('mouseup', onMouseUp);
-  }, [widget.w, widget.h, cols, onResize]);
+  }, [cols, wSpan, hSpan, onResize]);
 
-  // Handle positions: 8 points (4 corners + 4 edges)
-  const handles = isSelected ? [
-    { id: 'tl', style: { top: -4, left: -4, cursor: 'nwse-resize' } },
-    { id: 't',  style: { top: -4, left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' } },
-    { id: 'tr', style: { top: -4, right: -4, cursor: 'nesw-resize' } },
-    { id: 'r',  style: { top: '50%', right: -4, transform: 'translateY(-50%)', cursor: 'ew-resize' } },
-    { id: 'br', style: { bottom: -4, right: -4, cursor: 'nwse-resize' } },
-    { id: 'b',  style: { bottom: -4, left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' } },
-    { id: 'bl', style: { bottom: -4, left: -4, cursor: 'nesw-resize' } },
-    { id: 'l',  style: { top: '50%', left: -4, transform: 'translateY(-50%)', cursor: 'ew-resize' } },
-  ] : [];
+  // Effective spans (live during drag, committed otherwise)
+  const effectiveW = liveSize?.w ?? wSpan;
+  const effectiveH = liveSize?.h ?? hSpan;
 
   return (
     <div
       ref={slotRef}
       className={`${styles.widgetSlot} ${isSelected ? styles.widgetSlotSelected : ''}`}
-      style={{ gridColumn: `span ${Math.min(widget.w, cols)}`, gridRow: `span ${widget.h || 1}` }}
+      style={{
+        gridColumn: `span ${Math.min(effectiveW, cols)}`,
+        gridRow: `span ${effectiveH}`,
+      }}
       onClick={e => { e.stopPropagation(); onSelect(); }}
     >
       {children}
-      {/* Resize handles */}
-      {handles.map(h => (
-        <div
-          key={h.id}
-          onMouseDown={e => handleMouseDown(e, h.id)}
-          style={{
-            position: 'absolute',
-            width: 8, height: 8,
-            borderRadius: '50%',
-            background: '#2d72d2',
-            border: '2px solid var(--ws-bg-elevated)',
-            boxShadow: '0 0 0 1px #2d72d2',
-            zIndex: 10,
-            ...h.style,
-          } as React.CSSProperties}
-        />
-      ))}
+
+      {/* Resize handles — 8 points, only when selected */}
+      {isSelected && (
+        <>
+          {/* Corners */}
+          <ResizeHandle pos="tl" onMouseDown={handleMouseDown} />
+          <ResizeHandle pos="tr" onMouseDown={handleMouseDown} />
+          <ResizeHandle pos="bl" onMouseDown={handleMouseDown} />
+          <ResizeHandle pos="br" onMouseDown={handleMouseDown} />
+          {/* Edges */}
+          <ResizeHandle pos="t" onMouseDown={handleMouseDown} />
+          <ResizeHandle pos="b" onMouseDown={handleMouseDown} />
+          <ResizeHandle pos="l" onMouseDown={handleMouseDown} />
+          <ResizeHandle pos="r" onMouseDown={handleMouseDown} />
+        </>
+      )}
+
+      {/* Size badge during drag */}
+      {liveSize && (
+        <div style={{
+          position: 'absolute', bottom: 6, right: 6,
+          padding: '2px 6px', borderRadius: 4,
+          background: 'rgba(45,114,210,0.9)', color: '#fff',
+          fontSize: 10, fontWeight: 700, fontFamily: "'SF Mono', monospace",
+          zIndex: 11, pointerEvents: 'none',
+        }}>
+          {liveSize.w}×{liveSize.h}
+        </div>
+      )}
     </div>
+  );
+}
+
+// Handle dot component
+function ResizeHandle({ pos, onMouseDown }: { pos: string; onMouseDown: (e: React.MouseEvent, handle: string) => void }) {
+  const cursorMap: Record<string, string> = {
+    tl: 'nwse-resize', t: 'ns-resize', tr: 'nesw-resize',
+    l: 'ew-resize', r: 'ew-resize',
+    bl: 'nesw-resize', b: 'ns-resize', br: 'nwse-resize',
+  };
+  const posStyle: React.CSSProperties = {};
+  if (pos.includes('t')) posStyle.top = -4;
+  if (pos.includes('b')) posStyle.bottom = -4;
+  if (pos.includes('l')) posStyle.left = pos === 'l' ? -4 : -4;
+  if (pos.includes('r')) posStyle.right = pos === 'r' ? -4 : -4;
+  if (pos === 't' || pos === 'b') { posStyle.left = '50%'; posStyle.transform = 'translateX(-50%)'; }
+  if (pos === 'l' || pos === 'r') { posStyle.top = '50%'; posStyle.transform = 'translateY(-50%)'; }
+
+  return (
+    <div
+      onMouseDown={e => onMouseDown(e, pos)}
+      style={{
+        position: 'absolute', width: 8, height: 8,
+        borderRadius: '50%', background: '#2d72d2',
+        border: '2px solid var(--ws-bg-elevated)',
+        boxShadow: '0 0 0 1px #2d72d2',
+        zIndex: 10, cursor: cursorMap[pos],
+        ...posStyle,
+      }}
+    />
   );
 }
 
@@ -901,8 +1127,14 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
       type,
       title: catalog?.label || type,
       config: type === 'kpi' ? { value: '0', delta: '0%', deltaDir: 'up' } : { color: '#2d72d2' },
-      w: type === 'table' || type === 'line' || type === 'area' ? 2 : 1,
-      h: 1,
+      w: ['table', 'point_map', 'choropleth'].includes(type) ? 12
+        : ['line', 'area', 'bar', 'heatmap'].includes(type) ? 6
+        : ['kpi', 'text'].includes(type) ? 3
+        : 4, // pie, donut, scatter, funnel
+      h: ['point_map', 'choropleth'].includes(type) ? 5
+        : ['table'].includes(type) ? 4
+        : ['kpi'].includes(type) ? 2
+        : DEFAULT_WIDGET_H,
     };
     const updated = { ...dash, widgets: [...dash.widgets, newWidget], updatedAt: new Date().toISOString() };
     updateDash(updated);
@@ -1033,22 +1265,22 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     const uid = () => `w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     if (prompt.includes('revenue') || prompt.includes('sales') || prompt.includes('financial')) {
-      generated.push({ id: uid(), type: 'kpi', title: 'Total Revenue', config: { value: '$2.4M', delta: '+12.5%', deltaDir: 'up' }, w: 1, h: 1 });
-      generated.push({ id: uid(), type: 'line', title: 'Revenue Trend', config: { color: '#2d72d2' }, w: 2, h: 1 });
-      generated.push({ id: uid(), type: 'bar', title: 'Revenue by Segment', config: { color: '#238551' }, w: 1, h: 1 });
+      generated.push({ id: uid(), type: 'kpi', title: 'Total Revenue', config: { value: '$2.4M', delta: '+12.5%', deltaDir: 'up' }, w: 1, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'line', title: 'Revenue Trend', config: { color: '#2d72d2' }, w: 2, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'bar', title: 'Revenue by Segment', config: { color: '#238551' }, w: 1, h: DEFAULT_WIDGET_H });
     } else if (prompt.includes('user') || prompt.includes('customer') || prompt.includes('churn')) {
-      generated.push({ id: uid(), type: 'kpi', title: 'Active Users', config: { value: '84,293', delta: '+5.2%', deltaDir: 'up' }, w: 1, h: 1 });
-      generated.push({ id: uid(), type: 'kpi', title: 'Churn Rate', config: { value: '3.1%', delta: '-0.8%', deltaDir: 'down' }, w: 1, h: 1 });
-      generated.push({ id: uid(), type: 'funnel', title: 'User Journey', config: {}, w: 1, h: 1 });
-      generated.push({ id: uid(), type: 'area', title: 'User Growth', config: { color: '#7c3aed' }, w: 2, h: 1 });
+      generated.push({ id: uid(), type: 'kpi', title: 'Active Users', config: { value: '84,293', delta: '+5.2%', deltaDir: 'up' }, w: 1, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'kpi', title: 'Churn Rate', config: { value: '3.1%', delta: '-0.8%', deltaDir: 'down' }, w: 1, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'funnel', title: 'User Journey', config: {}, w: 1, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'area', title: 'User Growth', config: { color: '#7c3aed' }, w: 2, h: DEFAULT_WIDGET_H });
     } else if (prompt.includes('object') || prompt.includes('relationship') || prompt.includes('ontology')) {
-      generated.push({ id: uid(), type: 'donut', title: 'Object Distribution', config: { color: '#2d72d2' }, w: 1, h: 1 });
-      generated.push({ id: uid(), type: 'heatmap', title: 'Relationship Density', config: {}, w: 1, h: 1 });
-      generated.push({ id: uid(), type: 'table', title: 'Object Types Overview', config: {}, w: 2, h: 1 });
+      generated.push({ id: uid(), type: 'donut', title: 'Object Distribution', config: { color: '#2d72d2' }, w: 1, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'heatmap', title: 'Relationship Density', config: {}, w: 1, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'table', title: 'Object Types Overview', config: {}, w: 2, h: DEFAULT_WIDGET_H });
     } else {
-      generated.push({ id: uid(), type: 'kpi', title: 'Primary Metric', config: { value: '1,234', delta: '+8%', deltaDir: 'up' }, w: 1, h: 1 });
-      generated.push({ id: uid(), type: 'bar', title: 'Distribution', config: { color: '#2d72d2' }, w: 1, h: 1 });
-      generated.push({ id: uid(), type: 'line', title: 'Trend Analysis', config: { color: '#238551' }, w: 2, h: 1 });
+      generated.push({ id: uid(), type: 'kpi', title: 'Primary Metric', config: { value: '1,234', delta: '+8%', deltaDir: 'up' }, w: 1, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'bar', title: 'Distribution', config: { color: '#2d72d2' }, w: 1, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'line', title: 'Trend Analysis', config: { color: '#238551' }, w: 2, h: DEFAULT_WIDGET_H });
     }
 
     const updated = { ...dash, widgets: [...dash.widgets, ...generated], updatedAt: new Date().toISOString() };
@@ -1058,15 +1290,8 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   }, [aiPrompt, dash, updateDash]);
 
   // ── Layout ──
-  const getLayoutCols = (layout: string) => {
-    switch (layout) {
-      case '3col': return 3;
-      case '1col': return 1;
-      default: return 2;
-    }
-  };
-
-  const cols = getLayoutCols(dash.layout);
+  // Always 12-column grid (industry standard: Grafana, Databricks, Tableau)
+  const cols = 12;
 
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   // RENDER
@@ -1274,90 +1499,18 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
             </div>
 
             {/* Center: Canvas */}
-            <div className={styles.builderCanvas} onClick={() => setSelectedWidgetId(null)}>
-              {dash.widgets.length === 0 ? (
-                <div className={styles.canvasEmpty}>
-                  <div className={styles.canvasEmptyTitle}>Add a visualization or filter to your page</div>
-                  <div className={styles.canvasEmptyDesc}>Select a tool then drag and draw to create your first dashboard widget.</div>
-
-                  {/* Bottom floating toolbar */}
-                  <div className={styles.canvasToolbar}>
-                    <button className={styles.canvasToolBtn} title="Select" style={{ background: 'rgba(45,114,210,.15)' }}>
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><path d="M3 2l3 12 2.5-4.5L13 7z" /></svg>
-                    </button>
-                    <button className={styles.canvasToolBtn} title="Add visualization" onClick={() => setShowWidgetPicker(true)}>
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 14l4-5 3 2 4-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                    </button>
-                    <button className={styles.canvasToolBtn} title="Add text box">
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
-                    </button>
-                    <button className={styles.canvasToolBtn} title="Add filter">
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3h12l-4 5v4l-4 2V8z" /></svg>
-                    </button>
-                    <div className={styles.canvasToolDivider} />
-                    <button className={styles.canvasToolBtn} title="Undo">
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M4 6h6a3 3 0 010 6H8M4 6l3-3M4 6l3 3" /></svg>
-                    </button>
-                    <button className={styles.canvasToolBtn} title="Redo">
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M12 6H6a3 3 0 000 6h2M12 6l-3-3M12 6l-3 3" /></svg>
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className={styles.builderCanvasGrid} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
-                    {dash.widgets.map(widget => (
-                      <WidgetSlotWithHandles
-                        key={widget.id}
-                        widget={widget}
-                        isSelected={selectedWidgetId === widget.id}
-                        cols={cols}
-                        onSelect={() => setSelectedWidgetId(widget.id)}
-                        onResize={(w, h) => updateWidget(widget.id, { w, h })}
-                      >
-                        <div className={styles.widgetHeader}>
-                          <WidgetIcon type={widget.type} size={14} color="var(--ws-text-tertiary)" />
-                          <span className={styles.widgetTitle}>{widget.title}</span>
-                          <button className={styles.widgetHeaderBtn} onClick={e => { e.stopPropagation(); removeWidget(widget.id); }} title="Remove widget">
-                            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 2l8 8M10 2l-8 8" /></svg>
-                          </button>
-                        </div>
-                        <div className={styles.widgetBody}>
-                          <WidgetChart
-                            widget={widget}
-                            dataset={datasets.find(d => d.id === widget.datasetId)}
-                            userId={userId}
-                          />
-                        </div>
-                      </WidgetSlotWithHandles>
-                    ))}
-                    <div className={styles.addWidgetSlot} onClick={e => { e.stopPropagation(); setShowWidgetPicker(true); }}>
-                      <svg className={styles.addWidgetIcon} viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M16 8v16M8 16h16" /></svg>
-                      <span className={styles.addWidgetText}>Add widget</span>
-                    </div>
-                  </div>
-
-                  {/* Bottom floating toolbar */}
-                  <div className={styles.canvasToolbar}>
-                    <button className={styles.canvasToolBtn} title="Select" style={{ background: 'rgba(45,114,210,.15)' }}>
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><path d="M3 2l3 12 2.5-4.5L13 7z" /></svg>
-                    </button>
-                    <button className={styles.canvasToolBtn} title="Add visualization" onClick={() => setShowWidgetPicker(true)}>
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 14l4-5 3 2 4-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                    </button>
-                    <button className={styles.canvasToolBtn} title="Add text box" onClick={() => addWidget('text')}>
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
-                    </button>
-                    <button className={styles.canvasToolBtn} title="Add filter">
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3h12l-4 5v4l-4 2V8z" /></svg>
-                    </button>
-                    <div className={styles.canvasToolDivider} />
-                    <button className={styles.canvasToolBtn} title="Undo"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M4 6h6a3 3 0 010 6H8M4 6l3-3M4 6l3 3" /></svg></button>
-                    <button className={styles.canvasToolBtn} title="Redo"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M12 6H6a3 3 0 000 6h2M12 6l-3-3M12 6l-3 3" /></svg></button>
-                  </div>
-                </>
-              )}
-            </div>
+            <CanvasWithGrid
+              widgets={dash.widgets}
+              datasets={datasets}
+              cols={cols}
+              selectedWidgetId={selectedWidgetId}
+              userId={userId}
+              onSelectWidget={setSelectedWidgetId}
+              onRemoveWidget={removeWidget}
+              onLayoutChange={(nextWidgets: DashboardWidget[]) => updateDash({ ...dash, datasets, attachedSources, widgets: nextWidgets, updatedAt: new Date().toISOString() })}
+              onShowWidgetPicker={() => setShowWidgetPicker(true)}
+              addWidget={addWidget}
+            />
 
             {/* Right: Config panel */}
             {selectedWidget ? (

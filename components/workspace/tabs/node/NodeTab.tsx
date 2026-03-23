@@ -16,6 +16,7 @@ import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { toast } from 'sonner';
 import styles from './node.module.css';
 import GraphEditor from './graph/GraphEditor';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ─────────────────────────────────────────────────────────────────
 // TYPES
@@ -317,12 +318,20 @@ export default function NodeTab() {
   const tabLabel = (tab: HomeTab) => ({ favorites: 'Favorites', promoted: 'Promoted', recents: 'Recents', yours: 'Your graphs' }[tab]);
   const emptyLabel = (tab: HomeTab) => ({ favorites: 'No favorites', promoted: 'No promoted graphs', recents: 'No recent graphs', yours: 'No graphs yet' }[tab]);
 
+  const NerveCenterTopNav = () => (
+    <div className={styles.nerveCenterTopNav}>
+      <span className={styles.nerveCenterTopNavIcon}>{renderIconByName('layout', 20, '#34D399')}</span>
+      <span className={styles.nerveCenterTopNavTitle}>Nerve Center</span>
+    </div>
+  );
+
   // ═══ EDITOR ═══
   if (view === 'editor') {
     if (isLoading && pendingGraphId.current) {
       return (
         <div className={styles.container}>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 12 }}>
+          <NerveCenterTopNav />
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12 }}>
             <div className={styles.spinner} />
             <span style={{ fontSize: 13, color: '#8b949e' }}>Loading graph…</span>
           </div>
@@ -334,7 +343,8 @@ export default function NodeTab() {
     if (!editorGraph) {
       return (
         <div className={styles.container}>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 12, padding: 40 }}>
+          <NerveCenterTopNav />
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, padding: 40 }}>
             <span style={{ fontSize: 14, color: '#8b949e' }}>Graph not found or was deleted.</span>
             <button onClick={() => { setView('home'); setActiveGraph(null); setTempGraph(null); }} style={{ padding: '8px 20px', borderRadius: 8, border: '1px solid #2d72d2', background: 'rgba(45,114,210,0.06)', color: '#2d72d2', fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}>
               ← Back to Node
@@ -363,6 +373,7 @@ export default function NodeTab() {
   if (view === 'explore') {
     return (
       <div className={styles.container}>
+        <NerveCenterTopNav />
         <div className={styles.exploreContainer}>
           <div className={styles.exploreTopBar}>
             <button className={styles.exploreBackBtn} onClick={() => setView('home')}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M10 12L6 8l4-4" /></svg>Homepage</button>
@@ -392,6 +403,7 @@ export default function NodeTab() {
   // ═══ HOME ═══
   return (
     <div className={styles.container}>
+      <NerveCenterTopNav />
       <div className={styles.homeScroll}>
         <div className={styles.homeInner}>
           <div className={styles.homeHeader}><div><h1 className={styles.homeTitle}>Welcome to Graph</h1><p className={styles.homeSubtitle}>Explore your organization&apos;s digital twin</p></div></div>

@@ -36,12 +36,12 @@ interface SearchResult {
 // ═══════════════════════════════════════════════════════════════════
 
 const APPS: Array<{ id: string; name: string; desc: string; color: string; icon: any; navType: TabType }> = [
-  { id: 'nerve-center', name: 'Nerve Center', desc: 'Knowledge graph explorer', color: '#06B6D4', icon: Network, navType: 'graph' },
-  { id: 'canvas', name: 'Canvas', desc: 'Visual workflow builder', color: '#BF5AF2', icon: Layers, navType: 'workflows' },
+  { id: 'nerve-center', name: 'Nerve Center', desc: 'Knowledge graph explorer', color: '#34D399', icon: Network, navType: 'graph' },
+  { id: 'canvas', name: 'Canvas', desc: 'Visual workflow builder', color: '#F59E0B', icon: Layers, navType: 'workflows' },
   { id: 'files', name: 'Files', desc: 'File & folder manager', color: '#4FC3F7', icon: FolderOpen, navType: 'files' },
-  { id: 'model', name: 'Model Manager', desc: 'Ontology model builder', color: '#FF6B6B', icon: Cuboid, navType: 'model' },
+  { id: 'model', name: 'Model Manager', desc: 'Ontology model builder', color: '#E07B39', icon: Cuboid, navType: 'model' },
   { id: 'ai-studio', name: 'AI Studio', desc: 'AI assistants & agents', color: '#FF2D92', icon: Brain, navType: 'ai-studio' },
-  { id: 'integrations', name: 'Data Connection', desc: 'Connected services', color: '#FF9500', icon: Plug, navType: 'integrations' },
+  { id: 'integrations', name: 'Data Connection', desc: 'Connected services', color: '#2D8659', icon: Plug, navType: 'integrations' },
 ];
 
 // ═══════════════════════════════════════════════════════════════════

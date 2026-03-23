@@ -20,6 +20,33 @@
   color: var(--ws-text);
 }
 
+/* ── Canvas persistent top nav ── */
+
+.canvasTopNav {
+  display: flex;
+  align-items: center;
+  padding: 0 24px;
+  height: 48px;
+  border-bottom: 1px solid var(--ws-border, rgba(255,255,255,0.07));
+  background: var(--ws-bg);
+  flex-shrink: 0;
+  gap: 10px;
+}
+
+.canvasTopNavIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.canvasTopNavTitle {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ws-text);
+}
+
 /* ── Shared utilities ── */
 
 .center {
