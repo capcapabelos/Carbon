@@ -521,12 +521,12 @@ export default function ObjectTypeMapView({
   // ═════════════════════════════════════════════════════════════════
 
   if (loading) {
-    return <div className={styles.mapFullContainer} style={{ background: '#f6f8fa', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#656d76', fontSize: 13 }}>Loading map data…</div>;
+    return <div className={styles.mapFullContainer} style={{ background: 'var(--ws-bg, #f6f8fa)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ws-text-secondary, #656d76)', fontSize: 13 }}>Loading map data…</div>;
   }
 
   if (entities.length === 0) {
     return (
-      <div className={styles.mapFullContainer} style={{ background: '#f6f8fa' }}>
+      <div className={styles.mapFullContainer} style={{ background: 'var(--ws-bg, #f6f8fa)' }}>
         <div className={styles.emptyState}>
           <svg className={styles.emptyStateIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
             <circle cx="12" cy="10" r="3" /><path d="M12 2a8 8 0 018 8c0 5.4-8 12-8 12S4 15.4 4 10a8 8 0 018-8z" />
@@ -539,7 +539,7 @@ export default function ObjectTypeMapView({
   }
 
   return (
-    <div className={styles.mapFullContainer} style={{ background: '#bdd5ea' }}>
+    <div className={styles.mapFullContainer} style={{ background: 'var(--ws-bg, #bdd5ea)' }}>
       <MapGL
         ref={mapRef}
         initialViewState={{ latitude: entities.length === 1 ? entities[0].lat : 20, longitude: entities.length === 1 ? entities[0].lng : 0, zoom: entities.length === 1 ? 6 : 2 }}

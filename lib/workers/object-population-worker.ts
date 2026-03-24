@@ -142,6 +142,7 @@ interface ObjectTypeSchema {
   pluralName: string;
   description: string;
   color: string;
+  icon?: string;
   properties: PropertyDef[];
   linkTypes: LinkTypeDef[];
 }
@@ -617,7 +618,7 @@ async function processPopulateJob(job: Job<PopulationJobData>): Promise<Populati
 
 async function loadObjectTypeSchema(objectTypeId: string, userId: string): Promise<ObjectTypeSchema> {
   const { rows: typeRows } = await workerDb.query(
-    `SELECT id, name, plural_name, description, color
+    `SELECT id, name, plural_name, description, color, icon
      FROM object_types WHERE id = $1 AND user_id = $2`,
     [objectTypeId, userId],
   );
@@ -644,7 +645,7 @@ async function loadObjectTypeSchema(objectTypeId: string, userId: string): Promi
 
   return {
     id: ot.id, name: ot.name, pluralName: ot.plural_name || ot.name + 's',
-    description: ot.description || '', color: ot.color || '#2d72d2',
+    description: ot.description || '', color: ot.color || '#2d72d2', icon: ot.icon || 'cube',
     properties: propRows.map((p: any) => ({
       id: p.id, columnName: p.column_name, displayName: p.display_name,
       dataType: p.data_type, role: p.role,
@@ -1376,7 +1377,7 @@ async function saveToProjectFiles(
           obj.name || 'Unnamed object', 'object', obj.id,
           JSON.stringify({
             objectId: obj.id, objectTypeId,
-            objectTypeName: schema.name, color: schema.color || '#2d72d2',
+            objectTypeName: schema.name, icon: schema.icon || 'cube', color: schema.color || '#2d72d2',
             extractionId,
           }),
         );

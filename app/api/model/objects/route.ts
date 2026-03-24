@@ -54,15 +54,16 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ object: obj });
     }
 
-    if (!objectTypeId) return NextResponse.json({ error: 'objectTypeId required' }, { status: 400 });
+    if (!objectTypeId && !search.trim()) return NextResponse.json({ error: 'objectTypeId or search required' }, { status: 400 });
 
     let query = supabaseAdmin
       .from('objects').select('*', { count: 'exact' })
-      .eq('object_type_id', objectTypeId).eq('user_id', userId)
+      .eq('user_id', userId)
       .neq('status', 'archived')
       .order('name', { ascending: true })
       .range(offset, offset + limit - 1);
 
+    if (objectTypeId) query = query.eq('object_type_id', objectTypeId);
     if (search.trim()) query = query.ilike('name', `%${search.trim()}%`);
 
     const { data, error, count } = await query;
@@ -160,7 +161,7 @@ export async function POST(request: NextRequest) {
 // ============================================================================
 
 async function handleBulkCreate(body: any) {
-  const { objectTypeId, userId, datasetId, nameColumn, createdBy, saveLocation } = body;
+  const { objectTypeId, userId, datasetId, nameColumn, excludedColumns, createdBy, saveLocation } = body;
 
   if (!datasetId) return NextResponse.json({ error: 'datasetId required for bulk mode' }, { status: 400 });
   if (!nameColumn) return NextResponse.json({ error: 'nameColumn required for bulk mode' }, { status: 400 });
@@ -169,7 +170,7 @@ async function handleBulkCreate(body: any) {
   if (!resolvedDatasetId) return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
 
   const { data: objectType } = await supabaseAdmin
-    .from('object_types').select('name, color').eq('id', objectTypeId).single();
+    .from('object_types').select('name, color, icon').eq('id', objectTypeId).single();
 
   const { data: rows, error: rowsErr } = await supabaseAdmin
     .from('dataset_rows').select('data')
@@ -185,15 +186,82 @@ async function handleBulkCreate(body: any) {
     return NextResponse.json({ error: 'Dataset has no rows' }, { status: 400 });
   }
 
+  // Create output folder in project_files if saveLocation provided
   let outputFolderId: string | null = null;
-  // NOTE: Lines 180-220 from original (outputFolder creation, row iteration setup)
-  // are preserved as-is but omitted here for brevity — copy from v3.3.
+  if (saveLocation?.projectId && saveLocation?.folderName) {
+    const { data: folder } = await supabaseAdmin.from('project_files').insert({
+      project_id: saveLocation.projectId, user_id: userId,
+      parent_id: saveLocation.folderId || null,
+      name: saveLocation.folderName, type: 'folder', url: '', source_id: '',
+      metadata: { autoCreated: true, objectTypeId },
+    }).select('id').single();
+    if (folder) outputFolderId = folder.id;
+  }
 
+  const excludedSet = new Set<string>(excludedColumns || []);
   const created: any[] = [];
   const errors: string[] = [];
   const skipped: string[] = [];
 
-  // ... (row iteration loop — identical to v3.3)
+  for (const row of rows) {
+    const data = row.data as Record<string, any>;
+    if (!data) continue;
+
+    const rawName = data[nameColumn];
+    const name = rawName != null ? String(rawName).trim() : '';
+    if (!name) {
+      const fallback = findFallbackName(data, nameColumn);
+      if (!fallback) { skipped.push(`Row missing "${nameColumn}"`); continue; }
+    }
+    const finalName = name || findFallbackName(data, nameColumn) || '';
+    if (!finalName) { skipped.push(`Row missing name`); continue; }
+
+    const primaryKey = generatePrimaryKey(finalName);
+    if (!primaryKey) { skipped.push(`Could not generate key for "${finalName}"`); continue; }
+
+    // Build properties: all columns except excluded ones
+    const properties: Record<string, any> = {};
+    for (const [key, val] of Object.entries(data)) {
+      if (!excludedSet.has(key)) properties[key] = val;
+    }
+
+    const { data: obj, error } = await supabaseAdmin
+      .from('objects')
+      .upsert({
+        object_type_id: objectTypeId, user_id: userId,
+        name: finalName, primary_key: primaryKey,
+        properties, source_dataset_ids: [resolvedDatasetId],
+        confidence: 1.0, status: 'active',
+        created_by: createdBy || 'manual-bulk',
+      }, { onConflict: 'object_type_id,user_id,primary_key' })
+      .select().single();
+
+    if (error) errors.push(`Failed "${finalName}": ${error.message}`);
+    else created.push(obj);
+  }
+
+  // Save objects to project_files if we have a folder
+  const targetProjectId = saveLocation?.projectId;
+  if (targetProjectId && created.length > 0) {
+    const parentId = outputFolderId || saveLocation?.folderId || null;
+    const batchSize = 100;
+    for (let i = 0; i < created.length; i += batchSize) {
+      const chunk = created.slice(i, i + batchSize);
+      await supabaseAdmin.from('project_files').insert(
+        chunk.map((obj: any) => ({
+          project_id: targetProjectId, user_id: userId,
+          parent_id: parentId, name: obj.name, type: 'object',
+          url: '', source_id: obj.id,
+          metadata: {
+            objectId: obj.id, objectTypeId,
+            objectTypeName: objectType?.name || '',
+            icon: objectType?.icon || 'cube',
+            color: objectType?.color || '#2d72d2',
+          },
+        }))
+      );
+    }
+  }
 
   await updateObjectCount(objectTypeId);
 

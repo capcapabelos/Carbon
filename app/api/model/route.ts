@@ -163,7 +163,7 @@ async function createDefaultActions(objectTypeId: string) {
 }
 
 async function handleCreateObjectType(body: any) {
-  const { userId, projectId, name, pluralName, description, color, sourceId, sourceService, datasetId, datasetName, primaryKeyColumn, titleColumn, properties, actions, saveLocation } = body;
+  const { userId, projectId, name, pluralName, description, color, icon, sourceId, sourceService, datasetId, datasetName, primaryKeyColumn, titleColumn, properties, actions, saveLocation } = body;
   if (!name?.trim()) return NextResponse.json({ error: 'name required' }, { status: 400 });
 
   const resolvedDatasetId = await resolveDatasetId(datasetId);
@@ -171,7 +171,7 @@ async function handleCreateObjectType(body: any) {
   const { data: objectType, error: otErr } = await supabaseAdmin.from('object_types').insert({
     user_id: userId, project_id: projectId || saveLocation?.projectId || null,
     name: name.trim(), plural_name: pluralName || `${name.trim()}s`,
-    description: description || '', color: color || '#2d72d2',
+    description: description || '', icon: icon || 'cube', color: color || '#2d72d2',
     source_id: sourceId || null, source_service: sourceService || null,
     dataset_id: resolvedDatasetId, dataset_name: datasetName || null,
     primary_key_column: primaryKeyColumn || null, title_column: titleColumn || null,
@@ -202,7 +202,7 @@ async function handleCreateObjectType(body: any) {
     await supabaseAdmin.from('project_files').insert({
       project_id: body.saveLocation.projectId, user_id: userId, parent_id: body.saveLocation.folderId || null,
       name: name.trim(), type: 'object_type', url: '', source_id: objectType.id,
-      metadata: { object_type_id: objectType.id, objectTypeId: objectType.id, color: color || '#2d72d2', sourceService, datasetName },
+      metadata: { object_type_id: objectType.id, objectTypeId: objectType.id, icon: icon || 'cube', color: color || '#2d72d2', sourceService, datasetName },
     });
   }
 
@@ -261,7 +261,7 @@ async function handleBatchCreate(body: any) {
       const { error: pfError } = await supabaseAdmin.from('project_files').insert({
         project_id: saveLocation.projectId, user_id: userId, parent_id: folderId, name: ot.name,
         type: 'object_type', url: '', source_id: created.id,
-        metadata: { object_type_id: created.id, objectTypeId: created.id, color: ot.color || '#2d72d2', sourceService: ot.sourceService, datasetName: ot.datasetName },
+        metadata: { object_type_id: created.id, objectTypeId: created.id, icon: ot.icon || 'cube', color: ot.color || '#2d72d2', sourceService: ot.sourceService, datasetName: ot.datasetName },
       });
       if (pfError) errors.push(`Failed to store "${ot.name}" in project: ${pfError.message}`);
     }
@@ -392,9 +392,13 @@ export async function PUT(request: NextRequest) {
     }
 
     if (!updates) return NextResponse.json({ error: 'updates required' }, { status: 400 });
-    const allowed = ['name', 'plural_name', 'description', 'color', 'icon', 'primary_key_column', 'title_column', 'status'];
+    const allowed = ['name', 'plural_name', 'description', 'color', 'icon', 'primary_key_column', 'title_column', 'status', 'dataset_id', 'dataset_name', 'source_service'];
     const safe: Record<string, any> = {};
     for (const k of allowed) { if (updates[k] !== undefined) safe[k] = updates[k]; }
+    // Resolve dataset_id if provided (may be a project_file ID)
+    if (safe.dataset_id) {
+      safe.dataset_id = await resolveDatasetId(safe.dataset_id);
+    }
     safe.updated_at = new Date().toISOString();
     const { data, error } = await supabaseAdmin.from('object_types').update(safe).eq('id', id).eq('user_id', userId).select().single();
     if (error) throw error;
@@ -407,6 +411,38 @@ export async function PUT(request: NextRequest) {
     incrementalObjectTypeUpsert(userId, id).catch(err => {
       console.error('[Model API] PUT ObjectType incremental sync failed (non-blocking):', err.message);
     });
+
+    // Sync icon/color/name to project_files metadata for object_type and child objects (fire-and-forget)
+    if (updates.icon !== undefined || updates.color !== undefined || updates.name !== undefined) {
+      const metaPatch: Record<string, any> = {};
+      if (updates.icon !== undefined) metaPatch.icon = updates.icon;
+      if (updates.color !== undefined) metaPatch.color = updates.color;
+
+      (async () => {
+        try {
+          // Update object_type entries
+          const { data: otFiles } = await supabaseAdmin
+            .from('project_files').select('id, metadata')
+            .eq('user_id', userId).eq('type', 'object_type')
+            .filter('metadata->>objectTypeId', 'eq', id);
+          for (const f of (otFiles || [])) {
+            const up: Record<string, any> = { metadata: { ...(f.metadata || {}), ...metaPatch } };
+            if (updates.name) up.name = updates.name;
+            await supabaseAdmin.from('project_files').update(up).eq('id', f.id);
+          }
+          // Update child object entries
+          const { data: objFiles } = await supabaseAdmin
+            .from('project_files').select('id, metadata')
+            .eq('user_id', userId).eq('type', 'object')
+            .filter('metadata->>objectTypeId', 'eq', id);
+          for (const f of (objFiles || [])) {
+            await supabaseAdmin.from('project_files').update({ metadata: { ...(f.metadata || {}), ...metaPatch } }).eq('id', f.id);
+          }
+        } catch (err: any) {
+          console.error('[Model API] PUT project_files metadata sync error (non-blocking):', err.message);
+        }
+      })();
+    }
 
     return NextResponse.json({ objectType: data });
 

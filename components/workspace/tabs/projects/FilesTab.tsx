@@ -19,6 +19,7 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { useUser } from '@clerk/nextjs';
 import { useWorkspace } from '../../WorkspaceShell';
 import styles from './projects.module.css';
@@ -34,7 +35,9 @@ type FilterTab = 'recents' | 'favorites' | 'all';
 
 interface GlobalSearchResult {
   id: string; name: string; type: string; projectId?: string;
-  parentId?: string | null; path: string; updatedAt: string;
+  parentId?: string | null; sourceId?: string | null;
+  metadata?: Record<string, any> | null;
+  path: string; updatedAt: string;
 }
 
 // ============================================================================
@@ -67,17 +70,24 @@ function restoreFilesTabNav(): FilesTabNavState | null {
 // ICON
 // ============================================================================
 
-function SearchTypeIcon({ type }: { type: string }) {
-  const base = { width: 20, height: 20, flexShrink: 0 as const };
-  switch (type) {
-    case 'project': return <svg style={base} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="3" width="14" height="14" rx="2" /><path d="M3 7h14" /></svg>;
-    case 'folder': return <svg style={{ ...base, color: '#d4a82a' }} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
-    case 'dataset': return renderDatasetIcon(base.width);
-    case 'object_type': return <svg style={{ ...base, color: '#2d72d2' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /><path d="M2.5 5.75L9 9.5l6.5-3.75" /><path d="M9 16V9.5" /></svg>;
-    case 'page': return <svg style={{ ...base, color: '#7c3aed' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>;
-    case 'file': return <svg style={{ ...base, color: '#0d8050' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /></svg>;
-    default: return <svg style={base} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M6 6h6M6 9h6M6 12h3" /></svg>;
+const SEARCH_ICONS: Record<string, { bp: string; color: string }> = {
+  project: { bp: 'projects', color: '#E8A838' },
+  folder: { bp: 'folder-open', color: '#E8A838' },
+  dataset: { bp: 'th', color: '#2D8659' },
+  object_type: { bp: 'cube', color: '#E07B39' },
+  page: { bp: 'document', color: '#FBBF24' },
+  file: { bp: 'document', color: '#78909C' },
+  graph: { bp: 'layout', color: '#34D399' },
+  workflow: { bp: 'flow-branch', color: '#F59E0B' },
+  dashboard: { bp: 'page-layout', color: '#2d72d2' },
+};
+
+function SearchTypeIcon({ type, metadata }: { type: string; metadata?: Record<string, any> | null }) {
+  if ((type === 'object_type' || type === 'object') && metadata?.icon) {
+    return <>{renderIconByName(metadata.icon, 20, metadata.color || '#E07B39')}</>;
   }
+  const cfg = SEARCH_ICONS[type] || { bp: 'document', color: '#78909C' };
+  return <>{renderIconByName(cfg.bp, 20, cfg.color)}</>;
 }
 
 // ============================================================================
@@ -87,7 +97,7 @@ function SearchTypeIcon({ type }: { type: string }) {
 export default function FilesTab() {
   const { user, isLoaded } = useUser();
   const userId = user?.id || '';
-  const { trackRecent, currentView } = useWorkspace();
+  const { trackRecent, currentView, navigateTo } = useWorkspace();
 
   // Restore session
   const savedNav = useRef(restoreFilesTabNav());
@@ -106,7 +116,6 @@ export default function FilesTab() {
   const [initialFolderId, setInitialFolderId] = useState<string | null>(
     hasDeepState ? null : (savedNav.current?.initialFolderId || null)
   );
-  const [initialPreviewFileId, setInitialPreviewFileId] = useState<string | null>(null);
 
   // We need to restore selectedProject after projects load
   const pendingProjectId = useRef<string | null>(
@@ -191,6 +200,17 @@ export default function FilesTab() {
     pendingProjectId.current = null; // consumed
   }, [isLoading, projects]);
 
+  // ── Reset deep-nav guard when a NEW deepState arrives (e.g. from Recents) ──
+  const lastDeepKey = useRef<string | null>(null);
+  useEffect(() => {
+    const ds = (currentView as any)?.deepState as Record<string, any> | undefined;
+    const key = ds ? `${ds.projectId}:${ds.previewFileId || ds.folderId || ds.fileId || ''}` : null;
+    if (key && key !== lastDeepKey.current) {
+      deepNavConsumed.current = false;
+      lastDeepKey.current = key;
+    }
+  }, [currentView]);
+
   // ── Deep navigation from WorkspaceShell ──
   useEffect(() => {
     if (deepNavConsumed.current || isLoading || projects.length === 0) return;
@@ -199,8 +219,8 @@ export default function FilesTab() {
     const targetProject = projects.find(p => p.id === ds.projectId);
     if (targetProject) {
       if (ds.parentId) setInitialFolderId(ds.parentId);
+      else if (ds.folderId) setInitialFolderId(ds.folderId);
       else if (ds.fileId) setInitialFolderId(ds.fileId);
-      if (ds.previewFileId) setInitialPreviewFileId(ds.previewFileId);
       selectProject(targetProject);
       deepNavConsumed.current = true;
     }
@@ -285,8 +305,7 @@ export default function FilesTab() {
         project={selectedProject}
         userId={userId}
         initialFolderId={initialFolderId}
-        initialPreviewFileId={initialPreviewFileId}
-        onBack={() => { handleBack(); setInitialPreviewFileId(null); fetchProjects(); }}
+        onBack={() => { handleBack(); fetchProjects(); }}
         onRefresh={() => {
           fetch(`/api/projects?userId=${userId}&projectId=${selectedProject.id}`)
             .then(r => r.json()).then(data => { if (data.project) setSelectedProject(data.project); }).catch(() => {});
@@ -304,7 +323,7 @@ export default function FilesTab() {
         </svg>
         {([
           { id: 'catalog' as TopTab, label: 'Data Catalog', icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="6" /><path d="M6 8l1.5 1.5L10 7" /></svg> },
-          { id: 'projects' as TopTab, label: 'Projects', icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3.5A1.5 1.5 0 013.5 2H6l1.5 1.5H12.5A1.5 1.5 0 0114 5v7.5A1.5 1.5 0 0112.5 14h-9A1.5 1.5 0 012 12.5V3.5z" /></svg> },
+          { id: 'projects' as TopTab, label: 'Projects', icon: renderIconByName('projects', 14, 'currentColor') },
           { id: 'your-files' as TopTab, label: 'Your files', icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="5" r="3" /><path d="M3 14c0-2.8 2.2-5 5-5s5 2.2 5 5" /></svg> },
           { id: 'shared' as TopTab, label: 'Shared with you', icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="5" cy="5" r="2.5" /><circle cx="11" cy="5" r="2.5" /><path d="M1 14c0-2.2 1.8-4 4-4s4 1.8 4 4M7 14c0-2.2 1.8-4 4-4s4 1.8 4 4" /></svg> },
         ]).map(tab => (
@@ -354,6 +373,39 @@ export default function FilesTab() {
                     ) : (
                       globalResults.map(item => (
                         <div key={`${item.type}-${item.id}`} className={styles.searchDropdownItem} onClick={() => {
+                          setShowSearchDropdown(false); setSearchQuery('');
+                          const meta = item.metadata;
+
+                          if (item.type === 'dataset') {
+                            navigateTo({ type: 'datasets', label: item.name, deepState: { fileId: item.id, projectId: item.projectId } });
+                            return;
+                          }
+                          if (item.type === 'object_type') {
+                            const otId = item.sourceId || meta?.objectTypeId || meta?.object_type_id;
+                            if (otId) { navigateTo({ type: 'model', label: item.name, deepState: { objectTypeId: otId } }); return; }
+                          }
+                          if (item.type === 'object') {
+                            const otId = meta?.objectTypeId || meta?.object_type_id;
+                            const objId = item.sourceId || meta?.objectId;
+                            if (otId && objId) { navigateTo({ type: 'model', label: item.name, deepState: { objectTypeId: otId, objectId: objId, objectName: item.name } }); return; }
+                          }
+                          if (item.type === 'page') {
+                            navigateTo({ type: 'pages', label: item.name, deepState: { fileId: item.id, projectId: item.projectId } });
+                            return;
+                          }
+                          if (item.type === 'graph') {
+                            navigateTo({ type: 'graph', label: item.name, deepState: { fileId: item.id, projectId: item.projectId } });
+                            return;
+                          }
+                          if (item.type === 'workflow') {
+                            navigateTo({ type: 'workflows', label: item.name, deepState: { fileId: item.id, projectId: item.projectId } });
+                            return;
+                          }
+                          if (item.type === 'dashboard') {
+                            navigateTo({ type: 'dashboards', label: item.name, deepState: { fileId: item.id, projectId: item.projectId } });
+                            return;
+                          }
+                          // Default: project or folder navigation
                           let targetFolderId: string | null = null;
                           if (item.type === 'folder') targetFolderId = item.id;
                           else if (item.parentId) targetFolderId = item.parentId;
@@ -364,9 +416,8 @@ export default function FilesTab() {
                             const proj = projects.find(p => p.id === item.projectId);
                             if (proj) { setInitialFolderId(targetFolderId); selectProject(proj); }
                           }
-                          setShowSearchDropdown(false); setSearchQuery('');
                         }}>
-                          <SearchTypeIcon type={item.type} />
+                          <SearchTypeIcon type={item.type} metadata={item.metadata} />
                           <div className={styles.searchDropdownItemInfo}>
                             <div className={styles.searchDropdownItemName}>{item.name}</div>
                             <div className={styles.searchDropdownItemPath}>{item.path}</div>
@@ -433,7 +484,7 @@ export default function FilesTab() {
                 filtered.map(project => (
                   <div key={project.id} className={styles.ptRow} onClick={() => selectProject(project)}>
                     <div className={styles.ptProjectName}>
-                      <svg className={styles.ptProjectIcon} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="3" width="14" height="14" rx="2" /><path d="M3 7h14" /></svg>
+                      <span className={styles.ptProjectIcon}>{renderIconByName('projects', 16, '#E8A838')}</span>
                       <div className={styles.ptProjectInfo}>
                         <span className={styles.ptProjectTitle}>
                           {project.name}
@@ -484,7 +535,7 @@ export default function FilesTab() {
                 myFiles.filter(f => !searchQuery || f.name.toLowerCase().includes(searchQuery.toLowerCase())).map(f => (
                   <div key={f.id} className={styles.ptRow}>
                     <div className={styles.ptProjectName}>
-                      <svg className={styles.ptProjectIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M6 6h6M6 9h6M6 12h3" /></svg>
+                      <span className={styles.ptProjectIcon}>{renderIconByName('projects', 16, '#E8A838')}</span>
                       <div className={styles.ptProjectInfo}><span className={styles.ptProjectTitle}>{f.name}</span></div>
                     </div>
                     <span className={styles.ptCell}>{(f as any).user_projects?.name || '—'}</span>

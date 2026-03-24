@@ -9,12 +9,8 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useUser } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace, type TabType } from './WorkspaceShell';
-import {
-  Search, Network, Brain, Plug, FolderOpen,
-  Cuboid, Layers, FileText,
-} from 'lucide-react';
+import { Search } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
-import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
@@ -29,6 +25,7 @@ interface SearchResult {
   color?: string;
   icon?: string;
   badge?: string;
+  metadata?: Record<string, any> | null;
   nav: { type: TabType; deepState?: Record<string, any> };
 }
 
@@ -36,13 +33,17 @@ interface SearchResult {
 // WORKSPACE APPS (static)
 // ═══════════════════════════════════════════════════════════════════
 
-const APPS: Array<{ id: string; name: string; desc: string; color: string; icon: any; navType: TabType }> = [
-  { id: 'nerve-center', name: 'Nerve Center', desc: 'Knowledge graph explorer', color: '#34D399', icon: Network, navType: 'graph' },
-  { id: 'canvas', name: 'Canvas', desc: 'Visual workflow builder', color: '#F59E0B', icon: Layers, navType: 'workflows' },
-  { id: 'files', name: 'Files', desc: 'File & folder manager', color: '#4FC3F7', icon: FolderOpen, navType: 'files' },
-  { id: 'model', name: 'Model Manager', desc: 'Ontology model builder', color: '#E07B39', icon: Cuboid, navType: 'model' },
-  { id: 'ai-studio', name: 'AI Studio', desc: 'AI assistants & agents', color: '#FF2D92', icon: Brain, navType: 'ai-studio' },
-  { id: 'integrations', name: 'Data Connection', desc: 'Connected services', color: '#2D8659', icon: Plug, navType: 'integrations' },
+const APPS: Array<{ id: string; name: string; desc: string; color: string; bpIcon: string; navType: TabType }> = [
+  { id: 'files',        name: 'Files',           desc: 'File & folder manager',                                                          color: '#4FC3F7', bpIcon: 'folder-open',  navType: 'files' },
+  { id: 'model',        name: 'Model Manager',   desc: 'Define and manage ontology object types, link types, and data models.',           color: '#E07B39', bpIcon: 'cube',          navType: 'model' },
+  { id: 'nerve-center', name: 'Nerve Center',    desc: 'Visualize and analyze complex relationships between objects and systems.',        color: '#34D399', bpIcon: 'layout',        navType: 'graph' },
+  { id: 'twin',         name: 'Twin Graph',      desc: 'Build and interact with a digital twin of your real-world operations.',           color: '#EF4444', bpIcon: 'graph',         navType: 'twin' },
+  { id: 'canvas',       name: 'Canvas',          desc: 'Design and orchestrate automated workflows with a visual editor.',               color: '#F59E0B', bpIcon: 'flow-branch',   navType: 'workflows' },
+  { id: 'dashboards',   name: 'Dashboards',      desc: 'Visualize, analyze, and build interactive dashboards from object and time series data.', color: '#2d72d2', bpIcon: 'page-layout', navType: 'dashboards' },
+  { id: 'integrations', name: 'Data Connection', desc: 'Connect to external data sources and configure live sync integrations.',          color: '#2D8659', bpIcon: 'database',      navType: 'integrations' },
+  { id: 'studio',       name: 'Training Studio', desc: 'Train, fine-tune, and evaluate machine learning models.',                        color: '#8B5CF6', bpIcon: 'layers',        navType: 'studio' },
+  { id: 'pages',        name: 'Pages',           desc: 'Create rich-text documents, embed charts and data widgets, and generate reports.', color: '#FBBF24', bpIcon: 'document',     navType: 'pages' },
+  { id: 'datasets',     name: 'Datasets',        desc: 'Browse, inspect, filter, and iterate on all your datasets.',                     color: '#2D8659', bpIcon: 'th',            navType: 'datasets' },
 ];
 
 // ═══════════════════════════════════════════════════════════════════
@@ -125,7 +126,11 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
             items.push({ id: `obj-${o.id}`, category: 'object', name: o.name, subtitle: o.objectTypeName, color: o.objectTypeColor, icon: o.objectTypeIcon || o.icon || 'cube', badge: 'Objects', nav: { type: 'model', deepState: { objectTypeId: o.objectTypeId, objectId: o.id, objectName: o.name } } });
           }
           for (const f of (data.files || [])) {
-            items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'Files', nav: { type: 'files', deepState: { projectId: f.projectId, fileId: f.id, fileName: f.name, parentId: f.parentId } } });
+            if (f.type === 'dataset') {
+              items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'Datasets', metadata: f.metadata, nav: { type: 'datasets', deepState: { fileId: f.id, projectId: f.projectId } } });
+            } else {
+              items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'Files', metadata: f.metadata, nav: { type: 'files', deepState: { projectId: f.projectId, fileId: f.id, fileName: f.name, parentId: f.parentId } } });
+            }
           }
         }
       } catch (err) { console.error('[GlobalSearch]', err); }
@@ -171,11 +176,7 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
     return Array.from(map.entries());
   }, [results]);
 
-  const fileIcon = (type?: string) => {
-    if (type === 'folder') return FolderOpen;
-    if (type === 'dataset') return FileText; // placeholder — overridden in render
-    return FileText;
-  };
+  const isFileType = (type?: string) => !!type;
 
   if (!open) return null;
 
@@ -277,8 +278,8 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
               {items.map(item => {
                 const idx = flatIdx++;
                 const isActive = idx === activeIdx;
-                const AppIcon = item.category === 'app' ? (APPS.find(a => item.id === `app-${a.id}`)?.icon || Layers) : null;
-                const FIcon = item.category === 'file' ? fileIcon(item.path) : null;
+                const appDef = item.category === 'app' ? APPS.find(a => item.id === `app-${a.id}`) : null;
+                const isFile = item.category === 'file' && isFileType(item.path);
 
                 return (
                   <button
@@ -294,30 +295,45 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
                       transition: 'background 0.06s',
                     }}
                   >
-                    {item.category === 'app' && AppIcon && (
+                    {item.category === 'app' && appDef && (
                       <div style={{ width: 28, height: 28, borderRadius: 7, background: `${item.color}15`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <AppIcon size={14} style={{ color: item.color }} />
+                        {renderIconByName(appDef.bpIcon, 14, item.color || '#8E8E93')}
                       </div>
                     )}
-                    {item.category === 'objectType' && (
-                      <div style={{ width: 28, height: 28, borderRadius: 7, background: item.color, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        {renderIconByName(item.icon || 'cube', 12, 'white')}
+                    {(item.category === 'objectType' || item.category === 'object') && (
+                      <div style={{ width: 28, height: 28, borderRadius: 7, background: (item.color || '#E07B39') + '14', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        {renderIconByName(item.icon || 'cube', 14, item.color || '#E07B39')}
                       </div>
                     )}
-                    {item.category === 'object' && (
-                      <div style={{ width: 28, height: 28, borderRadius: 7, background: `${item.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        {renderIconByName(item.icon || 'cube', 12, item.color || '#2d72d2')}
-                      </div>
-                    )}
-                    {item.category === 'file' && FIcon && (
-                      <div style={{ width: 28, height: 28, borderRadius: 7, background: t.bgSecondary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        {item.path === 'folder'
-                          ? <FolderOpen size={14} style={{ color: '#E8A838' }} />
-                          : item.path === 'dataset'
-                            ? renderDatasetIcon(13)
-                            : <FIcon size={13} style={{ color: t.textSecondary }} />}
-                      </div>
-                    )}
+                    {isFile && (() => {
+                      const fileType = item.path || '';
+                      const meta = item.metadata;
+                      // Object types and objects use their real icon + color from metadata
+                      if ((fileType === 'object_type' || fileType === 'object') && meta?.icon) {
+                        const c = meta.color || '#E07B39';
+                        return (
+                          <div style={{ width: 28, height: 28, borderRadius: 7, background: c + '14', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                            {renderIconByName(meta.icon, 14, c)}
+                          </div>
+                        );
+                      }
+                      const fIcons: Record<string, { bp: string; color: string }> = {
+                        folder: { bp: 'folder-open', color: '#E8A838' },
+                        dataset: { bp: 'th', color: '#2D8659' },
+                        page: { bp: 'document', color: '#FBBF24' },
+                        graph: { bp: 'layout', color: '#34D399' },
+                        workflow: { bp: 'flow-branch', color: '#F59E0B' },
+                        dashboard: { bp: 'page-layout', color: '#2d72d2' },
+                        object_type: { bp: 'cube', color: '#E07B39' },
+                        object: { bp: 'symbol-circle', color: '#06B6D4' },
+                      };
+                      const fc = fIcons[fileType] || { bp: 'document', color: '#78909C' };
+                      return (
+                        <div style={{ width: 28, height: 28, borderRadius: 7, background: t.bgSecondary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          {renderIconByName(fc.bp, 13, fc.color)}
+                        </div>
+                      );
+                    })()}
 
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 13, fontWeight: 500, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

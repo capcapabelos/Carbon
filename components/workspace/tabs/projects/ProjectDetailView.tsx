@@ -24,10 +24,10 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useWorkspace } from '../../WorkspaceShell';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import styles from './projects.module.css';
 import NewDropdown from './NewDropdown';
 import FileContextMenu from './FileContextMenu';
-import DatasetPreviewView from './DatasetPreviewView';
 import type { ContextAction, ContextMenuFile } from './FileContextMenu';
 import type { NewItemAction } from './NewDropdown';
 
@@ -78,8 +78,6 @@ interface ProjectDetailViewProps {
   project: Project;
   userId: string;
   initialFolderId?: string | null;
-  /** If set, auto-opens DatasetPreviewView for this file ID on mount */
-  initialPreviewFileId?: string | null;
   onBack: () => void;
   onRefresh: () => void;
 }
@@ -99,31 +97,27 @@ function formatDateShort(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function FileTypeIcon({ type }: { type: string }) {
-  switch (type) {
-    case 'folder':
-      return <svg className={`${styles.pdFileIcon} ${styles.pdFolderIcon}`} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
-    case 'dataset':
-      return renderDatasetIcon(18);
-    case 'page':
-      return <svg className={`${styles.pdFileIcon} ${styles.pdPageIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>;
-    case 'file':
-      return <svg className={`${styles.pdFileIcon} ${styles.pdFileIcon2}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /></svg>;
-    case 'link':
-      return <svg className={`${styles.pdFileIcon} ${styles.pdLinkIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>;
-    case 'object_type':
-      return <svg className={`${styles.pdFileIcon} ${styles.pdObjectTypeIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /><path d="M2.5 5.75L9 9.5l6.5-3.75" /><path d="M9 16V9.5" /></svg>;
-    case 'object':
-      return <svg className={`${styles.pdFileIcon}`} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.4"><circle cx="9" cy="9" r="6" /><circle cx="9" cy="9" r="2" fill="rgba(45,114,210,0.15)" /></svg>;
-    case 'graph':
-      return <svg className={`${styles.pdFileIcon}`} width="18" height="18" viewBox="0 0 20 20" fill="none" strokeWidth="1.3" strokeLinecap="round"><circle cx="6" cy="10" r="2.5" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><circle cx="14" cy="5" r="2.5" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><circle cx="14" cy="15" r="2.5" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><path d="M8.3 8.8L11.7 6.2M8.3 11.2L11.7 13.8" stroke="#2d72d2" /></svg>;
-    case 'workflow':
-      return <svg className={`${styles.pdFileIcon}`} width="18" height="18" viewBox="0 0 18 18" fill="none" strokeWidth="1.3" strokeLinecap="round"><rect x="1.5" y="6" width="4.5" height="4.5" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><rect x="12" y="3" width="4.5" height="4.5" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><rect x="12" y="11" width="4.5" height="4.5" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><path d="M6 8.25h3l2-3h1M6 8.25h3l2 3h1" stroke="#2d72d2" /></svg>;
-    case 'dashboard':
-      return <svg className={`${styles.pdFileIcon}`} width="18" height="18" viewBox="0 0 18 18" fill="none" strokeWidth="1.3"><rect x="2" y="2" width="6" height="5" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><rect x="10" y="2" width="6" height="8" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><rect x="2" y="9" width="6" height="7" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /><rect x="10" y="12" width="6" height="4" rx="1" fill="rgba(45,114,210,0.12)" stroke="#2d72d2" /></svg>;
-    default:
-      return <svg className={`${styles.pdFileIcon} ${styles.pdFileIcon2}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M6 6h6M6 9h6M6 12h3" /></svg>;
+const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
+  folder: { bp: 'folder-open', color: '#E8A838' },
+  dataset: { bp: 'th', color: '#2D8659' },
+  page: { bp: 'document', color: '#FBBF24' },
+  file: { bp: 'document', color: '#78909C' },
+  link: { bp: 'link', color: '#6366f1' },
+  object_type: { bp: 'cube', color: '#E07B39' },
+  object: { bp: 'symbol-circle', color: '#06B6D4' },
+  graph: { bp: 'layout', color: '#34D399' },
+  workflow: { bp: 'flow-branch', color: '#F59E0B' },
+  dashboard: { bp: 'page-layout', color: '#2d72d2' },
+  notebook: { bp: 'manual', color: '#845EF7' },
+};
+
+function FileTypeIcon({ type, metadata }: { type: string; metadata?: Record<string, any> | null }) {
+  // Object types and objects use their real BP icon + color from metadata
+  if ((type === 'object_type' || type === 'object') && metadata?.icon) {
+    return <>{renderIconByName(metadata.icon, 18, metadata.color || '#E07B39')}</>;
   }
+  const cfg = FILE_TYPE_ICONS[type] || { bp: 'document', color: '#78909C' };
+  return <>{renderIconByName(cfg.bp, 18, cfg.color)}</>;
 }
 
 function SidebarIcon({ type }: { type: string }) {
@@ -156,7 +150,7 @@ function isDataFile(name: string): boolean {
 // ============================================================================
 
 export default function ProjectDetailView({
-  project, userId, initialFolderId, initialPreviewFileId, onBack, onRefresh,
+  project, userId, initialFolderId, onBack, onRefresh,
 }: ProjectDetailViewProps) {
   const ws = useWorkspace();
   const { trackRecent } = ws;
@@ -197,8 +191,6 @@ export default function ProjectDetailView({
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: ContextMenuFile } | null>(null);
 
-  // Dataset preview state — when set, DatasetPreviewView takes over the entire view
-  const [previewingFile, setPreviewingFile] = useState<ProjectFile | null>(null);
   const [parsingFileId, setParsingFileId] = useState<string | null>(null);
 
   // Rename state
@@ -305,25 +297,6 @@ export default function ProjectDetailView({
     })();
   }, [initialFolderId, userId, project.id]);
 
-  // ── Auto-open DatasetPreviewView when initialPreviewFileId is set ──
-  const initialPreviewHandled = useRef(false);
-  useEffect(() => {
-    if (!initialPreviewFileId || initialPreviewHandled.current) return;
-    initialPreviewHandled.current = true;
-
-    (async () => {
-      try {
-        // Fetch the file to get full metadata for DatasetPreviewView
-        const resp = await fetch(`/api/projects?userId=${userId}&projectId=${project.id}`);
-        if (!resp.ok) return;
-        const data = await resp.json();
-        const file = (data.files || []).find((f: any) => f.id === initialPreviewFileId);
-        if (file) {
-          setPreviewingFile(file);
-        }
-      } catch {}
-    })();
-  }, [initialPreviewFileId, userId, project.id]);
 
   // Load section data when sidebar changes
   useEffect(() => {
@@ -488,12 +461,14 @@ export default function ProjectDetailView({
   // ── Navigation: open non-folder file types ──
   const handleOpenFile = useCallback(async (file: ProjectFile) => {
     // Helper: track this file as recent
-    const track = (iconType: string, navType: string, deepState?: Record<string, any>) => {
+    const track = (iconType: string, navType: string, deepState?: Record<string, any>, iconName?: string, color?: string) => {
       trackRecent({
         key: `${file.type}:${file.id}`,
         iconType: iconType as any,
+        iconName,
         label: file.name,
         path: filePath(file.name),
+        color,
         nav: { viewType: navType as any, viewLabel: file.name, deepState },
       });
     };
@@ -520,7 +495,7 @@ export default function ProjectDetailView({
       }
       const ds = { objectTypeId };
       ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
-      track('object_type', 'model', ds);
+      track('object_type', 'model', ds, file.metadata?.icon, file.metadata?.color);
       return;
     }
 
@@ -538,7 +513,7 @@ export default function ProjectDetailView({
       }
       const ds = { objectTypeId, objectId, objectName: file.name };
       ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
-      track('object', 'model', ds);
+      track('object', 'model', ds, file.metadata?.icon, file.metadata?.color);
       return;
     }
 
@@ -578,10 +553,12 @@ export default function ProjectDetailView({
       return;
     }
 
-    // ── Dataset → open DatasetPreviewView ──
+    // ── Dataset → open Datasets tab with this dataset selected ──
     if (file.type === 'dataset') {
-      setPreviewingFile(file);
-      track('dataset', 'files', { projectId: project.id, folderId: currentParentId, previewFileId: file.id });
+      const datasetId = file.source_id || file.metadata?.dataset_id;
+      const ds = { selectedDatasetId: datasetId, fileId: file.id, projectId: project.id };
+      ws.navigateTo({ type: 'datasets', label: 'Datasets', deepState: ds });
+      track('dataset', 'datasets', ds);
       return;
     }
 
@@ -604,8 +581,9 @@ export default function ProjectDetailView({
           return;
         }
         await fetchFiles(currentParentId);
-        setPreviewingFile({ ...file, type: 'dataset' });
-        track('dataset', 'files', { projectId: project.id, folderId: currentParentId, previewFileId: file.id });
+        const ds = { fileId: file.id, projectId: project.id };
+        ws.navigateTo({ type: 'datasets', label: 'Datasets', deepState: ds });
+        track('dataset', 'datasets', ds);
       } catch (err) {
         toast.error('Failed to parse file');
       } finally {
@@ -775,19 +753,6 @@ export default function ProjectDetailView({
   // ============================================================================
   // RENDER
   // ============================================================================
-
-  // ── Dataset Preview Mode: DatasetPreviewView takes over the entire view ──
-  if (previewingFile) {
-    return (
-      <DatasetPreviewView
-        file={previewingFile}
-        project={project}
-        userId={userId}
-        folderStack={folderStack}
-        onBack={() => setPreviewingFile(null)}
-      />
-    );
-  }
 
   return (
     <div className={styles.pdContainer}>
@@ -1024,7 +989,7 @@ export default function ProjectDetailView({
                         >
                           <td>
                             <div className={styles.pdFileName}>
-                              <FileTypeIcon type={file.type} />
+                              <FileTypeIcon type={file.type} metadata={file.metadata} />
                               {renamingFileId === file.id ? (
                                 <input
                                   ref={renameInputRef}
@@ -1084,7 +1049,7 @@ export default function ProjectDetailView({
                     <thead><tr><th>Name</th><th>Last updated</th><th>Type</th></tr></thead>
                     <tbody>
                       {sectionFiles.map(f => (
-                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td>{f.type}</td></tr>
+                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td>{f.type}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -1133,7 +1098,7 @@ export default function ProjectDetailView({
                     <thead><tr><th>Name</th><th>Last updated</th><th>Source</th></tr></thead>
                     <tbody>
                       {sectionFiles.map(f => (
-                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td style={{ color: 'var(--ws-text-tertiary)' }}>{f.source_id || '—'}</td></tr>
+                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td style={{ color: 'var(--ws-text-tertiary)' }}>{f.source_id || '—'}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -1188,7 +1153,7 @@ export default function ProjectDetailView({
                     <tbody>
                       {sectionFiles.map(f => (
                         <tr key={f.id}>
-                          <td><div className={styles.pdFileName}><FileTypeIcon type={f.type} />{f.name}</div></td>
+                          <td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} />{f.name}</div></td>
                           <td>{f.type}</td>
                           <td>{f.trashed_at ? formatDateShort(f.trashed_at) : '—'}</td>
                           <td onClick={e => e.stopPropagation()}>

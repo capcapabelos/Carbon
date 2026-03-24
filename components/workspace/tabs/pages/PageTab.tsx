@@ -91,11 +91,11 @@ function PageDocIcon({ size = 18, style }: { size?: number; style?: React.CSSPro
 }
 
 function FolderIcon16() {
-  return <svg width={16} height={16} viewBox="0 0 18 18" fill="#d4a82a" style={{ flexShrink: 0 }}><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
+  return <span style={{ flexShrink: 0 }}>{renderIconByName('folder-open', 16, '#E8A838')}</span>;
 }
 
 function ProjectIcon16() {
-  return <svg width={16} height={16} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0 }}><rect x="3" y="3" width="12" height="12" rx="2" /><path d="M3 7h12" /></svg>;
+  return <span style={{ flexShrink: 0 }}>{renderIconByName('projects', 16, '#E8A838')}</span>;
 }
 
 // ============================================================================

@@ -18,7 +18,11 @@
       "Bash(find /c/storelyAI -name *.sql -o -name *migration* -o -name *schema*)",
       "Bash(grep -r proposed_workflows /c/storelyAI --include=*.ts --include=*.tsx)",
       "Bash(grep -r .add\\\\\\(/c/storelyAI/lib/workers --include=*.ts)",
-      "Bash(grep -r \"emitRealtimeEvent\\\\|subscribeToUser\\\\|stream\" /c/storelyAI/app/api --include=*.ts)"
+      "Bash(grep -r \"emitRealtimeEvent\\\\|subscribeToUser\\\\|stream\" /c/storelyAI/app/api --include=*.ts)",
+      "Bash(grep -r \"fbbf24\\\\|d29922\\\\|warning\" c:/storelyAI/context c:/storelyAI/app --include=*.tsx --include=*.ts --include=*.css)",
+      "Bash(grep -rn \"\\\\-\\\\-ws-warning\\\\|fbbf24\" c:/storelyAI --include=*.tsx --include=*.ts --include=*.css)",
+      "Bash(grep -rn \"fbbf24\\\\|d29922\\\\|E07B39\\\\|d97706\" c:/storelyAI --include=*.tsx --include=*.ts --include=*.css)",
+      "Bash(xxd)"
     ]
   }
 }

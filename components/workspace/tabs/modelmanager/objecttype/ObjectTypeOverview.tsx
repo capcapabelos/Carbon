@@ -7,6 +7,8 @@ import styles from './objecttype.module.css';
 import type { ObjectTypeData, PropertyData, LinkTypeData } from './ObjectTypeView';
 import LinkTypeModal from '../LinkTypeModal';
 import IconColorPicker, { renderIconByName } from './IconColorPicker';
+import { useDarkMode } from '@/context/DarkModeContext';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
 
 // ═══════════════════════════════════════════════════
 // PROPS
@@ -71,8 +73,8 @@ function InlineField({
       width: '100%', padding: '5px 8px', borderRadius: 4,
       border: '1px solid #2d72d2',
       boxShadow: '0 0 0 2px rgba(45,114,210,0.15)',
-      fontSize: 13, color: '#1c2127', fontFamily: 'inherit',
-      outline: 'none', background: '#fff',
+      fontSize: 13, color: 'var(--ws-text, #1c2127)', fontFamily: 'inherit',
+      outline: 'none', background: 'var(--ws-bg-elevated, #fff)',
       resize: multiline ? 'vertical' as const : 'none' as const,
     };
     if (multiline) {
@@ -103,9 +105,9 @@ function InlineField({
         cursor: 'text', padding: '4px 8px', margin: '-4px -8px',
         borderRadius: 4, transition: 'background 0.12s',
         display: 'inline-block', minWidth: 60,
-        color: isEmpty ? '#8a9ba8' : undefined,
+        color: isEmpty ? 'var(--ws-text-tertiary, #8a9ba8)' : undefined,
       }}
-      onMouseEnter={e => { e.currentTarget.style.background = '#f5f7fa'; }}
+      onMouseEnter={e => { e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'; }}
       onMouseLeave={e => { e.currentTarget.style.background = ''; }}
       title="Click to edit"
     >
@@ -125,10 +127,10 @@ function InlineSelect({ value, options, field, onSave }: {
   return (
     <select value={value} onChange={e => onSave(field, e.target.value)}
       style={{
-        padding: '3px 6px', borderRadius: 4, border: '1px solid #dce0e5',
-        fontSize: 12, color: '#1c2127',
+        padding: '3px 6px', borderRadius: 4, border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
+        fontSize: 12, color: 'var(--ws-text, #1c2127)',
         fontFamily: "'SF Mono', 'Menlo', 'Consolas', monospace",
-        background: '#fafbfc', cursor: 'pointer', outline: 'none',
+        background: 'var(--ws-bg, #fafbfc)', cursor: 'pointer', outline: 'none',
       }}>
       <option value="">— none —</option>
       {options.map(o => <option key={o} value={o}>{o}</option>)}
@@ -161,8 +163,8 @@ function StatusDropdown({ value, onSave }: { value: string; onSave: (s: string) 
     <div ref={ref} style={{ position: 'relative' }}>
       <button onClick={() => setOpen(v => !v)} style={{
         display: 'flex', alignItems: 'center', gap: 5,
-        padding: '3px 8px', borderRadius: 4, border: '1px solid #dce0e5',
-        background: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+        padding: '3px 8px', borderRadius: 4, border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
+        background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', fontSize: 12, fontWeight: 600,
         color: statusColor, fontFamily: 'inherit', textTransform: 'capitalize',
       }}>
         {value || 'active'}
@@ -171,20 +173,20 @@ function StatusDropdown({ value, onSave }: { value: string; onSave: (s: string) 
       {open && (
         <div style={{
           position: 'absolute', top: '100%', right: 0, marginTop: 4, width: 140,
-          borderRadius: 6, background: '#fff', border: '1px solid #dce0e5',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.1)', zIndex: 100, overflow: 'hidden',
+          borderRadius: 6, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
+          boxShadow: '0 4px 12px var(--ws-shadow-heavy, rgba(0,0,0,0.1))', zIndex: 100, overflow: 'hidden',
         }}>
           {STATUS_OPTIONS.map(s => (
             <button key={s} onClick={() => { onSave(s); setOpen(false); }}
               style={{
                 display: 'block', width: '100%', padding: '8px 12px', border: 'none',
-                background: s === value ? '#f5f7fa' : 'transparent',
-                color: s === 'active' ? '#1a7f37' : s === 'archived' ? '#8a9ba8' : '#d97706',
+                background: s === value ? 'var(--ws-bg-hover, rgba(0,0,0,0.04))' : 'transparent',
+                color: s === 'active' ? '#1a7f37' : s === 'archived' ? 'var(--ws-text-tertiary, #8a9ba8)' : '#d97706',
                 fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
                 textAlign: 'left', textTransform: 'capitalize',
               }}
-              onMouseEnter={e => { e.currentTarget.style.background = '#f5f7fa'; }}
-              onMouseLeave={e => { e.currentTarget.style.background = s === value ? '#f5f7fa' : 'transparent'; }}
+              onMouseEnter={e => { e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'; }}
+              onMouseLeave={e => { e.currentTarget.style.background = s === value ? 'var(--ws-bg-hover, rgba(0,0,0,0.04))' : 'transparent'; }}
             >
               {s}
               {s === value && (
@@ -211,7 +213,7 @@ function ServiceIcon({ service }: { service: string }) {
   if (s === 'gmail')
     return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#EA4335" strokeWidth="1.8" strokeLinecap="round"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="M22 4L12 13 2 4" /></svg>;
   if (s === 'notion')
-    return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#000" strokeWidth="1.8" strokeLinecap="round"><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 7h8M8 11h6M8 15h4" /></svg>;
+    return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 7h8M8 11h6M8 15h4" /></svg>;
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#57606a" strokeWidth="1.8" strokeLinecap="round"><ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" /><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" /></svg>;
 }
 
@@ -222,6 +224,7 @@ function ServiceIcon({ service }: { service: string }) {
 export default function ObjectTypeOverview({
   objectType, properties, linkTypes, objectCount, userId, onDeleted, onFieldChanged,
 }: Props) {
+  const { darkMode } = useDarkMode();
   const [selectedLinkType, setSelectedLinkType] = useState<LinkTypeData | null>(null);
   const [showActions, setShowActions] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -297,8 +300,9 @@ export default function ObjectTypeOverview({
           <div ref={actionsRef} style={{ position: 'relative', marginLeft: 'auto' }}>
             <button onClick={() => setShowActions(v => !v)} style={{
               display: 'flex', alignItems: 'center', gap: 6, padding: '6px 14px', borderRadius: 4,
-              border: '1px solid #dce0e5', background: showActions ? '#f0f0f0' : '#fff',
-              color: '#1c2127', fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit',
+              border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
+              background: showActions ? 'var(--ws-bg-hover, rgba(0,0,0,0.04))' : 'var(--ws-bg-elevated, #fff)',
+              color: 'var(--ws-text, #1c2127)', fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit',
             }}>
               Actions
               <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 6l4 4 4-4" /></svg>
@@ -306,7 +310,8 @@ export default function ObjectTypeOverview({
             {showActions && (
               <div style={{
                 position: 'absolute', top: '100%', right: 0, marginTop: 4, width: 220, borderRadius: 6,
-                background: '#fff', border: '1px solid #dce0e5', boxShadow: '0 4px 16px rgba(0,0,0,0.12)',
+                background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
+                boxShadow: darkMode ? '0 4px 16px rgba(0,0,0,0.4)' : '0 4px 16px rgba(0,0,0,0.12)',
                 zIndex: 100, overflow: 'hidden',
               }}>
                 <button
@@ -316,7 +321,7 @@ export default function ObjectTypeOverview({
                     border: 'none', background: 'transparent', color: '#c23030',
                     fontSize: 13, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
                   }}
-                  onMouseEnter={e => (e.currentTarget.style.background = '#fff5f5')}
+                  onMouseEnter={e => (e.currentTarget.style.background = darkMode ? 'rgba(194,48,48,0.1)' : '#fff5f5')}
                   onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c23030" strokeWidth="1.8" strokeLinecap="round">
@@ -347,7 +352,7 @@ export default function ObjectTypeOverview({
             <div className={styles.ovMetaRow}>
               <span className={styles.ovMetaLabel}>Source dataset</span>
               <span className={styles.ovMetaValue} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <ServiceIcon service={objectType.source_service || ''} />
+                {renderDatasetIcon(14)}
                 {objectType.dataset_name}
               </span>
             </div>
@@ -414,30 +419,30 @@ export default function ObjectTypeOverview({
 
       {/* ── Delete confirmation ── */}
       {showDeleteConfirm && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.4)' }}
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--ws-overlay, rgba(0,0,0,0.4))' }}
           onClick={e => { if (e.target === e.currentTarget) setShowDeleteConfirm(false); }}>
-          <div style={{ width: 420, borderRadius: 10, background: '#fff', boxShadow: '0 8px 32px rgba(0,0,0,0.2)', overflow: 'hidden' }}>
-            <div style={{ padding: '16px 20px', borderBottom: '1px solid #eff1f3', display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div style={{ width: 32, height: 32, borderRadius: 8, background: '#fff5f5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ width: 420, borderRadius: 10, background: 'var(--ws-bg-elevated, #fff)', boxShadow: darkMode ? '0 8px 32px rgba(0,0,0,0.5)' : '0 8px 32px rgba(0,0,0,0.2)', overflow: 'hidden' }}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--ws-border, rgba(0,0,0,0.06))', display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ width: 32, height: 32, borderRadius: 8, background: 'rgba(194,48,48,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c23030" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
               </div>
-              <span style={{ fontSize: 15, fontWeight: 600, color: '#1c2127' }}>Delete {objectType.name}?</span>
+              <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text, #1c2127)' }}>Delete {objectType.name}?</span>
             </div>
             <div style={{ padding: '16px 20px' }}>
-              <p style={{ fontSize: 13, color: '#5c7080', lineHeight: 1.6, margin: 0 }}>
+              <p style={{ fontSize: 13, color: 'var(--ws-text-secondary, #5c7080)', lineHeight: 1.6, margin: 0 }}>
                 This will permanently delete <strong>{objectType.name}</strong> and everything associated:
               </p>
-              <ul style={{ fontSize: 13, color: '#5c7080', lineHeight: 1.8, margin: '12px 0', paddingLeft: 20 }}>
+              <ul style={{ fontSize: 13, color: 'var(--ws-text-secondary, #5c7080)', lineHeight: 1.8, margin: '12px 0', paddingLeft: 20 }}>
                 <li><strong>{objectCount}</strong> object{objectCount !== 1 ? 's' : ''}</li>
                 <li><strong>{properties.length}</strong> propert{properties.length !== 1 ? 'ies' : 'y'}</li>
                 <li><strong>{linkTypes.length}</strong> link type{linkTypes.length !== 1 ? 's' : ''}</li>
               </ul>
-              <div style={{ padding: '10px 12px', borderRadius: 6, background: '#fff5f5', border: '1px solid #fecdd3', fontSize: 12, color: '#9b1c1c', fontWeight: 500 }}>
+              <div style={{ padding: '10px 12px', borderRadius: 6, background: 'rgba(194,48,48,0.06)', border: '1px solid rgba(194,48,48,0.15)', fontSize: 12, color: '#c23030', fontWeight: 500 }}>
                 This action cannot be undone.
               </div>
             </div>
-            <div style={{ padding: '12px 20px', borderTop: '1px solid #eff1f3', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button onClick={() => setShowDeleteConfirm(false)} style={{ padding: '8px 16px', borderRadius: 6, border: '1px solid #dce0e5', background: '#fff', color: '#1c2127', fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}>Cancel</button>
+            <div style={{ padding: '12px 20px', borderTop: '1px solid var(--ws-border, rgba(0,0,0,0.06))', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button onClick={() => setShowDeleteConfirm(false)} style={{ padding: '8px 16px', borderRadius: 6, border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text, #1c2127)', fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}>Cancel</button>
               <button onClick={handleDelete} disabled={deleting} style={{ padding: '8px 16px', borderRadius: 6, border: 'none', background: '#c23030', color: '#fff', fontSize: 13, fontWeight: 600, cursor: deleting ? 'not-allowed' : 'pointer', fontFamily: 'inherit', opacity: deleting ? 0.7 : 1 }}>
                 {deleting ? 'Deleting...' : `Delete ${objectType.name}`}
               </button>

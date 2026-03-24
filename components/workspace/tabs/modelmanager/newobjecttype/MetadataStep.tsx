@@ -2,14 +2,16 @@
 // components/workspace/tabs/modelmanager/newobject/MetadataStep.tsx
 // ═══════════════════════════════════════════════════════════════════
 // Step 2: Configure object type metadata — name, plural, description.
-// Uses colored cube icon (Foundry style) instead of emojis.
+// Uses the full IconColorPicker (same as ObjectTypeOverview) for
+// choosing icon + color at creation time.
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useCallback } from 'react';
 import styles from '../modelmanager.module.css';
 import type { ObjectMetadata } from './CreateObjectWizard';
+import IconColorPicker from '../objecttype/IconColorPicker';
 
 interface MetadataStepProps {
   value: ObjectMetadata;
@@ -18,12 +20,6 @@ interface MetadataStepProps {
   showTip: boolean;
   onDismissTip: () => void;
 }
-
-// ── Color palette for the cube icon ──
-const ICON_COLORS = [
-  '#2d72d2', '#238551', '#c23030', '#a854a8',
-  '#d97706', '#0e7490', '#7c3aed', '#dc2626',
-];
 
 // ── Simple AI heuristic for suggesting name ──
 function suggestFromDataset(name: string): { name: string; plural: string } {
@@ -41,8 +37,6 @@ function suggestFromDataset(name: string): { name: string; plural: string } {
 export default function MetadataStep({
   value, onChange, sourceName, showTip, onDismissTip,
 }: MetadataStepProps) {
-  const [showColors, setShowColors] = useState(false);
-
   const suggestion = suggestFromDataset(sourceName);
 
   const update = useCallback((patch: Partial<ObjectMetadata>) => {
@@ -91,35 +85,13 @@ export default function MetadataStep({
           <span className={styles.defFormLabel} style={{ width: 180 }}>Plural name</span>
         </div>
         <div className={styles.defFormRow}>
-          {/* Cube icon with color */}
-          <div
-            className={styles.defIconPicker}
-            onClick={() => setShowColors(!showColors)}
-            style={{ position: 'relative' }}
-          >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={value.iconColor} strokeWidth="1.8" strokeLinecap="round">
-              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-              <polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" />
-            </svg>
-            {showColors && (
-              <div className={styles.defColorDropdown}>
-                {ICON_COLORS.map(c => (
-                  <div
-                    key={c}
-                    className={styles.defColorSwatch}
-                    style={{ background: c }}
-                    onClick={e => { e.stopPropagation(); update({ iconColor: c }); setShowColors(false); }}
-                  >
-                    {c === value.iconColor && (
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round">
-                        <polyline points="20 6 9 17 4 12" />
-                      </svg>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          {/* Full IconColorPicker — same as ObjectTypeOverview */}
+          <IconColorPicker
+            icon={value.icon || 'cube'}
+            color={value.iconColor || '#2d72d2'}
+            onChangeIcon={(icon) => update({ icon })}
+            onChangeColor={(iconColor) => update({ iconColor })}
+          />
           <div style={{ flex: 1 }}>
             <input
               className={styles.defInput}

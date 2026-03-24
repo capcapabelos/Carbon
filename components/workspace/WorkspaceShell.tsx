@@ -97,6 +97,7 @@ const StudioTab         = dynamic(() => import('./tabs/studio/StudioTab'),      
 const DashboardTab      = dynamic(() => import('./tabs/dashboards/DashboardTab'),    { loading: () => <ViewLoader />, ssr: false });
 const SqlEditorTab      = dynamic(() => import('./tabs/editor/SqlEditorTab'),         { loading: () => <ViewLoader />, ssr: false });
 const PageTab           = dynamic(() => import('./tabs/pages/PageTab'),               { loading: () => <ViewLoader />, ssr: false });
+const DatasetTab        = dynamic(() => import('./tabs/datasets/DatasetTab'),         { loading: () => <ViewLoader />, ssr: false });
 
 import GlobalSearchModal from './GlobalSearchModal';
 import ApplicationsModal, { type AppDefinition } from './tabs/applications/ApplicationsTab';
@@ -114,6 +115,7 @@ const APP_VIEW_MAP: Record<string, TabType> = {
   'data-connection': 'integrations',
   'training-studio': 'studio',
   'pages': 'pages',
+  'datasets-studio': 'datasets',
 };
 
 // 3×3 grid icon matching the Palantir screenshot
@@ -181,7 +183,7 @@ export type TabType =
   | 'home' | 'object' | 'explorer' | 'graph'
   | 'analysis' | 'workflows' | 'integrations' | 'ai-studio'
   | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards'
-  | 'sql-editor' | 'pages';
+  | 'sql-editor' | 'pages' | 'datasets';
 
 export interface WorkspaceTab {
   id: string;
@@ -203,7 +205,7 @@ export type RecentIconType =
   | 'folder' | 'file' | 'project' | 'dataset' | 'notebook'
   | 'source' | 'object' | 'link' | 'app' | 'graph'
   | 'workflow' | 'search' | 'settings' | 'model' | 'twin'
-  | 'studio' | 'object_type' | 'dashboard' | 'page';
+  | 'studio' | 'object_type' | 'dashboard' | 'page' | 'dataset_tab';
 
 export interface RecentItem {
   key: string;
@@ -243,6 +245,8 @@ interface WorkspaceContextType {
   openStudio: () => void;
   openDashboards: () => void;
   openPages: () => void;
+  openDatasets: () => void;
+  openGlobalSearch: () => void;
   activePanel: PanelType;
   setActivePanel: (panel: PanelType) => void;
   togglePanel: (panel: NonNullable<PanelType>) => void;
@@ -315,6 +319,7 @@ const C: Record<string, string> = {
   studio: '#8B5CF6',
   dashboards: '#2d72d2',
   pages: '#FBBF24',
+  datasets: '#2D8659',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -325,6 +330,7 @@ const VIEW_ICONS: Record<TabType, any> = {
   dashboards: Layers,
   'sql-editor': Layers,
   pages: Layers,
+  datasets: Database,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -337,6 +343,7 @@ const VIEW_LABELS: Record<TabType, string> = {
   dashboards: 'Dashboards',
   'sql-editor': 'SQL Editor',
   pages: 'Pages',
+  datasets: 'Datasets',
 };
 
 // ============================================================================
@@ -356,27 +363,21 @@ function TwinIcon({ size = 22 }: { size?: number }) {
 // RECENTS FLYOUT
 // ============================================================================
 
+const RECENT_ICON_MAP: Record<string, string> = {
+  folder: 'folder-open', project: 'projects', dataset: 'th',
+  notebook: 'manual', source: 'database', object: 'symbol-circle',
+  object_type: 'cube', link: 'link', app: 'grid-view',
+  file: 'document', workflow: 'flow-branch', graph: 'layout',
+  search: 'search', model: 'cube', settings: 'cog',
+  twin: 'graph', studio: 'layers', dashboard: 'page-layout',
+  page: 'document', dataset_tab: 'th',
+};
+
 function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: RecentIconType; iconName?: string; color: string; size?: number }) {
-  if (iconType === 'folder') return <svg width={size} height={size} viewBox="0 0 18 18" fill={color}><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
-  if (iconType === 'project') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" fill={color} /><path d="M9 7l.7 1.5 1.6.2-1.2 1.1.3 1.6L9 10.6l-1.4.8.3-1.6-1.2-1.1 1.6-.2z" fill="#fff" fillOpacity="0.8" /></svg>;
-  if (iconType === 'dataset') return renderDatasetIcon(size, color);
-  if (iconType === 'notebook') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><rect x="4" y="2" width="10" height="14" rx="1.5" /><path d="M7 5h4M7 8h4M7 11h2" /><path d="M2 5h2M2 9h2M2 13h2" /></svg>;
-  if (iconType === 'source') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><ellipse cx="9" cy="5" rx="5" ry="2" /><path d="M4 5v8c0 1.1 2.24 2 5 2s5-.9 5-2V5" /><path d="M4 9c0 1.1 2.24 2 5 2s5-.9 5-2" /></svg>;
-  if (iconType === 'object') return iconName ? renderIconByName(iconName, size, color) : <svg width={size} height={size} viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="5" fill={color} fillOpacity="0.2" stroke={color} strokeWidth="1.5" /><circle cx="9" cy="9" r="2" fill={color} /></svg>;
-  if (iconType === 'object_type') return iconName ? renderIconByName(iconName, size, color) : <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /><path d="M2.5 5.75L9 9.5l6.5-3.75" /><path d="M9 16V9.5" /></svg>;
-  if (iconType === 'link') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>;
-  if (iconType === 'app') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><rect x="2" y="2" width="14" height="14" rx="2" /><path d="M2 6h14M7 6v10" /></svg>;
-  if (iconType === 'file') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><path d="M5 2h6l4 4v10a1 1 0 01-1 1H5a1 1 0 01-1-1V3a1 1 0 011-1z" /><path d="M11 2v4h4" /></svg>;
-  if (iconType === 'workflow') return <Network size={size} style={{ color }} />;
-  if (iconType === 'graph') return <Network size={size} style={{ color }} />;
-  if (iconType === 'search') return <Search size={size} style={{ color }} />;
-  if (iconType === 'model') return <Cuboid size={size} style={{ color }} />;
-  if (iconType === 'settings') return <Settings size={size} style={{ color }} />;
-  if (iconType === 'twin') return <BpIcon name="graph" size={size} color={color} />;
-  if (iconType === 'studio') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.4"><path d="M9 2l6 3.5v7L9 16l-6-3.5v-7L9 2z" /><path d="M3 5.5L9 9l6-3.5" /><path d="M9 16V9" /></svg>;
-  if (iconType === 'dashboard') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.3"><rect x="2" y="2" width="6" height="4" rx="1" /><rect x="10" y="2" width="6" height="7" rx="1" /><rect x="2" y="8" width="6" height="8" rx="1" /><rect x="10" y="11" width="6" height="5" rx="1" /></svg>;
-  if (iconType === 'page') return <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke={color} strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>;
-  return <Box size={size} style={{ color }} />;
+  // If a custom iconName is provided (e.g. object with its type icon), use it
+  if (iconName) return <BpIcon name={iconName} size={size} color={color} />;
+  const bpName = RECENT_ICON_MAP[iconType] || 'document';
+  return <BpIcon name={bpName} size={size} color={color} />;
 }
 
 const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
@@ -399,33 +400,74 @@ function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
   useEffect(() => { const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; document.addEventListener('keydown', handler); return () => document.removeEventListener('keydown', handler); }, [onClose]);
   const ago = (ts: number) => { const d = Date.now() - ts; if (d < 60000) return 'just now'; if (d < 3600000) return `${Math.floor(d / 60000)}m ago`; if (d < 86400000) return `${Math.floor(d / 3600000)}h ago`; return `${Math.floor(d / 86400000)}d ago`; };
 
+  const bg = darkMode ? '#1e1e20' : '#ffffff';
+  const borderC = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+  const textPrimary = darkMode ? '#e8e8ea' : '#1d1d1f';
+  const textSecondary = darkMode ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.45)';
+  const textTertiary = darkMode ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.25)';
+  const hoverBg = darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)';
+
   return (
-    <div ref={ref} style={{ position: 'fixed', left: railW + 6, top: 100, width: RECENTS_W, maxHeight: 'calc(100vh - 140px)', borderRadius: 12, background: darkMode ? 'linear-gradient(180deg, #333336, #2c2c2e)' : 'linear-gradient(180deg, #fff, #fafafa)', border: `1px solid ${darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'}`, boxShadow: darkMode ? '0 12px 40px rgba(0,0,0,0.5), 0 0 1px rgba(255,255,255,0.1)' : '0 12px 40px rgba(0,0,0,0.12), 0 0 1px rgba(0,0,0,0.04)', zIndex: 300, display: 'flex', flexDirection: 'column', overflow: 'hidden', animation: `wsSlideIn 0.15s ${EASE}` }}>
-      <div style={{ padding: '11px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: `1px solid ${darkMode ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)'}` }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}><Clock size={14} style={{ color: C.recents }} /><span style={{ fontSize: 13, fontWeight: 600, color: darkMode ? '#ddd' : '#333' }}>Recents</span></div>
-        <button onClick={onClose} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 22, height: 22, borderRadius: 6, background: 'transparent', border: 'none', cursor: 'pointer', color: darkMode ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.25)' }}><X size={13} /></button>
+    <div ref={ref} style={{
+      position: 'fixed', left: railW + 6, top: 80, width: RECENTS_W, maxHeight: 'calc(100vh - 120px)',
+      borderRadius: 14, background: bg, border: `1px solid ${borderC}`,
+      boxShadow: darkMode
+        ? '0 16px 48px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.06)'
+        : '0 16px 48px rgba(0,0,0,0.1), 0 0 0 1px rgba(0,0,0,0.03)',
+      zIndex: 300, display: 'flex', flexDirection: 'column', overflow: 'hidden',
+      animation: `wsSlideIn 0.15s ${EASE}`,
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+    }}>
+      {/* Header */}
+      <div style={{ padding: '14px 16px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: `1px solid ${borderC}` }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Clock size={15} style={{ color: C.recents }} />
+          <span style={{ fontSize: 14, fontWeight: 600, color: textPrimary, letterSpacing: '-0.01em' }}>Recents</span>
+        </div>
+        <button onClick={onClose} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, borderRadius: 7, background: 'transparent', border: 'none', cursor: 'pointer', color: textTertiary, transition: `color 0.1s` }}
+          onMouseEnter={e => e.currentTarget.style.color = textSecondary}
+          onMouseLeave={e => e.currentTarget.style.color = textTertiary}>
+          <X size={14} />
+        </button>
       </div>
-      <div style={{ flex: 1, overflowY: 'auto', padding: '4px 6px' }}>
+
+      {/* List */}
+      <div style={{ flex: 1, overflowY: 'auto', padding: '6px 8px' }}>
         {recents.length === 0 ? (
-          <div style={{ padding: '32px 16px', textAlign: 'center' }}>
-            <Clock size={24} style={{ color: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)', marginBottom: 8 }} />
-            <div style={{ fontSize: 12.5, color: darkMode ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.25)' }}>No recent views yet</div>
-            <div style={{ fontSize: 11, color: darkMode ? 'rgba(255,255,255,0.13)' : 'rgba(0,0,0,0.13)', marginTop: 3 }}>Browse folders, open sources, or explore objects — they&apos;ll appear here.</div>
+          <div style={{ padding: '40px 20px', textAlign: 'center' }}>
+            <Clock size={28} style={{ color: textTertiary, marginBottom: 10 }} />
+            <div style={{ fontSize: 13.5, fontWeight: 500, color: textSecondary }}>No recent views yet</div>
+            <div style={{ fontSize: 12, color: textTertiary, marginTop: 4, lineHeight: 1.45 }}>Browse folders, open sources, or explore objects — they&apos;ll appear here.</div>
           </div>
         ) : (
           recents.map((item) => {
             const color = item.color || RECENT_COLORS[item.iconType] || '#607D8B';
             return (
               <button key={item.key} onClick={() => { onNavigate(item); onClose(); }}
-                style={{ display: 'flex', alignItems: 'center', gap: 9, width: '100%', padding: '7px 8px', borderRadius: 7, border: 'none', cursor: 'pointer', background: 'transparent', textAlign: 'left', fontFamily: 'inherit', transition: `background 0.08s ${EASE}` }}
-                onMouseEnter={e => e.currentTarget.style.background = darkMode ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.025)'}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 11, width: '100%', padding: '9px 10px',
+                  borderRadius: 9, border: 'none', cursor: 'pointer', background: 'transparent',
+                  textAlign: 'left', fontFamily: 'inherit', transition: `background 0.1s ${EASE}`,
+                }}
+                onMouseEnter={e => e.currentTarget.style.background = hoverBg}
                 onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                <div style={{ width: 28, height: 28, borderRadius: 7, background: `${color}12`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><RecentItemIcon iconType={item.iconType} iconName={item.iconName} color={color} size={14} /></div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 12, fontWeight: 500, color: darkMode ? '#ddd' : '#1d1d1f', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</div>
-                  <div style={{ fontSize: 10, color: darkMode ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.2)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.path}</div>
+                <div style={{
+                  width: 32, height: 32, borderRadius: 8, background: `${color}14`,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                }}>
+                  <RecentItemIcon iconType={item.iconType} iconName={item.iconName} color={color} size={16} />
                 </div>
-                <span style={{ fontSize: 9.5, fontWeight: 500, flexShrink: 0, color: darkMode ? 'rgba(255,255,255,0.13)' : 'rgba(0,0,0,0.13)' }}>{ago(item.timestamp)}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{
+                    fontSize: 13.5, fontWeight: 500, color: textPrimary, letterSpacing: '-0.01em',
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }}>{item.label}</div>
+                  <div style={{
+                    fontSize: 11.5, color: textSecondary, marginTop: 2, letterSpacing: '0.01em',
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }}>{item.path}</div>
+                </div>
+                <span style={{ fontSize: 11, fontWeight: 400, flexShrink: 0, color: textTertiary }}>{ago(item.timestamp)}</span>
               </button>
             );
           })
@@ -512,8 +554,8 @@ function ToolRail({
   onToggleExpanded, onTogglePanel, onToggleDarkMode,
   onOpenFiles, onOpenModel, onOpenHome,
   onOpenGraph, onOpenWorkflows, onOpenIntegrations,
-  onOpenTwin, onOpenStudio, onOpenDashboards, onOpenSqlEditor,
-  onOpenPages,
+  onOpenTwin, onOpenStudio, onOpenDashboards,
+  onOpenPages, onOpenDatasets,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
   onOpenAppsModal, onOpenApp,
   onToggleFavorite,
@@ -531,8 +573,8 @@ function ToolRail({
   onOpenTwin: () => void;
   onOpenStudio: () => void;
   onOpenDashboards: () => void;
-  onOpenSqlEditor: () => void;
   onOpenPages: () => void;
+  onOpenDatasets: () => void;
   onToggleRecents: () => void;
   onOpenGlobalSearch: () => void;
   onOpenAskCiro: () => void;
@@ -553,6 +595,7 @@ function ToolRail({
     'data-connection': onOpenIntegrations,
     'training-studio': onOpenStudio,
     'pages': onOpenPages,
+    'datasets-studio': onOpenDatasets,
   };
 
   // Map app id → viewType for active detection
@@ -565,6 +608,7 @@ function ToolRail({
     'data-connection': 'integrations',
     'training-studio': 'studio',
     'pages': 'pages',
+    'datasets-studio': 'datasets',
   };
 
   // Determine which apps to show in sidebar: favorited OR currently active
@@ -584,6 +628,7 @@ function ToolRail({
     'data-connection': <BpIcon name="database" size={18} color={C.integrations} />,
     'training-studio': <BpIcon name="layers" size={18} color={C.studio} />,
     'pages': <BpIcon name="document" size={18} color={C.pages} />,
+    'datasets-studio': <BpIcon name="th" size={18} color={C.datasets} />,
   };
 
   const Btn = ({ icon: Icon, label, active, color, onClick, badge, customIcon }: { icon?: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; customIcon?: React.ReactNode }) => {
@@ -657,7 +702,6 @@ function ToolRail({
         {/* ── Tools ── */}
         <Label text="Tools" />
         <Btn label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} customIcon={<BpIcon name="history" size={18} />} />
-        <Btn label="SQL Editor" active={currentView.type === 'sql-editor'} color="#a6e3a1" onClick={onOpenSqlEditor} customIcon={<BpIcon name="console" size={18} />} />
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2 }}>
         <Div />
@@ -706,6 +750,8 @@ const HOME_VIEW: WorkspaceTab = { id: 'home', type: 'home', label: 'Home', pinne
 
 export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const { darkMode, toggleDarkMode } = useDarkMode();
+  const { user: clerkUser } = useUser();
+  const clerkUserId = clerkUser?.id || '';
 
   // ── ALWAYS start with HOME_VIEW to match server render ──
   // Session restore happens in useEffect to avoid hydration mismatch
@@ -722,7 +768,21 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   const railW = railExpanded ? RAIL_EXPANDED : RAIL_COLLAPSED;
 
-  useEffect(() => { try { const saved = localStorage.getItem('ws_recents'); if (saved) setRecents(JSON.parse(saved)); } catch {} }, []);
+  // ── Recents persistence: DB (source of truth) + localStorage (instant cache) ──
+  const recentsLoaded = useRef(false);
+  useEffect(() => {
+    if (!clerkUserId || recentsLoaded.current) return;
+    recentsLoaded.current = true;
+    // Show cached recents instantly, then hydrate from DB
+    try { const cached = localStorage.getItem('ws_recents'); if (cached) setRecents(JSON.parse(cached)); } catch {}
+    (async () => {
+      try {
+        const res = await fetch(`/api/recents?userId=${encodeURIComponent(clerkUserId)}`);
+        if (res.ok) { const { data } = await res.json(); if (data?.length) { setRecents(data); try { localStorage.setItem('ws_recents', JSON.stringify(data)); } catch {} } }
+      } catch {}
+    })();
+  }, [clerkUserId]);
+  // Sync localStorage cache whenever recents change (instant for next page load)
   useEffect(() => { try { localStorage.setItem('ws_recents', JSON.stringify(recents)); } catch {} }, [recents]);
   // Load favorites from localStorage
   useEffect(() => { setFavorites(loadFavorites()); }, []);
@@ -745,6 +805,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     { id: 'data-connection', name: 'Data Connection', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <BpIcon name="database" size={18} color={C.integrations} />, color: C.integrations, viewType: 'integrations' },
     { id: 'training-studio', name: 'Training Studio', description: 'Train, fine-tune, and evaluate machine learning models.', category: 'AI / ML', icon: <BpIcon name="layers" size={18} color={C.studio} />, color: C.studio, viewType: 'studio' },
     { id: 'pages', name: 'Page', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <BpIcon name="document" size={18} color={C.pages} />, color: C.pages, viewType: 'pages' },
+    { id: 'datasets-studio', name: 'Datasets', description: 'Browse, inspect, filter, and iterate on all your datasets from a unified Supabase-style data studio.', category: 'Data Integration', icon: <BpIcon name="th" size={18} color={C.datasets} />, color: C.datasets, viewType: 'datasets' },
   ], []);
 
   // handleOpenApp defined after navigateTo
@@ -833,11 +894,20 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   }, [currentView, hasMounted]);
 
   const trackRecent = useCallback((item: Omit<RecentItem, 'timestamp'>) => {
+    const full = { ...item, timestamp: Date.now() };
     setRecents(prev => {
       const filtered = prev.filter(r => r.key !== item.key);
-      return [{ ...item, timestamp: Date.now() }, ...filtered].slice(0, 20);
+      return [full, ...filtered].slice(0, 30);
     });
-  }, []);
+    // Fire-and-forget persist to DB
+    if (clerkUserId) {
+      fetch('/api/recents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: clerkUserId, item: full }),
+      }).catch(() => {});
+    }
+  }, [clerkUserId]);
 
   const openObject = useCallback((oid: string, name: string, tn?: string, tc?: string) => {
     navigateTo({ type: 'object', label: name, objectId: oid, objectName: name, typeName: tn, typeColor: tc || '#06B6D4', color: tc || '#06B6D4' });
@@ -855,6 +925,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openDashboards   = useCallback(() => navigateTo({ id: 'dashboards', type: 'dashboards', label: 'Dashboards' }), [navigateTo]);
   const openSqlEditor    = useCallback(() => navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' }), [navigateTo]);
   const openPages        = useCallback(() => navigateTo({ id: 'pages', type: 'pages', label: 'Pages' }), [navigateTo]);
+  const openDatasets     = useCallback(() => navigateTo({ id: 'datasets', type: 'datasets', label: 'Datasets' }), [navigateTo]);
   const openHome = useCallback(() => {
   setCurrentView({ ...HOME_VIEW });
   setActivePanel(null);
@@ -871,6 +942,8 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     const viewType = app.viewType as TabType;
     navigateTo({ id: app.id, type: viewType, label: app.name });
   }, [navigateTo]);
+
+  const openGlobalSearch = useCallback(() => setShowGlobalSearch(true), []);
 
   // Ask Ciro — placeholder: for now just logs / can be wired to a modal or panel
   const openAskCiro = useCallback(() => {
@@ -898,14 +971,14 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   const value = useMemo<WorkspaceContextType>(() => ({
     currentView, navigateTo, trackRecent, recents,
-    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages,
-    activePanel, setActivePanel, togglePanel, railExpanded, setRailExpanded,
+    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets,
+    openGlobalSearch, activePanel, setActivePanel, togglePanel, railExpanded, setRailExpanded,
     openTab: navigateTo, tabs: [currentView], activeTabId: currentView.id,
     setActiveTab: () => {}, closeTab: () => openHome(),
     closeOtherTabs: () => {}, closeAllTabs: () => openHome(),
     pinTab: () => {}, unpinTab: () => {},
     updateTab: (id: string, u: Partial<WorkspaceTab>) => { setCurrentView(prev => prev.id === id ? { ...prev, ...u } : prev); },
-  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, activePanel, togglePanel, railExpanded, openHome]);
+  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openGlobalSearch, activePanel, togglePanel, railExpanded, openHome]);
 
   const hasPanel = activePanel !== null;
 
@@ -913,9 +986,9 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenSqlEditor={openSqlEditor} onOpenPages={openPages} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
         <div style={{ marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? PANEL_W : 0 }}>
-          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages') ? 'hidden' : 'auto', position: 'relative' }}>
+          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
             {currentView.type === 'object'       && <ObjectTab tab={currentView} />}
             {currentView.type === 'explorer'     && <ExplorerTab tab={currentView} />}
@@ -930,6 +1003,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'dashboards'   && <DashboardTab />}
             {currentView.type === 'sql-editor'   && <SqlEditorTab />}
             {currentView.type === 'pages'        && <PageTab />}
+            {currentView.type === 'datasets'     && <DatasetTab deepState={currentView.deepState} />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>
                 <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Brain size={28} style={{ color: C['ai-studio'] }} /></div>

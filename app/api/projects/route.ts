@@ -21,6 +21,31 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 
+// ── Enrich object_type / object files with icon & color from object_types ──
+async function enrichObjectFiles(files: any[]) {
+  const needsEnrich = files.filter(
+    (f: any) => (f.type === 'object_type' || f.type === 'object') && !f.metadata?.icon
+  );
+  if (needsEnrich.length === 0) return;
+  const otIds = [...new Set(needsEnrich.map((f: any) =>
+    f.source_id || f.metadata?.objectTypeId || f.metadata?.object_type_id
+  ).filter(Boolean))];
+  if (otIds.length === 0) return;
+  const { data: otRows } = await supabaseAdmin
+    .from('object_types').select('id, icon, color').in('id', otIds);
+  if (!otRows || otRows.length === 0) return;
+  const otMap = new Map(otRows.map((r: any) => [r.id, r]));
+  for (const f of needsEnrich) {
+    const otId = f.type === 'object_type'
+      ? (f.source_id || f.metadata?.objectTypeId)
+      : (f.metadata?.objectTypeId || f.metadata?.object_type_id);
+    const ot = otMap.get(otId);
+    if (ot) {
+      f.metadata = { ...(f.metadata || {}), icon: ot.icon || 'cube', color: ot.color || '#2d72d2' };
+    }
+  }
+}
+
 // ============================================================================
 // GET
 // ============================================================================
@@ -78,6 +103,7 @@ export async function GET(request: NextRequest) {
       console.error('[Projects API] my_files error:', error);
       return NextResponse.json({ files: [] });
     }
+    if (data && data.length > 0) await enrichObjectFiles(data);
     return NextResponse.json({ files: data || [] });
   }
 
@@ -98,11 +124,13 @@ export async function GET(request: NextRequest) {
 
       const { data: recentFiles } = await supabaseAdmin
         .from('project_files')
-        .select('id, name, type, parent_id, project_id, updated_at, user_projects!inner(name, space)')
+        .select('id, name, type, parent_id, project_id, source_id, metadata, updated_at, user_projects!inner(name, space)')
         .eq('user_id', userId)
         .eq('trash_status', 'active')
         .order('updated_at', { ascending: false })
         .limit(15);
+
+      if (recentFiles && recentFiles.length > 0) await enrichObjectFiles(recentFiles);
 
       for (const f of (recentFiles || [])) {
         const proj = (f as any).user_projects;
@@ -110,6 +138,8 @@ export async function GET(request: NextRequest) {
           id: f.id, name: f.name, type: f.type,
           projectId: f.project_id,
           parentId: f.parent_id || null,
+          sourceId: (f as any).source_id || null,
+          metadata: (f as any).metadata || null,
           path: `/${proj?.space || 'Default'}/${proj?.name || 'Project'}`,
           updatedAt: f.updated_at,
         });
@@ -129,23 +159,46 @@ export async function GET(request: NextRequest) {
     // Query provided → search by name
     const searchTerm = `%${q.trim()}%`;
 
-    const { data: matchedProjects } = await supabaseAdmin
-      .from('user_projects')
-      .select('id, name, description, space, updated_at')
-      .eq('user_id', userId)
-      .eq('trash_status', 'active')
-      .ilike('name', searchTerm)
-      .order('updated_at', { ascending: false })
-      .limit(10);
-
-    const { data: matchedFiles } = await supabaseAdmin
-      .from('project_files')
-      .select('id, name, type, parent_id, project_id, updated_at, user_projects!inner(name, space)')
-      .eq('user_id', userId)
-      .eq('trash_status', 'active')
-      .ilike('name', searchTerm)
-      .order('updated_at', { ascending: false })
-      .limit(20);
+    // Run all queries in parallel
+    const [
+      { data: matchedProjects },
+      { data: matchedFiles },
+      { data: matchedObjectTypes },
+      { data: matchedObjects },
+    ] = await Promise.all([
+      supabaseAdmin
+        .from('user_projects')
+        .select('id, name, description, space, updated_at')
+        .eq('user_id', userId)
+        .eq('trash_status', 'active')
+        .ilike('name', searchTerm)
+        .order('updated_at', { ascending: false })
+        .limit(10),
+      supabaseAdmin
+        .from('project_files')
+        .select('id, name, type, parent_id, project_id, source_id, metadata, updated_at, user_projects!inner(name, space)')
+        .eq('user_id', userId)
+        .eq('trash_status', 'active')
+        .ilike('name', searchTerm)
+        .order('updated_at', { ascending: false })
+        .limit(20),
+      supabaseAdmin
+        .from('object_types')
+        .select('id, name, color, icon, status, updated_at')
+        .eq('user_id', userId)
+        .neq('status', 'archived')
+        .ilike('name', searchTerm)
+        .order('name')
+        .limit(10),
+      supabaseAdmin
+        .from('objects')
+        .select('id, name, object_type_id, updated_at, object_types!inner(name, color, icon)')
+        .eq('user_id', userId)
+        .neq('status', 'archived')
+        .ilike('name', searchTerm)
+        .order('name')
+        .limit(10),
+    ]);
 
     for (const p of (matchedProjects || [])) {
       searchResults.push({
@@ -154,19 +207,55 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    if (matchedFiles && matchedFiles.length > 0) await enrichObjectFiles(matchedFiles);
+
+    // Track IDs already added from project_files to avoid duplicates
+    const seenSourceIds = new Set<string>();
     for (const f of (matchedFiles || [])) {
       const proj = (f as any).user_projects;
+      if ((f as any).source_id) seenSourceIds.add((f as any).source_id);
       searchResults.push({
         id: f.id, name: f.name, type: f.type,
         projectId: f.project_id,
         parentId: f.parent_id || null,
+        sourceId: (f as any).source_id || null,
+        metadata: (f as any).metadata || null,
         path: `/${proj?.space || 'Default'}/${proj?.name || 'Project'}`,
         updatedAt: f.updated_at,
       });
     }
 
+    // Add object types not already present via project_files
+    for (const ot of (matchedObjectTypes || [])) {
+      if (seenSourceIds.has(ot.id)) continue;
+      searchResults.push({
+        id: ot.id, name: ot.name, type: 'object_type',
+        sourceId: ot.id,
+        metadata: { objectTypeId: ot.id, icon: ot.icon || 'cube', color: ot.color || '#2d72d2' },
+        path: 'Model Manager',
+        updatedAt: ot.updated_at,
+      });
+    }
+
+    // Add objects not already present via project_files
+    for (const o of (matchedObjects || [])) {
+      if (seenSourceIds.has(o.id)) continue;
+      const ot = (o as any).object_types;
+      searchResults.push({
+        id: o.id, name: o.name, type: 'object',
+        sourceId: o.id,
+        metadata: {
+          objectId: o.id, objectTypeId: o.object_type_id,
+          objectTypeName: ot?.name || '',
+          icon: ot?.icon || 'cube', color: ot?.color || '#2d72d2',
+        },
+        path: `Model > ${ot?.name || 'Type'}`,
+        updatedAt: o.updated_at,
+      });
+    }
+
     searchResults.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-    return NextResponse.json({ results: searchResults.slice(0, 20) });
+    return NextResponse.json({ results: searchResults.slice(0, 25) });
   }
 
   // ── List all projects ──
@@ -253,6 +342,9 @@ export async function GET(request: NextRequest) {
   if (filesErr) {
     return NextResponse.json({ error: filesErr.message }, { status: 500 });
   }
+
+  // Enrich object_type / object files with icon & color from object_types
+  if (files && files.length > 0) await enrichObjectFiles(files);
 
   // Count total active files in project
   const { count } = await supabaseAdmin

@@ -192,7 +192,7 @@ export default function FileBrowserModal({
     const item: BrowsedItem = { id, name, displayName: displayName || name, type, projectId, projectName, sourceId };
     setSelected(prev => {
       const next = new Map(prev);
-      if (mode === 'single') { next.clear(); next.set(id, item); }
+      if (mode === 'single') { if (next.has(id)) next.clear(); else { next.clear(); next.set(id, item); } }
       else { if (next.has(id)) next.delete(id); else next.set(id, item); }
       return next;
     });

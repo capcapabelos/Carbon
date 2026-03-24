@@ -319,6 +319,7 @@ export default function AutoDetectWizard({ onClose, onComplete, userId }: AutoDe
           name: ot.name,
           pluralName: ot.pluralName,
           description: ot.description,
+          icon: 'cube',
           iconColor: ot.color,
         },
         properties: ot.properties.map(p => ({

@@ -10,7 +10,27 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useDarkMode } from '@/context/DarkModeContext';
 import { renderIconByName } from './objecttype';
+
+// ── Theme tokens (aligned with DarkModeContext CSS vars) ──
+const T = (dark: boolean) => ({
+  bg:            dark ? 'var(--ws-bg-elevated, #323234)' : 'white',
+  border:        dark ? 'var(--ws-border-strong, rgba(255,255,255,0.1))' : '#d0d7de',
+  borderLight:   dark ? 'var(--ws-border, rgba(255,255,255,0.06))' : '#eaeef2',
+  borderSubtle:  dark ? 'var(--ws-border-subtle, rgba(255,255,255,0.04))' : '#f0f2f5',
+  text:          dark ? 'var(--ws-text, #f5f5f7)' : '#24292f',
+  textSecondary: dark ? 'var(--ws-text-secondary, rgba(255,255,255,0.6))' : '#8b949e',
+  textTertiary:  dark ? 'var(--ws-text-tertiary, rgba(255,255,255,0.35))' : '#656d76',
+  hover:         dark ? 'var(--ws-bg-hover, rgba(255,255,255,0.06))' : '#f6f8fa',
+  activeRow:     dark ? 'rgba(45,114,210,0.15)' : '#f0f6ff',
+  accent:        '#2d72d2',
+  shadow:        dark ? '0 8px 24px var(--ws-shadow-heavy, rgba(0,0,0,0.45))' : '0 8px 24px rgba(0,0,0,0.1)',
+  shadowSm:      dark ? '0 4px 16px var(--ws-shadow, rgba(0,0,0,0.25))' : '0 4px 16px rgba(0,0,0,0.08)',
+  shadowXs:      dark ? '0 1px 3px var(--ws-shadow, rgba(0,0,0,0.25))' : '0 1px 3px rgba(0,0,0,0.04)',
+  footerBg:      dark ? 'var(--ws-bg-subtle, rgba(255,255,255,0.035))' : '#f6f8fa',
+  countIcon:     dark ? 'rgba(255,255,255,0.35)' : '#aab3bc',
+});
 
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
@@ -47,6 +67,8 @@ export interface ObjectExplorerProps {
 export default function ObjectExplorer({
   objectTypes, userId, onSelectObjectType, onSelectObject,
 }: ObjectExplorerProps) {
+  const { darkMode } = useDarkMode();
+  const t = T(darkMode);
 
   // ── State ──
   const [filterTypeId, setFilterTypeId] = useState<string | null>(null);
@@ -201,16 +223,16 @@ export default function ObjectExplorer({
   const isAnyDropdownOpen = showTypeDropdown || showResults || showObjectBrowser;
 
   return (
-    <div ref={containerRef} style={{ position: 'relative', maxWidth: 640, margin: '0 auto' }}>
+    <div ref={containerRef} style={{ position: 'relative', maxWidth: 720, margin: '0 auto' }}>
 
       {/* ── Search bar ── */}
       <div style={{
         display: 'flex', alignItems: 'stretch',
-        border: '1px solid #d0d7de', borderRadius: 8,
-        background: 'white',
-        borderBottomLeftRadius: isAnyDropdownOpen ? 0 : 8,
-        borderBottomRightRadius: isAnyDropdownOpen ? 0 : 8,
-        boxShadow: isAnyDropdownOpen ? '0 4px 16px rgba(0,0,0,0.08)' : '0 1px 3px rgba(0,0,0,0.04)',
+        border: `1px solid ${t.border}`, borderRadius: 10,
+        background: t.bg,
+        borderBottomLeftRadius: isAnyDropdownOpen ? 0 : 10,
+        borderBottomRightRadius: isAnyDropdownOpen ? 0 : 10,
+        boxShadow: isAnyDropdownOpen ? t.shadowSm : t.shadowXs,
         transition: 'box-shadow 0.15s',
       }}>
         {/* ── Left: Search across ── */}
@@ -218,30 +240,30 @@ export default function ObjectExplorer({
           onClick={() => { setShowTypeDropdown(v => !v); setShowResults(false); setShowObjectBrowser(false); }}
           style={{
             display: 'flex', flexDirection: 'column', justifyContent: 'center',
-            padding: '8px 14px', gap: 1,
-            background: 'none', border: 'none', borderRight: '1px solid #d0d7de',
-            cursor: 'pointer', minWidth: 190, textAlign: 'left',
+            padding: '12px 18px', gap: 2,
+            background: 'none', border: 'none', borderRight: `1px solid ${t.border}`,
+            cursor: 'pointer', minWidth: 210, textAlign: 'left',
           }}
         >
-          <span style={{ fontSize: 10, color: '#8b949e', fontWeight: 500 }}>Search across</span>
-          <span style={{ fontSize: 13, fontWeight: 500, color: '#24292f', display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ fontSize: 11, color: t.textSecondary, fontWeight: 500 }}>Search across</span>
+          <span style={{ fontSize: 14, fontWeight: 500, color: t.text, display: 'flex', alignItems: 'center', gap: 8 }}>
             {selectedType ? (
               <>
-                <span style={{ width: 14, height: 14, borderRadius: 3, background: selectedType.color, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  {renderIconByName(selectedType.icon || 'cube', 8, 'white')}
+                <span style={{ width: 20, height: 20, borderRadius: 5, background: `${selectedType.color}18`, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  {renderIconByName(selectedType.icon || 'cube', 12, selectedType.color)}
                 </span>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedType.name}</span>
               </>
             ) : 'All object types'}
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#8b949e" strokeWidth="2.5" style={{ marginLeft: 'auto', flexShrink: 0 }}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={t.textSecondary} strokeWidth="2.5" style={{ marginLeft: 'auto', flexShrink: 0 }}>
               <polyline points="6 9 12 15 18 9" />
             </svg>
           </span>
         </button>
 
         {/* ── Right: Search term ── */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '8px 14px', gap: 1 }}>
-          <span style={{ fontSize: 10, color: '#8b949e', fontWeight: 500 }}>Search term</span>
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '12px 18px', gap: 2 }}>
+          <span style={{ fontSize: 11, color: t.textSecondary, fontWeight: 500 }}>Search term</span>
           <input
             ref={searchInputRef}
             value={searchTerm}
@@ -253,7 +275,7 @@ export default function ObjectExplorer({
             }}
             placeholder="Search for object types or objects..."
             spellCheck={false}
-            style={{ border: 'none', background: 'none', outline: 'none', fontSize: 13, color: '#24292f', fontWeight: 500, padding: 0, width: '100%' }}
+            style={{ border: 'none', background: 'none', outline: 'none', fontSize: 14, color: t.text, fontWeight: 500, padding: 0, width: '100%' }}
           />
         </div>
 
@@ -262,11 +284,11 @@ export default function ObjectExplorer({
           onClick={() => doSearch(searchTerm)}
           style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            width: 44, border: 'none', background: '#2d72d2', cursor: 'pointer',
-            borderRadius: '0 7px 7px 0', color: 'white', flexShrink: 0,
+            width: 52, border: 'none', background: t.accent, cursor: 'pointer',
+            borderRadius: '0 9px 9px 0', color: 'white', flexShrink: 0,
           }}
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
             <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
         </button>
@@ -278,20 +300,20 @@ export default function ObjectExplorer({
       {showTypeDropdown && (
         <div style={{
           position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 200,
-          background: 'white', border: '1px solid #d0d7de', borderTop: '1px solid #eaeef2',
-          borderRadius: '0 0 8px 8px',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.1)',
+          background: t.bg, border: `1px solid ${t.border}`, borderTop: `1px solid ${t.borderLight}`,
+          borderRadius: '0 0 10px 10px',
+          boxShadow: t.shadow,
         }}>
           {/* Tabs: Groups | Object types */}
-          <div style={{ display: 'flex', borderBottom: '1px solid #eaeef2', padding: '0 14px', gap: 16 }}>
-            <span style={{ padding: '8px 0', fontSize: 12, color: '#8b949e', cursor: 'default' }}>Groups</span>
-            <span style={{ padding: '8px 0', fontSize: 12, fontWeight: 600, color: '#2d72d2', borderBottom: '2px solid #2d72d2' }}>Object types</span>
+          <div style={{ display: 'flex', borderBottom: `1px solid ${t.borderLight}`, padding: '0 18px', gap: 20 }}>
+            <span style={{ padding: '10px 0', fontSize: 13, color: t.textSecondary, cursor: 'default' }}>Groups</span>
+            <span style={{ padding: '10px 0', fontSize: 13, fontWeight: 600, color: t.accent, borderBottom: `2px solid ${t.accent}` }}>Object types</span>
           </div>
 
           {/* Search */}
-          <div style={{ padding: '8px 14px', borderBottom: '1px solid #f0f2f5' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8b949e" strokeWidth="2">
+          <div style={{ padding: '10px 18px', borderBottom: `1px solid ${t.borderSubtle}` }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={t.textSecondary} strokeWidth="2">
                 <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
               </svg>
               <input
@@ -299,51 +321,49 @@ export default function ObjectExplorer({
                 onChange={e => setTypeSearch(e.target.value)}
                 placeholder="Search for object types..."
                 autoFocus
-                style={{ flex: 1, border: 'none', outline: 'none', fontSize: 12, color: '#24292f', padding: '4px 0', background: 'transparent' }}
+                style={{ flex: 1, border: 'none', outline: 'none', fontSize: 13, color: t.text, padding: '4px 0', background: 'transparent' }}
               />
             </div>
           </div>
 
           {/* List */}
-          <div style={{ maxHeight: 280, overflowY: 'auto' }}>
+          <div style={{ maxHeight: 340, overflowY: 'auto' }}>
             {/* All types option */}
             <button
               onClick={() => { setFilterTypeId(null); setShowTypeDropdown(false); setTypeSearch(''); }}
               onMouseEnter={() => setHoveredId('all')}
               onMouseLeave={() => setHoveredId(null)}
               style={{
-                display: 'flex', alignItems: 'center', gap: 8, width: '100%',
-                padding: '7px 14px', border: 'none', cursor: 'pointer', fontSize: 12,
-                color: '#24292f', textAlign: 'left',
-                background: !filterTypeId ? '#f0f6ff' : hoveredId === 'all' ? '#f6f8fa' : 'white',
+                display: 'flex', alignItems: 'center', gap: 10, width: '100%',
+                padding: '10px 18px', border: 'none', cursor: 'pointer', fontSize: 13,
+                color: t.text, textAlign: 'left', fontWeight: 500,
+                background: !filterTypeId ? t.activeRow : hoveredId === 'all' ? t.hover : t.bg,
               }}
             >
               All object types
             </button>
 
-            {filteredTypes.map(t => (
+            {filteredTypes.map(ft => (
               <button
-                key={t.id}
-                onClick={() => { setFilterTypeId(t.id); setShowTypeDropdown(false); setTypeSearch(''); setSearchTerm(''); setShowObjectBrowser(true); }}
-                onMouseEnter={() => setHoveredId(t.id)}
+                key={ft.id}
+                onClick={() => { setFilterTypeId(ft.id); setShowTypeDropdown(false); setTypeSearch(''); setSearchTerm(''); setShowObjectBrowser(true); }}
+                onMouseEnter={() => setHoveredId(ft.id)}
                 onMouseLeave={() => setHoveredId(null)}
                 style={{
-                  display: 'flex', alignItems: 'center', gap: 8, width: '100%',
-                  padding: '7px 14px', border: 'none', cursor: 'pointer', fontSize: 12,
-                  color: '#24292f', textAlign: 'left',
-                  background: filterTypeId === t.id ? '#f0f6ff' : hoveredId === t.id ? '#f6f8fa' : 'white',
+                  display: 'flex', alignItems: 'center', gap: 10, width: '100%',
+                  padding: '10px 18px', border: 'none', cursor: 'pointer', fontSize: 13,
+                  color: t.text, textAlign: 'left',
+                  background: filterTypeId === ft.id ? t.activeRow : hoveredId === ft.id ? t.hover : t.bg,
                 }}
               >
-                <span style={{ width: 14, height: 14, borderRadius: 3, background: t.color, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  {renderIconByName(t.icon || 'cube', 8, 'white')}
+                <span style={{ width: 22, height: 22, borderRadius: 5, background: `${ft.color}18`, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  {renderIconByName(ft.icon || 'cube', 13, ft.color)}
                 </span>
-                <span style={{ flex: 1 }}>{t.name}</span>
-                {t.objectCount != null && (
-                  <span style={{ fontSize: 11, color: '#8b949e', fontWeight: 500, display: 'flex', alignItems: 'center', gap: 3 }}>
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#8b949e" strokeWidth="2">
-                      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" />
-                    </svg>
-                    {fmtCount(t.objectCount)}
+                <span style={{ flex: 1, fontWeight: 500 }}>{ft.name}</span>
+                {ft.objectCount != null && (
+                  <span style={{ fontSize: 12, color: t.textSecondary, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {renderIconByName('cube', 12, t.countIcon)}
+                    {fmtCount(ft.objectCount)}
                   </span>
                 )}
               </button>
@@ -358,26 +378,26 @@ export default function ObjectExplorer({
       {showObjectBrowser && filterTypeId && !showResults && (
         <div style={{
           position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 200,
-          background: 'white', border: '1px solid #d0d7de', borderTop: '1px solid #eaeef2',
-          borderRadius: '0 0 8px 8px',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.1)',
+          background: t.bg, border: `1px solid ${t.border}`, borderTop: `1px solid ${t.borderLight}`,
+          borderRadius: '0 0 10px 10px',
+          boxShadow: t.shadow,
         }}>
           {/* Header */}
-          <div style={{ padding: '8px 14px', borderBottom: '1px solid #eaeef2', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ width: 14, height: 14, borderRadius: 3, background: selectedType?.color || '#2d72d2', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-              {renderIconByName(selectedType?.icon || 'cube', 8, 'white')}
+          <div style={{ padding: '10px 18px', borderBottom: `1px solid ${t.borderLight}`, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ width: 22, height: 22, borderRadius: 5, background: `${selectedType?.color || '#2d72d2'}18`, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+              {renderIconByName(selectedType?.icon || 'cube', 13, selectedType?.color || '#2d72d2')}
             </span>
-            <span style={{ fontSize: 12, fontWeight: 600, color: '#24292f' }}>{selectedType?.name}</span>
-            <span style={{ fontSize: 11, color: '#8b949e', marginLeft: 'auto' }}>
+            <span style={{ fontSize: 14, fontWeight: 600, color: t.text }}>{selectedType?.name}</span>
+            <span style={{ fontSize: 12, color: t.textSecondary, marginLeft: 'auto' }}>
               {filteredTypeObjects.length} object{filteredTypeObjects.length !== 1 ? 's' : ''}
             </span>
           </div>
 
-          <div style={{ maxHeight: 320, overflowY: 'auto' }}>
+          <div style={{ maxHeight: 380, overflowY: 'auto' }}>
             {typeObjectsLoading ? (
-              <div style={{ padding: '20px 14px', textAlign: 'center', fontSize: 12, color: '#8b949e' }}>Loading objects...</div>
+              <div style={{ padding: '24px 18px', textAlign: 'center', fontSize: 13, color: t.textSecondary }}>Loading objects...</div>
             ) : filteredTypeObjects.length === 0 ? (
-              <div style={{ padding: '20px 14px', textAlign: 'center', fontSize: 12, color: '#8b949e' }}>
+              <div style={{ padding: '24px 18px', textAlign: 'center', fontSize: 13, color: t.textSecondary }}>
                 {searchTerm ? `No objects matching "${searchTerm}"` : 'No objects in this type yet'}
               </div>
             ) : (
@@ -388,18 +408,18 @@ export default function ObjectExplorer({
                   onMouseEnter={() => setHoveredId(o.id)}
                   onMouseLeave={() => setHoveredId(null)}
                   style={{
-                    display: 'flex', alignItems: 'center', gap: 8, width: '100%',
-                    padding: '8px 14px', border: 'none', cursor: 'pointer',
-                    fontSize: 12, color: '#24292f', textAlign: 'left',
-                    background: hoveredId === o.id ? '#f6f8fa' : 'white',
-                    borderBottom: '1px solid #f6f8fa',
+                    display: 'flex', alignItems: 'center', gap: 10, width: '100%',
+                    padding: '10px 18px', border: 'none', cursor: 'pointer',
+                    fontSize: 13, color: t.text, textAlign: 'left',
+                    background: hoveredId === o.id ? t.hover : t.bg,
+                    borderBottom: `1px solid ${t.borderSubtle}`,
                   }}
                 >
                   <span style={{
-                    width: 6, height: 6, borderRadius: '50%',
+                    width: 8, height: 8, borderRadius: '50%',
                     background: selectedType?.color || '#2d72d2', flexShrink: 0, opacity: 0.6,
                   }} />
-                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{o.name}</span>
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500 }}>{o.name}</span>
                 </button>
               ))
             )}
@@ -409,11 +429,11 @@ export default function ObjectExplorer({
           <button
             onClick={() => { onSelectObjectType(filterTypeId); setShowObjectBrowser(false); }}
             style={{
-              display: 'block', width: '100%', padding: '8px 14px',
-              border: 'none', borderTop: '1px solid #eaeef2',
-              background: '#f6f8fa', cursor: 'pointer',
-              fontSize: 11, color: '#2d72d2', fontWeight: 600, textAlign: 'center',
-              borderRadius: '0 0 8px 8px',
+              display: 'block', width: '100%', padding: '10px 18px',
+              border: 'none', borderTop: `1px solid ${t.borderLight}`,
+              background: t.footerBg, cursor: 'pointer',
+              fontSize: 12, color: t.accent, fontWeight: 600, textAlign: 'center',
+              borderRadius: '0 0 10px 10px',
             }}
           >
             View all {selectedType?.name} →
@@ -427,41 +447,41 @@ export default function ObjectExplorer({
       {showResults && (objectResults.length > 0 || typeResults.length > 0 || isSearching) && (
         <div style={{
           position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 200,
-          background: 'white', border: '1px solid #d0d7de', borderTop: '1px solid #eaeef2',
-          borderRadius: '0 0 8px 8px',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.1)',
+          background: t.bg, border: `1px solid ${t.border}`, borderTop: `1px solid ${t.borderLight}`,
+          borderRadius: '0 0 10px 10px',
+          boxShadow: t.shadow,
         }}>
           {/* Tabs */}
-          <div style={{ display: 'flex', borderBottom: '1px solid #eaeef2', padding: '0 14px', gap: 16 }}>
+          <div style={{ display: 'flex', borderBottom: `1px solid ${t.borderLight}`, padding: '0 18px', gap: 20 }}>
             <button
               onClick={() => setActiveResultTab('objects')}
               style={{
-                padding: '8px 0', fontSize: 12, fontWeight: 600, border: 'none', background: 'none', cursor: 'pointer',
-                color: activeResultTab === 'objects' ? '#2d72d2' : '#656d76',
-                borderBottom: activeResultTab === 'objects' ? '2px solid #2d72d2' : '2px solid transparent',
+                padding: '10px 0', fontSize: 13, fontWeight: 600, border: 'none', background: 'none', cursor: 'pointer',
+                color: activeResultTab === 'objects' ? t.accent : t.textTertiary,
+                borderBottom: activeResultTab === 'objects' ? `2px solid ${t.accent}` : '2px solid transparent',
               }}
             >
-              Objects <Badge n={objectResults.length} active={activeResultTab === 'objects'} />
+              Objects <Badge n={objectResults.length} active={activeResultTab === 'objects'} darkMode={darkMode} />
             </button>
             <button
               onClick={() => setActiveResultTab('types')}
               style={{
-                padding: '8px 0', fontSize: 12, fontWeight: 600, border: 'none', background: 'none', cursor: 'pointer',
-                color: activeResultTab === 'types' ? '#2d72d2' : '#656d76',
-                borderBottom: activeResultTab === 'types' ? '2px solid #2d72d2' : '2px solid transparent',
+                padding: '10px 0', fontSize: 13, fontWeight: 600, border: 'none', background: 'none', cursor: 'pointer',
+                color: activeResultTab === 'types' ? t.accent : t.textTertiary,
+                borderBottom: activeResultTab === 'types' ? `2px solid ${t.accent}` : '2px solid transparent',
               }}
             >
-              Object types <Badge n={typeResults.length} active={activeResultTab === 'types'} />
+              Object types <Badge n={typeResults.length} active={activeResultTab === 'types'} darkMode={darkMode} />
             </button>
           </div>
 
-          <div style={{ maxHeight: 360, overflowY: 'auto' }}>
-            {isSearching && <div style={{ padding: '20px 14px', textAlign: 'center', fontSize: 12, color: '#8b949e' }}>Searching...</div>}
+          <div style={{ maxHeight: 400, overflowY: 'auto' }}>
+            {isSearching && <div style={{ padding: '24px 18px', textAlign: 'center', fontSize: 13, color: t.textSecondary }}>Searching...</div>}
 
             {/* Objects */}
             {activeResultTab === 'objects' && !isSearching && (
               objectResults.length === 0 ? (
-                <div style={{ padding: '20px 14px', textAlign: 'center', fontSize: 12, color: '#8b949e' }}>
+                <div style={{ padding: '24px 18px', textAlign: 'center', fontSize: 13, color: t.textSecondary }}>
                   No objects found matching &ldquo;{searchTerm}&rdquo;
                 </div>
               ) : objectResults.map(r => (
@@ -471,26 +491,26 @@ export default function ObjectExplorer({
                   onMouseEnter={() => setHoveredId(r.id)}
                   onMouseLeave={() => setHoveredId(null)}
                   style={{
-                    display: 'flex', gap: 10, width: '100%', textAlign: 'left',
-                    padding: '9px 14px', border: 'none', cursor: 'pointer',
-                    background: hoveredId === r.id ? '#f6f8fa' : 'white',
-                    borderBottom: '1px solid #f6f8fa',
+                    display: 'flex', gap: 12, width: '100%', textAlign: 'left',
+                    padding: '11px 18px', border: 'none', cursor: 'pointer',
+                    background: hoveredId === r.id ? t.hover : t.bg,
+                    borderBottom: `1px solid ${t.borderSubtle}`,
                   }}
                 >
                   <span style={{
-                    width: 24, height: 24, borderRadius: 4, background: r.objectTypeColor,
+                    width: 30, height: 30, borderRadius: 6, background: `${r.objectTypeColor}18`,
                     display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginTop: 1,
                   }}>
-                    {renderIconByName(iconForType(r.objectTypeId), 12, 'white')}
+                    {renderIconByName(iconForType(r.objectTypeId), 15, r.objectTypeColor)}
                   </span>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: '#24292f', lineHeight: 1.2 }}>{r.name}</div>
-                    <div style={{ fontSize: 11, color: '#8b949e' }}>Object type: {r.objectTypeName}</div>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: t.text, lineHeight: 1.3 }}>{r.name}</div>
+                    <div style={{ fontSize: 12, color: t.textSecondary, marginTop: 1 }}>Object type: {r.objectTypeName}</div>
                     {r.matchedProps && r.matchedProps.length > 0 && (
-                      <div style={{ marginTop: 2 }}>
+                      <div style={{ marginTop: 3 }}>
                         {r.matchedProps.map((p, i) => (
-                          <div key={i} style={{ fontSize: 10, color: '#656d76' }}>
-                            <span style={{ color: '#8b949e', textTransform: 'capitalize' }}>{p.key}:</span>{' '}
+                          <div key={i} style={{ fontSize: 11, color: t.textTertiary }}>
+                            <span style={{ color: t.textSecondary, textTransform: 'capitalize' }}>{p.key}:</span>{' '}
                             <span dangerouslySetInnerHTML={{ __html: p.value }} />
                           </div>
                         ))}
@@ -504,34 +524,34 @@ export default function ObjectExplorer({
             {/* Object types */}
             {activeResultTab === 'types' && !isSearching && (
               typeResults.length === 0 ? (
-                <div style={{ padding: '20px 14px', textAlign: 'center', fontSize: 12, color: '#8b949e' }}>
+                <div style={{ padding: '24px 18px', textAlign: 'center', fontSize: 13, color: t.textSecondary }}>
                   No object types found
                 </div>
-              ) : typeResults.map(t => (
+              ) : typeResults.map(tr => (
                 <button
-                  key={t.id}
-                  onClick={() => { onSelectObjectType(t.id); setShowResults(false); setSearchTerm(''); }}
-                  onMouseEnter={() => setHoveredId(t.id)}
+                  key={tr.id}
+                  onClick={() => { onSelectObjectType(tr.id); setShowResults(false); setSearchTerm(''); }}
+                  onMouseEnter={() => setHoveredId(tr.id)}
                   onMouseLeave={() => setHoveredId(null)}
                   style={{
-                    display: 'flex', alignItems: 'center', gap: 10, width: '100%',
-                    padding: '9px 14px', border: 'none', cursor: 'pointer',
-                    background: hoveredId === t.id ? '#f6f8fa' : 'white',
-                    borderBottom: '1px solid #f6f8fa', textAlign: 'left',
+                    display: 'flex', alignItems: 'center', gap: 12, width: '100%',
+                    padding: '11px 18px', border: 'none', cursor: 'pointer',
+                    background: hoveredId === tr.id ? t.hover : t.bg, textAlign: 'left',
+                    borderBottom: `1px solid ${t.borderSubtle}`,
                   }}
                 >
                   <span style={{
-                    width: 24, height: 24, borderRadius: 4, background: t.color,
+                    width: 30, height: 30, borderRadius: 6, background: `${tr.color}18`,
                     display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                   }}>
-                    {renderIconByName(t.icon || 'cube', 12, 'white')}
+                    {renderIconByName(tr.icon || 'cube', 15, tr.color)}
                   </span>
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: '#24292f' }}>{t.name}</div>
-                    <div style={{ fontSize: 11, color: '#8b949e' }}>Object type</div>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: t.text }}>{tr.name}</div>
+                    <div style={{ fontSize: 12, color: t.textSecondary, marginTop: 1 }}>Object type</div>
                   </div>
-                  {t.objectCount != null && (
-                    <span style={{ fontSize: 11, color: '#8b949e' }}>{fmtCount(t.objectCount)}</span>
+                  {tr.objectCount != null && (
+                    <span style={{ fontSize: 12, color: t.textSecondary, fontWeight: 500 }}>{fmtCount(tr.objectCount)}</span>
                   )}
                 </button>
               ))
@@ -547,14 +567,16 @@ export default function ObjectExplorer({
 // SUB-COMPONENTS
 // ═══════════════════════════════════════════════════════════════════
 
-function Badge({ n, active }: { n: number; active: boolean }) {
+function Badge({ n, active, darkMode }: { n: number; active: boolean; darkMode: boolean }) {
   return (
     <span style={{
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-      minWidth: 18, height: 16, borderRadius: 8, padding: '0 5px',
-      fontSize: 10, fontWeight: 600, marginLeft: 4,
-      background: active ? '#dbeafe' : '#f0f2f5',
-      color: active ? '#2d72d2' : '#656d76',
+      minWidth: 22, height: 18, borderRadius: 9, padding: '0 6px',
+      fontSize: 11, fontWeight: 600, marginLeft: 5,
+      background: active
+        ? (darkMode ? 'rgba(45,114,210,0.20)' : '#dbeafe')
+        : (darkMode ? 'rgba(255,255,255,0.06)' : '#f0f2f5'),
+      color: active ? '#2d72d2' : (darkMode ? 'var(--ws-text-secondary, rgba(255,255,255,0.6))' : '#656d76'),
     }}>{n}</span>
   );
 }

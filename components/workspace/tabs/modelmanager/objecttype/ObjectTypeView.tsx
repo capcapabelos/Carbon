@@ -10,6 +10,7 @@ import ObjectsList from './ObjectsList';
 import ObjectTypeMapView from '../objects/ObjectTypeMapView';
 import ObjectView from '../objects/ObjectView';
 import type { MaterializeData } from '@/components/workspace/tabs/modelmanager/objects/newobject/pending/MaterializePendingModal';
+import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 
 // ═══════════════════════════════════════════════════
 // TYPES
@@ -98,6 +99,7 @@ type NetStatus = 'none' | 'pulling' | 'ready' | 'error' | 'stale';
 // ═══════════════════════════════════════════════════
 
 export default function ObjectTypeView({ objectTypeId, userId, onBack, initialObjectId, initialObjectName, materializeData, onMaterializeHandled }: ObjectTypeViewProps) {
+  const { trackRecent } = useWorkspace();
   const [objectType, setObjectType] = useState<ObjectTypeData | null>(null);
   const [properties, setProperties] = useState<PropertyData[]>([]);
   const [linkTypes, setLinkTypes] = useState<LinkTypeData[]>([]);
@@ -108,6 +110,17 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   const [selectedObject, setSelectedObject] = useState<{ id: string; name: string } | null>(
     initialObjectId && initialObjectName ? { id: initialObjectId, name: initialObjectName } : null
   );
+
+  /** Select an object AND track it as a recent */
+  const selectObject = useCallback((obj: { id: string; name: string }) => {
+    setSelectedObject(obj);
+    trackRecent({
+      key: `object:${obj.id}`, iconType: 'object', iconName: objectType?.icon,
+      label: obj.name, path: `Model > ${objectType?.name || 'Type'} > ${obj.name}`,
+      color: objectType?.color || '#06B6D4',
+      nav: { viewType: 'model', viewLabel: obj.name, deepState: { objectTypeId, objectId: obj.id, objectName: obj.name } },
+    });
+  }, [trackRecent, objectType, objectTypeId]);
 
   // ── Net pull state ──
   const [netStatus, setNetStatus] = useState<NetStatus>('none');
@@ -428,14 +441,14 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                         objectTypeColor={objectType.color}
                         objectTypeIcon={objectType.icon}
                         userId={userId}
-                        onSelectObject={(obj) => setSelectedObject(obj)}
+                        onSelectObject={(obj) => selectObject(obj)}
                       />
                     </div>
                   )}
 
                   <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
                     <ObjectTypeProperties properties={properties} />
-                    <ObjectTypeDatasources objectType={objectType} userId={userId} />
+                    <ObjectTypeDatasources objectType={objectType} userId={userId} onFieldChanged={handleFieldChanged} />
                   </div>
                 </>
               )}
@@ -449,7 +462,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                   userId={userId}
                   onCountChange={setObjectCount}
                   onExtractComplete={refreshObjectCount}
-                  onSelectObject={(obj: { id: string; name: string }) => setSelectedObject(obj)}
+                  onSelectObject={(obj: { id: string; name: string }) => selectObject(obj)}
                   materializeData={materializeData}
                   onMaterializeHandled={onMaterializeHandled}
                 />
@@ -463,7 +476,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                     objectTypeColor={objectType.color}
                     objectTypeIcon={objectType.icon}
                     userId={userId}
-                    onSelectObject={(obj) => setSelectedObject(obj)}
+                    onSelectObject={(obj) => selectObject(obj)}
                   />
                 </div>
               )}

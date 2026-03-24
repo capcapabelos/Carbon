@@ -14,19 +14,16 @@
 'use client';
 
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import { useUser } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import {
   Network, Zap, Brain, Plug, Search, ArrowRight,
-  Activity, Clock, Plus, ChevronRight, Layers,
-  Target, Cpu, Box, Sparkles, Bell, Link2,
+  Activity, Plus, ChevronRight, Layers,
+  Target, Cpu, Box, Bell, Link2,
   RefreshCw, Command, Lightbulb, FolderOpen, Cuboid,
-  FileText, Database, X,
 } from 'lucide-react';
 import s from './page.module.css';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ============================================================================
 // TYPES
@@ -242,285 +239,27 @@ function IsometricScene({ darkMode }: { darkMode: boolean }) {
 }
 
 // ============================================================================
-// OMNI SEARCH — Real search with dropdown results
+// SEARCH TRIGGER — Opens the global search modal (Ctrl+K)
 // ============================================================================
 
-interface OmniResult {
-  id: string;
-  category: 'app' | 'objectType' | 'object' | 'file';
-  name: string;
-  subtitle?: string;
-  color?: string;
-  icon?: string;
-  objectTypeId?: string;
-  fileType?: string;
-  action: () => void;
-}
-
-const WORKSPACE_APPS = [
-  { id: 'nerve-center', name: 'Nerve Center', desc: 'Knowledge graph explorer', color: '#34D399', icon: Network, key: 'openGraph' },
-  { id: 'canvas', name: 'Canvas', desc: 'Visual workflow builder', color: '#F59E0B', icon: Layers, key: 'openWorkflows' },
-  { id: 'digital-twin', name: 'Digital Twin', desc: 'Build & simulate twin models', color: '#EF4444', icon: Target, key: 'openTwin' },
-  { id: 'files', name: 'Files', desc: 'File & folder manager', color: '#4FC3F7', icon: FolderOpen, key: 'openFiles' },
-  { id: 'model', name: 'Model Manager', desc: 'Ontology model builder', color: '#E07B39', icon: Cuboid, key: 'openModel' },
-  { id: 'ai-studio', name: 'AI Studio', desc: 'AI assistants & agents', color: '#FF2D92', icon: Brain, key: 'openAI' },
-  { id: 'integrations', name: 'Data Connection', desc: 'Connected services', color: '#2D8659', icon: Plug, key: 'openIntegrations' },
-] as const;
-
-function OmniSearch({ darkMode, userId }: { darkMode: boolean; userId?: string }) {
+function SearchTrigger({ darkMode }: { darkMode: boolean }) {
   const ws = useWorkspace();
-  const [query, setQuery] = useState('');
-  const [focused, setFocused] = useState(false);
-  const [searching, setSearching] = useState(false);
-  const [results, setResults] = useState<OmniResult[]>([]);
-  const [hoveredIdx, setHoveredIdx] = useState(-1);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const searchBarRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number; width: number } | null>(null);
-
-  const appNav: Record<string, () => void> = useMemo(() => ({
-    openGraph: () => ws.openGraph(),
-    openWorkflows: () => ws.openWorkflows(),
-    openTwin: () => ws.openTwin(),
-    openFiles: () => ws.openFiles(),
-    openModel: () => ws.openModel(),
-    openAI: () => ws.openTab({ id: 'ai-studio', type: 'ai-studio', label: 'AI Studio' }),
-    openIntegrations: () => ws.openIntegrations(),
-  }), [ws]);
-
-  const doSearch = useCallback(async (term: string) => {
-    const q = term.toLowerCase().trim();
-    if (!q) { setResults([]); return; }
-
-    const items: OmniResult[] = [];
-
-    // 1. Apps (instant, local)
-    for (const app of WORKSPACE_APPS) {
-      if (app.name.toLowerCase().includes(q) || app.desc.toLowerCase().includes(q)) {
-        items.push({
-          id: `app-${app.id}`, category: 'app', name: app.name,
-          subtitle: app.desc, color: app.color,
-          action: appNav[app.key],
-        });
-      }
-    }
-
-    // 2. API search (object types + objects + files)
-    if (q.length >= 2 && userId) {
-      setSearching(true);
-      try {
-        const res = await fetch(`/api/omni-search?userId=${userId}&q=${encodeURIComponent(term)}&limit=8`);
-        if (res.ok) {
-          const data = await res.json();
-
-          for (const t of (data.objectTypes || [])) {
-            items.push({
-              id: `type-${t.id}`, category: 'objectType', name: t.name,
-              subtitle: 'Object type', color: t.color, icon: t.icon || 'cube',
-              action: () => ws.navigateTo({
-                id: `model-${Date.now()}`, type: 'model', label: 'Model Manager',
-                deepState: { objectTypeId: t.id },
-              } as any),
-            });
-          }
-
-          for (const o of (data.objects || [])) {
-            items.push({
-              id: `obj-${o.id}`, category: 'object', name: o.name,
-              subtitle: o.objectTypeName, color: o.objectTypeColor,
-              icon: o.objectTypeIcon || o.icon || 'cube',
-              objectTypeId: o.objectTypeId,
-              action: () => ws.navigateTo({
-                id: `model-${Date.now()}`, type: 'model', label: 'Model Manager',
-                deepState: { objectTypeId: o.objectTypeId, objectId: o.id, objectName: o.name },
-              } as any),
-            });
-          }
-
-          for (const f of (data.files || [])) {
-            items.push({
-              id: `file-${f.id}`, category: 'file', name: f.name,
-              subtitle: f.type, fileType: f.type,
-              action: () => ws.navigateTo({
-                id: `files-${Date.now()}`, type: 'files', label: 'Files',
-                deepState: { projectId: f.projectId, fileId: f.id, fileName: f.name },
-              } as any),
-            });
-          }
-        }
-      } catch (err) {
-        console.error('[OmniSearch] API error:', err);
-      } finally {
-        setSearching(false);
-      }
-    }
-
-    setResults(items);
-    setHoveredIdx(-1);
-  }, [userId, appNav, ws]);
-
-  const handleInput = useCallback((val: string) => {
-    setQuery(val);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => doSearch(val), 200);
-  }, [doSearch]);
-
-  const handleSelect = useCallback((item: OmniResult) => {
-    setQuery(''); setFocused(false); setResults([]);
-    item.action();
-  }, []);
-
-  // Keyboard nav
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setHoveredIdx(i => Math.min(i + 1, results.length - 1)); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setHoveredIdx(i => Math.max(i - 1, 0)); }
-    else if (e.key === 'Enter' && hoveredIdx >= 0 && results[hoveredIdx]) { e.preventDefault(); handleSelect(results[hoveredIdx]); }
-    else if (e.key === 'Escape') { setFocused(false); }
-  }, [results, hoveredIdx, handleSelect]);
-
-  const showDropdown = focused && (results.length > 0 || searching || query.length >= 2);
-
-  // ── Update dropdown position when showing ──
-  useEffect(() => {
-    if (!showDropdown || !searchBarRef.current) { setDropdownPos(null); return; }
-    const update = () => {
-      const r = searchBarRef.current?.getBoundingClientRect();
-      if (r) setDropdownPos({ top: r.bottom, left: r.left, width: r.width });
-    };
-    update();
-    window.addEventListener('scroll', update, true);
-    window.addEventListener('resize', update);
-    return () => { window.removeEventListener('scroll', update, true); window.removeEventListener('resize', update); };
-  }, [showDropdown, results, searching]);
-
-  // ── Outside click (covers both searchbar and portal dropdown) ──
-  useEffect(() => {
-    const h = (e: MouseEvent) => {
-      const target = e.target as Node;
-      const inContainer = containerRef.current?.contains(target);
-      const inPortal = (target as HTMLElement).closest?.('[data-omni-dropdown]');
-      if (!inContainer && !inPortal) setFocused(false);
-    };
-    document.addEventListener('mousedown', h);
-    return () => document.removeEventListener('mousedown', h);
-  }, []);
-
-  // Ctrl+K
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); inputRef.current?.focus(); setFocused(true); }
-    };
-    document.addEventListener('keydown', h);
-    return () => document.removeEventListener('keydown', h);
-  }, []);
-
-  // Group results by category
-  const grouped = useMemo(() => {
-    const groups: Array<{ label: string; items: OmniResult[] }> = [];
-    const cats: Array<{ key: OmniResult['category']; label: string }> = [
-      { key: 'app', label: 'Apps' },
-      { key: 'objectType', label: 'Object Types' },
-      { key: 'object', label: 'Objects' },
-      { key: 'file', label: 'Files' },
-    ];
-    for (const cat of cats) {
-      const items = results.filter(r => r.category === cat.key);
-      if (items.length > 0) groups.push({ label: cat.label, items });
-    }
-    return groups;
-  }, [results]);
-
-  // Flat index for keyboard nav
-  const flatItems = useMemo(() => results, [results]);
-
-  const catIcons: Record<string, any> = { app: Layers, objectType: Cuboid, object: Box, file: FileText };
-  const fileIcons: Record<string, any> = { folder: FolderOpen, dataset: Database, file: FileText, page: FileText };
-
   return (
-    <div ref={containerRef} className={s.searchWrap}>
-      <div ref={searchBarRef} className={`${s.searchBar} ${dm(darkMode)} ${showDropdown ? s.searchBarOpen : ''}`} onKeyDown={handleKeyDown}>
+    <div className={s.searchWrap}>
+      <div
+        className={`${s.searchBar} ${dm(darkMode)}`}
+        onClick={() => ws.openGlobalSearch()}
+        style={{ cursor: 'pointer' }}
+        role="button"
+        tabIndex={0}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') ws.openGlobalSearch(); }}
+      >
         <Search size={18} className={`${s.searchIcon} ${dm(darkMode)}`} />
-        <input
-          ref={inputRef}
-          value={query}
-          onChange={e => handleInput(e.target.value)}
-          onFocus={() => setFocused(true)}
-          placeholder="Search apps, objects, files, or ask a question…"
-          spellCheck={false}
-          className={`${s.searchInput} ${dm(darkMode)}`}
-        />
-        {query ? (
-          <button onClick={() => { setQuery(''); setResults([]); }} className={s.searchClear}>
-            <X size={14} />
-          </button>
-        ) : (
-          <div className={`${s.searchKbd} ${dm(darkMode)}`}><Command size={11} /> K</div>
-        )}
+        <span className={`${s.searchInput} ${dm(darkMode)}`} style={{ opacity: 0.5, flex: 1 }}>
+          Search apps, objects, files, or ask a question…
+        </span>
+        <div className={`${s.searchKbd} ${dm(darkMode)}`}><Command size={11} /> K</div>
       </div>
-
-      {/* ── Results dropdown (portal to body to escape overflow:auto) ── */}
-      {showDropdown && dropdownPos && typeof document !== 'undefined' && createPortal(
-        <div data-omni-dropdown className={`${s.omniDropdown} ${dm(darkMode)}`} style={{
-          position: 'fixed', top: dropdownPos.top, left: dropdownPos.left, width: dropdownPos.width,
-          zIndex: 9999,
-        }}>
-          {searching && results.length === 0 && (
-            <div className={`${s.omniEmpty} ${dm(darkMode)}`}>Searching…</div>
-          )}
-
-          {grouped.map(group => (
-            <div key={group.label} className={s.omniGroup}>
-              <div className={`${s.omniGroupLabel} ${dm(darkMode)}`}>{group.label}</div>
-              {group.items.map(item => {
-                const idx = flatItems.indexOf(item);
-                const isHovered = idx === hoveredIdx;
-                const CatIcon = catIcons[item.category] || Layers;
-                const FIcon = item.category === 'file' ? (fileIcons[item.fileType || ''] || FileText) : null;
-
-                return (
-                  <button
-                    key={item.id}
-                    className={`${s.omniItem} ${dm(darkMode)} ${isHovered ? s.omniItemActive : ''}`}
-                    onClick={() => handleSelect(item)}
-                    onMouseEnter={() => setHoveredIdx(idx)}
-                  >
-                    <div className={s.omniItemIcon} style={
-                      item.category === 'app'
-                        ? { background: `${item.color}15`, color: item.color }
-                        : item.category === 'objectType'
-                        ? { background: item.color, color: 'white', borderRadius: 5 }
-                        : item.category === 'object'
-                        ? { background: `${item.color}20`, borderRadius: 5 }
-                        : {}
-                    }>
-                      {item.category === 'app' && (() => {
-                        const appDef = WORKSPACE_APPS.find(a => item.id === `app-${a.id}`);
-                        const Icon = appDef?.icon || CatIcon;
-                        return <Icon size={14} />;
-                      })()}
-                      {item.category === 'objectType' && renderIconByName(item.icon || 'cube', 12, 'white')}
-                      {item.category === 'object' && renderIconByName(item.icon || 'cube', 10, item.color || '#2d72d2')}
-                      {item.category === 'file' && FIcon && <FIcon size={13} />}
-                    </div>
-                    <div className={s.omniItemText}>
-                      <span className={`${s.omniItemName} ${dm(darkMode)}`}>{item.name}</span>
-                      {item.subtitle && <span className={`${s.omniItemSub} ${dm(darkMode)}`}>{item.subtitle}</span>}
-                    </div>
-                    <ArrowRight size={12} className={s.omniItemArrow} />
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-
-          {!searching && query.length >= 2 && results.length === 0 && (
-            <div className={`${s.omniEmpty} ${dm(darkMode)}`}>No results for &ldquo;{query}&rdquo;</div>
-          )}
-        </div>,
-        document.body,
-      )}
     </div>
   );
 }
@@ -689,7 +428,7 @@ export default function WorkspaceHome() {
                 : 'Your operational workspace is up to date'
             )}
           </p>
-          <OmniSearch darkMode={darkMode} userId={user?.id} />
+          <SearchTrigger darkMode={darkMode} />
         </div>
       </section>
 

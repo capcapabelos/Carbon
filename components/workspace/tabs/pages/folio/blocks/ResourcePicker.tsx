@@ -16,6 +16,7 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import styles from './resourcePicker.module.css';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ============================================================================
 // TYPES
@@ -54,19 +55,21 @@ interface BreadcrumbItem {
 // ICONS
 // ============================================================================
 
+const RP_ICONS: Record<string, { bp: string; color: string }> = {
+  project: { bp: 'projects', color: '#E8A838' },
+  folder: { bp: 'folder-open', color: '#E8A838' },
+  dataset: { bp: 'th', color: '#2D8659' },
+  page: { bp: 'document', color: '#FBBF24' },
+  graph: { bp: 'layout', color: '#34D399' },
+  object_type: { bp: 'cube', color: '#E07B39' },
+  notebook: { bp: 'manual', color: '#845EF7' },
+  dashboard: { bp: 'page-layout', color: '#2d72d2' },
+  workflow: { bp: 'flow-branch', color: '#F59E0B' },
+};
+
 function TypeIcon({ type, size = 18 }: { type: string; size?: number }) {
-  const s = { width: size, height: size, flexShrink: 0 as const };
-  switch (type) {
-    case 'project': return <svg style={s} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="3" width="14" height="14" rx="2" /><path d="M3 7h14" /></svg>;
-    case 'folder': return <svg style={{ ...s, color: '#d4a82a' }} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
-    case 'dataset': return renderDatasetIcon(size);
-    case 'page': return <svg style={{ ...s, color: '#FBBF24' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>;
-    case 'graph': return <svg style={{ ...s, color: '#0d8050' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="5" cy="5" r="2" /><circle cx="13" cy="5" r="2" /><circle cx="9" cy="14" r="2" /><path d="M6.5 6.5l2 5.5M11.5 6.5l-2 5.5" /></svg>;
-    case 'object_type': return <svg style={{ ...s, color: '#2d72d2' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /></svg>;
-    case 'notebook': return <svg style={{ ...s, color: '#d4a82a' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M7 2v14M3 6h4M3 10h4" /></svg>;
-    case 'dashboard': return <svg style={{ ...s, color: '#2d72d2' }} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="6" height="6" rx="1" /><rect x="10" y="2" width="6" height="6" rx="1" /><rect x="2" y="10" width="14" height="6" rx="1" /></svg>;
-    default: return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /></svg>;
-  }
+  const cfg = RP_ICONS[type] || { bp: 'document', color: '#78909C' };
+  return <>{renderIconByName(cfg.bp, size, cfg.color)}</>;
 }
 
 // ============================================================================

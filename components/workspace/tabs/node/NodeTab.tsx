@@ -274,7 +274,14 @@ export default function NodeTab() {
     setTempGraph(null);
     setSavedFileId(null);
     setView('editor');
-  }, []);
+    ws.trackRecent({
+      key: `graph:${graph.id}`,
+      iconType: 'graph',
+      label: graph.name,
+      path: `Nerve Center > ${graph.name}`,
+      nav: { viewType: 'graph', viewLabel: graph.name, deepState: { graphId: graph.id, graphName: graph.name } },
+    });
+  }, [ws]);
 
   const handleEditorBack = useCallback(() => {
     setView('home');

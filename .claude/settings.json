@@ -6,10 +6,27 @@
       "Bash(grep -r \"iconType.*dataset\\\\|''''dataset''''\" c:storelyAIcomponentsworkspace --include=*.tsx)",
       "Bash(grep -rn \"case ''dataset''\" c:\\\\storelyAI\\\\components\\\\workspace --include=\"*.tsx\")",
       "Bash(grep -n \"case ''dataset''\" c:\\\\storelyAI\\\\components\\\\workspace\\\\tabs\\\\dashboards\\\\builder\\\\DashboardBuilder.tsx)",
-      "Bash(grep -rn \"interface RecentItem\\\\|type RecentItem\" /c/storelyAI --include=*.tsx --include=*.ts)"
+      "Bash(grep -rn \"interface RecentItem\\\\|type RecentItem\" /c/storelyAI --include=*.tsx --include=*.ts)",
+      "Bash(find /c/storelyAI -type f \\\\\\(-name *.sql -o -name *.prisma \\\\\\))",
+      "Bash(find /c/storelyAI -type f -name *.sql)",
+      "Bash(find /c/storelyAI -type f -name supabase.ts -o -name *.migration.*)",
+      "Bash(find /c/storelyAI -name *.sql -o -name *.prisma)",
+      "Bash(find /c/storelyAI -type f \\\\\\(-name README* -o -name SCHEMA* -o -name DB* \\\\\\))",
+      "Bash(python3 -c \":*)",
+      "Bash(npm list:*)",
+      "Bash(node -e \"const rdg = require\\(''''react-data-grid''''\\); console.log\\(Object.keys\\(rdg\\).join\\('''', ''''\\)\\)\")",
+      "Bash(\"module|exports\")",
+      "Read(//^const BP: Record/**)",
+      "Bash(grep -n \"case ''dashboard'':\" \"c:\\\\storelyAI\\\\components\\\\workspace\\\\tabs\\\\dashboards\\\\builder\\\\DashboardBuilder.tsx\")",
+      "Bash(grep -n \"case ''object_type'':\" \"c:\\\\storelyAI\\\\components\\\\workspace\\\\tabs\\\\dashboards\\\\data\\\\DataSourcePanel.tsx\")",
+      "Bash(grep -n \"case ''folder'':\" \"c:\\\\storelyAI\\\\components\\\\workspace\\\\tabs\\\\dashboards\\\\data\\\\DataSourcePanel.tsx\")",
+      "Bash(grep -n \"case ''workflow'':\" \"c:\\\\storelyAI\\\\components\\\\workspace\\\\tabs\\\\pages\\\\PageTab.tsx\")",
+      "Bash(find /c/storelyAI/app/api -name *.ts -o -name *.js)",
+      "Bash(npx next:*)"
     ],
     "additionalDirectories": [
-      "c:\\storelyAI\\lib"
+      "c:\\storelyAI\\lib",
+      "c:\\storelyAI\\app\\api"
     ]
   }
 }

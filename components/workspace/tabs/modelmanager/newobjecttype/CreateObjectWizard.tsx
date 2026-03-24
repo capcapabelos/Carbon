@@ -15,6 +15,7 @@ import DataSourceStep from './DataSourceStep';
 import MetadataStep from './MetadataStep';
 import PropertiesStep from './PropertiesStep';
 import SaveLocationStep from './SaveLocationStep';
+import { renderIconByName } from '../objecttype';
 
 // ============================================================================
 // TYPES
@@ -33,6 +34,7 @@ export interface ObjectMetadata {
   name: string;
   pluralName: string;
   description: string;
+  icon: string;
   iconColor: string;
 }
 
@@ -89,9 +91,10 @@ export default function CreateObjectWizard({
   const [currentStep, setCurrentStep] = useState<StepId>('datasource');
   const [showTips, setShowTips] = useState(isFirstTime);
 
+  const [submitting, setSubmitting] = useState(false);
   const [source, setSource] = useState<SourceSelection | null>(null);
   const [metadata, setMetadata] = useState<ObjectMetadata>({
-    name: '', pluralName: '', description: '', iconColor: '#2d72d2',
+    name: '', pluralName: '', description: '', icon: 'cube', iconColor: '#2d72d2',
   });
   const [properties, setProperties] = useState<PropertyDef[]>([]);
   const [saveLocation, setSaveLocation] = useState<SaveLocation | null>(null);
@@ -114,7 +117,8 @@ export default function CreateObjectWizard({
     const idx = stepOrder.indexOf(currentStep);
     if (idx < stepOrder.length - 1) {
       setCurrentStep(stepOrder[idx + 1]);
-    } else if (source && saveLocation) {
+    } else if (source && saveLocation && !submitting) {
+      setSubmitting(true);
       onComplete({
         source,
         metadata,
@@ -122,7 +126,7 @@ export default function CreateObjectWizard({
         saveLocation,
       });
     }
-  }, [currentStep, source, metadata, properties, saveLocation, onComplete]);
+  }, [currentStep, source, metadata, properties, saveLocation, onComplete, submitting]);
 
   const handleBack = useCallback(() => {
     const idx = stepOrder.indexOf(currentStep);
@@ -143,10 +147,7 @@ export default function CreateObjectWizard({
       <div className={styles.wizModal}>
         <div className={styles.wizHeader}>
           <span className={styles.wizHeaderTitle}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="1.8" strokeLinecap="round">
-              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-              <polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" />
-            </svg>
+            {renderIconByName('cube', 18, '#E07B39')}
             Create a new object type
           </span>
           <button className={styles.wizHeaderClose} onClick={onClose}>
@@ -187,9 +188,9 @@ export default function CreateObjectWizard({
               {currentIdx > 0 && <button className={styles.wizFooterBtn} onClick={handleBack}>Back</button>}
               <button
                 className={`${styles.wizFooterBtn} ${currentStep === 'location' ? styles.wizFooterBtnCreate : styles.wizFooterBtnPrimary}`}
-                onClick={handleNext} disabled={!canNext()}
+                onClick={handleNext} disabled={!canNext() || submitting}
               >
-                {currentStep === 'location' ? 'Create' : 'Next'}
+                {submitting ? 'Creating…' : currentStep === 'location' ? 'Create' : 'Next'}
               </button>
             </div>
           </div>

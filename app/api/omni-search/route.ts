@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
       // 2. Objects (with type info via join)
       supabaseAdmin
         .from('objects')
-        .select('id, name, object_type_id, properties, object_types!inner(name, color)')
+        .select('id, name, object_type_id, properties, object_types!inner(name, color, icon)')
         .eq('user_id', userId)
         .neq('status', 'archived')
         .ilike('name', pattern)
@@ -75,7 +75,7 @@ export async function GET(request: NextRequest) {
       status: t.status,
     }));
 
-    // Map objects with type name/color from join
+    // Map objects with type name/color/icon from join
     const objects = (objectsRes.data || []).map((o: any) => {
       const ot = o.object_types;
       return {
@@ -84,6 +84,7 @@ export async function GET(request: NextRequest) {
         objectTypeId: o.object_type_id,
         objectTypeName: ot?.name || '',
         objectTypeColor: ot?.color || '#2d72d2',
+        objectTypeIcon: ot?.icon || 'cube',
       };
     });
 
@@ -95,6 +96,7 @@ export async function GET(request: NextRequest) {
       projectId: f.project_id,
       parentId: f.parent_id,
       url: f.url,
+      metadata: f.metadata || null,
     }));
 
     return NextResponse.json({ objectTypes, objects, files });

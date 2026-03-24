@@ -9,7 +9,8 @@
 //
 'use client';
 
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 
 // ═══════════════════════════════════════════════════
 // BLUEPRINT SVG PATHS (extracted from @blueprintjs/icons 16px grid)
@@ -354,7 +355,7 @@ interface Props {
 const COLOR_PALETTE = [
   '#2d72d2', '#1d4ed8', '#0891b2', '#059669', '#15803d',
   '#6d28d9', '#7c3aed', '#be185d', '#e11d48', '#dc2626',
-  '#ea580c', '#d97706', '#ca8a04', '#92400e', '#78716c', '#1c2127',
+  '#ea580c', '#d97706', '#ca8a04', '#92400e', '#78716c', '#52525b',
 ];
 
 // ═══════════════════════════════════════════════════
@@ -364,18 +365,26 @@ const COLOR_PALETTE = [
 export default function IconColorPicker({ icon, color, onChangeIcon, onChangeColor }: Props) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const popoverRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
+  const updatePosition = useCallback(() => {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    setPopoverPos({ top: rect.bottom + 6, left: rect.left });
+  }, []);
+
   useEffect(() => {
     if (!open) return;
+    updatePosition();
     const handler = (e: MouseEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node) &&
           triggerRef.current && !triggerRef.current.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
+  }, [open, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -383,6 +392,15 @@ export default function IconColorPicker({ icon, color, onChangeIcon, onChangeCol
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [open]);
+
+  // Reposition on scroll/resize so the popover stays anchored
+  useEffect(() => {
+    if (!open) return;
+    const reposition = () => updatePosition();
+    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('resize', reposition);
+    return () => { window.removeEventListener('scroll', reposition, true); window.removeEventListener('resize', reposition); };
+  }, [open, updatePosition]);
 
   const filteredCategories = useMemo(() => {
     if (!search.trim()) return ICON_CATALOG;
@@ -394,17 +412,17 @@ export default function IconColorPicker({ icon, color, onChangeIcon, onChangeCol
 
   return (
     <div style={{ position: 'relative' }}>
-      <button ref={triggerRef} onClick={() => setOpen(!open)} title="Change icon & color"
-        style={{ width: 36, height: 36, borderRadius: 8, border: '1px solid #dce0e5',
+      <button ref={triggerRef} onClick={() => { if (!open) updatePosition(); setOpen(!open); }} title="Change icon and color"
+        style={{ width: 36, height: 36, borderRadius: 8, border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
           background: color + '14', cursor: 'pointer', display: 'flex', alignItems: 'center',
           justifyContent: 'center', transition: 'all 0.15s ease' }}>
         {renderIconByName(icon || 'cube', 20, color)}
       </button>
 
-      {open && (
-        <div ref={popoverRef} style={P.popover}>
+      {open && createPortal(
+        <div ref={popoverRef} style={{ ...P.popover, position: 'fixed', top: popoverPos.top, left: popoverPos.left }}>
           <div style={P.searchWrap}>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="#8a9ba8">
+            <svg width="14" height="14" viewBox="0 0 16 16" style={{ fill: 'var(--ws-text-tertiary, #8a9ba8)' }}>
               <path d="M10.68 11.74a6 6 0 1 1 1.06-1.06l3.04 3.04a.75.75 0 0 1-1.06 1.06l-3.04-3.04zM11 6.5a4.5 4.5 0 1 0-9 0 4.5 4.5 0 0 0 9 0z" fillRule="evenodd" />
             </svg>
             <input style={P.searchInput} placeholder="Search an icon…" value={search}
@@ -420,7 +438,7 @@ export default function IconColorPicker({ icon, color, onChangeIcon, onChangeCol
 
           <div style={P.iconScroll}>
             {filteredCategories.length === 0 && (
-              <div style={P.emptyState}>No icons matching “{search}”</div>
+              <div style={P.emptyState}>No icons matching &quot;{search}&quot;</div>
             )}
             {filteredCategories.map(cat => (
               <div key={cat.name}>
@@ -434,9 +452,9 @@ export default function IconColorPicker({ icon, color, onChangeIcon, onChangeCol
                           background: isSelected ? color : 'transparent', cursor: 'pointer',
                           display: 'flex', alignItems: 'center', justifyContent: 'center',
                           transition: 'all 0.12s ease' }}
-                        onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f0f2f5'; }}
+                        onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'; }}
                         onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}>
-                        {renderIconByName(name, 16, isSelected ? '#fff' : '#3d4f5f')}
+                        {renderIconByName(name, 16, isSelected ? '#fff' : 'var(--ws-text-secondary, #3d4f5f)')}
                       </button>
                     );
                   })}
@@ -463,7 +481,8 @@ export default function IconColorPicker({ icon, color, onChangeIcon, onChangeCol
               Use a custom color
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
@@ -483,7 +502,7 @@ export function renderIconByName(
   const paths = BP[name] || BP['cube'];
   if (!paths) return null;
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill={color}>
+    <svg width={size} height={size} viewBox="0 0 16 16" style={{ fill: color }}>
       {paths.map((d: string, i: number) => <path key={i} d={d} fillRule="evenodd" />)}
     </svg>
   );
@@ -495,22 +514,22 @@ export function renderIconByName(
 
 const P: Record<string, React.CSSProperties> = {
   popover: { position: 'absolute', top: '100%', left: 0, marginTop: 6, width: 340,
-    borderRadius: 10, background: '#fff', border: '1px solid #dce0e5',
-    boxShadow: '0 8px 32px rgba(0,0,0,0.14), 0 0 0 1px rgba(0,0,0,0.04)',
+    borderRadius: 10, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
+    boxShadow: '0 8px 32px var(--ws-shadow-heavy, rgba(0,0,0,0.14))',
     zIndex: 200, overflow: 'hidden', display: 'flex', flexDirection: 'column' },
   searchWrap: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px',
-    borderBottom: '1px solid #eff1f3' },
-  searchInput: { flex: 1, border: 'none', outline: 'none', fontSize: 13, color: '#1c2127',
+    borderBottom: '1px solid var(--ws-border, rgba(0,0,0,0.06))' },
+  searchInput: { flex: 1, border: 'none', outline: 'none', fontSize: 13, color: 'var(--ws-text, #1c2127)',
     background: 'transparent', fontFamily: 'inherit' },
-  clearBtn: { width: 20, height: 20, borderRadius: 4, border: 'none', background: '#edf0f3',
+  clearBtn: { width: 20, height: 20, borderRadius: 4, border: 'none', background: 'var(--ws-bg-hover, rgba(0,0,0,0.06))',
     cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-    color: '#8a9ba8', flexShrink: 0 },
+    color: 'var(--ws-text-tertiary, #8a9ba8)', flexShrink: 0 },
   iconScroll: { maxHeight: 260, overflowY: 'auto', padding: '6px 10px' },
-  catLabel: { fontSize: 11, fontWeight: 600, color: '#8a9ba8',
+  catLabel: { fontSize: 11, fontWeight: 600, color: 'var(--ws-text-tertiary, #8a9ba8)',
     textTransform: 'lowercase' as const, padding: '8px 4px 4px', letterSpacing: '0.02em' },
   iconGrid: { display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 2 },
-  emptyState: { padding: '24px 12px', textAlign: 'center' as const, fontSize: 12, color: '#8a9ba8' },
-  colorSection: { borderTop: '1px solid #eff1f3', padding: '10px 12px' },
+  emptyState: { padding: '24px 12px', textAlign: 'center' as const, fontSize: 12, color: 'var(--ws-text-tertiary, #8a9ba8)' },
+  colorSection: { borderTop: '1px solid var(--ws-border, rgba(0,0,0,0.06))', padding: '10px 12px' },
   colorGrid: { display: 'flex', gap: 6, flexWrap: 'wrap' as const },
   customColorBtn: { marginTop: 8, border: 'none', background: 'transparent', color: '#2d72d2',
     fontSize: 12, fontWeight: 500, cursor: 'pointer', padding: 0, fontFamily: 'inherit' },

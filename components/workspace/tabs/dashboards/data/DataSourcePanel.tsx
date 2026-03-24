@@ -79,18 +79,19 @@ const SOURCE_CATEGORIES: { id: DataSourceType; label: string; desc: string; icon
 // SVG ICONS
 // ============================================================================
 
+const DS_ICONS: Record<string, { bp: string; color: string }> = {
+  dataset: { bp: 'th', color: '#2D8659' },
+  object_type: { bp: 'cube', color: '#E07B39' },
+  object: { bp: 'symbol-circle', color: '#06B6D4' },
+  link: { bp: 'link', color: '#6366f1' },
+  folder: { bp: 'folder-open', color: '#E8A838' },
+  graph: { bp: 'layout', color: '#34D399' },
+};
+
 function SourceIcon({ type, size = 16, color }: { type: string; size?: number; color?: string }) {
-  const c = color || 'currentColor';
-  const s = { width: size, height: size, flexShrink: 0 as const };
-  switch (type) {
-    case 'dataset': return renderDatasetIcon(size, c);
-    case 'object_type': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /><path d="M2.5 5.75L9 9.5l6.5-3.75" /><path d="M9 16V9.5" /></svg>;
-    case 'object': return <svg style={s} viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="5" fill={c} fillOpacity="0.15" stroke={c} strokeWidth="1.4" /><circle cx="9" cy="9" r="2" fill={c} /></svg>;
-    case 'link': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>;
-    case 'folder': return <svg style={{ ...s, color: color || '#d4a82a' }} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
-    case 'graph': return <img src="/icons/twin.png" alt="Twin" width={size} height={size} style={{ objectFit: 'contain' }} draggable={false} />;
-    default: return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><rect x="3" y="3" width="12" height="12" rx="2" /></svg>;
-  }
+  const cfg = DS_ICONS[type];
+  if (cfg) return <>{renderIconByName(cfg.bp, size, color || cfg.color)}</>;
+  return <>{renderIconByName('document', size, color || '#78909C')}</>;
 }
 
 // ============================================================================

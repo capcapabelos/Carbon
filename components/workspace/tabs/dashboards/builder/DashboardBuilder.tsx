@@ -168,11 +168,12 @@ function SourceCategoryIcon({ type, size = 16, meta }: { type: string; size?: nu
     );
   }
 
-  switch (type) {
-    case 'dataset': return renderDatasetIcon(size);
-    case 'object_type': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" /></svg>;
-    default: return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="1.4"><rect x="3" y="3" width="12" height="12" rx="2" /></svg>;
-  }
+  const iconMap: Record<string, { bp: string; color: string }> = {
+    dataset: { bp: 'th', color: '#2D8659' },
+    object_type: { bp: 'cube', color: '#E07B39' },
+  };
+  const cfg = iconMap[type] || { bp: 'document', color: '#78909C' };
+  return <>{renderIconByName(cfg.bp, size, cfg.color)}</>;
 }
 
 // ============================================================================

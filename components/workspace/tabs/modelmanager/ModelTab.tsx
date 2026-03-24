@@ -189,7 +189,7 @@ export default function ModelTab() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId, name: config.metadata.name, pluralName: config.metadata.pluralName,
-          description: config.metadata.description, color: config.metadata.iconColor,
+          description: config.metadata.description, icon: config.metadata.icon || 'cube', color: config.metadata.iconColor,
           sourceId: config.source.sourceId, sourceService: config.source.sourceService,
           datasetId: config.source.datasetId, datasetName: config.source.datasetName,
           primaryKeyColumn: config.properties.find(p => p.role === 'primary')?.columnName || null,
