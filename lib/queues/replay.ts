@@ -6,13 +6,10 @@
 
 import { Job, Queue } from 'bullmq';
 import { queueLogger } from '@/lib/logger';
-import { 
-  getShopifyWebhooksQueue, 
-  getSlackWebhooksQueue, 
-  getGmailWebhooksQueue,
+import {
+  getShopifyWebhooksQueue,
   getOutlookWebhooksQueue,
-  getMetaWebhooksQueue,
-  QUEUE_NAMES 
+  QUEUE_NAMES
 } from './definitions';
 
 export interface ReplayOptions {
@@ -51,14 +48,8 @@ function getQueueByName(queueName: string): Queue {
   switch (queueName) {
     case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
       return getShopifyWebhooksQueue();
-    case QUEUE_NAMES.SLACK_WEBHOOKS:
-      return getSlackWebhooksQueue();
-    case QUEUE_NAMES.GMAIL_WEBHOOKS:
-      return getGmailWebhooksQueue();
     case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
       return getOutlookWebhooksQueue();
-    case QUEUE_NAMES.META_WEBHOOKS:
-      return getMetaWebhooksQueue();
     default:
       throw new Error(`Unknown queue: ${queueName}`);
   }

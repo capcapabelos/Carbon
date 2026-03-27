@@ -1,4 +1,4 @@
-import { getShopifyWebhooksQueue, getSlackWebhooksQueue } from '../lib/queues/definitions';
+import { getShopifyWebhooksQueue, getOutlookWebhooksQueue } from '../lib/queues/definitions';
 import { queueLogger } from '../lib/logger';
 
 async function testWebhookEnqueue() {
@@ -33,23 +33,22 @@ async function testWebhookEnqueue() {
     );
     queueLogger.info({ jobId: shopifyJob.id, queue: 'shopify-webhooks' }, 'Shopify test job enqueued');
 
-    // Test Slack webhook
-    const slackQueue = getSlackWebhooksQueue();
-    const slackJob = await slackQueue.add(
-      'test-slack-webhook',
+    // Test Outlook webhook
+    const outlookQueue = getOutlookWebhooksQueue();
+    const outlookJob = await outlookQueue.add(
+      'test-outlook-webhook',
       {
-        type: 'event_callback',
-        team_id: 'T123456',
-        event: {
-          type: 'message',
-          channel: 'C123456',
-          user: 'U123456',
-          text: 'Test message',
-          ts: '1234567890.123456',
+        changeType: 'created',
+        resource: '/me/messages',
+        resourceData: {
+          id: 'AAMkTest123',
+          '@odata.type': '#Microsoft.Graph.Message',
         },
+        subscriptionId: 'test-sub-123',
+        receivedAt: new Date().toISOString(),
       },
       {
-        jobId: `test-slack-${Date.now()}`,
+        jobId: `test-outlook-${Date.now()}`,
         removeOnComplete: { age: 3600, count: 100 },
         removeOnFail: { age: 86400, count: 1000 },
         attempts: 3,
@@ -59,43 +58,43 @@ async function testWebhookEnqueue() {
         },
       }
     );
-    queueLogger.info({ jobId: slackJob.id, queue: 'slack-webhooks' }, 'Slack test job enqueued');
+    queueLogger.info({ jobId: outlookJob.id, queue: 'outlook-webhooks' }, 'Outlook test job enqueued');
 
     // Check queue counts
     const shopifyWaiting = await shopifyQueue.getWaitingCount();
     const shopifyActive = await shopifyQueue.getActiveCount();
     const shopifyCompleted = await shopifyQueue.getCompletedCount();
-    
-    const slackWaiting = await slackQueue.getWaitingCount();
-    const slackActive = await slackQueue.getActiveCount();
-    const slackCompleted = await slackQueue.getCompletedCount();
+
+    const outlookWaiting = await outlookQueue.getWaitingCount();
+    const outlookActive = await outlookQueue.getActiveCount();
+    const outlookCompleted = await outlookQueue.getCompletedCount();
 
     queueLogger.info(
       {
         shopify: { waiting: shopifyWaiting, active: shopifyActive, completed: shopifyCompleted },
-        slack: { waiting: slackWaiting, active: slackActive, completed: slackCompleted },
+        outlook: { waiting: outlookWaiting, active: outlookActive, completed: outlookCompleted },
       },
       'Queue counts after enqueue'
     );
 
     queueLogger.info('Test complete! Check Bull Board at http://localhost:3001');
-    
+
     // Wait a bit to see if jobs get processed
     await new Promise(resolve => setTimeout(resolve, 5000));
-    
+
     // Check counts again
     const shopifyWaiting2 = await shopifyQueue.getWaitingCount();
     const shopifyActive2 = await shopifyQueue.getActiveCount();
     const shopifyCompleted2 = await shopifyQueue.getCompletedCount();
-    
-    const slackWaiting2 = await slackQueue.getWaitingCount();
-    const slackActive2 = await slackQueue.getActiveCount();
-    const slackCompleted2 = await slackQueue.getCompletedCount();
+
+    const outlookWaiting2 = await outlookQueue.getWaitingCount();
+    const outlookActive2 = await outlookQueue.getActiveCount();
+    const outlookCompleted2 = await outlookQueue.getCompletedCount();
 
     queueLogger.info(
       {
         shopify: { waiting: shopifyWaiting2, active: shopifyActive2, completed: shopifyCompleted2 },
-        slack: { waiting: slackWaiting2, active: slackActive2, completed: slackCompleted2 },
+        outlook: { waiting: outlookWaiting2, active: outlookActive2, completed: outlookCompleted2 },
       },
       'Queue counts after 5 seconds'
     );

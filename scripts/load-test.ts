@@ -5,7 +5,7 @@
  */
 
 import { Command } from 'commander';
-import { getShopifyWebhooksQueue, getSlackWebhooksQueue, getGmailWebhooksQueue, getOutlookWebhooksQueue } from '@/lib/queues/definitions';
+import { getShopifyWebhooksQueue, getOutlookWebhooksQueue } from '@/lib/queues/definitions';
 import { v4 as uuidv4 } from 'uuid';
 
 const program = new Command();
@@ -14,7 +14,7 @@ const program = new Command();
 interface LoadTestConfig {
   totalEvents: number;
   concurrency: number;
-  eventType: 'shopify' | 'slack' | 'gmail' | 'outlook' | 'mixed';
+  eventType: 'shopify' | 'outlook' | 'mixed';
   duration?: number; // milliseconds
   rampUp?: boolean;
 }
@@ -108,111 +108,6 @@ function generateShopifyEvent() {
   };
 }
 
-// Slack test data generators
-const slackEventTypes = [
-  'message',
-  'app_mention',
-  'reaction_added',
-  'channel_created',
-  'member_joined_channel',
-];
-
-function generateSlackPayload(eventType: string) {
-  const userId = `U${Math.random().toString(36).substring(7).toUpperCase()}`;
-  const channelId = `C${Math.random().toString(36).substring(7).toUpperCase()}`;
-  const teamId = `T${Math.random().toString(36).substring(7).toUpperCase()}`;
-  const eventId = `Ev${Math.random().toString(36).substring(7).toUpperCase()}`;
-
-  const baseEvent = {
-    type: eventType,
-    user: userId,
-    channel: channelId,
-    ts: `${Date.now() / 1000}.${Math.floor(Math.random() * 1000000)}`,
-    event_ts: `${Date.now() / 1000}.${Math.floor(Math.random() * 1000000)}`,
-  };
-
-  switch (eventType) {
-    case 'message':
-    case 'app_mention':
-      return {
-        ...baseEvent,
-        text: `Test message ${Math.floor(Math.random() * 10000)}`,
-        channel_type: 'channel',
-      };
-
-    case 'reaction_added':
-      return {
-        ...baseEvent,
-        reaction: ['thumbsup', 'heart', 'fire', 'eyes'][Math.floor(Math.random() * 4)],
-        item: {
-          type: 'message',
-          channel: channelId,
-          ts: `${Date.now() / 1000}.${Math.floor(Math.random() * 1000000)}`,
-        },
-      };
-
-    case 'channel_created':
-      return {
-        type: eventType,
-        channel: {
-          id: channelId,
-          name: `test-channel-${Math.floor(Math.random() * 1000)}`,
-          created: Math.floor(Date.now() / 1000),
-        },
-      };
-
-    case 'member_joined_channel':
-      return {
-        ...baseEvent,
-        team: teamId,
-      };
-
-    default:
-      return baseEvent;
-  }
-}
-
-function generateSlackEvent() {
-  const eventType = slackEventTypes[Math.floor(Math.random() * slackEventTypes.length)];
-  const event = generateSlackPayload(eventType);
-  const teamId = `T${Math.random().toString(36).substring(7).toUpperCase()}`;
-  const eventId = `Ev${Math.random().toString(36).substring(7).toUpperCase()}`;
-
-  // Match the structure used by the actual webhook route
-  return {
-    type: 'event_callback',
-    eventType: eventType,
-    teamId: teamId,
-    eventId: eventId,
-    event: event, // Direct event object, not nested in payload
-    receivedAt: new Date().toISOString(),
-    headers: {
-      signature: 'test-signature',
-      timestamp: `${Math.floor(Date.now() / 1000)}`,
-    },
-  };
-}
-
-// Gmail test data generator
-function generateGmailEvent() {
-  const emailAddress = `loadtest${Math.floor(Math.random() * 10)}@example.com`;
-  const historyId = `${Math.floor(Math.random() * 10000000)}`;
-  const messageId = `msg_${uuidv4()}`;
-
-  return {
-    emailAddress,
-    historyId,
-    receivedAt: new Date().toISOString(),
-    pubsubMessage: {
-      data: Buffer.from(
-        JSON.stringify({ emailAddress, historyId })
-      ).toString('base64'),
-      messageId: `${Date.now()}_${Math.random()}`,
-      publishTime: new Date().toISOString(),
-    },
-  };
-}
-
 // Outlook test data generator
 function generateOutlookEvent() {
   const changeTypes = ['created', 'updated', 'deleted'];
@@ -251,8 +146,6 @@ async function runLoadTest(config: LoadTestConfig) {
 
   const startTime = Date.now();
   const shopifyQueue = getShopifyWebhooksQueue();
-  const slackQueue = getSlackWebhooksQueue();
-  const gmailQueue = getGmailWebhooksQueue();
   const outlookQueue = getOutlookWebhooksQueue();
 
   let completed = 0;
@@ -273,21 +166,13 @@ async function runLoadTest(config: LoadTestConfig) {
   for (let i = 0; i < config.totalEvents; i++) {
     if (config.eventType === 'shopify') {
       events.push({ type: 'shopify', data: generateShopifyEvent() });
-    } else if (config.eventType === 'slack') {
-      events.push({ type: 'slack', data: generateSlackEvent() });
-    } else if (config.eventType === 'gmail') {
-      events.push({ type: 'gmail', data: generateGmailEvent() });
     } else if (config.eventType === 'outlook') {
       events.push({ type: 'outlook', data: generateOutlookEvent() });
     } else {
-      // Mixed: 25% each type
+      // Mixed: 50% each type
       const rand = Math.random();
-      if (rand < 0.25) {
+      if (rand < 0.5) {
         events.push({ type: 'shopify', data: generateShopifyEvent() });
-      } else if (rand < 0.5) {
-        events.push({ type: 'slack', data: generateSlackEvent() });
-      } else if (rand < 0.75) {
-        events.push({ type: 'gmail', data: generateGmailEvent() });
       } else {
         events.push({ type: 'outlook', data: generateOutlookEvent() });
       }
@@ -321,16 +206,6 @@ async function runLoadTest(config: LoadTestConfig) {
           const shopifyData = event.data as any;
           jobName = shopifyData.type;
           jobId = shopifyData.id;
-        } else if (event.type === 'slack') {
-          queue = slackQueue;
-          const slackData = event.data as any;
-          jobName = `slack-webhook-${slackData.eventType}`;
-          jobId = `slack-${slackData.teamId}-${slackData.eventType}-${slackData.eventId}`;
-        } else if (event.type === 'gmail') {
-          queue = gmailQueue;
-          const gmailData = event.data as any;
-          jobName = `gmail-webhook-${gmailData.emailAddress}`;
-          jobId = `gmail-${gmailData.emailAddress}-${gmailData.historyId}-${Date.now()}`;
         } else {
           // outlook
           queue = outlookQueue;
@@ -399,29 +274,19 @@ async function runLoadTest(config: LoadTestConfig) {
 
   // Queue stats
   const [
-    shopifyWaiting, 
-    shopifyActive, 
-    slackWaiting, 
-    slackActive,
-    gmailWaiting,
-    gmailActive,
+    shopifyWaiting,
+    shopifyActive,
     outlookWaiting,
     outlookActive,
   ] = await Promise.all([
     shopifyQueue.getWaitingCount(),
     shopifyQueue.getActiveCount(),
-    slackQueue.getWaitingCount(),
-    slackQueue.getActiveCount(),
-    gmailQueue.getWaitingCount(),
-    gmailQueue.getActiveCount(),
     outlookQueue.getWaitingCount(),
     outlookQueue.getActiveCount(),
   ]);
 
   console.log('📊 Current Queue Status:');
   console.log(`   Shopify: ${shopifyWaiting} waiting, ${shopifyActive} active`);
-  console.log(`   Slack: ${slackWaiting} waiting, ${slackActive} active`);
-  console.log(`   Gmail: ${gmailWaiting} waiting, ${gmailActive} active`);
   console.log(`   Outlook: ${outlookWaiting} waiting, ${outlookActive} active\n`);
 
   process.exit(failed > 0 ? 1 : 0);
@@ -438,7 +303,7 @@ program
   .description('Run a load test')
   .option('-n, --events <number>', 'Total number of events', '1000')
   .option('-c, --concurrency <number>', 'Concurrent events', '50')
-  .option('-t, --type <type>', 'Event type (shopify|slack|mixed)', 'mixed')
+  .option('-t, --type <type>', 'Event type (shopify|outlook|mixed)', 'mixed')
   .option('-d, --duration <ms>', 'Max duration in milliseconds')
   .option('--ramp-up', 'Enable gradual ramp-up')
   .action(async (options) => {

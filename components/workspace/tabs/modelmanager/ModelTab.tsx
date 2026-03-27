@@ -16,11 +16,14 @@ import { useUser } from '@clerk/nextjs';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import styles from './modelmanager.module.css';
 import { CreateObjectWizard, type ObjectTypeConfig } from './newobjecttype';
-import AutoDetectWizard from './objectnode/AutoDetectWizard';
-import NewObjectModal from './NewObjectModal';
+
 import ObjectExplorer from './ObjectExplorer';
 import { ObjectTypeView, renderIconByName } from './objecttype';
 import TrackingSection from './TrackingSection';
+import LinkTypesManager from './linktypes/LinkTypesManager';
+import LinkTypeDetailView from './linktypes/LinkTypeDetailView';
+import type { LinkTypeRecord } from './linktypes/types';
+import ReviewChangesModal, { type PendingChange } from './ReviewChangesModal';
 
 // ============================================================================
 // TYPES
@@ -32,9 +35,11 @@ interface ObjectTypeRecord {
   datasetName: string; datasetId: string; propertyCount: number;
   linkCount: number; objectCount: number; status: 'active' | 'draft' | 'archived';
   createdAt: string;
+  primaryKeyColumn?: string | null;
+  titleColumn?: string | null;
 }
 
-type SidebarSection = 'object_types' | 'relationships' | 'tracking' | 'activity' | 'settings';
+type SidebarSection = 'object_types' | 'link_types' | 'tracking' | 'activity' | 'settings';
 
 interface NavItem {
   id: SidebarSection; label: string; icon: React.ReactNode;
@@ -43,7 +48,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'object_types', label: 'Object types', showCount: true, icon: renderIconByName('cube', 16, '#E07B39') },
-  { id: 'relationships', label: 'Relationships', showCount: true, comingSoon: true, icon: renderIconByName('link', 16, '#BF5AF2') },
+  { id: 'link_types', label: 'Link types', showCount: true, icon: renderIconByName('link', 16, '#2d72d2') },
   { id: 'tracking', label: 'Tracking', showCount: true, icon: renderIconByName('target', 16, '#2d72d2') },
   { id: 'activity', label: 'Activity', comingSoon: true, icon: renderIconByName('time', 16, '#78909C') },
   { id: 'settings', label: 'Settings', comingSoon: true, icon: renderIconByName('settings', 16, '#78909C') },
@@ -63,6 +68,8 @@ function mapObjectType(ot: any): ObjectTypeRecord {
     objectCount: ot.object_count ?? ot.objectCount ?? 0,
     status: ot.status || 'active',
     createdAt: ot.created_at || ot.createdAt || new Date().toISOString(),
+    primaryKeyColumn: ot.primary_key_column || ot.primaryKeyColumn || null,
+    titleColumn: ot.title_column || ot.titleColumn || null,
   };
 }
 
@@ -119,14 +126,21 @@ export default function ModelTab() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [showWizard, setShowWizard] = useState(false);
-  const [showAutoDetect, setShowAutoDetect] = useState(false);
   const [showManualInfo, setShowManualInfo] = useState(false);
-  const [showNewObjectModal, setShowNewObjectModal] = useState(false);
+
   const [objectTypes, setObjectTypes] = useState<ObjectTypeRecord[]>([]);
   const [hoveredCard, setHoveredCard] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [trackingSourceCount, setTrackingSourceCount] = useState(0);
-  const [materializeData, setMaterializeData] = useState<any>(null);
+  const [linkTypeCount, setLinkTypeCount] = useState(0);
+  const [selectedLinkType, setSelectedLinkType] = useState<LinkTypeRecord | null>(null);
+  const [pendingEdits, setPendingEdits] = useState(0);
+  const [pendingWarnings, setPendingWarnings] = useState(0);
+  const [pendingErrors, setPendingErrors] = useState(0);
+  const [isSaving, setIsSaving] = useState(false);
+  const [showReviewModal, setShowReviewModal] = useState(false);
+  const [pendingChangesList, setPendingChangesList] = useState<PendingChange[]>([]);
+  const saveHandlerRef = useRef<(() => Promise<void>) | null>(null);
 
   const deepNavConsumed = useRef(false);
 
@@ -158,17 +172,6 @@ export default function ModelTab() {
     const ds = (currentView as any).deepState as Record<string, any> | undefined;
     if (!ds) return;
 
-    if (ds.materialize) {
-      const m = ds.materialize;
-      if (m.targetObjectTypeId) {
-        setSelectedObjectTypeId(m.targetObjectTypeId);
-        setMaterializeData(m);
-        setActiveSection('object_types');
-        deepNavConsumed.current = true;
-        return;
-      }
-    }
-
     if (ds.objectTypeId) {
       setSelectedObjectTypeId(ds.objectTypeId);
       if (ds.objectId && ds.objectName) {
@@ -179,9 +182,8 @@ export default function ModelTab() {
   }, [currentView, isLoading, objectTypes]);
 
   const counts = useMemo<Partial<Record<SidebarSection, number>>>(() => {
-    const totalLinks = objectTypes.reduce((s, o) => s + (o.linkCount || 0), 0);
-    return { object_types: objectTypes.length, relationships: totalLinks, tracking: trackingSourceCount };
-  }, [objectTypes, trackingSourceCount]);
+    return { object_types: objectTypes.length, link_types: linkTypeCount, tracking: trackingSourceCount };
+  }, [objectTypes, linkTypeCount, trackingSourceCount]);
 
   const handleCreateComplete = useCallback(async (config: ObjectTypeConfig) => {
     try {
@@ -203,7 +205,6 @@ export default function ModelTab() {
     setShowWizard(false);
   }, [userId]);
 
-  const handleAutoDetectComplete = useCallback(() => { loadObjectTypes(); setShowAutoDetect(false); }, [loadObjectTypes]);
 
   const handleDeleteObjectType = useCallback(async (id: string) => {
     try {
@@ -223,7 +224,6 @@ export default function ModelTab() {
   const handleBack = useCallback(() => {
     setSelectedObjectTypeId(null);
     setSelectedObjectNav(null);
-    setMaterializeData(null);
     loadObjectTypes();
   }, [loadObjectTypes]);
 
@@ -254,17 +254,13 @@ export default function ModelTab() {
   // ═══ SIDEBAR (shared) ═══
   const renderSidebar = (fromDrillDown: boolean) => (
     <div className={styles.sidebar}>
-      <div className={styles.topBar}>
-        <span className={styles.topBarLogo}>{renderIconByName('cube', 20, '#E07B39')}</span>
-        <span className={styles.topBarTitle}>Model Manager</span>
-      </div>
       {NAV_ITEMS.map(item => (
         <button key={item.id}
           className={`${styles.sidebarItem} ${activeSection === item.id ? styles.sidebarItemActive : ''}`}
           onClick={() => {
             if (item.comingSoon && !fromDrillDown) return;
             setActiveSection(item.id);
-            if (fromDrillDown) { setSelectedObjectTypeId(null); setSelectedObjectNav(null); setMaterializeData(null); }
+            if (fromDrillDown) { setSelectedObjectTypeId(null); setSelectedObjectNav(null); }
           }}
           style={item.comingSoon ? { opacity: 0.5, ...(fromDrillDown ? {} : { cursor: 'default' }) } : undefined}
         >
@@ -277,32 +273,133 @@ export default function ModelTab() {
     </div>
   );
 
+  // ═══ TOP BAR (always visible) ═══
+  const handleGlobalSave = useCallback(async () => {
+    if (saveHandlerRef.current) {
+      setIsSaving(true);
+      try { await saveHandlerRef.current(); }
+      finally { setIsSaving(false); setShowReviewModal(false); }
+    }
+  }, []);
+
+  const handleOpenReview = useCallback(() => {
+    setShowReviewModal(true);
+  }, []);
+
+  const handleDiscard = useCallback(() => {
+    setPendingEdits(0); setPendingWarnings(0); setPendingErrors(0);
+    setPendingChangesList([]);
+    saveHandlerRef.current = null;
+    setShowReviewModal(false);
+  }, []);
+
+  const handlePendingChange = useCallback((edits: number, warns: number, errs: number, saveFn: (() => Promise<void>) | null, changesList?: any[]) => {
+    setPendingEdits(edits);
+    setPendingWarnings(warns);
+    setPendingErrors(errs);
+    saveHandlerRef.current = saveFn;
+    if (changesList) setPendingChangesList(changesList);
+  }, []);
+
+  const topBar = (
+    <div className={styles.mmTopBar}>
+      <div className={styles.mmTopBarLeft}>
+        {renderIconByName('cube', 20, '#E07B39')}
+        <span className={styles.mmTopBarTitle}>Model Manager</span>
+      </div>
+      <div className={styles.mmTopBarRight}>
+        {pendingEdits > 0 && (
+          <span className={styles.mmTopBarEdits}>{pendingEdits} edit{pendingEdits !== 1 ? 's' : ''}</span>
+        )}
+        {pendingWarnings > 0 && (
+          <span className={styles.mmTopBarWarnings}>
+            {renderIconByName('warning-sign', 12, '#C87619')}
+            {pendingWarnings}
+          </span>
+        )}
+        {pendingErrors > 0 && (
+          <span className={styles.mmTopBarErrors}>
+            {renderIconByName('error', 12, '#CD4246')}
+            {pendingErrors}
+          </span>
+        )}
+        <button
+          className={styles.mmTopBarSaveBtn}
+          disabled={pendingEdits === 0 || isSaving}
+          onClick={handleOpenReview}
+        >
+          {isSaving ? 'Saving...' : 'Save'}
+        </button>
+        <div className={styles.mmTopBarNewBtn}>
+          New
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </div>
+      </div>
+    </div>
+  );
+
+  const reviewModal = showReviewModal ? (
+    <ReviewChangesModal
+      changes={pendingChangesList}
+      onClose={() => setShowReviewModal(false)}
+      onDiscard={handleDiscard}
+      onSave={handleGlobalSave}
+      saving={isSaving}
+    />
+  ) : null;
+
+  // ═══ RENDER: LinkTypeDetailView drill-down ═══
+  if (selectedLinkType) {
+    return (
+      <div className={styles.mmWrapper}>
+        {topBar}
+        <div className={styles.container}>
+          <LinkTypeDetailView
+            linkType={selectedLinkType}
+            userId={userId}
+            onBack={() => { setSelectedLinkType(null); setPendingEdits(0); setPendingWarnings(0); setPendingErrors(0); saveHandlerRef.current = null; }}
+            onPendingChange={handlePendingChange}
+          />
+        </div>
+        {reviewModal}
+      </div>
+    );
+  }
+
   // ═══ RENDER: ObjectTypeView drill-down ═══
   if (selectedObjectTypeId) {
     return (
-      <div className={styles.container}>
-        {renderSidebar(true)}
-        <div className={styles.main} style={{ padding: 0, display: 'flex', flexDirection: 'column' }}>
+      <div className={styles.mmWrapper}>
+        {topBar}
+        <div className={styles.container}>
           <ObjectTypeView
             objectTypeId={selectedObjectTypeId}
             userId={userId}
             initialObjectId={selectedObjectNav?.objectTypeId === selectedObjectTypeId ? selectedObjectNav.objectId : undefined}
             initialObjectName={selectedObjectNav?.objectTypeId === selectedObjectTypeId ? selectedObjectNav.objectName : undefined}
             onBack={handleBack}
-            materializeData={materializeData}
-            onMaterializeHandled={() => setMaterializeData(null)}
+
+            onNavigateToObjectType={(id) => setSelectedObjectTypeId(id)}
+            onNavigateToLinkType={(lt) => { setSelectedObjectTypeId(null); setActiveSection('link_types'); setSelectedLinkType(lt); }}
           />
         </div>
+        {reviewModal}
       </div>
     );
   }
 
   // ═══ RENDER: Main grid view ═══
   return (
-    <div className={styles.container}>
-      {renderSidebar(false)}
+    <div className={styles.mmWrapper}>
+      {topBar}
+      <div className={styles.container}>
+        {renderSidebar(false)}
       <div className={styles.main}>
-        {activeSection === 'tracking' ? (
+        {activeSection === 'link_types' ? (
+          <LinkTypesManager userId={userId} onCountChange={setLinkTypeCount} onSelectLinkType={setSelectedLinkType} />
+        ) : activeSection === 'tracking' ? (
           <TrackingSection userId={userId} objectTypes={objectTypes.map(o => ({ id: o.id, name: o.name, color: o.color }))} onSourceCountChange={setTrackingSourceCount} />
         ) : (
           <>
@@ -318,7 +415,7 @@ export default function ModelTab() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div className={styles.topBarSpacer} />
                 <div className={styles.topBarActions}>
-                  <button className={styles.topBarNewBtn} onClick={() => setShowNewObjectModal(true)}>New ▾</button>
+                  <button className={styles.topBarNewBtn} onClick={() => setShowWizard(true)}>New ▾</button>
                 </div>
               </div>
             </div>
@@ -344,7 +441,14 @@ export default function ModelTab() {
                             <div className={styles.objectCardIconCube} style={{ background: `${obj.color}12`, border: `1px solid ${obj.color}25` }}>
                               {renderIconByName(obj.icon || 'cube', 20, obj.color)}
                             </div>
-                            <span className={styles.objectCardStatus} data-status={obj.status} />
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              {(!obj.primaryKeyColumn || !obj.titleColumn) && (
+                                <span className={styles.objectCardWarnIcon} title={!obj.primaryKeyColumn && !obj.titleColumn ? 'No primary key or title configured' : !obj.primaryKeyColumn ? 'No primary key configured' : 'No title configured'}>
+                                  {renderIconByName('high-priority', 13, '#cf222e')}
+                                </span>
+                              )}
+                              <span className={styles.objectCardStatus} data-status={obj.status} />
+                            </div>
                           </div>
                           <div className={styles.objectCardName}>{obj.name}</div>
                           {obj.description && <div className={styles.objectCardDesc}>{obj.description}</div>}
@@ -357,7 +461,7 @@ export default function ModelTab() {
                         </div>
                       );
                     })}
-                    <div className={styles.objectCardAdd} onClick={() => setShowNewObjectModal(true)}>
+                    <div className={styles.objectCardAdd} onClick={() => setShowWizard(true)}>
                       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
                       <span>New object type</span>
                     </div>
@@ -367,14 +471,10 @@ export default function ModelTab() {
                 <div className={styles.emptyState}>
                   <div className={styles.emptyIcon}><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" /></svg></div>
                   <h3 className={styles.emptyTitle}>Your model has no object types</h3>
-                  <p className={styles.emptyDesc}>Upload your data and let AI automatically detect object types, properties, and relationships — or create them manually.</p>
+                  <p className={styles.emptyDesc}>Create an object type and link a dataset to automatically generate objects from its rows.</p>
                   <div className={styles.emptyActions}>
-                    <button className={styles.emptyActionPrimary} onClick={() => setShowAutoDetect(true)}>
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 2l1.09 3.41L16 4l-1.41 2.91L18 8l-3.41 1.09L16 12l-2.91-1.41L12 14l-1.09-3.41L8 12l1.41-2.91L6 8l3.41-1.09L8 4l2.91 1.41z" /></svg>
-                      Auto-detect objects
-                    </button>
                     <div className={styles.emptyActionRow}>
-                      <button className={styles.emptyAction} onClick={() => setShowWizard(true)}>Create manually</button>
+                      <button className={styles.emptyActionPrimary} onClick={() => setShowWizard(true)}>Create object type</button>
                       <div className={styles.infoIconWrap}>
                         <button className={styles.infoIconBtn} onClick={() => setShowManualInfo(!showManualInfo)} aria-label="More info"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg></button>
                         {showManualInfo && (<div className={styles.infoPopover}><div className={styles.infoPopoverTitle}>Manual object creation</div><div className={styles.infoPopoverText}>Create a single object type by selecting a backing dataset, then configure its properties step by step.</div><button className={styles.infoPopoverClose} onClick={() => setShowManualInfo(false)}>Got it</button></div>)}
@@ -387,9 +487,9 @@ export default function ModelTab() {
           </>
         )}
       </div>
-      {showNewObjectModal && <NewObjectModal onClose={() => setShowNewObjectModal(false)} onManual={() => { setShowNewObjectModal(false); setShowWizard(true); }} onAutoDetect={() => { setShowNewObjectModal(false); setShowAutoDetect(true); }} />}
       {showWizard && <CreateObjectWizard onClose={() => setShowWizard(false)} onComplete={handleCreateComplete} isFirstTime={objectTypes.length === 0} userId={userId} />}
-      {showAutoDetect && <AutoDetectWizard onClose={() => setShowAutoDetect(false)} onComplete={handleAutoDetectComplete} userId={userId} />}
+      </div>
+      {reviewModal}
     </div>
   );
 }

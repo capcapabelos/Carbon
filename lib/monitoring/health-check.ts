@@ -6,10 +6,7 @@
 
 import {
   getShopifyWebhooksQueue,
-  getSlackWebhooksQueue,
-  getGmailWebhooksQueue,
   getOutlookWebhooksQueue,
-  getMetaWebhooksQueue,
   getPersistenceQueue,
   QUEUE_NAMES,
 } from '@/lib/queues/definitions';
@@ -130,22 +127,16 @@ export async function performHealthCheck(): Promise<HealthStatus> {
   const redisHealth = await checkRedisHealth();
   
   // Check all queues
-  const [shopifyHealth, slackHealth, gmailHealth, outlookHealth, metaHealth, persistenceHealth] =
+  const [shopifyHealth, outlookHealth, persistenceHealth] =
     await Promise.all([
       checkQueueHealth(getShopifyWebhooksQueue(), QUEUE_NAMES.SHOPIFY_WEBHOOKS),
-      checkQueueHealth(getSlackWebhooksQueue(), QUEUE_NAMES.SLACK_WEBHOOKS),
-      checkQueueHealth(getGmailWebhooksQueue(), QUEUE_NAMES.GMAIL_WEBHOOKS),
       checkQueueHealth(getOutlookWebhooksQueue(), QUEUE_NAMES.OUTLOOK_WEBHOOKS),
-      checkQueueHealth(getMetaWebhooksQueue(), QUEUE_NAMES.META_WEBHOOKS),
       checkQueueHealth(getPersistenceQueue(), QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY),
     ]);
-  
+
   const queueHealths = {
     [QUEUE_NAMES.SHOPIFY_WEBHOOKS]: shopifyHealth,
-    [QUEUE_NAMES.SLACK_WEBHOOKS]: slackHealth,
-    [QUEUE_NAMES.GMAIL_WEBHOOKS]: gmailHealth,
     [QUEUE_NAMES.OUTLOOK_WEBHOOKS]: outlookHealth,
-    [QUEUE_NAMES.META_WEBHOOKS]: metaHealth,
     [QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY]: persistenceHealth,
   };
   

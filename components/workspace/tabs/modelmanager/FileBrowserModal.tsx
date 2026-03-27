@@ -16,7 +16,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import styles from './modelmanager.module.css';
-import { renderDatasetIcon } from '@/lib/icons/dataset';
+import { renderIconByName } from './objecttype/IconColorPicker';
 
 // ============================================================================
 // TYPES
@@ -38,6 +38,7 @@ interface FileBrowserModalProps {
   title?: string;
   confirmLabel?: string;
   selectableTypes?: string[];
+  excludeIds?: string[];
   initialSelection?: BrowsedItem[];
   onConfirm: (items: BrowsedItem[]) => void;
   onClose: () => void;
@@ -59,29 +60,29 @@ interface SearchResult {
 // ICONS
 // ============================================================================
 
+const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
+  project:     { bp: 'projects',     color: '#E8A838' },
+  folder:      { bp: 'folder-open',  color: '#E8A838' },
+  dataset:     { bp: 'th',           color: '#2D8659' },
+  page:        { bp: 'document',     color: '#FBBF24' },
+  file:        { bp: 'document',     color: '#78909C' },
+  object_type: { bp: 'cube',         color: '#E07B39' },
+  object:      { bp: 'symbol-circle',color: '#06B6D4' },
+  link_type:   { bp: 'link',         color: '#2d72d2' },
+  link:        { bp: 'link',         color: '#6366f1' },
+  graph:       { bp: 'layout',       color: '#34D399' },
+  notebook:    { bp: 'manual',       color: '#845EF7' },
+};
+
 function TypeIcon({ type }: { type: string }) {
-  switch (type) {
-    case 'folder':
-      return <svg width="18" height="18" viewBox="0 0 18 18" fill="#d4a82a"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
-    case 'project':
-      return <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.4"><rect x="3" y="3" width="12" height="12" rx="2" /><path d="M3 7h12" /></svg>;
-    case 'dataset':
-      return renderDatasetIcon(18);
-    case 'page':
-      return <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#7c3aed" strokeWidth="1.4"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /><path d="M7 9h4M7 12h2" /></svg>;
-    case 'file':
-      return <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.4"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /></svg>;
-    case 'object_type':
-      return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="1.5" strokeLinecap="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" /></svg>;
-    default:
-      return <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="1.4"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M6 6h6M6 9h6M6 12h3" /></svg>;
-  }
+  const cfg = FILE_TYPE_ICONS[type] || { bp: 'document', color: '#78909C' };
+  return <>{renderIconByName(cfg.bp, 18, cfg.color)}</>;
 }
 
 function typeLabel(type: string): string {
   const map: Record<string, string> = {
     folder: 'Folder', dataset: 'Dataset', page: 'Page', file: 'File',
-    object_type: 'Object type', notebook: 'Notebook', link: 'Link', project: 'Project',
+    object_type: 'Object type', notebook: 'Notebook', link: 'Link', link_type: 'Link type', project: 'Project',
   };
   return map[type] || type;
 }
@@ -91,7 +92,7 @@ function typeLabel(type: string): string {
 // ============================================================================
 
 export default function FileBrowserModal({
-  userId, mode, title, confirmLabel, selectableTypes, initialSelection, onConfirm, onClose,
+  userId, mode, title, confirmLabel, selectableTypes, excludeIds, initialSelection, onConfirm, onClose,
 }: FileBrowserModalProps) {
   const selectable = selectableTypes || ['dataset', 'file', 'page'];
   const defaultTitle = mode === 'single' ? 'Select a data source' : 'Select data sources';
@@ -187,8 +188,11 @@ export default function FileBrowserModal({
   const goBreadcrumb = (i: number) => { setFolderStack(prev => prev.slice(0, i + 1)); };
 
   // ── Selection ──
+  const excludeSet = useMemo(() => new Set(excludeIds || []), [excludeIds]);
+
   const selectItem = useCallback((id: string, name: string, displayName: string | undefined, type: string, projectId: string, projectName: string, sourceId?: string) => {
     if (!selectable.includes(type)) return;
+    if (excludeSet.has(id) || (sourceId && excludeSet.has(sourceId))) return;
     const item: BrowsedItem = { id, name, displayName: displayName || name, type, projectId, projectName, sourceId };
     setSelected(prev => {
       const next = new Map(prev);
@@ -196,7 +200,7 @@ export default function FileBrowserModal({
       else { if (next.has(id)) next.delete(id); else next.set(id, item); }
       return next;
     });
-  }, [mode, selectable]);
+  }, [mode, selectable, excludeSet]);
 
   const toggleFileSelect = useCallback((f: FileItem) => {
     selectItem(f.id, f.name, f.display_name, f.type, navProjectId!, navProjectName, f.source_id);
@@ -372,9 +376,7 @@ export default function FileBrowserModal({
                 <div className={styles.fbEmpty}>No projects found. Create a project first.</div>
               ) : projects.map(p => (
                 <div key={p.id} className={styles.fbRow} onClick={() => openProject(p)}>
-                  <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.4">
-                    <rect x="3" y="3" width="12" height="12" rx="2" /><path d="M3 7h12" />
-                  </svg>
+                  {renderIconByName('projects', 18, '#E8A838')}
                   <div className={styles.fbRowInfo}>
                     <span className={styles.fbRowName}>{p.name}</span>
                     {p.description && <span className={styles.fbRowDesc}>{p.description}</span>}
@@ -390,8 +392,13 @@ export default function FileBrowserModal({
               ) : files.map(f => {
                 const isFolder = f.type === 'folder';
                 const canSelect = selectable.includes(f.type);
+                const fMeta = (f as any).metadata;
+                const isExcluded = excludeSet.has(f.id)
+                  || (f.source_id ? excludeSet.has(f.source_id) : false)
+                  || (fMeta?.datasetId ? excludeSet.has(fMeta.datasetId) : false)
+                  || (fMeta?.dataset_id ? excludeSet.has(fMeta.dataset_id) : false);
                 const isSel = isItemSelected(f.id);
-                const isDisabled = !isFolder && !canSelect;
+                const isDisabled = (!isFolder && !canSelect) || isExcluded;
 
                 return (
                   <div
@@ -401,9 +408,9 @@ export default function FileBrowserModal({
                       isSel ? styles.fbRowSelected : '',
                       isDisabled ? styles.fbRowDisabled : '',
                     ].join(' ')}
-                    onClick={() => isFolder ? openFolder(f) : canSelect ? toggleFileSelect(f) : null}
+                    onClick={() => isFolder ? openFolder(f) : (canSelect && !isExcluded) ? toggleFileSelect(f) : null}
                   >
-                    {!isFolder && canSelect && (
+                    {!isFolder && canSelect && !isExcluded && (
                       <span className={`${styles.fbCheck} ${isSel ? styles.fbCheckActive : ''}`}>
                         {isSel && <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round"><polyline points="20 6 9 17 4 12" /></svg>}
                       </span>
@@ -411,7 +418,7 @@ export default function FileBrowserModal({
                     <TypeIcon type={f.type} />
                     <div className={styles.fbRowInfo}>
                       <span className={styles.fbRowName}>{f.display_name || f.name}</span>
-                      <span className={styles.fbRowType}>{typeLabel(f.type)}</span>
+                      <span className={styles.fbRowType}>{isExcluded ? 'Already linked' : typeLabel(f.type)}</span>
                     </div>
                     {isFolder && (
                       <svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.5">

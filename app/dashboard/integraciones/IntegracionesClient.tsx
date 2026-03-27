@@ -109,13 +109,11 @@ export default function IntegracionesClient({
   // ============================================================================
 
   const statusMap = useMemo(() => ({
-    gmail: statusData.gmail, shopify: statusData.shopify, meta: statusData.meta,
-    notion: statusData.notion, drive: statusData.drive, microsoft: statusData.microsoft,
-    calendar: statusData.calendar, slack: statusData.slack, box: statusData.box,
+    shopify: statusData.shopify, microsoft: statusData.microsoft,
+    calendar: statusData.calendar,
     oracle: statusData.oracle, mysql: statusData.mysql, postgresql: statusData.postgresql,
     supabase: statusData.supabase, dynamodb: statusData.dynamodb, sqlserver: statusData.sqlserver,
-    cloudflare: statusData.cloudflare, hubspot: statusData.hubspot, figma: statusData.figma,
-    // 🆕 v5.4
+    hubspot: statusData.hubspot,
     excel: statusData.excel, azure: statusData.azure,
   }), [statusData]);
 
@@ -128,11 +126,8 @@ export default function IntegracionesClient({
         const protocolMap: Record<string, string> = {
           oracle: 'Oracle (JDBC)', mysql: 'MySQL (JDBC)', postgresql: 'PostgreSQL (JDBC)',
           supabase: 'Supabase (REST)', sqlserver: 'SQL Server (JDBC)', dynamodb: 'DynamoDB (AWS SDK)',
-          gmail: 'Gmail (OAuth)', slack: 'Slack (OAuth)', drive: 'Google Drive (OAuth)',
-          notion: 'Notion (OAuth)', microsoft: 'Microsoft 365 (OAuth)', calendar: 'Google Calendar (OAuth)',
-          meta: 'Meta (OAuth)', shopify: 'Shopify (OAuth)', box: 'Box (OAuth)',
-          cloudflare: 'Cloudflare (API)', hubspot: 'HubSpot (API)', figma: 'Figma (API)',
-          // 🆕 v5.4
+          microsoft: 'Microsoft 365 (OAuth)', calendar: 'Google Calendar (OAuth)',
+          shopify: 'Shopify (OAuth)', hubspot: 'HubSpot (API)',
           excel: 'Microsoft Excel (OAuth/API)', azure: 'Microsoft Azure (OAuth/API)',
         };
         sources.push({

@@ -2,7 +2,7 @@
 /**
  * Polling Queue Definitions
  * 
- * v2.0: +EXCEL_POLLING, +AZURE_POLLING, +CLOUDFLARE_POLLING, +HUBSPOT_POLLING, +FIGMA_POLLING
+ * v2.0: +EXCEL_POLLING, +AZURE_POLLING, +HUBSPOT_POLLING
  */
 
 import { Queue, QueueOptions } from 'bullmq';
@@ -24,7 +24,6 @@ export const POLLING_QUEUE_NAMES = {
   FIREBASE_POLLING: 'firebase-polling',
   
   // Cloud Storage
-  BOX_POLLING: 'box-polling',
   DROPBOX_POLLING: 'dropbox-polling',
   ONEDRIVE_POLLING: 'onedrive-polling',
   S3_POLLING: 's3-polling',
@@ -36,9 +35,7 @@ export const POLLING_QUEUE_NAMES = {
   QUICKBOOKS_POLLING: 'quickbooks-polling',
 
   // Cloud API services
-  CLOUDFLARE_POLLING: 'cloudflare-polling',
   HUBSPOT_POLLING: 'hubspot-polling',
-  FIGMA_POLLING: 'figma-polling',
 
   // 🆕 v2.0: Microsoft services
   EXCEL_POLLING: 'excel-polling',
@@ -104,7 +101,6 @@ export const getDynamoDBPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES
 export const getFirebasePollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.FIREBASE_POLLING);
 
 // Cloud Storage
-export const getBoxPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.BOX_POLLING);
 export const getDropboxPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.DROPBOX_POLLING);
 export const getOnedrivePollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.ONEDRIVE_POLLING);
 export const getS3PollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.S3_POLLING);
@@ -116,9 +112,7 @@ export const getNetsuitePollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES
 export const getQuickBooksPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.QUICKBOOKS_POLLING);
 
 // Cloud API
-export const getCloudflarePollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.CLOUDFLARE_POLLING);
 export const getHubspotPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.HUBSPOT_POLLING);
-export const getFigmaPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.FIGMA_POLLING);
 
 // 🆕 Microsoft services
 export const getExcelPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.EXCEL_POLLING);

@@ -83,10 +83,6 @@ const SERVICE_ALIASES: Record<string, string> = {
   'httprequest': 'http',
   'http': 'http',
   // 🆕 v15.0: Nuevos servicios
-  'box': 'box',
-  'boxapi': 'box',
-  'cloudflare': 'cloudflare',
-  'cf': 'cloudflare',
   'hubspot': 'hubspot',
   'hs': 'hubspot',
   'salesforce': 'salesforce',
@@ -97,7 +93,6 @@ const SERVICE_ALIASES: Record<string, string> = {
   'qbo': 'quickbooks',
   'qb': 'quickbooks',
   'intuit': 'quickbooks',
-  'figma': 'figma',
 };
 
 // ============================================================================

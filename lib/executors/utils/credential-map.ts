@@ -46,13 +46,6 @@ export const CREDENTIAL_MAP: Record<string, CredentialMapping> = {
     alternativeTypes: ['discordOAuth2Api', 'discordWebhookApi'],
   },
 
-  // ── Slack ── (registry: SlackApi, SlackOAuth2Api)
-  slack: {
-    serviceType: 'slack',
-    credentialType: 'slackApi',
-    alternativeTypes: ['slackOAuth2Api'],
-  },
-
   // ── Git ── (registry: GitPassword)
   git: {
     serviceType: 'git',
@@ -87,18 +80,6 @@ export const CREDENTIAL_MAP: Record<string, CredentialMapping> = {
   credentialType: 'googleSheetsOAuth2Api',  
 },
 
-  // ── Gmail ── (registry: GmailOAuth2Api)
-  gmail: {
-    serviceType: 'gmail',
-    credentialType: 'gmailOAuth2Api',
-  },
-
-  // ── Google Drive ── (no credential class in registry yet)
-  googledrive: {
-    serviceType: 'googledrive',
-    credentialType: 'googleDriveOAuth2Api',
-  },
-
   // ── Google BigQuery ── (registry: GoogleBigQueryOAuth2Api)
   googlebigquery: {
     serviceType: 'googlebigquery',
@@ -118,18 +99,6 @@ export const CREDENTIAL_MAP: Record<string, CredentialMapping> = {
     alternativeTypes: ['dropboxApi'],
   },
 
-  // ── Facebook ── (registry: FacebookGraphApi, FacebookGraphAppApi, FacebookLeadAdsOAuth2Api)
-  facebook: {
-    serviceType: 'facebook',
-    credentialType: 'facebookGraphApi',
-    alternativeTypes: ['facebookGraphAppApi', 'facebookLeadAdsOAuth2Api'],
-  },
-  facebookleadads: {
-    serviceType: 'facebook',
-    credentialType: 'facebookLeadAdsOAuth2Api',
-    alternativeTypes: ['facebookGraphApi', 'facebookGraphAppApi'],
-  },
-
   // ── Telegram ── (registry: TelegramApi)
   telegram: {
     serviceType: 'telegram',
@@ -146,13 +115,6 @@ export const CREDENTIAL_MAP: Record<string, CredentialMapping> = {
     serviceType: 'whatsapp',
     credentialType: 'whatsAppTriggerApi',
     alternativeTypes: ['whatsAppApi'],
-  },
-
-  // ── Notion ── (registry: NotionApi, NotionOAuth2Api)
-  notion: {
-    serviceType: 'notion',
-    credentialType: 'notionApi',
-    alternativeTypes: ['notionOAuth2Api'],
   },
 
   // ── Airtable ── (registry: AirtableTokenApi, AirtableOAuth2Api, AirtableApi)
@@ -179,12 +141,6 @@ export const CREDENTIAL_MAP: Record<string, CredentialMapping> = {
     serviceType: 'jira',
     credentialType: 'jiraSoftwareCloudApi',
     alternativeTypes: ['jiraSoftwareServerApi', 'jiraSoftwareServerPatApi'],
-  },
-
-  // ── Figma ── (registry: FigmaApi)
-  figma: {
-    serviceType: 'figma',
-    credentialType: 'figmaApi',
   },
 
   // ── Shopify ── (registry: ShopifyApi, ShopifyAccessTokenApi, ShopifyOAuth2Api)
@@ -243,12 +199,6 @@ hubspottrigger: {
   supabase: {
     serviceType: 'supabase',
     credentialType: 'supabaseApi',
-  },
-
-  // ── Box ── (registry: BoxOAuth2Api)
-  box: {
-    serviceType: 'box',
-    credentialType: 'boxOAuth2Api',
   },
 
   // ── S3 ── (registry: S3)
@@ -473,12 +423,6 @@ hubspottrigger: {
     serviceType: 'aws',
     credentialType: 'aws',
     alternativeTypes: ['awsAssumeRole'],
-  },
-
-  // ── Cloudflare ── (registry: CloudflareApi)
-  cloudflare: {
-    serviceType: 'cloudflare',
-    credentialType: 'cloudflareApi',
   },
 
   // ── NPM ── (registry: NpmApi)

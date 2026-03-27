@@ -66,7 +66,7 @@ type StepId = typeof STEPS[number]['id'];
 
 // OAuth services — these save credentials via redirect flow, not via connect endpoint
 const OAUTH_SERVICES = new Set([
-  'gmail', 'slack', 'microsoft', 'calendar', 'drive', 'meta', 'notion', 'box', 'shopify',
+  'microsoft', 'calendar', 'shopify',
 ]);
 
 // ============================================================================

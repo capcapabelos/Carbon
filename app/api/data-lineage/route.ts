@@ -1,0 +1,406 @@
+// app/api/lineage/route.ts
+// ═══════════════════════════════════════════════════════════════════
+// Data Lineage Resolution API
+//
+// Resolves the full data lineage DAG for an object type or object.
+// Returns nodes (artifacts) and edges (connections) flowing from
+// credentials (leftmost) through datasets to object types (rightmost).
+//
+// GET ?objectTypeId=X&userId=Y  → lineage for an object type
+// GET ?objectId=X&userId=Y      → lineage for a specific object.
+// ═══════════════════════════════════════════════════════════════════
+
+import { NextRequest, NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseAdmin = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!,
+);
+
+// ── Types ──
+
+interface LineageNode {
+  id: string;
+  type: 'credential' | 'dataset' | 'sync' | 'mapping' | 'object_type' | 'link_type';
+  name: string;
+  metadata: Record<string, any>;
+  depth: number;
+}
+
+interface LineageEdge {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  type: 'sources' | 'backs' | 'maps_to' | 'links_to' | 'syncs';
+  metadata?: Record<string, any>;
+}
+
+// ── GET handler ──
+
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url);
+  const userId = searchParams.get('userId');
+  const objectTypeId = searchParams.get('objectTypeId');
+  const objectId = searchParams.get('objectId');
+
+  if (!userId) {
+    return NextResponse.json({ error: 'userId required' }, { status: 400 });
+  }
+
+  try {
+    // If objectId is given, resolve its object type first
+    let resolvedTypeId = objectTypeId;
+    let focusedObjectMeta: Record<string, any> | null = null;
+
+    if (objectId && !objectTypeId) {
+      const { data: obj } = await supabaseAdmin
+        .from('objects')
+        .select('id, name, primary_key, object_type_id, source_dataset_ids, dataset_row_id, created_by')
+        .eq('id', objectId)
+        .single();
+
+      if (!obj) return NextResponse.json({ error: 'Object not found' }, { status: 404 });
+      resolvedTypeId = obj.object_type_id;
+      focusedObjectMeta = {
+        objectId: obj.id,
+        objectName: obj.name,
+        primaryKey: obj.primary_key,
+        sourceDatasetIds: obj.source_dataset_ids || [],
+        datasetRowId: obj.dataset_row_id,
+        createdBy: obj.created_by,
+      };
+    }
+
+    if (!resolvedTypeId) {
+      return NextResponse.json({ error: 'objectTypeId or objectId required' }, { status: 400 });
+    }
+
+    const nodes: LineageNode[] = [];
+    const edges: LineageEdge[] = [];
+    const seenNodes = new Set<string>();
+
+    const addNode = (node: LineageNode) => {
+      if (!seenNodes.has(node.id)) {
+        seenNodes.add(node.id);
+        nodes.push(node);
+      }
+    };
+
+    // ── 1. Fetch the object type ──
+
+    const { data: objectType, error: otErr } = await supabaseAdmin
+      .from('object_types')
+      .select('id, name, plural_name, color, icon, primary_key_column, title_column, status, source_service, user_id')
+      .eq('id', resolvedTypeId)
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (otErr) {
+      console.error('[Lineage] OT query error:', otErr);
+      return NextResponse.json({ nodes: [], edges: [], error: otErr.message });
+    }
+
+    if (!objectType) {
+      console.warn('[Lineage] OT not found:', resolvedTypeId, 'userId:', userId);
+      return NextResponse.json({ nodes: [], edges: [], error: 'Object type not found' });
+    }
+
+    addNode({
+      id: `ot-${objectType.id}`,
+      type: 'object_type',
+      name: objectType.name,
+      depth: 0,
+      metadata: {
+        objectTypeId: objectType.id,
+        color: objectType.color,
+        icon: objectType.icon,
+        objectCount: 0,
+        primaryKeyColumn: objectType.primary_key_column,
+        titleColumn: objectType.title_column,
+        sourceService: objectType.source_service,
+      },
+    });
+
+    // ── 2. Fetch backing datasets ──
+
+    const { data: backingDatasets } = await supabaseAdmin
+      .from('object_type_datasets')
+      .select('dataset_id, key_column, dataset_name, source_service')
+      .eq('object_type_id', resolvedTypeId);
+
+    const datasetIds = (backingDatasets || []).map(d => d.dataset_id).filter(Boolean);
+
+    // Fetch full dataset info
+    let datasetsMap = new Map<string, any>();
+    if (datasetIds.length > 0) {
+      const { data: datasets } = await supabaseAdmin
+        .from('datasets')
+        .select('id, name, display_name, service, credential_id, row_count, column_count, size_bytes, last_sync_at, schema, file_id, project_id')
+        .in('id', datasetIds);
+
+      for (const ds of (datasets || [])) {
+        datasetsMap.set(ds.id, ds);
+      }
+    }
+
+    // ── 3. Fetch properties to build mapping nodes ──
+
+    const { data: properties } = await supabaseAdmin
+      .from('object_type_properties')
+      .select('id, column_name, display_name, data_type, source_dataset_id, role')
+      .eq('object_type_id', resolvedTypeId)
+      .order('sort_order');
+
+    // Group properties by source_dataset_id
+    const propsByDataset = new Map<string, any[]>();
+    for (const prop of (properties || [])) {
+      const dsId = prop.source_dataset_id || '_unmapped';
+      if (!propsByDataset.has(dsId)) propsByDataset.set(dsId, []);
+      propsByDataset.get(dsId)!.push(prop);
+    }
+
+    // ── 4. Build dataset + mapping nodes ──
+
+    const credentialIds = new Set<string>();
+
+    for (const bd of (backingDatasets || [])) {
+      const ds = datasetsMap.get(bd.dataset_id);
+      const dsName = ds?.display_name || ds?.name || bd.dataset_name || 'Dataset';
+      const dsId = bd.dataset_id;
+
+      // Dataset node
+      addNode({
+        id: `ds-${dsId}`,
+        type: 'dataset',
+        name: dsName,
+        depth: 2,
+        metadata: {
+          datasetId: dsId,
+          service: ds?.service || bd.source_service || '',
+          rowCount: ds?.row_count || 0,
+          columnCount: ds?.column_count || 0,
+          sizeBytes: ds?.size_bytes || 0,
+          lastSyncAt: ds?.last_sync_at || null,
+          keyColumn: bd.key_column,
+        },
+      });
+
+      // Mapping node (properties from this dataset)
+      const mappedProps = propsByDataset.get(dsId) || [];
+      if (mappedProps.length > 0) {
+        const mappingId = `map-${dsId}`;
+        addNode({
+          id: mappingId,
+          type: 'mapping',
+          name: `${mappedProps.length} properties`,
+          depth: 1,
+          metadata: {
+            datasetId: dsId,
+            propertyCount: mappedProps.length,
+            properties: mappedProps.map((p: any) => ({
+              columnName: p.column_name,
+              displayName: p.display_name,
+              dataType: p.data_type,
+              role: p.role,
+            })),
+          },
+        });
+
+        // Edge: dataset → mapping
+        edges.push({
+          id: `e-ds-map-${dsId}`,
+          sourceId: `ds-${dsId}`,
+          targetId: mappingId,
+          type: 'maps_to',
+          metadata: { propertyCount: mappedProps.length },
+        });
+
+        // Edge: mapping → object type
+        edges.push({
+          id: `e-map-ot-${dsId}`,
+          sourceId: mappingId,
+          targetId: `ot-${objectType.id}`,
+          type: 'backs',
+        });
+      } else {
+        // No mapped properties yet — direct edge dataset → object type
+        edges.push({
+          id: `e-ds-ot-${dsId}`,
+          sourceId: `ds-${dsId}`,
+          targetId: `ot-${objectType.id}`,
+          type: 'backs',
+          metadata: { keyColumn: bd.key_column },
+        });
+      }
+
+      // Collect credential IDs
+      if (ds?.credential_id) {
+        credentialIds.add(ds.credential_id);
+      }
+    }
+
+    // ── 5. Fetch recent sync transactions per dataset ──
+
+    if (datasetIds.length > 0) {
+      const { data: transactions } = await supabaseAdmin
+        .from('dataset_transactions')
+        .select('id, dataset_id, type, status, row_count, created_at, committed_at, metadata')
+        .in('dataset_id', datasetIds)
+        .eq('status', 'committed')
+        .order('created_at', { ascending: false })
+        .limit(datasetIds.length * 3); // latest 3 per dataset
+
+      // Group by dataset, keep latest per dataset
+      const latestTxnByDs = new Map<string, any>();
+      for (const txn of (transactions || [])) {
+        if (!latestTxnByDs.has(txn.dataset_id)) {
+          latestTxnByDs.set(txn.dataset_id, txn);
+        }
+      }
+
+      for (const [dsId, txn] of Array.from(latestTxnByDs.entries())) {
+        const syncId = `sync-${txn.id}`;
+        addNode({
+          id: syncId,
+          type: 'sync',
+          name: txn.type === 'SNAPSHOT' ? 'Full sync' : txn.type === 'UPDATE' ? 'Incremental sync' : txn.type === 'APPEND' ? 'Append' : txn.type,
+          depth: 3,
+          metadata: {
+            transactionId: txn.id,
+            syncType: txn.type,
+            status: txn.status,
+            rowCount: txn.row_count,
+            syncedAt: txn.committed_at || txn.created_at,
+            transactionMetadata: txn.metadata,
+          },
+        });
+
+        // Edge: sync → dataset
+        edges.push({
+          id: `e-sync-ds-${txn.id}`,
+          sourceId: syncId,
+          targetId: `ds-${dsId}`,
+          type: 'syncs',
+          metadata: { rowCount: txn.row_count },
+        });
+      }
+    }
+
+    // ── 6. Fetch credentials ──
+
+    if (credentialIds.size > 0) {
+      const { data: credentials } = await supabaseAdmin
+        .from('user_credentials')
+        .select('id, service_type, credential_type, created_at, metadata')
+        .in('id', Array.from(credentialIds));
+
+      for (const cred of (credentials || [])) {
+        const credNodeId = `cred-${cred.id}`;
+        addNode({
+          id: credNodeId,
+          type: 'credential',
+          name: cred.service_type,
+          depth: 4,
+          metadata: {
+            credentialId: cred.id,
+            serviceType: cred.service_type,
+            credentialType: cred.credential_type,
+            createdAt: cred.created_at,
+            syncSchedule: cred.metadata?.sync_schedule || null,
+          },
+        });
+
+        // Edge: credential → each dataset that uses it
+        for (const [dsId, ds] of Array.from(datasetsMap.entries())) {
+          if (ds.credential_id === cred.id) {
+            edges.push({
+              id: `e-cred-ds-${cred.id}-${dsId}`,
+              sourceId: credNodeId,
+              targetId: `ds-${dsId}`,
+              type: 'sources',
+            });
+          }
+        }
+      }
+    }
+
+    // ── 7. Fetch link types involving this object type ──
+
+    const { data: linkTypes } = await supabaseAdmin
+      .from('link_types')
+      .select(`
+        id, name, display_name, cardinality, foreign_key_column, metadata, status,
+        source_type_id, target_type_id,
+        source_type:object_types!link_types_source_type_id_fkey(id, name, color, icon),
+        target_type:object_types!link_types_target_type_id_fkey(id, name, color, icon)
+      `)
+      .eq('user_id', userId)
+      .neq('status', 'archived')
+      .or(`source_type_id.eq.${resolvedTypeId},target_type_id.eq.${resolvedTypeId}`);
+
+    for (const lt of (linkTypes || [])) {
+      // Skip reverse link types (those whose metadata.reverse_link_id exists)
+      if (lt.metadata?.reverse_link_id && lt.source_type_id !== resolvedTypeId) continue;
+
+      const ltNodeId = `lt-${lt.id}`;
+      const otherTypeId = lt.source_type_id === resolvedTypeId ? lt.target_type_id : lt.source_type_id;
+      const otherType: any = lt.source_type_id === resolvedTypeId ? lt.target_type : lt.source_type;
+
+      addNode({
+        id: ltNodeId,
+        type: 'link_type',
+        name: lt.display_name || lt.name,
+        depth: 0,
+        metadata: {
+          linkTypeId: lt.id,
+          cardinality: lt.cardinality,
+          foreignKeyColumn: lt.foreign_key_column,
+          joinMethod: lt.metadata?.join_method || 'fk',
+        },
+      });
+
+      // Add the other object type as a node
+      if (otherType && !seenNodes.has(`ot-${otherTypeId}`)) {
+        addNode({
+          id: `ot-${otherTypeId}`,
+          type: 'object_type',
+          name: otherType.name,
+          depth: 0,
+          metadata: {
+            objectTypeId: otherTypeId,
+            color: otherType.color,
+            icon: otherType.icon,
+          },
+        });
+      }
+
+      // Edge: object type → link type → other object type
+      edges.push({
+        id: `e-ot-lt-${lt.id}`,
+        sourceId: `ot-${resolvedTypeId}`,
+        targetId: ltNodeId,
+        type: 'links_to',
+      });
+      edges.push({
+        id: `e-lt-ot-${lt.id}`,
+        sourceId: ltNodeId,
+        targetId: `ot-${otherTypeId}`,
+        type: 'links_to',
+      });
+    }
+
+    // ── 8. If per-object lineage, add object-specific metadata ──
+
+    const response: Record<string, any> = { nodes, edges };
+    if (focusedObjectMeta) {
+      response.focusedObject = focusedObjectMeta;
+    }
+
+    return NextResponse.json(response);
+
+  } catch (err: any) {
+    console.error('[Lineage API] Error:', err);
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}

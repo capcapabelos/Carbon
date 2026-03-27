@@ -99,7 +99,7 @@ export default function ExploreSource({
     [resources, selectedIds]
   );
 
-  // Check existing datasets on load
+  // Check existing datasets on load and after sync completes
   useEffect(() => {
     if (!userId || !credentialId || resources.length === 0) return;
     const checkExisting = async () => {
@@ -113,7 +113,7 @@ export default function ExploreSource({
       } catch { /* ignore */ }
     };
     checkExisting();
-  }, [userId, credentialId, resources.length]);
+  }, [userId, credentialId, resources.length, isSyncing]);
 
   const toggleAddToSync = useCallback((resource: SourceResource) => {
     setSelectedIds(prev => {
@@ -141,7 +141,7 @@ export default function ExploreSource({
   }, []);
 
   // Preview resource data — queries the LIVE remote source (Foundry behavior)
-  const OAUTH_PREVIEW_SERVICES = useMemo(() => new Set(['notion', 'box', 'drive', 'gmail', 'slack']), []);
+  const OAUTH_PREVIEW_SERVICES = useMemo(() => new Set<string>([]), []);
 
   const handlePreviewResource = useCallback(async (resource: SourceResource) => {
     setPreviewResource(resource);
@@ -326,6 +326,7 @@ export default function ExploreSource({
                   {!isCollapsed && items.map(item => {
                     const isActive = previewResource?.id === item.id;
                     const isInSync = selectedIds.has(item.id);
+                    const isAlreadySynced = existingDatasets.has(item.name);
                     return (
                       <div key={item.id}
                         onClick={() => handlePreviewResource(item)}
@@ -341,18 +342,27 @@ export default function ExploreSource({
                           {renderDatasetIcon(14, isActive ? '#2d72d2' : '#8a9ba8')}
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
                         </span>
-                        <span
-                          onClick={e => { e.stopPropagation(); toggleAddToSync(item); }}
-                          role="button" tabIndex={0}
-                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: '50%', color: isInSync ? '#238551' : '#8a9ba8', cursor: 'pointer', flexShrink: 0 }}
-                          title={isInSync ? 'Remove from sync' : 'Add to sync'}
-                        >
-                          {isInSync ? (
+                        {isAlreadySynced ? (
+                          <span
+                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: '50%', flexShrink: 0 }}
+                            title="Already synced"
+                          >
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#238551" strokeWidth="2.5"><polyline points="20 6 9 17 4 12" /></svg>
-                          ) : (
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
-                          )}
-                        </span>
+                          </span>
+                        ) : (
+                          <span
+                            onClick={e => { e.stopPropagation(); toggleAddToSync(item); }}
+                            role="button" tabIndex={0}
+                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: '50%', color: isInSync ? '#238551' : '#8a9ba8', cursor: 'pointer', flexShrink: 0 }}
+                            title={isInSync ? 'Remove from sync' : 'Add to sync'}
+                          >
+                            {isInSync ? (
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#238551" strokeWidth="2.5"><polyline points="20 6 9 17 4 12" /></svg>
+                            ) : (
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
+                            )}
+                          </span>
+                        )}
                       </div>
                     );
                   })}
@@ -429,25 +439,35 @@ export default function ExploreSource({
                   </div>
                   {filteredResources.map(resource => {
                     const isSelected = selectedIds.has(resource.id);
+                    const isAlreadySynced = existingDatasets.has(resource.name);
                     return (
                       <div key={resource.id}
-                        className={`${styles.expTableRow} ${isSelected ? styles.expTableRowSelected : ''}`}
+                        className={`${styles.expTableRow} ${(isSelected || isAlreadySynced) ? styles.expTableRowSelected : ''}`}
                         onClick={() => handlePreviewResource(resource)}
                         style={{ cursor: 'pointer' }}
                       >
                         <span className={styles.expColAdd}>
-                          <span
-                            role="button" tabIndex={0}
-                            className={`${styles.expAddBtn} ${isSelected ? styles.expAddBtnActive : ''}`}
-                            onClick={e => { e.stopPropagation(); toggleAddToSync(resource); }}
-                            title={isSelected ? 'Remove' : 'Add to sync'}
-                          >
-                            {isSelected ? (
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="20 6 9 17 4 12" /></svg>
-                            ) : (
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
-                            )}
-                          </span>
+                          {isAlreadySynced ? (
+                            <span
+                              className={`${styles.expAddBtn} ${styles.expAddBtnActive}`}
+                              title="Already synced"
+                            >
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#238551" strokeWidth="2.5"><polyline points="20 6 9 17 4 12" /></svg>
+                            </span>
+                          ) : (
+                            <span
+                              role="button" tabIndex={0}
+                              className={`${styles.expAddBtn} ${isSelected ? styles.expAddBtnActive : ''}`}
+                              onClick={e => { e.stopPropagation(); toggleAddToSync(resource); }}
+                              title={isSelected ? 'Remove' : 'Add to sync'}
+                            >
+                              {isSelected ? (
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="20 6 9 17 4 12" /></svg>
+                              ) : (
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
+                              )}
+                            </span>
+                          )}
                         </span>
                         <span className={styles.expColName}>
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={styles.expResourceIcon}>

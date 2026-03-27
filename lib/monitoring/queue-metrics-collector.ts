@@ -6,10 +6,7 @@
 
 import {
   getShopifyWebhooksQueue,
-  getSlackWebhooksQueue,
-  getGmailWebhooksQueue,
   getOutlookWebhooksQueue,
-  getMetaWebhooksQueue,
   getPersistenceQueue,
   QUEUE_NAMES,
 } from '@/lib/queues/definitions';
@@ -35,10 +32,7 @@ let currentQueueIndex = 0;
 // Definición de colas con getters lazy
 const QUEUE_DEFINITIONS = [
   { name: QUEUE_NAMES.SHOPIFY_WEBHOOKS, getQueue: getShopifyWebhooksQueue },
-  { name: QUEUE_NAMES.SLACK_WEBHOOKS, getQueue: getSlackWebhooksQueue },
-  { name: QUEUE_NAMES.GMAIL_WEBHOOKS, getQueue: getGmailWebhooksQueue },
   { name: QUEUE_NAMES.OUTLOOK_WEBHOOKS, getQueue: getOutlookWebhooksQueue },
-  { name: QUEUE_NAMES.META_WEBHOOKS, getQueue: getMetaWebhooksQueue },
   { name: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY, getQueue: getPersistenceQueue },
 ];
 

@@ -1,6 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/graph/GraphToolbar.tsx — v2
+// components/workspace/tabs/node/graph/GraphToolbar.tsx — v2.1
 // Floating toolbar with Layout dropdown + Hide/Show links toggle
+// Dark mode: all inline styles use var(--ws-*) tokens
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
@@ -16,8 +17,8 @@ interface Props {
   onRemove?: () => void;
   hasSelection?: boolean;
   onLayout: (type: LayoutType) => void;
-  linksVisible: boolean;
-  onToggleLinks: () => void;
+  /** When true, toolbar shifts left to make room for the color panel */
+  shifted?: boolean;
 }
 
 const LAYOUTS: { id: LayoutType; label: string; shortcut: string; icon: React.ReactNode }[] = [
@@ -55,7 +56,7 @@ const LAYOUTS: { id: LayoutType; label: string; shortcut: string; icon: React.Re
   },
 ];
 
-export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, hasSelection, onLayout, linksVisible, onToggleLinks }: Props) {
+export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, hasSelection, onLayout, shifted }: Props) {
   const [showLayoutMenu, setShowLayoutMenu] = useState(false);
   const layoutRef = useRef<HTMLDivElement>(null);
 
@@ -70,7 +71,7 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
   }, [showLayoutMenu]);
 
   return (
-    <div className={styles.toolbar}>
+    <div className={`${styles.toolbar} ${shifted ? styles.toolbarShifted : ''}`}>
       {/* Add objects */}
       <div className={styles.toolbarGroup}>
         <button className={styles.toolbarBtn} onClick={onAddObjects}>
@@ -118,29 +119,29 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
           {showLayoutMenu && (
             <div style={{
               position: 'absolute', top: '100%', left: 0, marginTop: 6,
-              width: 220, background: '#fff', borderRadius: 10,
-              border: '1px solid #e5e7eb', boxShadow: '0 8px 30px rgba(0,0,0,0.12)',
+              width: 220, background: 'var(--ws-bg-elevated, #fff)', borderRadius: 10,
+              border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 8px 30px var(--ws-shadow-heavy, rgba(0,0,0,0.12))',
               padding: '4px 0', zIndex: 100,
             }}>
               {/* Header */}
               <div style={{
                 display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                padding: '8px 12px 6px', fontSize: 12, fontWeight: 600, color: '#1d1d1f',
+                padding: '8px 12px 6px', fontSize: 12, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)',
               }}>
                 Layout all nodes
                 <div style={{ display: 'flex', gap: 2 }}>
-                  <button style={{ width: 20, height: 20, borderRadius: 4, border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Expand up">
-                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#8b949e" strokeWidth="1.5"><path d="M2 7l3-4 3 4"/></svg>
+                  <button style={{ width: 20, height: 20, borderRadius: 4, border: '1px solid var(--ws-border, #e5e7eb)', background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Expand up">
+                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.5"><path d="M2 7l3-4 3 4"/></svg>
                   </button>
-                  <button style={{ width: 20, height: 20, borderRadius: 4, border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Expand down">
-                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#8b949e" strokeWidth="1.5"><path d="M2 3l3 4 3-4"/></svg>
+                  <button style={{ width: 20, height: 20, borderRadius: 4, border: '1px solid var(--ws-border, #e5e7eb)', background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Expand down">
+                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.5"><path d="M2 3l3 4 3-4"/></svg>
                   </button>
-                  <button style={{ width: 20, height: 20, borderRadius: 4, border: '1px solid #e5e7eb', background: '#f8f9fa', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontWeight: 700, color: '#8b949e' }}>
+                  <button style={{ width: 20, height: 20, borderRadius: 4, border: '1px solid var(--ws-border, #e5e7eb)', background: 'var(--ws-bg-subtle, #f8f9fa)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontWeight: 700, color: 'var(--ws-text-tertiary, #8b949e)' }}>
                     A
                   </button>
                 </div>
               </div>
-              <div style={{ height: 1, background: '#e5e7eb', margin: '2px 0' }} />
+              <div style={{ height: 1, background: 'var(--ws-border, #e5e7eb)', margin: '2px 0' }} />
               {/* Layout options */}
               {LAYOUTS.map(layout => (
                 <button
@@ -150,16 +151,16 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
                     display: 'flex', alignItems: 'center', gap: 10, width: '100%',
                     padding: '8px 12px', border: 'none', background: 'transparent',
                     cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5,
-                    color: '#1d1d1f', textAlign: 'left',
+                    color: 'var(--ws-text, #1d1d1f)', textAlign: 'left',
                   }}
-                  onMouseEnter={e => (e.currentTarget.style.background = '#f3f4f6')}
+                  onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-hover, #f3f4f6)')}
                   onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
                 >
                   <span style={{ width: 18, height: 18, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, opacity: 0.6 }}>
                     {layout.icon}
                   </span>
                   <span style={{ flex: 1 }}>{layout.label}</span>
-                  <span style={{ fontSize: 11, color: '#c9d1d9', fontWeight: 500 }}>{layout.shortcut}</span>
+                  <span style={{ fontSize: 11, color: 'var(--ws-text-quaternary, #c9d1d9)', fontWeight: 500 }}>{layout.shortcut}</span>
                 </button>
               ))}
             </div>
@@ -191,33 +192,6 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
             <circle cx="9" cy="9" r="7" /><path d="M6 6l6 6M12 6l-6 6" />
           </svg>
           Remove
-        </button>
-      </div>
-
-      <div className={styles.toolbarDivider} />
-
-      {/* Toggle Links */}
-      <div className={styles.toolbarGroup}>
-        <button
-          className={`${styles.toolbarBtn} ${!linksVisible ? styles.toolbarBtnActive : ''}`}
-          onClick={onToggleLinks}
-          title={linksVisible ? 'Hide links' : 'Show links'}
-        >
-          <svg className={styles.toolbarBtnIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
-            {linksVisible ? (
-              <>
-                <circle cx="5" cy="9" r="2.5" /><circle cx="13" cy="9" r="2.5" />
-                <path d="M7.5 9h3" />
-              </>
-            ) : (
-              <>
-                <circle cx="5" cy="9" r="2.5" opacity={0.4} /><circle cx="13" cy="9" r="2.5" opacity={0.4} />
-                <path d="M7.5 9h3" strokeDasharray="2 2" opacity={0.4} />
-                <path d="M3 3l12 12" stroke="#ef4444" strokeWidth="1.8" />
-              </>
-            )}
-          </svg>
-          {linksVisible ? 'Hide links' : 'Show links'}
         </button>
       </div>
 

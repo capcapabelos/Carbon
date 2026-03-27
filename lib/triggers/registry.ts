@@ -7,27 +7,21 @@ import type { TriggerAdapter } from './types';
 
 // Webhook adapters
 import { githubTriggerAdapter } from './adapters/github.adapter';
-import { slackTriggerAdapter } from './adapters/slack.adapter';
 import { shopifyTriggerAdapter } from './adapters/shopify.adapter';
 import { telegramTriggerAdapter } from './adapters/telegram.adapter';
 import { stripeTriggerAdapter } from './adapters/stripe.adapter';
 import { linearTriggerAdapter } from './adapters/linear.adapter';
 
-import { facebookTriggerAdapter } from './adapters/facebook.adapter';
 import { hubspotTriggerAdapter } from './adapters/hubspot.adapter';
 import { jiraTriggerAdapter } from './adapters/jira.adapter';
 import { mailchimpTriggerAdapter } from './adapters/mailchimp.adapter';
 import { woocommerceTriggerAdapter } from './adapters/woocommerce.adapter';
 import { whatsappTriggerAdapter } from './adapters/whatsapp.adapter';
-import { boxTriggerAdapter } from './adapters/box.adapter';
-import { figmaTriggerAdapter } from './adapters/figma.adapter';
 import { teamsTriggerAdapter } from './adapters/teams.adapter';
 
 // Polling adapters
-import { gmailTriggerAdapter } from './adapters/gmail.adapter';
 import { googleSheetsTriggerAdapter } from './adapters/googlesheets.adapter';
 import { airtableTriggerAdapter } from './adapters/airtable.adapter';
-import { notionTriggerAdapter } from './adapters/notion.adapter';
 import { salesforceTriggerAdapter } from './adapters/salesforce.adapter';
 import { onedriveTriggerAdapter } from './adapters/onedrive.adapter';
 import { outlookTriggerAdapter } from './adapters/outlook.adapter';
@@ -42,29 +36,23 @@ const adapterMap = new Map<string, TriggerAdapter>([
   // WEBHOOK-BASED TRIGGERS
   // ═══════════════════════════════════════════════════════════════════════════
   ['githubtrigger', githubTriggerAdapter],
-  ['slacktrigger', slackTriggerAdapter],
   ['shopifytrigger', shopifyTriggerAdapter],
   ['telegramtrigger', telegramTriggerAdapter],
   ['stripetrigger', stripeTriggerAdapter],
   ['lineartrigger', linearTriggerAdapter],
-  ['facebooktrigger', facebookTriggerAdapter],
   ['hubspottrigger', hubspotTriggerAdapter],
   ['jiratrigger', jiraTriggerAdapter],
   ['mailchimptrigger', mailchimpTriggerAdapter],
   ['woocommercetrigger', woocommerceTriggerAdapter],
   ['whatsapptrigger', whatsappTriggerAdapter],
-  ['boxtrigger', boxTriggerAdapter],
-  ['figmatrigger', figmaTriggerAdapter],
   ['teamstrigger', teamsTriggerAdapter],
   ['microsoftteamstrigger', teamsTriggerAdapter],
 
   // ═══════════════════════════════════════════════════════════════════════════
   // POLLING-BASED TRIGGERS
   // ═══════════════════════════════════════════════════════════════════════════
-  ['gmailtrigger', gmailTriggerAdapter],
   ['googlesheetstrigger', googleSheetsTriggerAdapter],
   ['airtabletrigger', airtableTriggerAdapter],
-  ['notiontrigger', notionTriggerAdapter],
   ['salesforcetrigger', salesforceTriggerAdapter],
   ['onedrivetrigger', onedriveTriggerAdapter],
   ['outlooktrigger', outlookTriggerAdapter],

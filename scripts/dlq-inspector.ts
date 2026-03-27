@@ -6,7 +6,7 @@
  */
 
 import { Command } from 'commander';
-import { getShopifyWebhooksQueue, getSlackWebhooksQueue, getGmailWebhooksQueue, getOutlookWebhooksQueue, QUEUE_NAMES } from '@/lib/queues/definitions';
+import { getShopifyWebhooksQueue, getOutlookWebhooksQueue, QUEUE_NAMES } from '@/lib/queues/definitions';
 import {
   getFailedJobsDetails,
   replayFailedJob,
@@ -27,7 +27,7 @@ program
 program
   .command('list')
   .description('List failed jobs in a queue')
-  .option('-q, --queue <queue>', 'Queue name (shopify-webhooks, slack-webhooks, gmail-webhooks, outlook-webhooks)', 'shopify-webhooks')
+  .option('-q, --queue <queue>', 'Queue name (shopify-webhooks, outlook-webhooks)', 'shopify-webhooks')
   .option('-s, --start <start>', 'Start index', '0')
   .option('-e, --end <end>', 'End index', '50')
   .option('--json', 'Output as JSON')
@@ -89,12 +89,6 @@ program
       switch (options.queue) {
         case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
           queue = getShopifyWebhooksQueue();
-          break;
-        case QUEUE_NAMES.SLACK_WEBHOOKS:
-          queue = getSlackWebhooksQueue();
-          break;
-        case QUEUE_NAMES.GMAIL_WEBHOOKS:
-          queue = getGmailWebhooksQueue();
           break;
         case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
           queue = getOutlookWebhooksQueue();
@@ -197,7 +191,7 @@ program
     try {
       const queue = options.queue === QUEUE_NAMES.SHOPIFY_WEBHOOKS
         ? getShopifyWebhooksQueue()
-        : getSlackWebhooksQueue();
+        : getOutlookWebhooksQueue();
 
       const failedCount = await queue.getFailedCount();
 
@@ -267,18 +261,18 @@ program
   .action(async () => {
     try {
       const shopifyQueue = getShopifyWebhooksQueue();
-      const slackQueue = getSlackWebhooksQueue();
+      const outlookQueue = getOutlookWebhooksQueue();
 
-      const [shopifyFailed, slackFailed] = await Promise.all([
+      const [shopifyFailed, outlookFailed] = await Promise.all([
         shopifyQueue.getFailedCount(),
-        slackQueue.getFailedCount(),
+        outlookQueue.getFailedCount(),
       ]);
 
       console.log(`\n📊 Dead Letter Queue Statistics`);
       console.log(`${'='.repeat(80)}\n`);
       console.log(`Shopify Webhooks: ${shopifyFailed} failed jobs`);
-      console.log(`Slack Webhooks: ${slackFailed} failed jobs`);
-      console.log(`\nTotal Failed Jobs: ${shopifyFailed + slackFailed}\n`);
+      console.log(`Outlook Webhooks: ${outlookFailed} failed jobs`);
+      console.log(`\nTotal Failed Jobs: ${shopifyFailed + outlookFailed}\n`);
 
       process.exit(0);
     } catch (error) {

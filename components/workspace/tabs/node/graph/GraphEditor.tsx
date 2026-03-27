@@ -20,8 +20,11 @@ import AddObjectsModal from './AddObjectsModal';
 import type { AddObjectsResult } from './AddObjectsModal';
 import CreateLinkModal from './links/CreateLinkModal';
 import type { LinkSourceNode, CreateLinkResult } from './links/CreateLinkModal';
-import SaveToProjectModal from './SaveToProjectModal';
-import type { SaveResult } from './SaveToProjectModal';
+import { BP, renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import CreateLinkTypeWizard from '@/components/workspace/tabs/modelmanager/objecttype/CreateLinkTypeWizard';
+import NodeContextMenu, { ArtifactContextMenu } from './NodeContextMenu';
+import ColorGroupEditor from './ColorGroupEditor';
+import type { ColorGroup } from './ColorGroupEditor';
 
 // ─────────────────────────────────────────────────────────────────
 // TYPES
@@ -33,12 +36,18 @@ export interface GraphNode {
   objectTypeId: string;
   objectTypeName: string;
   color: string;
+  icon?: string;
   label: string;
   properties: Record<string, any>;
   x: number;
   y: number;
   isPending?: boolean;
   isDiscovered?: boolean;
+  isCluster?: boolean;
+  objectCount?: number;
+  clusterObjects?: { id: string; name: string; primary_key: string; properties: Record<string, any> }[];
+  /** When true, node renders as a rectangular lineage artifact card */
+  isLineageMode?: boolean;
 }
 
 export interface GraphEdge {
@@ -52,6 +61,25 @@ export interface GraphEdge {
   pendingLinkId?: string;
 }
 
+// Lineage types
+interface LineageNode {
+  id: string;
+  type: 'credential' | 'dataset' | 'sync' | 'mapping' | 'object_type' | 'link_type';
+  name: string;
+  metadata: Record<string, any>;
+  depth: number;
+  x?: number;
+  y?: number;
+}
+
+interface LineageEdge {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  type: 'sources' | 'backs' | 'maps_to' | 'links_to' | 'syncs';
+  metadata?: Record<string, any>;
+}
+
 interface GraphData {
   id: string;
   name: string;
@@ -59,6 +87,13 @@ interface GraphData {
     nodes: GraphNode[];
     edges: GraphEdge[];
     viewport: { x: number; y: number; zoom: number };
+    colorGroups?: ColorGroup[];
+    lineageState?: {
+      forNodeId: string | null;
+      widgetNodeId: string | null;
+      nodes: LineageNode[];
+      edges: LineageEdge[];
+    };
   };
 }
 
@@ -81,7 +116,6 @@ interface Props {
   linkBuilderMode?: boolean;
   linkBuilderSourceNode?: LinkSourceNode;
   isTemporary?: boolean;
-  /** project_files id — if set, graph is already saved to a project */
   fileId?: string | null;
 }
 
@@ -200,13 +234,13 @@ function EdgeElement({ edge, sourceNode, targetNode }: { edge: GraphEdge; source
   const angle = Math.atan2(y2 - y1, x2 - x1); const al = 8;
   const ax1 = x2 - al * Math.cos(angle - 0.4), ay1 = y2 - al * Math.sin(angle - 0.4);
   const ax2 = x2 - al * Math.cos(angle + 0.4), ay2 = y2 - al * Math.sin(angle + 0.4);
-  const isPending = edge.isPending; const strokeColor = isPending ? '#d97706' : '#94a3b8'; const strokeDash = isPending ? '6 4' : undefined; const opacity = isPending ? 0.7 : 0.6;
+  const isPending = edge.isPending; const strokeColor = isPending ? '#d97706' : 'var(--ws-text-tertiary, #94a3b8)'; const strokeDash = isPending ? '6 4' : undefined; const opacity = isPending ? 0.7 : 0.6;
   return (
     <g>
       <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={strokeColor} strokeWidth={isPending ? 2 : 1.5} strokeDasharray={strokeDash} opacity={opacity} />
       <polygon points={`${x2},${y2} ${ax1},${ay1} ${ax2},${ay2}`} fill={strokeColor} opacity={opacity} />
-      {edge.linkTypeName && (<><rect x={mx - 34} y={my - 9} width={68} height={18} rx={4} fill={isPending ? '#fffbeb' : 'white'} stroke={isPending ? '#d97706' : '#e5e7eb'} strokeWidth={isPending ? 0.8 : 0.5} strokeDasharray={isPending ? '3 2' : undefined} />
-        <text x={mx} y={my + 3} textAnchor="middle" fontSize={8} fill={isPending ? '#92400e' : '#8b949e'} fontFamily="inherit" fontWeight={500}>{isPending ? '⏳ ' : ''}{edge.linkTypeName.length > 10 ? edge.linkTypeName.substring(0, 10) + '…' : edge.linkTypeName}</text></>)}
+      {edge.linkTypeName && (<><rect x={mx - 34} y={my - 9} width={68} height={18} rx={4} fill={isPending ? '#fffbeb' : 'var(--ws-bg-elevated, white)'} stroke={isPending ? '#d97706' : 'var(--ws-border, #e5e7eb)'} strokeWidth={isPending ? 0.8 : 0.5} strokeDasharray={isPending ? '3 2' : undefined} />
+        <text x={mx} y={my + 3} textAnchor="middle" fontSize={8} fill={isPending ? '#92400e' : 'var(--ws-text-tertiary, #8b949e)'} fontFamily="inherit" fontWeight={500}>{isPending ? '⏳ ' : ''}{edge.linkTypeName.length > 10 ? edge.linkTypeName.substring(0, 10) + '…' : edge.linkTypeName}</text></>)}
     </g>
   );
 }
@@ -215,71 +249,368 @@ function EdgeElement({ edge, sourceNode, targetNode }: { edge: GraphEdge; source
 // NODE COMPONENT
 // ─────────────────────────────────────────────────────────────────
 
-function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart }: { node: GraphNode; isSelected: boolean; onSelect: (id: string) => void; onContextMenu: (e: React.MouseEvent, id: string) => void; onDragStart: (e: React.MouseEvent, id: string) => void; }) {
+function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart, onExpandParents, onExpandChildren, hasParents, hasChildren, parentsExpanded, childrenExpanded, colorOverride, isPaintMode }: {
+  node: GraphNode; isSelected: boolean;
+  onSelect: (id: string) => void;
+  onContextMenu: (e: React.MouseEvent, id: string) => void;
+  onDragStart: (e: React.MouseEvent, id: string) => void;
+  onExpandParents?: () => void;
+  onExpandChildren?: () => void;
+  hasParents?: boolean;
+  hasChildren?: boolean;
+  parentsExpanded?: boolean;
+  childrenExpanded?: boolean;
+  colorOverride?: string | null;
+  isPaintMode?: boolean;
+}) {
   const W = 80; const isPending = node.isPending;
+  // Apply color override from color groups
+  const effectiveNode = colorOverride ? { ...node, color: colorOverride } : node;
+
+  // ── Lineage mode: Foundry-style two-band card ──
+  // Top band: object type color with icon(s)
+  // Bottom band: dark with name + inline < > arrows
+  if (node.isLineageMode) {
+    const LW = 200, topH = 32, botH = 28, LH = topH + botH;
+    const color = effectiveNode.color || '#2d72d2';
+    const displayLabel = (node.label || node.objectTypeName || '?');
+    const truncLabel = displayLabel.length > 18 ? displayLabel.substring(0, 18) + '…' : displayLabel;
+
+    return (
+      <g transform={`translate(${node.x}, ${node.y})`}>
+        {/* Selection ring */}
+        {isSelected && (
+          <rect x={-LW / 2 - 4} y={-4} width={LW + 8} height={LH + 8} rx={12}
+            fill="none" stroke={color} strokeWidth={3} />
+        )}
+
+        {/* ── Card container (clipping for rounded corners) ── */}
+        <g onClick={e => { e.stopPropagation(); onSelect(node.id); }}
+          onContextMenu={e => onContextMenu(e, node.id)}
+          onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onDragStart(e, node.id); } }}
+          style={{ cursor: 'grab' }}
+        >
+          {/* Outer border */}
+          <rect x={-LW / 2} y={0} width={LW} height={LH} rx={8}
+            fill="none" stroke={color} strokeWidth={1.5}
+          />
+
+          {/* ── Top band: object type color ── */}
+          <rect x={-LW / 2 + 0.5} y={0.5} width={LW - 1} height={topH} rx={7.5}
+            fill={color} opacity={0.85}
+          />
+          {/* Square off bottom corners of top band */}
+          <rect x={-LW / 2 + 0.5} y={topH - 8} width={LW - 1} height={9}
+            fill={color} opacity={0.85}
+          />
+
+          {/* Icon (centered in top band) */}
+          <g transform={`translate(${-10}, ${topH / 2 - 10})`}>
+            <svg width={20} height={20} viewBox="0 0 16 16" fill="white" opacity={0.9}>
+              {(BP[node.icon || 'cube'] || BP['cube']).map((d: string, i: number) => <path key={i} d={d} fillRule="evenodd" />)}
+            </svg>
+          </g>
+
+          {/* Link icon (top-right) */}
+          <g transform={`translate(${LW / 2 - 20}, ${topH / 2 - 7})`} opacity={0.7}>
+            <svg width={14} height={14} viewBox="0 0 16 16" fill="white">
+              {(BP['link'] || BP['cube']).map((d: string, i: number) => <path key={i} d={d} fillRule="evenodd" />)}
+            </svg>
+          </g>
+
+          {/* ── Bottom band: dark ── */}
+          <rect x={-LW / 2 + 0.5} y={topH} width={LW - 1} height={botH} rx={0}
+            fill="var(--ws-lineage-card-bg, #1a1a2e)"
+          />
+          {/* Round only bottom corners */}
+          <rect x={-LW / 2 + 0.5} y={topH} width={LW - 1} height={botH - 0.5}
+            fill="var(--ws-lineage-card-bg, #1a1a2e)"
+            rx={0}
+            style={{ clipPath: 'inset(0 round 0 0 7px 7px)' }}
+          />
+        </g>
+
+        {/* ── Bottom band content: ‹ Name › ── */}
+        {/* Left chevron — ‹ to expand, › to collapse */}
+        <g onClick={e => { e.stopPropagation(); onExpandParents?.(); }}
+          style={{ cursor: onExpandParents ? 'pointer' : 'default' }}
+          opacity={onExpandParents ? 1 : 0.3}
+        >
+          <text x={-LW / 2 + 10} y={topH + botH / 2 + 5}
+            fontSize={18} fontWeight={700} fontFamily="inherit"
+            fill={parentsExpanded ? 'white' : 'rgba(255,255,255,0.55)'}
+          >
+            {parentsExpanded ? '›' : '‹'}
+          </text>
+        </g>
+
+        {/* Name */}
+        <text x={0} y={topH + botH / 2 + 5}
+          textAnchor="middle" fontSize={12} fontWeight={600}
+          fill="white" fontFamily="inherit"
+        >
+          {truncLabel}
+        </text>
+
+        {/* Right chevron — › to expand, ‹ to collapse */}
+        <g onClick={e => { e.stopPropagation(); onExpandChildren?.(); }}
+          style={{ cursor: onExpandChildren ? 'pointer' : 'default' }}
+          opacity={onExpandChildren ? 1 : 0.3}
+        >
+          <text x={LW / 2 - 18} y={topH + botH / 2 + 5}
+            fontSize={18} fontWeight={700} fontFamily="inherit"
+            fill={childrenExpanded ? 'white' : 'rgba(255,255,255,0.55)'}
+          >
+            {childrenExpanded ? '‹' : '›'}
+          </text>
+        </g>
+      </g>
+    );
+  }
+
+  // ── Cluster node (represents an entire object type) ──
+  if (node.isCluster) {
+    const count = node.objectCount ?? 0;
+    const clrColor = effectiveNode.color;
+    return (
+      <g transform={`translate(${node.x}, ${node.y})`} onClick={e => { e.stopPropagation(); onSelect(node.id); }} onContextMenu={e => onContextMenu(e, node.id)} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onDragStart(e, node.id); }}} style={{ cursor: isPaintMode ? 'pointer' : 'grab' }}>
+        {isSelected && (<rect x={-W / 2 - 4} y={-4} width={W + 8} height={98} rx={8} fill="none" stroke="#e8a838" strokeWidth={2.5} strokeDasharray="4 2" />)}
+        {/* Main box */}
+        <rect x={-30} y={0} width={60} height={60} rx={10} fill={clrColor} opacity={0.10} />
+        <rect x={-30} y={0} width={60} height={60} rx={10} fill="none" stroke={clrColor} strokeWidth={1.2} opacity={0.35} />
+        {/* Icon */}
+        <g transform="translate(-12, 18)"><svg width={24} height={24} viewBox="0 0 16 16" fill={clrColor}>{(BP[node.icon || 'cube'] || BP['cube']).map((d: string, i: number) => <path key={i} d={d} fillRule="evenodd" />)}</svg></g>
+        {/* Label pill */}
+        <rect x={-W / 2} y={65} width={W} height={22} rx={4} fill="var(--ws-bg-elevated, white)" stroke={isSelected ? '#e8a838' : 'var(--ws-border, #e5e7eb)'} strokeWidth={isSelected ? 1.5 : 1} />
+        <text x={0} y={79} textAnchor="middle" fontSize={12} fill="var(--ws-text, #1d1d1f)" fontFamily="inherit" fontWeight={600}>{count}</text>
+      </g>
+    );
+  }
+
+  // ── Standard node (individual object) ──
+  const stdColor = effectiveNode.color;
   return (
-    <g transform={`translate(${node.x}, ${node.y})`} onClick={e => { e.stopPropagation(); onSelect(node.id); }} onContextMenu={e => onContextMenu(e, node.id)} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onDragStart(e, node.id); }}} style={{ cursor: 'grab' }} opacity={isPending ? 0.55 : 1}>
+    <g transform={`translate(${node.x}, ${node.y})`} onClick={e => { e.stopPropagation(); onSelect(node.id); }} onContextMenu={e => onContextMenu(e, node.id)} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onDragStart(e, node.id); }}} style={{ cursor: isPaintMode ? 'pointer' : 'grab' }} opacity={isPending ? 0.55 : 1}>
       {isSelected && (<rect x={-W / 2 - 4} y={-4} width={W + 8} height={98} rx={6} fill="none" stroke={isPending ? '#d97706' : '#e8a838'} strokeWidth={2.5} strokeDasharray={isPending ? '6 3' : '4 2'} />)}
       {isSelected && (<g transform="translate(-24, -28)"><rect width={64} height={22} rx={4} fill={isPending ? '#92400e' : '#3d3d3f'} /><g stroke="white" strokeWidth="1.2" opacity={0.7} transform="translate(4,3)"><circle cx="5" cy="5" r="1" /><circle cx="11" cy="5" r="1" /><circle cx="5" cy="9" r="1" /><circle cx="11" cy="9" r="1" /><circle cx="5" cy="13" r="1" /><circle cx="11" cy="13" r="1" /></g>
         {isPending ? (<><text x={30} y={15} textAnchor="middle" fontSize={11} fill="white" fontWeight={700}>?</text><g transform="translate(42,3)"><circle cx="8" cy="8" r="7" fill="#ef4444" opacity={0.8} /><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="white" strokeWidth="1.5" /></g></>) : (<><path d="M30 5l3 3-7 7H23v-3z" stroke="white" strokeWidth="1.1" fill="none" opacity={0.7} /><g transform="translate(42,3)"><circle cx="8" cy="8" r="7" fill="#ef4444" opacity={0.8} /><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="white" strokeWidth="1.5" /></g></>)}</g>)}
-      <rect x={-30} y={0} width={60} height={60} rx={8} fill={isPending ? '#fef3c7' : node.color} opacity={isPending ? 0.3 : 0.12} strokeDasharray={isPending ? '4 3' : undefined} stroke={isPending ? '#d97706' : node.color} strokeWidth={isPending ? 1.5 : 1} />
-      {!isPending && (<rect x={-30} y={0} width={60} height={60} rx={8} fill="none" stroke={node.color} strokeWidth={1} opacity={0.3} />)}
-      {isPending ? (<g transform="translate(0, 30)"><path d="M0-14L14-7V7L0 14L-14 7V-7Z" fill="none" stroke="#d97706" strokeWidth={1.5} strokeDasharray="3 2" opacity={0.5} /><text x={0} y={6} textAnchor="middle" fontSize={18} fill="#d97706" fontWeight={700} opacity={0.7}>?</text></g>) : (<g transform="translate(0, 30)"><path d="M0-14L14-7V7L0 14L-14 7V-7Z" fill={node.color} opacity={0.25} /><path d="M0-14L14-7V7L0 14L-14 7V-7Z" fill="none" stroke={node.color} strokeWidth={1.5} /><path d="M0-14V0L14-7" fill="none" stroke={node.color} strokeWidth={1} opacity={0.5} /><path d="M0 0L-14-7" fill="none" stroke={node.color} strokeWidth={1} opacity={0.5} /><path d="M0 0V14" fill="none" stroke={node.color} strokeWidth={1} opacity={0.5} /></g>)}
-      <rect x={-W / 2} y={65} width={W} height={22} rx={3} fill={isPending ? '#fffbeb' : 'white'} stroke={isPending ? '#d97706' : isSelected ? '#e8a838' : '#e5e7eb'} strokeWidth={isSelected ? 1.5 : 1} strokeDasharray={isPending ? '3 2' : undefined} />
-      <text x={0} y={79} textAnchor="middle" fontSize={isPending ? 10 : 11} fill={isPending ? '#92400e' : '#1d1d1f'} fontFamily="inherit" fontWeight={500} fontStyle={isPending ? 'italic' : 'normal'}>{isPending ? '⏳ ' : ''}{(node.label || '?').length > 8 ? (node.label || '?').substring(0, 8) + '…' : node.label || '?'}</text>
+      <rect x={-30} y={0} width={60} height={60} rx={8} fill={isPending ? '#fef3c7' : stdColor} opacity={isPending ? 0.3 : 0.12} strokeDasharray={isPending ? '4 3' : undefined} stroke={isPending ? '#d97706' : stdColor} strokeWidth={isPending ? 1.5 : 1} />
+      {!isPending && (<rect x={-30} y={0} width={60} height={60} rx={8} fill="none" stroke={stdColor} strokeWidth={1} opacity={0.3} />)}
+      {isPending ? (<g transform="translate(0, 30)"><path d="M0-14L14-7V7L0 14L-14 7V-7Z" fill="none" stroke="#d97706" strokeWidth={1.5} strokeDasharray="3 2" opacity={0.5} /><text x={0} y={6} textAnchor="middle" fontSize={18} fill="#d97706" fontWeight={700} opacity={0.7}>?</text></g>) : (<g transform="translate(-12, 18)"><svg width={24} height={24} viewBox="0 0 16 16" fill={stdColor}>{(BP[node.icon || 'cube'] || BP['cube']).map((d: string, i: number) => <path key={i} d={d} fillRule="evenodd" />)}</svg></g>)}
+      <rect x={-W / 2} y={65} width={W} height={22} rx={3} fill={isPending ? '#fffbeb' : 'var(--ws-bg-elevated, white)'} stroke={isPending ? '#d97706' : isSelected ? '#e8a838' : 'var(--ws-border, #e5e7eb)'} strokeWidth={isSelected ? 1.5 : 1} strokeDasharray={isPending ? '3 2' : undefined} />
+      <text x={0} y={79} textAnchor="middle" fontSize={isPending ? 10 : 11} fill={isPending ? '#92400e' : 'var(--ws-text, #1d1d1f)'} fontFamily="inherit" fontWeight={500} fontStyle={isPending ? 'italic' : 'normal'}>{isPending ? '⏳ ' : ''}{(node.label || '?').length > 8 ? (node.label || '?').substring(0, 8) + '…' : node.label || '?'}</text>
     </g>
   );
 }
 
 // ─────────────────────────────────────────────────────────────────
-// CONTEXT MENU
+// LINEAGE ARTIFACT — rectangular card in the graph
 // ─────────────────────────────────────────────────────────────────
 
-function NodeContextMenu({ x, y, isPending, onClose, onRemove, onDismiss, onMaterialize, onCreateLink }: {
-  x: number; y: number; isPending: boolean; onClose: () => void;
-  onRemove: () => void; onDismiss?: () => void; onMaterialize?: () => void;
-  onCreateLink?: () => void;
+// Artifact type label colors (used for the small type pill only)
+const LINEAGE_TYPE_ACCENT: Record<string, string> = {
+  credential: '#8b5cf6', sync: '#ec4899', dataset: '#ea580c',
+  mapping: '#c2410c', link_type: '#64748b', object_type: '#2d72d2',
+};
+
+// Default appearance: white/neutral cards waiting to be painted
+const LINEAGE_COLORS: Record<string, { bg: string; border: string; text: string; icon: string }> = {
+  credential: { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8b5cf6', icon: 'database' },
+  sync:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#ec4899', icon: 'refresh' },
+  dataset:    { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#ea580c', icon: 'th' },
+  mapping:    { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#c2410c', icon: 'property' },
+  link_type:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#64748b', icon: 'link' },
+  object_type:{ bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'cube' },
+};
+
+function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onContextMenu, colorOverride, isPaintMode, onExpandLeft, onExpandRight, hasLeft, hasRight, leftExpanded, rightExpanded, dimmed }: {
+  node: LineageNode; isSelected: boolean;
+  onSelect: (id: string) => void;
+  onDragStart: (e: React.MouseEvent, id: string) => void;
+  onContextMenu?: (e: React.MouseEvent, id: string) => void;
+  colorOverride?: string | null;
+  isPaintMode?: boolean;
+  onExpandLeft?: () => void;
+  onExpandRight?: () => void;
+  hasLeft?: boolean;
+  hasRight?: boolean;
+  leftExpanded?: boolean;
+  rightExpanded?: boolean;
+  dimmed?: boolean;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); }; document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, [onClose]);
+  const W = 180, H = 44;
+  const scheme = LINEAGE_COLORS[node.type] || LINEAGE_COLORS.dataset;
+  const typeAccent = LINEAGE_TYPE_ACCENT[node.type] || '#64748b';
+  const icon = node.metadata?.icon || scheme.icon;
+  const x = node.x || 0, y = node.y || 0;
 
-  const Item = ({ label, danger, muted, onClick, sub, icon }: { label: string; danger?: boolean; muted?: boolean; onClick?: () => void; sub?: boolean; icon?: React.ReactNode }) => (
-    <button onClick={() => { onClick?.(); onClose(); }}
-      style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 14px', border: 'none', background: 'transparent', cursor: muted ? 'default' : 'pointer', fontFamily: 'inherit', fontSize: 12.5, color: danger ? '#ef4444' : muted ? '#c9d1d9' : '#1d1d1f', textAlign: 'left', opacity: muted ? 0.6 : 1 }}
-      onMouseEnter={e => { if (!muted) e.currentTarget.style.background = '#f3f4f6'; }}
-      onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
-      disabled={muted}>
-      {icon}
-      <span style={{ flex: 1 }}>{label}</span>
-      {sub && <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" opacity={0.3}><path d="M3 2l4 3-4 3" /></svg>}
-    </button>
-  );
-  const Div = () => <div style={{ height: 1, background: '#e5e7eb', margin: '4px 0' }} />;
+  const painted = !!colorOverride;
 
-  if (isPending) {
-    return (
-      <div ref={ref} style={{ position: 'fixed', left: x, top: y, zIndex: 1000, width: 220, background: '#fff', borderRadius: 10, border: '1px solid #e5e7eb', boxShadow: '0 8px 30px rgba(0,0,0,0.12)', padding: '4px 0' }}>
-        <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 600, color: '#d97706', letterSpacing: 0.5 }}>⏳ PENDING LINK TARGET</div>
-        <Item label="Materialize as real object…" onClick={onMaterialize} />
-        <Div /><Item label="View AI reasoning" muted /><Item label="Search for matching object" muted /><Div />
-        <Item label="Dismiss pending link" danger onClick={onDismiss} />
-        <Item label="Remove from graph" onClick={onRemove} />
-      </div>
-    );
-  }
+  // Type label
+  const typeLabel = node.type === 'credential' ? 'SOURCE' : node.type === 'sync' ? 'SYNC' : node.type === 'dataset' ? 'DATASET' : node.type === 'mapping' ? 'MAPPING' : node.type === 'link_type' ? 'LINK TYPE' : 'OBJECT TYPE';
+
+  // Subtitle
+  let subtitle = '';
+  if (node.type === 'credential') subtitle = node.metadata?.serviceType || '';
+  else if (node.type === 'dataset') subtitle = node.metadata?.rowCount ? `${node.metadata.rowCount} rows · ${node.metadata.columnCount || 0} cols` : '';
+  else if (node.type === 'sync') subtitle = node.metadata?.syncType === 'SNAPSHOT' ? `Full sync · ${node.metadata?.rowCount || 0} rows` : `${node.metadata?.syncType || 'Sync'} · ${node.metadata?.rowCount || 0} rows`;
+  else if (node.type === 'mapping') subtitle = `${node.metadata?.propertyCount || 0} properties mapped`;
+  else if (node.type === 'object_type') subtitle = node.metadata?.objectCount ? `${node.metadata.objectCount} objects` : '';
+  else if (node.type === 'link_type') subtitle = node.metadata?.cardinality?.replace(/_/g, ' ') || '';
+
+  // ── Colors: dimmed = painted keeps color but tenue, unpainted goes gray ──
+  const dim = dimmed && !isSelected;
+  const dimPainted = dim && painted; // painted + dimmed = keep color, just lower opacity
+  const dimUnpainted = dim && !painted; // unpainted + dimmed = gray
+  const cardBg = dimUnpainted ? 'var(--ws-bg-elevated, #f3f4f6)' : (painted ? colorOverride : scheme.bg);
+  const cardStroke = dimUnpainted ? 'var(--ws-border, #d1d5db)' : (painted ? colorOverride : (isSelected ? typeAccent : scheme.border));
+  const pillBg = dimUnpainted ? '#9ca3af' : (painted ? colorOverride : typeAccent);
+  const pillText = '#fff';
+  const iconColor = dimUnpainted ? '#9ca3af' : (painted ? 'white' : typeAccent);
+  const nameColor = dimUnpainted ? '#9ca3af' : (painted ? 'white' : 'var(--ws-text, #1d1d1f)');
+  const subtitleColor = dimUnpainted ? '#b0b7c3' : (painted ? 'rgba(255,255,255,0.7)' : 'var(--ws-text-tertiary, #8b949e)');
+  // Painted artifacts just get lower opacity when dimmed
+  const groupOpacity = dimPainted ? 0.45 : 1;
+
+  // Chevron area width
+  const chevW = 20;
+  // Text area start (after left chevron if present)
+  const textX = -W / 2 + (hasLeft ? chevW + 8 : 12);
 
   return (
-    <div ref={ref} style={{ position: 'fixed', left: x, top: y, zIndex: 1000, width: 220, background: '#fff', borderRadius: 10, border: '1px solid #e5e7eb', boxShadow: '0 8px 30px rgba(0,0,0,0.12)', padding: '4px 0' }}>
-      <Item label="Create a Link" onClick={onCreateLink} icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" /></svg>} />
-      <Div />
-      <Item label="Search Around" sub /><Item label="Actions" sub /><Item label="Open linked events" sub /><Item label="Open linked series" sub /><Div />
-      <Item label="Edit styling" /><Item label="Reorder" sub /><Item label="Move to layer" sub /><Div />
-      <Item label="Selection" sub /><Item label="Filter to selection" /><Div />
-      <Item label="Copy" sub /><Item label="Open in…" /><Item label="View data lineage" /><Div />
-      <Item label="Remove node" danger onClick={onRemove} />
-    </div>
+    <g transform={`translate(${x}, ${y})`} opacity={groupOpacity}>
+      {/* Main card group */}
+      <g onClick={e => { e.stopPropagation(); onSelect(node.id); }}
+        onContextMenu={e => { if (onContextMenu) { e.preventDefault(); e.stopPropagation(); onContextMenu(e, node.id); } }}
+        onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onDragStart(e, node.id); } }}
+        style={{ cursor: isPaintMode ? 'pointer' : 'grab' }}
+      >
+        {/* Selection ring */}
+        {isSelected && (
+          <rect x={-W / 2 - 3} y={-H / 2 - 3} width={W + 6} height={H + 6} rx={10}
+            fill="none" stroke={painted ? colorOverride : typeAccent} strokeWidth={2} strokeDasharray="4 2" opacity={0.6}
+          />
+        )}
+        {/* Shadow */}
+        <rect x={-W / 2 + 1} y={-H / 2 + 2} width={W} height={H} rx={8}
+          fill="var(--ws-text, #1d1d1f)" opacity={0.04}
+        />
+        {/* Card background */}
+        <rect x={-W / 2} y={-H / 2} width={W} height={H} rx={8}
+          fill={cardBg}
+          stroke={cardStroke}
+          strokeWidth={isSelected ? 1.5 : 1}
+          strokeDasharray={node.type === 'sync' ? '4 3' : undefined}
+        />
+        {/* Type label pill */}
+        <rect x={-W / 2 + 8} y={-H / 2 - 8} width={typeLabel.length * 5.5 + 12} height={14} rx={3}
+          fill={pillBg} opacity={0.85}
+        />
+        <text x={-W / 2 + 8 + (typeLabel.length * 5.5 + 12) / 2} y={-H / 2 + 2} textAnchor="middle"
+          fontSize={7} fontWeight={700} fill={pillText} fontFamily="inherit" letterSpacing={0.5}
+        >
+          {typeLabel}
+        </text>
+        {/* Icon */}
+        <g transform={`translate(${textX}, -8)`}>
+          <svg width={16} height={16} viewBox="0 0 16 16" fill={iconColor}>
+            {(BP[icon] || BP['cube']).map((d: string, i: number) => <path key={i} d={d} fillRule="evenodd" />)}
+          </svg>
+        </g>
+        {/* Name */}
+        <text x={textX + 22} y={subtitle ? -1 : 4} fontSize={11.5} fontWeight={600}
+          fill={nameColor} fontFamily="inherit"
+        >
+          {node.name.length > 16 ? node.name.substring(0, 16) + '…' : node.name}
+        </text>
+        {/* Subtitle */}
+        {subtitle && (
+          <text x={textX + 22} y={13} fontSize={9} fill={subtitleColor} fontFamily="inherit" fontWeight={500}>
+            {subtitle}
+          </text>
+        )}
+      </g>
+
+      {/* ── Left chevron (expand deeper / collapse) ── */}
+      {hasLeft && (
+        <g onClick={e => { e.stopPropagation(); onExpandLeft?.(); }} style={{ cursor: 'pointer' }}>
+          <rect x={-W / 2} y={-H / 2} width={chevW} height={H} rx={0} fill="transparent" />
+          <text x={-W / 2 + 7} y={4}
+            fontSize={16} fontWeight={700} fontFamily="inherit"
+            fill={painted ? (leftExpanded ? 'white' : 'rgba(255,255,255,0.55)') : (leftExpanded ? typeAccent : 'var(--ws-text-tertiary, #8b949e)')}
+          >
+            {leftExpanded ? '›' : '‹'}
+          </text>
+        </g>
+      )}
+
+      {/* ── Right chevron (expand shallower / collapse) ── */}
+      {hasRight && (
+        <g onClick={e => { e.stopPropagation(); onExpandRight?.(); }} style={{ cursor: 'pointer' }}>
+          <rect x={W / 2 - chevW} y={-H / 2} width={chevW} height={H} rx={0} fill="transparent" />
+          <text x={W / 2 - 14} y={4}
+            fontSize={16} fontWeight={700} fontFamily="inherit"
+            fill={painted ? (rightExpanded ? 'white' : 'rgba(255,255,255,0.55)') : (rightExpanded ? typeAccent : 'var(--ws-text-tertiary, #8b949e)')}
+          >
+            {rightExpanded ? '‹' : '›'}
+          </text>
+        </g>
+      )}
+    </g>
   );
 }
+
+// ── Lineage edge (different style from object link edges) ──
+
+const LINEAGE_EDGE_COLORS: Record<string, string> = {
+  sources: 'rgba(139,92,246,0.45)',   // purple — credential → dataset
+  syncs: 'rgba(236,72,153,0.4)',      // pink — sync → dataset
+  maps_to: 'rgba(234,88,12,0.4)',     // orange — dataset → mapping
+  backs: 'rgba(234,88,12,0.5)',       // orange — mapping → object type
+  links_to: 'rgba(100,116,139,0.35)', // gray — link types
+};
+
+function LineageEdgeElement({ edge, sourceNode, targetNode, isGraphNode, dimmed }: { edge: LineageEdge; sourceNode: LineageNode; targetNode: LineageNode; isGraphNode?: 'source' | 'target' | null; dimmed?: boolean }) {
+  const ART_W = 180; // artifact card half-width = 90
+  const NODE_R = 30; // graph node radius (60x60 box → 30 from center)
+
+  // Source exit point (right edge)
+  const srcHalfW = isGraphNode === 'source' ? NODE_R : ART_W / 2;
+  const sx = (sourceNode.x || 0) + srcHalfW;
+  const sy = sourceNode.y || 0;
+
+  // Target entry point (left edge)
+  const tgtHalfW = isGraphNode === 'target' ? NODE_R : ART_W / 2;
+  const tx = (targetNode.x || 0) - tgtHalfW;
+  const ty = targetNode.y || 0;
+
+  const dx = tx - sx;
+  // Bezier tension — smooth horizontal curves
+  const tension = Math.max(40, Math.min(Math.abs(dx) * 0.4, 140));
+  const d = `M${sx},${sy} C${sx + tension},${sy} ${tx - tension},${ty} ${tx},${ty}`;
+  const color = LINEAGE_EDGE_COLORS[edge.type] || 'var(--ws-text-quaternary, #d0d7de)';
+
+  // Arrow head at target
+  const arrowL = 7;
+  const edgeColor = dimmed ? 'rgba(180,180,190,0.2)' : color;
+  return (
+    <g>
+      <path d={d} fill="none" stroke={edgeColor} strokeWidth={1.5}
+        strokeDasharray={edge.type === 'syncs' ? '5 3' : undefined}
+      />
+      {/* Arrow tip */}
+      <polygon
+        points={`${tx},${ty} ${tx - arrowL},${ty - arrowL * 0.5} ${tx - arrowL},${ty + arrowL * 0.5}`}
+        fill={edgeColor}
+      />
+    </g>
+  );
+}
+
+// ── Lineage DAG layout ──
+
+
+// NodeContextMenu — extracted to ./NodeContextMenu.tsx
 
 // ─────────────────────────────────────────────────────────────────
 // SELECTION PANEL
@@ -303,21 +634,44 @@ function SelectionPanel({ node, onDismiss, onMaterialize }: { node: GraphNode; o
     </>);
   }
 
+  if (node.isCluster) {
+    const objs = node.clusterObjects || [];
+    return (<>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 12px 8px' }}>
+        <div style={{ width: 36, height: 36, borderRadius: 8, background: `${node.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName(node.icon || 'cube', 20, node.color)}</div>
+        <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)' }}>{node.objectTypeName}</div><div style={{ fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>{node.objectCount ?? objs.length} objects</div></div>
+      </div>
+      <div style={{ padding: '8px 12px', margin: '4px 12px', borderRadius: 8, background: `${node.color}08`, border: `1px solid ${node.color}20` }}>
+        <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ws-text-secondary, #57606a)', marginBottom: 4 }}>Object Type Cluster</div>
+        <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', lineHeight: 1.5 }}>This node represents all objects of type &quot;{node.objectTypeName}&quot;. Expand it to see individual objects on the graph.</div>
+      </div>
+      <div style={{ flex: 1, overflowY: 'auto', padding: '8px 12px' }}>
+        <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ws-text-tertiary, #8b949e)', marginBottom: 6 }}>Objects ({objs.length})</div>
+        {objs.slice(0, 50).map(o => (
+          <div key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+            <div style={{ width: 6, height: 6, borderRadius: 2, background: node.color, flexShrink: 0 }} />
+            <span style={{ color: 'var(--ws-text, #1d1d1f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{o.name || o.primary_key}</span>
+          </div>
+        ))}
+      </div>
+    </>);
+  }
+
   const props = Object.entries(node.properties || {}).filter(([k]) => !HIDDEN_KEYS.has(k.toLowerCase().replace(/ /g, '_'))).sort(([a], [b]) => a.localeCompare(b));
   const filtered = filter ? props.filter(([k, v]) => k.toLowerCase().includes(filter.toLowerCase()) || String(v).toLowerCase().includes(filter.toLowerCase())) : props;
 
   return (<>
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 12px 8px' }}>
-      <div style={{ width: 36, height: 36, borderRadius: 8, background: `${node.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={node.color} strokeWidth="1.5"><path d="M12 2L22 7V17L12 22L2 17V7Z" /><path d="M12 2V12L22 7" opacity={0.4} /><path d="M12 12L2 7" opacity={0.4} /><path d="M12 12V22" opacity={0.4} /></svg></div>
-      <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600, color: '#1d1d1f' }}>{node.label}</div><div style={{ fontSize: 10.5, color: '#8b949e' }}>&quot;{node.objectTypeName}&quot;</div></div>
+      <div style={{ width: 36, height: 36, borderRadius: 8, background: `${node.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName(node.icon || 'cube', 20, node.color)}</div>
+      <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)' }}>{node.label}</div><div style={{ fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>&quot;{node.objectTypeName}&quot;</div></div>
     </div>
-    <div style={{ display: 'flex', gap: 0, padding: '0 12px', borderBottom: '1px solid #e5e7eb' }}>
-      {(['properties', 'series', 'events'] as SelectionDetailTab[]).map(tab => (<button key={tab} onClick={() => setDetailTab(tab)} style={{ padding: '6px 10px', fontSize: 12, fontWeight: detailTab === tab ? 600 : 400, color: detailTab === tab ? '#2d72d2' : '#8b949e', borderTop: 'none', borderLeft: 'none', borderRight: 'none', borderBottomWidth: 2, borderBottomStyle: 'solid', borderBottomColor: detailTab === tab ? '#2d72d2' : 'transparent', background: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>{tab.charAt(0).toUpperCase() + tab.slice(1)}{tab === 'events' && <span style={{ fontSize: 10, marginLeft: 4, color: '#8b949e' }}>0</span>}</button>))}
+    <div style={{ display: 'flex', gap: 0, padding: '0 12px', borderBottom: '1px solid var(--ws-border, #e5e7eb)' }}>
+      {(['properties', 'series', 'events'] as SelectionDetailTab[]).map(tab => (<button key={tab} onClick={() => setDetailTab(tab)} style={{ padding: '6px 10px', fontSize: 12, fontWeight: detailTab === tab ? 600 : 400, color: detailTab === tab ? '#2d72d2' : 'var(--ws-text-tertiary, #8b949e)', borderTop: 'none', borderLeft: 'none', borderRight: 'none', borderBottomWidth: 2, borderBottomStyle: 'solid', borderBottomColor: detailTab === tab ? '#2d72d2' : 'transparent', background: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>{tab.charAt(0).toUpperCase() + tab.slice(1)}{tab === 'events' && <span style={{ fontSize: 10, marginLeft: 4, color: 'var(--ws-text-tertiary, #8b949e)' }}>0</span>}</button>))}
     </div>
-    <div style={{ padding: '8px 12px' }}><input placeholder="Filter…" value={filter} onChange={e => setFilter(e.target.value)} style={{ width: '100%', padding: '6px 10px', borderRadius: 6, border: '1px solid #e5e7eb', fontSize: 12, fontFamily: 'inherit', outline: 'none', background: '#fff', color: '#1d1d1f', boxSizing: 'border-box' }} /></div>
-    {detailTab === 'properties' && (<div style={{ flex: 1, overflowY: 'auto', padding: '0 12px' }}>{filtered.map(([key, val]) => (<div key={key} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '5px 0', borderBottom: '1px solid #f5f5f5', fontSize: 11.5 }}><span style={{ color: '#1d1d1f', fontWeight: 500, maxWidth: '45%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}</span><span style={{ color: val != null && val !== '' ? '#57606a' : '#c9d1d9', fontStyle: val != null && val !== '' ? 'normal' : 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'right' }}>{val != null && val !== '' ? String(val) : 'No value'}</span></div>))}</div>)}
-    {detailTab === 'series' && <div style={{ padding: '30px 12px', textAlign: 'center', fontSize: 12, color: '#c9d1d9' }}>No series data</div>}
-    {detailTab === 'events' && <div style={{ padding: '30px 12px', textAlign: 'center', fontSize: 12, color: '#c9d1d9' }}>No events</div>}
+    <div style={{ padding: '8px 12px' }}><input placeholder="Filter…" value={filter} onChange={e => setFilter(e.target.value)} style={{ width: '100%', padding: '6px 10px', borderRadius: 6, border: '1px solid var(--ws-border, #e5e7eb)', fontSize: 12, fontFamily: 'inherit', outline: 'none', background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text, #1d1d1f)', boxSizing: 'border-box' }} /></div>
+    {detailTab === 'properties' && (<div style={{ flex: 1, overflowY: 'auto', padding: '0 12px' }}>{filtered.map(([key, val]) => (<div key={key} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}><span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, maxWidth: '45%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}</span><span style={{ color: val != null && val !== '' ? 'var(--ws-text-secondary, #57606a)' : 'var(--ws-text-quaternary, #c9d1d9)', fontStyle: val != null && val !== '' ? 'normal' : 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'right' }}>{val != null && val !== '' ? String(val) : 'No value'}</span></div>))}</div>)}
+    {detailTab === 'series' && <div style={{ padding: '30px 12px', textAlign: 'center', fontSize: 12, color: 'var(--ws-text-quaternary, #c9d1d9)' }}>No series data</div>}
+    {detailTab === 'events' && <div style={{ padding: '30px 12px', textAlign: 'center', fontSize: 12, color: 'var(--ws-text-quaternary, #c9d1d9)' }}>No events</div>}
   </>);
 }
 
@@ -325,7 +679,7 @@ function SelectionPanel({ node, onDismiss, onMaterialize }: { node: GraphNode; o
 // GRAPH EDITOR — Main (v8)
 // ─────────────────────────────────────────────────────────────────
 
-export default function GraphEditor({ graph, userId, onBack, onSave, onMaterialize, linkBuilderMode, linkBuilderSourceNode, isTemporary, fileId: initialFileId }: Props) {
+export default function GraphEditor({ graph, userId, onBack, onSave, onMaterialize, linkBuilderMode, linkBuilderSourceNode }: Props) {
   const [graphName, setGraphName] = useState(graph.name);
   const [isEditingName, setIsEditingName] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('layers');
@@ -348,9 +702,32 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   const [showCreateLink, setShowCreateLink] = useState(false);
   const [createLinkSourceNode, setCreateLinkSourceNode] = useState<LinkSourceNode | null>(null);
 
-  // v8: SaveToProjectModal state
-  const [fileId, setFileId] = useState<string | null>(initialFileId || null);
-  const [showSaveModal, setShowSaveModal] = useState(false);
+  // CreateLinkTypeWizard state (for cluster nodes)
+  const [showLinkTypeWizard, setShowLinkTypeWizard] = useState(false);
+  const [linkTypeWizardSource, setLinkTypeWizardSource] = useState<{ id: string; name: string; color: string; icon?: string } | null>(null);
+
+  // Lineage state — restore from saved graph data if available
+  const savedLineage = graph.graph_data?.lineageState;
+  const [lineageNodes, setLineageNodes] = useState<LineageNode[]>(savedLineage?.nodes || []);
+  const [lineageEdges, setLineageEdges] = useState<LineageEdge[]>(savedLineage?.edges || []);
+  const [lineageForNodeId, setLineageForNodeId] = useState<string | null>(savedLineage?.forNodeId || null);
+  const [loadingLineage, setLoadingLineage] = useState(false);
+  // Lineage expansion widget
+  const [lineageCache, setLineageCache] = useState<{ nodes: LineageNode[]; edges: LineageEdge[] } | null>(null);
+  const [lineageWidgetNodeId, setLineageWidgetNodeId] = useState<string | null>(savedLineage?.widgetNodeId || null);
+  const [parentDepth, setParentDepth] = useState(0);
+  const [childDepth, setChildDepth] = useState(0);
+  const [maxParentDepth, setMaxParentDepth] = useState(0);
+  const [maxChildDepth, setMaxChildDepth] = useState(0);
+
+  // Color groups (visible when lineage mode is active)
+  const [colorGroups, setColorGroups] = useState<ColorGroup[]>(graph.graph_data?.colorGroups || []);
+  const [activeColorGroupId, setActiveColorGroupId] = useState<string | null>(null);
+  const [highlightedGroupId, setHighlightedGroupId] = useState<string | null>(null);
+
+  // Placement mode: user clicks canvas to drop pending items
+  const [pendingPlacement, setPendingPlacement] = useState<GraphNode[] | null>(null);
+  const [placementCursor, setPlacementCursor] = useState<{ x: number; y: number } | null>(null);
 
   const dragRef = useRef<DragState | null>(null);
   const panRef = useRef<PanState | null>(null);
@@ -363,16 +740,44 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
 
   useEffect(() => { if (selectedNodeId) setSidebarTab('selection'); }, [selectedNodeId]);
 
-  // v7+v8: linkBuilderMode — auto-open CreateLinkModal ONCE after 2.5s
+  // linkBuilderMode: place source node on canvas, then auto-open CreateLinkModal
   const linkBuilderFired = useRef(false);
+  const [linkBuilderComplete, setLinkBuilderComplete] = useState(false);
+  const linkBuilderCompleteRef = useRef(false);
+  linkBuilderCompleteRef.current = linkBuilderComplete;
+  const linkBuilderSourceRef = useRef(linkBuilderSourceNode);
+  linkBuilderSourceRef.current = linkBuilderSourceNode;
   useEffect(() => {
-    if (linkBuilderMode && linkBuilderSourceNode && nodes.length > 0 && !linkBuilderFired.current) {
-      const timer = setTimeout(() => {
-        linkBuilderFired.current = true;
-        setCreateLinkSourceNode(linkBuilderSourceNode);
-        setShowCreateLink(true);
-      }, 2500);
-      return () => clearTimeout(timer);
+    if (linkBuilderMode && linkBuilderSourceNode && !linkBuilderFired.current && !linkBuilderComplete) {
+      linkBuilderFired.current = true;
+      // Check if the source object is already on the canvas
+      const existing = nodes.find(n => n.objectId === linkBuilderSourceNode.objectId);
+      if (existing) {
+        // Source already placed — just open CreateLinkModal after 1s
+        setTimeout(() => {
+          if (linkBuilderCompleteRef.current) return;
+          setCreateLinkSourceNode({
+            objectId: existing.objectId, objectName: existing.label,
+            objectTypeId: existing.objectTypeId, objectTypeName: existing.objectTypeName,
+            objectTypeColor: existing.color, objectTypeIcon: existing.icon,
+          });
+          setShowCreateLink(true);
+        }, 1000);
+      } else {
+        // Source not on canvas — enter placement mode
+        const srcNode: GraphNode = {
+          id: `node-${linkBuilderSourceNode.objectId}-${Date.now()}`,
+          objectId: linkBuilderSourceNode.objectId,
+          objectTypeId: linkBuilderSourceNode.objectTypeId,
+          objectTypeName: linkBuilderSourceNode.objectTypeName,
+          color: linkBuilderSourceNode.objectTypeColor,
+          icon: linkBuilderSourceNode.objectTypeIcon,
+          label: linkBuilderSourceNode.objectName,
+          properties: {},
+          x: 0, y: 0,
+        };
+        setPendingPlacement([srcNode]);
+      }
     }
   }, [linkBuilderMode, linkBuilderSourceNode, nodes.length]);
 
@@ -401,40 +806,115 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     });
   }, [nodes, edges, sidebarCollapsed]);
 
-  // ── v8: Save — opens modal when unsaved, direct PUT when persisted ──
-  const handleSave = useCallback(async () => {
-    const graphDataPayload = { nodes, edges, viewport: { x: viewOffset.x, y: viewOffset.y, zoom } };
+  // ── Autosave: debounced, silent, non-intrusive ──
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoSaveGraphId = useRef(graph.id);
 
-    if (fileId && !isTemporary && !graph.id.startsWith('temp-')) {
-      // Already saved to project → update node_graph in place
-      const updated: GraphData = { ...graph, name: graphName, graph_data: graphDataPayload };
+  const doAutoSave = useCallback(async () => {
+    const lineageState = lineageNodes.length > 0 ? { forNodeId: lineageForNodeId, widgetNodeId: lineageWidgetNodeId, nodes: lineageNodes, edges: lineageEdges } : undefined;
+    const graphDataPayload = { nodes, edges, viewport: { x: viewOffset.x, y: viewOffset.y, zoom }, colorGroups, lineageState };
+    const gid = autoSaveGraphId.current;
+
+    // Only auto-save if graph has a real (non-temp) id
+    if (!gid || gid.startsWith('temp-')) {
+      // First save: create graph in DB
       try {
+        setAutoSaveStatus('saving');
+        const res = await fetch('/api/node/graphs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, name: graphName, graph_data: graphDataPayload }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.graph?.id) { autoSaveGraphId.current = data.graph.id; }
+          onSave({ ...graph, id: data.graph?.id || gid, name: graphName, graph_data: graphDataPayload });
+          setAutoSaveStatus('saved');
+        } else { setAutoSaveStatus('error'); }
+      } catch { setAutoSaveStatus('error'); }
+    } else {
+      // Update existing graph
+      try {
+        setAutoSaveStatus('saving');
         const res = await fetch('/api/node/graphs', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, id: graph.id, updates: { name: graphName, graph_data: graphDataPayload } }),
+          body: JSON.stringify({ userId, id: gid, updates: { name: graphName, graph_data: graphDataPayload } }),
         });
-        if (res.ok) { toast.success('Graph saved'); onSave(updated); }
-      } catch { toast.error('Failed to save'); }
-    } else {
-      // Not yet in a project → show SaveToProjectModal
-      setShowSaveModal(true);
+        if (res.ok) {
+          onSave({ ...graph, id: gid, name: graphName, graph_data: graphDataPayload });
+          setAutoSaveStatus('saved');
+        } else { setAutoSaveStatus('error'); }
+      } catch { setAutoSaveStatus('error'); }
     }
-  }, [graph, graphName, nodes, edges, viewOffset, zoom, userId, onSave, fileId, isTemporary]);
+    // Reset status after 2s
+    setTimeout(() => setAutoSaveStatus(prev => prev === 'saved' || prev === 'error' ? 'idle' : prev), 2000);
+  }, [graph, graphName, nodes, edges, viewOffset, zoom, userId, onSave, colorGroups, lineageNodes, lineageEdges, lineageForNodeId, lineageWidgetNodeId]);
 
-  // v8: Handler for when SaveToProjectModal completes
-  const handleSavedToProject = useCallback((result: SaveResult) => {
-    setShowSaveModal(false);
-    setFileId(result.fileId);
-    setGraphName(result.name);
-    // Update the graph reference so future saves go direct
-    onSave({
-      ...graph,
-      id: result.graphId,
-      name: result.name,
-      graph_data: { nodes, edges, viewport: { x: viewOffset.x, y: viewOffset.y, zoom } },
-    });
-  }, [graph, nodes, edges, viewOffset, zoom, onSave]);
+  // Trigger autosave 1.5s after any change to nodes, edges, or graphName
+  useEffect(() => {
+    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    // Skip initial render / empty state
+    if (nodes.length === 0 && edges.length === 0) return;
+    autoSaveTimer.current = setTimeout(() => { doAutoSave(); }, 1500);
+    return () => { if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current); };
+  }, [nodes, edges, graphName, colorGroups, lineageNodes]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Placement mode: track mouse, click to place, Escape to cancel ──
+  const handlePlacementMouseMove = useCallback((e: React.MouseEvent) => {
+    if (!pendingPlacement || !canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    setPlacementCursor({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+  }, [pendingPlacement]);
+
+  const handlePlacementClick = useCallback((e: React.MouseEvent) => {
+    if (!pendingPlacement || pendingPlacement.length === 0 || !canvasRef.current) return;
+    e.stopPropagation();
+    const rect = canvasRef.current.getBoundingClientRect();
+    // Convert screen coords to graph coords, centering the node visually on the click point
+    // NodeElement renders box at y=0..60 from node origin, so visual center is at y+30
+    const canvasX = (e.clientX - rect.left - viewOffset.x) / zoom;
+    const canvasY = (e.clientY - rect.top - viewOffset.y) / zoom - 30;
+
+    // Position nodes: single → exact click point; multiple → fan out from click
+    const placed = pendingPlacement.map((n, i) => ({
+      ...n,
+      x: canvasX + (pendingPlacement.length > 1 ? (i % 6) * 110 - Math.min(pendingPlacement.length - 1, 5) * 55 : 0),
+      y: canvasY + (pendingPlacement.length > 1 ? Math.floor(i / 6) * 110 : 0),
+    }));
+    // Prevent auto-layout/center from moving the placed node
+    initialLayoutApplied.current = true;
+    setNodes(prev => [...prev, ...placed]);
+    setPendingPlacement(null);
+    setPlacementCursor(null);
+
+    // In linkBuilderMode: auto-open CreateLinkModal 1s after placing the source node
+    if (linkBuilderMode && placed.length === 1 && linkBuilderSourceRef.current) {
+      const placedNode = placed[0];
+      setTimeout(() => {
+        if (linkBuilderCompleteRef.current) return;
+        setCreateLinkSourceNode({
+          objectId: placedNode.objectId,
+          objectName: placedNode.label,
+          objectTypeId: placedNode.objectTypeId,
+          objectTypeName: placedNode.objectTypeName,
+          objectTypeColor: placedNode.color,
+          objectTypeIcon: placedNode.icon,
+        });
+        setShowCreateLink(true);
+      }, 1000);
+    }
+  }, [pendingPlacement, viewOffset, zoom, linkBuilderMode]);
+
+  useEffect(() => {
+    if (!pendingPlacement) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setPendingPlacement(null); setPlacementCursor(null); }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [pendingPlacement]);
 
   const handleLayout = useCallback((type: LayoutType) => {
     if (nodes.length === 0) return; const cx = 400, cy = 300; const laid = applyLayout(type, nodes, edges, cx, cy); setNodes(laid); toast.success(`Applied ${type.replace(/_/g, ' ')} layout`);
@@ -451,7 +931,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     setIsLoadingLinks(true);
     const nodeByObjectId = new Map<string, GraphNode>(); currentNodes.forEach(n => nodeByObjectId.set(n.objectId, n));
     const discoveredEdges: GraphEdge[] = []; const discoveredNodes: GraphNode[] = []; const edgeSet = new Set<string>();
-    const missingLinkedObjects = new Map<string, { objectId: string; objectName: string; typeName: string; typeId: string; typeColor: string; properties: Record<string, any> }>();
+    const missingLinkedObjects = new Map<string, { objectId: string; objectName: string; typeName: string; typeId: string; typeColor: string; typeIcon: string; properties: Record<string, any> }>();
     try {
       const linkPromises = objectIds.map(objId => fetch(`/api/model/objects/links?objectId=${objId}&userId=${userId}`).then(r => r.ok ? r.json() : { links: [], pendingLinks: [] }).catch(() => ({ links: [], pendingLinks: [] })));
       const results = await Promise.all(linkPromises);
@@ -459,7 +939,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         const thisObjectId = objectIds[ri]; const thisNode = nodeByObjectId.get(thisObjectId); if (!thisNode) continue;
         for (const link of (results[ri].links || [])) { const otherNode = nodeByObjectId.get(link.otherObjectId);
           if (otherNode) { const srcId = link.direction === 'outgoing' ? thisNode.id : otherNode.id; const tgtId = link.direction === 'outgoing' ? otherNode.id : thisNode.id; const edgeKey = [srcId, tgtId, link.linkTypeName].sort().join('::'); if (!edgeSet.has(edgeKey)) { edgeSet.add(edgeKey); discoveredEdges.push({ id: `edge-${link.id || Date.now()}-${Math.random().toString(36).slice(2, 6)}`, sourceNodeId: srcId, targetNodeId: tgtId, linkTypeName: link.linkTypeName || '', direction: link.direction, confidence: link.confidence || 1 }); }
-          } else if (!missingLinkedObjects.has(link.otherObjectId)) { missingLinkedObjects.set(link.otherObjectId, { objectId: link.otherObjectId, objectName: link.otherObjectName || 'Unknown', typeName: link.otherTypeName || '', typeId: link.otherTypeId || '', typeColor: link.otherTypeColor || '#6b7280', properties: link.otherProperties || {} }); }
+          } else if (!missingLinkedObjects.has(link.otherObjectId)) { missingLinkedObjects.set(link.otherObjectId, { objectId: link.otherObjectId, objectName: link.otherObjectName || 'Unknown', typeName: link.otherTypeName || '', typeId: link.otherTypeId || '', typeColor: link.otherTypeColor || '#6b7280', typeIcon: link.otherTypeIcon || 'cube', properties: link.otherProperties || {} }); }
         }
         for (const pl of (results[ri].pendingLinks || [])) { if (pl.status !== 'pending') continue; const ghostId = `ghost-${pl.id}`; if (nodeByObjectId.has(ghostId)) continue;
           const ghostNode: GraphNode = { id: ghostId, objectId: pl.targetObjectId || `pending-${pl.id}`, objectTypeId: pl.targetTypeId || '', objectTypeName: pl.targetTypeName || pl.relationship || 'Unknown', color: '#d97706', label: pl.targetObjectName || 'Unknown', properties: { relationship: pl.relationship, confidence: pl.confidence, sourceContext: pl.sourceContext, aiDetected: true }, x: 0, y: 0, isPending: true, isDiscovered: true };
@@ -468,7 +948,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
           if (!edgeSet.has(edgeKey)) { edgeSet.add(edgeKey); discoveredEdges.push({ id: `pedge-${pl.id}`, sourceNodeId: srcId, targetNodeId: tgtId, linkTypeName: pl.relationship || 'pending', direction: pl.direction || 'outgoing', confidence: pl.confidence || 0.5, isPending: true, pendingLinkId: pl.id }); }
         }
       }
-      for (const [objId, info] of missingLinkedObjects) { const nodeId = `node-${objId}-${Date.now()}-${Math.random().toString(36).slice(2, 4)}`; const newNode: GraphNode = { id: nodeId, objectId: objId, objectTypeId: info.typeId, objectTypeName: info.typeName, color: info.typeColor, label: info.objectName, properties: info.properties, x: 0, y: 0, isDiscovered: true }; discoveredNodes.push(newNode); nodeByObjectId.set(objId, newNode); }
+      for (const [objId, info] of missingLinkedObjects) { const nodeId = `node-${objId}-${Date.now()}-${Math.random().toString(36).slice(2, 4)}`; const newNode: GraphNode = { id: nodeId, objectId: objId, objectTypeId: info.typeId, objectTypeName: info.typeName, color: info.typeColor, icon: info.typeIcon, label: info.objectName, properties: info.properties, x: 0, y: 0, isDiscovered: true }; discoveredNodes.push(newNode); nodeByObjectId.set(objId, newNode); }
       for (let ri = 0; ri < results.length; ri++) { const thisObjectId = objectIds[ri]; const thisNode = nodeByObjectId.get(thisObjectId); if (!thisNode) continue;
         for (const link of (results[ri].links || [])) { const otherNode = nodeByObjectId.get(link.otherObjectId); if (!otherNode) continue; const srcId = link.direction === 'outgoing' ? thisNode.id : otherNode.id; const tgtId = link.direction === 'outgoing' ? otherNode.id : thisNode.id; const edgeKey = [srcId, tgtId, link.linkTypeName].sort().join('::'); if (!edgeSet.has(edgeKey)) { edgeSet.add(edgeKey); discoveredEdges.push({ id: `edge-${link.id || Date.now()}-${Math.random().toString(36).slice(2, 6)}`, sourceNodeId: srcId, targetNodeId: tgtId, linkTypeName: link.linkTypeName || '', direction: link.direction, confidence: link.confidence || 1 }); } } }
       return { discoveredNodes, discoveredEdges: deduplicateEdges(discoveredEdges) };
@@ -477,17 +957,32 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   }, [userId]);
 
   const handleAddObjects = useCallback(async (result: AddObjectsResult) => {
-    const cx = 400, cy = 300;
-    const newNodes: GraphNode[] = result.objects.map((obj, i) => ({ id: `node-${obj.id}-${Date.now()}`, objectId: obj.id, objectTypeId: result.objectTypeId, objectTypeName: result.objectTypeName, color: result.objectTypeColor, label: obj.name || obj.primary_key, properties: obj.properties || {}, x: cx + (i % 6) * 120, y: cy + Math.floor(i / 6) * 120 }));
-    const allNodes = [...nodes, ...newNodes]; const allObjectIds = allNodes.filter(n => !n.isPending).map(n => n.objectId);
-    const { discoveredNodes, discoveredEdges } = await fetchLinksAndRelated(allObjectIds, allNodes);
-    const finalNodes = [...allNodes, ...discoveredNodes];
-    const finalEdges = deduplicateEdges([...edges, ...discoveredEdges]);
-    const laid = applyLayout('force_initial', finalNodes, finalEdges, cx, cy);
-    setNodes(laid); setEdges(finalEdges); setShowAddModal(false);
-    const ghostCount = discoveredNodes.filter(n => n.isPending).length; const realCount = discoveredNodes.filter(n => !n.isPending).length;
-    const parts = [`Added ${result.objects.length} objects`]; if (realCount > 0) parts.push(`${realCount} linked`); if (ghostCount > 0) parts.push(`${ghostCount} pending`); parts.push(`${discoveredEdges.length} links`); toast.success(parts.join(', '));
-  }, [nodes, edges, fetchLinksAndRelated]);
+    setShowAddModal(false);
+
+    if (result.addAll) {
+      // Cluster mode: prepare single cluster node for placement
+      const clusterNode: GraphNode = {
+        id: `cluster-${result.objectTypeId}-${Date.now()}`,
+        objectId: result.objectTypeId,
+        objectTypeId: result.objectTypeId,
+        objectTypeName: result.objectTypeName,
+        color: result.objectTypeColor,
+        icon: result.objectTypeIcon || 'cube',
+        label: result.objectTypeName,
+        properties: {},
+        x: 0, y: 0,
+        isCluster: true,
+        objectCount: result.objectCount,
+        clusterObjects: result.objects.map(o => ({ id: o.id, name: o.name, primary_key: o.primary_key, properties: o.properties || {} })),
+      };
+      setPendingPlacement([clusterNode]);
+      return;
+    }
+
+    // Individual mode: prepare nodes for placement
+    const newNodes: GraphNode[] = result.objects.map((obj, i) => ({ id: `node-${obj.id}-${Date.now()}`, objectId: obj.id, objectTypeId: result.objectTypeId, objectTypeName: result.objectTypeName, color: result.objectTypeColor, icon: result.objectTypeIcon || 'cube', label: obj.name || obj.primary_key, properties: obj.properties || {}, x: 0, y: 0 }));
+    setPendingPlacement(newNodes);
+  }, []);
 
   const removeNode = useCallback((id: string) => { setNodes(prev => prev.filter(n => n.id !== id)); setEdges(prev => prev.filter(e => e.sourceNodeId !== id && e.targetNodeId !== id)); if (selectedNodeId === id) setSelectedNodeId(null); setContextMenu(null); }, [selectedNodeId]);
 
@@ -501,12 +996,65 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   const handleCreateLinkFromNode = useCallback((nodeId: string) => {
     const node = nodes.find(n => n.id === nodeId);
     if (!node || node.isPending) return;
-    setCreateLinkSourceNode({ objectId: node.objectId, objectName: node.label, objectTypeId: node.objectTypeId, objectTypeName: node.objectTypeName, objectTypeColor: node.color });
+    if (node.isCluster) {
+      setLinkTypeWizardSource({ id: node.objectTypeId, name: node.objectTypeName, color: node.color, icon: node.icon });
+      setShowLinkTypeWizard(true); setContextMenu(null);
+      return;
+    }
+    setCreateLinkSourceNode({ objectId: node.objectId, objectName: node.label, objectTypeId: node.objectTypeId, objectTypeName: node.objectTypeName, objectTypeColor: node.color, objectTypeIcon: node.icon });
     setShowCreateLink(true); setContextMenu(null);
   }, [nodes]);
 
+  // ── Lineage: toggle node between normal and lineage mode ──
+  const handleToggleLineage = useCallback((nodeId: string) => {
+    setContextMenu(null);
+    setNodes(prev => prev.map(n => {
+      if (n.id !== nodeId) return n;
+      const entering = !n.isLineageMode;
+      if (!entering) {
+        // Exiting lineage mode — clean up artifacts
+        setLineageNodes([]);
+        setLineageEdges([]);
+        setLineageForNodeId(null);
+        setLineageWidgetNodeId(null);
+        setLineageCache(null);
+        setParentDepth(0);
+        setChildDepth(0);
+      } else {
+        // Entering lineage mode — fetch data and show widget
+        setLoadingLineage(true);
+        fetch(`/api/data-lineage?objectTypeId=${n.objectTypeId}&userId=${userId}`)
+          .then(res => res.ok ? res.json() : null)
+          .then(data => {
+            if (!data) { setLoadingLineage(false); return; }
+            const filteredNodes: LineageNode[] = (data.nodes || []).filter(
+              (ln: LineageNode) => !(ln.type === 'object_type' && ln.metadata?.objectTypeId === n.objectTypeId)
+            );
+            const otNodeId = `ot-${n.objectTypeId}`;
+            const remappedEdges: LineageEdge[] = (data.edges || []).map((e: LineageEdge) => ({
+              ...e,
+              sourceId: e.sourceId === otNodeId ? nodeId : e.sourceId,
+              targetId: e.targetId === otNodeId ? nodeId : e.targetId,
+            }));
+            const parentNodes = filteredNodes.filter(ln => ln.depth > 0);
+            const childNodes = filteredNodes.filter(ln => ln.depth === 0);
+            setLineageCache({ nodes: filteredNodes, edges: remappedEdges });
+            setMaxParentDepth(parentNodes.length > 0 ? Math.max(...parentNodes.map(ln => ln.depth)) : 0);
+            setMaxChildDepth(childNodes.length > 0 ? 1 : 0);
+            setParentDepth(0);
+            setChildDepth(0);
+            setLineageWidgetNodeId(nodeId);
+            setLoadingLineage(false);
+          })
+          .catch(() => setLoadingLineage(false));
+      }
+      return { ...n, isLineageMode: !n.isLineageMode };
+    }));
+  }, [userId]);
+
   const handleLinkCreated = useCallback((result: CreateLinkResult) => {
     setShowCreateLink(false); setCreateLinkSourceNode(null);
+    setLinkBuilderComplete(true);
     const srcNode = nodes.find(n => n.objectId === result.sourceObjectId);
     if (!srcNode) return;
     const existingTarget = nodes.find(n => n.objectId === result.targetObjectId);
@@ -514,26 +1062,261 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     if (existingTarget) { targetNodeId = existingTarget.id; }
     else {
       targetNodeId = `node-${result.targetObjectId}-${Date.now()}`;
-      const newNode: GraphNode = { id: targetNodeId, objectId: result.targetObjectId, objectTypeId: result.targetObjectTypeId, objectTypeName: result.targetObjectTypeName, color: result.targetObjectTypeColor, label: result.targetObjectName, properties: result.targetProperties, x: srcNode.x + 200 + Math.random() * 60 - 30, y: srcNode.y + Math.random() * 120 - 60, isDiscovered: false };
+      const newNode: GraphNode = { id: targetNodeId, objectId: result.targetObjectId, objectTypeId: result.targetObjectTypeId, objectTypeName: result.targetObjectTypeName, color: result.targetObjectTypeColor, icon: result.targetObjectTypeIcon || 'cube', label: result.targetObjectName, properties: result.targetProperties, x: srcNode.x + 200 + Math.random() * 60 - 30, y: srcNode.y + Math.random() * 120 - 60, isDiscovered: false };
       setNodes(prev => [...prev, newNode]);
     }
     const newEdge: GraphEdge = { id: `edge-link-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, sourceNodeId: srcNode.id, targetNodeId, linkTypeName: result.relationship, direction: 'outgoing', confidence: 1.0 };
     setEdges(prev => [...prev, newEdge]);
   }, [nodes]);
 
+  // ── Color group: paint a node ──
+  const handlePaintNode = useCallback((nodeId: string) => {
+    if (!activeColorGroupId) return;
+    setColorGroups(prev => prev.map(g => {
+      if (g.id === activeColorGroupId) {
+        // Toggle: if already in this group, remove it
+        if (g.nodeIds.includes(nodeId)) {
+          return { ...g, nodeIds: g.nodeIds.filter(id => id !== nodeId) };
+        }
+        return { ...g, nodeIds: [...g.nodeIds, nodeId] };
+      }
+      // Remove from other groups
+      if (g.nodeIds.includes(nodeId)) {
+        return { ...g, nodeIds: g.nodeIds.filter(id => id !== nodeId) };
+      }
+      return g;
+    }));
+  }, [activeColorGroupId]);
+
+  // Paint lineage artifact
+  const handlePaintLineageNode = useCallback((nodeId: string) => {
+    if (!activeColorGroupId) return;
+    setColorGroups(prev => prev.map(g => {
+      if (g.id === activeColorGroupId) {
+        const key = `lineage-${nodeId}`;
+        if (g.nodeIds.includes(key)) {
+          return { ...g, nodeIds: g.nodeIds.filter(id => id !== key) };
+        }
+        return { ...g, nodeIds: [...g.nodeIds, key] };
+      }
+      if (g.nodeIds.includes(`lineage-${nodeId}`)) {
+        return { ...g, nodeIds: g.nodeIds.filter(id => id !== `lineage-${nodeId}`) };
+      }
+      return g;
+    }));
+  }, [activeColorGroupId]);
+
+  // Get color override for a node from color groups
+  const getColorOverride = useCallback((nodeId: string): string | null => {
+    for (const g of colorGroups) {
+      if (g.nodeIds.includes(nodeId)) return g.color;
+    }
+    return null;
+  }, [colorGroups]);
+
+  // Get color override for a lineage artifact
+  const getLineageColorOverride = useCallback((nodeId: string): string | null => {
+    const key = `lineage-${nodeId}`;
+    for (const g of colorGroups) {
+      if (g.nodeIds.includes(key)) return g.color;
+    }
+    return null;
+  }, [colorGroups]);
+
+  // Check if lineage mode is active on any node
+  const isAnyLineageActive = nodes.some(n => n.isLineageMode);
+
+  // Get the set of node IDs belonging to the highlighted group (for dimming)
+  const highlightedGroup = highlightedGroupId ? colorGroups.find(g => g.id === highlightedGroupId) : null;
+  const highlightedNodeIds = highlightedGroup ? new Set(highlightedGroup.nodeIds) : null;
+
+  // Check if a graph node is dimmed by group highlight
+  const isNodeDimmedByGroup = useCallback((nodeId: string): boolean => {
+    if (!highlightedNodeIds) return false;
+    return !highlightedNodeIds.has(nodeId);
+  }, [highlightedNodeIds]);
+
+  // Check if a lineage artifact is dimmed by group highlight
+  const isArtifactDimmedByGroup = useCallback((nodeId: string): boolean => {
+    if (!highlightedNodeIds) return false;
+    return !highlightedNodeIds.has(`lineage-${nodeId}`);
+  }, [highlightedNodeIds]);
+
   const handleNodeDragStart = useCallback((e: React.MouseEvent, nodeId: string) => { const node = nodes.find(n => n.id === nodeId); if (!node) return; dragRef.current = { nodeId, startX: e.clientX, startY: e.clientY, nodeStartX: node.x, nodeStartY: node.y }; setSelectedNodeId(nodeId); }, [nodes]);
+
+  // Lineage artifact drag
+  const lineageDragRef = useRef<DragState | null>(null);
+  const [selectedLineageId, setSelectedLineageId] = useState<string | null>(null);
+  // Artifact context menu
+  const [artifactContextMenu, setArtifactContextMenu] = useState<{ x: number; y: number; nodeId: string } | null>(null);
+
+  // ── Lineage: expand parents or children for a node ──
+  const handleExpandParents = useCallback((nodeId: string) => {
+    if (!lineageCache || lineageWidgetNodeId !== nodeId) return;
+    const node = nodes.find(n => n.id === nodeId);
+    if (!node) return;
+
+    // If parents already expanded, collapse them
+    if (lineageNodes.some(n => n.depth > 0)) {
+      setLineageNodes(prev => prev.filter(n => n.depth === 0));
+      setLineageEdges(prev => {
+        const remainingIds = new Set(lineageNodes.filter(n => n.depth === 0).map(n => n.id));
+        remainingIds.add(nodeId);
+        return prev.filter(e => remainingIds.has(e.sourceId) && remainingIds.has(e.targetId));
+      });
+      return;
+    }
+
+    // Expand all parents
+    const parents = lineageCache.nodes.filter(n => n.depth > 0);
+    const GAP_X = 220, GAP_Y = 60;
+    const layers = new Map<number, LineageNode[]>();
+    for (const n of parents) {
+      if (!layers.has(n.depth)) layers.set(n.depth, []);
+      layers.get(n.depth)!.push(n);
+    }
+    const positioned: LineageNode[] = [];
+    for (const [depth, layerNodes] of layers) {
+      const totalH = (layerNodes.length - 1) * GAP_Y;
+      const startY = (node.y + 26) - totalH / 2;
+      const x = node.x - depth * GAP_X;
+      for (let i = 0; i < layerNodes.length; i++) {
+        positioned.push({ ...layerNodes[i], x, y: startY + i * GAP_Y });
+      }
+    }
+
+    const allIds = new Set([...positioned.map(n => n.id), ...lineageNodes.map(n => n.id), nodeId]);
+    const validEdges = lineageCache.edges.filter(e => allIds.has(e.sourceId) && allIds.has(e.targetId));
+
+    setLineageNodes(prev => [...prev.filter(n => n.depth === 0), ...positioned]);
+    setLineageEdges(validEdges);
+    setLineageForNodeId(nodeId);
+  }, [lineageCache, lineageWidgetNodeId, lineageNodes, nodes]);
+
+  const handleExpandChildren = useCallback((nodeId: string) => {
+    if (!lineageCache || lineageWidgetNodeId !== nodeId) return;
+    const node = nodes.find(n => n.id === nodeId);
+    if (!node) return;
+
+    // If children already expanded, collapse them
+    if (lineageNodes.some(n => n.depth === 0)) {
+      setLineageNodes(prev => prev.filter(n => n.depth > 0));
+      setLineageEdges(prev => {
+        const remainingIds = new Set(lineageNodes.filter(n => n.depth > 0).map(n => n.id));
+        remainingIds.add(nodeId);
+        return prev.filter(e => remainingIds.has(e.sourceId) && remainingIds.has(e.targetId));
+      });
+      return;
+    }
+
+    // Expand all children (depth 0 = link types + connected OTs)
+    const children = lineageCache.nodes.filter(n => n.depth === 0);
+    const GAP_X = 220, GAP_Y = 60;
+    const totalH = (children.length - 1) * GAP_Y;
+    const startY = (node.y + 26) - totalH / 2;
+    const x = node.x + GAP_X + 40;
+    const positioned = children.map((n, i) => ({ ...n, x, y: startY + i * GAP_Y }));
+
+    const allIds = new Set([...positioned.map(n => n.id), ...lineageNodes.map(n => n.id), nodeId]);
+    const validEdges = lineageCache.edges.filter(e => allIds.has(e.sourceId) && allIds.has(e.targetId));
+
+    setLineageNodes(prev => [...prev.filter(n => n.depth > 0), ...positioned]);
+    setLineageEdges(validEdges);
+    setLineageForNodeId(nodeId);
+  }, [lineageCache, lineageWidgetNodeId, lineageNodes, nodes]);
+
+  // ── Lineage: expand/collapse a specific depth layer from an artifact ──
+  const handleArtifactExpandLeft = useCallback((artifactId: string) => {
+    if (!lineageCache) return;
+    const artifact = lineageNodes.find(n => n.id === artifactId);
+    if (!artifact) return;
+    const deeperDepth = artifact.depth + 1;
+    const deeperInCache = lineageCache.nodes.filter(n => n.depth === deeperDepth);
+    if (deeperInCache.length === 0) return;
+
+    // If deeper layer is already visible, collapse it (and everything deeper)
+    if (lineageNodes.some(n => n.depth === deeperDepth)) {
+      const maxKeep = artifact.depth;
+      setLineageNodes(prev => prev.filter(n => n.depth <= maxKeep || n.depth === 0));
+      setLineageEdges(prev => {
+        const visibleIds = new Set([...lineageNodes.filter(n => n.depth <= maxKeep || n.depth === 0).map(n => n.id), lineageForNodeId || '']);
+        return lineageCache.edges.filter(e => visibleIds.has(e.sourceId) && visibleIds.has(e.targetId));
+      });
+      return;
+    }
+
+    // Expand: position deeper layer to the left of this artifact
+    const GAP_X = 220, GAP_Y = 60;
+    const totalH = (deeperInCache.length - 1) * GAP_Y;
+    const startY = (artifact.y || 0) - totalH / 2;
+    const xPos = (artifact.x || 0) - GAP_X;
+    const positioned = deeperInCache.map((n, i) => ({ ...n, x: xPos, y: startY + i * GAP_Y }));
+
+    const allIds = new Set([...lineageNodes.map(n => n.id), ...positioned.map(n => n.id), lineageForNodeId || '']);
+    const validEdges = lineageCache.edges.filter(e => allIds.has(e.sourceId) && allIds.has(e.targetId));
+
+    setLineageNodes(prev => [...prev, ...positioned]);
+    setLineageEdges(validEdges);
+  }, [lineageCache, lineageNodes, lineageForNodeId]);
+
+  const handleArtifactExpandRight = useCallback((artifactId: string) => {
+    if (!lineageCache) return;
+    const artifact = lineageNodes.find(n => n.id === artifactId);
+    if (!artifact || artifact.depth <= 0) return;
+    const shallowerDepth = artifact.depth - 1;
+
+    // For depth-1 artifacts, "right" would connect to the graph node (depth 0 in terms of lineage = the object type)
+    // If shallowerDepth === 0, there's nothing to expand (the graph node is always visible)
+    if (shallowerDepth === 0) return;
+
+    const shallowerInCache = lineageCache.nodes.filter(n => n.depth === shallowerDepth);
+    if (shallowerInCache.length === 0) return;
+
+    // If shallower layer is already visible, collapse it (and everything shallower except depth 0 children)
+    if (lineageNodes.some(n => n.depth === shallowerDepth)) {
+      const minKeep = artifact.depth;
+      setLineageNodes(prev => prev.filter(n => n.depth >= minKeep || n.depth === 0));
+      setLineageEdges(prev => {
+        const visibleIds = new Set([...lineageNodes.filter(n => n.depth >= minKeep || n.depth === 0).map(n => n.id), lineageForNodeId || '']);
+        return lineageCache.edges.filter(e => visibleIds.has(e.sourceId) && visibleIds.has(e.targetId));
+      });
+      return;
+    }
+
+    // Expand: position shallower layer to the right
+    const GAP_X = 220, GAP_Y = 60;
+    const totalH = (shallowerInCache.length - 1) * GAP_Y;
+    const startY = (artifact.y || 0) - totalH / 2;
+    const xPos = (artifact.x || 0) + GAP_X;
+    const positioned = shallowerInCache.map((n, i) => ({ ...n, x: xPos, y: startY + i * GAP_Y }));
+
+    const allIds = new Set([...lineageNodes.map(n => n.id), ...positioned.map(n => n.id), lineageForNodeId || '']);
+    const validEdges = lineageCache.edges.filter(e => allIds.has(e.sourceId) && allIds.has(e.targetId));
+
+    setLineageNodes(prev => [...prev, ...positioned]);
+    setLineageEdges(validEdges);
+  }, [lineageCache, lineageNodes, lineageForNodeId]);
+
+  const handleLineageDragStart = useCallback((e: React.MouseEvent, id: string) => {
+    const node = lineageNodes.find(n => n.id === id);
+    if (!node) return;
+    lineageDragRef.current = { nodeId: id, startX: e.clientX, startY: e.clientY, nodeStartX: node.x || 0, nodeStartY: node.y || 0 };
+    setSelectedLineageId(id);
+  }, [lineageNodes]);
 
   const handleCanvasPanStart = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0) return; const target = e.target as Element; if (target.closest('g[style*="cursor"]')) return;
-    setContextMenu(null); didPanRef.current = false; panRef.current = { startX: e.clientX, startY: e.clientY, offsetStartX: viewOffset.x, offsetStartY: viewOffset.y }; setIsPanning(true);
+    setContextMenu(null); setArtifactContextMenu(null); didPanRef.current = false; panRef.current = { startX: e.clientX, startY: e.clientY, offsetStartX: viewOffset.x, offsetStartY: viewOffset.y }; setIsPanning(true);
   }, [viewOffset]);
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       const drag = dragRef.current; if (drag) { e.preventDefault(); const dx = (e.clientX - drag.startX) / zoom; const dy = (e.clientY - drag.startY) / zoom; const nid = drag.nodeId, nsx = drag.nodeStartX, nsy = drag.nodeStartY; setNodes(prev => prev.map(n => n.id === nid ? { ...n, x: nsx + dx, y: nsy + dy } : n)); }
+      // Lineage artifact drag
+      const lDrag = lineageDragRef.current; if (lDrag) { e.preventDefault(); const dx = (e.clientX - lDrag.startX) / zoom; const dy = (e.clientY - lDrag.startY) / zoom; const nid = lDrag.nodeId, nsx = lDrag.nodeStartX, nsy = lDrag.nodeStartY; setLineageNodes(prev => prev.map(n => n.id === nid ? { ...n, x: nsx + dx, y: nsy + dy } : n)); }
       const pan = panRef.current; if (pan) { e.preventDefault(); const dx = e.clientX - pan.startX; const dy = e.clientY - pan.startY; if (Math.abs(dx) > 3 || Math.abs(dy) > 3) { didPanRef.current = true; } setViewOffset({ x: pan.offsetStartX + dx, y: pan.offsetStartY + dy }); }
     };
-    const handleMouseUp = () => { dragRef.current = null; panRef.current = null; setIsPanning(false); };
+    const handleMouseUp = () => { dragRef.current = null; lineageDragRef.current = null; panRef.current = null; setIsPanning(false); };
     document.addEventListener('mousemove', handleMouseMove); document.addEventListener('mouseup', handleMouseUp);
     return () => { document.removeEventListener('mousemove', handleMouseMove); document.removeEventListener('mouseup', handleMouseUp); };
   }, [zoom]);
@@ -546,7 +1329,91 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     return () => { canvas.removeEventListener('wheel', handleWheel); canvas.removeEventListener('dblclick', handleDblClick); };
   }, [zoom, viewOffset]);
 
-  const handleContextMenu = useCallback((e: React.MouseEvent, nodeId: string) => { e.preventDefault(); e.stopPropagation(); setSelectedNodeId(nodeId); setContextMenu({ x: e.clientX, y: e.clientY, nodeId }); }, []);
+  const handleContextMenu = useCallback((e: React.MouseEvent, nodeId: string) => { e.preventDefault(); e.stopPropagation(); setSelectedNodeId(nodeId); setContextMenu({ x: e.clientX, y: e.clientY, nodeId }); setArtifactContextMenu(null); }, []);
+
+  // Artifact context menu handler
+  const handleArtifactContextMenu = useCallback((e: React.MouseEvent, nodeId: string) => {
+    e.preventDefault(); e.stopPropagation();
+    setArtifactContextMenu({ x: e.clientX, y: e.clientY, nodeId });
+    setContextMenu(null);
+  }, []);
+
+  // Assign color group from context menu (node)
+  const handleAssignColorFromMenu = useCallback((nodeId: string, groupId: string | null) => {
+    if (!groupId) {
+      // Remove from all groups
+      setColorGroups(prev => prev.map(g => g.nodeIds.includes(nodeId) ? { ...g, nodeIds: g.nodeIds.filter(id => id !== nodeId) } : g));
+      return;
+    }
+    setColorGroups(prev => prev.map(g => {
+      if (g.id === groupId) {
+        if (!g.nodeIds.includes(nodeId)) return { ...g, nodeIds: [...g.nodeIds, nodeId] };
+        return g;
+      }
+      // Remove from other groups
+      if (g.nodeIds.includes(nodeId)) return { ...g, nodeIds: g.nodeIds.filter(id => id !== nodeId) };
+      return g;
+    }));
+  }, []);
+
+  // Assign color group from context menu (lineage artifact)
+  const handleAssignArtifactColorFromMenu = useCallback((nodeId: string, groupId: string | null) => {
+    const key = `lineage-${nodeId}`;
+    if (!groupId) {
+      setColorGroups(prev => prev.map(g => g.nodeIds.includes(key) ? { ...g, nodeIds: g.nodeIds.filter(id => id !== key) } : g));
+      return;
+    }
+    setColorGroups(prev => prev.map(g => {
+      if (g.id === groupId) {
+        if (!g.nodeIds.includes(key)) return { ...g, nodeIds: [...g.nodeIds, key] };
+        return g;
+      }
+      if (g.nodeIds.includes(key)) return { ...g, nodeIds: g.nodeIds.filter(id => id !== key) };
+      return g;
+    }));
+  }, []);
+
+  // Add new color group from context menu (no auto-assign)
+  const handleAddColorGroupFromMenu = useCallback(() => {
+    const idx = colorGroups.length + 1;
+    const PALETTE = ['#2d72d2', '#2196f3', '#00bcd4', '#009688', '#4caf50', '#8bc34a', '#cddc39', '#ffc107', '#ff9800', '#ff5722', '#e91e63', '#9c27b0', '#673ab7', '#3f51b5', '#795548', '#607d8b'];
+    const color = PALETTE[(idx - 1) % PALETTE.length];
+    setColorGroups(prev => [...prev, { id: `cg-${Date.now()}-${idx}`, name: `New color (${idx})`, color, nodeIds: [] }]);
+  }, [colorGroups.length]);
+
+  // Create a new color group with specific name/color AND assign a node to it
+  const handleCreateColorAndAssign = useCallback((nodeId: string, name: string, color: string, isArtifact?: boolean) => {
+    const key = isArtifact ? `lineage-${nodeId}` : nodeId;
+    const newGroupId = `cg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setColorGroups(prev => {
+      // Remove node from any existing group
+      const cleaned = prev.map(g => g.nodeIds.includes(key) ? { ...g, nodeIds: g.nodeIds.filter(id => id !== key) } : g);
+      return [...cleaned, { id: newGroupId, name, color, nodeIds: [key] }];
+    });
+  }, []);
+
+  // Remove lineage artifact
+  const handleRemoveArtifact = useCallback((nodeId: string) => {
+    setLineageNodes(prev => prev.filter(n => n.id !== nodeId));
+    setLineageEdges(prev => prev.filter(e => e.sourceId !== nodeId && e.targetId !== nodeId));
+    // Also remove from color groups
+    const key = `lineage-${nodeId}`;
+    setColorGroups(prev => prev.map(g => g.nodeIds.includes(key) ? { ...g, nodeIds: g.nodeIds.filter(id => id !== key) } : g));
+    setArtifactContextMenu(null);
+  }, []);
+
+  // Get current color group id for a node
+  const getNodeColorGroupId = useCallback((nodeId: string): string | null => {
+    for (const g of colorGroups) { if (g.nodeIds.includes(nodeId)) return g.id; }
+    return null;
+  }, [colorGroups]);
+
+  // Get current color group id for a lineage artifact
+  const getArtifactColorGroupId = useCallback((nodeId: string): string | null => {
+    const key = `lineage-${nodeId}`;
+    for (const g of colorGroups) { if (g.nodeIds.includes(key)) return g.id; }
+    return null;
+  }, [colorGroups]);
 
   const isEmpty = nodes.length === 0;
   const nodeMap = new Map<string, GraphNode>(); nodes.forEach(n => nodeMap.set(n.id, n));
@@ -560,14 +1427,22 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   return (
     <div className={styles.container}>
       <div className={styles.topBar}>
-        <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 14px 6px 10px', borderRadius: '999px', border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: '13px', fontWeight: 500, color: '#1d1d1f', lineHeight: 1, whiteSpace: 'nowrap' }}>
-          <svg width="20" height="20" viewBox="0 0 28 28" fill="none" stroke="#2d72d2" strokeWidth="1.4"><circle cx="8" cy="14" r="3.5" fill="rgba(45,114,210,0.15)" /><circle cx="20" cy="8" r="3.5" fill="rgba(45,114,210,0.15)" /><circle cx="20" cy="20" r="3.5" fill="rgba(45,114,210,0.15)" /><path d="M11.5 12.5L16.5 9.5M11.5 15.5L16.5 18.5" /></svg>Back
+        {/* Green icon — matches NerveCenterTopNav position exactly */}
+        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName('layout', 20, '#34D399')}</span>
+        <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 12px', borderRadius: 6, border: '1px solid var(--ws-border, #e5e7eb)', background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 500, color: 'var(--ws-text-secondary, #57606a)', lineHeight: 1, whiteSpace: 'nowrap', transition: 'border-color 0.12s, color 0.12s' }}
+          onMouseEnter={e => { e.currentTarget.style.borderColor = '#2d72d2'; e.currentTarget.style.color = '#2d72d2'; }}
+          onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--ws-border, #e5e7eb)'; e.currentTarget.style.color = 'var(--ws-text-secondary, #57606a)'; }}>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+          Back
         </button>
+        <div style={{ width: 1, height: 20, background: 'var(--ws-border, #e5e7eb)', flexShrink: 0 }} />
         {isEditingName ? (<input className={styles.topBarNameInput} value={graphName} onChange={e => setGraphName(e.target.value)} onBlur={() => setIsEditingName(false)} onKeyDown={e => { if (e.key === 'Enter') setIsEditingName(false); }} autoFocus />) : (<span className={styles.topBarName} onDoubleClick={() => setIsEditingName(true)}>{graphName}</span>)}
         <span className={styles.topBarBreadcrumb}>New graph* …</span>
         <div className={styles.topBarRight}>
           <div><div className={styles.topBarDataLabel}>default</div><div className={styles.topBarDataValue}>· Latest Data</div></div>
-          <button className={styles.topBarSaveBtn} onClick={handleSave}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M12.5 14H3.5a1 1 0 01-1-1V3a1 1 0 011-1h7l3 3v8a1 1 0 01-1 1z" /><path d="M11 14V9H5v5M5 2v3h5" /></svg>Save</button>
+          {autoSaveStatus === 'saving' && (<span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 500 }}><div className={styles.spinner} style={{ width: 12, height: 12, borderWidth: 1.5 }} />Saving…</span>)}
+          {autoSaveStatus === 'saved' && (<span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#34d399', fontWeight: 500 }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 8l3.5 3.5L13 5" /></svg>Saved</span>)}
+          {autoSaveStatus === 'error' && (<span style={{ fontSize: 11, color: '#ef4444', fontWeight: 500 }}>Save failed</span>)}
           <button className={styles.topBarSettingsBtn}><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="2.5" /><path d="M13.5 8a5.5 5.5 0 11-11 0 5.5 5.5 0 0111 0z" /></svg></button>
         </div>
       </div>
@@ -580,31 +1455,180 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
           </div>
           <div className={styles.sidebarBody}>
             {sidebarTab === 'selection' && selectedNode ? (<SelectionPanel node={selectedNode} onDismiss={selectedNode.isPending ? () => { const pe = getPendingEdgeForNode(selectedNode.id); if (pe?.pendingLinkId) dismissPendingLink(pe.pendingLinkId, selectedNode.id); } : undefined} onMaterialize={selectedNode.isPending ? () => doMaterialize(selectedNode) : undefined} />
-            ) : sidebarTab === 'selection' ? (<div style={{ padding: '16px 4px', fontSize: 12, color: '#8b949e', lineHeight: 1.5 }}>To see object details or styling controls, select objects on the graph</div>) : (<>
+            ) : sidebarTab === 'selection' ? (<div style={{ padding: '16px 4px', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)', lineHeight: 1.5 }}>To see object details or styling controls, select objects on the graph</div>) : (<>
               <button className={styles.sidebarAddBtn} onClick={() => setShowAddModal(true)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="6" /><path d="M8 5.5v5M5.5 8h5" /></svg>Add object</button>
-              {primaryNodes.length > 0 && (<div className={styles.sidebarSection}><div className={styles.sidebarSectionTitle}>Nodes ({primaryNodes.length})</div>{primaryNodes.slice(0, 30).map(n => (<div key={n.id} onClick={() => { setSelectedNodeId(n.id); setSidebarTab('selection'); }} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 2px', cursor: 'pointer', borderRadius: 4, fontSize: 11.5, background: selectedNodeId === n.id ? '#f0f7ff' : 'transparent' }} onMouseEnter={e => { if (selectedNodeId !== n.id) e.currentTarget.style.background = '#f8f9fa'; }} onMouseLeave={e => { if (selectedNodeId !== n.id) e.currentTarget.style.background = 'transparent'; }}><div style={{ width: 8, height: 8, borderRadius: 2, background: n.color, flexShrink: 0 }} /><span style={{ color: '#1d1d1f', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.label}</span></div>))}</div>)}
-              {realEdges.length > 0 && (<div className={styles.sidebarSection}><div className={styles.sidebarSectionTitle}>Links ({realEdges.length})</div>{realEdges.slice(0, 10).map(e => { const src = nodeMap.get(e.sourceNodeId); const tgt = nodeMap.get(e.targetNodeId); return (<div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 2px', fontSize: 10.5, color: '#8b949e' }}><span style={{ color: '#1d1d1f', fontWeight: 500 }}>{(src?.label || '?').substring(0, 8)}</span><span>→</span><span style={{ color: '#1d1d1f', fontWeight: 500 }}>{(tgt?.label || '?').substring(0, 8)}</span>{e.linkTypeName && <span style={{ fontSize: 9, background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{e.linkTypeName}</span>}</div>); })}</div>)}
-              {pendingEdges.length > 0 && (<div className={styles.sidebarSection}><div className={styles.sidebarSectionTitle} style={{ color: '#d97706' }}>⏳ Pending ({pendingEdges.length})</div>{pendingEdges.slice(0, 15).map(pe => { const src = nodeMap.get(pe.sourceNodeId); const tgt = nodeMap.get(pe.targetNodeId); const ghostNode = src?.isPending ? src : tgt?.isPending ? tgt : null; return (<div key={pe.id} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 2px', fontSize: 10.5 }}><span style={{ color: '#1d1d1f', fontWeight: 500 }}>{(src?.label || '?').substring(0, 6)}</span><span style={{ color: '#d97706' }}>⇢</span><span style={{ color: '#92400e', fontStyle: 'italic', fontWeight: 500 }}>{(tgt?.label || '?').substring(0, 6)}</span><button onClick={() => { if (pe.pendingLinkId && ghostNode) dismissPendingLink(pe.pendingLinkId, ghostNode.id); }} style={{ marginLeft: 'auto', width: 16, height: 16, borderRadius: 3, border: '1px solid #fca5a5', background: '#fef2f2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0, flexShrink: 0 }} title="Dismiss"><svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="#dc2626" strokeWidth="1.5"><path d="M1 1l6 6M7 1l-6 6" /></svg></button></div>); })}</div>)}
+              {primaryNodes.length > 0 && (<div className={styles.sidebarSection}><div className={styles.sidebarSectionTitle}>Nodes ({primaryNodes.length})</div>{primaryNodes.slice(0, 30).map(n => (<div key={n.id} onClick={() => { setSelectedNodeId(n.id); setSidebarTab('selection'); }} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 2px', cursor: 'pointer', borderRadius: 4, fontSize: 11.5, background: selectedNodeId === n.id ? 'var(--ws-bg-active, #f0f7ff)' : 'transparent' }} onMouseEnter={e => { if (selectedNodeId !== n.id) e.currentTarget.style.background = 'var(--ws-bg-hover, #f8f9fa)'; }} onMouseLeave={e => { if (selectedNodeId !== n.id) e.currentTarget.style.background = 'transparent'; }}><div style={{ width: 16, height: 16, borderRadius: 3, background: `${n.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName(n.icon || 'cube', 10, n.color)}</div><span style={{ color: 'var(--ws-text, #1d1d1f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.label}</span></div>))}</div>)}
+              {realEdges.length > 0 && (<div className={styles.sidebarSection}><div className={styles.sidebarSectionTitle}>Links ({realEdges.length})</div>{realEdges.slice(0, 10).map(e => { const src = nodeMap.get(e.sourceNodeId); const tgt = nodeMap.get(e.targetNodeId); return (<div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 2px', fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)' }}><span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500 }}>{(src?.label || '?').substring(0, 8)}</span><span>→</span><span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500 }}>{(tgt?.label || '?').substring(0, 8)}</span>{e.linkTypeName && <span style={{ fontSize: 9, background: 'var(--ws-bg-hover, #f3f4f6)', padding: '1px 4px', borderRadius: 3 }}>{e.linkTypeName}</span>}</div>); })}</div>)}
+              {pendingEdges.length > 0 && (<div className={styles.sidebarSection}><div className={styles.sidebarSectionTitle} style={{ color: '#d97706' }}>⏳ Pending ({pendingEdges.length})</div>{pendingEdges.slice(0, 15).map(pe => { const src = nodeMap.get(pe.sourceNodeId); const tgt = nodeMap.get(pe.targetNodeId); const ghostNode = src?.isPending ? src : tgt?.isPending ? tgt : null; return (<div key={pe.id} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 2px', fontSize: 10.5 }}><span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500 }}>{(src?.label || '?').substring(0, 6)}</span><span style={{ color: '#d97706' }}>⇢</span><span style={{ color: '#92400e', fontStyle: 'italic', fontWeight: 500 }}>{(tgt?.label || '?').substring(0, 6)}</span><button onClick={() => { if (pe.pendingLinkId && ghostNode) dismissPendingLink(pe.pendingLinkId, ghostNode.id); }} style={{ marginLeft: 'auto', width: 16, height: 16, borderRadius: 3, border: '1px solid #fca5a5', background: '#fef2f2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0, flexShrink: 0 }} title="Dismiss"><svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="#dc2626" strokeWidth="1.5"><path d="M1 1l6 6M7 1l-6 6" /></svg></button></div>); })}</div>)}
               <div className={styles.sidebarSection}><div className={styles.sidebarSectionTitle}>Saved styles</div><select className={styles.sidebarStyleSelect}><option>Default styling</option></select></div>
             </>)}
           </div>
         </div>
 
-        {sidebarCollapsed && (<button onClick={() => setSidebarCollapsed(false)} style={{ position: 'absolute', left: 4, top: '50%', transform: 'translateY(-50%)', zIndex: 12, width: 20, height: 40, borderRadius: '0 6px 6px 0', border: '1px solid #e5e7eb', borderLeft: 'none', background: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#8b949e" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg></button>)}
+        {sidebarCollapsed && (<button onClick={() => setSidebarCollapsed(false)} style={{ position: 'absolute', left: 4, top: '50%', transform: 'translateY(-50%)', zIndex: 12, width: 20, height: 40, borderRadius: '0 6px 6px 0', border: '1px solid var(--ws-border, #e5e7eb)', borderLeft: 'none', background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg></button>)}
 
-        <div ref={canvasRef} className={styles.canvas} onContextMenu={e => { if (!(e.target as HTMLElement).closest('g')) { e.preventDefault(); setContextMenu(null); } }}>
-          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} onLayout={handleLayout} linksVisible={linksVisible} onToggleLinks={() => setLinksVisible(v => !v)} />
-          {isLoadingLinks && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: '#fff', border: '1px solid #e5e7eb', boxShadow: '0 2px 8px rgba(0,0,0,0.06)', fontSize: 12, color: '#8b949e' }}><div className={styles.spinner} /> Discovering links…</div>)}
-          {isEmpty ? (<div className={styles.canvasEmpty}>This graph is empty,<button className={styles.canvasEmptyLink} onClick={() => setShowAddModal(true)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><circle cx="8" cy="8" r="6" /><path d="M8 5.5v5M5.5 8h5" /></svg>add objects</button>to get started.</div>) : (
-            <svg ref={svgRef} width="100%" height="100%" style={{ position: 'absolute', top: 0, left: 0, cursor: isPanning ? 'grabbing' : 'grab', userSelect: 'none', WebkitUserSelect: 'none' }} onMouseDown={handleCanvasPanStart} onClick={() => { if (didPanRef.current) { didPanRef.current = false; return; } setSelectedNodeId(null); setContextMenu(null); }}>
+        <div ref={canvasRef} className={styles.canvas} onContextMenu={e => { if (!(e.target as HTMLElement).closest('g')) { e.preventDefault(); setContextMenu(null); setArtifactContextMenu(null); } }} onMouseMove={pendingPlacement ? handlePlacementMouseMove : undefined} onClick={pendingPlacement ? handlePlacementClick : undefined} style={pendingPlacement ? { cursor: 'crosshair' } : undefined}>
+          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} onLayout={handleLayout} shifted={isAnyLineageActive} />
+          {isLoadingLinks && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Discovering links…</div>)}
+          {loadingLineage && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Loading data lineage…</div>)}
+          {isEmpty && !pendingPlacement ? (<div className={styles.canvasEmpty}>This graph is empty,<button className={styles.canvasEmptyLink} onClick={() => setShowAddModal(true)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><circle cx="8" cy="8" r="6" /><path d="M8 5.5v5M5.5 8h5" /></svg>add objects</button>to get started.</div>) : (
+            <svg ref={svgRef} width="100%" height="100%" style={{ position: 'absolute', top: 0, left: 0, cursor: pendingPlacement ? 'crosshair' : isPanning ? 'grabbing' : 'grab', userSelect: 'none', WebkitUserSelect: 'none', pointerEvents: pendingPlacement ? 'none' : 'auto' }} onMouseDown={pendingPlacement ? undefined : handleCanvasPanStart} onClick={pendingPlacement ? undefined : () => { if (didPanRef.current) { didPanRef.current = false; return; } setSelectedNodeId(null); setSelectedLineageId(null); setContextMenu(null); setArtifactContextMenu(null); setHighlightedGroupId(null); }}>
               <g transform={`translate(${viewOffset.x}, ${viewOffset.y}) scale(${zoom})`}>
+                <g opacity={(selectedLineageId || highlightedGroupId) ? 0.15 : 1}>
                 {linksVisible && realEdges.map(e => { const src = nodeMap.get(e.sourceNodeId), tgt = nodeMap.get(e.targetNodeId); if (!src || !tgt) return null; return <EdgeElement key={e.id} edge={e} sourceNode={src} targetNode={tgt} />; })}
                 {linksVisible && pendingEdges.map(e => { const src = nodeMap.get(e.sourceNodeId), tgt = nodeMap.get(e.targetNodeId); if (!src || !tgt) return null; return <EdgeElement key={e.id} edge={e} sourceNode={src} targetNode={tgt} />; })}
-                {primaryNodes.map(n => (<NodeElement key={n.id} node={n} isSelected={selectedNodeId === n.id} onSelect={setSelectedNodeId} onContextMenu={handleContextMenu} onDragStart={handleNodeDragStart} />))}
-                {ghostNodes.map(n => (<NodeElement key={n.id} node={n} isSelected={selectedNodeId === n.id} onSelect={setSelectedNodeId} onContextMenu={handleContextMenu} onDragStart={handleNodeDragStart} />))}
+                </g>
+                {/* Lineage artifacts */}
+                {lineageNodes.length > 0 && (() => {
+                  const lineageNodeMap = new Map(lineageNodes.map(n => [n.id, n]));
+                  const anchorGraphNode = lineageForNodeId ? nodeMap.get(lineageForNodeId) : null;
+
+                  // ── Highlight set: selected artifact + all connected by edges ──
+                  let highlightedIds: Set<string> | null = null;
+                  if (selectedLineageId) {
+                    highlightedIds = new Set<string>([selectedLineageId]);
+                    for (const e of lineageEdges) {
+                      if (e.sourceId === selectedLineageId) highlightedIds.add(e.targetId);
+                      if (e.targetId === selectedLineageId) highlightedIds.add(e.sourceId);
+                    }
+                    // Also include the anchor graph node if connected
+                    if (lineageForNodeId) highlightedIds.add(lineageForNodeId);
+                  }
+
+                  return (
+                    <>
+                      {lineageEdges.map(e => {
+                        let src = lineageNodeMap.get(e.sourceId);
+                        let tgt = lineageNodeMap.get(e.targetId);
+                        let isGraphNode: 'source' | 'target' | null = null;
+                        if (!tgt && e.targetId === lineageForNodeId && anchorGraphNode) {
+                          tgt = { id: e.targetId, type: 'object_type', name: '', metadata: {}, depth: 0, x: anchorGraphNode.x, y: anchorGraphNode.y + 30 };
+                          isGraphNode = 'target';
+                        }
+                        if (!src && e.sourceId === lineageForNodeId && anchorGraphNode) {
+                          src = { id: e.sourceId, type: 'object_type', name: '', metadata: {}, depth: 0, x: anchorGraphNode.x, y: anchorGraphNode.y + 30 };
+                          isGraphNode = 'source';
+                        }
+                        if (!src || !tgt) return null;
+                        const edgeDimmedBySelection = highlightedIds ? !(highlightedIds.has(e.sourceId) && highlightedIds.has(e.targetId)) : false;
+                        const edgeDimmedByGroup = highlightedNodeIds ? !(highlightedNodeIds.has(`lineage-${e.sourceId}`) || highlightedNodeIds.has(`lineage-${e.targetId}`) || e.sourceId === lineageForNodeId || e.targetId === lineageForNodeId) : false;
+                        return <LineageEdgeElement key={e.id} edge={e} sourceNode={src} targetNode={tgt} isGraphNode={isGraphNode} dimmed={edgeDimmedBySelection || edgeDimmedByGroup} />;
+                      })}
+                      {lineageNodes.map(n => {
+                        // Left chevron: deeper depth exists in cache (depth+1 for parents)
+                        const hasLeftData = n.depth > 0 && (lineageCache?.nodes.some(ln => ln.depth > n.depth) || false);
+                        const leftIsExpanded = hasLeftData && lineageNodes.some(ln => ln.depth === n.depth + 1);
+                        // Right chevron: shallower depth exists (depth-1, but not 0 since that's the graph node)
+                        const hasRightData = n.depth > 1 && (lineageCache?.nodes.some(ln => ln.depth === n.depth - 1) || false);
+                        const rightIsExpanded = hasRightData && lineageNodes.some(ln => ln.depth === n.depth - 1);
+
+                        return (
+                          <LineageArtifactElement key={n.id} node={n}
+                            isSelected={selectedLineageId === n.id}
+                            onSelect={id => {
+                              if (activeColorGroupId) { handlePaintLineageNode(id); return; }
+                              setSelectedLineageId(id);
+                            }}
+                            onContextMenu={handleArtifactContextMenu}
+                            onDragStart={handleLineageDragStart}
+                            colorOverride={getLineageColorOverride(n.id)}
+                            isPaintMode={!!activeColorGroupId}
+                            hasLeft={hasLeftData}
+                            hasRight={hasRightData}
+                            leftExpanded={leftIsExpanded}
+                            rightExpanded={rightIsExpanded}
+                            onExpandLeft={hasLeftData ? () => handleArtifactExpandLeft(n.id) : undefined}
+                            onExpandRight={hasRightData ? () => handleArtifactExpandRight(n.id) : undefined}
+                            dimmed={(highlightedIds ? !highlightedIds.has(n.id) : false) || isArtifactDimmedByGroup(n.id)}
+                          />
+                        );
+                      })}
+                    </>
+                  );
+                })()}
+                {primaryNodes.map(n => {
+                  const isLineage = n.isLineageMode && (lineageWidgetNodeId === n.id || lineageWidgetNodeId === null);
+                  const hasP = isLineage && (lineageCache?.nodes.some(ln => ln.depth > 0) || false);
+                  const hasC = isLineage && (lineageCache?.nodes.some(ln => ln.depth === 0) || false);
+                  const pExpanded = isLineage && lineageNodes.some(ln => ln.depth > 0);
+                  const cExpanded = isLineage && lineageNodes.some(ln => ln.depth === 0);
+                  const nodeDimmedByGroup = isNodeDimmedByGroup(n.id);
+                  const nodeDimmedBySelection = !!selectedLineageId;
+                  const nodeOpacity = (nodeDimmedByGroup || nodeDimmedBySelection) ? 0.3 : 1;
+                  return (
+                    <g key={n.id} opacity={nodeOpacity}>
+                    <NodeElement node={n} isSelected={selectedNodeId === n.id}
+                      onSelect={id => {
+                        if (activeColorGroupId) { handlePaintNode(id); return; }
+                        setSelectedNodeId(id);
+                      }}
+                      onContextMenu={handleContextMenu} onDragStart={handleNodeDragStart}
+                      hasParents={hasP} hasChildren={hasC}
+                      parentsExpanded={pExpanded} childrenExpanded={cExpanded}
+                      onExpandParents={isLineage ? () => handleExpandParents(n.id) : undefined}
+                      onExpandChildren={isLineage ? () => handleExpandChildren(n.id) : undefined}
+                      colorOverride={getColorOverride(n.id)}
+                      isPaintMode={!!activeColorGroupId}
+                    />
+                    </g>
+                  );
+                })}
+                {ghostNodes.map(n => (<g key={n.id} opacity={(isNodeDimmedByGroup(n.id) || !!selectedLineageId) ? 0.3 : 1}><NodeElement node={n} isSelected={selectedNodeId === n.id} onSelect={id => { if (activeColorGroupId) { handlePaintNode(id); return; } setSelectedNodeId(id); }} onContextMenu={handleContextMenu} onDragStart={handleNodeDragStart} colorOverride={getColorOverride(n.id)} isPaintMode={!!activeColorGroupId} /></g>))}
               </g>
             </svg>
           )}
+          {/* Placement cursor indicator */}
+          {pendingPlacement && placementCursor && (() => {
+            const first = pendingPlacement[0];
+            const label = first?.isCluster ? first.objectTypeName : pendingPlacement.length === 1 ? (first?.label || '?') : `${pendingPlacement.length} objects`;
+            const color = first?.color || '#2d72d2';
+            return (
+              <div style={{ position: 'absolute', left: placementCursor.x, top: placementCursor.y, transform: 'translate(8, 8)', zIndex: 50, pointerEvents: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ width: 40, height: 40, borderRadius: 10, background: `${color}14`, border: `1.5px solid ${color}40`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  {renderIconByName(first?.icon || 'cube', 20, color)}
+                </div>
+                <div style={{ background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', borderRadius: 6, padding: '4px 10px', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.1))', fontSize: 12, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)', whiteSpace: 'nowrap' }}>
+                  {label}
+                  {first?.isCluster && <span style={{ fontWeight: 400, color: 'var(--ws-text-tertiary, #8b949e)', marginLeft: 4 }}>({first.objectCount})</span>}
+                </div>
+              </div>
+            );
+          })()}
+          {/* Placement hint banner */}
+          {pendingPlacement && (
+            <div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 50, display: 'flex', alignItems: 'center', gap: 10, padding: '8px 18px', borderRadius: 10, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 4px 16px var(--ws-shadow, rgba(0,0,0,0.1))', fontSize: 13, color: 'var(--ws-text, #1d1d1f)' }}>
+              <span style={{ fontWeight: 600 }}>Click on the canvas</span>
+              <span style={{ color: 'var(--ws-text-tertiary, #8b949e)' }}>to place — or press</span>
+              <kbd style={{ padding: '2px 6px', borderRadius: 4, background: 'var(--ws-bg-hover, #f3f4f6)', border: '1px solid var(--ws-border, #e5e7eb)', fontSize: 11, fontWeight: 600, color: 'var(--ws-text-secondary, #57606a)', fontFamily: 'inherit' }}>Esc</kbd>
+              <span style={{ color: 'var(--ws-text-tertiary, #8b949e)' }}>to cancel</span>
+            </div>
+          )}
+          {/* Color Group Editor — visible when any node is in lineage mode */}
+          {isAnyLineageActive && (
+            <ColorGroupEditor
+              groups={colorGroups}
+              onChange={setColorGroups}
+              activeGroupId={activeColorGroupId}
+              onActivatePaint={setActiveColorGroupId}
+              highlightedGroupId={highlightedGroupId}
+              onHighlightGroup={setHighlightedGroupId}
+            />
+          )}
+          {/* Paint mode indicator */}
+          {activeColorGroupId && (() => {
+            const activeGroup = colorGroups.find(g => g.id === activeColorGroupId);
+            if (!activeGroup) return null;
+            return (
+              <div className={styles.colorGroupPaintMode}>
+                <span className={styles.colorGroupPaintSwatch} style={{ background: activeGroup.color }} />
+                <span>Painting: <strong>{activeGroup.name}</strong></span>
+                <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)' }}>Click nodes to color</span>
+                <button className={styles.colorGroupPaintCancel} onClick={() => setActiveColorGroupId(null)}>
+                  Cancel
+                </button>
+              </div>
+            );
+          })()}
           <div className={styles.rightTabs}>{([{ id: 'model_config' as RightTab, label: 'Model config' }, { id: 'simulation' as RightTab, label: 'Simulation' }, { id: 'search_around' as RightTab, label: 'Search Around' }]).map(t => (<button key={t.id} className={`${styles.rightTab} ${rightTab === t.id ? styles.rightTabActive : ''}`} onClick={() => setRightTab(rightTab === t.id ? null : t.id)}>{t.label}</button>))}</div>
           <div className={styles.zoomControls}>
             <button className={styles.zoomBtn} title="Fit" onClick={() => { setViewOffset({ x: 0, y: 0 }); setZoom(1); }}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 6V3a1 1 0 011-1h3M10 2h3a1 1 0 011 1v3M14 10v3a1 1 0 01-1 1h-3M6 14H3a1 1 0 01-1-1v-3" /></svg></button>
@@ -622,26 +1646,62 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         <CreateLinkModal userId={userId} sourceNode={createLinkSourceNode} onClose={() => { setShowCreateLink(false); setCreateLinkSourceNode(null); }} onLinkCreated={handleLinkCreated} />
       )}
 
-      {/* v8: Save to Project modal */}
-      {showSaveModal && (
-        <SaveToProjectModal
-          userId={userId}
-          defaultName={graphName}
-          graphId={graph.id}
-          graphData={{ nodes, edges, viewport: { x: viewOffset.x, y: viewOffset.y, zoom } }}
-          onSaved={handleSavedToProject}
-          onClose={() => setShowSaveModal(false)}
-        />
+      {showLinkTypeWizard && linkTypeWizardSource && (
+        <CreateLinkTypeWizard sourceObjectType={linkTypeWizardSource} userId={userId} onClose={() => { setShowLinkTypeWizard(false); setLinkTypeWizardSource(null); }} onCreated={() => { setShowLinkTypeWizard(false); setLinkTypeWizardSource(null); }} />
       )}
 
       {contextMenu && (() => {
         const cmNode = nodes.find(n => n.id === contextMenu.nodeId);
         const pe = cmNode ? getPendingEdgeForNode(cmNode.id) : null;
-        return (<NodeContextMenu x={contextMenu.x} y={contextMenu.y} isPending={!!cmNode?.isPending} onClose={() => setContextMenu(null)} onRemove={() => removeNode(contextMenu.nodeId)}
+        const isLM = !!cmNode?.isLineageMode;
+        const lmHasParents = isLM && (lineageCache?.nodes.some(ln => ln.depth > 0) || false);
+        const lmHasChildren = isLM && (lineageCache?.nodes.some(ln => ln.depth === 0) || false);
+        return (<NodeContextMenu x={contextMenu.x} y={contextMenu.y} isPending={!!cmNode?.isPending} isCluster={!!cmNode?.isCluster} isLineageMode={isLM} onClose={() => setContextMenu(null)} onRemove={() => removeNode(contextMenu.nodeId)}
           onDismiss={cmNode?.isPending && pe?.pendingLinkId ? () => dismissPendingLink(pe.pendingLinkId!, cmNode.id) : undefined}
           onMaterialize={() => { if (cmNode?.isPending) doMaterialize(cmNode); }}
-          onCreateLink={!cmNode?.isPending ? () => handleCreateLinkFromNode(contextMenu.nodeId) : undefined}
+          onCreateLink={!cmNode?.isPending && !cmNode?.isCluster ? () => handleCreateLinkFromNode(contextMenu.nodeId) : undefined}
+          onCreateLinkType={cmNode?.isCluster ? () => handleCreateLinkFromNode(contextMenu.nodeId) : undefined}
+          onShowLineage={!cmNode?.isPending ? () => handleToggleLineage(contextMenu.nodeId) : undefined}
+          onExpandParents={lmHasParents ? () => { handleExpandParents(contextMenu.nodeId); setContextMenu(null); } : undefined}
+          onExpandChildren={lmHasChildren ? () => { handleExpandChildren(contextMenu.nodeId); setContextMenu(null); } : undefined}
+          onViewInModelManager={() => {
+            if (cmNode) {
+              const url = cmNode.isCluster
+                ? `/workspace?tab=model&objectTypeId=${cmNode.objectTypeId}`
+                : `/workspace?tab=model&objectTypeId=${cmNode.objectTypeId}&objectId=${cmNode.objectId}`;
+              window.open(url, '_blank');
+            }
+            setContextMenu(null);
+          }}
+          lineageVisible={isLM}
+          hasParents={lmHasParents}
+          hasChildren={lmHasChildren}
+          colorGroups={colorGroups}
+          currentColorGroupId={getNodeColorGroupId(contextMenu.nodeId)}
+          onAssignColor={(groupId) => handleAssignColorFromMenu(contextMenu.nodeId, groupId)}
+          onAddColorGroup={handleAddColorGroupFromMenu}
+          onCreateColorAndAssign={(name, color) => handleCreateColorAndAssign(contextMenu.nodeId, name, color)}
         />);
+      })()}
+
+      {artifactContextMenu && (() => {
+        const artNode = lineageNodes.find(n => n.id === artifactContextMenu.nodeId);
+        if (!artNode) return null;
+        return (
+          <ArtifactContextMenu
+            x={artifactContextMenu.x}
+            y={artifactContextMenu.y}
+            artifactName={artNode.name}
+            artifactType={artNode.type}
+            onClose={() => setArtifactContextMenu(null)}
+            onRemove={() => handleRemoveArtifact(artifactContextMenu.nodeId)}
+            colorGroups={colorGroups}
+            currentColorGroupId={getArtifactColorGroupId(artifactContextMenu.nodeId)}
+            onAssignColor={(groupId) => handleAssignArtifactColorFromMenu(artifactContextMenu.nodeId, groupId)}
+            onAddColorGroup={handleAddColorGroupFromMenu}
+            onCreateColorAndAssign={(name, color) => handleCreateColorAndAssign(artifactContextMenu.nodeId, name, color, true)}
+          />
+        );
       })()}
     </div>
   );

@@ -22,6 +22,9 @@ interface Props {
   userId: string;
   onDeleted?: () => void;
   onFieldChanged?: (updates: Record<string, any>) => void;
+  onPullToNet?: () => void;
+  netStatus?: string;
+  netPulling?: boolean;
 }
 
 // ═══════════════════════════════════════════════════
@@ -223,6 +226,7 @@ function ServiceIcon({ service }: { service: string }) {
 
 export default function ObjectTypeOverview({
   objectType, properties, linkTypes, objectCount, userId, onDeleted, onFieldChanged,
+  onPullToNet, netStatus, netPulling,
 }: Props) {
   const { darkMode } = useDarkMode();
   const [selectedLinkType, setSelectedLinkType] = useState<LinkTypeData | null>(null);
@@ -314,6 +318,33 @@ export default function ObjectTypeOverview({
                 boxShadow: darkMode ? '0 4px 16px rgba(0,0,0,0.4)' : '0 4px 16px rgba(0,0,0,0.12)',
                 zIndex: 100, overflow: 'hidden',
               }}>
+                {/* Pull to Twin */}
+                {onPullToNet && (
+                  <button
+                    onClick={() => { setShowActions(false); onPullToNet(); }}
+                    disabled={netPulling}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '10px 14px',
+                      border: 'none', background: 'transparent',
+                      color: netStatus === 'ready' ? '#238551' : netStatus === 'error' ? '#c23030' : 'var(--ws-text, #1c2127)',
+                      fontSize: 13, cursor: netPulling ? 'not-allowed' : 'pointer', fontFamily: 'inherit', textAlign: 'left',
+                      opacity: netPulling ? 0.6 : 1,
+                    }}
+                    onMouseEnter={e => { if (!netPulling) e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'; }}
+                    onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="7 10 12 15 17 10" />
+                      <line x1="12" y1="15" x2="12" y2="3" />
+                    </svg>
+                    {netPulling ? 'Pulling…' : netStatus === 'ready' ? 'Re-sync to Twin' : netStatus === 'error' ? 'Retry sync' : 'Pull to Twin'}
+                  </button>
+                )}
+
+                <div style={{ height: 1, background: 'var(--ws-border, rgba(0,0,0,0.06))' }} />
+
+                {/* Delete */}
                 <button
                   onClick={() => { setShowActions(false); setShowDeleteConfirm(true); }}
                   style={{
@@ -371,26 +402,6 @@ export default function ObjectTypeOverview({
           </div>
         </div>
 
-        {/* Link Types */}
-        {linkTypes.length > 0 && (
-          <div className={styles.section}>
-            <div className={styles.sectionHeader}>
-              <span className={styles.sectionTitle}>Link types <span className={styles.sectionCount}>{linkTypes.length}</span></span>
-            </div>
-            <div className={styles.sectionBody}>
-              {linkTypes.map(lt => (
-                <div key={lt.id} className={styles.linkRow} onClick={() => setSelectedLinkType(lt)} style={{ cursor: 'pointer' }} title="Click to view details">
-                  <span className={styles.linkSource}>{lt.source_type_name || 'Source'}</span>
-                  <span className={styles.linkArrow}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 12h14M12 5l7 7-7 7" /></svg></span>
-                  <span className={styles.linkVerb}>{lt.name}</span>
-                  <span className={styles.linkArrow}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 12h14M12 5l7 7-7 7" /></svg></span>
-                  <span className={styles.linkTarget}>{lt.target_type_name || 'Target'}</span>
-                  <span className={styles.linkCardinality}>{cardinalityLabel(lt.cardinality)}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
 
       {/* ── Sidebar ── */}

@@ -46,6 +46,27 @@ async function enrichObjectFiles(files: any[]) {
   }
 }
 
+async function enrichLinkTypeFiles(files: any[]) {
+  const linkFiles = files.filter((f: any) => f.type === 'link_type' && f.source_id && !f.name?.includes('→'));
+  if (linkFiles.length === 0) return;
+  const ltIds = [...new Set(linkFiles.map((f: any) => f.source_id).filter(Boolean))];
+  if (ltIds.length === 0) return;
+  const { data: ltRows } = await supabaseAdmin
+    .from('link_types')
+    .select('id, source_type_id, target_type_id, source_type:object_types!link_types_source_type_id_fkey(name), target_type:object_types!link_types_target_type_id_fkey(name)')
+    .in('id', ltIds);
+  if (!ltRows || ltRows.length === 0) return;
+  const ltMap = new Map(ltRows.map((r: any) => [r.id, r]));
+  for (const f of linkFiles) {
+    const lt = ltMap.get(f.source_id);
+    if (lt) {
+      const srcName = (lt.source_type as any)?.name || 'Source';
+      const tgtName = (lt.target_type as any)?.name || 'Target';
+      f.name = `${srcName} → ${tgtName}`;
+    }
+  }
+}
+
 // ============================================================================
 // GET
 // ============================================================================
@@ -103,7 +124,7 @@ export async function GET(request: NextRequest) {
       console.error('[Projects API] my_files error:', error);
       return NextResponse.json({ files: [] });
     }
-    if (data && data.length > 0) await enrichObjectFiles(data);
+    if (data && data.length > 0) await enrichObjectFiles(data); await enrichLinkTypeFiles(data);
     return NextResponse.json({ files: data || [] });
   }
 
@@ -130,7 +151,7 @@ export async function GET(request: NextRequest) {
         .order('updated_at', { ascending: false })
         .limit(15);
 
-      if (recentFiles && recentFiles.length > 0) await enrichObjectFiles(recentFiles);
+      if (recentFiles && recentFiles.length > 0) await enrichObjectFiles(recentFiles); await enrichLinkTypeFiles(recentFiles);
 
       for (const f of (recentFiles || [])) {
         const proj = (f as any).user_projects;
@@ -207,7 +228,7 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    if (matchedFiles && matchedFiles.length > 0) await enrichObjectFiles(matchedFiles);
+    if (matchedFiles && matchedFiles.length > 0) await enrichObjectFiles(matchedFiles); await enrichLinkTypeFiles(matchedFiles);
 
     // Track IDs already added from project_files to avoid duplicates
     const seenSourceIds = new Set<string>();
@@ -344,7 +365,7 @@ export async function GET(request: NextRequest) {
   }
 
   // Enrich object_type / object files with icon & color from object_types
-  if (files && files.length > 0) await enrichObjectFiles(files);
+  if (files && files.length > 0) await enrichObjectFiles(files); await enrichLinkTypeFiles(files);
 
   // Count total active files in project
   const { count } = await supabaseAdmin
@@ -441,7 +462,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'projectId, name, fileType required' }, { status: 400 });
   }
 
-const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'training_run', 'trained_model', 'workflow', 'dashboard'];
+const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type'];
   if (!validTypes.includes(fileType)) {
     return NextResponse.json({ error: `Invalid fileType. Must be: ${validTypes.join(', ')}` }, { status: 400 });
   }

@@ -39,7 +39,7 @@ import { SyncConfigView } from './syncs';
 // ============================================================================
 
 const OAUTH_SERVICES = new Set([
-  'gmail', 'slack', 'microsoft', 'calendar', 'drive', 'meta', 'notion', 'box', 'shopify',
+  'microsoft', 'calendar', 'shopify',
 ]);
 
 // ============================================================================
@@ -417,48 +417,6 @@ export default function SourceDetailView({
               if (data.credential) setCredentialMeta(data.credential);
             }
           }
-        } else if (serviceId === 'box') {
-          const resp = await fetch(`/api/integrations/box/folders?userId=${userId}&folderId=0`);
-          if (resp.ok) {
-            const data = await resp.json();
-            fetched = [
-              ...(data.folders || []).map((f: any) => ({
-                id: f.id, name: f.name, path: f.name,
-                size: f.item_count != null ? `${f.item_count} items` : '—',
-                lastUpdated: f.modified_at ? new Date(f.modified_at).toLocaleString() : '—',
-                type: 'folder' as const,
-              })),
-              ...(data.files || []).map((f: any) => ({
-                id: f.id, name: f.name, path: f.name,
-                size: f.size ? formatBytes(f.size) : '—',
-                lastUpdated: f.modified_at ? new Date(f.modified_at).toLocaleString() : '—',
-                type: 'file' as const,
-              })),
-            ];
-          }
-        } else if (serviceId === 'notion') {
-          const resp = await fetch(`/api/integrations/notion/pages?userId=${userId}`);
-          if (resp.ok) {
-            const data = await resp.json();
-            fetched = (data.pages || data.results || []).map((p: any) => ({
-              id: p.id, name: p.title || p.name || 'Untitled',
-              path: p.title || p.url || '/', size: '—',
-              lastUpdated: p.last_edited_time ? new Date(p.last_edited_time).toLocaleString() : '—',
-              type: 'page' as const,
-            }));
-          }
-        } else if (serviceId === 'drive') {
-          const resp = await fetch(`/api/integrations/drive/files?userId=${userId}`);
-          if (resp.ok) {
-            const data = await resp.json();
-            fetched = (data.files || []).map((f: any) => ({
-              id: f.id, name: f.name || 'Untitled', path: f.name || '/',
-              size: f.size ? formatBytes(Number(f.size)) : '—',
-              lastUpdated: f.modifiedTime ? new Date(f.modifiedTime).toLocaleString() : '—',
-              type: 'file' as const,
-              mimeType: f.mimeType || undefined,
-            }));
-          }
         } else if (OAUTH_SERVICES.has(serviceId)) {
           const resp = await fetch(`/api/integrations/${serviceId}/resources?userId=${userId}`);
           if (resp.ok) {
@@ -582,47 +540,6 @@ export default function SourceDetailView({
             }));
           }
         }
-      } else if (serviceId === 'box') {
-        const resp = await fetch(`/api/integrations/box/folders?userId=${userId}&folderId=0`);
-        if (resp.ok) {
-          const data = await resp.json();
-          fetched = [
-            ...(data.folders || []).map((f: any) => ({
-              id: f.id, name: f.name, path: f.name,
-              size: f.item_count != null ? `${f.item_count} items` : '—',
-              lastUpdated: f.modified_at ? new Date(f.modified_at).toLocaleString() : '—',
-              type: 'folder' as const,
-            })),
-            ...(data.files || []).map((f: any) => ({
-              id: f.id, name: f.name, path: f.name,
-              size: f.size ? formatBytes(f.size) : '—',
-              lastUpdated: f.modified_at ? new Date(f.modified_at).toLocaleString() : '—',
-              type: 'file' as const,
-            })),
-          ];
-        }
-      } else if (serviceId === 'notion') {
-        const resp = await fetch(`/api/integrations/notion/pages?userId=${userId}`);
-        if (resp.ok) {
-          const data = await resp.json();
-          fetched = (data.pages || data.results || []).map((p: any) => ({
-            id: p.id, name: p.title || p.name || 'Untitled',
-            path: p.title || p.url || '/', size: '—',
-            lastUpdated: p.last_edited_time ? new Date(p.last_edited_time).toLocaleString() : '—',
-            type: 'page' as const,
-          }));
-        }
-      } else if (serviceId === 'drive') {
-        const resp = await fetch(`/api/integrations/drive/files?userId=${userId}`);
-        if (resp.ok) {
-          const data = await resp.json();
-          fetched = (data.files || []).map((f: any) => ({
-            id: f.id, name: f.name || 'Untitled', path: f.name || '/',
-            size: f.size ? formatBytes(Number(f.size)) : '—',
-            lastUpdated: f.modifiedTime ? new Date(f.modifiedTime).toLocaleString() : '—',
-            type: 'file' as const, mimeType: f.mimeType || undefined,
-          }));
-        }
       } else if (OAUTH_SERVICES.has(serviceId)) {
         const resp = await fetch(`/api/integrations/${serviceId}/resources?userId=${userId}`);
         if (resp.ok) {
@@ -677,44 +594,6 @@ export default function SourceDetailView({
             size: t.estimatedRows != null ? `${Number(t.estimatedRows).toLocaleString()} rows` : '—',
             lastUpdated: t.columnsCount ? `${t.columnsCount} columns` : '—',
             type: 'table' as const,
-          }));
-        } else if (serviceId === 'box') {
-          const resp = await fetch(`/api/integrations/box/folders?userId=${userId}&folderId=0`);
-          if (!resp.ok) return;
-          const data = await resp.json();
-          fetched = [
-            ...(data.folders || []).map((f: any) => ({
-              id: f.id, name: f.name, path: f.name,
-              size: f.item_count != null ? `${f.item_count} items` : '—',
-              lastUpdated: f.modified_at ? new Date(f.modified_at).toLocaleString() : '—',
-              type: 'folder' as const,
-            })),
-            ...(data.files || []).map((f: any) => ({
-              id: f.id, name: f.name, path: f.name,
-              size: f.size ? formatBytes(f.size) : '—',
-              lastUpdated: f.modified_at ? new Date(f.modified_at).toLocaleString() : '—',
-              type: 'file' as const,
-            })),
-          ];
-        } else if (serviceId === 'notion') {
-          const resp = await fetch(`/api/integrations/notion/pages?userId=${userId}`);
-          if (!resp.ok) return;
-          const data = await resp.json();
-          fetched = (data.pages || data.results || []).map((p: any) => ({
-            id: p.id, name: p.title || p.name || 'Untitled',
-            path: p.title || p.url || '/', size: '—',
-            lastUpdated: p.last_edited_time ? new Date(p.last_edited_time).toLocaleString() : '—',
-            type: 'page' as const,
-          }));
-        } else if (serviceId === 'drive') {
-          const resp = await fetch(`/api/integrations/drive/files?userId=${userId}`);
-          if (!resp.ok) return;
-          const data = await resp.json();
-          fetched = (data.files || []).map((f: any) => ({
-            id: f.id, name: f.name || 'Untitled', path: f.name || '/',
-            size: f.size ? formatBytes(Number(f.size)) : '—',
-            lastUpdated: f.modifiedTime ? new Date(f.modifiedTime).toLocaleString() : '—',
-            type: 'file' as const, mimeType: f.mimeType || undefined,
           }));
         } else if (OAUTH_SERVICES.has(serviceId)) {
           const resp = await fetch(`/api/integrations/${serviceId}/resources?userId=${userId}`);
@@ -792,40 +671,6 @@ export default function SourceDetailView({
         });
         if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `Sync failed`);
         await pollForCompletion(serviceId, credentialId, now, newSyncs);
-        return;
-      }
-      if (serviceId === 'box') {
-        const resp = await fetch('/api/integrations/box/folders', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, selectedItems: selectedResources.map(r => ({ id: r.id, type: r.type === 'folder' ? 'folder' : 'file', name: r.name })), outputFolder: resolvedOutputFolder || sourceConfig.outputFolderInfo || undefined }),
-        });
-        if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `Box sync failed`);
-        finalizeBuild(now, newSyncs, (await resp.json()).totalFilesIngested > 0);
-        return;
-      }
-      if (serviceId === 'notion') {
-        const resp = await fetch('/api/integrations/notion/pages', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, selectedPages: selectedResources.map(r => ({ id: r.id, title: r.name, type: 'page' })), outputFolder: resolvedOutputFolder || sourceConfig.outputFolderInfo || undefined }),
-        });
-        if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `Notion sync failed`);
-        finalizeBuild(now, newSyncs, true); return;
-      }
-      if (serviceId === 'drive') {
-        const resp = await fetch('/api/integrations/drive/files', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, selectedFiles: selectedResources.map(r => ({ id: r.id, name: r.name, mimeType: r.mimeType || 'application/octet-stream' })), outputFolder: resolvedOutputFolder || sourceConfig.outputFolderInfo || undefined }),
-        });
-        if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `Drive sync failed`);
-        const driveResult = await resp.json();
-        const itemResults = driveResult.itemResults as Array<{ id: string; title: string; success: boolean }> | undefined;
-        if (itemResults) {
-          const updatedSyncs = newSyncs.map(s => {
-            const match = itemResults.find(r => r.id === s.id || r.title === s.name);
-            return { ...s, status: (match?.success ? 'succeeded' : 'failed') as 'succeeded' | 'failed' };
-          });
-          const anyOk = updatedSyncs.some(s => s.status === 'succeeded');
-          finalizeBuild(now, updatedSyncs, anyOk);
-        } else {
-          finalizeBuild(now, newSyncs, (driveResult.filesIngested || 0) > 0);
-        }
         return;
       }
       finalizeBuild(now, newSyncs, true);

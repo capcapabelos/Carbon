@@ -12,6 +12,7 @@
 .container {
   display: flex;
   flex-direction: column;
+  flex: 1;
   height: 100%;
   background: var(--ws-bg-elevated, #ffffff);
   color: var(--ws-text, #24292f);
@@ -52,6 +53,273 @@
 .body { flex: 1; overflow-y: auto; }
 
 .bodyInner {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 24px 32px 48px;
+}
+
+/* ─────────────────────────── OT SIDEBAR ──────────────────────── */
+
+.otLayout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.otSidebar {
+  width: 220px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  background: var(--ws-bg, #fafbfc);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.otBackRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 11px 16px 11px 20px;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+}
+
+.otBackBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text-secondary, #57606a);
+  cursor: pointer;
+  border: none;
+  background: none;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  transition: color 0.1s;
+}
+
+.otBackBtn:hover {
+  color: var(--ws-text, #24292f);
+}
+
+.otSidebarHeader {
+  padding: 16px 16px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+}
+
+.otSidebarIcon {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.otSchemaWarnIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  cursor: default;
+  transition: background 0.15s;
+}
+.otSchemaWarnIcon:hover {
+  background: rgba(207, 34, 46, 0.08);
+}
+
+.otSchemaTooltip {
+  position: fixed;
+  z-index: 10001;
+  transform: translateX(-50%);
+  max-width: 260px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #cf222e;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: normal;
+  pointer-events: none;
+  box-shadow: 0 4px 16px rgba(207, 34, 46, 0.35);
+  animation: otSchemaTooltipIn 0.1s ease;
+}
+.otSchemaTooltipArrow {
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 5px solid #cf222e;
+}
+@keyframes otSchemaTooltipIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(2px); }
+  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+.otSidebarInfo {
+  flex: 1;
+  min-width: 0;
+}
+
+.otSidebarName {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text, #24292f);
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.otSidebarMeta {
+  font-size: 11px;
+  color: var(--ws-text-tertiary, #8b949e);
+  margin-top: 1px;
+}
+
+.otSidebarNav {
+  padding: 8px 0;
+  flex: 1;
+}
+
+.otNavItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--ws-text-secondary, #57606a);
+  cursor: pointer;
+  border: none;
+  background: none;
+  width: 100%;
+  text-align: left;
+  border-left: 3px solid transparent;
+  transition: all 0.1s ease;
+  font-family: inherit;
+}
+
+.otNavItem:hover {
+  background: var(--ws-bg-hover, rgba(0,0,0,0.03));
+  color: var(--ws-text, #24292f);
+}
+
+.otNavItemActive {
+  color: #2d72d2;
+  font-weight: 600;
+  border-left-color: #2d72d2;
+  background: rgba(45, 114, 210, 0.04);
+}
+
+.otNavIcon {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: inherit;
+  opacity: 0.7;
+}
+
+.otNavItemActive .otNavIcon {
+  opacity: 1;
+}
+
+.otNavBadge {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 6px;
+  min-width: 18px;
+  text-align: center;
+  border-radius: 10px;
+  background: var(--ws-bg-hover, rgba(0,0,0,0.05));
+  color: var(--ws-text-tertiary, #8b949e);
+}
+
+.otNavItemActive .otNavBadge {
+  background: rgba(45, 114, 210, 0.1);
+  color: #2d72d2;
+}
+
+.otContent {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  transition: margin-right 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.otContentSidebarOpen {
+  margin-right: 340px;
+}
+
+/* ── Schema warning banner ── */
+.otSchemaBanner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 18px;
+  background: rgba(207, 34, 46, 0.04);
+  border: 1px solid rgba(207, 34, 46, 0.12);
+  border-radius: 8px;
+  margin-bottom: 20px;
+}
+.otSchemaBannerIcon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  display: flex;
+  align-items: center;
+}
+.otSchemaBannerBody {
+  flex: 1;
+  min-width: 0;
+}
+.otSchemaBannerText {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #cf222e;
+  font-weight: 500;
+}
+.otSchemaBannerAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  color: #cf222e;
+  background: rgba(207, 34, 46, 0.06);
+  border: 1px solid rgba(207, 34, 46, 0.18);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+.otSchemaBannerAction:hover {
+  background: rgba(207, 34, 46, 0.12);
+}
+
+.otContentInner {
   max-width: 1100px;
   margin: 0 auto;
   padding: 24px 32px 48px;
@@ -336,7 +604,7 @@
 }
 
 .propType { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ws-text-secondary, #57606a); }
-.propTypeIcon { font-size: 11px; opacity: .7; }
+.propTypeIcon { display: inline-flex; align-items: center; }
 
 .propRole { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 3px; font-size: 11px; font-weight: 600; }
 .propRolePrimary { background: rgba(35, 133, 81, 0.12); color: #1a7f37; }
@@ -974,4 +1242,222 @@
 @keyframes netSpin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+/* ═════════════════ PROPERTY SIDEBAR ═════════════════ */
+
+.propSidebar {
+  position: fixed;
+  right: 0; top: 0; bottom: 0;
+  width: 340px;
+  z-index: 100;
+  border-left: 1px solid var(--ws-border, rgba(0,0,0,0.08));
+  background: var(--ws-bg-elevated, #fff);
+  display: flex; flex-direction: column;
+  animation: otSlideIn .18s ease;
+  overflow: hidden;
+  box-shadow: -4px 0 16px rgba(0,0,0,0.08);
+}
+.propSidebarHeader {
+  display: flex; align-items: center; gap: 8px;
+  padding: 14px 16px; flex-shrink: 0;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+}
+.propSidebarTitle {
+  font-size: 14px; font-weight: 600; color: var(--ws-text, #24292f);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.propSidebarCloseBtn {
+  padding: 4px; border: none; background: transparent;
+  color: var(--ws-text-tertiary, #8b949e); cursor: pointer; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.propSidebarCloseBtn:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.06)); }
+.propSidebarDeleteBtn {
+  padding: 4px; border: none; background: transparent; cursor: pointer; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.propSidebarDeleteBtn:hover { background: rgba(207,34,46,0.08); }
+
+.propSidebarBody {
+  flex: 1; overflow-y: auto; padding: 16px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.propSidebarField { display: flex; flex-direction: column; gap: 4px; }
+.propSidebarLabel {
+  font-size: 12px; font-weight: 600; color: var(--ws-text-secondary, #57606a);
+}
+.propSidebarInput {
+  padding: 7px 10px; border: 1px solid var(--ws-border, rgba(0,0,0,0.12));
+  border-radius: 6px; font-size: 13px; font-family: inherit;
+  color: var(--ws-text, #24292f); background: var(--ws-bg-elevated, #fff);
+  outline: none; transition: border-color 0.15s;
+}
+.propSidebarInput:focus { border-color: #2d72d2; box-shadow: 0 0 0 2px rgba(45,114,210,0.15); }
+.propSidebarReadonly {
+  padding: 7px 10px; border: 1px solid transparent;
+  border-radius: 6px; font-size: 12px;
+  font-family: 'SF Mono','Menlo','Consolas',monospace;
+  color: var(--ws-text-tertiary, #8b949e);
+  background: var(--ws-bg-subtle, #f6f8fa);
+}
+.propSidebarSelectWrap {
+  display: flex; align-items: center; gap: 6px;
+  padding: 0 0 0 10px;
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.12));
+  border-radius: 6px; background: var(--ws-bg-elevated, #fff);
+}
+.propSidebarSelect {
+  flex: 1; padding: 7px 6px; border: none; outline: none;
+  font-size: 13px; font-family: inherit;
+  color: var(--ws-text, #24292f); background: transparent;
+  cursor: pointer; appearance: auto;
+}
+/* ── Custom type dropdown ── */
+.propSidebarTypeBtn {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 7px 10px; border: 1px solid var(--ws-border, rgba(0,0,0,0.12));
+  border-radius: 6px; background: var(--ws-bg-elevated, #fff);
+  font-size: 13px; font-family: inherit; cursor: pointer;
+  color: var(--ws-text, #24292f); transition: border-color 0.15s;
+}
+.propSidebarTypeBtn:hover { border-color: var(--ws-border-strong, rgba(0,0,0,0.25)); }
+.propSidebarTypeBtn:focus { border-color: #2d72d2; box-shadow: 0 0 0 2px rgba(45,114,210,0.15); outline: none; }
+
+.propSidebarTypeDropdown {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0;
+  z-index: 200; max-height: 280px; overflow-y: auto;
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.12));
+  border-radius: 8px; padding: 4px;
+  background: var(--ws-bg-elevated, #fff);
+  box-shadow: 0 6px 20px var(--ws-shadow-heavy, rgba(0,0,0,0.12));
+}
+.propSidebarTypeGroup {
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--ws-text-tertiary, #8b949e); padding: 8px 8px 3px;
+}
+.propSidebarTypeOption {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 6px 8px; border: none; border-radius: 5px;
+  background: transparent; font-size: 13px; font-family: inherit;
+  color: var(--ws-text, #24292f); cursor: pointer; text-align: left;
+}
+.propSidebarTypeOption:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.04)); }
+.propSidebarTypeOptionActive { background: rgba(45,114,210,0.08); font-weight: 600; }
+.propSidebarTypeOptionActive:hover { background: rgba(45,114,210,0.12); }
+.propSidebarTypeOptionDisabled {
+  opacity: 0.35; cursor: not-allowed;
+}
+.propSidebarTypeOptionDisabled:hover { background: transparent; }
+
+.propSidebarDivider {
+  height: 1px; background: var(--ws-border, rgba(0,0,0,0.06));
+  margin: 2px 0;
+}
+.propSidebarSectionTitle {
+  font-size: 13px; font-weight: 700; color: var(--ws-text, #24292f);
+}
+.propSidebarToggleRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 4px 0;
+}
+.propSidebarToggleLabel { font-size: 13px; color: var(--ws-text, #24292f); }
+.propSidebarToggleHint {
+  font-size: 11px; color: var(--ws-text-tertiary, #8b949e);
+  display: flex; align-items: center; gap: 4px; margin-top: 1px;
+}
+.propSidebarToggle {
+  width: 36px; height: 20px; border-radius: 10px; border: none;
+  background: var(--ws-border, rgba(0,0,0,0.15));
+  cursor: pointer; position: relative; flex-shrink: 0;
+  transition: background 0.2s; padding: 0;
+}
+.propSidebarToggleOn { background: #2d72d2; }
+.propSidebarToggleThumb {
+  width: 16px; height: 16px; border-radius: 50%; background: #fff;
+  position: absolute; top: 2px; left: 2px;
+  transition: left 0.2s;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+}
+.propSidebarToggleOn .propSidebarToggleThumb { left: 18px; }
+
+.propSidebarFooter {
+  padding: 12px 16px; flex-shrink: 0;
+  border-top: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+}
+.propSidebarSaveBtn {
+  width: 100%; padding: 8px; border: none; border-radius: 6px;
+  background: #2d72d2; color: #fff; font-size: 13px; font-weight: 600;
+  font-family: inherit; cursor: pointer;
+}
+.propSidebarSaveBtn:hover { background: #265eb5; }
+.propSidebarSaveBtn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* ── PK picker popover (portal) ── */
+.pkPickerPopover {
+  position: fixed; z-index: 9999;
+  background: var(--ws-bg-elevated, #fff);
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.08));
+  border-radius: 8px;
+  box-shadow: 0 8px 32px var(--ws-shadow, rgba(0,0,0,0.12)), 0 2px 8px var(--ws-shadow-light, rgba(0,0,0,0.06));
+  overflow: hidden; display: flex; flex-direction: row;
+  animation: pkPickerIn 0.12s ease;
+  width: 440px; max-height: 320px;
+}
+@keyframes pkPickerIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.pkPickerList {
+  flex: 1; min-width: 0; display: flex; flex-direction: column;
+}
+.pkPickerSearch {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px; border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  flex-shrink: 0;
+}
+.pkPickerSearchInput {
+  flex: 1; border: none; background: none; outline: none;
+  color: var(--ws-text, #24292f); font-size: 13px; font-family: inherit; min-width: 0;
+}
+.pkPickerSearchInput::placeholder { color: var(--ws-text-quaternary, #d0d7de); }
+.pkPickerItems { flex: 1; overflow-y: auto; padding: 4px 0; }
+.pkPickerItem {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 14px; cursor: pointer; font-size: 13px;
+  color: var(--ws-text, #24292f); transition: background 0.08s;
+}
+.pkPickerItem:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.04)); }
+.pkPickerItemSelected { background: rgba(45,114,210,0.06); }
+.pkPickerItemSelected:hover { background: rgba(45,114,210,0.1); }
+.pkPickerItemDisabled { opacity: 0.35; cursor: not-allowed !important; }
+.pkPickerItemDisabled:hover { background: transparent; }
+.pkPickerDetail {
+  width: 200px; flex-shrink: 0;
+  border-left: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  padding: 14px; background: var(--ws-bg-subtle, #fafbfc);
+  display: flex; flex-direction: column; gap: 10px;
+  overflow-y: auto; max-height: 320px;
+}
+.pkPickerDetailLabel {
+  font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--ws-text-tertiary, #8b949e); margin-bottom: 2px;
+}
+/* Dark tooltip for disabled items */
+.pkPickerTooltip {
+  position: fixed; z-index: 10001;
+  transform: translateX(-50%);
+  max-width: 280px; padding: 7px 12px; border-radius: 6px;
+  background: var(--ws-tooltip-bg, #1c2127);
+  color: var(--ws-tooltip-text, #f5f8fa);
+  font-size: 12px; font-weight: 500; line-height: 1.4;
+  white-space: normal; pointer-events: none;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.28);
+  animation: pkTooltipIn 0.1s ease;
+}
+.pkPickerTooltipArrow {
+  position: absolute; top: -5px; left: 50%; transform: translateX(-50%);
+  width: 0; height: 0;
+  border-left: 5px solid transparent; border-right: 5px solid transparent;
+  border-bottom: 5px solid var(--ws-tooltip-bg, #1c2127);
 }

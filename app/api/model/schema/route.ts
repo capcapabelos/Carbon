@@ -219,7 +219,7 @@ export async function GET(request: NextRequest) {
       if (dataset.schema && Array.isArray(dataset.schema)) {
         const columns = dataset.schema.map((cd: any) => ({
           name: cd.name,
-          type: cd.type || 'text',
+          type: cd.type ? normalizeDbType(cd.type) : 'String',
           nullable: true,
           sampleValues: [],
         }));
@@ -318,10 +318,10 @@ async function buildResponse(
 
     let type = inferType(nonNull);
 
-    // Override with dataset schema metadata if available
+    // Override with dataset schema metadata if available (normalized)
     if (dataset.schema && Array.isArray(dataset.schema)) {
       const colDef = dataset.schema.find((cd: any) => cd.name === key);
-      if (colDef?.type) type = colDef.type;
+      if (colDef?.type) type = normalizeDbType(colDef.type);
     }
 
     return {
@@ -378,28 +378,9 @@ async function buildResponse(
 }
 
 // ─────────────────────────────────────────────────────────────────
-// Type inference
+// Type normalization & inference — delegated to global type system
 // ─────────────────────────────────────────────────────────────────
-
-function inferType(values: any[]): string {
-  if (values.length === 0) return 'text';
-
-  const types = values.map(v => {
-    if (typeof v === 'number') return 'number';
-    if (typeof v === 'boolean') return 'boolean';
-    if (typeof v === 'string') {
-      if (/^\d{4}-\d{2}-\d{2}/.test(v)) return 'date';
-      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return 'email';
-      if (/^https?:\/\//.test(v)) return 'url';
-      if (/^-?\d+(\.\d+)?$/.test(v) && v.length < 15) return 'number';
-      return 'text';
-    }
-    if (Array.isArray(v)) return 'array';
-    if (typeof v === 'object') return 'object';
-    return 'text';
-  });
-
-  const freq: Record<string, number> = {};
-  for (const t of types) freq[t] = (freq[t] || 0) + 1;
-  return Object.entries(freq).sort((a, b) => b[1] - a[1])[0][0];
-}
+import {
+  normalizeDbType,
+  inferType,
+} from '@/lib/types/base-types';

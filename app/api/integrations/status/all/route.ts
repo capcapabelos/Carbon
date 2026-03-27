@@ -27,13 +27,6 @@ const OAUTH_SERVICES = [
   'shopify',
   'calendar',
   'outlook',
-  'meta',
-  'gmail',
-  'drive',
-  'notion',
-  'slack',
-  // OAuth2 redirect
-  'box',
   'salesforce',
   'quickbooks',
 ];
@@ -47,10 +40,8 @@ const CREDENTIAL_SERVICES = [
   'sqlserver',
   'dynamodb',
   // API Token
-  'cloudflare',
   'hubspot',
-  'figma',
-  // 🆕 v3.1: Microsoft Excel + Azure
+  // Microsoft Excel + Azure
   'excel',
   'azure',
 ];
@@ -100,14 +91,10 @@ export async function GET(request: Request) {
     // 1. FETCH OAUTH SERVICES from api_connections
     // ================================================================
     
-    const DB_TO_API_MAP: Record<string, string> = {
-      'facebook': 'meta',
-    };
-    
-    const API_TO_DB_MAP: Record<string, string> = {
-      'meta': 'facebook',
-    };
-    
+    const DB_TO_API_MAP: Record<string, string> = {};
+
+    const API_TO_DB_MAP: Record<string, string> = {};
+
     const dbServiceTypes = OAUTH_SERVICES.map(s => API_TO_DB_MAP[s] || s);
     
     const { data: oauthConnections, error: oauthError } = await supabase

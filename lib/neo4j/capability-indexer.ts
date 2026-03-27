@@ -67,22 +67,18 @@ interface ParsedNode {
 // Node name → domain override (when codex/credentials aren't enough)
 const DOMAIN_MAP: Record<string, string> = {
   // Communication
-  gmail: 'Communication', gmailTrigger: 'Communication',
-  slack: 'Communication', slackTrigger: 'Communication',
   telegram: 'Communication', telegramTrigger: 'Communication',
   whatsapp: 'Communication', whatsappTrigger: 'Communication',
   discord: 'Communication',
   microsoftTeams: 'Communication', microsoftTeamsTrigger: 'Communication',
   microsoftOutlook: 'Communication', microsoftOutlookTrigger: 'Communication',
   mailchimp: 'Communication', mailchimpTrigger: 'Communication',
-  facebookGraphApi: 'Communication', facebookTrigger: 'Communication',
 
   // DataStore
   postgres: 'DataStore', postgresTrigger: 'DataStore',
   awsDynamoDb: 'DataStore',
   supabase: 'DataStore',
   airtable: 'DataStore', airtableTrigger: 'DataStore',
-  notion: 'DataStore', notionTrigger: 'DataStore',
   googleSheets: 'DataStore', googleSheetsTrigger: 'DataStore',
   microsoftExcel: 'DataStore',
   mySql: 'DataStore',
@@ -96,11 +92,9 @@ const DOMAIN_MAP: Record<string, string> = {
 
   // Storage / Files
   dropbox: 'FileStorage',
-  box: 'FileStorage', boxTrigger: 'FileStorage',
   microsoftOneDrive: 'FileStorage', microsoftOneDriveTrigger: 'FileStorage',
   microsoftSharePoint: 'FileStorage',
   azureStorage: 'FileStorage',
-  cloudflare: 'FileStorage',
   googleCalendar: 'Communication',
 
   // Dev / Git
@@ -108,7 +102,6 @@ const DOMAIN_MAP: Record<string, string> = {
   npm: 'DevOps',
   jira: 'DevOps', jiraTrigger: 'DevOps',
   linear: 'DevOps', linearTrigger: 'DevOps',
-  figmaTrigger: 'DevOps',
 
   // Commerce / CRM
   shopify: 'Commerce', shopifyTrigger: 'Commerce',

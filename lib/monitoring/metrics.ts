@@ -254,42 +254,12 @@ export const shopifyApiCallsTotal = new Counter({
 });
 
 /**
- * Counter: Slack API calls
- */
-export const slackApiCallsTotal = new Counter({
-  name: 'slack_api_calls_total',
-  help: 'Total number of Slack API calls',
-  labelNames: ['method', 'status'],
-  registers: [registry],
-});
-
-/**
- * Counter: Gmail API calls
- */
-export const gmailApiCallsTotal = new Counter({
-  name: 'gmail_api_calls_total',
-  help: 'Total number of Gmail API calls',
-  labelNames: ['method', 'status'],
-  registers: [registry],
-});
-
-/**
  * Counter: Outlook API calls
  */
 export const outlookApiCallsTotal = new Counter({
   name: 'outlook_api_calls_total',
   help: 'Total number of Outlook API calls',
   labelNames: ['method', 'status'],
-  registers: [registry],
-});
-
-/**
- * Counter: Meta API calls
- */
-export const metaApiCallsTotal = new Counter({
-  name: 'meta_api_calls_total',
-  help: 'Total number of Meta API calls',
-  labelNames: ['endpoint', 'status'],
   registers: [registry],
 });
 

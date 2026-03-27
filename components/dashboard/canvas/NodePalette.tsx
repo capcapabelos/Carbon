@@ -40,6 +40,8 @@ interface NodeData {
 
 interface NodePaletteProps {
   onAddNode: (nodeData: NodeData) => void;
+  /** Adds a manual trigger + an app action node connected to it */
+  onAddTriggerWithApp?: (triggerNode: NodeData, appNode: NodeData) => void;
   onAddWorkflow?: (workflowData: any) => void; // kept for API compat
   darkMode: boolean;
   /** When true, canvas is empty — only show triggers */
@@ -51,8 +53,9 @@ type CategoryId = 'triggers' | 'insuite' | 'apps' | 'core';
 type PaletteView =
   | { type: 'main' }
   | { type: 'category'; category: CategoryId }
-  | { type: 'app-detail'; app: AppGroup }
-  | { type: 'insuite-detail'; app: AppGroup };
+  | { type: 'app-detail'; app: AppGroup; fromAppTriggers?: boolean }
+  | { type: 'insuite-detail'; app: AppGroup }
+  | { type: 'app-triggers' };
 
 interface ExtractedAction {
   id: string;
@@ -375,7 +378,7 @@ function ServiceIcon({ nodeName, fallbackIcon, size = 24, className }: ServiceIc
 // MAIN COMPONENT
 // ============================================================================
 
-export default function NodePalette({ onAddNode, darkMode, isEmpty = false }: NodePaletteProps) {
+export default function NodePalette({ onAddNode, onAddTriggerWithApp, darkMode, isEmpty = false }: NodePaletteProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [currentView, setCurrentView] = useState<PaletteView>({ type: 'main' });
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(['actions', 'triggers']));
@@ -498,24 +501,44 @@ export default function NodePalette({ onAddNode, darkMode, isEmpty = false }: No
   }, []);
 
   const handleActionClick = useCallback((action: ExtractedAction, sourceNode: PaletteNode) => {
-    const nd = paletteNodeToNodeData(sourceNode, action.presetParams); nd.displayName = action.displayName; onAddNode(nd);
-  }, [onAddNode]);
+    const nd = paletteNodeToNodeData(sourceNode, action.presetParams);
+    nd.displayName = action.displayName;
+
+    // If we arrived from "An app event" flow and this is an action (not a trigger), pair with manual trigger
+    if (currentView.type === 'app-detail' && currentView.fromAppTriggers && !sourceNode.isTrigger && onAddTriggerWithApp) {
+      const manualTriggerPalette = coreTriggers.find(n => n.name.toLowerCase().includes('manualtrigger'));
+      if (manualTriggerPalette) {
+        onAddTriggerWithApp(paletteNodeToNodeData(manualTriggerPalette), nd);
+        return;
+      }
+    }
+    onAddNode(nd);
+  }, [onAddNode, onAddTriggerWithApp, currentView, coreTriggers]);
   const handleNodeClick = useCallback((node: PaletteNode) => { onAddNode(paletteNodeToNodeData(node)); }, [onAddNode]);
   const handleCategoryClick = useCallback((cat: CategoryId) => { setSearchTerm(''); setCurrentView({ type: 'category', category: cat }); }, []);
   const handleAppClick = useCallback((app: AppGroup) => { setSearchTerm(''); setCurrentView({ type: 'app-detail', app }); }, []);
   const handleInSuiteClick = useCallback((app: AppGroup) => { setSearchTerm(''); setCurrentView({ type: 'insuite-detail', app }); }, []);
+  const handleAppTriggersClick = useCallback(() => { setSearchTerm(''); setCurrentView({ type: 'app-triggers' }); }, []);
+  const handleAppTriggerSelect = useCallback((app: AppGroup) => {
+    // Always navigate to app-detail so user can pick a specific action/trigger
+    setSearchTerm('');
+    setCurrentView({ type: 'app-detail', app, fromAppTriggers: true });
+  }, []);
+
   const handleBackClick = useCallback(() => {
     setSearchTerm('');
-    if (currentView.type === 'app-detail') setCurrentView({ type: 'category', category: 'apps' });
+    if (currentView.type === 'app-detail' && currentView.fromAppTriggers) setCurrentView({ type: 'app-triggers' });
+    else if (currentView.type === 'app-detail') setCurrentView({ type: 'category', category: 'apps' });
     else if (currentView.type === 'insuite-detail') setCurrentView({ type: 'category', category: 'insuite' });
+    else if (currentView.type === 'app-triggers') setCurrentView({ type: 'main' });
     else setCurrentView({ type: 'main' });
-  }, [currentView.type]);
+  }, [currentView]);
 
   const renderTriggerIcon = (node: PaletteNode) => {
     const n = node.name.toLowerCase();
     if (n.includes('webhook')) return <Webhook size={18} />;
     if (n.includes('schedule') || n.includes('cron')) return <Clock size={18} />;
-    if (n.includes('manual')) return <MousePointer size={18} />;
+    if (n.includes('manual')) return renderIconByName('build', 18, 'currentColor');
     return <Play size={18} />;
   };
 
@@ -533,6 +556,7 @@ export default function NodePalette({ onAddNode, darkMode, isEmpty = false }: No
   const headerTitle = useMemo(() => {
     if (currentView.type === 'category') return CATEGORIES.find(c => c.id === currentView.category)?.title || 'Nodes';
     if (currentView.type === 'app-detail' || currentView.type === 'insuite-detail') return currentView.app.displayName;
+    if (currentView.type === 'app-triggers') return 'An app event';
     return isEmpty ? 'What triggers this workflow?' : 'What happens next?';
   }, [currentView, CATEGORIES, isEmpty]);
 
@@ -543,11 +567,13 @@ export default function NodePalette({ onAddNode, darkMode, isEmpty = false }: No
     }
     if (currentView.type === 'insuite-detail') return <InSuiteIcon nodeName={currentView.app.name} size={24} />;
     if (currentView.type === 'app-detail') return <ServiceIcon nodeName={currentView.app.name} size={24} />;
+    if (currentView.type === 'app-triggers') return renderIconByName('feed', 20, 'currentColor');
     return null;
   }, [currentView, CATEGORIES]);
 
   const searchPlaceholder = useMemo(() => {
     if (currentView.type === 'app-detail' || currentView.type === 'insuite-detail') return `Search ${currentView.app.displayName} Actions...`;
+    if (currentView.type === 'app-triggers') return 'Search apps...';
     if (currentView.type === 'category') {
       const cat = CATEGORIES.find(c => c.id === currentView.category);
       return `Search ${cat?.title || 'nodes'}...`;
@@ -586,7 +612,7 @@ export default function NodePalette({ onAddNode, darkMode, isEmpty = false }: No
       {
         currentView.type === 'main' ? (
           isEmpty ? (
-            /* Empty canvas: show triggers directly */
+            /* Empty canvas: show triggers directly + "Trigger in app" option */
             <div className={styles.nodeList}>
               <div className={styles.sectionContent}>
                 {filteredCoreTriggers.map((node) => (
@@ -599,10 +625,29 @@ export default function NodePalette({ onAddNode, darkMode, isEmpty = false }: No
                     <ChevronRight size={14} className={styles.appItemArrow} />
                   </div>
                 ))}
-                {filteredCoreTriggers.length === 0 && (
+                {filteredCoreTriggers.length === 0 && !searchTerm.trim() && (
                   <div className={styles.emptyState}><Search size={32} /><p>No triggers found</p></div>
                 )}
               </div>
+
+              {/* Divider + Trigger in app */}
+              {(!searchTerm.trim() || appGroups.some(a => a.displayName.toLowerCase().includes(searchTerm.toLowerCase()))) && (
+                <>
+                  <div className={styles.appTriggerDivider}>
+                    <span className={styles.appTriggerDividerLine} />
+                  </div>
+                  <div className={styles.sectionContent}>
+                    <div className={styles.nodeItem} onClick={handleAppTriggersClick}>
+                      <div className={styles.nodeItemIcon}>{renderIconByName('feed', 18, 'currentColor')}</div>
+                      <div className={styles.nodeItemContent}>
+                        <div className={styles.nodeItemName}>An app event</div>
+                        <div className={styles.nodeItemDescription}>Start from a third-party app event</div>
+                      </div>
+                      <ChevronRight size={14} className={styles.appItemArrow} />
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             /* Normal: category cards */
@@ -760,6 +805,33 @@ export default function NodePalette({ onAddNode, darkMode, isEmpty = false }: No
               <div className={styles.emptyState}><Search size={32} /><p>No actions found</p>
                 <span className={styles.emptyHint}>Try a different search term</span></div>
             )}
+          </div>
+
+        ) : currentView.type === 'app-triggers' ? (
+          /* ── APP TRIGGERS: All third-party apps for trigger selection ── */
+          <div className={styles.nodeList}>
+            <p className={styles.appTriggersHint}>
+              Pick an app to start your workflow. Apps with triggers will let you choose an event;
+              others will be added with a manual trigger.
+            </p>
+            <div className={styles.appList}>
+              {filteredAppGroups.map((app) => (
+                <div key={app.name} className={styles.appItem} onClick={() => handleAppTriggerSelect(app)}>
+                  <div className={styles.appItemIcon}><ServiceIcon nodeName={app.name} size={22} /></div>
+                  <div className={styles.appItemContent}>
+                    <div className={styles.appItemName}>{app.displayName}</div>
+                    {app.triggerNodes.length > 0
+                      ? <span className={styles.appTriggerBadge}><Zap size={10} /> {app.totalTriggers} trigger{app.totalTriggers !== 1 ? 's' : ''}</span>
+                      : <span className={styles.appManualBadge}><MousePointer size={10} /> Manual trigger</span>
+                    }
+                  </div>
+                  <ChevronRight size={16} className={styles.appItemArrow} />
+                </div>
+              ))}
+              {filteredAppGroups.length === 0 && (
+                <div className={styles.emptyState}><Search size={32} /><p>No apps found</p></div>
+              )}
+            </div>
           </div>
         ) : null
       }

@@ -111,14 +111,8 @@ const SERVICE_PREFIXES: Record<string, string> = {
     'googlesheets': 'googlesheets',
     'googlesheetstrigger': 'googlesheets',
     'googlecalendar': 'googlecalendar',
-    'gmail': 'gmail',
     'youtube': 'youtube',
-    'facebookleadads': 'facebook',
-    'facebookgraph': 'facebook',
-    'facebook': 'facebook',
     'dropbox': 'dropbox',
-    'slack': 'slack',
-    'notion': 'notion',
     'airtable': 'airtable',
     'telegram': 'telegram',
     'whatsapptrigger': 'whatsapp',
@@ -145,9 +139,6 @@ const SERVICE_PREFIXES: Record<string, string> = {
     'hubspot': 'hubspot',
     'salesforce': 'salesforce',
     'quickbooks': 'quickbooks',
-    'box': 'box',
-    'cloudflare': 'cloudflare',
-    'figma': 'figma',
     // 🔥 v16.0: S3
     's3': 's3',
 };
@@ -196,7 +187,6 @@ export function inferAuthType(credentialName: string): string {
     if (name.includes('salesforcejwt')) return 'jwt';
     if (name.includes('hubspotapptoken')) return 'appToken';
     if (name.includes('hubspotdeveloper')) return 'apiKey';
-    if (name.includes('cloudflareapikey')) return 'apiKey';
     if (name.includes('developertoken')) return 'developerToken';
     // 🔥 v16.0: HTTP Request auth types
     if (name === 'httpbearerauth') return 'bearer';

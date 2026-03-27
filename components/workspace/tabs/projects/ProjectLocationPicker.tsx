@@ -17,6 +17,7 @@
 
 import React, { useState, useCallback, useEffect } from 'react';
 import styles from './projects.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 // ============================================================================
 // TYPES
@@ -245,10 +246,7 @@ export default function ProjectLocationPicker({
                   onDoubleClick={() => handleOpenProject(p)}
                   onClick={() => { handleOpenProject(p); }}
                 >
-                  <svg className={`${styles.locPickerItemIcon} ${styles.locPickerItemProjectIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
-                    <rect x="3" y="3" width="12" height="12" rx="2" />
-                    <path d="M3 7h12" />
-                  </svg>
+                  <span className={styles.locPickerItemIcon}>{renderIconByName('projects', 18, '#E8A838')}</span>
                   <div className={styles.locPickerItemInfo}>
                     <div className={styles.locPickerItemName}>{p.name}</div>
                     {p.description && <div className={styles.locPickerItemDesc}>{p.description}</div>}
@@ -273,9 +271,7 @@ export default function ProjectLocationPicker({
                   onClick={() => setSelectedItemId(selectedItemId === f.id ? null : f.id)}
                   onDoubleClick={() => handleOpenFolder(f)}
                 >
-                  <svg className={`${styles.locPickerItemIcon} ${styles.locPickerItemFolderIcon}`} viewBox="0 0 18 18" fill="currentColor">
-                    <path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
-                  </svg>
+                  <span className={styles.locPickerItemIcon}>{renderIconByName('folder-open', 18, '#E8A838')}</span>
                   <div className={styles.locPickerItemInfo}>
                     <div className={styles.locPickerItemName}>{f.name}</div>
                   </div>

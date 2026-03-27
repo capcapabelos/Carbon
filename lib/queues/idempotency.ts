@@ -2,8 +2,7 @@
 /**
  * Idempotency utilities for webhook AND polling processing - OPTIMIZED FOR UPSTASH
  * 
- * v2.2: Added Drive + Notion idempotency generators for OAuth content services
- * v2.1: Added Cloud API services (Cloudflare, HubSpot, Figma)
+ * v2.1: Added Cloud API services (HubSpot)
  * v2.0: Added polling workers (databases, storage)
  */
 
@@ -16,19 +15,16 @@ const IDEMPOTENCY_PREFIX = 'idempotency:';
 
 /**
  * All supported integration types
- * v2.2: Added 'drive'
  */
-export type IntegrationIdempotencyType = 
+export type IntegrationIdempotencyType =
   // Webhooks
-  | 'shopify' | 'slack' | 'gmail' | 'outlook' | 'meta'
+  | 'shopify' | 'outlook'
   // Polling - Databases
   | 'oracle' | 'mysql' | 'postgresql' | 'supabase' | 'sqlserver' | 'dynamodb' | 'mongodb' | 'redis'
   // Polling - Storage
-  | 'box' | 'dropbox' | 'onedrive' | 's3'
+  | 'dropbox' | 'onedrive' | 's3'
   // Cloud API Services
-  | 'cloudflare' | 'hubspot' | 'figma'
-  // OAuth Content Services (v2.2)
-  | 'notion' | 'drive'
+  | 'hubspot'
   // Polling - Other
   | 'airtable' | 'github' | 'jira';
 
@@ -123,19 +119,8 @@ export const checkAndMarkProcessed = async (
 export const generateShopifyIdempotencyKey = (topic: string, shopDomain: string, webhookId: string | number, timestamp?: string): string =>
   generateIdempotencyKey('shopify', topic, String(webhookId), { shopDomain, timestamp });
 
-export const generateSlackIdempotencyKey = (eventType: string, eventId: string, teamId: string, eventTimestamp?: string): string =>
-  generateIdempotencyKey('slack', eventType, eventId, { teamId, eventTimestamp });
-
-export const generateGmailIdempotencyKey = (emailAddress: string, historyId: string, messageId?: string, timestamp?: string): string => {
-  const eventType = messageId ? 'message' : 'history';
-  return generateIdempotencyKey('gmail', eventType, messageId || historyId, { emailAddress, historyId, timestamp });
-};
-
 export const generateOutlookIdempotencyKey = (userId: string, resourceId: string, changeType: string, timestamp?: string): string =>
   generateIdempotencyKey('outlook', changeType, resourceId, { userId, timestamp });
-
-export const generateMetaIdempotencyKey = (pageId: string, eventType: string, eventId: string, timestamp?: string): string =>
-  generateIdempotencyKey('meta', eventType, eventId || `${timestamp || Date.now()}`, { pageId, timestamp });
 
 // ============================================================================
 // DATABASE POLLING IDEMPOTENCY GENERATORS (unchanged)
@@ -162,12 +147,9 @@ export const generateDynamoDBIdempotencyKey = (connectionId: string, tableName: 
 // ============================================================================
 
 export const generateStoragePollingIdempotencyKey = (
-  storageType: 'box' | 'dropbox' | 'onedrive' | 's3',
+  storageType: 'dropbox' | 'onedrive' | 's3',
   connectionId: string, fileId: string, modifiedAt?: string
 ): string => generateIdempotencyKey(storageType, 'file', fileId, { connectionId, modifiedAt });
-
-export const generateBoxIdempotencyKey = (connectionId: string, fileId: string, modifiedAt?: string) =>
-  generateStoragePollingIdempotencyKey('box', connectionId, fileId, modifiedAt);
 
 // ============================================================================
 // CLOUD API SERVICE IDEMPOTENCY GENERATORS (v2.1)
@@ -175,39 +157,8 @@ export const generateBoxIdempotencyKey = (connectionId: string, fileId: string, 
 
 export const CLOUD_API_IDEMPOTENCY_TTL = 60 * 60; // 1 hour
 
-export const generateCloudflareIdempotencyKey = (credentialId: string, resourceKey: string, jobType: string, syncTimestamp?: string) =>
-  generateIdempotencyKey('cloudflare', `${jobType}:${resourceKey}`, credentialId, { syncTimestamp });
 export const generateHubSpotIdempotencyKey = (credentialId: string, resourceKey: string, jobType: string, syncTimestamp?: string) =>
   generateIdempotencyKey('hubspot', `${jobType}:${resourceKey}`, credentialId, { syncTimestamp });
-export const generateFigmaIdempotencyKey = (credentialId: string, resourceKey: string, jobType: string, syncTimestamp?: string) =>
-  generateIdempotencyKey('figma', `${jobType}:${resourceKey}`, credentialId, { syncTimestamp });
-
-// ============================================================================
-// OAUTH CONTENT SERVICE IDEMPOTENCY GENERATORS (v2.2)
-// ============================================================================
-
-/**
- * TTL for OAuth content services: 2 hours.
- * Longer than cloud API (1hr) because content changes less frequently,
- * but shorter than default (24hr) because incremental syncs happen often.
- */
-export const OAUTH_CONTENT_IDEMPOTENCY_TTL = 2 * 60 * 60;
-
-/**
- * Generate idempotency key for Notion page extraction.
- * Keyed on userId + pageId + lastEditedTime so re-extraction only happens on actual changes.
- */
-export const generateNotionIdempotencyKey = (
-  userId: string, pageId: string, jobType: string, lastEditedTime?: string
-): string => generateIdempotencyKey('notion', `${jobType}:page`, pageId, { userId, lastEditedTime });
-
-/**
- * Generate idempotency key for Drive file extraction.
- * Keyed on userId + fileId + modifiedTime so re-extraction only happens on actual changes.
- */
-export const generateDriveIdempotencyKey = (
-  userId: string, fileId: string, jobType: string, modifiedTime?: string
-): string => generateIdempotencyKey('drive', `${jobType}:file`, fileId, { userId, modifiedTime });
 
 // ============================================================================
 // BATCH OPERATIONS (unchanged)

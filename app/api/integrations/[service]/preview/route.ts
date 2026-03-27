@@ -495,67 +495,7 @@ function generateCosmosAuthToken(
 // OAUTH SERVICE PREVIEWS — fetch content from live API
 // ============================================================================
 
-const OAUTH_SERVICES = new Set(['notion', 'box', 'drive', 'gmail', 'slack']);
-
-interface ContentPreviewResult {
-  previewType: 'content';
-  title: string;
-  content: string;
-  metadata: Record<string, any>;
-  error?: string;
-}
-
-async function previewNotionPage(
-  accessToken: string, pageId: string,
-  workspaceId?: string, workspaceName?: string,
-): Promise<ContentPreviewResult> {
-  try {
-    const { NotionAdapter } = await import('@/lib/workers/adapters/cloud/notion-adapter');
-    const adapter = new NotionAdapter();
-    await adapter.connect({ accessToken, workspaceId, workspaceName });
-    const extracted = await adapter.extractPageContent(pageId);
-    adapter.disconnect();
-
-    return {
-      previewType: 'content',
-      title: extracted.title || 'Untitled',
-      content: extracted.content || '',
-      metadata: {
-        wordCount: extracted.wordCount || 0,
-        lastEditedAt: extracted.metadata?.lastEditedAt,
-        url: extracted.metadata?.url,
-        blockCount: extracted.blockCount || 0,
-        subPages: extracted.subPages?.length || 0,
-        pageId: extracted.pageId,
-      },
-    };
-  } catch (err: any) {
-    return { previewType: 'content', title: 'Error', content: '', metadata: {}, error: err.message };
-  }
-}
-
-async function previewBoxFile(userId: string, fileId: string, fileType: string): Promise<ContentPreviewResult> {
-  try {
-    const resp = await fetch(
-      `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/integrations/box/folders?userId=${userId}&fileId=${fileId}`,
-    );
-    if (!resp.ok) throw new Error('Failed to fetch Box file info');
-    const data = await resp.json();
-
-    return {
-      previewType: 'content',
-      title: data.name || 'File',
-      content: data.description || '',
-      metadata: {
-        size: data.size, modifiedAt: data.modified_at,
-        createdAt: data.created_at, type: data.type,
-        extension: data.name?.split('.').pop(),
-      },
-    };
-  } catch (err: any) {
-    return { previewType: 'content', title: 'Error', content: '', metadata: {}, error: err.message };
-  }
-}
+// No OAuth services currently support live content preview
 
 // ============================================================================
 // GET — Live preview from remote source (databases + OAuth + cloud APIs)
@@ -569,50 +509,11 @@ export async function GET(
   const credentialId = request.nextUrl.searchParams.get('credentialId');
   const userId = request.nextUrl.searchParams.get('userId');
   const tableName = request.nextUrl.searchParams.get('table');
-  const resourceId = request.nextUrl.searchParams.get('resourceId');
-  const resourceType = request.nextUrl.searchParams.get('resourceType') || 'table';
   const schemaName = request.nextUrl.searchParams.get('schema') || 'public';
   const limit = Math.min(parseInt(request.nextUrl.searchParams.get('limit') || '100'), 500);
 
   if (!userId) {
     return NextResponse.json({ error: 'userId is required' }, { status: 400 });
-  }
-
-  // ── OAuth services: use api_connections ──
-  if (OAUTH_SERVICES.has(service)) {
-    const itemId = resourceId || tableName;
-    if (!itemId) {
-      return NextResponse.json({ error: 'resourceId or table required' }, { status: 400 });
-    }
-
-    if (service === 'notion') {
-      const { data: conn, error } = await supabaseAdmin
-        .from('api_connections')
-        .select('access_token, workspace_id, workspace_name')
-        .eq('user_id', userId)
-        .eq('service_type', 'notion')
-        .eq('connection_status', 'connected')
-        .single();
-
-      if (error || !conn?.access_token) {
-        return NextResponse.json({ error: 'Notion not connected' }, { status: 401 });
-      }
-
-      const result = await previewNotionPage(conn.access_token, itemId, conn.workspace_id, conn.workspace_name);
-      return NextResponse.json(result);
-    }
-
-    if (service === 'box') {
-      const result = await previewBoxFile(userId, itemId, resourceType);
-      return NextResponse.json(result);
-    }
-
-    return NextResponse.json({
-      previewType: 'content',
-      title: tableName || 'Resource',
-      content: '',
-      metadata: { note: 'Live preview not yet available for this source type.' },
-    });
   }
 
   // ── Credential services (databases + excel + azure): use user_credentials ──

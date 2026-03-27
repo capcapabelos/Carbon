@@ -11,7 +11,6 @@
  * v3.3: Hard delete — objects are physically deleted (was soft delete/archive)
  *   - DELETE now removes rows from objects table (fires PG trigger → twin sync)
  *   - object_links are cascade-deleted before objects
- *   - Population worker no longer finds archived ghosts
  *
  * v3.2: Two-path sync — hot path (instant Neo4j) + warm path (AI when threshold met)
  *   - POST: netSync.objectsChanged(userId, objectTypeId, count)
@@ -21,7 +20,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { generatePrimaryKey } from '@/lib/utils/primary-key';
-import { enqueueEnrichment } from '@/lib/workers/object-population-worker';
 import { netSync } from '@/lib/canvas/helper/sync-triggers';
 import { incrementalObjectUpsert } from '@/lib/canvas/helper/incremental-sync';
 
@@ -48,16 +46,24 @@ export async function GET(request: NextRequest) {
 
   try {
     if (objectId) {
+      // Use resolved view for single object — merges dataset_row.data + property_overrides
       const { data: obj, error } = await supabaseAdmin
-        .from('objects').select('*').eq('id', objectId).eq('user_id', userId).single();
-      if (error || !obj) return NextResponse.json({ error: 'Object not found' }, { status: 404 });
+        .from('objects_resolved').select('*').eq('id', objectId).eq('user_id', userId).single();
+      if (error || !obj) {
+        // Fallback to raw objects table if view fails
+        const { data: rawObj, error: rawErr } = await supabaseAdmin
+          .from('objects').select('*').eq('id', objectId).eq('user_id', userId).single();
+        if (rawErr || !rawObj) return NextResponse.json({ error: 'Object not found' }, { status: 404 });
+        return NextResponse.json({ object: rawObj });
+      }
       return NextResponse.json({ object: obj });
     }
 
     if (!objectTypeId && !search.trim()) return NextResponse.json({ error: 'objectTypeId or search required' }, { status: 400 });
 
+    // Use resolved view for list — merges dataset_row.data + property_overrides
     let query = supabaseAdmin
-      .from('objects').select('*', { count: 'exact' })
+      .from('objects_resolved').select('*', { count: 'exact' })
       .eq('user_id', userId)
       .neq('status', 'archived')
       .order('name', { ascending: true })
@@ -67,7 +73,15 @@ export async function GET(request: NextRequest) {
     if (search.trim()) query = query.ilike('name', `%${search.trim()}%`);
 
     const { data, error, count } = await query;
-    if (error) throw error;
+    if (error) {
+      // Fallback to raw table if view fails
+      let fallback = supabaseAdmin.from('objects').select('*', { count: 'exact' }).eq('user_id', userId).neq('status', 'archived').order('name', { ascending: true }).range(offset, offset + limit - 1);
+      if (objectTypeId) fallback = fallback.eq('object_type_id', objectTypeId);
+      if (search.trim()) fallback = fallback.ilike('name', `%${search.trim()}%`);
+      const { data: fbData, error: fbErr, count: fbCount } = await fallback;
+      if (fbErr) throw fbErr;
+      return NextResponse.json({ objects: fbData || [], total: fbCount || 0, page, limit, totalPages: Math.ceil((fbCount || 0) / limit) });
+    }
 
     return NextResponse.json({
       objects: data || [], total: count || 0, page, limit,
@@ -130,20 +144,7 @@ export async function POST(request: NextRequest) {
     if (created.length > 0) {
       await updateObjectCount(objectTypeId);
 
-      const hasRawProps = created.some((o: any) => {
-        const keys = Object.keys(o.properties || {});
-        return keys.length > 0 && keys.some(k => k.includes('_') || k === k.toLowerCase());
-      });
-      if (hasRawProps && body.createdBy !== 'manual-form') {
-        try {
-          await enqueueEnrichment({
-            jobType: 'enrich-properties', userId, objectTypeId,
-            objectIds: created.map((o: any) => o.id),
-          });
-        } catch (err) {
-          console.error('[Objects API] Failed to enqueue enrichment (batch):', err);
-        }
-      }
+      // Enrichment removed — properties come directly from dataset_rows via resolved view
 
       // ── v3.2: Hot + Warm sync with count ──
       await netSync.objectsChanged(userId, objectTypeId, created.length);
@@ -170,10 +171,11 @@ async function handleBulkCreate(body: any) {
   if (!resolvedDatasetId) return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
 
   const { data: objectType } = await supabaseAdmin
-    .from('object_types').select('name, color, icon').eq('id', objectTypeId).single();
+    .from('object_types').select('name, color, icon, primary_key_column, title_column').eq('id', objectTypeId).single();
 
+  // Read rows WITH their IDs so we can create references (new paradigm)
   const { data: rows, error: rowsErr } = await supabaseAdmin
-    .from('dataset_rows').select('data')
+    .from('dataset_rows').select('id, data')
     .eq('dataset_id', resolvedDatasetId)
     .order('created_at', { ascending: true })
     .limit(1000);
@@ -185,6 +187,13 @@ async function handleBulkCreate(body: any) {
   if (!rows || rows.length === 0) {
     return NextResponse.json({ error: 'Dataset has no rows' }, { status: 400 });
   }
+
+  // Ensure dataset is linked to object type (N:M)
+  await supabaseAdmin.from('object_type_datasets').upsert({
+    object_type_id: objectTypeId, dataset_id: resolvedDatasetId,
+    role: 'primary', dataset_name: rows[0]?.data?.[nameColumn] ? null : null,
+    priority: 0,
+  }, { onConflict: 'object_type_id,dataset_id' });
 
   // Create output folder in project_files if saveLocation provided
   let outputFolderId: string | null = null;
@@ -216,21 +225,26 @@ async function handleBulkCreate(body: any) {
     const finalName = name || findFallbackName(data, nameColumn) || '';
     if (!finalName) { skipped.push(`Row missing name`); continue; }
 
-    const primaryKey = generatePrimaryKey(finalName);
+    // PK: use primary_key_column value from dataset (uniqueness), fallback to slugified name
+    const pkCol = objectType?.primary_key_column;
+    let primaryKey: string;
+    if (pkCol && data[pkCol] != null) {
+      primaryKey = String(data[pkCol]).trim().substring(0, 200);
+    } else {
+      primaryKey = generatePrimaryKey(finalName);
+    }
     if (!primaryKey) { skipped.push(`Could not generate key for "${finalName}"`); continue; }
 
-    // Build properties: all columns except excluded ones
-    const properties: Record<string, any> = {};
-    for (const [key, val] of Object.entries(data)) {
-      if (!excludedSet.has(key)) properties[key] = val;
-    }
-
+    // New paradigm: object references the dataset row, properties come from the resolved view
     const { data: obj, error } = await supabaseAdmin
       .from('objects')
       .upsert({
         object_type_id: objectTypeId, user_id: userId,
-        name: finalName, primary_key: primaryKey,
-        properties, source_dataset_ids: [resolvedDatasetId],
+        name: finalName.substring(0, 200), primary_key: primaryKey.substring(0, 200),
+        dataset_row_id: row.id, // Reference to the source row
+        properties: {}, // Empty — resolved view merges dataset_row.data
+        property_overrides: {}, // No overrides yet
+        source_dataset_ids: [resolvedDatasetId],
         confidence: 1.0, status: 'active',
         created_by: createdBy || 'manual-bulk',
       }, { onConflict: 'object_type_id,user_id,primary_key' })
@@ -267,13 +281,6 @@ async function handleBulkCreate(body: any) {
 
   const createdIds = created.map((o: any) => o.id);
   if (createdIds.length > 0) {
-    try {
-      await enqueueEnrichment({ jobType: 'enrich-properties', userId, objectTypeId, objectIds: createdIds });
-      console.log(`[Objects API] Enqueued enrichment for ${createdIds.length} objects`);
-    } catch (err) {
-      console.error('[Objects API] Failed to enqueue enrichment:', err);
-    }
-
     // ── v3.2: Hot + Warm sync with bulk count ──
     await netSync.objectsChanged(userId, objectTypeId, createdIds.length);
   }

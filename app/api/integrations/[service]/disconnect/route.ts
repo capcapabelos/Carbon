@@ -10,33 +10,30 @@ const supabaseAdmin = createClient(
 
 // OAuth services → api_connections
 const OAUTH_SERVICES = [
-  'shopify', 'calendar', 'outlook', 'facebook', 'gmail', 'drive', 'notion', 'slack',
-  'box',
+  'shopify', 'calendar', 'outlook', 'facebook',
 ];
 
 // Credential services → user_credentials
 const CREDENTIAL_SERVICES = [
   'oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb', 'mongodb', 'redis', 'discord',
-  'cloudflare', 'hubspot', 'figma',
-  'excel', 'azure',  // 🆕
+  'hubspot',
+  'excel', 'azure',
 ];
 
 // Services that persist data_signals (polling workers, inline ingestion, OR cloud API workers)
 const SERVICES_WITH_DATA_SIGNALS = [
   // Database polling
   'oracle', 'postgresql', 'mysql', 'supabase', 'sqlserver',
-  // Storage
-  'box',
   // Cloud API services
-  'cloudflare', 'hubspot', 'figma',
-  // 🆕 Microsoft services
+  'hubspot',
+  // Microsoft services
   'excel', 'azure',
 ];
 
 const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];
 
 // Cloud API services use source_table like '{service}_*' and source_id like '{service}:{userId}:*'
-const CLOUD_API_SERVICES = new Set(['cloudflare', 'hubspot', 'figma', 'box', 'excel', 'azure']);
+const CLOUD_API_SERVICES = new Set(['hubspot', 'excel', 'azure']);
 
 /**
  * Deletes data_signals for a service/user.
@@ -105,21 +102,6 @@ async function cleanupDatasets(service: string, userId: string): Promise<number>
   }
 }
 
-/**
- * For Box: also clear the cached discovery/selection from api_connections.data
- */
-async function cleanupBoxMetadata(userId: string): Promise<void> {
-  try {
-    await supabaseAdmin
-      .from('api_connections')
-      .update({ data: null, connection_status: 'disconnected' })
-      .eq('user_id', userId)
-      .eq('service_type', 'box');
-  } catch {
-    // Non-critical
-  }
-}
-
 export async function DELETE(
   request: NextRequest,
   context: { params: Promise<{ service: string }> }
@@ -153,12 +135,7 @@ export async function DELETE(
     const isOAuth = OAUTH_SERVICES.includes(service);
     const tableName = isOAuth ? 'api_connections' : 'user_credentials';
 
-    // 1. Service-specific cleanup
-    if (service === 'box') {
-      await cleanupBoxMetadata(userId);
-    }
-
-    // 2. Delete credential/connection
+    // 1. Delete credential/connection
     const { error: deleteError } = await supabaseAdmin
       .from(tableName)
       .delete()

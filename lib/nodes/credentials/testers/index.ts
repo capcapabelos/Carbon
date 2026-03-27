@@ -11,20 +11,16 @@ import { gitlabTester } from './gitlab.tester';
 import { gitTester } from './git.tester';
 import { googleCalendarTester } from './googleCalendar.tester';
 import { dropboxTester } from './dropbox.tester';
-import { facebookTester } from './facebook.tester';
 import { googleSheetsTester } from './googleSheets.tester';
 import { telegramTester } from './telegram.tester';
 import { whatsappTester } from './whatsapp.tester';
 import { supabaseTester } from './supabase.tester';
 import { youtubeTester } from './youtube.tester';
-import { notionTester } from './notion.tester';
 import { airtableTester } from './airtable.tester';
-import { gmailTester } from './gmail.tester';
 import { shopifyTester } from './shopify.tester';
 import { kafkaTester } from './kafka.tester';
 import { oracleTester } from './oracle.tester';
 import { redisTester } from './redis.tester';
-import { slackTester } from './slack.tester';
 import { postgresTester } from './postgres.tester';
 import { jiraTester } from './jira.tester';
 import { linearTester } from './linear.tester';
@@ -53,13 +49,10 @@ import { n8nTester } from './n8n.tester';
 // MySQL & AWS testers v14
 import { mysqlTester } from './mysql.tester';
 import { awsTester } from './aws.tester';
-// 🆕 Box, Cloudflare, HubSpot, Salesforce, QuickBooks, Figma testers v15
-import { boxTester } from './box.tester';
-import { cloudflareTester } from './cloudflare.tester';
+// 🆕 HubSpot, Salesforce, QuickBooks testers v15
 import { hubspotTester } from './hubspot.tester';
 import { salesforceTester } from './salesforce.tester';
 import { quickbooksTester } from './quickbooks.tester';
-import { figmaTester } from './figma.tester';
 
 // ============================================================================
 // REGISTRY
@@ -72,20 +65,16 @@ const testers: CredentialTester[] = [
   gitTester,
   googleCalendarTester,
   dropboxTester,
-  facebookTester,
   googleSheetsTester,
   telegramTester,
   whatsappTester,
   supabaseTester,
   youtubeTester,
-  notionTester,
   airtableTester,
-  gmailTester,
   shopifyTester,
   kafkaTester,
   oracleTester,
   redisTester,
-  slackTester,
   postgresTester,
   jiraTester,
   linearTester,
@@ -114,13 +103,10 @@ const testers: CredentialTester[] = [
   // MySQL & AWS testers v14
   mysqlTester,
   awsTester,
-  // 🆕 Box, Cloudflare, HubSpot, Salesforce, QuickBooks, Figma testers v15
-  boxTester,
-  cloudflareTester,
+  // 🆕 HubSpot, Salesforce, QuickBooks testers v15
   hubspotTester,
   salesforceTester,
   quickbooksTester,
-  figmaTester,
 ];
 
 const testersByService: Map<string, CredentialTester> = new Map(
@@ -162,15 +148,6 @@ const serviceAliases: Record<string, string> = {
   'dropboxoauth2api': 'dropbox',
   'n8n-nodes-base.dropbox': 'dropbox',
   
-  // Facebook
-  'facebook': 'facebook',
-  'facebookgraphapi': 'facebook',
-  'facebookgraphappapi': 'facebook',
-  'facebookleadadsoauth2api': 'facebook',
-  'n8n-nodes-base.facebookgraphapi': 'facebook',
-  'n8n-nodes-base.facebooktrigger': 'facebook',
-  'fb': 'facebook',
-  
   // Google Sheets
   'googlesheets': 'googlesheets',
   'googlesheetsapi': 'googlesheets',
@@ -209,13 +186,6 @@ const serviceAliases: Record<string, string> = {
   'n8n-nodes-base.youtube': 'youtube',
   'yt': 'youtube',
   
-  // Notion
-  'notion': 'notion',
-  'notionapi': 'notion',
-  'notionoauth2api': 'notion',
-  'n8n-nodes-base.notion': 'notion',
-  'n8n-nodes-base.notiontrigger': 'notion',
-  
   // Airtable
   'airtable': 'airtable',
   'airtableapi': 'airtable',
@@ -223,13 +193,6 @@ const serviceAliases: Record<string, string> = {
   'airtableoauth2api': 'airtable',
   'n8n-nodes-base.airtable': 'airtable',
   'n8n-nodes-base.airtabletrigger': 'airtable',
-  
-  // Gmail
-  'gmail': 'gmail',
-  'gmailoauth2': 'gmail',
-  'gmailapi': 'gmail',
-  'n8n-nodes-base.gmail': 'gmail',
-  'n8n-nodes-base.gmailtrigger': 'gmail',
   
   // Shopify
   'shopify': 'shopify',
@@ -257,13 +220,6 @@ const serviceAliases: Record<string, string> = {
   'redisapi': 'redis',
   'n8n-nodes-base.redis': 'redis',
   'n8n-nodes-base.redistrigger': 'redis',
-  
-  // Slack
-  'slack': 'slack',
-  'slackapi': 'slack',
-  'slackoauth2api': 'slack',
-  'n8n-nodes-base.slack': 'slack',
-  'n8n-nodes-base.slacktrigger': 'slack',
   
   // Postgres
   'postgres': 'postgres',
@@ -487,22 +443,6 @@ const serviceAliases: Record<string, string> = {
   'awscomprehend': 'aws',
   'n8n-nodes-base.awscomprehend': 'aws',
   
-  // 🆕 Box
-  'box': 'box',
-  'boxapi': 'box',
-  'boxoauth2api': 'box',
-  'n8n-nodes-base.box': 'box',
-  'n8n-nodes-base.boxtrigger': 'box',
-  
-  // 🆕 Cloudflare
-  'cloudflare': 'cloudflare',
-  'cloudflareapi': 'cloudflare',
-  'cloudflareapikey': 'cloudflare',
-  'cloudflareapitoken': 'cloudflare',
-  'cloudflareapikeyapi': 'cloudflare',
-  'n8n-nodes-base.cloudflare': 'cloudflare',
-  'cf': 'cloudflare',
-  
   // 🆕 HubSpot
   'hubspot': 'hubspot',
   'hubspotapi': 'hubspot',
@@ -532,11 +472,6 @@ const serviceAliases: Record<string, string> = {
   'qb': 'quickbooks',
   'intuit': 'quickbooks',
   
-  // 🆕 Figma
-  'figma': 'figma',
-  'figmaapi': 'figma',
-  'figmaoauth2api': 'figma',
-  'n8n-nodes-base.figma': 'figma',
 };
 
 // ============================================================================
@@ -595,20 +530,16 @@ export { gitlabTester } from './gitlab.tester';
 export { gitTester } from './git.tester';
 export { googleCalendarTester } from './googleCalendar.tester';
 export { dropboxTester } from './dropbox.tester';
-export { facebookTester } from './facebook.tester';
 export { googleSheetsTester } from './googleSheets.tester';
 export { telegramTester } from './telegram.tester';
 export { whatsappTester } from './whatsapp.tester';
 export { supabaseTester } from './supabase.tester';
 export { youtubeTester } from './youtube.tester';
-export { notionTester } from './notion.tester';
 export { airtableTester } from './airtable.tester';
-export { gmailTester } from './gmail.tester';
 export { shopifyTester } from './shopify.tester';
 export { kafkaTester } from './kafka.tester';
 export { oracleTester } from './oracle.tester';
 export { redisTester } from './redis.tester';
-export { slackTester } from './slack.tester';
 export { postgresTester } from './postgres.tester';
 export { jiraTester } from './jira.tester';
 export { linearTester } from './linear.tester';
@@ -637,10 +568,7 @@ export { n8nTester } from './n8n.tester';
 // MySQL & AWS testers v14
 export { mysqlTester } from './mysql.tester';
 export { awsTester } from './aws.tester';
-// 🆕 Box, Cloudflare, HubSpot, Salesforce, QuickBooks, Figma testers v15
-export { boxTester } from './box.tester';
-export { cloudflareTester } from './cloudflare.tester';
+// 🆕 HubSpot, Salesforce, QuickBooks testers v15
 export { hubspotTester } from './hubspot.tester';
 export { salesforceTester } from './salesforce.tester';
 export { quickbooksTester } from './quickbooks.tester';
-export { figmaTester } from './figma.tester';

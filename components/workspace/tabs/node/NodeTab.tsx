@@ -16,6 +16,8 @@ import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { toast } from 'sonner';
 import styles from './node.module.css';
 import GraphEditor from './graph/GraphEditor';
+import SaveToProjectModal from './graph/SaveToProjectModal';
+import type { SaveResult } from './graph/SaveToProjectModal';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ─────────────────────────────────────────────────────────────────
@@ -77,15 +79,7 @@ function timeAgo(iso: string): string {
 // ─────────────────────────────────────────────────────────────────
 
 function GraphIcon() {
-  return (
-    <svg width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-      <circle cx="8" cy="18" r="3" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
-      <circle cx="18" cy="8" r="3" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
-      <circle cx="28" cy="18" r="3" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
-      <circle cx="18" cy="28" r="3" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
-      <path d="M11 16l5-6M25 16l-5-6M11 20l5 6M25 20l-5 6" stroke="#2d72d2" strokeWidth="1.2" />
-    </svg>
-  );
+  return <div style={{ width: 36, height: 36, borderRadius: 8, background: '#34d39918', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('layout', 22, '#34d399')}</div>;
 }
 
 function TemplateIcon() {
@@ -113,7 +107,7 @@ function SearchAroundIcon() {
 }
 
 function EmptyTableIcon() { return <svg className={styles.homeTableEmptyIcon} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"><rect x="6" y="8" width="36" height="32" rx="3" /><path d="M6 16h36" /><path d="M14 24h20M14 30h14M14 36h8" /></svg>; }
-function SmallGraphIcon() { return <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#2d72d2" strokeWidth="1.3" strokeLinecap="round"><circle cx="6" cy="10" r="2.5" fill="rgba(45,114,210,0.12)" /><circle cx="14" cy="5" r="2.5" fill="rgba(45,114,210,0.12)" /><circle cx="14" cy="15" r="2.5" fill="rgba(45,114,210,0.12)" /><path d="M8.3 8.8L11.7 6.2M8.3 11.2L11.7 13.8" /></svg>; }
+function SmallGraphIcon() { return <div style={{ width: 20, height: 20, borderRadius: 4, background: '#34d39914', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('layout', 14, '#34d399')}</div>; }
 
 // ─────────────────────────────────────────────────────────────────
 // COMPONENT
@@ -141,6 +135,8 @@ export default function NodeTab() {
   const [activeGraph, setActiveGraph] = useState<NodeGraph | null>(null);
   const [tempGraph, setTempGraph] = useState<{ id: string; name: string; graph_data: any; linkBuilderMode?: boolean; linkBuilderSourceNode?: any } | null>(null);
   const [savedFileId, setSavedFileId] = useState<string | null>(null);
+  const [showNewGraphModal, setShowNewGraphModal] = useState(false);
+  const [deepLinkBuilder, setDeepLinkBuilder] = useState<{ mode: boolean; sourceNode: any } | null>(null);
 
   const pendingGraphId = useRef<string | null>(
     hasDeepState ? null : (savedNav.current?.activeGraphId || null)
@@ -233,6 +229,7 @@ export default function NodeTab() {
           setActiveGraph(graph);
           setTempGraph(null);
           setSavedFileId(null);
+          if (ds.linkBuilderMode) { setDeepLinkBuilder({ mode: true, sourceNode: ds.linkBuilderSourceNode || null }); }
           setView('editor');
         } catch (err: any) {
           console.error('[NodeTab] Deep nav graphId failed:', err);
@@ -260,19 +257,26 @@ export default function NodeTab() {
   }, [currentView, userId]);
 
   // ── Handlers ──
-  const handleNewExploration = useCallback(async () => {
-    if (!userId) return;
-    try {
-      const name = `Node graph - ${new Date().toISOString().replace('T', ' ').substring(0, 19)}`;
-      const res = await fetch('/api/node/graphs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, name }) });
-      if (res.ok) { const data = await res.json(); setActiveGraph(data.graph); setTempGraph(null); setSavedFileId(null); setView('editor'); loadGraphs(); }
-    } catch { toast.error('Failed to create graph'); }
+  const handleNewExploration = useCallback(() => {
+    setShowNewGraphModal(true);
+  }, []);
+
+  const handleNewGraphSaved = useCallback((result: SaveResult) => {
+    setShowNewGraphModal(false);
+    const newGraph: NodeGraph = { id: result.graphId, user_id: userId || '', name: result.name, description: '', graph_data: { nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, is_template: false, is_favorite: false, is_promoted: false, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+    setActiveGraph(newGraph);
+    setTempGraph(null);
+    setSavedFileId(result.fileId);
+    setDeepLinkBuilder(null);
+    setView('editor');
+    loadGraphs();
   }, [userId, loadGraphs]);
 
   const handleOpenGraph = useCallback((graph: NodeGraph) => {
     setActiveGraph(graph);
     setTempGraph(null);
     setSavedFileId(null);
+    setDeepLinkBuilder(null);
     setView('editor');
     ws.trackRecent({
       key: `graph:${graph.id}`,
@@ -288,6 +292,7 @@ export default function NodeTab() {
     setActiveGraph(null);
     setTempGraph(null);
     setSavedFileId(null);
+    setDeepLinkBuilder(null);
     loadGraphs();
   }, [loadGraphs]);
 
@@ -368,8 +373,8 @@ export default function NodeTab() {
         onBack={handleEditorBack}
         onSave={handleGraphSaved}
         onMaterialize={(data) => { ws.navigateTo({ type: 'model', label: 'Model Manager', deepState: { materialize: data } }); }}
-        linkBuilderMode={tempGraph?.linkBuilderMode}
-        linkBuilderSourceNode={tempGraph?.linkBuilderSourceNode}
+        linkBuilderMode={tempGraph?.linkBuilderMode || deepLinkBuilder?.mode}
+        linkBuilderSourceNode={tempGraph?.linkBuilderSourceNode || deepLinkBuilder?.sourceNode}
         isTemporary={!!tempGraph}
         fileId={savedFileId}
       />
@@ -433,6 +438,15 @@ export default function NodeTab() {
           </div>
         </div>
       </div>
+      {showNewGraphModal && userId && (
+        <SaveToProjectModal
+          userId={userId}
+          defaultName={`Node graph - ${new Date().toISOString().replace('T', ' ').substring(0, 19)}`}
+          graphData={{ nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }}
+          onSaved={handleNewGraphSaved}
+          onClose={() => setShowNewGraphModal(false)}
+        />
+      )}
     </div>
   );
 }

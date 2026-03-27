@@ -2,15 +2,18 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import styles from './objecttype.module.css';
 import ObjectTypeOverview from './ObjectTypeOverview';
 import ObjectTypeProperties from './ObjectTypeProperties';
 import ObjectTypeDatasources from './ObjectTypeDatasources';
+import LinkTypesPanel from './LinkTypesPanel';
 import ObjectsList from './ObjectsList';
 import ObjectTypeMapView from '../objects/ObjectTypeMapView';
 import ObjectView from '../objects/ObjectView';
-import type { MaterializeData } from '@/components/workspace/tabs/modelmanager/objects/newobject/pending/MaterializePendingModal';
+
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
+import { renderIconByName } from './IconColorPicker';
 
 // ═══════════════════════════════════════════════════
 // TYPES
@@ -39,12 +42,16 @@ export interface PropertyData {
   id: string;
   column_name: string;
   display_name: string;
+  description?: string;
   data_type: string;
   raw_type?: string;
   role: string | null;
   enabled: boolean;
   searchable: boolean;
   sort_order: number;
+  source?: string;
+  source_dataset_id?: string;
+  source_column?: string;
 }
 
 export interface LinkTypeData {
@@ -56,7 +63,12 @@ export interface LinkTypeData {
   target_type_id: string;
   source_type_name?: string;
   target_type_name?: string;
+  source_type_color?: string;
+  target_type_color?: string;
+  source_type_icon?: string;
+  target_type_icon?: string;
   cardinality: string;
+  foreign_key_column?: string;
 }
 
 export interface ObjectData {
@@ -82,11 +94,11 @@ interface ObjectTypeViewProps {
   onBack: () => void;
   initialObjectId?: string;
   initialObjectName?: string;
-  materializeData?: MaterializeData | null;
-  onMaterializeHandled?: () => void;
+  onNavigateToObjectType?: (objectTypeId: string) => void;
+  onNavigateToLinkType?: (linkType: any) => void;
 }
 
-type TabId = 'overview' | 'objects' | 'map';
+type TabId = 'overview' | 'objects' | 'properties' | 'datasources' | 'map';
 
 // ═══════════════════════════════════════════════════
 // NET STATUS TYPES
@@ -98,7 +110,7 @@ type NetStatus = 'none' | 'pulling' | 'ready' | 'error' | 'stale';
 // COMPONENT
 // ═══════════════════════════════════════════════════
 
-export default function ObjectTypeView({ objectTypeId, userId, onBack, initialObjectId, initialObjectName, materializeData, onMaterializeHandled }: ObjectTypeViewProps) {
+export default function ObjectTypeView({ objectTypeId, userId, onBack, initialObjectId, initialObjectName, onNavigateToObjectType, onNavigateToLinkType }: ObjectTypeViewProps) {
   const { trackRecent } = useWorkspace();
   const [objectType, setObjectType] = useState<ObjectTypeData | null>(null);
   const [properties, setProperties] = useState<PropertyData[]>([]);
@@ -107,6 +119,8 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const [propSidebarOpen, setPropSidebarOpen] = useState(false);
+  const [schemaTooltip, setSchemaTooltip] = useState<{ top: number; left: number } | null>(null);
   const [selectedObject, setSelectedObject] = useState<{ id: string; name: string } | null>(
     initialObjectId && initialObjectName ? { id: initialObjectId, name: initialObjectName } : null
   );
@@ -127,12 +141,6 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   const [netPulling, setNetPulling] = useState(false);
   const [netGeneration, setNetGeneration] = useState(0);
 
-  useEffect(() => {
-    if (materializeData?.pendingLinkId) {
-      setActiveTab('objects');
-    }
-  }, [materializeData]);
-
   const hasGeoProperties = useMemo(() => {
     if (properties.length === 0) return false;
     const geoPatterns = ['geo_latitude', 'geo_longitude', 'latitude', 'longitude', 'lat', 'lng', 'lon', 'coordinates', 'coords', 'location'];
@@ -140,6 +148,11 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
       geoPatterns.some(pat => (p.column_name || '').toLowerCase().includes(pat))
     );
   }, [properties]);
+
+  // ── Schema warnings ──
+  const missingPK = !objectType?.primary_key_column;
+  const missingTitle = !objectType?.title_column;
+  const hasSchemaWarnings = missingPK || missingTitle;
 
   // ── Check net status for this object type ──
   const checkNetStatus = useCallback(async () => {
@@ -208,8 +221,8 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
     }
   }, [objectTypeId, userId]);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setLoading(true);
     setError(null);
     try {
       const [otRes, objRes] = await Promise.all([
@@ -225,6 +238,10 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
         ...l,
         source_type_name: l.source_type?.name || l.source_type_name || '',
         target_type_name: l.target_type?.name || l.target_type_name || '',
+        source_type_color: l.source_type?.color || l.source_type_color || '#2d72d2',
+        target_type_color: l.target_type?.color || l.target_type_color || '#2d72d2',
+        source_type_icon: l.source_type?.icon || l.source_type_icon || 'cube',
+        target_type_icon: l.target_type?.icon || l.target_type_icon || 'cube',
       })));
       if (objRes.ok) {
         const objData = await objRes.json();
@@ -238,7 +255,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
     }
   }, [objectTypeId, userId]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => { loadData(true); }, [loadData]);
   useEffect(() => { checkNetStatus(); }, [checkNetStatus]);
 
   const refreshObjectCount = useCallback(async () => {
@@ -261,7 +278,12 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId, id: objectTypeId, updates }),
       });
-      if (!res.ok) loadData(); // Revert on failure
+      if (!res.ok) {
+        loadData(); // Revert on failure
+      } else if (updates.primary_key_column !== undefined || updates.title_column !== undefined) {
+        // PK/title change triggers auto-sync — refresh counts
+        refreshObjectCount();
+      }
     } catch {
       loadData();
     }
@@ -346,143 +368,225 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
       <div className={styles.container}>
         <div className={styles.errorState}>
           <span className={styles.errorText}>{error || 'Object type not found'}</span>
-          <button className={styles.retryBtn} onClick={loadData}>Retry</button>
+          <button className={styles.retryBtn} onClick={() => loadData(true)}>Retry</button>
           <button className={styles.retryBtn} onClick={onBack}>Go back</button>
         </div>
       </div>
     );
   }
 
-  const tabs: { id: TabId; label: string; count?: number }[] = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'objects', label: 'Objects', count: objectCount },
-    ...(hasGeoProperties ? [{ id: 'map' as TabId, label: 'Map' }] : []),
+  // ── Sidebar nav items ──
+  const navItems: { id: TabId; label: string; count?: number; icon: React.ReactNode }[] = [
+    { id: 'overview', label: 'Overview', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg> },
+    { id: 'properties', label: 'Properties', count: properties.length, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></svg> },
+    { id: 'datasources', label: 'Datasources', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" /><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" /></svg> },
+    { id: 'objects', label: 'Objects', count: objectCount, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 00-3-3.87" /><path d="M16 3.13a4 4 0 010 7.75" /></svg> },
+    ...(hasGeoProperties ? [{ id: 'map' as TabId, label: 'Map', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="10" r="3" /><path d="M12 2a8 8 0 018 8c0 5.4-8 12-8 12S4 15.4 4 10a8 8 0 018-8z" /></svg> }] : []),
   ];
 
+  // ── When viewing a selected object, show object view full-screen ──
+  if (selectedObject && objectType) {
+    return (
+      <div className={styles.container}>
+        <div className={styles.topBar}>
+          <button className={styles.backBtn} onClick={onBack}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+            Model
+          </button>
+          <span className={styles.breadcrumb} style={{ cursor: 'pointer' }} onClick={() => setSelectedObject(null)}>
+            / {objectType.name}
+          </span>
+          <span className={styles.breadcrumb}>/ {selectedObject.name}</span>
+        </div>
+        <div style={{ flex: 1, overflow: 'hidden' }}>
+          <ObjectView
+            objectId={selectedObject.id}
+            objectName={selectedObject.name}
+            objectTypeName={objectType.name}
+            objectTypeIcon={objectType.icon}
+            objectTypeColor={objectType.color}
+            objectTypeId={objectType.id}
+            userId={userId}
+            onBack={() => setSelectedObject(null)}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // ── Main layout: sidebar + content ──
   return (
     <div className={styles.container}>
-      {selectedObject && objectType ? (
-        <>
-          <div className={styles.topBar}>
-            <button className={styles.backBtn} onClick={onBack}>
+      <div className={styles.otLayout}>
+        {/* ── Sidebar ── */}
+        <div className={styles.otSidebar}>
+          {/* Back navigation */}
+          <div className={styles.otBackRow}>
+            {renderIconByName('cube', 20, '#E07B39')}
+            <button className={styles.otBackBtn} onClick={onBack}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <polyline points="15 18 9 12 15 6" />
               </svg>
               Model
             </button>
-            <span className={styles.breadcrumb} style={{ cursor: 'pointer' }} onClick={() => setSelectedObject(null)}>
-              / {objectType.name}
-            </span>
-            <span className={styles.breadcrumb}>/ {selectedObject.name}</span>
           </div>
-          <div style={{ flex: 1, overflow: 'hidden' }}>
-            <ObjectView
-              objectId={selectedObject.id}
-              objectName={selectedObject.name}
-              objectTypeName={objectType.name}
-              objectTypeIcon={objectType.icon}
-              objectTypeColor={objectType.color}
-              objectTypeId={objectType.id}
-              userId={userId}
-              onBack={() => setSelectedObject(null)}
-            />
-          </div>
-        </>
-      ) : (
-        <>
-          <div className={styles.topBar}>
-            <button className={styles.backBtn} onClick={onBack}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <polyline points="15 18 9 12 15 6" />
-              </svg>
-              Model
-            </button>
-            <span className={styles.breadcrumb}>/ {objectType.name}</span>
 
-            <div style={{ marginLeft: 'auto' }}>
-              {renderNetButton()}
+          {/* Object type identity */}
+          <div className={styles.otSidebarHeader}>
+            <div className={styles.otSidebarIcon} style={{ background: objectType.color + '14' }}>
+              {renderIconByName(objectType.icon || 'cube', 20, objectType.color)}
             </div>
+            <div className={styles.otSidebarInfo}>
+              <div className={styles.otSidebarName}>{objectType.name}</div>
+              <div className={styles.otSidebarMeta}>{objectCount} object{objectCount !== 1 ? 's' : ''}</div>
+            </div>
+            {hasSchemaWarnings && (
+              <span
+                className={styles.otSchemaWarnIcon}
+                onMouseEnter={e => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setSchemaTooltip({ top: r.bottom + 6, left: r.left + r.width / 2 });
+                }}
+                onMouseLeave={() => setSchemaTooltip(null)}
+              >
+                {renderIconByName('high-priority', 14, '#cf222e')}
+              </span>
+            )}
           </div>
 
-          <div className={styles.tabs}>
-            {tabs.map(t => (
+          {/* Navigation */}
+          <nav className={styles.otSidebarNav}>
+            {navItems.map(item => (
               <button
-                key={t.id}
-                className={`${styles.tab} ${activeTab === t.id ? styles.tabActive : ''}`}
-                onClick={() => setActiveTab(t.id)}
+                key={item.id}
+                className={`${styles.otNavItem} ${activeTab === item.id ? styles.otNavItemActive : ''}`}
+                onClick={() => { setActiveTab(item.id); setPropSidebarOpen(false); }}
               >
-                {t.label}
-                {t.count !== undefined && (
-                  <span className={styles.tabBadge}>{t.count}</span>
+                <span className={styles.otNavIcon}>{item.icon}</span>
+                {item.label}
+                {item.count !== undefined && (
+                  <span className={styles.otNavBadge}>{item.count}</span>
                 )}
               </button>
             ))}
-          </div>
+          </nav>
 
-          <div className={styles.body}>
-            <div className={styles.bodyInner}>
-              {activeTab === 'overview' && (
-                <>
-                  <ObjectTypeOverview
-                    objectType={objectType}
-                    properties={properties}
-                    linkTypes={linkTypes}
-                    objectCount={objectCount}
-                    userId={userId}
-                    onDeleted={onBack}
-                    onFieldChanged={handleFieldChanged}
-                  />
+        </div>
 
-                  {objectCount > 0 && hasGeoProperties && (
-                    <div style={{ marginTop: 20, height: 500, position: 'relative' }}>
-                      <ObjectTypeMapView
-                        objectTypeId={objectTypeId}
-                        objectTypeName={objectType.name}
-                        objectTypeColor={objectType.color}
-                        objectTypeIcon={objectType.icon}
-                        userId={userId}
-                        onSelectObject={(obj) => selectObject(obj)}
-                      />
-                    </div>
-                  )}
+        {/* ── Content ── */}
+        <div className={`${styles.otContent} ${propSidebarOpen ? styles.otContentSidebarOpen : ''}`}>
+          <div className={styles.otContentInner}>
+            {/* Schema warnings */}
+            {hasSchemaWarnings && (
+              <div className={styles.otSchemaBanner}>
+                <div className={styles.otSchemaBannerIcon}>
+                  {renderIconByName('high-priority', 16, '#cf222e')}
+                </div>
+                <div className={styles.otSchemaBannerBody}>
+                  <span className={styles.otSchemaBannerText}>
+                    {missingPK && missingTitle
+                      ? 'This object type has no primary key or title configured. All properties must be mapped to a column of a correct type before the object type can be indexed.'
+                      : missingPK
+                      ? 'No primary key configured. A primary key is required to uniquely identify objects across backing datasets.'
+                      : 'No title property configured. A title property defines the display name for each object.'
+                    }
+                  </span>
+                </div>
+                <button
+                  className={styles.otSchemaBannerAction}
+                  onClick={() => setActiveTab('properties')}
+                >
+                  Go to properties tab
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                    <path d="M5 12h14M13 5l7 7-7 7" />
+                  </svg>
+                </button>
+              </div>
+            )}
+            {activeTab === 'overview' && (
+              <>
+                <ObjectTypeOverview
+                  objectType={objectType}
+                  properties={properties}
+                  linkTypes={linkTypes}
+                  objectCount={objectCount}
+                  userId={userId}
+                  onDeleted={onBack}
+                  onFieldChanged={handleFieldChanged}
+                  onPullToNet={handlePullToNet}
+                  netStatus={netPulling ? 'pulling' : netStatus}
+                  netPulling={netPulling}
+                />
 
-                  <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
-                    <ObjectTypeProperties properties={properties} />
-                    <ObjectTypeDatasources objectType={objectType} userId={userId} onFieldChanged={handleFieldChanged} />
+                {objectCount > 0 && hasGeoProperties && (
+                  <div style={{ marginTop: 20, height: 500, position: 'relative' }}>
+                    <ObjectTypeMapView
+                      objectTypeId={objectTypeId}
+                      objectTypeName={objectType.name}
+                      objectTypeColor={objectType.color}
+                      objectTypeIcon={objectType.icon}
+                      userId={userId}
+                      onSelectObject={(obj) => selectObject(obj)}
+                    />
                   </div>
-                </>
-              )}
+                )}
 
-              {activeTab === 'objects' && (
-                <ObjectsList
+                <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
+                  <LinkTypesPanel objectType={objectType} linkTypes={linkTypes} userId={userId} onCreated={loadData} onNavigateToObjectType={onNavigateToObjectType} onNavigateToLinkType={onNavigateToLinkType} />
+                  <ObjectTypeProperties properties={properties} objectType={objectType} userId={userId} onPropertiesChanged={loadData} onSidebarToggle={setPropSidebarOpen} />
+                  <ObjectTypeDatasources objectType={objectType} properties={properties} userId={userId} onDatasetLinked={refreshObjectCount} />
+                </div>
+              </>
+            )}
+
+            {activeTab === 'properties' && (
+              <ObjectTypeProperties properties={properties} objectType={objectType} userId={userId} onPropertiesChanged={loadData} onSidebarToggle={setPropSidebarOpen} />
+            )}
+
+            {activeTab === 'datasources' && (
+              <ObjectTypeDatasources objectType={objectType} properties={properties} userId={userId} onDatasetLinked={refreshObjectCount} />
+            )}
+
+            {activeTab === 'objects' && (
+              <ObjectsList
+                objectTypeId={objectTypeId}
+                objectTypeName={objectType.name}
+                objectTypeColor={objectType.color}
+                properties={properties}
+                userId={userId}
+                onCountChange={setObjectCount}
+                onExtractComplete={refreshObjectCount}
+                onSelectObject={(obj: { id: string; name: string }) => selectObject(obj)}
+
+              />
+            )}
+
+            {activeTab === 'map' && (
+              <div style={{ height: 700, position: 'relative' }}>
+                <ObjectTypeMapView
                   objectTypeId={objectTypeId}
                   objectTypeName={objectType.name}
                   objectTypeColor={objectType.color}
-                  properties={properties}
+                  objectTypeIcon={objectType.icon}
                   userId={userId}
-                  onCountChange={setObjectCount}
-                  onExtractComplete={refreshObjectCount}
-                  onSelectObject={(obj: { id: string; name: string }) => selectObject(obj)}
-                  materializeData={materializeData}
-                  onMaterializeHandled={onMaterializeHandled}
+                  onSelectObject={(obj) => selectObject(obj)}
                 />
-              )}
-
-              {activeTab === 'map' && (
-                <div style={{ height: 700, position: 'relative' }}>
-                  <ObjectTypeMapView
-                    objectTypeId={objectTypeId}
-                    objectTypeName={objectType.name}
-                    objectTypeColor={objectType.color}
-                    objectTypeIcon={objectType.icon}
-                    userId={userId}
-                    onSelectObject={(obj) => selectObject(obj)}
-                  />
-                </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
-        </>
+        </div>
+      </div>
+
+      {/* Schema warning tooltip (portal) */}
+      {schemaTooltip && hasSchemaWarnings && createPortal(
+        <div className={styles.otSchemaTooltip} style={{ top: schemaTooltip.top, left: schemaTooltip.left }}>
+          <div className={styles.otSchemaTooltipArrow} />
+          {missingPK && <div>No primary key configured</div>}
+          {missingTitle && <div>No title property configured</div>}
+        </div>,
+        document.body
       )}
     </div>
   );

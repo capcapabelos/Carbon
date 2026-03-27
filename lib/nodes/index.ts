@@ -30,21 +30,17 @@ export { githubNode } from './github/Github.node';
 export { gitlabNode } from './gitlab/Gitlab.node';
 export { googleCalendarNode } from './googleCalendar/GoogleCalendar.node';
 export { dropboxNode } from './dropbox/Dropbox.node';
-export { facebookGraphApiNode, facebookTriggerNode } from './facebook';
 export { googleSheetsNode, googleSheetsTriggerNode } from './googlesheets';
 export { telegramNode, telegramTriggerNode } from './telegram';
 export { whatsappNode, whatsappTriggerNode } from './whatsapp';
 export { supabaseNode } from './supabase';
 export { youtubeNode } from './youtube';
-export { notionNode, notionTriggerNode } from './notion';
 export { workflowTriggerNode } from './workflowTrigger';
 export { airtableNode, airtableTriggerNode } from './airtable';
-export { gmailNode, gmailTriggerNode } from './gmail';
 export { shopifyNode, shopifyTriggerNode } from './shopify';
 export { kafkaNode, kafkaTriggerNode } from './kafka';
 export { oracleSqlNode } from './oracle';
 export { redisNode } from './redis';
-export { slackNode, slackTriggerNode } from './slack';
 export { manualTriggerNode } from './manualTrigger';
 export { postgresNode, postgresTriggerNode } from './postgres';
 export { jiraNode, jiraTriggerNode } from './jira';
@@ -75,13 +71,9 @@ export { codeNode } from './code';
 // langChainCodeNode removed — consolidated into Code node
 export { mySqlNode } from './mysql';
 export { awsDynamoDbNode } from './dynamodb';
-export { boxNode, boxTriggerNode } from './box';
-export { cloudflareNode } from './cloudflare';
 export { hubspotNode, hubspotTriggerNode } from './hubspot';
 export { salesforceNode, salesforceTriggerNode } from './salesforce';
 export { quickBooksNode } from './quickbooks';
-export { figmaTriggerNode } from './figma';
-
 // 🔥 NEW: HTTP Request
 export { httpRequestNode } from './http/HttpRequest.node';
 
@@ -117,21 +109,17 @@ import { githubNode } from './github/Github.node';
 import { gitlabNode } from './gitlab/Gitlab.node';
 import { googleCalendarNode } from './googleCalendar/GoogleCalendar.node';
 import { dropboxNode } from './dropbox/Dropbox.node';
-import { facebookGraphApiNode, facebookTriggerNode } from './facebook';
 import { googleSheetsNode, googleSheetsTriggerNode } from './googlesheets';
 import { telegramNode, telegramTriggerNode } from './telegram';
 import { whatsappNode, whatsappTriggerNode } from './whatsapp';
 import { supabaseNode } from './supabase';
 import { youtubeNode } from './youtube';
-import { notionNode, notionTriggerNode } from './notion';
 import { workflowTriggerNode } from './workflowTrigger';
 import { airtableNode, airtableTriggerNode } from './airtable';
-import { gmailNode, gmailTriggerNode } from './gmail';
 import { shopifyNode, shopifyTriggerNode } from './shopify';
 import { kafkaNode, kafkaTriggerNode } from './kafka';
 import { oracleSqlNode } from './oracle';
 import { redisNode } from './redis';
-import { slackNode, slackTriggerNode } from './slack';
 import { manualTriggerNode } from './manualTrigger';
 import { postgresNode, postgresTriggerNode } from './postgres';
 import { jiraNode, jiraTriggerNode } from './jira';
@@ -162,12 +150,9 @@ import { codeNode } from './code';
 // langChainCodeNode removed
 import { mySqlNode } from './mysql';
 import { awsDynamoDbNode } from './dynamodb';
-import { boxNode, boxTriggerNode } from './box';
-import { cloudflareNode } from './cloudflare';
 import { hubspotNode, hubspotTriggerNode } from './hubspot';
 import { salesforceNode, salesforceTriggerNode } from './salesforce';
 import { quickBooksNode } from './quickbooks';
-import { figmaTriggerNode } from './figma';
 import {
   inSuiteNodes,
   ontologyManagerNode, objectOperationsNode, linkOperationsNode,
@@ -195,8 +180,6 @@ export const appNodes: INodeTypeDescription[] = [
   discordNode,
   telegramNode, telegramTriggerNode,
   whatsappNode, whatsappTriggerNode,
-  gmailNode, gmailTriggerNode,
-  slackNode, slackTriggerNode,
   microsoftTeamsNode, microsoftTeamsTriggerNode,
   gitNode, githubNode, gitlabNode,
   kafkaNode, kafkaTriggerNode,
@@ -205,13 +188,11 @@ export const appNodes: INodeTypeDescription[] = [
   npmNode, functionNode, functionItemNode, n8nNode,
   codeNode,
   googleCalendarNode,
-  notionNode, notionTriggerNode,
   linearNode, linearTriggerNode,
   microsoftExcelNode,
   microsoftOutlookNode, microsoftOutlookTriggerNode,
   microsoftEntraNode, microsoftDynamicsCrmNode,
   microsoftGraphSecurityNode, microsoftToDoNode,
-  figmaTriggerNode,
   dropboxNode,
   googleSheetsNode, googleSheetsTriggerNode,
   supabaseNode,
@@ -223,9 +204,6 @@ export const appNodes: INodeTypeDescription[] = [
   microsoftOneDriveNode, microsoftOneDriveTriggerNode,
   microsoftSharePointNode, microsoftSqlNode,
   mySqlNode, awsDynamoDbNode,
-  boxNode, boxTriggerNode,
-  cloudflareNode,
-  facebookGraphApiNode, facebookTriggerNode,
   youtubeNode,
   mailchimpNode, mailchimpTriggerNode,
   shopifyNode, shopifyTriggerNode,

@@ -1789,6 +1789,35 @@ function CanvasBodyInner({
     }
   }, [createNode, setNodes, setEdges, pendingConnection, history]);
 
+  // Adds a manual trigger + an app node connected to it (used by "Trigger in app" for apps without triggers)
+  const handleAddTriggerWithApp = useCallback((triggerData: any, appData: any) => {
+    const triggerPos = { x: 250, y: 150 };
+    const appPos = { x: triggerPos.x + GRID_SIZE * 8, y: triggerPos.y };
+
+    const triggerNode = createNode(triggerData, triggerPos);
+    const appNode = createNode(appData, appPos);
+
+    history.recordNodesAdd([triggerNode, appNode]);
+    setNodes((nds) => [...nds, triggerNode, appNode]);
+
+    // Connect trigger output → app input
+    const sourceHandle = 'outputs/main/0';
+    const targetHandle = getDefaultInputHandle(appData.type || appData.name);
+    const connectionType = getConnectionTypeFromHandle(sourceHandle);
+    const newEdge: Edge<CustomEdgeData> = {
+      id: `e-${triggerNode.id}-${appNode.id}-${Date.now()}`,
+      source: triggerNode.id,
+      sourceHandle: sourceHandle,
+      target: appNode.id,
+      targetHandle,
+      type: 'custom',
+      data: { connectionType, showDeleteButton: true },
+    };
+    history.recordEdgeAdd(newEdge);
+    setEdges((eds) => addEdge(newEdge, eds));
+    setIsPaletteOpen(false);
+  }, [createNode, setNodes, setEdges, history]);
+
   const handleAddWorkflow = useCallback((workflowData: DragData) => {
     let startPosition = { x: 250, y: 100 };
     if (nodesRef.current.length > 0) {
@@ -2156,6 +2185,7 @@ function CanvasBodyInner({
               >
                 <NodePalette
                   onAddNode={handleAddNode}
+                  onAddTriggerWithApp={handleAddTriggerWithApp}
                   onAddWorkflow={handleAddWorkflow}
                   darkMode={darkMode}
                   isEmpty={nodes.length === 0}

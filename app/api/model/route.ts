@@ -1,5 +1,9 @@
-// app/api/model/route.ts — v3.5
+// app/api/model/route.ts — v3.6
 //
+// REQUIRED MIGRATION (run once in Supabase SQL editor):
+//   ALTER TABLE object_type_properties ADD COLUMN IF NOT EXISTS description TEXT DEFAULT NULL;
+//
+// v3.6: Property description field + PK/title decoupled from property.role
 // v3.5: Incremental Neo4j sync + Property CRUD
 //   - PUT object_type: uses incrementalObjectTypeUpsert() for O(1) Neo4j sync
 //     Replaces netSync.schemaChanged() — syncs ALL fields, not just 4
@@ -15,6 +19,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { netSync } from '@/lib/canvas/helper/sync-triggers';
+import { syncDatasetToObjects } from '@/app/api/model/objects/sync';
 import { enqueueNeo4jSyncJob } from '@/lib/workers/neo4j-sync';
 import { incrementalObjectTypeUpsert } from '@/lib/canvas/helper/incremental-sync';
 
@@ -84,15 +89,57 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ properties });
     }
 
+    if (scope === 'link_type_by_id') {
+      const linkTypeId = sp.get('linkTypeId');
+      if (!linkTypeId) return NextResponse.json({ error: 'linkTypeId required' }, { status: 400 });
+      const { data, error } = await supabaseAdmin.from('link_types').select('id, metadata').eq('id', linkTypeId).eq('user_id', userId).single();
+      if (error) return NextResponse.json({ error: error.message }, { status: 404 });
+      return NextResponse.json({ linkType: data });
+    }
+
     if (scope === 'all_link_types') {
-      const { data, error } = await supabaseAdmin.from('link_types').select(`id, name, display_name, description, cardinality, source_type_id, target_type_id, created_at, source_type:object_types!link_types_source_type_id_fkey (name, color), target_type:object_types!link_types_target_type_id_fkey (name, color)`).eq('user_id', userId).order('created_at', { ascending: false });
+      const { data, error } = await supabaseAdmin.from('link_types').select(`id, name, display_name, description, cardinality, foreign_key_column, metadata, source_type_id, target_type_id, created_at, source_type:object_types!link_types_source_type_id_fkey (name, color, icon), target_type:object_types!link_types_target_type_id_fkey (name, color, icon)`).eq('user_id', userId).order('created_at', { ascending: false });
       if (error) throw error;
       const linkTypes = [];
       for (const lt of data || []) {
         const { count } = await supabaseAdmin.from('object_links').select('*', { count: 'exact', head: true }).eq('link_type_id', lt.id);
-        linkTypes.push({ id: lt.id, name: lt.name, display_name: lt.display_name, description: lt.description || '', cardinality: lt.cardinality, source_type_id: lt.source_type_id, target_type_id: lt.target_type_id, source_type_name: (lt as any).source_type?.name || '', target_type_name: (lt as any).target_type?.name || '', source_type_color: (lt as any).source_type?.color || '#2d72d2', target_type_color: (lt as any).target_type?.color || '#2d72d2', link_count: count || 0, created_at: lt.created_at });
+        linkTypes.push({ id: lt.id, name: lt.name, display_name: lt.display_name, description: lt.description || '', cardinality: lt.cardinality, foreign_key_column: lt.foreign_key_column || null, metadata: lt.metadata || {}, source_type_id: lt.source_type_id, target_type_id: lt.target_type_id, source_type_name: (lt as any).source_type?.name || '', target_type_name: (lt as any).target_type?.name || '', source_type_color: (lt as any).source_type?.color || '#2d72d2', target_type_color: (lt as any).target_type?.color || '#2d72d2', source_type_icon: (lt as any).source_type?.icon || 'cube', target_type_icon: (lt as any).target_type?.icon || 'cube', link_count: count || 0, created_at: lt.created_at });
       }
       return NextResponse.json({ linkTypes });
+    }
+
+    // Analyze FK uniqueness to infer cardinality
+    if (scope === 'analyze_fk') {
+      const objectTypeId = sp.get('objectTypeId');
+      const fkColumn = sp.get('fkColumn');
+      if (!objectTypeId || !fkColumn) return NextResponse.json({ error: 'objectTypeId and fkColumn required' }, { status: 400 });
+
+      // Count total objects and distinct FK values using resolved view
+      const { data: objects, error: objErr } = await supabaseAdmin
+        .from('objects_resolved').select('id, properties')
+        .eq('object_type_id', objectTypeId).eq('user_id', userId).neq('status', 'archived')
+        .limit(500);
+
+      if (objErr || !objects || objects.length === 0) {
+        // No data available — can't determine, return unknown
+        return NextResponse.json({ totalRows: 0, distinctValues: 0, isUnique: null, suggested: 'many' });
+      }
+
+      const values = objects.map(o => {
+        const props = (o as any).properties || {};
+        return props[fkColumn] ?? null;
+      }).filter(v => v !== null && v !== undefined && v !== '');
+
+      const totalRows = values.length;
+      const distinctValues = new Set(values).size;
+      const isUnique = totalRows > 0 && distinctValues === totalRows;
+
+      return NextResponse.json({
+        totalRows,
+        distinctValues,
+        isUnique,
+        suggested: isUnique ? 'one' : 'many',
+      });
     }
 
     if (scope === 'all_action_types') {
@@ -105,10 +152,13 @@ export async function GET(request: NextRequest) {
     if (objectTypeId) {
       const { data: objectType, error: otErr } = await supabaseAdmin.from('object_types').select('*').eq('id', objectTypeId).eq('user_id', userId).single();
       if (otErr || !objectType) return NextResponse.json({ error: 'Object type not found' }, { status: 404 });
-      const { data: properties } = await supabaseAdmin.from('object_type_properties').select('*').eq('object_type_id', objectTypeId).order('sort_order', { ascending: true });
-      const { data: actions } = await supabaseAdmin.from('object_type_actions').select('*').eq('object_type_id', objectTypeId);
-      const { data: links } = await supabaseAdmin.from('link_types').select('*, source_type:object_types!link_types_source_type_id_fkey(id, name, color), target_type:object_types!link_types_target_type_id_fkey(id, name, color)').or(`source_type_id.eq.${objectTypeId},target_type_id.eq.${objectTypeId}`).eq('user_id', userId);
-      return NextResponse.json({ objectType, properties: properties || [], actions: actions || [], links: links || [] });
+      const [propsRes, actionsRes, linksRes, datasetsRes] = await Promise.all([
+        supabaseAdmin.from('object_type_properties').select('*').eq('object_type_id', objectTypeId).order('sort_order', { ascending: true }),
+        supabaseAdmin.from('object_type_actions').select('*').eq('object_type_id', objectTypeId),
+        supabaseAdmin.from('link_types').select('*, source_type:object_types!link_types_source_type_id_fkey(id, name, color, icon), target_type:object_types!link_types_target_type_id_fkey(id, name, color, icon)').or(`source_type_id.eq.${objectTypeId},target_type_id.eq.${objectTypeId}`).eq('user_id', userId),
+        supabaseAdmin.from('object_type_datasets').select('*').eq('object_type_id', objectTypeId).order('priority', { ascending: true }),
+      ]);
+      return NextResponse.json({ objectType, properties: propsRes.data || [], actions: actionsRes.data || [], links: linksRes.data || [], datasets: datasetsRes.data || [] });
     }
 
     if (resource === 'link_types' && projectId) {
@@ -153,6 +203,7 @@ export async function POST(request: NextRequest) {
   if (!userId) return NextResponse.json({ error: 'userId required' }, { status: 400 });
   if (action === 'batch_create') return handleBatchCreate(body);
   if (action === 'create_link') return handleCreateLink(body);
+  if (action === 'reinstantiate_links') return handleReinstantiateLinks(body);
   return handleCreateObjectType(body);
 }
 
@@ -185,9 +236,19 @@ async function handleCreateObjectType(body: any) {
       object_type_id: objectType.id, column_name: p.columnName || p.column_name, display_name: p.displayName || p.display_name,
       data_type: p.dataType || p.data_type || 'Text', raw_type: p.rawType || p.raw_type || null, role: p.role || null,
       enabled: p.enabled !== false, searchable: p.searchable !== false, sort_order: idx,
+      source: 'dataset', source_dataset_id: resolvedDatasetId || null,
     }));
     const { error: propErr } = await supabaseAdmin.from('object_type_properties').insert(propRows);
     if (propErr) console.error('[Model API] Insert properties error:', propErr);
+  }
+
+  // Insert into object_type_datasets (N:M) — triggers auto-populate of objects
+  if (resolvedDatasetId) {
+    await supabaseAdmin.from('object_type_datasets').upsert({
+      object_type_id: objectType.id, dataset_id: resolvedDatasetId,
+      role: 'primary', key_column: primaryKeyColumn || null,
+      dataset_name: datasetName || null, source_service: sourceService || null, priority: 0,
+    }, { onConflict: 'object_type_id,dataset_id' });
   }
 
   await createDefaultActions(objectType.id);
@@ -244,11 +305,21 @@ async function handleBatchCreate(body: any) {
     if (ot.tempId) objectTypeIdMap[ot.tempId] = created.id;
     objectTypeIdMap[ot.name] = created.id;
 
+    // Insert into object_type_datasets (N:M) — triggers auto-populate
+    if (resolvedDatasetId) {
+      await supabaseAdmin.from('object_type_datasets').upsert({
+        object_type_id: created.id, dataset_id: resolvedDatasetId,
+        role: 'primary', key_column: ot.primaryKeyColumn || null,
+        dataset_name: ot.datasetName || null, source_service: ot.sourceService || null, priority: 0,
+      }, { onConflict: 'object_type_id,dataset_id' });
+    }
+
     if (ot.properties && ot.properties.length > 0) {
       const propRows = ot.properties.map((p: any, idx: number) => ({
         object_type_id: created.id, column_name: p.columnName || p.column_name, display_name: p.displayName || p.display_name,
         data_type: p.dataType || p.data_type || 'Text', raw_type: p.rawType || p.raw_type || null, role: p.role || null,
         enabled: p.enabled !== false, searchable: p.searchable !== false, sort_order: idx,
+        source: 'dataset', source_dataset_id: resolvedDatasetId || null,
       }));
       await supabaseAdmin.from('object_type_properties').insert(propRows);
     }
@@ -292,16 +363,288 @@ async function handleBatchCreate(body: any) {
 }
 
 async function handleCreateLink(body: any) {
-  const { userId, projectId, name, displayName, description, sourceTypeId, targetTypeId, cardinality, foreignKeyColumn } = body;
+  const { userId, projectId, name, displayName, description, sourceTypeId, targetTypeId, cardinality, foreignKeyColumn, joinTable, backingObjectType, reverseLink, saveLocation } = body;
   if (!sourceTypeId || !targetTypeId || !name) return NextResponse.json({ error: 'name, sourceTypeId, targetTypeId required' }, { status: 400 });
-  const { data, error } = await supabaseAdmin.from('link_types').insert({
-    user_id: userId, project_id: projectId || null, name, display_name: displayName || '',
+
+  // ── Backing object: create new OT if mode === 'new' ──
+  let resolvedBackingTypeId = backingObjectType?.objectTypeId || null;
+  let createdBackingOt: any = null;
+
+  if (backingObjectType?.mode === 'new' && backingObjectType.newObjectType) {
+    const newOt = backingObjectType.newObjectType;
+    const { data: otData, error: otErr } = await supabaseAdmin.from('object_types').insert({
+      user_id: userId, project_id: projectId || saveLocation?.projectId || null,
+      name: newOt.name, plural_name: newOt.name.endsWith('s') ? newOt.name : `${newOt.name}s`,
+      description: '', icon: newOt.icon || 'cube', color: newOt.color || '#2d72d2',
+      primary_key_column: null, title_column: null, status: 'active',
+    }).select().single();
+
+    if (otErr) {
+      console.error('[handleCreateLink] Failed to create backing object type:', otErr);
+      return NextResponse.json({ error: `Failed to create backing object type: ${otErr.message}` }, { status: 500 });
+    }
+
+    createdBackingOt = otData;
+    resolvedBackingTypeId = otData.id;
+
+    // ── Insert properties for the new backing OT ──
+    const pkProp = newOt.properties?.find((p: any) => p.id === newOt.primaryKeyProp);
+    const titleProp = newOt.properties?.find((p: any) => p.id === newOt.titleProp);
+    const fkLeftProp = newOt.properties?.find((p: any) => p.id === newOt.fkLeftProp);
+    const fkRightProp = newOt.properties?.find((p: any) => p.id === newOt.fkRightProp);
+
+    const toColumnName = (name: string, fallback: string) =>
+      (name || fallback).replace(/[\[\]"]+/g, '').replace(/\s+/g, '_').toLowerCase();
+
+    if (newOt.properties && newOt.properties.length > 0) {
+      // Build property rows — same columns as handleCreateObjectType
+      const propRows = newOt.properties.map((p: any, idx: number) => {
+        const isPk = p.id === newOt.primaryKeyProp;
+        const isTitle = p.id === newOt.titleProp;
+        const colName = toColumnName(p.name, `prop_${idx}`);
+        return {
+          object_type_id: otData.id,
+          column_name: colName,
+          display_name: p.name || `Property ${idx + 1}`,
+          data_type: p.dataType || p.data_type || 'Text',
+          role: isPk ? 'primary' : isTitle ? 'title' : null,
+          enabled: true,
+          searchable: isPk || isTitle,
+          sort_order: idx,
+        };
+      });
+
+      // Try full insert first
+      const { data: insertedProps, error: propErr } = await supabaseAdmin
+        .from('object_type_properties').insert(propRows).select();
+
+      if (propErr) {
+        console.error('[handleCreateLink] Properties insert failed:', propErr.code, propErr.message, propErr.details, propErr.hint);
+        // Retry one-by-one to identify which row fails
+        for (const row of propRows) {
+          const { error: singleErr } = await supabaseAdmin.from('object_type_properties').insert(row);
+          if (singleErr) console.error('[handleCreateLink] Single prop insert failed:', row.column_name, singleErr.message);
+        }
+      } else {
+        console.log(`[handleCreateLink] Inserted ${insertedProps?.length || 0} properties for backing OT ${otData.id}`);
+      }
+    }
+
+    // ── Update primary_key_column and title_column on the OT ──
+    const pkColName = pkProp ? toColumnName(pkProp.name, 'primary_key') : null;
+    const titleColName = titleProp ? toColumnName(titleProp.name, 'title') : null;
+    await supabaseAdmin.from('object_types').update({
+      primary_key_column: pkColName,
+      title_column: titleColName,
+    }).eq('id', otData.id);
+
+    // ── Create default actions (create, modify, delete) ──
+    await createDefaultActions(otData.id);
+
+    // ── Create FK link types from backing OT → source and → target ──
+    const fkLinks = [];
+    const otSlug = newOt.name.replace(/[\[\]"\s]+/g, '').replace(/^./, (c: string) => c.toLowerCase());
+
+    if (fkLeftProp) {
+      const fkSlug = fkLeftProp.name.replace(/[\[\]"\s]+/g, '').replace(/^./, (c: string) => c.toLowerCase());
+      fkLinks.push({
+        user_id: userId, project_id: projectId || saveLocation?.projectId || null,
+        name: `${otSlug}.${fkSlug}`, display_name: fkLeftProp.name,
+        description: `Foreign key from ${newOt.name} to ${body.sourceTypeName || 'source'}`,
+        source_type_id: otData.id, target_type_id: sourceTypeId,
+        cardinality: 'many_to_one',
+        foreign_key_column: toColumnName(fkLeftProp.name, 'fk_left'),
+        auto_detected: false, status: 'active',
+        metadata: { auto_created_for_backing: true, backing_link_role: 'fk_to_source' },
+      });
+    }
+    if (fkRightProp) {
+      const fkSlug = fkRightProp.name.replace(/[\[\]"\s]+/g, '').replace(/^./, (c: string) => c.toLowerCase());
+      fkLinks.push({
+        user_id: userId, project_id: projectId || saveLocation?.projectId || null,
+        name: `${otSlug}.${fkSlug}`, display_name: fkRightProp.name,
+        description: `Foreign key from ${newOt.name} to ${body.targetTypeName || 'target'}`,
+        source_type_id: otData.id, target_type_id: targetTypeId,
+        cardinality: 'many_to_one',
+        foreign_key_column: toColumnName(fkRightProp.name, 'fk_right'),
+        auto_detected: false, status: 'active',
+        metadata: { auto_created_for_backing: true, backing_link_role: 'fk_to_target' },
+      });
+    }
+    if (fkLinks.length > 0) {
+      const { error: fkErr } = await supabaseAdmin.from('link_types').insert(fkLinks);
+      if (fkErr) console.error('[handleCreateLink] Insert FK link types for backing OT error:', fkErr);
+    }
+
+    // ── Save the new OT to project_files ──
+    if (saveLocation?.projectId) {
+      await supabaseAdmin.from('project_files').insert({
+        project_id: saveLocation.projectId, user_id: userId, parent_id: saveLocation.folderId || null,
+        name: newOt.name, type: 'object_type', url: '', source_id: otData.id,
+        metadata: {
+          object_type_id: otData.id, objectTypeId: otData.id,
+          icon: newOt.icon || 'cube', color: newOt.color || '#2d72d2',
+          created_as_backing_for: { sourceTypeId, targetTypeId },
+        },
+      });
+    }
+  }
+
+  // ── Build forward link insert payload ──
+  const insertPayload: Record<string, any> = {
+    user_id: userId, project_id: projectId || saveLocation?.projectId || null, name, display_name: displayName || '',
     description: description || '', source_type_id: sourceTypeId, target_type_id: targetTypeId,
     cardinality: cardinality || 'many_to_one', foreign_key_column: foreignKeyColumn || null,
     auto_detected: false, status: 'active',
-  }).select().single();
+  };
+
+  // Join table → store config in metadata JSONB column
+  if (joinTable) {
+    insertPayload.metadata = {
+      join_method: 'join_table',
+      join_dataset_id: joinTable.datasetId,
+      join_dataset_name: joinTable.datasetName,
+      join_source_column: joinTable.sourceColumn,
+      join_target_column: joinTable.targetColumn,
+    };
+  }
+
+  // Backing object → store config in metadata JSONB column
+  if (backingObjectType) {
+    insertPayload.metadata = {
+      join_method: 'backing_object',
+      backing_object_type_id: resolvedBackingTypeId,
+      backing_object_type_name: backingObjectType.objectTypeName || backingObjectType.newObjectType?.name || null,
+      backing_mode: backingObjectType.mode,
+    };
+  }
+
+  // Preserve original metadata before any retry logic can delete it
+  const originalMetadata = insertPayload.metadata ? { ...insertPayload.metadata } : null;
+
+  // INSERT forward link — triggers trg_instantiate_links_on_create for FK mode
+  let data: any;
+  const { data: d1, error: e1 } = await supabaseAdmin.from('link_types').insert(insertPayload).select().single();
+
+  if (e1) {
+    // If metadata column doesn't exist yet, retry without it
+    if (e1.message?.includes('metadata') || e1.code === '42703') {
+      delete insertPayload.metadata;
+      const { data: d2, error: e2 } = await supabaseAdmin.from('link_types').insert(insertPayload).select().single();
+      if (e2) return NextResponse.json({ error: e2.message }, { status: 500 });
+      data = d2;
+      if (joinTable || backingObjectType) console.warn('[handleCreateLink] metadata column missing on link_types. Run: ALTER TABLE link_types ADD COLUMN metadata JSONB DEFAULT \'{}\'::jsonb;');
+    } else {
+      return NextResponse.json({ error: e1.message }, { status: 500 });
+    }
+  } else {
+    data = d1;
+  }
+
+  // ── Create reverse link type ──
+  let reverseData: any = null;
+  if (reverseLink) {
+    const reversePayload: Record<string, any> = {
+      user_id: userId, project_id: projectId || saveLocation?.projectId || null,
+      name: reverseLink.name, display_name: reverseLink.displayName || '',
+      description: '', source_type_id: targetTypeId, target_type_id: sourceTypeId,
+      // Flip cardinality: many_to_one ↔ one_to_many, symmetric ones stay
+      cardinality: cardinality === 'many_to_one' ? 'one_to_many'
+        : cardinality === 'one_to_many' ? 'many_to_one'
+        : cardinality, // one_to_one and many_to_many are symmetric
+      foreign_key_column: null, auto_detected: false, status: 'active',
+      metadata: {
+        reverse_of: data.id,
+        join_method: originalMetadata?.join_method || 'fk',
+        ...(originalMetadata?.backing_object_type_id ? { backing_object_type_id: originalMetadata.backing_object_type_id, backing_object_type_name: originalMetadata.backing_object_type_name, backing_mode: originalMetadata.backing_mode } : {}),
+        ...(originalMetadata?.join_dataset_id ? { join_dataset_id: originalMetadata.join_dataset_id, join_dataset_name: originalMetadata.join_dataset_name, join_source_column: originalMetadata.join_source_column, join_target_column: originalMetadata.join_target_column } : {}),
+      },
+    };
+    const { data: revD, error: revE } = await supabaseAdmin.from('link_types').insert(reversePayload).select().single();
+    if (revE) {
+      // Retry without metadata if column missing
+      if (revE.message?.includes('metadata') || revE.code === '42703') {
+        delete reversePayload.metadata;
+        const { data: revD2, error: revE2 } = await supabaseAdmin.from('link_types').insert(reversePayload).select().single();
+        if (!revE2) reverseData = revD2;
+      } else {
+        console.error('[handleCreateLink] Failed to create reverse link:', revE);
+      }
+    } else {
+      reverseData = revD;
+    }
+
+    // Cross-reference forward ↔ reverse in metadata
+    if (reverseData) {
+      await supabaseAdmin.from('link_types').update({
+        metadata: { ...originalMetadata, reverse_link_id: reverseData.id, reverse_display_name: reverseLink?.displayName || '' },
+      }).eq('id', data.id);
+    }
+  }
+
+  // Save to project_files if saveLocation provided
+  if (saveLocation?.projectId) {
+    // Fetch source/target names for a descriptive file name
+    const [{ data: srcOt }, { data: tgtOt }] = await Promise.all([
+      supabaseAdmin.from('object_types').select('name').eq('id', sourceTypeId).single(),
+      supabaseAdmin.from('object_types').select('name').eq('id', targetTypeId).single(),
+    ]);
+    const fileName = `${srcOt?.name || 'Source'} → ${tgtOt?.name || 'Target'}`;
+    await supabaseAdmin.from('project_files').insert({
+      project_id: saveLocation.projectId, user_id: userId, parent_id: saveLocation.folderId || null,
+      name: fileName, type: 'link_type', url: '', source_id: data.id,
+      metadata: {
+        link_type_id: data.id, icon: 'link', color: '#2d72d2',
+        ...(reverseData ? { reverse_link_type_id: reverseData.id } : {}),
+        ...(resolvedBackingTypeId ? { backing_object_type_id: resolvedBackingTypeId } : {}),
+        ...(joinTable || {}),
+      },
+    });
+  }
+
+  // Count instantiated links (fire-and-forget read for response)
+  let linkCount = 0;
+  if (foreignKeyColumn) {
+    const { count } = await supabaseAdmin.from('object_links')
+      .select('id', { count: 'exact', head: true })
+      .eq('link_type_id', data.id);
+    linkCount = count || 0;
+  }
+
+  // If a backing OT was created, return it with full properties
+  let fullBackingOt = createdBackingOt;
+  if (createdBackingOt) {
+    const [{ data: fullOt }, { data: fullProps }] = await Promise.all([
+      supabaseAdmin.from('object_types').select('*').eq('id', createdBackingOt.id).single(),
+      supabaseAdmin.from('object_type_properties').select('*').eq('object_type_id', createdBackingOt.id).order('sort_order'),
+    ]);
+    fullBackingOt = { ...fullOt, properties: fullProps || [] };
+  }
+
+  return NextResponse.json({
+    linkType: data,
+    reverseLinkType: reverseData,
+    backingObjectType: fullBackingOt,
+    linksInstantiated: linkCount,
+  }, { status: 201 });
+}
+
+async function handleReinstantiateLinks(body: any) {
+  const { userId, linkTypeId } = body;
+  if (!linkTypeId) return NextResponse.json({ error: 'linkTypeId required' }, { status: 400 });
+
+  // Verify ownership
+  const { data: lt, error: ltErr } = await supabaseAdmin.from('link_types')
+    .select('id, foreign_key_column').eq('id', linkTypeId).eq('user_id', userId).single();
+  if (ltErr || !lt) return NextResponse.json({ error: 'Link type not found' }, { status: 404 });
+  if (!lt.foreign_key_column) return NextResponse.json({ error: 'No foreign key column configured' }, { status: 400 });
+
+  // Call the SQL function directly
+  const { data, error } = await supabaseAdmin.rpc('fn_instantiate_links_for_type', { p_link_type_id: linkTypeId });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ linkType: data }, { status: 201 });
+
+  const result = data?.[0] || { created: 0, skipped: 0 };
+  return NextResponse.json({ created: result.created, skipped: result.skipped });
 }
 
 // ============================================================================
@@ -330,7 +673,7 @@ export async function PUT(request: NextRequest) {
     }
 
     if (resource === 'link_type' && updates) {
-      const allowed = ['name', 'display_name', 'description', 'cardinality', 'status', 'foreign_key_column'];
+      const allowed = ['name', 'display_name', 'description', 'cardinality', 'status', 'foreign_key_column', 'source_type_id', 'target_type_id', 'metadata'];
       const safe: Record<string, any> = {};
       for (const k of allowed) { if (updates[k] !== undefined) safe[k] = updates[k]; }
       safe.updated_at = new Date().toISOString();
@@ -341,10 +684,15 @@ export async function PUT(request: NextRequest) {
 
     // ── Property update ──
     if (resource === 'property' && updates) {
-      const allowed = ['display_name', 'data_type', 'role', 'enabled', 'searchable', 'sort_order'];
+      const allowed = ['display_name', 'description', 'data_type', 'role', 'enabled', 'searchable', 'sort_order', 'source', 'source_dataset_id'];
       const safe: Record<string, any> = {};
       for (const k of allowed) { if (updates[k] !== undefined) safe[k] = updates[k]; }
-      const { data, error } = await supabaseAdmin.from('object_type_properties').update(safe).eq('id', id).select().single();
+      let { data, error } = await supabaseAdmin.from('object_type_properties').update(safe).eq('id', id).select().single();
+      // Fallback: if description column doesn't exist yet, retry without it
+      if (error && safe.description !== undefined) {
+        const { description: _, ...safeWithout } = safe;
+        ({ data, error } = await supabaseAdmin.from('object_type_properties').update(safeWithout).eq('id', id).select().single());
+      }
       if (error) throw error;
       return NextResponse.json({ property: data });
     }
@@ -362,16 +710,25 @@ export async function PUT(request: NextRequest) {
     if (resource === 'property' && body.action === 'create') {
       const { object_type_id, column_name, display_name, data_type, role, enabled, searchable, sort_order } = body;
       if (!object_type_id || !column_name) return NextResponse.json({ error: 'object_type_id and column_name required' }, { status: 400 });
-      const { data, error } = await supabaseAdmin.from('object_type_properties').insert({
+      const row: Record<string, any> = {
         object_type_id,
         column_name: column_name.trim(),
         display_name: display_name || column_name.trim(),
-        data_type: data_type || 'Text',
+        description: body.description || null,
+        data_type: data_type || 'String',
         role: role || null,
         enabled: enabled !== false,
         searchable: searchable !== false,
         sort_order: sort_order || 0,
-      }).select().single();
+        source: body.source || 'manual',
+        source_dataset_id: body.source_dataset_id || null,
+      };
+      let { data, error } = await supabaseAdmin.from('object_type_properties').insert(row).select().single();
+      // Fallback: if description column doesn't exist yet, retry without it
+      if (error && row.description !== undefined) {
+        const { description: _, ...rowWithout } = row;
+        ({ data, error } = await supabaseAdmin.from('object_type_properties').insert(rowWithout).select().single());
+      }
       if (error) throw error;
       return NextResponse.json({ property: data }, { status: 201 });
     }
@@ -389,6 +746,43 @@ export async function PUT(request: NextRequest) {
         if (!error && data) results.push(data);
       }
       return NextResponse.json({ properties: results });
+    }
+
+    // ── Manage object_type_datasets (add/remove backing datasets) ──
+    if (resource === 'datasets') {
+      const { datasetId, role, keyColumn, datasetName: dsName, sourceService: dsSvc, action: dsAction } = body;
+      if (dsAction === 'remove' && datasetId) {
+        await supabaseAdmin.from('object_type_datasets').delete().eq('object_type_id', id).eq('dataset_id', datasetId);
+        return NextResponse.json({ success: true });
+      }
+      if (!datasetId) return NextResponse.json({ error: 'datasetId required' }, { status: 400 });
+      const resolvedDsId = await resolveDatasetId(datasetId);
+      if (!resolvedDsId) return NextResponse.json({ error: 'Could not resolve dataset' }, { status: 404 });
+      const { data: otd, error: otdErr } = await supabaseAdmin.from('object_type_datasets').upsert({
+        object_type_id: id, dataset_id: resolvedDsId,
+        role: 'backing', key_column: keyColumn || null,
+        dataset_name: dsName || null, source_service: dsSvc || null, priority: 0,
+      }, { onConflict: 'object_type_id,dataset_id' }).select().single();
+      if (otdErr) return NextResponse.json({ error: otdErr.message }, { status: 500 });
+      // Also update legacy field on object_types for backwards compat
+      await supabaseAdmin.from('object_types').update({ dataset_id: resolvedDsId, dataset_name: dsName || null, source_service: dsSvc || null, updated_at: new Date().toISOString() }).eq('id', id);
+
+      // ── Auto-sync: create/update objects from dataset rows ──
+      const { data: otForSync } = await supabaseAdmin
+        .from('object_types')
+        .select('primary_key_column, title_column')
+        .eq('id', id).single();
+
+      let sync = null;
+      if (otForSync?.primary_key_column) {
+        sync = await syncDatasetToObjects({
+          objectTypeId: id, userId, datasetId: resolvedDsId,
+          keyColumn: keyColumn || null,
+        });
+        console.log(`[Model API] Dataset sync: ${sync.created} created, ${sync.updated} updated, ${sync.matched} matched, ${sync.skipped} skipped`);
+      }
+
+      return NextResponse.json({ dataset: otd, sync }, { status: 201 });
     }
 
     if (!updates) return NextResponse.json({ error: 'updates required' }, { status: 400 });
@@ -444,6 +838,29 @@ export async function PUT(request: NextRequest) {
       })();
     }
 
+    // ── Auto-sync objects when PK or title column changes ──
+    if ((updates.primary_key_column !== undefined || updates.title_column !== undefined)
+        && data.primary_key_column && data.title_column) {
+      const { data: linkedDs } = await supabaseAdmin
+        .from('object_type_datasets')
+        .select('dataset_id, role, key_column')
+        .eq('object_type_id', id);
+
+      if (linkedDs && linkedDs.length > 0) {
+        const primary = linkedDs.filter(d => d.role === 'primary');
+        const enrichment = linkedDs.filter(d => d.role !== 'primary');
+
+        for (const ds of primary) {
+          const sr = await syncDatasetToObjects({ objectTypeId: id, userId, datasetId: ds.dataset_id, role: 'primary' });
+          console.log(`[Model API] PK/title change sync (primary ${ds.dataset_id}): ${sr.created} created, ${sr.updated} updated`);
+        }
+        for (const ds of enrichment) {
+          const sr = await syncDatasetToObjects({ objectTypeId: id, userId, datasetId: ds.dataset_id, role: ds.role || 'enrichment', keyColumn: ds.key_column });
+          console.log(`[Model API] PK/title change sync (enrichment ${ds.dataset_id}): ${sr.matched} matched`);
+        }
+      }
+    }
+
     return NextResponse.json({ objectType: data });
 
   } catch (err: any) {
@@ -481,12 +898,42 @@ export async function DELETE(request: NextRequest) {
   if (resource === 'link_type') {
     const { data: ltData } = await supabaseAdmin
       .from('link_types')
-      .select('name, source_type_id, target_type_id')
+      .select('id, name, source_type_id, target_type_id, metadata')
       .eq('id', id).eq('user_id', userId).maybeSingle();
 
+    if (!ltData) return NextResponse.json({ error: 'Link type not found' }, { status: 404 });
+
+    // Step 1: Delete all object_links for this link type
+    await supabaseAdmin.from('object_links').delete().eq('link_type_id', id);
+
+    // Step 2: Delete reverse link type if one exists
+    const reverseId = (ltData.metadata as any)?.reverse_link_id;
+    if (reverseId) {
+      await supabaseAdmin.from('object_links').delete().eq('link_type_id', reverseId);
+      await supabaseAdmin.from('project_files').delete().eq('user_id', userId).eq('type', 'link_type').filter('metadata->>link_type_id', 'eq', reverseId);
+      await supabaseAdmin.from('link_types').delete().eq('id', reverseId).eq('user_id', userId);
+    }
+
+    // Step 3: Also check if we are the reverse of another link — clean the reference
+    const forwardId = (ltData.metadata as any)?.reverse_of;
+    if (forwardId) {
+      // We are the reverse: remove reverse_link_id from the forward's metadata
+      const { data: fwdLt } = await supabaseAdmin.from('link_types').select('metadata').eq('id', forwardId).maybeSingle();
+      if (fwdLt?.metadata) {
+        const updatedMeta = { ...(fwdLt.metadata as any) };
+        delete updatedMeta.reverse_link_id;
+        await supabaseAdmin.from('link_types').update({ metadata: updatedMeta }).eq('id', forwardId);
+      }
+    }
+
+    // Step 4: Delete project_files referencing this link type
+    await supabaseAdmin.from('project_files').delete().eq('user_id', userId).eq('type', 'link_type').filter('metadata->>link_type_id', 'eq', id);
+
+    // Step 5: Delete the link type itself
     const { error } = await supabaseAdmin.from('link_types').delete().eq('id', id).eq('user_id', userId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
+    // Step 6: Neo4j sync
     if (ltData) {
       await netSync.linkTypeDeleted(userId, ltData.source_type_id, ltData.target_type_id, ltData.name);
     }
@@ -494,33 +941,81 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ success: true, deleted: id });
   }
 
-  // ── ObjectType delete ──
+  // ══════════════════════════════════════════════════════════════
+  // ObjectType delete — with full cascade of link_types & links
+  // ══════════════════════════════════════════════════════════════
 
   const { data: otData } = await supabaseAdmin.from('object_types').select('id').eq('id', id).eq('user_id', userId).single();
   if (!otData) return NextResponse.json({ error: 'Object type not found' }, { status: 404 });
 
-  // v3.3 Step 1: Mark net as 'deleted' BEFORE any Supabase cascade.
-  // If the FK cascade deletes the net row, that's fine — the job data
-  // carries the deletedTypeIds independently.
+  // Step 1: Find ALL link_types where this OT is source, target, or backing OT
+  // Fetch all user's link types in one query — filter in JS for reliability
+  const { data: allUserLinks } = await supabaseAdmin
+    .from('link_types')
+    .select('id, name, source_type_id, target_type_id, metadata, foreign_key_column')
+    .eq('user_id', userId);
+
+  // Filter: directly referenced as source/target, OR referenced as backing OT in metadata
+  const affectedLinks = (allUserLinks || []).filter(lt =>
+    lt.source_type_id === id ||
+    lt.target_type_id === id ||
+    (lt.metadata as any)?.backing_object_type_id === id
+  );
+
+  // Merge all affected link type IDs (deduplicate) + reverse/forward references
+  const allAffectedLinkIds = new Set<string>();
+  const allAffectedLinks: any[] = [];
+  for (const lt of affectedLinks) {
+    if (!allAffectedLinkIds.has(lt.id)) {
+      allAffectedLinkIds.add(lt.id);
+      allAffectedLinks.push(lt);
+      // Also collect reverse link IDs from metadata
+      const reverseId = (lt.metadata as any)?.reverse_link_id;
+      if (reverseId) allAffectedLinkIds.add(reverseId);
+      const forwardId = (lt.metadata as any)?.reverse_of;
+      if (forwardId) allAffectedLinkIds.add(forwardId);
+    }
+  }
+
+  const linkIdsToDelete = Array.from(allAffectedLinkIds);
+
+  // Step 2: Delete all object_links for affected link types
+  if (linkIdsToDelete.length > 0) {
+    await supabaseAdmin.from('object_links').delete().in('link_type_id', linkIdsToDelete);
+  }
+
+  // Step 3: Delete project_files for affected link types
+  for (const ltId of linkIdsToDelete) {
+    await supabaseAdmin.from('project_files').delete().eq('user_id', userId).eq('type', 'link_type').filter('metadata->>link_type_id', 'eq', ltId);
+  }
+
+  // Step 4: Delete all affected link types
+  if (linkIdsToDelete.length > 0) {
+    await supabaseAdmin.from('link_types').delete().in('id', linkIdsToDelete).eq('user_id', userId);
+  }
+
+  // Step 5: Neo4j sync for each deleted link type
+  for (const lt of allAffectedLinks) {
+    try {
+      await netSync.linkTypeDeleted(userId, lt.source_type_id, lt.target_type_id, lt.name);
+    } catch {}
+  }
+
+  // Step 6: Mark net as 'deleted' BEFORE any Supabase cascade
   await supabaseAdmin.from('net').delete().eq('object_type_id', id).eq('user_id', userId);
 
-  // Step 2: Clean Supabase
+  // Step 7: Clean project_files for the object type and its objects
   await supabaseAdmin.from('project_files').delete().eq('user_id', userId).eq('type', 'object_type').filter('metadata->>objectTypeId', 'eq', id);
   await supabaseAdmin.from('project_files').delete().eq('user_id', userId).eq('type', 'object').filter('metadata->>objectTypeId', 'eq', id);
 
+  // Step 8: Delete the object type itself
   const { error } = await supabaseAdmin.from('object_types').delete().eq('id', id).eq('user_id', userId);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  // Step 3: Hot path sync (existing behavior)
+  // Step 9: Hot path sync
   await netSync.objectTypeDeleted(userId, id);
 
-  // v3.3 Step 4: Enqueue Neo4j cleanup with explicit ID.
-  // The ID is in the job data (Redis), not dependent on the net row
-  // surviving Postgres FK cascades. Neo4j will clean up:
-  //   - :ObjectType node
-  //   - All :Segment, :Property, :LinkPattern, :Anomaly, :CrossBridge, :DataSource children
-  //   - All OWNS, RELATES_TO, REPRESENTS edges
-  //   - Associated :Net node
+  // Step 10: Enqueue Neo4j cleanup with explicit ID
   try {
     if (process.env.NEO4J_URI) {
       await enqueueNeo4jSyncJob({
@@ -530,9 +1025,12 @@ export async function DELETE(request: NextRequest) {
       });
     }
   } catch (syncErr: any) {
-    // Non-fatal: Neo4j cleanup will happen on next sync
     console.warn(`[Model API] Neo4j cleanup enqueue failed for ${id}:`, syncErr.message);
   }
 
-  return NextResponse.json({ success: true, deleted: id });
+  return NextResponse.json({
+    success: true,
+    deleted: id,
+    cascadedLinkTypes: linkIdsToDelete.length,
+  });
 }

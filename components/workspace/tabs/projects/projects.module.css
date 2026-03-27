@@ -210,7 +210,7 @@
 /* ============================================================================
    PROJECT LOCATION PICKER (shared modal)
    ============================================================================ */
-.locPickerOverlay { position:fixed; inset:0; background:var(--ws-overlay); display:flex; align-items:center; justify-content:center; z-index:250; }
+.locPickerOverlay { position:fixed; inset:0; background:var(--ws-overlay); display:flex; align-items:center; justify-content:center; z-index:1100; }
 .locPicker { background:var(--ws-bg-elevated); border-radius:8px; width:540px; max-width:92vw; max-height:70vh; display:flex; flex-direction:column; box-shadow:0 8px 32px var(--ws-shadow-heavy); overflow:hidden; }
 .locPickerHeader { display:flex; align-items:center; justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--ws-border-subtle); }
 .locPickerTitle { font-size:15px; font-weight:600; color:var(--ws-text); }
@@ -224,9 +224,7 @@
 .locPickerItem { display:flex; align-items:center; gap:10px; padding:10px 20px; cursor:pointer; transition:background .1s; border:2px solid transparent; }
 .locPickerItem:hover { background:var(--ws-bg-hover); }
 .locPickerItemSelected { background:rgba(45,114,210,.08); border-color:rgba(45,114,210,.3); border-radius:4px; margin:0 4px; }
-.locPickerItemIcon { width:18px; height:18px; flex-shrink:0; }
-.locPickerItemProjectIcon { color:var(--ws-text-secondary); }
-.locPickerItemFolderIcon { color:#d4a82a; }
+.locPickerItemIcon { width:18px; height:18px; flex-shrink:0; display:flex; align-items:center; justify-content:center; }
 .locPickerItemInfo { flex:1; min-width:0; }
 .locPickerItemName { font-size:13px; font-weight:500; color:var(--ws-text); }
 .locPickerItemDesc { font-size:11px; color:var(--ws-text-tertiary); margin-top:1px; }

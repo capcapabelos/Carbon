@@ -1,16 +1,16 @@
 // app/dashboard/integraciones/lib/registry.ts
 /**
- * Integrations Registry - v5.1
- * 
+ * Integrations Registry - v6.0
+ *
  * Incluye:
- * - 8 integraciones OAuth nativas (Gmail, Slack, Microsoft, Calendar, Drive, Shopify, Meta, Notion)
+ * - 3 integraciones OAuth nativas (Microsoft, Calendar, Shopify)
  * - 6 bases de datos con worker implementado (Oracle, MySQL, PostgreSQL, Supabase, SQL Server, DynamoDB)
- * - 4 integraciones v5.0: Box, Cloudflare, HubSpot, Figma
+ * - 1 integración v5.0: HubSpot
  * - 2 integraciones v5.1: Microsoft Excel, Microsoft Azure
- * 
+ *
  * Consume CredentialRegistry para campos dinámicos de credenciales.
- * 
- * 🔥 v5.1: +Microsoft Excel (OAuth2), +Microsoft Azure (OAuth2 + SharedKey)
+ *
+ * 🔥 v6.0: Removed non-tabular sources (Gmail, Slack, Meta, Drive, Notion, Box, Cloudflare, Figma)
  */
 
 import { CredentialRegistry } from '@/lib/nodes/credentials/registry';
@@ -20,17 +20,12 @@ import { CredentialRegistry } from '@/lib/nodes/credentials/registry';
 // ============================================================================
 
 export type IntegrationType = 'webhook' | 'polling' | 'hybrid';
-export type IntegrationCategory = 
-  | 'communication'
-  | 'email'
+export type IntegrationCategory =
   | 'calendar'
   | 'ecommerce'
-  | 'social'
   | 'database'
-  | 'crm' 
-  | 'cloud_storage'
-  | 'productivity'
-  | 'design'
+  | 'crm'
+  | 'communication'
   | 'infrastructure'
   | 'spreadsheet'
   | 'other';
@@ -56,16 +51,11 @@ export interface IntegrationDefinition {
 // ============================================================================
 
 export const CATEGORY_LABELS: Record<IntegrationCategory, string> = {
-  communication: '💬 Comunicación',
-  email: '📧 Email',
   calendar: '📅 Calendario',
   ecommerce: '🛒 E-commerce',
-  social: '📱 Redes Sociales',
-  crm: '👥 CRM',
   database: '🗄️ Bases de Datos',
-  cloud_storage: '☁️ Almacenamiento',
-  productivity: '📝 Productividad',
-  design: '🎨 Diseño',
+  crm: '👥 CRM',
+  communication: '💬 Comunicación',
   infrastructure: '🔧 Infraestructura',
   spreadsheet: '📊 Spreadsheets',
   other: '📦 Otros',
@@ -77,34 +67,10 @@ export const CATEGORY_LABELS: Record<IntegrationCategory, string> = {
 
 export const INTEGRATIONS: IntegrationDefinition[] = [
   // =========================================================================
-  // OAUTH NATIVAS (8)
+  // OAUTH NATIVAS (3)
   // =========================================================================
-  
-  // EMAIL
-  {
-    id: 'gmail',
-    name: 'Gmail',
-    description: 'Monitoriza y envía correos electrónicos.',
-    logo: '/logos/gmail.svg',
-    category: 'email',
-    type: 'webhook',
-    credentialType: 'gmailOAuth2Api',
-    connectPath: '/api/integrations/gmail/connect',
-    queueName: 'gmail-webhooks',
-  },
 
   // COMMUNICATION
-  {
-    id: 'slack',
-    name: 'Slack',
-    description: 'Mensajes y notificaciones en tiempo real.',
-    logo: '/logos/slack.png',
-    category: 'communication',
-    type: 'webhook',
-    credentialType: 'slackOAuth2Api',
-    connectPath: '/api/integrations/slack/connect',
-    queueName: 'slack-webhooks',
-  },
   {
     id: 'microsoft',
     name: 'Microsoft 365',
@@ -129,18 +95,6 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     connectPath: '/api/integrations/calendar/connect',
   },
 
-  // CLOUD STORAGE
-  {
-    id: 'drive',
-    name: 'Google Drive',
-    description: 'Accede a documentos y archivos.',
-    logo: '/logos/drive.png',
-    category: 'cloud_storage',
-    type: 'webhook',
-    credentialType: 'googleDriveOAuth2Api',
-    connectPath: '/api/integrations/drive/connect',
-  },
-
   // ECOMMERCE
   {
     id: 'shopify',
@@ -153,31 +107,6 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     connectPath: '/api/integrations/shopify/connect',
     queueName: 'shopify-webhooks',
     requiresSetup: true,
-  },
-
-  // SOCIAL
-  {
-    id: 'meta',
-    name: 'Meta',
-    description: 'Facebook Ads, Instagram y WhatsApp Business.',
-    logo: '/logos/meta.png',
-    category: 'social',
-    type: 'webhook',
-    credentialType: 'facebookGraphApi',
-    connectPath: '/api/integrations/meta/connect',
-    queueName: 'meta-webhooks',
-  },
-
-  // PRODUCTIVITY
-  {
-    id: 'notion',
-    name: 'Notion',
-    description: 'Bases de datos y páginas de Notion.',
-    logo: '/logos/notion.png',
-    category: 'productivity',
-    type: 'polling',
-    credentialType: 'notionOAuth2Api',
-    connectPath: '/api/integrations/notion/connect',
   },
 
   // =========================================================================
@@ -257,33 +186,8 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
   },
 
   // =========================================================================
-  // v5.0 INTEGRACIONES (4)
+  // v5.0 INTEGRACIONES (1)
   // =========================================================================
-
-  // CLOUD STORAGE — Box (OAuth2 redirect)
-  {
-    id: 'box',
-    name: 'Box',
-    description: 'Almacenamiento empresarial y colaboración de archivos.',
-    logo: '/logos/box.png',
-    category: 'cloud_storage',
-    type: 'polling',
-    credentialType: 'boxOAuth2Api',
-    connectPath: '/api/integrations/box/connect',
-  },
-
-  // INFRASTRUCTURE — Cloudflare (API Token manual)
-  {
-    id: 'cloudflare',
-    name: 'Cloudflare',
-    description: 'DNS, Workers, Pages y seguridad web.',
-    logo: '/logos/cloudflare.svg',
-    category: 'infrastructure',
-    type: 'polling',
-    credentialType: 'cloudflareApi',
-    connectPath: '/api/integrations/cloudflare/connect',
-    requiresSetup: true,
-  },
 
   // CRM — HubSpot (API Key / App Token manual)
   {
@@ -295,19 +199,6 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     type: 'polling',
     credentialType: 'hubspotAppToken',
     connectPath: '/api/integrations/hubspot/connect',
-    requiresSetup: true,
-  },
-
-  // DESIGN — Figma (Access Token manual)
-  {
-    id: 'figma',
-    name: 'Figma',
-    description: 'Diseños, prototipos y assets de UI/UX.',
-    logo: '/logos/figma.svg',
-    category: 'design',
-    type: 'polling',
-    credentialType: 'figmaApi',
-    connectPath: '/api/integrations/figma/connect',
     requiresSetup: true,
   },
 

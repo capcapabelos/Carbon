@@ -4,8 +4,6 @@
  *
  * Routes AI tasks to the optimal model based on task requirements:
  *   - Entity extraction → Claude Sonnet (ontology design, errors cascade)
- *   - Object population → Claude Sonnet (links, merge logic, geo, quality critical)
- *   - Enrichment       → Claude Haiku (normalization, mechanical, high volume)
  *   - Geo inference     → Claude Sonnet (world knowledge)
  *
  * v1.1: Simplified to Sonnet + Haiku only (no external providers).
@@ -27,7 +25,7 @@ import { workerLogger } from '@/lib/logger';
 // TYPES
 // ============================================================================
  
-export type TaskType = 'entity_extraction' | 'object_population' | 'enrichment' | 'geo_inference';
+export type TaskType = 'geo_inference';
  
 export interface InferenceRequest {
   taskType: TaskType;
@@ -83,43 +81,12 @@ function getSonnetProvider(): ProviderConfig {
   };
 }
  
-function getHaikuProvider(): ProviderConfig {
-  return {
-    id: 'anthropic-haiku',
-    name: 'Claude Haiku',
-    type: 'anthropic',
-    apiKey: process.env.ANTHROPIC_API_KEY || '',
-    model: process.env.ENRICH_MODEL || 'claude-haiku-4-5-20251001',
-    maxTokens: 8_000,
-    supportsJsonSchema: false,
-    parallelLimit: 5,
-  };
-}
- 
-function getTogetherProvider(): ProviderConfig | null {
-  if (!process.env.TOGETHER_API_KEY) return null;
- 
-  return {
-    id: 'together',
-    name: 'Together AI (Llama)',
-    type: 'openai-compatible',
-    baseURL: 'https://api.together.xyz/v1',
-    apiKey: process.env.TOGETHER_API_KEY,
-    model: process.env.INFERENCE_ENRICHMENT_MODEL || 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
-    maxTokens: 32_000,
-    supportsJsonSchema: true,
-    parallelLimit: 20,
-  };
-}
- 
 // ============================================================================
 // ROUTING TABLE
 // ============================================================================
  
 function getRouteConfig(taskType: TaskType): RouteConfig {
   const sonnet = getSonnetProvider();
-  const haiku = getHaikuProvider();
-  const together = getTogetherProvider();
  
   // Kill switch: everything to Sonnet
   if (process.env.INFERENCE_DISABLE_DELEGATION === 'true') {
@@ -127,26 +94,10 @@ function getRouteConfig(taskType: TaskType): RouteConfig {
   }
  
   switch (taskType) {
-    case 'entity_extraction':
-      // Ontology design — Sonnet only. Errors cascade through entire pipeline.
-      return { primary: sonnet, fallback: sonnet };
- 
-    case 'object_population':
-      // Links, merge logic, geo. Quality critical — Sonnet.
-      return { primary: sonnet, fallback: sonnet };
- 
-    case 'enrichment':
-      // Normalization, formatting. Haiku is sufficient.
-      // If Together AI is configured, use it instead (cheaper + JSON schema enforced).
-      if (together) {
-        return { primary: together, fallback: haiku };
-      }
-      return { primary: haiku, fallback: sonnet };
- 
     case 'geo_inference':
       // World knowledge for coordinates — Sonnet.
       return { primary: sonnet, fallback: sonnet };
- 
+
     default:
       return { primary: sonnet, fallback: sonnet };
   }
@@ -335,7 +286,7 @@ export function getParallelLimit(taskType: TaskType): number {
  * Get routing summary for diagnostics / logging at worker startup.
  */
 export function getRoutingInfo(): Record<string, { provider: string; model: string; parallel: number }> {
-  const tasks: TaskType[] = ['entity_extraction', 'object_population', 'enrichment', 'geo_inference'];
+  const tasks: TaskType[] = ['geo_inference'];
   const info: Record<string, { provider: string; model: string; parallel: number }> = {};
 
   for (const task of tasks) {
@@ -362,7 +313,7 @@ export function getRoutingInfo(): Record<string, { provider: string; model: stri
 // ============================================================================
 
 /** Type alias exported for workers */
-export type InferenceTaskType = TaskType | 'property_enrichment';
+export type InferenceTaskType = TaskType;
 
 interface InferenceCompleteRequest {
   taskType: InferenceTaskType;
@@ -378,21 +329,7 @@ interface InferenceCompleteRequest {
  * Translates worker interface → routeInference() and logs caller context.
  */
 export async function inferenceComplete(request: InferenceCompleteRequest): Promise<InferenceResponse> {
-  // Map 'property_enrichment' (used by workers) to 'enrichment' (used by router)
-  let routerTaskType: TaskType;
-  switch (request.taskType) {
-    case 'property_enrichment':
-      routerTaskType = 'enrichment';
-      break;
-    case 'entity_extraction':
-    case 'object_population':
-    case 'enrichment':
-    case 'geo_inference':
-      routerTaskType = request.taskType;
-      break;
-    default:
-      routerTaskType = 'entity_extraction';
-  }
+  const routerTaskType: TaskType = request.taskType;
 
   const result = await routeInference({
     taskType: routerTaskType,

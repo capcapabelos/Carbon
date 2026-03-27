@@ -58,13 +58,6 @@ async function runMigrations() {
       'shopify_products',
       'shopify_orders',
       'shopify_customers',
-      'slack_messages',
-      'slack_mentions',
-      'slack_reactions',
-      'slack_threads',
-      'meta_messages',
-      'meta_conversations',
-      'gmail_messages',
       'outlook_messages',
     ];
     

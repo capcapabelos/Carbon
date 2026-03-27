@@ -28,8 +28,7 @@ const JITTER_MAX_MS = 60_000;
 
 const DEFAULT_POLL_INTERVALS: Record<string, number> = {
   oracle: 30, mysql: 30, postgresql: 30, supabase: 30, sqlserver: 30,
-  dynamodb: 30, box: 30, cloudflare: 30, hubspot: 30, figma: 60,
-  notion: 45, drive: 30,
+  dynamodb: 30, hubspot: 30,
   // 🆕 v4.2
   excel: 30,
   azure: 30,
@@ -38,16 +37,13 @@ const DEFAULT_POLL_INTERVALS: Record<string, number> = {
 const SERVICE_QUEUE_MAP: Record<string, string> = {
   oracle: 'oracle-polling', mysql: 'mysql-polling', postgresql: 'postgresql-polling',
   supabase: 'supabase-polling', sqlserver: 'sqlserver-polling', dynamodb: 'dynamodb-polling',
-  box: 'box-polling', cloudflare: 'cloudflare-polling', hubspot: 'hubspot-polling',
-  figma: 'figma-polling', notion: 'notion-polling', drive: 'drive-polling',
+  hubspot: 'hubspot-polling',
   // 🆕 v4.2
   excel: 'excel-polling',
   azure: 'azure-polling',
 };
 
-const OAUTH_POLLING_SERVICES = new Set(['notion', 'drive']);
-const CREDENTIAL_SERVICE_TYPES = Object.keys(SERVICE_QUEUE_MAP)
-  .filter(s => !OAUTH_POLLING_SERVICES.has(s));
+const CREDENTIAL_SERVICE_TYPES = Object.keys(SERVICE_QUEUE_MAP);
 
 // ============================================================================
 // QUEUE CACHE
@@ -133,28 +129,6 @@ async function fetchDueCredentials(): Promise<DueItem[]> {
     }
   } catch (err: any) {
     workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Error fetching due credentials');
-  }
-
-  if (items.length < BATCH_SIZE) {
-    try {
-      const remaining = BATCH_SIZE - items.length;
-      const conns = await workerDb.getDueConnections(remaining);
-
-      for (const c of conns) {
-        if (OAUTH_POLLING_SERVICES.has(c.service_type)) {
-          const connData = await workerDb.getApiConnection(c.user_id, c.service_type);
-          const d = connData?.data ? (typeof connData.data === 'string' ? JSON.parse(connData.data) : connData.data) : {};
-          const interval = d.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
-
-          items.push({
-            userId: c.user_id, serviceType: c.service_type,
-            source: 'connection', intervalMinutes: interval,
-          });
-        }
-      }
-    } catch (err: any) {
-      workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Error fetching due OAuth connections');
-    }
   }
 
   return items;
@@ -285,33 +259,6 @@ export async function initializeNextSyncTimestamps(): Promise<number> {
     workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Failed to init credential timestamps');
   }
 
-  try {
-    const oauthServices = Array.from(OAUTH_POLLING_SERVICES);
-    const { rows: conns } = await workerDb.query(
-      `SELECT user_id, service_type, data
-       FROM api_connections
-       WHERE service_type = ANY($1)
-         AND connection_status = 'connected'
-         AND next_sync_at IS NULL
-         AND data IS NOT NULL`,
-      [oauthServices]
-    );
-
-    for (const c of conns) {
-      const d = c.data || {};
-      if (!d.last_full_sync && !(d.ingested_pages?.length > 0) && !(d.ingested_files?.length > 0)) continue;
-
-      const interval = d.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
-      const spreadMs = Math.floor(Math.random() * 5 * 60 * 1000);
-      const nextSyncAt = new Date(Date.now() + spreadMs);
-
-      await workerDb.setNextSyncAt('api_connections', c.user_id, nextSyncAt, c.service_type);
-      initialized++;
-    }
-  } catch (err: any) {
-    workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Failed to init connection timestamps');
-  }
-
   if (initialized > 0) {
     workerLogger.info({ initialized }, '🔧 [SCHEDULER] Initialized next_sync_at for existing credentials');
   }
@@ -407,22 +354,6 @@ export async function triggerFullSync(userId: string, credentialId: string): Pro
   return job.id || 'unknown';
 }
 
-export async function triggerNotionDiscovery(userId: string): Promise<string> {
-  const queue = getQueue(SERVICE_QUEUE_MAP['notion']);
-  const job = await queue.add(`notion-discovery-${userId}`, {
-    userId, serviceType: 'notion', jobType: 'discovery', triggeredAt: new Date().toISOString(),
-  }, { jobId: `notion-discovery-${userId}-${Date.now()}`, priority: 1 });
-  return job.id || 'unknown';
-}
-
-export async function triggerDriveDiscovery(userId: string): Promise<string> {
-  const queue = getQueue(SERVICE_QUEUE_MAP['drive']);
-  const job = await queue.add(`drive-discovery-${userId}`, {
-    userId, serviceType: 'drive', jobType: 'discovery', triggeredAt: new Date().toISOString(),
-  }, { jobId: `drive-discovery-${userId}-${Date.now()}`, priority: 1 });
-  return job.id || 'unknown';
-}
-
 export async function closeScheduler(): Promise<void> {
   stopPollingScheduler();
   await Promise.all(Array.from(queues.values()).map(q => q.close()));
@@ -431,6 +362,6 @@ export async function closeScheduler(): Promise<void> {
 
 export default {
   startPollingScheduler, stopPollingScheduler, handleCronRequest,
-  triggerDiscovery, triggerFullSync, triggerNotionDiscovery, triggerDriveDiscovery,
+  triggerDiscovery, triggerFullSync,
   scheduleNextSync, initializeNextSyncTimestamps, closeScheduler,
 };

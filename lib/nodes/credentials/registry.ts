@@ -30,11 +30,6 @@ import { GoogleCalendarOAuth2Api } from './googleCalendar/GoogleCalendarOAuth2Ap
 import { DropboxApi } from './dropbox/DropboxApi.credentials';
 import { DropboxOAuth2Api } from './dropbox/DropboxOAuth2Api.credentials';
 
-// Facebook
-import { FacebookGraphApi } from './facebook/FacebookGraphApi.credentials';
-import { FacebookGraphAppApi } from './facebook/FacebookGraphAppApi.credentials';
-import { FacebookLeadAdsOAuth2Api } from './facebook/FacebookLeadAdsOAuth2Api.credentials';
-
 // Google Sheets
 import { GoogleSheetsOAuth2Api } from './googleSheets/GoogleSheetsOAuth2Api.credentials';
 
@@ -51,17 +46,10 @@ import { SupabaseApi } from './supabase/SupabaseApi.credentials';
 // YouTube
 import { YouTubeOAuth2Api } from './youtube/YouTubeOAuth2Api.credentials';
 
-// Notion
-import { NotionApi } from './notion/NotionApi.credentials';
-import { NotionOAuth2Api } from './notion/NotionOAuth2Api.credentials';
-
 // Airtable
 import { AirtableApi } from './airtable/AirtableApi.credentials';
 import { AirtableTokenApi } from './airtable/AirtableTokenApi.credentials';
 import { AirtableOAuth2Api } from './airtable/AirtableOAuth2Api.credentials';
-
-// Gmail
-import { GmailOAuth2Api } from './gmail/GmailOAuth2Api.credentials';
 
 // Shopify
 import { ShopifyApi } from './shopify/ShopifyApi.credentials';
@@ -76,10 +64,6 @@ import { OracleDBApi } from './oracle/OracleDBApi.credentials';
 
 // Redis
 import { Redis } from './redis/Redis.credentials';
-
-// Slack
-import { SlackApi } from './slack/SlackApi.credentials';
-import { SlackOAuth2Api } from './slack/SlackOAuth2Api.credentials';
 
 // Postgres
 import { PostgresCredentials } from './postgres/Postgres.credentials';
@@ -158,12 +142,6 @@ import { MySql } from './mysql/MySql.credentials';
 import { Aws } from './aws/Aws.credentials';
 import { AwsAssumeRole } from './aws/AwsAssumeRole.credentials';
 
-// 🆕 Box
-import { BoxOAuth2Api } from './box/BoxOAuth2Api.credentials';
-
-// 🆕 Cloudflare
-import { CloudflareApi } from './cloudflare/CloudflareApi.credentials';
-
 // 🆕 HubSpot
 import { HubspotApi } from './hubspot/HubspotApi.credentials';
 import { HubspotAppToken } from './hubspot/HubspotAppToken.credentials';
@@ -174,9 +152,6 @@ import { SalesforceJwtApi } from './salesforce/SalesforceJwtApi.credentials';
 
 // 🆕 QuickBooks
 import { QuickBooksOAuth2Api } from './quickbooks/QuickBooksOAuth2Api.credentials';
-
-// 🆕 Figma
-import { FigmaApi } from './figma/FigmaApi.credentials';
 
 // 🔥 HTTP Request credentials
 import { HttpBearerAuth } from './http/HttpBearerAuth.credentials';
@@ -201,9 +176,6 @@ import { StripeApi } from './stripe/StripeApi.credentials';
 
 // 🔥 MongoDB
 import { MongoDb } from './mongodb/MongoDb.credentials';
-
-// 🔥 Google Drive
-import { GoogleDriveOAuth2Api } from './googledrive/GoogleDriveOAuth2Api.credentials';
 
 // ============================================================================
 // REGISTRO AUTOMÁTICO
@@ -231,11 +203,6 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   new DropboxApi(),
   new DropboxOAuth2Api(),
   
-  // Facebook
-  new FacebookGraphApi(),
-  new FacebookGraphAppApi(),
-  new FacebookLeadAdsOAuth2Api(),
-  
   // Google Sheets
   new GoogleSheetsOAuth2Api(),
   
@@ -252,17 +219,10 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   // YouTube
   new YouTubeOAuth2Api(),
   
-  // Notion
-  new NotionApi(),
-  new NotionOAuth2Api(),
-  
   // Airtable
   new AirtableApi(),
   new AirtableTokenApi(),
   new AirtableOAuth2Api(),
-  
-  // Gmail
-  new GmailOAuth2Api(),
   
   // Shopify
   new ShopifyApi(),
@@ -285,10 +245,6 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   
   // 🆕 MySQL
   new MySql(),
-  
-  // Slack
-  new SlackApi(),
-  new SlackOAuth2Api(),
   
   // Jira (3 tipos)
   new JiraSoftwareCloudApiCredentials(),
@@ -362,12 +318,6 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   new Aws(),
   new AwsAssumeRole(),
   
-  // 🆕 Box (1 tipo - OAuth2)
-  new BoxOAuth2Api(),
-  
-  // 🆕 Cloudflare (1 tipo - API Token)
-  new CloudflareApi(),
-  
   // 🆕 HubSpot (2 tipos - API Key + App Token)
   new HubspotApi(),
   new HubspotAppToken(),
@@ -378,9 +328,6 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   
   // 🆕 QuickBooks (1 tipo - OAuth2)
   new QuickBooksOAuth2Api(),
-  
-  // 🆕 Figma (1 tipo - Access Token)
-  new FigmaApi(),
   
   // 🔥 HTTP Request (5 tipos - Bearer, Basic, Header, Query, Digest)
   new HttpBearerAuth(),
@@ -406,8 +353,6 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   // 🔥 MongoDB
   new MongoDb(),
 
-  // 🔥 Google Drive
-  new GoogleDriveOAuth2Api(),
 ];
 
 credentialLoader.registerMany(ALL_CREDENTIALS);

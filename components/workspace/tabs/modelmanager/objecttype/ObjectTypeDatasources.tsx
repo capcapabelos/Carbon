@@ -3,94 +3,159 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import styles from './objecttype.module.css';
-import type { ObjectTypeData } from './ObjectTypeView';
+import type { ObjectTypeData, PropertyData } from './ObjectTypeView';
 import DatasetPreview from './DatasetPreview';
 import FileBrowserModal, { type BrowsedItem } from '../FileBrowserModal';
+import MapPrimaryKeyModal from './MapPrimaryKeyModal';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 
 interface Props {
   objectType: ObjectTypeData;
+  properties?: PropertyData[];
   userId: string;
-  onFieldChanged?: (updates: Record<string, any>) => void;
+  onDatasetLinked?: () => void;
 }
 
-interface DatasourceInfo {
+interface LinkedDataset {
   id: string;
-  name: string;
-  service: string;
+  dataset_id: string;
+  role: string;
+  key_column: string | null;
+  dataset_name: string | null;
+  source_service: string | null;
+  priority: number;
 }
 
-export default function ObjectTypeDatasources({ objectType, userId, onFieldChanged }: Props) {
-  const [datasources, setDatasources] = useState<DatasourceInfo[]>([]);
+export default function ObjectTypeDatasources({ objectType, properties, userId, onDatasetLinked }: Props) {
+  const [datasets, setDatasets] = useState<LinkedDataset[]>([]);
   const [loading, setLoading] = useState(true);
   const [previewDsId, setPreviewDsId] = useState<string | null>(null);
   const [showBrowser, setShowBrowser] = useState(false);
 
-  useEffect(() => {
-    loadDatasources();
-  }, [objectType.id, objectType.dataset_id]);
+  // State for MapPrimaryKeyModal — shown after selecting a dataset in FileBrowser
+  const [pendingDataset, setPendingDataset] = useState<{ id: string; name: string } | null>(null);
 
-  function loadDatasources() {
-    const sources: DatasourceInfo[] = [];
-    if (objectType.dataset_id) {
-      sources.push({
-        id: objectType.dataset_id,
-        name: objectType.dataset_name || 'Source dataset',
-        service: objectType.source_service || 'unknown',
-      });
+  const pkProp = properties?.find(p => p.role === 'primary');
+  const hasPK = !!objectType.primary_key_column || !!pkProp;
+
+  const loadDatasets = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/model?objectTypeId=${objectType.id}&userId=${userId}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setDatasets(data.datasets || []);
+    } catch (err) {
+      console.error('[Datasources] Error:', err);
+    } finally {
+      setLoading(false);
     }
-    setDatasources(sources);
-    setLoading(false);
-  }
+  }, [objectType.id, userId]);
 
-  const handleLinkDataset = useCallback((items: BrowsedItem[]) => {
+  useEffect(() => { loadDatasets(); }, [loadDatasets]);
+
+  // After user picks a dataset from FileBrowser:
+  // - If the OT already has datasets + PK → show MapPrimaryKeyModal
+  // - Otherwise → link directly
+  const handleBrowseSelect = useCallback(async (items: BrowsedItem[]) => {
     if (items.length === 0) { setShowBrowser(false); return; }
     const item = items[0];
-    const updates: Record<string, any> = {
-      dataset_id: item.sourceId || item.id,
-      dataset_name: item.displayName || item.name,
-      source_service: item.type === 'dataset' ? 'dataset' : item.type,
-    };
-    onFieldChanged?.(updates);
+    const dsId = item.sourceId || item.id;
+    const dsName = item.displayName || item.name;
     setShowBrowser(false);
-  }, [onFieldChanged]);
 
-  const handleUnlink = useCallback(() => {
-    onFieldChanged?.({
-      dataset_id: null,
-      dataset_name: null,
-      source_service: null,
-    });
-    setPreviewDsId(null);
-  }, [onFieldChanged]);
+    // Reject if this dataset is already linked (check both id and sourceId)
+    if (datasets.some(d => d.dataset_id === dsId || d.dataset_id === item.id || d.dataset_id === item.sourceId)) return;
 
-  const hasDataset = datasources.length > 0;
+    // If OT already has at least one dataset and a PK, prompt for key column mapping
+    if (hasPK && datasets.length > 0) {
+      setPendingDataset({ id: dsId, name: dsName });
+      return;
+    }
+
+    // Otherwise link directly (first dataset, no PK to map yet)
+    await linkDataset(dsId, dsName, null);
+  }, [hasPK, datasets.length]);
+
+  // Core link function
+  const linkDataset = useCallback(async (datasetId: string, datasetName: string, keyColumn: string | null) => {
+    try {
+      const res = await fetch('/api/model', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId, id: objectType.id, resource: 'datasets',
+          datasetId,
+          keyColumn,
+          datasetName,
+          sourceService: 'dataset',
+        }),
+      });
+      if (res.ok) {
+        const json = await res.json().catch(() => ({}));
+        if (json.sync) {
+          const s = json.sync;
+          console.log(`[Datasources] Sync: ${s.created} created, ${s.updated} updated, ${s.matched} matched, ${s.skipped} skipped`);
+        }
+        await loadDatasets();
+        onDatasetLinked?.();
+      }
+    } catch (err) {
+      console.error('[Datasources] Link error:', err);
+    }
+  }, [userId, objectType.id, loadDatasets, onDatasetLinked]);
+
+  // MapPrimaryKeyModal confirmed
+  const handleKeyColumnConfirmed = useCallback(async (keyColumn: string) => {
+    if (!pendingDataset) return;
+    await linkDataset(pendingDataset.id, pendingDataset.name, keyColumn);
+    setPendingDataset(null);
+  }, [pendingDataset, linkDataset]);
+
+  // MapPrimaryKeyModal skipped — cancel, do NOT link without key_column
+  const handleKeyColumnSkipped = useCallback(() => {
+    setPendingDataset(null);
+  }, []);
+
+  const handleUnlink = useCallback(async (datasetId: string) => {
+    try {
+      await fetch('/api/model', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId, id: objectType.id, resource: 'datasets',
+          datasetId, action: 'remove',
+        }),
+      });
+      await loadDatasets();
+      onDatasetLinked?.();
+    } catch (err) {
+      console.error('[Datasources] Unlink error:', err);
+    }
+  }, [userId, objectType.id, loadDatasets, onDatasetLinked]);
 
   return (
     <div className={styles.section}>
       <div className={styles.sectionHeader}>
         <span className={styles.sectionTitle}>
           Datasources
-          <span className={styles.sectionCount}>{datasources.length}</span>
+          <span className={styles.sectionCount}>{datasets.length}</span>
         </span>
-        {hasDataset && (
-          <div className={styles.sectionActions}>
-            <button className={styles.sectionBtn} onClick={() => setShowBrowser(true)}>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-              </svg>
-              Change
-            </button>
-          </div>
-        )}
+        <div className={styles.sectionActions}>
+          <button className={styles.sectionBtn} onClick={() => setShowBrowser(true)}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            {datasets.length > 0 ? 'Add dataset' : 'Link dataset'}
+          </button>
+        </div>
       </div>
       <div className={styles.sectionBody}>
         {loading ? (
           <div className={styles.sectionEmpty}>
             <div className={styles.spinner} style={{ width: 18, height: 18, borderWidth: 2 }} />
           </div>
-        ) : !hasDataset ? (
-          /* ── Empty state: no dataset linked ── */
+        ) : datasets.length === 0 ? (
           <div className={styles.sectionEmpty}>
             <div className={styles.sectionEmptyIcon}>
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-quaternary, #d0d7de)" strokeWidth="1.5" strokeLinecap="round">
@@ -99,9 +164,9 @@ export default function ObjectTypeDatasources({ objectType, userId, onFieldChang
                 <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
               </svg>
             </div>
-            No datasource linked yet.
+            No datasources linked yet.
             <div style={{ fontSize: 12, marginTop: 4, color: 'var(--ws-text-tertiary, #8b949e)' }}>
-              Link a dataset from your project to back this object type.
+              Link a dataset to back this object type. Each row becomes an object.
             </div>
             <button
               className={styles.sectionBtnPrimary}
@@ -115,59 +180,44 @@ export default function ObjectTypeDatasources({ objectType, userId, onFieldChang
             </button>
           </div>
         ) : (
-          /* ── Dataset linked ── */
-          datasources.map(ds => (
+          datasets.map(ds => (
             <React.Fragment key={ds.id}>
               <div
                 className={styles.dsItem}
                 style={{ cursor: 'pointer' }}
-                onClick={() => setPreviewDsId(prev => prev === ds.id ? null : ds.id)}
+                onClick={() => setPreviewDsId(prev => prev === ds.dataset_id ? null : ds.dataset_id)}
               >
                 <div className={styles.dsIcon}>
                   {renderDatasetIcon(16)}
                 </div>
                 <div className={styles.dsInfo}>
-                  <div className={styles.dsName}>{ds.name}</div>
-                  <div className={styles.dsMeta}>{ds.service}</div>
+                  <div className={styles.dsName}>{ds.dataset_name || 'Dataset'}</div>
+                  <div className={styles.dsMeta}>
+                    {ds.source_service || 'dataset'}
+                    {ds.key_column && <> · PK: <span style={{ fontFamily: "'SF Mono','Menlo',monospace", fontSize: 11 }}>{ds.key_column}</span></>}
+                  </div>
                 </div>
-                {/* Unlink button */}
-                <button
-                  className={styles.dsRemoveBtn}
-                  title="Unlink dataset"
-                  onClick={e => { e.stopPropagation(); handleUnlink(); }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                    <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-                  </svg>
-                </button>
-                {/* Preview label + chevron */}
+                {/* Preview toggle */}
                 <span style={{
-                  fontSize: 11, fontWeight: 500,
-                  color: previewDsId === ds.id ? '#2d72d2' : 'var(--ws-text-tertiary, #8b949e)',
-                  marginLeft: 4,
-                }}>
-                  Preview
-                </span>
+                  fontSize: 11, fontWeight: 500, marginLeft: 4,
+                  color: previewDsId === ds.dataset_id ? '#2d72d2' : 'var(--ws-text-tertiary, #8b949e)',
+                }}>Preview</span>
                 <svg
                   width="14" height="14" viewBox="0 0 24 24" fill="none"
                   stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="2" strokeLinecap="round"
-                  style={{
-                    flexShrink: 0, transition: 'transform 0.15s',
-                    transform: previewDsId === ds.id ? 'rotate(180deg)' : 'rotate(0deg)',
-                  }}
+                  style={{ flexShrink: 0, transition: 'transform 0.15s', transform: previewDsId === ds.dataset_id ? 'rotate(180deg)' : 'rotate(0deg)' }}
                 >
                   <polyline points="6 9 12 15 18 9" />
                 </svg>
               </div>
 
-              {/* Inline preview */}
-              {previewDsId === ds.id && (
+              {previewDsId === ds.dataset_id && (
                 <div style={{
                   borderTop: '1px solid var(--ws-border, rgba(0,0,0,0.06))',
                   maxHeight: 340, overflow: 'auto',
                   background: 'var(--ws-bg, #fafbfc)',
                 }}>
-                  <DatasetPreview datasetId={ds.id} />
+                  <DatasetPreview datasetId={ds.dataset_id} />
                 </div>
               )}
             </React.Fragment>
@@ -175,16 +225,30 @@ export default function ObjectTypeDatasources({ objectType, userId, onFieldChang
         )}
       </div>
 
-      {/* File browser modal */}
       {showBrowser && (
         <FileBrowserModal
           userId={userId}
           mode="single"
-          title="Select a dataset to link"
+          title="Link a dataset"
           confirmLabel="Link dataset"
           selectableTypes={['dataset', 'file']}
-          onConfirm={handleLinkDataset}
+          excludeIds={datasets.map(d => d.dataset_id)}
+          onConfirm={handleBrowseSelect}
           onClose={() => setShowBrowser(false)}
+        />
+      )}
+
+      {pendingDataset && (
+        <MapPrimaryKeyModal
+          objectTypeId={objectType.id}
+          objectTypeName={objectType.name}
+          primaryKeyColumn={objectType.primary_key_column || pkProp?.column_name || 'primary_key'}
+          primaryKeyType={pkProp?.data_type || 'Text'}
+          datasetId={pendingDataset.id}
+          datasetName={pendingDataset.name}
+          userId={userId}
+          onConfirm={handleKeyColumnConfirmed}
+          onClose={handleKeyColumnSkipped}
         />
       )}
     </div>

@@ -14,11 +14,11 @@ import { toast } from 'sonner';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import SaveToProjectModal from '@/components/workspace/tabs/node/graph/SaveToProjectModal';
 
 export interface ObjectViewProps { objectId: string; objectName: string; objectTypeName: string; objectTypeIcon?: string; objectTypeColor: string; objectTypeId: string; userId: string; onBack: () => void; }
 interface PropertyDef { id: string; column_name: string; display_name: string; data_type: string; role: string | null; }
-interface LinkItem { id: string; direction: 'out' | 'in'; linkTypeName: string; linkTypeId: string; relatedName: string; relatedId: string; relatedTypeName: string; relatedTypeId: string; relatedTypeColor: string; relatedProperties: Record<string, any>; confidence: number; }
-interface PendingLink { id: string; direction: 'outgoing' | 'incoming'; targetTypeName: string; targetObjectName: string; targetTypeId: string | null; targetObjectId: string | null; relationship: string; confidence: number; sourceContext: string | null; status: string; typeExists: boolean; objectExists: boolean; }
+interface LinkItem { id: string; direction: 'out' | 'in'; linkTypeName: string; linkTypeId: string; relatedName: string; relatedId: string; relatedTypeName: string; relatedTypeId: string; relatedTypeColor: string; relatedProperties: Record<string, any>; }
 interface LinkGroup { typeId: string; typeName: string; typeColor: string; links: LinkItem[]; propertyColumns: string[]; }
 interface DisplayProperty { key: string; label: string; value: any; source: 'type' | 'data'; dataType?: string; }
 type TabId = 'overview' | 'properties' | string;
@@ -48,16 +48,117 @@ function PencilBtn({ onClick }: { onClick: () => void }) {
   );
 }
 
-// ── Green button style matching "+ New source" / "+ New project" ──
-const GREEN_BTN_STYLE: React.CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', gap: 6,
-  padding: '8px 16px', borderRadius: 6,
-  border: '1px solid #15803d',
-  background: '#16a34a', color: '#fff',
-  fontSize: 13, fontWeight: 600,
-  cursor: 'pointer', fontFamily: 'inherit',
-  lineHeight: '1',
-};
+
+// ─────────────────────────────────────────────────────────────────
+// Link Canvas Picker Modal
+// ─────────────────────────────────────────────────────────────────
+
+interface CanvasGraph { id: string; name: string; nodeCount: number; edgeCount: number; updatedAt: string; }
+
+function LinkCanvasPickerModal({ userId, objectName, onClose, onSelect, onCreate }: {
+  userId: string; objectName: string;
+  onClose: () => void;
+  onSelect: (graphId: string, graphName: string) => void;
+  onCreate: () => void;
+}) {
+  const [graphs, setGraphs] = useState<CanvasGraph[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch(`/api/node/graphs?userId=${userId}`);
+        if (res.ok) {
+          const data = await res.json();
+          setGraphs((data.graphs || []).map((g: any) => ({
+            id: g.id, name: g.name,
+            nodeCount: g.graph_data?.nodes?.length || 0,
+            edgeCount: g.graph_data?.edges?.length || 0,
+            updatedAt: g.updated_at,
+          })));
+        }
+      } catch { /* ignore */ }
+      finally { setLoading(false); }
+    })();
+  }, [userId]);
+
+  const filtered = search ? graphs.filter(g => g.name.toLowerCase().includes(search.toLowerCase())) : graphs;
+
+  const timeAgo = (iso: string) => {
+    const d = Date.now() - new Date(iso).getTime();
+    if (d < 60000) return 'just now';
+    if (d < 3600000) return `${Math.floor(d / 60000)}m ago`;
+    if (d < 86400000) return `${Math.floor(d / 3600000)}h ago`;
+    return `${Math.floor(d / 86400000)}d ago`;
+  };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div style={{ width: 480, maxHeight: '70vh', background: '#fff', borderRadius: 14, border: '1px solid #e0e3e8', boxShadow: '0 24px 80px rgba(0,0,0,0.22)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {/* Header */}
+        <div style={{ padding: '18px 22px 14px', borderBottom: '1px solid #e5e7eb', display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ width: 32, height: 32, borderRadius: 8, background: '#34d39918', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            {renderIconByName('layout', 18, '#34d399')}
+          </div>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: '#1d1d1f' }}>Open in Nerve Center</div>
+            <div style={{ fontSize: 12, color: '#8b949e', marginTop: 1 }}>Choose a canvas to create the link on</div>
+          </div>
+          <button onClick={onClose} style={{ width: 28, height: 28, border: 'none', background: 'none', cursor: 'pointer', borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#8b949e' }}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
+
+        {/* Create new */}
+        <button onClick={() => { onCreate(); onClose(); }} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 22px', border: 'none', borderBottom: '1px solid #e5e7eb', background: '#fafbfc', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', transition: 'background .1s' }}
+          onMouseEnter={e => (e.currentTarget.style.background = '#f0f7ff')} onMouseLeave={e => (e.currentTarget.style.background = '#fafbfc')}>
+          <div style={{ width: 36, height: 36, borderRadius: 8, border: '1.5px dashed #2d72d2', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><path d="M8 4v8M4 8h8" /></svg>
+          </div>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 600, color: '#2d72d2' }}>New canvas</div>
+            <div style={{ fontSize: 11.5, color: '#8b949e', marginTop: 1 }}>Create a fresh graph for this link</div>
+          </div>
+        </button>
+
+        {/* Search */}
+        {graphs.length > 3 && (
+          <div style={{ padding: '10px 22px 6px' }}>
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search canvases…"
+              style={{ width: '100%', padding: '7px 12px', borderRadius: 6, border: '1px solid #e5e7eb', fontSize: 13, fontFamily: 'inherit', outline: 'none', background: '#fff', color: '#1d1d1f', boxSizing: 'border-box' }} />
+          </div>
+        )}
+
+        {/* Graph list */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '4px 0' }}>
+          {loading ? (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 32, color: '#8b949e', fontSize: 12 }}>
+              <div style={{ width: 16, height: 16, border: '2px solid #e5e7eb', borderTopColor: '#2d72d2', borderRadius: '50%', animation: 'spin .6s linear infinite' }} /> Loading…
+            </div>
+          ) : filtered.length === 0 ? (
+            <div style={{ padding: '32px 22px', textAlign: 'center', color: '#c9d1d9', fontSize: 13 }}>
+              {graphs.length === 0 ? 'No canvases yet — create one above' : 'No matching canvases'}
+            </div>
+          ) : filtered.map(g => (
+            <button key={g.id} onClick={() => { onSelect(g.id, g.name); onClose(); }}
+              style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', padding: '11px 22px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', transition: 'background .08s' }}
+              onMouseEnter={e => (e.currentTarget.style.background = '#f8f9fa')} onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
+              <div style={{ width: 34, height: 34, borderRadius: 8, background: '#34d39912', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                {renderIconByName('layout', 16, '#34d399')}
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 500, color: '#1d1d1f', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</div>
+                <div style={{ fontSize: 11, color: '#8b949e', marginTop: 1 }}>{g.nodeCount} nodes · {g.edgeCount} links · {timeAgo(g.updatedAt)}</div>
+              </div>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#c9d1d9" strokeWidth="1.5"><path d="M6 4l4 4-4 4" /></svg>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function ObjectView({ objectId, objectName, objectTypeName, objectTypeIcon, objectTypeColor, objectTypeId, userId, onBack }: ObjectViewProps) {
   const ws = useWorkspace();
@@ -66,9 +167,10 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
   const [rawProperties, setRawProperties] = useState<Record<string, any>>({});
   const [typeProperties, setTypeProperties] = useState<PropertyDef[]>([]);
   const [links, setLinks] = useState<LinkItem[]>([]);
-  const [pendingLinks, setPendingLinks] = useState<PendingLink[]>([]);
   const [loading, setLoading] = useState(true);
   const [linksLoading, setLinksLoading] = useState(true);
+  const [showLinkCanvasModal, setShowLinkCanvasModal] = useState(false);
+  const [showNewCanvasSave, setShowNewCanvasSave] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [expandedProps, setExpandedProps] = useState<Set<string>>(new Set());
   const [editingProp, setEditingProp] = useState<string | null>(null);
@@ -96,8 +198,7 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
     try {
       const res = await fetch(`/api/model/objects/links?objectId=${objectId}&userId=${userId}`);
       if (!res.ok) return; const data = await res.json();
-      setLinks((data.links || []).map((l: any) => ({ id: l.id, direction: l.direction === 'outgoing' ? 'out' as const : 'in' as const, linkTypeName: l.linkTypeName || '—', linkTypeId: l.linkTypeId || '', relatedName: l.otherObjectName || '—', relatedId: l.otherObjectId || '', relatedTypeName: l.otherTypeName || '—', relatedTypeId: l.otherTypeId || '', relatedTypeColor: l.otherTypeColor || '#2d72d2', relatedProperties: l.otherProperties || {}, confidence: l.confidence || 0 })));
-      setPendingLinks((data.pendingLinks || []).map((pl: any) => ({ id: pl.id, direction: pl.direction || 'outgoing', targetTypeName: pl.target_type_name || pl.targetTypeName || '—', targetObjectName: pl.target_object_name || pl.targetObjectName || '—', targetTypeId: pl.target_type_id || pl.targetTypeId || null, targetObjectId: pl.target_object_id || pl.targetObjectId || null, relationship: pl.relationship || '—', confidence: pl.confidence || 0, sourceContext: pl.source_context || pl.sourceContext || null, status: pl.status || 'pending', typeExists: pl.type_exists ?? pl.typeExists ?? false, objectExists: pl.object_exists ?? pl.objectExists ?? false })).filter((pl: PendingLink) => pl.status === 'pending'));
+      setLinks((data.links || []).map((l: any) => ({ id: l.id, direction: l.direction === 'outgoing' ? 'out' as const : 'in' as const, linkTypeName: l.linkTypeName || '—', linkTypeId: l.linkTypeId || '', relatedName: l.otherObjectName || '—', relatedId: l.otherObjectId || '', relatedTypeName: l.otherTypeName || '—', relatedTypeId: l.otherTypeId || '', relatedTypeColor: l.otherTypeColor || '#2d72d2', relatedProperties: l.otherProperties || {} })));
     } catch (err) { console.error('[ObjectView] Links error:', err); }
     finally { setLinksLoading(false); }
   }, [objectId, userId]);
@@ -125,59 +226,17 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
     return Array.from(m.values()).sort((a, b) => b.links.length - a.links.length);
   }, [links]);
 
-  const dynamicTabs = useMemo(() => linkGroups.map(g => ({ id: g.typeId, label: g.typeName, count: g.links.length })), [linkGroups]);
+  const dynamicTabs = useMemo(() => linkGroups.length > 0 ? [{ id: 'links' as string, label: 'Links', count: linkGroups.reduce((s, g) => s + g.links.length, 0) }] : [], [linkGroups]);
   const getValue = (val: any): string | null => { if (val == null || val === '') return null; if (Array.isArray(val)) return val.join(', '); if (typeof val === 'object') return JSON.stringify(val); return String(val); };
   const toggleGroup = (id: string) => { setCollapsedGroups(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; }); };
 
   const handleExportToGraph = useCallback(() => {
     const ts = Date.now(); const mn = { id: `node-${objectId}-${ts}`, objectId, objectTypeId, objectTypeName, color: objectTypeColor, label: objectName, properties: rawProperties, x: 400, y: 300 };
     const nodes: any[] = [mn]; const edges: any[] = [];
-    for (const l of links) { const nid = `node-${l.relatedId}-${ts}`; nodes.push({ id: nid, objectId: l.relatedId, objectTypeId: l.relatedTypeId, objectTypeName: l.relatedTypeName, color: l.relatedTypeColor, label: l.relatedName, properties: l.relatedProperties || {}, x: 0, y: 0, isDiscovered: true }); edges.push({ id: `edge-${l.id}-${ts}`, sourceNodeId: l.direction === 'out' ? mn.id : nid, targetNodeId: l.direction === 'out' ? nid : mn.id, linkTypeName: l.linkTypeName, direction: l.direction === 'out' ? 'outgoing' : 'incoming', confidence: l.confidence }); }
-    for (const pl of pendingLinks) { const gid = `ghost-${pl.id}`; nodes.push({ id: gid, objectId: pl.targetObjectId || `pending-${pl.id}`, objectTypeId: pl.targetTypeId || '', objectTypeName: pl.targetTypeName || pl.relationship, color: '#d97706', label: pl.targetObjectName, properties: { relationship: pl.relationship, confidence: pl.confidence }, x: 0, y: 0, isPending: true, isDiscovered: true }); edges.push({ id: `pedge-${pl.id}`, sourceNodeId: pl.direction === 'outgoing' ? mn.id : gid, targetNodeId: pl.direction === 'outgoing' ? gid : mn.id, linkTypeName: pl.relationship, direction: pl.direction || 'outgoing', confidence: pl.confidence, isPending: true, pendingLinkId: pl.id }); }
+    for (const l of links) { const nid = `node-${l.relatedId}-${ts}`; nodes.push({ id: nid, objectId: l.relatedId, objectTypeId: l.relatedTypeId, objectTypeName: l.relatedTypeName, color: l.relatedTypeColor, label: l.relatedName, properties: l.relatedProperties || {}, x: 0, y: 0, isDiscovered: true }); edges.push({ id: `edge-${l.id}-${ts}`, sourceNodeId: l.direction === 'out' ? mn.id : nid, targetNodeId: l.direction === 'out' ? nid : mn.id, linkTypeName: l.linkTypeName, direction: l.direction === 'out' ? 'outgoing' : 'incoming' }); }
     ws.navigateTo({ type: 'graph', label: `${objectName} — Graph`, deepState: { graphData: { name: `${objectName} — Graph`, nodes, edges } } }); setShowMoreMenu(false);
-  }, [objectId, objectName, objectTypeId, objectTypeName, objectTypeColor, rawProperties, links, pendingLinks, ws]);
+  }, [objectId, objectName, objectTypeId, objectTypeName, objectTypeColor, rawProperties, links, ws]);
 
-  const handleViewPendingInNode = useCallback((pl: PendingLink) => {
-    const ts = Date.now(); const mn = { id: `node-${objectId}-${ts}`, objectId, objectTypeId, objectTypeName, color: objectTypeColor, label: objectName, properties: rawProperties, x: 300, y: 300 };
-    const gid = `ghost-${pl.id}`; const gn = { id: gid, objectId: pl.targetObjectId || `pending-${pl.id}`, objectTypeId: pl.targetTypeId || '', objectTypeName: pl.targetTypeName || pl.relationship, color: '#d97706', label: pl.targetObjectName, properties: { relationship: pl.relationship, confidence: pl.confidence, sourceContext: pl.sourceContext }, x: 550, y: 300, isPending: true, isDiscovered: true };
-    ws.navigateTo({ type: 'graph', label: `${objectName} ↔ ${pl.targetObjectName}`, deepState: { graphData: { name: `${objectName} ↔ ${pl.targetObjectName}`, nodes: [mn, gn], edges: [{ id: `pedge-${pl.id}`, sourceNodeId: pl.direction === 'outgoing' ? mn.id : gid, targetNodeId: pl.direction === 'outgoing' ? gid : mn.id, linkTypeName: pl.relationship, direction: pl.direction || 'outgoing', confidence: pl.confidence, isPending: true, pendingLinkId: pl.id }] } } });
-  }, [objectId, objectName, objectTypeId, objectTypeName, objectTypeColor, rawProperties, ws]);
-
-  const handleCreateLink = useCallback(() => {
-  // Navigate to a temporary graph editor with this object as the only node
-  const ts = Date.now();
-  const mainNode = {
-    id: `node-${objectId}-${ts}`,
-    objectId,
-    objectTypeId,
-    objectTypeName,
-    color: objectTypeColor,
-    label: objectName,
-    properties: rawProperties,
-    x: 400,
-    y: 300,
-  };
-
-  ws.navigateTo({
-    type: 'graph',
-    label: `Link — ${objectName}`,
-    deepState: {
-      graphData: {
-        name: `Link builder — ${objectName}`,
-        nodes: [mainNode],
-        edges: [],
-      },
-      linkBuilderMode: true,
-      linkBuilderSourceNode: {
-        objectId,
-        objectName,
-        objectTypeId,
-        objectTypeName,
-        objectTypeColor,
-      },
-    },
-  });
-}, [objectId, objectName, objectTypeId, objectTypeName, objectTypeColor, rawProperties, ws]);
   const handleDeleteObject = useCallback(async () => { setDeleting(true); try { const res = await fetch('/api/model/objects', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: objectId, userId }) }); if (res.ok) { toast.success(`"${objectName}" deleted`); onBack(); } else { const err = await res.json().catch(() => ({})); toast.error(err.error || 'Failed to delete'); } } catch { toast.error('Failed to delete'); } finally { setDeleting(false); setShowDeleteConfirm(false); } }, [objectId, objectName, userId, onBack]);
 
   const allTabs = [{ id: 'overview' as TabId, label: 'Overview' }, { id: 'properties' as TabId, label: 'Properties' }, ...dynamicTabs];
@@ -205,7 +264,7 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
             <button className={styles.headerBtn} title="More" onClick={() => setShowMoreMenu(v => !v)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="12" cy="19" r="1" /></svg></button>
             {showMoreMenu && (
               <div style={{ position: 'absolute', right: 0, top: '100%', marginTop: 4, width: 200, background: 'var(--ws-bg-elevated, #fff)', borderRadius: 10, border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', boxShadow: darkMode ? '0 8px 30px rgba(0,0,0,0.4)' : '0 8px 30px rgba(0,0,0,0.12)', padding: '4px 0', zIndex: 100 }}>
-                <button onClick={handleExportToGraph} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '9px 14px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, color: 'var(--ws-text, #1d1d1f)', textAlign: 'left' }} onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-hover, #f3f4f6)')} onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="6" cy="12" r="3" /><circle cx="18" cy="6" r="3" /><circle cx="18" cy="18" r="3" /><path d="M8.5 10.5L15.5 7.5M8.5 13.5L15.5 16.5" /></svg>Export to Graph</button>
+                <button onClick={handleExportToGraph} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '9px 14px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, color: 'var(--ws-text, #1d1d1f)', textAlign: 'left' }} onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-hover, #f3f4f6)')} onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>{renderIconByName('layout', 16, '#8b949e')}Export to Graph</button>
                 <button disabled style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '9px 14px', border: 'none', background: 'transparent', cursor: 'not-allowed', fontFamily: 'inherit', fontSize: 13, color: 'var(--ws-text-quaternary, #c9d1d9)', textAlign: 'left', opacity: 0.5 }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 3v18M3 9h18M3 15h18" /></svg>Export to Excel</button>
                 <div style={{ height: 1, background: 'var(--ws-border, rgba(0,0,0,0.06))', margin: '4px 0' }} />
                 <button disabled style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '9px 14px', border: 'none', background: 'transparent', cursor: 'not-allowed', fontFamily: 'inherit', fontSize: 13, color: 'var(--ws-text-quaternary, #c9d1d9)', textAlign: 'left', opacity: 0.5 }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M17 3a2.83 2.83 0 114 4L7.5 20.5 2 22l1.5-5.5L17 3z" /></svg>Edit object</button>
@@ -228,36 +287,52 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
             {(() => { const all = linkGroups.flatMap(g => g.links.map(l => ({ id: l.relatedId, name: l.relatedName, properties: l.relatedProperties, typeColor: g.typeColor, typeName: g.typeName }))); return <ObjectMapView linkedObjects={all} selfObject={{ id: objectId, name: objectName, properties: rawProperties }} typeColor={objectTypeColor} typeName={objectTypeName} />; })()}
 
             {linksLoading ? (<div className={styles.loading}><div className={styles.spinner} /> Loading links…</div>) : (<>
-              {linkGroups.length > 0 && (<div className={styles.linksSection}><div className={styles.linksSectionHeader}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" /></svg>Links</div>
-                {linkGroups.map(g => { const col = collapsedGroups.has(g.typeId); const vis = col ? [] : g.links.slice(0, 5); return (<div key={g.typeId} className={styles.linkGroup}><div className={styles.linkGroupHeader} onClick={() => toggleGroup(g.typeId)}><div className={styles.linkGroupIcon} style={{ background: g.typeColor }}>{renderIconByName('cube', 12, 'white')}</div><span className={styles.linkGroupName}>{g.typeName}</span><span className={styles.linkGroupCount}>{g.links.length}</span><svg className={`${styles.linkGroupChevron} ${!col ? styles.linkGroupChevronOpen : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="6 9 12 15 18 9" /></svg></div>{!col && <>{vis.map(l => (<div key={l.id} className={styles.linkItem}><svg className={styles.linkItemChevron} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="9 18 15 12 9 6" /></svg><span className={styles.linkItemName}>{l.relatedName}</span></div>))}{g.links.length > 5 && <button className={styles.linkShowMore} onClick={() => setActiveTab(g.typeId)}>Viewing {vis.length} of {g.links.length} · Show more</button>}</>}</div>); })}
+              {linkGroups.length > 0 && (<div className={styles.linksSection}><div className={styles.linksSectionHeader}>{renderIconByName('link', 16, '#8b949e')}Links</div>
+                {linkGroups.map(g => { const col = collapsedGroups.has(g.typeId); const vis = col ? [] : g.links.slice(0, 5); return (<div key={g.typeId} className={styles.linkGroup}><div className={styles.linkGroupHeader} onClick={() => toggleGroup(g.typeId)}><div className={styles.linkGroupIcon} style={{ background: g.typeColor }}>{renderIconByName('cube', 12, 'white')}</div><span className={styles.linkGroupName}>{g.typeName}</span><span className={styles.linkGroupCount}>{g.links.length}</span><svg className={`${styles.linkGroupChevron} ${!col ? styles.linkGroupChevronOpen : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="6 9 12 15 18 9" /></svg></div>{!col && <>{vis.map(l => (<div key={l.id} className={styles.linkItem}><svg className={styles.linkItemChevron} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="9 18 15 12 9 6" /></svg><span className={styles.linkItemName}>{l.relatedName}</span></div>))}{g.links.length > 5 && <button className={styles.linkShowMore} onClick={() => setActiveTab('links')}>Viewing {vis.length} of {g.links.length} · Show more</button>}</>}</div>); })}
               </div>)}
-              {linkGroups.length === 0 && pendingLinks.length === 0 && (<div className={styles.emptyState}><svg className={styles.emptyStateIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" /></svg><div className={styles.emptyStateTitle}>No linked objects</div><div className={styles.emptyStateText}>This object doesn&apos;t have any relationships yet.</div></div>)}
-              {/* ── "+ Create a Link" button — centered, matching + New source ── */}
-              <div style={{ display: 'flex', justifyContent: 'center', padding: '16px 0 8px' }}>
-                <button onClick={handleCreateLink} style={GREEN_BTN_STYLE}
-                  onMouseEnter={e => (e.currentTarget.style.background = '#15803d')}
-                  onMouseLeave={e => (e.currentTarget.style.background = '#16a34a')}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
-                  Create a Link
-                </button>
-              </div>
+              {linkGroups.length === 0 && (<div className={styles.emptyState}><div className={styles.emptyStateIcon}>{renderIconByName('link', 28, '#c9d1d9')}</div><div className={styles.emptyStateTitle}>No linked objects</div><div className={styles.emptyStateText}>Links are created automatically from link type definitions.</div><div style={{ marginTop: 16 }}><button onClick={() => setShowLinkCanvasModal(true)} style={{ padding: '7px 16px', borderRadius: 3, border: '1px solid #238551', background: '#238551', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', display: 'inline-flex', alignItems: 'center', gap: 7, transition: 'all .15s' }} onMouseEnter={e => { e.currentTarget.style.background = '#1c6e42'; e.currentTarget.style.borderColor = '#1c6e42'; }} onMouseLeave={e => { e.currentTarget.style.background = '#238551'; e.currentTarget.style.borderColor = '#238551'; }}>{renderIconByName('link', 14, '#fff')}Create a link to {objectName}</button></div></div>)}
             </>)}
-
-            {pendingLinks.length > 0 && (<div className={styles.pendingSection}><div className={styles.pendingSectionHeader}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" /></svg>Pending Links<span className={styles.tabBadge} style={{ background: 'rgba(227,146,39,0.12)', color: '#e39227' }}>{pendingLinks.length}</span></div><div style={{ fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)', padding: '0 16px 8px', lineHeight: 1.5 }}>AI-detected relationships awaiting materialization.</div>
-              {pendingLinks.map(pl => (<div key={pl.id} className={styles.pendingItem}><div className={styles.pendingItemInfo}><div><span className={styles.pendingItemName}>{pl.targetObjectName}</span><span className={styles.pendingItemType}>{pl.targetTypeName}</span></div><div className={styles.pendingItemMeta}>via <em>{pl.relationship}</em>{pl.confidence > 0 && ` · ${Math.round(pl.confidence * 100)}%`}</div>{pl.sourceContext && <div className={styles.pendingItemContext}>{pl.sourceContext}</div>}</div><div className={styles.pendingItemActions}><button onClick={() => handleViewPendingInNode(pl)} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 6, border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text, #1d1d1f)', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="6" cy="12" r="3" /><circle cx="18" cy="6" r="3" /><circle cx="18" cy="18" r="3" /><path d="M8.5 10.5L15.5 7.5M8.5 13.5L15.5 16.5" /></svg>View in Node</button></div></div>))}
-            </div>)}
           </div>
         )}
 
         {activeTab === 'properties' && (displayProperties.length > 0 ? (<div className={styles.propsTable}>{displayProperties.map(dp => renderPropRow(dp, 'properties'))}</div>) : (<div style={{ padding: 24, maxWidth: 960, margin: '0 auto' }}><div className={styles.emptyState}><svg className={styles.emptyStateIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="9" x2="15" y2="9" /><line x1="9" y1="13" x2="15" y2="13" /></svg><div className={styles.emptyStateTitle}>No properties</div><div className={styles.emptyStateText}>No properties found.</div></div></div>))}
 
-        {activeTab !== 'overview' && activeTab !== 'properties' && (() => {
-          const g = linkGroups.find(x => x.typeId === activeTab); if (!g) return null;
-          const pk = new Set<string>(); g.links.forEach(l => Object.keys(l.relatedProperties || {}).forEach(k => pk.add(k)));
-          const cols = Array.from(pk).filter(k => !['id', 'name', 'primary_key', 'object_type_id', 'user_id', 'status', 'created_at', 'updated_at', 'extraction_id'].includes(k)).slice(0, 7);
-          return (<div style={{ overflow: 'auto', padding: 24, maxWidth: 960, margin: '0 auto', width: '100%' }}><table className={styles.linkedTable}><thead><tr><th>Title</th>{cols.map(c => <th key={c}>{c.replace(/_/g, ' ')}</th>)}</tr></thead><tbody>{g.links.map(l => (<tr key={l.id}><td><span className={styles.linkedTableIcon} style={{ background: g.typeColor }}>{renderIconByName('cube', 10, 'white')}</span>{l.relatedName}</td>{cols.map(c => <td key={c}>{getValue(l.relatedProperties?.[c]) || '—'}</td>)}</tr>))}</tbody></table></div>);
+        {activeTab === 'links' && (() => {
+          return (<div style={{ overflow: 'auto', padding: 24, maxWidth: 960, margin: '0 auto', width: '100%' }}>{linkGroups.map(g => {
+            const pk = new Set<string>(); g.links.forEach(l => Object.keys(l.relatedProperties || {}).forEach(k => pk.add(k)));
+            const cols = Array.from(pk).filter(k => !['id', 'name', 'primary_key', 'object_type_id', 'user_id', 'status', 'created_at', 'updated_at', 'extraction_id'].includes(k)).slice(0, 7);
+            return (<div key={g.typeId} style={{ marginBottom: 24 }}><div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}><div style={{ width: 20, height: 20, borderRadius: 4, background: `${g.typeColor}18`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('cube', 12, g.typeColor)}</div><span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)' }}>{g.typeName}</span><span style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)' }}>{g.links.length}</span></div><table className={styles.linkedTable}><thead><tr><th>Title</th>{cols.map(c => <th key={c}>{c.replace(/_/g, ' ')}</th>)}</tr></thead><tbody>{g.links.map(l => (<tr key={l.id}><td><span className={styles.linkedTableIcon} style={{ background: g.typeColor }}>{renderIconByName('cube', 10, 'white')}</span>{l.relatedName}</td>{cols.map(c => <td key={c}>{getValue(l.relatedProperties?.[c]) || '—'}</td>)}</tr>))}</tbody></table></div>);
+          })}<div style={{ display: 'flex', justifyContent: 'center', padding: '8px 0 0' }}><button onClick={() => setShowLinkCanvasModal(true)} style={{ padding: '7px 16px', borderRadius: 3, border: '1px solid #238551', background: '#238551', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', display: 'inline-flex', alignItems: 'center', gap: 7, transition: 'all .15s' }} onMouseEnter={e => { e.currentTarget.style.background = '#1c6e42'; e.currentTarget.style.borderColor = '#1c6e42'; }} onMouseLeave={e => { e.currentTarget.style.background = '#238551'; e.currentTarget.style.borderColor = '#238551'; }}>{renderIconByName('link', 14, '#fff')}Create a link to {objectName}</button></div></div>);
         })()}
       </div>
+
+      {showLinkCanvasModal && (
+        <LinkCanvasPickerModal
+          userId={userId}
+          objectName={objectName}
+          onClose={() => setShowLinkCanvasModal(false)}
+          onSelect={(graphId, graphName) => {
+            ws.navigateTo({ type: 'graph', label: graphName, deepState: { graphId, linkBuilderMode: true, linkBuilderSourceNode: { objectId, objectName, objectTypeId, objectTypeName, objectTypeColor, objectTypeIcon } } });
+          }}
+          onCreate={() => {
+            setShowLinkCanvasModal(false);
+            setShowNewCanvasSave(true);
+          }}
+        />
+      )}
+
+      {showNewCanvasSave && (
+        <SaveToProjectModal
+          userId={userId}
+          defaultName={`${objectName} — Link`}
+          graphData={{ nodes: [{ id: `node-${objectId}-${Date.now()}`, objectId, objectTypeId, objectTypeName, color: objectTypeColor, icon: objectTypeIcon, label: objectName, properties: rawProperties, x: 400, y: 300 }], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }}
+          onSaved={(result) => {
+            setShowNewCanvasSave(false);
+            ws.navigateTo({ type: 'graph', label: result.name, deepState: { graphId: result.graphId, linkBuilderMode: true, linkBuilderSourceNode: { objectId, objectName, objectTypeId, objectTypeName, objectTypeColor, objectTypeIcon } } });
+          }}
+          onClose={() => setShowNewCanvasSave(false)}
+        />
+      )}
     </div>
   );
 }

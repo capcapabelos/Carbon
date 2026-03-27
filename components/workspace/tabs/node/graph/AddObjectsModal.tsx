@@ -35,7 +35,10 @@ export interface AddObjectsResult {
   objectTypeId: string;
   objectTypeName: string;
   objectTypeColor: string;
+  objectTypeIcon: string;
+  objectCount: number;
   objects: ObjectRecord[];
+  addAll?: boolean;
 }
 
 interface Props {
@@ -142,7 +145,10 @@ export default function AddObjectsModal({ userId, onClose, onAdd }: Props) {
       objectTypeId: type.id,
       objectTypeName: type.name,
       objectTypeColor: type.color,
+      objectTypeIcon: type.icon || 'cube',
+      objectCount: type.objectCount,
       objects: selected,
+      addAll: false,
     });
   }, [selectedTypeId, selectedObjectIds, objectTypes, objects, onAdd]);
 
@@ -155,7 +161,10 @@ export default function AddObjectsModal({ userId, onClose, onAdd }: Props) {
       objectTypeId: type.id,
       objectTypeName: type.name,
       objectTypeColor: type.color,
+      objectTypeIcon: type.icon || 'cube',
+      objectCount: type.objectCount,
       objects,
+      addAll: true,
     });
   }, [selectedTypeId, objects, objectTypes, onAdd]);
 
@@ -239,7 +248,7 @@ export default function AddObjectsModal({ userId, onClose, onAdd }: Props) {
                           <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="white" strokeWidth="2.5"><path d="M3 8l3.5 3.5L13 5" /></svg>
                         )}
                       </div>
-                      <div className={styles.modalTypeColor} style={{ background: type.color }} />
+                      <div className={styles.modalTypeColor} style={{ background: `${type.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName(type.icon || 'cube', 12, type.color)}</div>
                       <span className={styles.modalTypeName} title={type.name}>{type.name}</span>
                       <span className={styles.modalTypeCount}>{type.objectCount}</span>
                       <div className={styles.modalTypeBar}>
@@ -287,7 +296,7 @@ export default function AddObjectsModal({ userId, onClose, onAdd }: Props) {
                       onClick={() => toggleObject(obj.id)}
                     >
                       <div className={styles.modalObjectIcon} style={{ background: `${selectedType?.color || '#2d72d2'}18` }}>
-                        {renderIconByName(selectedType?.icon || 'cube', 14, selectedType?.color || '#2d72d2')}
+                        {renderIconByName(selectedType?.icon || 'cube', 16, selectedType?.color || '#2d72d2')}
                       </div>
                       <div className={styles.modalObjectInfo}>
                         <div className={styles.modalObjectName}>{obj.name || obj.primary_key}</div>

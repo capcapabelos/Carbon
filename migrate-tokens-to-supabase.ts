@@ -33,8 +33,8 @@ async function migrateTokens() {
     console.log('Conectado a Neon (PostgreSQL).');
 
     // 2. Leer todos los datos de la tabla api_connections de Neon
-    // ¡IMPORTANTE! Hemos eliminado 'id', 'notion_workspace_id' y 'notion_bot_id' de la consulta SELECT
-    // porque no existen como columnas directas en tu tabla original de Neon.
+    // ¡IMPORTANTE! Hemos eliminado 'id' de la consulta SELECT
+    // porque no existe como columna directa en tu tabla original de Neon.
     const res = await neonClient.query(
       `SELECT 
          user_id, 
@@ -70,7 +70,6 @@ async function migrateTokens() {
     for (const token of tokens) {
       // Prepara el objeto de datos para insertar en Supabase.
       // No incluimos 'id' porque Supabase lo auto-genera.
-      // Los campos de Notion se establecerán a null ya que no se leen de Neon.
       // Supabase manejará automáticamente la conversión de Date a timestamp.
       // Asegúrate de que los nombres de las propiedades coincidan con los nombres de las columnas de tu tabla Supabase.
       const dataToInsert = {
@@ -78,7 +77,7 @@ async function migrateTokens() {
         service_type: token.service_type,
         access_token: token.access_token,
         refresh_token: token.refresh_token,
-        expires_at: token.expires_at, 
+        expires_at: token.expires_at,
         last_used_at: token.last_used_at,
         connection_status: token.connection_status,
         error: token.error,
@@ -86,9 +85,7 @@ async function migrateTokens() {
         updated_at: token.updated_at,
         profile_email: token.profile_email,
         profile_name: token.profile_name,
-        shop: token.shop, 
-        notion_workspace_id: null, // Se establece a null ya que no se lee de Neon
-        notion_bot_id: null,       // Se establece a null ya que no se lee de Neon
+        shop: token.shop,
       };
 
       // Usamos upsert para actualizar si ya existe (por user_id y service_type) o insertar si no.

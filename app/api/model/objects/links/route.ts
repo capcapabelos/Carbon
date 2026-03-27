@@ -115,14 +115,14 @@ export async function GET(request: NextRequest) {
     const objectIds = new Set<string>();
     for (const l of allLinks) { objectIds.add(l.source_object_id); objectIds.add(l.target_object_id); }
 
-    const objectNameMap = new Map<string, { name: string; typeName: string; typeId: string; typeColor: string; properties: Record<string, any> }>();
+    const objectNameMap = new Map<string, { name: string; typeName: string; typeId: string; typeColor: string; typeIcon: string; properties: Record<string, any> }>();
     if (objectIds.size > 0) {
       const { data: objData } = await supabaseAdmin
-        .from('objects').select('id, name, properties, object_type_id, object_types!inner(name, color)')
+        .from('objects').select('id, name, properties, object_type_id, object_types!inner(name, color, icon)')
         .in('id', Array.from(objectIds));
       for (const obj of objData || []) {
         const ot = (obj as any).object_types;
-        objectNameMap.set(obj.id, { name: obj.name, typeName: ot?.name || '', typeId: obj.object_type_id, typeColor: ot?.color || '#2d72d2', properties: obj.properties || {} });
+        objectNameMap.set(obj.id, { name: obj.name, typeName: ot?.name || '', typeId: obj.object_type_id, typeColor: ot?.color || '#2d72d2', typeIcon: ot?.icon || 'cube', properties: obj.properties || {} });
       }
     }
 
@@ -135,7 +135,7 @@ export async function GET(request: NextRequest) {
         id: l.id, linkTypeId: l.link_type_id, linkTypeName: lt?.display_name || lt?.name || '',
         direction: isOutgoing ? 'outgoing' : 'incoming', otherObjectId: otherObjId,
         otherObjectName: other?.name || 'Unknown', otherTypeName: other?.typeName || '',
-        otherTypeId: other?.typeId || '', otherTypeColor: other?.typeColor || '#2d72d2',
+        otherTypeId: other?.typeId || '', otherTypeColor: other?.typeColor || '#2d72d2', otherTypeIcon: other?.typeIcon || 'cube',
         otherProperties: other?.properties || {}, confidence: l.confidence,
         createdAt: l.created_at, createdBy: l.created_by,
       };

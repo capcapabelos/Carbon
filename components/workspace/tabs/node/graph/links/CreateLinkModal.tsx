@@ -1,19 +1,23 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/node/graph/links/CreateLinkModal.tsx
 //
-// Two-step modal for creating links between objects:
-//   Step 1: Pick the target object (same UX as AddObjectsModal)
-//   Step 2: Define the relationship (input + common toggles)
+// Three-step modal for creating links between objects:
+//   Step 1: Choose a link type (existing or create new)
+//   Step 2: Pick the target object (filtered by link type's target type)
+//   Step 3: Confirm — link is created according to the link type's
+//           join method (FK, join_table, backing_object)
 //
 // Used from:
 //   - GraphEditor context menu → "Create a Link"
-//   - ObjectView "Create a Link" button (via temporary graph instance)
+//   - ObjectView "Create a Link" button
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { toast } from 'sonner';
 import styles from '../graph.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import CreateLinkTypeWizard from '@/components/workspace/tabs/modelmanager/objecttype/CreateLinkTypeWizard';
 
 // ─────────────────────────────────────────────────────────────────
 // TYPES
@@ -23,6 +27,7 @@ interface ObjectType {
   id: string;
   name: string;
   color: string;
+  icon: string;
   objectCount: number;
 }
 
@@ -34,6 +39,24 @@ interface ObjectRecord {
   object_type_id?: string;
 }
 
+interface LinkTypeRecord {
+  id: string;
+  name: string;
+  display_name: string;
+  description?: string;
+  source_type_id: string;
+  target_type_id: string;
+  cardinality: string;
+  foreign_key_column?: string;
+  metadata?: Record<string, any>;
+  source_type_name?: string;
+  target_type_name?: string;
+  source_type_color?: string;
+  target_type_color?: string;
+  source_type_icon?: string;
+  target_type_icon?: string;
+}
+
 /** The source node we're linking FROM */
 export interface LinkSourceNode {
   objectId: string;
@@ -41,6 +64,7 @@ export interface LinkSourceNode {
   objectTypeId: string;
   objectTypeName: string;
   objectTypeColor: string;
+  objectTypeIcon?: string;
 }
 
 /** Result returned after successful link creation */
@@ -51,6 +75,7 @@ export interface CreateLinkResult {
   targetObjectTypeId: string;
   targetObjectTypeName: string;
   targetObjectTypeColor: string;
+  targetObjectTypeIcon: string;
   targetProperties: Record<string, any>;
   relationship: string;
   linkTypeId?: string;
@@ -63,7 +88,18 @@ interface Props {
   onLinkCreated: (result: CreateLinkResult) => void;
 }
 
-type Step = 'pick_target' | 'define_relationship';
+type Step = 'pick_link_type' | 'pick_target' | 'creating_link_type';
+
+/** Resolved direction: which end of the link type is the source object? */
+interface ResolvedLinkType {
+  linkType: LinkTypeRecord;
+  direction: 'forward' | 'reverse'; // forward = source obj is source_type, reverse = source obj is target_type
+  targetTypeId: string;
+  targetTypeName: string;
+  targetTypeColor: string;
+  targetTypeIcon: string;
+  displayName: string; // the relationship label for this direction
+}
 
 const HIDDEN_KEYS = new Set([
   'id', 'object_type_id', 'user_id', 'status', 'confidence',
@@ -71,213 +107,189 @@ const HIDDEN_KEYS = new Set([
   'source_dataset_ids', 'created_by',
 ]);
 
-// Common relationship presets
-const COMMON_RELATIONSHIPS = [
-  'works_on', 'belongs_to', 'manages', 'reports_to',
-  'contains', 'depends_on', 'related_to', 'created_by',
-  'located_in', 'part_of', 'supplies', 'purchased_from',
-];
+function detectJoinMethod(lt: LinkTypeRecord): 'fk' | 'join_table' | 'backing_object' {
+  const meta = lt.metadata;
+  if (meta?.join_method === 'backing_object') return 'backing_object';
+  if (meta?.join_method === 'join_table') return 'join_table';
+  return 'fk';
+}
+
+function cardinalityLabel(card: string): string {
+  switch (card) {
+    case 'one_to_one': return '1 : 1';
+    case 'one_to_many': return '1 : N';
+    case 'many_to_one': return 'N : 1';
+    case 'many_to_many': return 'M : N';
+    default: return card;
+  }
+}
+
+function joinMethodLabel(method: string): string {
+  switch (method) {
+    case 'fk': return 'Foreign key';
+    case 'join_table': return 'Join table';
+    case 'backing_object': return 'Backing object';
+    default: return method;
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────
 // COMPONENT
 // ─────────────────────────────────────────────────────────────────
 
 export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCreated }: Props) {
-  const [step, setStep] = useState<Step>('pick_target');
+  const [step, setStep] = useState<Step>('pick_link_type');
 
-  // Step 1 state
-  const [objectTypes, setObjectTypes] = useState<ObjectType[]>([]);
-  const [loadingTypes, setLoadingTypes] = useState(true);
-  const [selectedTypeId, setSelectedTypeId] = useState<string | null>(null);
+  // Step 1: link types
+  const [linkTypes, setLinkTypes] = useState<LinkTypeRecord[]>([]);
+  const [loadingLinkTypes, setLoadingLinkTypes] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedLinkType, setSelectedLinkType] = useState<ResolvedLinkType | null>(null);
+
+  // Step 2: target objects
   const [objects, setObjects] = useState<ObjectRecord[]>([]);
   const [loadingObjects, setLoadingObjects] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-
-  // Step 2 state
-  const [targetObject, setTargetObject] = useState<ObjectRecord | null>(null);
-  const [targetType, setTargetType] = useState<ObjectType | null>(null);
-  const [relationship, setRelationship] = useState('');
+  const [objectSearch, setObjectSearch] = useState('');
   const [saving, setSaving] = useState(false);
 
-  // ── Load object types ──
-  useEffect(() => {
-    (async () => {
-      setLoadingTypes(true);
-      try {
-        const res = await fetch(`/api/model?userId=${userId}`);
-        if (!res.ok) return;
-        const text = await res.text();
-        if (text.startsWith('<!') || text.startsWith('<html')) return;
-        const data = JSON.parse(text);
-        if (data.objectTypes) {
-          setObjectTypes(data.objectTypes.map((ot: any) => ({
-            id: ot.id,
-            name: ot.name,
-            color: ot.color || '#2d72d2',
-            objectCount: ot.object_count ?? ot.objectCount ?? 0,
-          })));
-        }
-      } catch (err) {
-        console.error('[CreateLinkModal] Failed to load types:', err);
-      } finally {
-        setLoadingTypes(false);
-      }
-    })();
-  }, [userId]);
+  // ── Load link types where source object's type is involved ──
+  const loadLinkTypes = useCallback(async () => {
+    setLoadingLinkTypes(true);
+    try {
+      const res = await fetch(`/api/model/objects/links/types?userId=${userId}&objectTypeId=${sourceNode.objectTypeId}`);
+      if (!res.ok) { setLinkTypes([]); return; }
+      const data = await res.json();
+      setLinkTypes(data.linkTypes || []);
+    } catch {
+      setLinkTypes([]);
+    } finally {
+      setLoadingLinkTypes(false);
+    }
+  }, [userId, sourceNode.objectTypeId]);
 
-  // ── Load objects when type selected ──
+  useEffect(() => { loadLinkTypes(); }, [loadLinkTypes]);
+
+  // ── Resolve link types into directional options ──
+  const resolvedLinkTypes = useMemo((): ResolvedLinkType[] => {
+    const result: ResolvedLinkType[] = [];
+    for (const lt of linkTypes) {
+      // Forward: source object's type is the source of the link type
+      if (lt.source_type_id === sourceNode.objectTypeId) {
+        result.push({
+          linkType: lt,
+          direction: 'forward',
+          targetTypeId: lt.target_type_id,
+          targetTypeName: lt.target_type_name || '',
+          targetTypeColor: lt.target_type_color || '#6b7280',
+          targetTypeIcon: lt.target_type_icon || 'cube',
+          displayName: lt.display_name || lt.name,
+        });
+      }
+      // Reverse: source object's type is the target of the link type
+      if (lt.target_type_id === sourceNode.objectTypeId) {
+        result.push({
+          linkType: lt,
+          direction: 'reverse',
+          targetTypeId: lt.source_type_id,
+          targetTypeName: lt.source_type_name || '',
+          targetTypeColor: lt.source_type_color || '#6b7280',
+          targetTypeIcon: lt.source_type_icon || 'cube',
+          displayName: lt.metadata?.reverse_display_name || lt.display_name || lt.name,
+        });
+      }
+    }
+    return result;
+  }, [linkTypes, sourceNode.objectTypeId]);
+
+  const filteredLinkTypes = useMemo(() => {
+    if (!searchQuery.trim()) return resolvedLinkTypes;
+    const q = searchQuery.toLowerCase();
+    return resolvedLinkTypes.filter(r =>
+      r.displayName.toLowerCase().includes(q) ||
+      r.targetTypeName.toLowerCase().includes(q)
+    );
+  }, [resolvedLinkTypes, searchQuery]);
+
+  // ── Load target objects when link type is selected ──
   useEffect(() => {
-    if (!selectedTypeId) { setObjects([]); return; }
+    if (!selectedLinkType) { setObjects([]); return; }
     setLoadingObjects(true);
     (async () => {
       try {
-        const res = await fetch(`/api/model/objects?objectTypeId=${selectedTypeId}&userId=${userId}&limit=200`);
+        const res = await fetch(`/api/model/objects?objectTypeId=${selectedLinkType.targetTypeId}&userId=${userId}&limit=200`);
         if (!res.ok) { setObjects([]); return; }
         const data = await res.json();
         setObjects(data.objects || []);
       } catch { setObjects([]); }
       finally { setLoadingObjects(false); }
     })();
-  }, [selectedTypeId, userId]);
+  }, [selectedLinkType, userId]);
 
-  const maxCount = useMemo(() => Math.max(1, ...objectTypes.map(t => t.objectCount)), [objectTypes]);
-
-  const filteredTypes = useMemo(() => {
-    if (!searchQuery) return objectTypes;
-    const q = searchQuery.toLowerCase();
-    return objectTypes.filter(t => t.name.toLowerCase().includes(q));
-  }, [objectTypes, searchQuery]);
-
-  // Filter objects by search too (when in step 1 with a type selected)
   const filteredObjects = useMemo(() => {
-    if (!searchQuery) return objects;
-    const q = searchQuery.toLowerCase();
+    if (!objectSearch.trim()) return objects;
+    const q = objectSearch.toLowerCase();
     return objects.filter(o =>
       (o.name || '').toLowerCase().includes(q) ||
       (o.primary_key || '').toLowerCase().includes(q)
     );
-  }, [objects, searchQuery]);
+  }, [objects, objectSearch]);
 
-  const selectedType = objectTypes.find(t => t.id === selectedTypeId);
+  // ── Select a link type → go to step 2 ──
+  const handleSelectLinkType = useCallback((resolved: ResolvedLinkType) => {
+    setSelectedLinkType(resolved);
+    setStep('pick_target');
+    setObjectSearch('');
+  }, []);
 
-  // ── Select target object → go to step 2 ──
-  const handleSelectTarget = useCallback((obj: ObjectRecord) => {
-    setTargetObject(obj);
-    setTargetType(selectedType || null);
-    setStep('define_relationship');
-    setSearchQuery('');
-  }, [selectedType]);
-
-  // ── Save link ──
-  const handleSaveLink = useCallback(async () => {
-    if (!targetObject || !relationship.trim()) return;
+  // ── Create the link ──
+  const handleCreateLink = useCallback(async (targetObj: ObjectRecord) => {
+    if (!selectedLinkType || saving) return;
     setSaving(true);
 
-    const relName = relationship.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-    const sourceTypeId = sourceNode.objectTypeId;
-    const tgtTypeId = targetType?.id || '';
+    const { linkType, direction } = selectedLinkType;
+    const sourceObjectId = direction === 'forward' ? sourceNode.objectId : targetObj.id;
+    const targetObjectId = direction === 'forward' ? targetObj.id : sourceNode.objectId;
 
     try {
-      // 1. Find or create link_type
-      let linkTypeId: string | null = null;
+      const res = await fetch('/api/model/objects/links', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          linkTypeId: linkType.id,
+          sourceObjectId,
+          targetObjectId,
+          userId,
+          confidence: 1.0,
+        }),
+      });
 
-      // Try to find existing link_type between these types
-      const ltRes = await fetch(
-        `/api/model/objects/links/types?userId=${userId}&sourceTypeId=${sourceTypeId}&targetTypeId=${tgtTypeId}&name=${encodeURIComponent(relName)}`
-      );
-      if (ltRes.ok) {
-        const ltData = await ltRes.json();
-        linkTypeId = ltData.linkTypeId || null;
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        toast.error(err.error === 'Link already exists' ? 'This link already exists' : (err.error || 'Failed to create link'));
+        setSaving(false);
+        return;
       }
 
-      // If no existing link_type, create one
-      if (!linkTypeId) {
-        const createLtRes = await fetch('/api/model/objects/links/types', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId,
-            name: relName,
-            displayName: relationship.trim(),
-            sourceTypeId,
-            targetTypeId: tgtTypeId,
-            cardinality: 'many_to_one',
-          }),
-        });
-        if (createLtRes.ok) {
-          const lt = await createLtRes.json();
-          linkTypeId = lt.linkType?.id || lt.id || null;
-        }
-      }
-
-      // 2. Create the object_link
-      if (!linkTypeId) {
-        // Fallback: create link directly without link_type via the existing API
-        const res = await fetch('/api/model/objects/links', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            linkTypeId: 'auto',
-            sourceObjectId: sourceNode.objectId,
-            targetObjectId: targetObject.id,
-            userId,
-            confidence: 1.0,
-            relationship: relName,
-          }),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          if (err.error === 'Link already exists') {
-            toast.error('This link already exists');
-          } else {
-            toast.error(err.error || 'Failed to create link');
-          }
-          setSaving(false);
-          return;
-        }
-      } else {
-        const res = await fetch('/api/model/objects/links', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            linkTypeId,
-            sourceObjectId: sourceNode.objectId,
-            targetObjectId: targetObject.id,
-            userId,
-            confidence: 1.0,
-          }),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          if (err.error === 'Link already exists') {
-            toast.error('This link already exists');
-          } else {
-            toast.error(err.error || 'Failed to create link');
-          }
-          setSaving(false);
-          return;
-        }
-      }
-
-      toast.success(`Linked "${sourceNode.objectName}" → ${relationship.trim()} → "${targetObject.name}"`);
+      toast.success(`Linked "${sourceNode.objectName}" → ${selectedLinkType.displayName} → "${targetObj.name || targetObj.primary_key}"`);
 
       onLinkCreated({
         sourceObjectId: sourceNode.objectId,
-        targetObjectId: targetObject.id,
-        targetObjectName: targetObject.name || targetObject.primary_key,
-        targetObjectTypeId: targetType?.id || '',
-        targetObjectTypeName: targetType?.name || '',
-        targetObjectTypeColor: targetType?.color || '#6b7280',
-        targetProperties: targetObject.properties || {},
-        relationship: relationship.trim(),
-        linkTypeId: linkTypeId || undefined,
+        targetObjectId: targetObj.id,
+        targetObjectName: targetObj.name || targetObj.primary_key,
+        targetObjectTypeId: selectedLinkType.targetTypeId,
+        targetObjectTypeName: selectedLinkType.targetTypeName,
+        targetObjectTypeColor: selectedLinkType.targetTypeColor,
+        targetObjectTypeIcon: selectedLinkType.targetTypeIcon,
+        targetProperties: targetObj.properties || {},
+        relationship: selectedLinkType.displayName,
+        linkTypeId: linkType.id,
       });
     } catch {
       toast.error('Failed to create link');
     } finally {
       setSaving(false);
     }
-  }, [targetObject, targetType, relationship, sourceNode, userId, onLinkCreated]);
+  }, [selectedLinkType, sourceNode, userId, saving, onLinkCreated]);
 
   const getPreviewProps = (obj: ObjectRecord): [string, string][] => {
     return Object.entries(obj.properties || {})
@@ -290,197 +302,152 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
   };
 
   // ═══════════════════════════════════════════════════
-  // STEP 2: Define relationship
+  // Creating link type inline (wizard overlay)
   // ═══════════════════════════════════════════════════
-  if (step === 'define_relationship' && targetObject) {
+  if (step === 'creating_link_type') {
+    return (
+      <CreateLinkTypeWizard
+        sourceObjectType={{
+          id: sourceNode.objectTypeId,
+          name: sourceNode.objectTypeName,
+          color: sourceNode.objectTypeColor,
+          icon: sourceNode.objectTypeIcon,
+        }}
+        userId={userId}
+        onClose={() => setStep('pick_link_type')}
+        onCreated={() => {
+          loadLinkTypes();
+          setStep('pick_link_type');
+        }}
+      />
+    );
+  }
+
+  // ═══════════════════════════════════════════════════
+  // STEP 2: Pick target object
+  // ═══════════════════════════════════════════════════
+  if (step === 'pick_target' && selectedLinkType) {
     return (
       <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-        <div className={styles.modal} style={{ maxWidth: 520, minHeight: 'auto' }}>
+        <div className={styles.modal} style={{ maxWidth: 560 }}>
           {/* Header */}
-          <div className={styles.modalHeader} style={{ padding: '16px 20px', gap: 12 }}>
+          <div className={styles.modalHeader} style={{ padding: '14px 20px', gap: 10 }}>
             <button
-              onClick={() => { setStep('pick_target'); setTargetObject(null); }}
+              onClick={() => { setStep('pick_link_type'); setSelectedLinkType(null); setSearchQuery(''); }}
               style={{
                 width: 28, height: 28, borderRadius: 6,
-                border: '1px solid #e5e7eb', background: '#fff',
+                border: '1px solid var(--ws-border, #e5e7eb)', background: 'var(--ws-bg-elevated, #fff)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 cursor: 'pointer', flexShrink: 0,
               }}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#57606a" strokeWidth="2" strokeLinecap="round">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary, #57606a)" strokeWidth="2" strokeLinecap="round">
                 <polyline points="15 18 9 12 15 6" />
               </svg>
             </button>
-            <span style={{ fontSize: 14, fontWeight: 600, color: '#1d1d1f' }}>
-              Define relationship
-            </span>
-            <button className={styles.modalCloseBtn} onClick={onClose} style={{ marginLeft: 'auto' }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="2" strokeLinecap="round">
+              <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              style={{
+                flex: 1, border: 'none', outline: 'none', fontSize: 13, background: 'transparent',
+                color: 'var(--ws-text, #1d1d1f)', fontFamily: 'inherit',
+              }}
+              placeholder={`Search ${selectedLinkType.targetTypeName} objects…`}
+              value={objectSearch}
+              onChange={e => setObjectSearch(e.target.value)}
+              autoFocus
+            />
+            <button className={styles.modalCloseBtn} onClick={onClose}>
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 4l8 8M12 4l-8 8" /></svg>
             </button>
           </div>
 
-          {/* Visual: Source → ? → Target */}
+          {/* Context banner */}
           <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            gap: 12, padding: '20px 24px 16px',
+            padding: '10px 20px', borderBottom: '1px solid var(--ws-border, #eff1f3)',
+            display: 'flex', alignItems: 'center', gap: 8,
+            background: 'var(--ws-bg-subtle, #fafbfc)', fontSize: 12,
           }}>
-            {/* Source node */}
             <div style={{
-              display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
-              minWidth: 80,
+              width: 22, height: 22, borderRadius: 5,
+              background: `${sourceNode.objectTypeColor}14`,
+              display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
             }}>
-              <div style={{
-                width: 48, height: 48, borderRadius: 10,
-                background: `${sourceNode.objectTypeColor}18`,
-                border: `1.5px solid ${sourceNode.objectTypeColor}40`,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={sourceNode.objectTypeColor} strokeWidth="1.5">
-                  <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                </svg>
-              </div>
-              <div style={{ fontSize: 12, fontWeight: 600, color: '#1d1d1f', textAlign: 'center', maxWidth: 100, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {sourceNode.objectName}
-              </div>
-              <div style={{ fontSize: 10, color: '#8b949e' }}>{sourceNode.objectTypeName}</div>
+              {renderIconByName(sourceNode.objectTypeIcon || 'cube', 12, sourceNode.objectTypeColor)}
             </div>
-
-            {/* Arrow */}
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '0 4px' }}>
-              <svg width="40" height="12" viewBox="0 0 40 12" fill="none">
-                <path d="M0 6h32" stroke="#94a3b8" strokeWidth="1.5" strokeDasharray="4 3" />
-                <path d="M30 2l6 4-6 4" fill="#94a3b8" />
-              </svg>
-              <div style={{ fontSize: 10, color: '#d97706', fontWeight: 600, fontStyle: 'italic' }}>
-                {relationship || '?'}
-              </div>
-            </div>
-
-            {/* Target node */}
+            <span style={{ fontWeight: 600, color: sourceNode.objectTypeColor }}>{sourceNode.objectName}</span>
+            <svg width="30" height="10" viewBox="0 0 30 10" fill="none" style={{ flexShrink: 0 }}>
+              <path d="M0 5h22" stroke="var(--ws-text-tertiary, #94a3b8)" strokeWidth="1.5" strokeDasharray="3 2" />
+              <path d="M20 2l5 3-5 3" fill="var(--ws-text-tertiary, #94a3b8)" />
+            </svg>
+            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--ws-accent-amber, #d97706)', fontStyle: 'italic' }}>
+              {selectedLinkType.displayName}
+            </span>
+            <svg width="30" height="10" viewBox="0 0 30 10" fill="none" style={{ flexShrink: 0 }}>
+              <path d="M0 5h22" stroke="var(--ws-text-tertiary, #94a3b8)" strokeWidth="1.5" strokeDasharray="3 2" />
+              <path d="M20 2l5 3-5 3" fill="var(--ws-text-tertiary, #94a3b8)" />
+            </svg>
             <div style={{
-              display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
-              minWidth: 80,
+              width: 22, height: 22, borderRadius: 5,
+              background: `${selectedLinkType.targetTypeColor}14`,
+              display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
             }}>
-              <div style={{
-                width: 48, height: 48, borderRadius: 10,
-                background: `${targetType?.color || '#6b7280'}18`,
-                border: `1.5px solid ${targetType?.color || '#6b7280'}40`,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={targetType?.color || '#6b7280'} strokeWidth="1.5">
-                  <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                </svg>
-              </div>
-              <div style={{ fontSize: 12, fontWeight: 600, color: '#1d1d1f', textAlign: 'center', maxWidth: 100, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {targetObject.name || targetObject.primary_key}
-              </div>
-              <div style={{ fontSize: 10, color: '#8b949e' }}>{targetType?.name || ''}</div>
+              {renderIconByName(selectedLinkType.targetTypeIcon || 'cube', 12, selectedLinkType.targetTypeColor)}
             </div>
+            <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+              {selectedLinkType.targetTypeName}
+            </span>
           </div>
 
-          {/* Relationship input */}
-          <div style={{ padding: '0 24px 12px' }}>
-            <label style={{ fontSize: 12, fontWeight: 600, color: '#57606a', marginBottom: 6, display: 'block' }}>
-              How are they related?
-            </label>
-            <div style={{
-              display: 'flex', alignItems: 'center', gap: 8,
-              padding: '10px 14px', borderRadius: 8,
-              border: '1px solid #d0d7de', background: '#fff',
-              fontSize: 13, color: '#1d1d1f',
-            }}>
-              <span style={{ fontWeight: 600, color: sourceNode.objectTypeColor, whiteSpace: 'nowrap', maxWidth: 80, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {sourceNode.objectName}
-              </span>
-              <input
-                value={relationship}
-                onChange={e => setRelationship(e.target.value)}
-                placeholder="works on, belongs to, manages…"
-                autoFocus
-                onKeyDown={e => { if (e.key === 'Enter' && relationship.trim()) handleSaveLink(); }}
-                style={{
-                  flex: 1, border: 'none', outline: 'none',
-                  fontSize: 13, fontFamily: 'inherit', color: '#1d1d1f',
-                  background: 'transparent', fontWeight: 500,
-                }}
-              />
-              <span style={{ fontWeight: 600, color: targetType?.color || '#6b7280', whiteSpace: 'nowrap', maxWidth: 80, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {targetObject.name || targetObject.primary_key}
-              </span>
-            </div>
-          </div>
-
-          {/* Quick relationship toggles */}
-          <div style={{ padding: '0 24px 16px' }}>
-            <div style={{ fontSize: 11, color: '#8b949e', marginBottom: 8 }}>Quick select:</div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {COMMON_RELATIONSHIPS.map(rel => (
-                <button
-                  key={rel}
-                  onClick={() => setRelationship(rel.replace(/_/g, ' '))}
-                  style={{
-                    padding: '4px 10px', borderRadius: 12,
-                    border: '1px solid',
-                    borderColor: relationship.replace(/\s+/g, '_').toLowerCase() === rel ? '#2d72d2' : '#e5e7eb',
-                    background: relationship.replace(/\s+/g, '_').toLowerCase() === rel ? 'rgba(45,114,210,0.06)' : '#fff',
-                    color: relationship.replace(/\s+/g, '_').toLowerCase() === rel ? '#2d72d2' : '#57606a',
-                    fontSize: 11, fontWeight: 500,
-                    cursor: 'pointer', fontFamily: 'inherit',
-                    transition: 'all 0.1s',
-                  }}
-                >
-                  {rel.replace(/_/g, ' ')}
-                </button>
-              ))}
-            </div>
+          {/* Objects list */}
+          <div style={{ maxHeight: 420, overflowY: 'auto', padding: '4px 0' }}>
+            {loadingObjects ? (
+              <div className={styles.loadingCenter}>
+                <div className={styles.spinner} /> Loading objects…
+              </div>
+            ) : filteredObjects.length === 0 ? (
+              <div className={styles.loadingCenter} style={{ padding: 40 }}>
+                No {selectedLinkType.targetTypeName} objects found
+              </div>
+            ) : (
+              filteredObjects.map(obj => {
+                if (obj.id === sourceNode.objectId) return null;
+                const preview = getPreviewProps(obj);
+                return (
+                  <div
+                    key={obj.id}
+                    className={styles.modalObjectRow}
+                    onClick={() => handleCreateLink(obj)}
+                    style={{ cursor: saving ? 'wait' : 'pointer' }}
+                  >
+                    <div className={styles.modalObjectIcon} style={{ background: `${selectedLinkType.targetTypeColor}18` }}>
+                      {renderIconByName(selectedLinkType.targetTypeIcon || 'cube', 16, selectedLinkType.targetTypeColor)}
+                    </div>
+                    <div className={styles.modalObjectInfo}>
+                      <div className={styles.modalObjectName}>{obj.name || obj.primary_key}</div>
+                      <div className={styles.modalObjectProps}>
+                        {preview.map(([k, v]) => (
+                          <span key={k}>
+                            <span className={styles.modalObjectPropKey}>{k}:</span> {v}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <span style={{ flexShrink: 0, marginLeft: 'auto', marginRight: 4 }}>
+                      {renderIconByName('link', 14, 'var(--ws-text-tertiary, #94a3b8)')}
+                    </span>
+                  </div>
+                );
+              })
+            )}
           </div>
 
           {/* Footer */}
-          <div style={{
-            padding: '12px 24px', borderTop: '1px solid #eff1f3',
-            display: 'flex', justifyContent: 'flex-end', gap: 8,
-          }}>
-            <button
-              onClick={onClose}
-              style={{
-                padding: '8px 16px', borderRadius: 6,
-                border: '1px solid #d0d7de', background: '#fff',
-                color: '#57606a', fontSize: 13, fontWeight: 500,
-                cursor: 'pointer', fontFamily: 'inherit',
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleSaveLink}
-              disabled={!relationship.trim() || saving}
-              style={{
-                padding: '8px 20px', borderRadius: 6,
-                border: 'none',
-                background: relationship.trim() ? '#2d72d2' : '#e5e7eb',
-                color: relationship.trim() ? '#fff' : '#8b949e',
-                fontSize: 13, fontWeight: 600,
-                cursor: !relationship.trim() || saving ? 'not-allowed' : 'pointer',
-                fontFamily: 'inherit',
-                display: 'flex', alignItems: 'center', gap: 6,
-                opacity: saving ? 0.7 : 1,
-              }}
-            >
-              {saving ? (
-                <>
-                  <div className={styles.spinner} style={{ width: 14, height: 14, borderWidth: 2 }} />
-                  Creating…
-                </>
-              ) : (
-                <>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                    <path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" />
-                    <path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" />
-                  </svg>
-                  Create link
-                </>
-              )}
-            </button>
+          <div className={styles.modalFooter}>
+            <div style={{ flex: 1, fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+              Click an object to create the link
+            </div>
           </div>
         </div>
       </div>
@@ -488,19 +455,19 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
   }
 
   // ═══════════════════════════════════════════════════
-  // STEP 1: Pick target object
+  // STEP 1: Choose link type
   // ═══════════════════════════════════════════════════
   return (
     <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={styles.modal}>
+      <div className={styles.modal} style={{ maxWidth: 520, minHeight: 320 }}>
         {/* Header */}
-        <div className={styles.modalHeader}>
-          <svg className={styles.modalSearchIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.8">
-            <circle cx="8" cy="8" r="5.5" /><path d="M12 12l4 4" />
+        <div className={styles.modalHeader} style={{ padding: '14px 20px', gap: 10 }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="2" strokeLinecap="round">
+            <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
           <input
             className={styles.modalSearchInput}
-            placeholder="Search objects to link…"
+            placeholder="Search link types…"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             autoFocus
@@ -510,141 +477,137 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
           </button>
         </div>
 
-        {/* Context banner — who we're linking from */}
+        {/* Context banner */}
         <div style={{
-          padding: '10px 20px', borderBottom: '1px solid #eff1f3',
-          display: 'flex', alignItems: 'center', gap: 10,
-          background: '#fafbfc', fontSize: 12,
+          padding: '10px 20px', borderBottom: '1px solid var(--ws-border, #eff1f3)',
+          display: 'flex', alignItems: 'center', gap: 8,
+          background: 'var(--ws-bg-subtle, #fafbfc)', fontSize: 12,
         }}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={sourceNode.objectTypeColor} strokeWidth="2">
-            <path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" />
-            <path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" />
-          </svg>
-          <span style={{ color: '#57606a' }}>Create link from</span>
-          <span style={{ fontWeight: 600, color: sourceNode.objectTypeColor }}>
-            {sourceNode.objectName}
-          </span>
-          <span style={{ color: '#8b949e' }}>({sourceNode.objectTypeName})</span>
-          <span style={{ color: '#57606a' }}>→ select target below</span>
+          <div style={{
+            width: 22, height: 22, borderRadius: 5,
+            background: `${sourceNode.objectTypeColor}14`,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+          }}>
+            {renderIconByName(sourceNode.objectTypeIcon || 'cube', 12, sourceNode.objectTypeColor)}
+          </div>
+          <span style={{ fontWeight: 600, color: sourceNode.objectTypeColor }}>{sourceNode.objectName}</span>
+          <span style={{ color: 'var(--ws-text-tertiary, #8b949e)' }}>({sourceNode.objectTypeName})</span>
+          <span style={{ color: 'var(--ws-text-secondary, #57606a)' }}>→ choose a link type</span>
         </div>
 
-        {/* Body */}
-        <div className={styles.modalBody}>
-          {/* Left: object types */}
-          <div className={styles.modalLeft}>
-            <div className={styles.modalLeftHeader}>Object types</div>
-            <div className={styles.modalFilterRow}>
-              <button className={styles.modalFilterBtn}>
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 4h12M4 8h8M6 12h4" /></svg>
-                Filter…
-              </button>
-              <select className={styles.modalFilterSelect}>
-                <option>All objects</option>
-              </select>
+        {/* Link types list */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '4px 0' }}>
+          {loadingLinkTypes ? (
+            <div className={styles.loadingCenter}>
+              <div className={styles.spinner} /> Loading link types…
             </div>
-            <div className={styles.modalResultsDivider}>
-              <span style={{ width: 14, height: 14, borderRadius: 3, background: '#e5e7eb', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontWeight: 700, color: '#8b949e' }}>–</span>
-              <span className={styles.modalResultsDividerLine} />
-              <span>Results ({filteredTypes.length}/{objectTypes.length})</span>
+          ) : filteredLinkTypes.length === 0 && !searchQuery.trim() ? (
+            <div style={{
+              padding: '40px 32px', textAlign: 'center',
+              color: 'var(--ws-text-tertiary, #8b949e)', fontSize: 13,
+              display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12,
+            }}>
+              <svg width="32" height="32" viewBox="0 0 16 16" style={{ fill: 'var(--ws-text-quaternary, #d0d7de)' }}>
+                <path d="M11 0C8.24 0 6 2.24 6 5c0 1.02.31 1.96.83 2.75L.29 14.29a1.003 1.003 0 001.42 1.42L3 14.41l1.29 1.29c.18.19.43.3.71.3s.53-.11.71-.29l2-2c.18-.18.29-.43.29-.71s-.11-.53-.29-.71L6.41 11l1.83-1.83c.8.52 1.74.83 2.76.83 2.76 0 5-2.24 5-5s-2.24-5-5-5m0 8c-.23 0-.45-.03-.66-.08-.01 0-.02-.01-.03-.01q-.315-.075-.6-.21a3.01 3.01 0 01-1.62-2c0-.01-.01-.02-.01-.03C8.03 5.45 8 5.23 8 5c0-1.66 1.34-3 3-3s3 1.34 3 3-1.34 3-3 3" fillRule="evenodd" />
+              </svg>
+              No link types defined for {sourceNode.objectTypeName}.
+              <div style={{ fontSize: 12 }}>Create a link type first to define how objects relate.</div>
             </div>
-            <div className={styles.modalLeftList}>
-              {loadingTypes ? (
-                <div className={styles.loadingCenter}>
-                  <div className={styles.spinner} /> Loading…
-                </div>
-              ) : filteredTypes.length === 0 ? (
-                <div className={styles.loadingCenter}>No object types found</div>
-              ) : (
-                filteredTypes.map(type => {
-                  const isSelected = selectedTypeId === type.id;
-                  const barWidth = Math.max(5, (type.objectCount / maxCount) * 100);
-                  return (
-                    <div
-                      key={type.id}
-                      className={`${styles.modalTypeRow} ${isSelected ? styles.modalTypeRowSelected : ''}`}
-                      onClick={() => setSelectedTypeId(type.id)}
-                    >
-                      <div className={`${styles.modalTypeCheckbox} ${isSelected ? styles.modalTypeCheckboxChecked : ''}`}>
-                        {isSelected && (
-                          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="white" strokeWidth="2.5"><path d="M3 8l3.5 3.5L13 5" /></svg>
-                        )}
-                      </div>
-                      <div className={styles.modalTypeColor} style={{ background: type.color }} />
-                      <span className={styles.modalTypeName} title={type.name}>{type.name}</span>
-                      <span className={styles.modalTypeCount}>{type.objectCount}</span>
-                      <div className={styles.modalTypeBar}>
-                        <div className={styles.modalTypeBarFill} style={{ width: `${barWidth}%`, background: type.color }} />
-                      </div>
-                    </div>
-                  );
-                })
-              )}
+          ) : filteredLinkTypes.length === 0 ? (
+            <div className={styles.loadingCenter} style={{ padding: 40 }}>
+              No link types match your search
             </div>
-          </div>
+          ) : (
+            filteredLinkTypes.map((resolved, i) => {
+              const { linkType, direction } = resolved;
+              const method = detectJoinMethod(linkType);
+              return (
+                <div
+                  key={`${linkType.id}-${direction}`}
+                  onClick={() => handleSelectLinkType(resolved)}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 12,
+                    padding: '12px 20px', cursor: 'pointer',
+                    borderBottom: '1px solid var(--ws-border, rgba(0,0,0,0.04))',
+                    transition: 'background 0.1s',
+                  }}
+                  onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.03))')}
+                  onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+                >
+                  {/* Direction indicator */}
+                  <div style={{
+                    width: 36, height: 36, borderRadius: 8, flexShrink: 0,
+                    background: `${resolved.targetTypeColor}10`,
+                    border: `1px solid ${resolved.targetTypeColor}25`,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  }}>
+                    {renderIconByName(resolved.targetTypeIcon || 'cube', 18, resolved.targetTypeColor)}
+                  </div>
 
-          {/* Right: objects (click to select as target) */}
-          <div className={styles.modalRight}>
-            {!selectedTypeId ? (
-              <div className={styles.modalRightEmpty}>
-                Select an object type, then click an object to link it
-              </div>
-            ) : loadingObjects ? (
-              <div className={styles.loadingCenter}>
-                <div className={styles.spinner} /> Loading objects…
-              </div>
-            ) : filteredObjects.length === 0 ? (
-              <div className={styles.modalRightEmpty}>
-                No objects found
-              </div>
-            ) : (
-              <div className={styles.modalRightList}>
-                {filteredObjects.map(obj => {
-                  // Don't show source object as a target
-                  if (obj.id === sourceNode.objectId) return null;
-                  const preview = getPreviewProps(obj);
-                  return (
-                    <div
-                      key={obj.id}
-                      className={styles.modalObjectRow}
-                      onClick={() => handleSelectTarget(obj)}
-                      style={{ cursor: 'pointer' }}
-                    >
-                      <div className={styles.modalObjectIcon} style={{ background: `${selectedType?.color || '#2d72d2'}18` }}>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={selectedType?.color || '#2d72d2'} strokeWidth="1.8">
-                          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                        </svg>
-                      </div>
-                      <div className={styles.modalObjectInfo}>
-                        <div className={styles.modalObjectName}>{obj.name || obj.primary_key}</div>
-                        <div className={styles.modalObjectType}>
-                          &quot;{selectedType?.name}&quot;
-                        </div>
-                        <div className={styles.modalObjectProps}>
-                          {preview.map(([k, v]) => (
-                            <span key={k}>
-                              <span className={styles.modalObjectPropKey}>{k}:</span> {v}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                      {/* Link icon hint */}
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="1.5" style={{ flexShrink: 0, marginLeft: 'auto', marginRight: 4 }}>
-                        <path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" />
-                        <path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" />
+                  {/* Info */}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)' }}>
+                      {resolved.displayName}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span>{sourceNode.objectTypeName}</span>
+                      <svg width="12" height="8" viewBox="0 0 12 8" fill="none">
+                        <path d="M0 4h8" stroke="currentColor" strokeWidth="1" />
+                        <path d="M7 1.5l3 2.5-3 2.5" fill="currentColor" />
                       </svg>
+                      <span>{resolved.targetTypeName}</span>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                  </div>
+
+                  {/* Badges */}
+                  <span style={{
+                    fontSize: 9, fontWeight: 600, padding: '2px 6px', borderRadius: 3,
+                    background: 'var(--ws-bg-subtle, rgba(0,0,0,0.04))',
+                    color: 'var(--ws-text-tertiary, #8b949e)',
+                    textTransform: 'uppercase', letterSpacing: '0.03em',
+                  }}>
+                    {cardinalityLabel(linkType.cardinality)}
+                  </span>
+                  <span style={{
+                    fontSize: 9, fontWeight: 600, padding: '2px 6px', borderRadius: 3,
+                    background: method === 'fk' ? 'rgba(45,114,210,0.08)' : method === 'join_table' ? 'rgba(35,133,81,0.08)' : 'rgba(191,135,0,0.08)',
+                    color: method === 'fk' ? '#2d72d2' : method === 'join_table' ? '#238551' : '#bf8700',
+                    textTransform: 'uppercase', letterSpacing: '0.03em',
+                  }}>
+                    {joinMethodLabel(method)}
+                  </span>
+
+                  {/* Chevron */}
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="2" strokeLinecap="round" style={{ flexShrink: 0 }}>
+                    <polyline points="9 6 15 12 9 18" />
+                  </svg>
+                </div>
+              );
+            })
+          )}
         </div>
 
-        {/* Footer */}
-        <div className={styles.modalFooter}>
-          <div style={{ flex: 1, fontSize: 12, color: '#8b949e' }}>
-            Click an object to link it to <strong style={{ color: sourceNode.objectTypeColor }}>{sourceNode.objectName}</strong>
+        {/* Footer: create new link type */}
+        <div className={styles.modalFooter} style={{ justifyContent: 'space-between' }}>
+          <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+            {resolvedLinkTypes.length} link type{resolvedLinkTypes.length !== 1 ? 's' : ''} available
           </div>
+          <button
+            onClick={() => setStep('creating_link_type')}
+            style={{
+              padding: '7px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6,
+              border: '1px solid var(--ws-border, #d0d7de)',
+              background: 'var(--ws-bg-elevated, #fff)',
+              color: 'var(--ws-text, #1d1d1f)',
+              cursor: 'pointer', fontFamily: 'inherit',
+              display: 'flex', alignItems: 'center', gap: 6,
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            New link type
+          </button>
         </div>
       </div>
     </div>

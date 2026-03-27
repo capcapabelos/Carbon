@@ -23,20 +23,13 @@ function getOperationTags(integration: IntegrationDefinition): string[] {
   if (integration.category === 'database') {
     tags.push('Batch syncs', 'Table exports');
     if (integration.id !== 'dynamodb') tags.push('Use in code');
-  } else if (integration.category === 'cloud_storage') {
-    tags.push('File syncs', 'Media sets');
-    if (integration.id === 'drive') tags.push('Virtual tables');
-  } else if (integration.category === 'email' || integration.category === 'communication') {
+  } else if (integration.category === 'communication') {
     tags.push('Batch syncs', 'Webhooks');
     if (integration.type === 'webhook') tags.push('Real-time');
   } else if (integration.category === 'ecommerce') {
     tags.push('Batch syncs', 'Table exports', 'Webhooks');
   } else if (integration.category === 'crm') {
     tags.push('Batch syncs', 'Table exports', 'Use in code');
-  } else if (integration.category === 'productivity') {
-    tags.push('Batch syncs', 'File exports');
-  } else if (integration.category === 'design') {
-    tags.push('File exports', 'Use in code');
   } else if (integration.category === 'infrastructure') {
     tags.push('Batch syncs', 'Use in code');
   } else {
@@ -58,7 +51,7 @@ function getProtocolLabel(integration: IntegrationDefinition): string {
     };
     return dbProtocols[integration.id] || 'API';
   }
-  if (['gmail', 'slack', 'microsoft', 'calendar', 'drive', 'meta', 'notion', 'box'].includes(integration.id)) {
+  if (['microsoft', 'calendar'].includes(integration.id)) {
     return 'OAuth 2.0';
   }
   return 'API Token';

@@ -9,7 +9,6 @@ import type { ServiceExecutor } from './types';
 
 // Social / Messaging
 import { discordExecutor } from './services/discord.executor';
-import { slackExecutor } from './services/slack.executor';
 import { telegramExecutor } from './services/telegram.executor';
 import { whatsappExecutor } from './services/whatsapp.executor';
 
@@ -22,7 +21,6 @@ import { gitExecutor } from './services/git.executor';
 import { googleCalendarExecutor } from './services/googleCalendar.executor';
 import { googleSheetsExecutor } from './services/googleSheets.executor';
 import { googleBigQueryExecutor } from './services/googleBigQuery.executor';
-import { gmailExecutor } from './services/gmail.executor';
 
 // Microsoft
 import { microsoftEntraExecutor } from './services/microsoftEntra.executor';
@@ -54,7 +52,6 @@ import { awsDynamoDbExecutor } from './services/awsDynamoDb.executor';
 import { azureStorageExecutor } from './services/azurestorage.executor';
 
 // Cloud Storage
-import { boxExecutor } from './services/box.executor';
 import { dropboxExecutor } from './services/dropbox.executor';
 
 // CRM / Productivity
@@ -63,16 +60,6 @@ import { hubspotExecutor } from './services/hubspot.executor';
 import { jiraExecutor } from './services/jira.executor';
 import { salesforceExecutor } from './services/salesforce.executor';
 import { linearExecutor } from './services/linear.executor';
-import { notionExecutor } from './services/notion.executor';
-
-// Design
-import { figmaExecutor } from './services/figma.executor';
-
-// Facebook
-import { facebookGraphExecutor } from './services/facebookGraph.executor';
-
-// Infrastructure
-import { cloudflareExecutor } from './services/cloudflare.executor';
 
 // Video
 import { youtubeExecutor } from './services/youtube.executor';
@@ -85,7 +72,6 @@ import { quickbooksExecutor } from './services/quickbooks.executor';
 // Databases
 import { mysqlExecutor } from './services/mysql.executor';
 import { postgresExecutor } from './services/postgres.executor';
-import { microsoftSqlExecutor as mssqlRef } from './services/microsoftSql.executor';
 import { oracleSqlExecutor } from './services/oracleSql.executor';
 import { redisExecutor } from './services/redis.executor';
 import { supabaseExecutor } from './services/supabase.executor';
@@ -133,8 +119,6 @@ const executorMap = new Map<string, ServiceExecutor>([
   // SOCIAL / MESSAGING
   // ═══════════════════════════════════════════════════════════════════════════
   ['discord', discordExecutor],
-  ['slack', slackExecutor],
-  ['slacktrigger', slackExecutor],                        // trigger uses same executor
   ['telegram', telegramExecutor],
   ['telegramtrigger', telegramExecutor],                  // trigger uses same executor
   ['whatsapp', whatsappExecutor],
@@ -154,8 +138,6 @@ const executorMap = new Map<string, ServiceExecutor>([
   ['googlesheets', googleSheetsExecutor],
   ['googlesheetstrigger', googleSheetsExecutor],          // trigger uses same executor
   ['googlebigquery', googleBigQueryExecutor],
-  ['gmail', gmailExecutor],
-  ['gmailtrigger', gmailExecutor],                        // trigger uses same executor
 
   // ═══════════════════════════════════════════════════════════════════════════
   // MICROSOFT
@@ -200,7 +182,6 @@ const executorMap = new Map<string, ServiceExecutor>([
   // ═══════════════════════════════════════════════════════════════════════════
   // CLOUD STORAGE
   // ═══════════════════════════════════════════════════════════════════════════
-  ['box', boxExecutor],
   ['dropbox', dropboxExecutor],
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -216,27 +197,6 @@ const executorMap = new Map<string, ServiceExecutor>([
   ['salesforcetrigger', salesforceExecutor],              // trigger uses same executor
   ['linear', linearExecutor],
   ['lineartrigger', linearExecutor],                      // trigger uses same executor
-  ['notion', notionExecutor],
-  ['notiontrigger', notionExecutor],                      // trigger uses same executor
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // DESIGN
-  // ═══════════════════════════════════════════════════════════════════════════
-  ['figma', figmaExecutor],
-  ['figmatrigger', figmaExecutor],                        // trigger uses same executor
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // FACEBOOK
-  // ═══════════════════════════════════════════════════════════════════════════
-  ['facebookgraphapi', facebookGraphExecutor],
-  ['facebook', facebookGraphExecutor],                    // alias
-  ['facebooktrigger', facebookGraphExecutor],             // trigger uses same executor
-  ['facebookleadads', facebookGraphExecutor],             // alias for lead ads
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // INFRASTRUCTURE
-  // ═══════════════════════════════════════════════════════════════════════════
-  ['cloudflare', cloudflareExecutor],
 
   // ═══════════════════════════════════════════════════════════════════════════
   // VIDEO

@@ -1,6 +1,6 @@
 // app/api/credentials/route.ts
 // API para gestionar credenciales de usuario (CRUD)
-// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
+// API para gestionar credenciales de usuario (CRUD)
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -240,34 +240,6 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
       },
     ],
     oauth2: [
-      { field: 'clientId', required: true },
-      { field: 'clientSecret', required: true },
-    ],
-  },
-  
-  // ============================================================================
-  // SLACK
-  // ============================================================================
-  slack: {
-    accessToken: [
-      { field: 'accessToken', required: true, minLength: 20 },
-    ],
-    slackApi: [
-      { field: 'accessToken', required: true, minLength: 20 },
-    ],
-    bot_token: [
-      { 
-        field: 'accessToken', 
-        required: true,
-        startsWith: 'xoxb-',
-        startsWithError: 'Slack Bot Token must start with xoxb-',
-      },
-    ],
-    oauth2: [
-      { field: 'clientId', required: true },
-      { field: 'clientSecret', required: true },
-    ],
-    slackOAuth2Api: [
       { field: 'clientId', required: true },
       { field: 'clientSecret', required: true },
     ],
@@ -991,38 +963,6 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   },
   
   // ============================================================================
-  // NOTION
-  // ============================================================================
-  notion: {
-    apiKey: [
-      { 
-        field: 'apiKey', 
-        required: true, 
-        minLength: 40,
-        startsWith: 'secret_',
-        startsWithError: 'Notion Internal Integration Secret must start with secret_',
-      },
-    ],
-    notionApi: [
-      { 
-        field: 'apiKey', 
-        required: true, 
-        minLength: 40,
-        startsWith: 'secret_',
-        startsWithError: 'Notion Internal Integration Secret must start with secret_',
-      },
-    ],
-    oauth2: [
-      { field: 'clientId', required: true },
-      { field: 'clientSecret', required: true },
-    ],
-    notionOAuth2Api: [
-      { field: 'clientId', required: true },
-      { field: 'clientSecret', required: true },
-    ],
-  },
-  
-  // ============================================================================
   // AIRTABLE
   // ============================================================================
   airtable: {
@@ -1038,39 +978,6 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
     ],
     api_key: [{ field: 'apiKey', required: true }],
     airtableApi: [{ field: 'apiKey', required: true }],
-  },
-  
-  // ============================================================================
-  // GMAIL
-  // ============================================================================
-  gmail: {
-    oauth2: [
-      { 
-        field: 'clientId', 
-        required: true,
-        contains: '.apps.googleusercontent.com',
-        containsError: 'Invalid Google Client ID format',
-      },
-      { field: 'clientSecret', required: true, minLength: 10 },
-    ],
-    gmailOAuth2: [
-      { 
-        field: 'clientId', 
-        required: true,
-        contains: '.apps.googleusercontent.com',
-        containsError: 'Invalid Google Client ID format',
-      },
-      { field: 'clientSecret', required: true, minLength: 10 },
-    ],
-    oAuth2: [
-      { 
-        field: 'clientId', 
-        required: true,
-        contains: '.apps.googleusercontent.com',
-        containsError: 'Invalid Google Client ID format',
-      },
-      { field: 'clientSecret', required: true, minLength: 10 },
-    ],
   },
   
   // ============================================================================
@@ -1153,54 +1060,7 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   },
   
   // ============================================================================
-  // 🆕 BOX
-  // ============================================================================
-  box: {
-    oauth2: [
-      { field: 'clientId', required: true },
-      { field: 'clientSecret', required: true },
-    ],
-    boxOAuth2Api: [
-      { field: 'clientId', required: true },
-      { field: 'clientSecret', required: true },
-    ],
-    developerToken: [
-      { field: 'developerToken', required: true, minLength: 30 },
-    ],
-  },
-  
-  // ============================================================================
-  // 🆕 CLOUDFLARE
-  // ============================================================================
-  cloudflare: {
-    apiToken: [
-      { field: 'apiToken', required: true, minLength: 30 },
-    ],
-    cloudflareApi: [
-      { field: 'apiToken', required: true, minLength: 30 },
-    ],
-    apiKey: [
-      { field: 'apiKey', required: true, minLength: 30 },
-      { 
-        field: 'email', 
-        required: true,
-        pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
-        patternError: 'Invalid email format',
-      },
-    ],
-    cloudflareApiKeyApi: [
-      { field: 'apiKey', required: true, minLength: 30 },
-      { 
-        field: 'email', 
-        required: true,
-        pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
-        patternError: 'Invalid email format',
-      },
-    ],
-  },
-  
-  // ============================================================================
-  // 🆕 HUBSPOT
+  // HUBSPOT
   // ============================================================================
   hubspot: {
     accessToken: [
@@ -1289,37 +1149,6 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
     ],
   },
   
-  // ============================================================================
-  // 🆕 FIGMA
-  // ============================================================================
-  figma: {
-    accessToken: [
-      { 
-        field: 'accessToken', 
-        required: true, 
-        minLength: 30,
-        startsWith: 'figd_',
-        startsWithError: 'Figma Personal Access Token must start with figd_',
-      },
-    ],
-    figmaApi: [
-      { 
-        field: 'accessToken', 
-        required: true, 
-        minLength: 30,
-        startsWith: 'figd_',
-        startsWithError: 'Figma Personal Access Token must start with figd_',
-      },
-    ],
-    oauth2: [
-      { field: 'clientId', required: true },
-      { field: 'clientSecret', required: true },
-    ],
-    figmaOAuth2Api: [
-      { field: 'clientId', required: true },
-      { field: 'clientSecret', required: true },
-    ],
-  },
 };
 
 function validateCredentials(

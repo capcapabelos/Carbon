@@ -1,12 +1,10 @@
 import { NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/logger/token-db';
 import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken';
-import { SupabaseClient } from '@supabase/supabase-js';
 
 // --- CONFIGURACIÓN Y CONSTANTES ---
 const GRAPH_SUBSCRIPTION_URL = 'https://graph.microsoft.com/v1.0/subscriptions/';
 const RENEWAL_PERIOD_MS = 48 * 60 * 60 * 1000;
-const SIX_DAYS_MS = 6 * 24 * 60 * 60 * 1000; // 6 días de margen para Gmail (7 días de expiración)
 
 // Lista DEFINITIVA de servicios
 const SERVICE_TYPES = [
@@ -14,10 +12,6 @@ const SERVICE_TYPES = [
     'calendar',
     'outlook',
     'facebook',
-    'gmail',
-    'drive',
-    'notion',
-    'slack',
 ];
 // ------------------------------------
 
@@ -72,9 +66,6 @@ async function renewOutlookSubscription(userId: string, subscription: any, acces
 // --- RUTA PRINCIPAL DE CRON JOB ---
 
 export async function GET() {
-    // Definimos la URL base aquí para la llamada interna a la ruta /watch
-    const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
-    
     try {
         // 1) Obtener todos los user_id únicos con integraciones activas desde Supabase
         const { data: allConnectionsRaw, error: allConnectionsError } = await supabase
@@ -124,11 +115,8 @@ export async function GET() {
 
                 const requiresOAuthRefresh = (
                     serviceType === 'calendar' ||
-                    serviceType === 'gmail' ||
-                    serviceType === 'drive' ||
                     serviceType === 'outlook' ||
-                    serviceType === 'facebook' ||
-                    serviceType === 'slack'
+                    serviceType === 'facebook'
                 );
 
                 if (!connection || !connection.refresh_token || !requiresOAuthRefresh) continue;
@@ -219,48 +207,6 @@ export async function GET() {
                 }
             }
             
-            // --- 🆕 LÓGICA DE RENOVACIÓN DE WEBHOOKS DE GMAIL (INTEGRADA) ---
-            if (connectionsMap.has('gmail')) {
-                // 1. Obtener la información del canal de watch
-                const { data: watchChannel, error: channelError } = await supabase
-                    .from('gmail_watch_channels')
-                    .select('last_updated')
-                    .eq('user_id', userId)
-                    .maybeSingle();
-
-                if (watchChannel && !channelError) {
-                    const lastUpdated = new Date(watchChannel.last_updated);
-                    // Renovamos si la última actualización fue hace más de 6 días.
-                    const needsRenewal = (Date.now() - lastUpdated.getTime()) > SIX_DAYS_MS; 
-
-                    if (needsRenewal) {
-                        console.log(`[Cron - Gmail] Renovando watch channel para usuario ${userId}.`);
-                        
-                        // 2. Llama a la ruta /watch internamente
-                        try {
-                            const renewResponse = await fetch(`${BASE_URL}/api/integrations/gmail/webhooks/watch`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ userId: userId })
-                            });
-
-                            const responseData = await renewResponse.json();
-                            
-                            if (renewResponse.ok && responseData.success) {
-                                refreshSummary[userId].renewed.push('gmail-watch');
-                                console.log(`✅ Renovación de Gmail exitosa para ${userId}.`);
-                            } else {
-                                refreshSummary[userId].failed.push(`gmail-watch: ${responseData.message || 'API error'}`);
-                                console.error(`❌ Fallo en la renovación de Gmail para ${userId}.`);
-                            }
-                        } catch (error) {
-                             console.error(`❌ Error de red/fetch al renovar Gmail para ${userId}:`, error);
-                             refreshSummary[userId].failed.push('gmail-watch-fetch-error');
-                        }
-                    }
-                }
-            }
-            // -------------------------------------------------------------------
         }
 
         console.log(`[Cron Refresh] Proceso completado.`);

@@ -28,9 +28,7 @@ const CREDENTIAL_SERVICES: Record<string, ServiceConfig> = {
   dynamodb:   { name: 'DynamoDB',         credentialType: 'dynamoDBApi',     queueName: 'dynamodb-polling' },
   
   // ── API Token services ──
-  cloudflare: { name: 'Cloudflare',       credentialType: 'cloudflareApi',   queueName: 'cloudflare-polling' },
   hubspot:    { name: 'HubSpot',          credentialType: 'hubspotAppToken', queueName: 'hubspot-polling' },
-  figma:      { name: 'Figma',            credentialType: 'figmaApi',        queueName: 'figma-polling' },
 
   // 🆕 v2.1: Microsoft Excel + Azure
   excel:      { name: 'Microsoft Excel',  credentialType: 'microsoftExcelOAuth2Api',        queueName: 'excel-polling' },
@@ -48,10 +46,7 @@ const CREDENTIAL_SERVICES: Record<string, ServiceConfig> = {
  * interaction needed.
  */
 const AUTO_DISCOVERY_SERVICES: Record<string, string> = {
-  cloudflare: 'cloudflare-polling',
   hubspot: 'hubspot-polling',
-  figma: 'figma-polling',
-  // 🆕 v2.1: Excel + Azure trigger discovery after connect
   excel: 'excel-polling',
   azure: 'azure-polling',
 };
@@ -102,7 +97,7 @@ function sanitizeCredentials(service: string, credentials: Record<string, any>):
   }
 
   // API Token services — just trim whitespace
-  if (['cloudflare', 'hubspot', 'figma', 'excel', 'azure'].includes(service)) {
+  if (['hubspot', 'excel', 'azure'].includes(service)) {
     for (const key of Object.keys(credentials)) {
       if (typeof credentials[key] === 'string') {
         credentials[key] = credentials[key].trim();
@@ -165,36 +160,6 @@ async function testConnection(
       // ────────────────────────────────────────────────────────────────
       // API TOKEN SERVICES
       // ────────────────────────────────────────────────────────────────
-      case 'cloudflare': {
-        const token = credentials.apiToken;
-        if (!token) {
-          return { success: false, error: 'API Token es requerido.' };
-        }
-        try {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 10000);
-          const res = await fetch('https://api.cloudflare.com/client/v4/user/tokens/verify', {
-            method: 'GET',
-            headers: { 'Authorization': `Bearer ${token}` },
-            signal: controller.signal,
-          });
-          clearTimeout(timeout);
-          if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            if (res.status === 401 || res.status === 403) {
-              return { success: false, error: 'API Token inválido o sin permisos suficientes.' };
-            }
-            return { success: false, error: `Cloudflare respondió ${res.status}: ${(body as any)?.errors?.[0]?.message || 'Error desconocido'}` };
-          }
-          return { success: true, details: { method: 'token-verify' } };
-        } catch (fetchErr: any) {
-          if (fetchErr.name === 'AbortError') {
-            return { success: false, error: 'Tiempo de espera agotado conectando a Cloudflare.' };
-          }
-          return { success: false, error: `Error de conexión: ${fetchErr.message}` };
-        }
-      }
-
       case 'hubspot': {
         const token = credentials.appToken || credentials.apiKey;
         if (!token) {
@@ -220,36 +185,6 @@ async function testConnection(
         } catch (fetchErr: any) {
           if (fetchErr.name === 'AbortError') {
             return { success: false, error: 'Tiempo de espera agotado conectando a HubSpot.' };
-          }
-          return { success: false, error: `Error de conexión: ${fetchErr.message}` };
-        }
-      }
-
-      case 'figma': {
-        const token = credentials.accessToken;
-        if (!token) {
-          return { success: false, error: 'Access Token es requerido.' };
-        }
-        try {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 10000);
-          const res = await fetch('https://api.figma.com/v1/me', {
-            method: 'GET',
-            headers: { 'X-Figma-Token': token },
-            signal: controller.signal,
-          });
-          clearTimeout(timeout);
-          if (!res.ok) {
-            if (res.status === 403) {
-              return { success: false, error: 'Access Token inválido. Genera uno en Figma → Settings → Personal Access Tokens.' };
-            }
-            return { success: false, error: `Figma respondió ${res.status}` };
-          }
-          const data = await res.json();
-          return { success: true, details: { email: data.email, handle: data.handle } };
-        } catch (fetchErr: any) {
-          if (fetchErr.name === 'AbortError') {
-            return { success: false, error: 'Tiempo de espera agotado conectando a Figma.' };
           }
           return { success: false, error: `Error de conexión: ${fetchErr.message}` };
         }

@@ -57,7 +57,7 @@ export interface ProjectFile {
   user_id: string;
   parent_id: string | null;
   name: string;
-  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'notebook' | 'object_type' | 'object' | 'graph' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard';
+  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'link_type' | 'notebook' | 'object_type' | 'object' | 'graph' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard';
   size_bytes: number;
   tags: string[];
   url: string;
@@ -109,6 +109,7 @@ const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   workflow: { bp: 'flow-branch', color: '#F59E0B' },
   dashboard: { bp: 'page-layout', color: '#2d72d2' },
   notebook: { bp: 'manual', color: '#845EF7' },
+  link_type: { bp: 'link', color: '#2d72d2' },
 };
 
 function FileTypeIcon({ type, metadata }: { type: string; metadata?: Record<string, any> | null }) {
@@ -136,7 +137,7 @@ function SidebarIcon({ type }: { type: string }) {
 
 /** Determine if a file type is clickable (navigable) */
 function isClickableType(type: string): boolean {
-  return ['folder', 'graph', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page'].includes(type);
+  return ['folder', 'graph', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page', 'link_type'].includes(type);
 }
 
 /** Check if a file extension is a parseable data file */
@@ -514,6 +515,19 @@ export default function ProjectDetailView({
       const ds = { objectTypeId, objectId, objectName: file.name };
       ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
       track('object', 'model', ds, file.metadata?.icon, file.metadata?.color);
+      return;
+    }
+
+    // ── Link type → Model Manager (relationships view) ──
+    if (file.type === 'link_type') {
+      const linkTypeId = file.source_id || file.metadata?.link_type_id;
+      if (!linkTypeId) {
+        toast.error('Link type reference not found — no source_id or metadata');
+        return;
+      }
+      const ds = { linkTypeId };
+      ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
+      track('link_type', 'model', ds, 'link', '#2d72d2');
       return;
     }
 

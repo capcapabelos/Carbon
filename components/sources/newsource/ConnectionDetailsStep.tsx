@@ -15,7 +15,7 @@ import type { CredentialField } from '@/lib/nodes/credentials';
 // ============================================================================
 
 const OAUTH_SERVICES = new Set([
-  'gmail', 'slack', 'microsoft', 'calendar', 'drive', 'meta', 'notion', 'box', 'shopify',
+  'microsoft', 'calendar', 'shopify',
 ]);
 
 // ============================================================================

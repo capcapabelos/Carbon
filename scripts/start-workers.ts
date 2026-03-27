@@ -10,7 +10,6 @@
  * v4.6: Added Excel + Azure polling workers
  * v4.4: Added Networker Worker
  * v4.3: Added Position Resolution Worker
- * v4.2: Added Object Population Worker
  * v4.1: Added Entity Extraction Worker
  * v4.0: Added Reactive Computation Engine
  * v2.5: Added workerDb pool lifecycle
@@ -22,10 +21,7 @@ import { Worker } from 'bullmq';
 // WEBHOOK WORKERS
 // ============================================================================
 import { createShopifyWebhookWorker, shutdownShopifyWebhookWorker } from '../lib/workers/shopify-webhook-worker';
-import { createSlackWebhookWorker } from '../lib/workers/slack-webhook-worker';
-import { startGmailWebhookWorker } from '../lib/workers/gmail-webhook-worker';
 import { startOutlookWebhookWorker } from '../lib/workers/outlook-webhook-worker';
-import { createMetaWebhookWorker, shutdownMetaWebhookWorker } from '../lib/workers/meta-webhook-worker';
 
 // ============================================================================
 // POLLING WORKERS (Databases)
@@ -34,7 +30,6 @@ import {
   createOraclePollingWorker, createMySQLPollingWorker, createPostgreSQLPollingWorker,
   createSupabasePollingWorker, createSQLServerPollingWorker, createDynamoDBPollingWorker,
 } from '../lib/workers/polling';
-import { createBoxPollingWorker } from '../lib/workers/polling/box-polling-worker';
 
 // v4.6: Microsoft services
 import { createExcelPollingWorker } from '../lib/workers/polling/excel-polling-worker';
@@ -43,15 +38,7 @@ import { createAzurePollingWorker } from '../lib/workers/polling/azure-polling-w
 // ============================================================================
 // CLOUD API WORKERS
 // ============================================================================
-import { default as startCloudflareWorker } from '../lib/workers/cloudflare-worker';
 import { default as startHubSpotWorker } from '../lib/workers/hubspot-worker';
-import { default as startFigmaWorker } from '../lib/workers/figma-worker';
-
-// ============================================================================
-// OAUTH CONTENT SERVICE WORKERS
-// ============================================================================
-import { default as startNotionWorker } from '../lib/workers/notion-worker';
-import { default as startDriveWorker } from '../lib/workers/drive-worker';
 
 // ============================================================================
 // INTELLIGENCE & SYSTEM WORKERS
@@ -65,18 +52,6 @@ import { createBusinessProfileWorker } from '../lib/workers/business-profile-wor
 // ============================================================================
 // ENTITY EXTRACTION (v4.1)
 // ============================================================================
-import {
-  startEntityExtractionWorker,
-  stopEntityExtractionWorker,
-} from '../lib/workers/entity-extraction-worker';
-
-// ============================================================================
-// OBJECT POPULATION (v4.2)
-// ============================================================================
-import {
-  startObjectPopulationWorker,
-  stopObjectPopulationWorker,
-} from '../lib/workers/object-population-worker';
 
 // ============================================================================
 // POSITION RESOLUTION (v4.3) — Real-time object tracking
@@ -176,26 +151,15 @@ const CONFIG = {
   ENABLE_SQLSERVER_POLLING: process.env.ENABLE_SQLSERVER_POLLING === 'true',
   ENABLE_SUPABASE_POLLING: process.env.ENABLE_SUPABASE_POLLING === 'true',
   ENABLE_DYNAMODB_POLLING: process.env.ENABLE_DYNAMODB_POLLING === 'true',
-  ENABLE_BOX_POLLING: process.env.ENABLE_BOX_POLLING === 'true',
-
   // v4.6: Microsoft polling workers
   ENABLE_EXCEL_POLLING: process.env.ENABLE_EXCEL_POLLING === 'true',
   ENABLE_AZURE_POLLING: process.env.ENABLE_AZURE_POLLING === 'true',
 
   // Cloud API workers (ON by default)
-  ENABLE_CLOUDFLARE_WORKER: process.env.ENABLE_CLOUDFLARE_WORKER !== 'false',
   ENABLE_HUBSPOT_WORKER: process.env.ENABLE_HUBSPOT_WORKER !== 'false',
-  ENABLE_FIGMA_WORKER: process.env.ENABLE_FIGMA_WORKER !== 'false',
-
-  // OAuth content service workers (ON by default)
-  ENABLE_NOTION_WORKER: process.env.ENABLE_NOTION_WORKER !== 'false',
-  ENABLE_DRIVE_WORKER: process.env.ENABLE_DRIVE_WORKER !== 'false',
 
   // Entity Extraction (ON by default)
-  ENABLE_ENTITY_EXTRACTION: process.env.ENABLE_ENTITY_EXTRACTION !== 'false',
-
-  // Object Population (ON by default)
-  ENABLE_OBJECT_POPULATION: process.env.ENABLE_OBJECT_POPULATION !== 'false',
+  // ENABLE_ENTITY_EXTRACTION: removed — objects sync from datasets directly
 
   // Position Resolution (ON by default)
   // ENABLE_POSITION_RESOLUTION: process.env.ENABLE_POSITION_RESOLUTION !== 'false', // no borrar
@@ -234,9 +198,7 @@ const CONFIG = {
 const workers: Worker[] = [];
 const pollingWorkers: any[] = [];
 const cloudApiWorkers: Worker[] = [];
-const oauthContentWorkers: Worker[] = [];
-let entityExtractionWorkerInstance: Worker | null = null;
-let objectPopulationWorkerInstance: Worker | null = null;
+
 let networkerWorkerInstance: Worker | null = null;
 let neo4jSyncWorkerInstance: Worker | null = null;
 let digitalTwinWorkerInstance: Worker | null = null;
@@ -274,10 +236,7 @@ async function startWorkers(): Promise<void> {
     // ── WEBHOOK WORKERS ──
     console.log('\n📥 Starting Webhook Workers...');
     workers.push(createShopifyWebhookWorker());
-    workers.push(createSlackWebhookWorker());
-    workers.push(startGmailWebhookWorker());
     workers.push(startOutlookWebhookWorker());
-    workers.push(createMetaWebhookWorker());
 
     // ── POLLING WORKERS (Databases) ──
     console.log('\n🔄 Starting Polling Workers...');
@@ -287,7 +246,6 @@ async function startWorkers(): Promise<void> {
     if (CONFIG.ENABLE_SQLSERVER_POLLING) { const w = createSQLServerPollingWorker(); w.start(); pollingWorkers.push(w); }
     if (CONFIG.ENABLE_SUPABASE_POLLING) { const w = createSupabasePollingWorker(); w.start(); pollingWorkers.push(w); }
     if (CONFIG.ENABLE_DYNAMODB_POLLING) { const w = createDynamoDBPollingWorker(); w.start(); pollingWorkers.push(w); }
-    if (CONFIG.ENABLE_BOX_POLLING) { const w = createBoxPollingWorker(); w.start(); pollingWorkers.push(w); }
 
     // v4.6: Microsoft polling workers
     if (CONFIG.ENABLE_EXCEL_POLLING) { const w = createExcelPollingWorker(); w.start(); pollingWorkers.push(w); }
@@ -297,16 +255,8 @@ async function startWorkers(): Promise<void> {
 
     // ── CLOUD API WORKERS ──
     console.log('\n☁️  Starting Cloud API Workers...');
-    if (CONFIG.ENABLE_CLOUDFLARE_WORKER) { workerLogger.info('Starting Cloudflare worker...'); cloudApiWorkers.push(startCloudflareWorker()); }
     if (CONFIG.ENABLE_HUBSPOT_WORKER) { workerLogger.info('Starting HubSpot worker...'); cloudApiWorkers.push(startHubSpotWorker()); }
-    if (CONFIG.ENABLE_FIGMA_WORKER) { workerLogger.info('Starting Figma worker...'); cloudApiWorkers.push(startFigmaWorker()); }
     if (cloudApiWorkers.length === 0) workerLogger.info('No cloud API workers enabled');
-
-    // ── OAUTH CONTENT SERVICE WORKERS ──
-    console.log('\n📝 Starting OAuth Content Service Workers...');
-    if (CONFIG.ENABLE_NOTION_WORKER) { workerLogger.info('Starting Notion worker...'); oauthContentWorkers.push(startNotionWorker()); }
-    if (CONFIG.ENABLE_DRIVE_WORKER) { workerLogger.info('Starting Drive worker...'); oauthContentWorkers.push(startDriveWorker()); }
-    if (oauthContentWorkers.length === 0) workerLogger.info('No OAuth content workers enabled');
 
     // ── POLLING SCHEDULER ──
     if (CONFIG.ENABLE_POLLING_SCHEDULER) {
@@ -320,28 +270,6 @@ async function startWorkers(): Promise<void> {
     workers.push(startDataIngestionWorker());
     workers.push(startWorkflowExecutionWorker());
     workers.push(startCanvasExecutionWorker());
-
-    // ── ENTITY EXTRACTION WORKER (v4.1) ──
-    if (CONFIG.ENABLE_ENTITY_EXTRACTION) {
-      console.log('\n🔬 Starting Entity Extraction Worker...');
-      try {
-        entityExtractionWorkerInstance = startEntityExtractionWorker();
-        workerLogger.info('Entity Extraction Worker started (semantic model auto-detect)');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, 'Failed to start Entity Extraction Worker');
-      }
-    }
-
-    // ── OBJECT POPULATION WORKER (v4.2) ──
-    if (CONFIG.ENABLE_OBJECT_POPULATION) {
-      console.log('\n🏭 Starting Object Population Worker...');
-      try {
-        objectPopulationWorkerInstance = startObjectPopulationWorker();
-        workerLogger.info('Object Population Worker started (instance extraction from datasets)');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, 'Failed to start Object Population Worker');
-      }
-    }
 
     // ── POSITION RESOLUTION WORKER (v4.3) ── // no borrar
     // if (CONFIG.ENABLE_POSITION_RESOLUTION) { // no borrar
@@ -436,8 +364,6 @@ async function startWorkers(): Promise<void> {
 
     // ── SUMMARY ──
     const totalWorkers = workers.length + pollingWorkers.length + cloudApiWorkers.length
-      + oauthContentWorkers.length
-      + (entityExtractionWorkerInstance ? 1 : 0) + (objectPopulationWorkerInstance ? 1 : 0)
       // + (positionResolutionRunning ? 1 : 0) // no borrar
       + (networkerWorkerInstance ? 1 : 0)
       + (neo4jSyncWorkerInstance ? 1 : 0) + (digitalTwinWorkerInstance ? 1 : 0)
@@ -447,9 +373,7 @@ async function startWorkers(): Promise<void> {
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
-      cloudApiWorkers: cloudApiWorkers.length, oauthContentWorkers: oauthContentWorkers.length,
-      entityExtraction: entityExtractionWorkerInstance ? 1 : 0,
-      objectPopulation: objectPopulationWorkerInstance ? 1 : 0,
+      cloudApiWorkers: cloudApiWorkers.length,
       // positionResolution: positionResolutionRunning ? 1 : 0, // no borrar
       networker: networkerWorkerInstance ? 1 : 0,
       neo4jSync: neo4jSyncWorkerInstance ? 1 : 0,
@@ -466,9 +390,7 @@ async function startWorkers(): Promise<void> {
       statusIntervalId = setInterval(() => {
         workerLogger.info({
           webhook: workers.length, polling: pollingWorkers.length,
-          cloudApi: cloudApiWorkers.length, oauthContent: oauthContentWorkers.length,
-          entityExtraction: entityExtractionWorkerInstance ? 'active' : 'disabled',
-          objectPopulation: objectPopulationWorkerInstance ? 'active' : 'disabled',
+          cloudApi: cloudApiWorkers.length,
           // positionResolution: positionResolutionRunning ? 'active' : 'disabled', // no borrar
           networker: networkerWorkerInstance ? 'active' : 'disabled',
           neo4jSync: neo4jSyncWorkerInstance ? 'active' : 'disabled',
@@ -565,28 +487,6 @@ async function shutdown(): Promise<void> {
     //   workerLogger.info('Position Resolution Worker stopped'); // no borrar
     // } // no borrar
 
-    // Entity Extraction Worker (v4.1)
-    if (entityExtractionWorkerInstance) {
-      workerLogger.info('Shutting down Entity Extraction Worker...');
-      await stopEntityExtractionWorker(entityExtractionWorkerInstance);
-      entityExtractionWorkerInstance = null;
-      workerLogger.info('Entity Extraction Worker stopped');
-    }
-
-    // Object Population Worker (v4.2)
-    if (objectPopulationWorkerInstance) {
-      workerLogger.info('Shutting down Object Population Worker...');
-      await stopObjectPopulationWorker(objectPopulationWorkerInstance);
-      objectPopulationWorkerInstance = null;
-      workerLogger.info('Object Population Worker stopped');
-    }
-
-    // OAuth content workers
-    for (const w of oauthContentWorkers) {
-      workerLogger.info({ queue: w.name }, 'Closing OAuth content worker...');
-      await w.close();
-    }
-
     // Cloud API workers
     for (const w of cloudApiWorkers) {
       workerLogger.info({ queue: w.name }, 'Closing cloud API worker...');
@@ -602,7 +502,6 @@ async function shutdown(): Promise<void> {
     // Core workers
     await Promise.all(workers.map(async (worker) => {
       if (worker.name.includes('shopify')) await shutdownShopifyWebhookWorker(worker);
-      else if (worker.name.includes('meta')) await shutdownMetaWebhookWorker(worker);
       else if (worker.name.includes('persistence')) await shutdownPersistenceWorker(worker);
       else await worker.close();
       workerLogger.info({ queue: worker.name }, 'Worker closed');
@@ -638,7 +537,7 @@ console.log('\n' + '='.repeat(60));
 console.log('🚀 Starting Node Worker Cluster v10.0');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
-console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
+console.log('   - Shopify, Outlook');
 console.log('\nPolling Workers (if enabled):');
 console.log(`   - Oracle:     ${CONFIG.ENABLE_ORACLE_POLLING ? '✅' : '❌'}`);
 console.log(`   - MySQL:      ${CONFIG.ENABLE_MYSQL_POLLING ? '✅' : '❌'}`);
@@ -646,21 +545,14 @@ console.log(`   - PostgreSQL: ${CONFIG.ENABLE_POSTGRESQL_POLLING ? '✅' : '❌'
 console.log(`   - SQL Server: ${CONFIG.ENABLE_SQLSERVER_POLLING ? '✅' : '❌'}`);
 console.log(`   - Supabase:   ${CONFIG.ENABLE_SUPABASE_POLLING ? '✅' : '❌'}`);
 console.log(`   - DynamoDB:   ${CONFIG.ENABLE_DYNAMODB_POLLING ? '✅' : '❌'}`);
-console.log(`   - Box:        ${CONFIG.ENABLE_BOX_POLLING ? '✅' : '❌'}`);
 console.log(`   - Excel:      ${CONFIG.ENABLE_EXCEL_POLLING ? '✅' : '❌'}`);
 console.log(`   - Azure:      ${CONFIG.ENABLE_AZURE_POLLING ? '✅' : '❌'}`);
 console.log('\nCloud API Workers:');
-console.log(`   - Cloudflare: ${CONFIG.ENABLE_CLOUDFLARE_WORKER ? '✅' : '❌'}`);
 console.log(`   - HubSpot:    ${CONFIG.ENABLE_HUBSPOT_WORKER ? '✅' : '❌'}`);
-console.log(`   - Figma:      ${CONFIG.ENABLE_FIGMA_WORKER ? '✅' : '❌'}`);
-console.log('\nOAuth Content Services:');
-console.log(`   - Notion:     ${CONFIG.ENABLE_NOTION_WORKER ? '✅' : '❌'}`);
-console.log(`   - Drive:      ${CONFIG.ENABLE_DRIVE_WORKER ? '✅' : '❌'}`);
 console.log('\nIntelligence:');
 console.log('   - Data Ingestion (Palantir)');
 console.log('   - Workflow Execution');
-console.log(`\n🔬 Entity Extraction:   ${CONFIG.ENABLE_ENTITY_EXTRACTION ? '✅ (semantic model auto-detect)' : '❌'}`);
-console.log(`🏭 Object Population:   ${CONFIG.ENABLE_OBJECT_POPULATION ? '✅ (instance extraction)' : '❌'}`);
+console.log(`\n🔬 Entity Extraction:   ❌ (deprecated — objects sync from datasets)`);
 // console.log(`📡 Position Resolution: ${CONFIG.ENABLE_POSITION_RESOLUTION ? '✅' : '❌'}`); // no borrar
 console.log(`🕸️  Networker:           ${CONFIG.ENABLE_NETWORKER ? '✅ (per-type neural net)' : '❌'}`);
 console.log(`🔵 Neo4j Sync:          ${CONFIG.ENABLE_NEO4J_SYNC ? '✅ (graph materialization)' : '❌ (NEO4J_URI not set)'}`);

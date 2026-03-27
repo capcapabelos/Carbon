@@ -2,7 +2,7 @@
  * Data Ingestion Worker (The Sensorium v3.1)
  * * FILOSOFÍA: "Everything is Signal, Nothing is Noise"
  * * Recibe data de CUALQUIER fuente:
- * - Webhooks: Gmail, Slack, Shopify, Outlook, Meta
+ * - Webhooks: Shopify, Outlook
  * - Polling: Oracle, MySQL, PostgreSQL, Supabase
  * - Manual: Imports, APIs externas
  * * Proceso DINÁMICO según la fuente:
@@ -10,10 +10,10 @@
  * → FAST PATH: No Gemini. El worker de polling ya genera markdown rico.
  * Se guarda directo con categoría y richness inferidos del metadata.
  * Ahorro: 0 llamadas LLM, ~50ms vs ~2s.
- * * COMMUNICATION SOURCES (gmail_, slack_, outlook_, etc.):
+ * * COMMUNICATION SOURCES (outlook_, discord_):
  * → FULL PATH: Spam check + Entity extraction con Gemini.
  * Estos sí necesitan NLP para extraer valor del texto libre.
- * * STRUCTURED SOURCES (shopify_, calendar_, etc.):
+ * * STRUCTURED SOURCES (shopify_, calendar_):
  * → LIGHT PATH: Sin spam check (ya filtrado), entity extraction rápida.
  */
 
@@ -88,12 +88,12 @@ const DB_SOURCE_PREFIXES = [
 
 /** Structured sources: ya vienen parseados. No spam check, extraction ligera. */
 const STRUCTURED_SOURCE_PREFIXES = [
-  'shopify_', 'calendar_', 'drive_', 'notion_',
+  'shopify_', 'calendar_',
 ];
 
 /** Communication sources: texto libre. Full pipeline. */
 const COMMUNICATION_SOURCE_PREFIXES = [
-  'gmail_', 'slack_', 'outlook_', 'discord_', 'meta_', 'facebook_',
+  'outlook_', 'discord_',
 ];
 
 type SourceType = 'database' | 'structured' | 'communication' | 'unknown';

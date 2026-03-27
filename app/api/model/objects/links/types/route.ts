@@ -24,6 +24,47 @@ export async function GET(request: NextRequest) {
   const targetTypeId = searchParams.get('targetTypeId');
   const name = searchParams.get('name');
 
+  const objectTypeId = searchParams.get('objectTypeId');
+
+  // ── List all link types involving a given object type (source OR target) ──
+  if (userId && objectTypeId && !sourceTypeId && !targetTypeId) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('link_types')
+        .select(`
+          id, name, display_name, description, cardinality, foreign_key_column,
+          auto_detected, status, metadata,
+          source_type_id, target_type_id,
+          source_type:object_types!link_types_source_type_id_fkey(id, name, color, icon),
+          target_type:object_types!link_types_target_type_id_fkey(id, name, color, icon)
+        `)
+        .eq('user_id', userId)
+        .neq('status', 'archived')
+        .or(`source_type_id.eq.${objectTypeId},target_type_id.eq.${objectTypeId}`)
+        .order('display_name');
+
+      if (error) throw error;
+
+      const linkTypes = (data || []).map((lt: any) => ({
+        ...lt,
+        source_type_name: lt.source_type?.name || '',
+        source_type_color: lt.source_type?.color || '#6b7280',
+        source_type_icon: lt.source_type?.icon || 'cube',
+        target_type_name: lt.target_type?.name || '',
+        target_type_color: lt.target_type?.color || '#6b7280',
+        target_type_icon: lt.target_type?.icon || 'cube',
+        source_type: undefined,
+        target_type: undefined,
+      }));
+
+      return NextResponse.json({ linkTypes });
+    } catch (err: any) {
+      console.error('[LinkTypes API] GET by objectTypeId error:', err);
+      return NextResponse.json({ error: err.message }, { status: 500 });
+    }
+  }
+
+  // ── Find specific link type between two object types ──
   if (!userId || !sourceTypeId || !targetTypeId) {
     return NextResponse.json({ error: 'userId, sourceTypeId, targetTypeId required' }, { status: 400 });
   }

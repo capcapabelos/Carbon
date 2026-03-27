@@ -84,27 +84,6 @@ export {
 } from './dropbox';
 
 // ============================================================================
-// FACEBOOK
-// ============================================================================
-export { 
-  FacebookGraphApi, 
-  facebookGraphApiCredentials 
-} from './facebook/FacebookGraphApi.credentials';
-export { 
-  FacebookGraphAppApi, 
-  facebookGraphAppApiCredentials 
-} from './facebook/FacebookGraphAppApi.credentials';
-export { 
-  FacebookLeadAdsOAuth2Api, 
-  facebookLeadAdsOAuth2ApiCredentials 
-} from './facebook/FacebookLeadAdsOAuth2Api.credentials';
-export { 
-  facebookCredentials, 
-  facebookAuthValueMap,
-  type FacebookCredentialType 
-} from './facebook';
-
-// ============================================================================
 // GOOGLE SHEETS
 // ============================================================================
 export { 
@@ -174,23 +153,6 @@ export {
 } from './youtube';
 
 // ============================================================================
-// NOTION
-// ============================================================================
-export { 
-  NotionApi, 
-  notionApiCredentials 
-} from './notion/NotionApi.credentials';
-export { 
-  NotionOAuth2Api, 
-  notionOAuth2ApiCredentials 
-} from './notion/NotionOAuth2Api.credentials';
-export { 
-  notionCredentials, 
-  notionAuthValueMap,
-  type NotionCredentialType 
-} from './notion';
-
-// ============================================================================
 // AIRTABLE
 // ============================================================================
 export { 
@@ -210,19 +172,6 @@ export {
   airtableAuthValueMap,
   type AirtableCredentialType 
 } from './airtable';
-
-// ============================================================================
-// GMAIL
-// ============================================================================
-export { 
-  GmailOAuth2Api, 
-  gmailOAuth2ApiCredentials 
-} from './gmail/GmailOAuth2Api.credentials';
-export { 
-  gmailCredentials, 
-  gmailAuthValueMap,
-  type GmailCredentialType 
-} from './gmail';
 
 // ============================================================================
 // SHOPIFY
@@ -284,25 +233,6 @@ export {
   redisAuthValueMap,
   type RedisCredentialType 
 } from './redis';
-
-// ============================================================================
-// SLACK
-// ============================================================================
-export { 
-  SlackApi, 
-  slackApiCredentials,
-  slackApiCredentialsProperties,
-} from './slack/SlackApi.credentials';
-export { 
-  SlackOAuth2Api, 
-  slackOAuth2ApiCredentials,
-  slackOAuth2ApiCredentialsProperties,
-} from './slack/SlackOAuth2Api.credentials';
-export { 
-  slackCredentials, 
-  slackAuthValueMap,
-  type SlackCredentialType 
-} from './slack';
 
 // ============================================================================
 // POSTGRES
@@ -643,32 +573,6 @@ export {
 } from './aws';
 
 // ============================================================================
-// 🆕 BOX
-// ============================================================================
-export { 
-  BoxOAuth2Api, 
-  boxOAuth2ApiCredentials 
-} from './box/BoxOAuth2Api.credentials';
-export { 
-  boxCredentials, 
-  boxAuthValueMap,
-  type BoxCredentialType 
-} from './box';
-
-// ============================================================================
-// 🆕 CLOUDFLARE
-// ============================================================================
-export { 
-  CloudflareApi, 
-  cloudflareApiCredentials 
-} from './cloudflare/CloudflareApi.credentials';
-export { 
-  cloudflareCredentials, 
-  cloudflareAuthValueMap,
-  type CloudflareCredentialType 
-} from './cloudflare';
-
-// ============================================================================
 // 🆕 HUBSPOT
 // ============================================================================
 export { 
@@ -714,19 +618,6 @@ export {
   quickBooksAuthValueMap,
   type QuickBooksCredentialType 
 } from './quickbooks';
-
-// ============================================================================
-// 🆕 FIGMA
-// ============================================================================
-export { 
-  FigmaApi, 
-  figmaApiCredentials 
-} from './figma/FigmaApi.credentials';
-export { 
-  figmaCredentials, 
-  figmaAuthValueMap,
-  type FigmaCredentialType 
-} from './figma';
 
 // ============================================================================
 // 🔥 HTTP REQUEST CREDENTIALS
@@ -788,7 +679,3 @@ export { StripeApi, stripeApiCredentials } from './stripe/StripeApi.credentials'
 // ============================================================================
 export { MongoDb, mongoDbCredentials } from './mongodb/MongoDb.credentials';
 
-// ============================================================================
-// GOOGLE DRIVE
-// ============================================================================
-export { GoogleDriveOAuth2Api, googleDriveOAuth2ApiCredentials } from './googledrive/GoogleDriveOAuth2Api.credentials';

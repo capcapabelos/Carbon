@@ -9,8 +9,7 @@
  *   - Animated circle + checkmark on completion
  *   - Summary stats during success hold
  *
- * Modeled after ExtractionProgress (modelmanager/objecttype)
- * but adapted for the training pair generation paradigm.
+ * Adapted for the training pair generation paradigm.
  *
  * Props:
  *   jobId          — BullMQ job ID to poll
