@@ -11,6 +11,7 @@ import LinkTypesPanel from './LinkTypesPanel';
 import ObjectsList from './ObjectsList';
 import ObjectTypeMapView from '../objects/ObjectTypeMapView';
 import ObjectView from '../objects/ObjectView';
+import TwinSyncConfig from './TwinSyncConfig';
 
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { renderIconByName } from './IconColorPicker';
@@ -98,7 +99,7 @@ interface ObjectTypeViewProps {
   onNavigateToLinkType?: (linkType: any) => void;
 }
 
-type TabId = 'overview' | 'objects' | 'properties' | 'datasources' | 'map';
+type TabId = 'overview' | 'objects' | 'properties' | 'datasources' | 'map' | 'twin';
 
 // ═══════════════════════════════════════════════════
 // NET STATUS TYPES
@@ -382,6 +383,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
     { id: 'datasources', label: 'Datasources', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" /><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" /></svg> },
     { id: 'objects', label: 'Objects', count: objectCount, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 00-3-3.87" /><path d="M16 3.13a4 4 0 010 7.75" /></svg> },
     ...(hasGeoProperties ? [{ id: 'map' as TabId, label: 'Map', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="10" r="3" /><path d="M12 2a8 8 0 018 8c0 5.4-8 12-8 12S4 15.4 4 10a8 8 0 018-8z" /></svg> }] : []),
+    { id: 'twin' as TabId, label: 'Twin', icon: renderIconByName('graph', 16, 'currentColor') },
   ];
 
   // ── When viewing a selected object, show object view full-screen ──
@@ -516,6 +518,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                   onDeleted={onBack}
                   onFieldChanged={handleFieldChanged}
                   onPullToNet={handlePullToNet}
+                  onNavigateToTwin={() => setActiveTab('twin')}
                   netStatus={netPulling ? 'pulling' : netStatus}
                   netPulling={netPulling}
                 />
@@ -574,6 +577,20 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                   onSelectObject={(obj) => selectObject(obj)}
                 />
               </div>
+            )}
+
+            {activeTab === 'twin' && (
+              <TwinSyncConfig
+                objectType={objectType}
+                properties={properties}
+                linkTypes={linkTypes}
+                objectCount={objectCount}
+                userId={userId}
+                netStatus={netPulling ? 'pulling' : netStatus as any}
+                netPulling={netPulling}
+                onPullToNet={handlePullToNet}
+                onFieldChanged={handleFieldChanged}
+              />
             )}
           </div>
         </div>

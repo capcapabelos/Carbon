@@ -786,7 +786,7 @@ export async function PUT(request: NextRequest) {
     }
 
     if (!updates) return NextResponse.json({ error: 'updates required' }, { status: 400 });
-    const allowed = ['name', 'plural_name', 'description', 'color', 'icon', 'primary_key_column', 'title_column', 'status', 'dataset_id', 'dataset_name', 'source_service'];
+    const allowed = ['name', 'plural_name', 'description', 'color', 'icon', 'primary_key_column', 'title_column', 'status', 'dataset_id', 'dataset_name', 'source_service', 'twin_sync_config'];
     const safe: Record<string, any> = {};
     for (const k of allowed) { if (updates[k] !== undefined) safe[k] = updates[k]; }
     // Resolve dataset_id if provided (may be a project_file ID)

@@ -1,31 +1,31 @@
 // app/api/model/net/pull/route.ts
+// v4.0: Pull to Twin now goes directly to neo4j-sync (no Networker intermediary)
 
 import { NextRequest, NextResponse } from 'next/server';
-import { enqueueNetworkerJob } from '@/lib/workers/networker';
+import { enqueueNeo4jSyncJob } from '@/lib/workers/neo4j-sync';
 
 export async function POST(req: NextRequest) {
   try {
     const { objectTypeId, userId } = await req.json();
 
-    if (!objectTypeId || !userId) {
+    if (!userId) {
       return NextResponse.json(
-        { error: 'objectTypeId and userId are required' },
+        { error: 'userId is required' },
         { status: 400 },
       );
     }
 
-    const jobId = await enqueueNetworkerJob({
+    const jobId = await enqueueNeo4jSyncJob({
       userId,
-      objectTypeId,
-      triggerType: 'initial',
-      facets: null,
+      triggerType: 'manual',
+      objectTypeId: objectTypeId || undefined,
     });
 
     return NextResponse.json({ success: true, jobId });
   } catch (err: any) {
     console.error('[net/pull] Error:', err);
     return NextResponse.json(
-      { error: err.message || 'Failed to enqueue net pull' },
+      { error: err.message || 'Failed to enqueue twin sync' },
       { status: 500 },
     );
   }

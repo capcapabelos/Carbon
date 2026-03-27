@@ -379,29 +379,8 @@ async function flushIncrementalSync(
     `+${batch.linkUpserts.size}links -${batch.linkDeletes.size}links`,
   );
 
-  // ── Knowledge Reactor: notify scaffold of graph changes ──
-  // The reactor accumulates, debounces, and coalesces rapid-fire
-  // mutations into a single scaffold run. Zero-LLM, delta-aware.
-  const totalChanges =
-    batch.objectUpserts.size +
-    batch.objectDeletes.size +
-    batch.linkUpserts.size +
-    batch.linkDeletes.size;
-
-  if (totalChanges > 0) {
-    try {
-      const reactor = await getKnowledgeReactor();
-      reactor.notifyIncrementalChange(userId, {
-        objects_upserted: batch.objectUpserts.size,
-        objects_deleted: batch.objectDeletes.size,
-        links_upserted: batch.linkUpserts.size,
-        links_deleted: batch.linkDeletes.size,
-      });
-    } catch (err: any) {
-      // Non-blocking: scaffold failure must never break incremental sync
-      console.error(`${LOG_PREFIX} Knowledge reactor notify failed:`, err.message);
-    }
-  }
+  // v3.1: Knowledge reactor auto-scaffold disabled.
+  // Twin engines are now user-invoked on demand, not auto-triggered after sync.
 }
 
 // ============================================================================
@@ -581,12 +560,7 @@ async function connect(): Promise<void> {
         if (WARM_MUTATION_TYPES.includes(payload.mutationType)) {
           debounceWarmPath(payload.userId, payload.objectTypeId);
 
-          // Schema changes are high-signal for knowledge — notify reactor
-          if (payload.mutationType === 'schema_changed') {
-            getKnowledgeReactor().then(reactor => {
-              reactor.notifyIncrementalChange(payload.userId, { schema_changed: 1 });
-            }).catch(() => {}); // fire-and-forget
-          }
+          // v3.1: Reactor auto-notify disabled — Twin engines are user-invoked on demand
         }
       } catch (err: any) {
         console.error(`${LOG_PREFIX} Failed to parse notification:`, err.message);

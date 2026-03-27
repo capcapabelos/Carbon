@@ -76,7 +76,14 @@
       "Bash(curl -s http://localhost:3000/api/model?userId=user_3AaI8oSNZdw66cAiJlCyyAximhe)",
       "Bash(find C:/storelyAI -type f -name *.ts -path *app/api/integrations*)",
       "Bash(for f:*)",
-      "Bash(do ls:*)"
+      "Bash(do ls:*)",
+      "Bash(grep -r \"notifyIncrementalChange\\\\|quickRefresh\\\\|fullRefresh\\\\|notifyPipelineScaffoldComplete\" /c/storelyAI/lib --include=*.ts --include=*.tsx)",
+      "Bash(grep -r \"net-sync-listener\\\\|incremental sync\\\\|digital-twin\" /c/storelyAI/lib --include=*.ts -l)",
+      "Bash(wait bo01ctcp6:*)",
+      "Bash(grep -r \"update.*object_type\\\\|update.*link_type\\\\|insert.*LinkType\\\\|suggest\\\\|recommend\" /c/storelyAI/app/api/model --include=*.ts)",
+      "Bash(grep -ri \"ISA-95\\\\|SCOR\\\\|OPC-UA\\\\|OPC UA\\\\|asset.*admin\\\\|administration.*shell\\\\|W3C\\\\|thing.*description\\\\|openAPI\\\\|REST\\\\|SWAGGER\\\\|json-ld\\\\|jsonld\\\\|RDF\" /c/storelyAI --include=*.ts --include=*.tsx --include=*.md)",
+      "Bash(grep -E \"\\\\.\\(sql|ts\\)$\")",
+      "Bash(grep -r \"CREATE TABLE.*link_type\\\\|CREATE TABLE.*LinkType\" /c/storelyAI --include=*.sql --include=*.ts)"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail"
