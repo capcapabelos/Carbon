@@ -851,11 +851,11 @@ export async function PUT(request: NextRequest) {
         const enrichment = linkedDs.filter(d => d.role !== 'primary');
 
         for (const ds of primary) {
-          const sr = await syncDatasetToObjects({ objectTypeId: id, userId, datasetId: ds.dataset_id, role: 'primary' });
+          const sr = await syncDatasetToObjects({ objectTypeId: id, userId, datasetId: ds.dataset_id });
           console.log(`[Model API] PK/title change sync (primary ${ds.dataset_id}): ${sr.created} created, ${sr.updated} updated`);
         }
         for (const ds of enrichment) {
-          const sr = await syncDatasetToObjects({ objectTypeId: id, userId, datasetId: ds.dataset_id, role: ds.role || 'enrichment', keyColumn: ds.key_column });
+          const sr = await syncDatasetToObjects({ objectTypeId: id, userId, datasetId: ds.dataset_id, keyColumn: ds.key_column });
           console.log(`[Model API] PK/title change sync (enrichment ${ds.dataset_id}): ${sr.matched} matched`);
         }
       }
