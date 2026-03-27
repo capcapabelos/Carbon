@@ -151,7 +151,10 @@ export async function GET(request: NextRequest) {
         .order('updated_at', { ascending: false })
         .limit(15);
 
-      if (recentFiles && recentFiles.length > 0) await enrichObjectFiles(recentFiles); await enrichLinkTypeFiles(recentFiles);
+      if (recentFiles && recentFiles.length > 0) {
+        await enrichObjectFiles(recentFiles);
+        await enrichLinkTypeFiles(recentFiles);
+      }
 
       for (const f of (recentFiles || [])) {
         const proj = (f as any).user_projects;

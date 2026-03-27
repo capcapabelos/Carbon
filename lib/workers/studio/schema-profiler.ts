@@ -21,7 +21,7 @@
  * Cost: $0 — pure math, no API calls.
  */
 
-import ss from 'simple-statistics';
+import * as ss from 'simple-statistics';
 
 // ============================================================================
 // TYPES (exported — used by every other module)
