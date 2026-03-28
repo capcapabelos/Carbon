@@ -200,7 +200,7 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
     let otQuery = `
       SELECT ot.id, ot.name, ot.plural_name, ot.description, ot.icon, ot.color,
              ot.source_service, ot.primary_key_column, ot.title_column,
-             ot.status, ot.created_at,
+             ot.status, ot.created_at, ot.twin_sync_config,
              (SELECT count(*) FROM object_type_properties p WHERE p.object_type_id = ot.id) AS property_count,
              (SELECT count(*) FROM objects o WHERE o.object_type_id = ot.id AND o.status = 'active') AS object_count
       FROM object_types ot
@@ -214,11 +214,26 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
 
     const { rows: otRows } = await workerDb.query(otQuery, otParams);
 
+    // Build per-type exclusion sets from twin_sync_config
+    const excludedProps = new Map<string, Set<string>>(); // otId → set of excluded property IDs
+    const excludedLinks = new Set<string>(); // global set of excluded link type IDs
+    for (const ot of otRows) {
+      const cfg = typeof ot.twin_sync_config === 'string'
+        ? (() => { try { return JSON.parse(ot.twin_sync_config); } catch { return null; } })()
+        : ot.twin_sync_config;
+      if (cfg?.excludedPropertyIds?.length) {
+        excludedProps.set(ot.id, new Set(cfg.excludedPropertyIds));
+      }
+      if (cfg?.excludedLinkTypeIds?.length) {
+        for (const ltId of cfg.excludedLinkTypeIds) excludedLinks.add(ltId);
+      }
+    }
+
     // Load property definitions for all types being synced
     const otIds = otRows.map((r: any) => r.id);
     let propsSchema: Record<string, any[]> = {};
     if (otIds.length > 0) {
-      let propQuery = `SELECT p.object_type_id, p.column_name, p.display_name, p.data_type,
+      let propQuery = `SELECT p.id, p.object_type_id, p.column_name, p.display_name, p.data_type,
                 p.role, p.enabled, p.searchable, p.sort_order
          FROM object_type_properties p
          WHERE p.object_type_id = ANY($1)
@@ -227,7 +242,7 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
       try {
         // Try with description column first
         const res = await workerDb.query(
-          `SELECT p.object_type_id, p.column_name, p.display_name, p.data_type,
+          `SELECT p.id, p.object_type_id, p.column_name, p.display_name, p.data_type,
                   p.role, p.enabled, p.searchable, p.sort_order, p.description
            FROM object_type_properties p
            WHERE p.object_type_id = ANY($1)
@@ -241,6 +256,10 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
         propRows = res.rows;
       }
       for (const p of propRows) {
+        // Skip properties excluded by twin_sync_config
+        const excl = excludedProps.get(p.object_type_id);
+        if (excl && excl.has(p.id)) continue;
+
         if (!propsSchema[p.object_type_id]) propsSchema[p.object_type_id] = [];
         propsSchema[p.object_type_id].push({
           column: p.column_name,
@@ -269,6 +288,9 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
         [userId, otIds],
       );
       for (const lt of ltRows) {
+        // Skip link types excluded by twin_sync_config
+        if (excludedLinks.has(lt.id)) continue;
+
         const key = lt.source_type_id;
         if (!linksSchema[key]) linksSchema[key] = [];
         linksSchema[key].push({
