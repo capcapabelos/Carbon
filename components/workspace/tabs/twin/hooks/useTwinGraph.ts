@@ -298,18 +298,35 @@ export function useTwinGraph(o: {
   // ── NVL output ──
   const defEdge = isDark ? EDGE_DARK : EDGE_LIGHT;
 
+  // Build ObjectType color lookup: objectTypeId → color
+  const typeColorMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const n of rawN) {
+      if (n.label === 'ObjectType' && n.properties?.color && n.properties?.id) {
+        m.set(n.properties.id, n.properties.color);
+      }
+    }
+    return m;
+  }, [rawN]);
+
   const visibleNodes = useMemo(() =>
     rawN.filter(n => filtIds.has(n.nodeId)).map(n => {
       const s = labelStyles.get(n.label);
+      // ObjectTypes use their own color; Objects inherit from their parent ObjectType
+      const nodeColor = n.label === 'ObjectType' && n.properties?.color
+        ? n.properties.color
+        : n.label === 'Object' && n.properties?.objectTypeId
+          ? typeColorMap.get(n.properties.objectTypeId)
+          : null;
       return {
         id: n.nodeId,
         caption: n.displayName,
-        color: s?.color || getDefaultLabelColor(n.label),
+        color: nodeColor || s?.color || getDefaultLabelColor(n.label),
         size: s?.size || NODE_SIZE,
         pinned: false,
         ...(s?.icon ? { icon: s.icon } : {}),
       } as NvlNode;
-    }), [rawN, filtIds, labelStyles]);
+    }), [rawN, filtIds, labelStyles, typeColorMap]);
 
   const allRels = useMemo(() =>
     rawE.map(e => ({
@@ -412,13 +429,58 @@ export function useTwinGraph(o: {
   const isCollapsedForConfig = expanded !== null;
   const isShowAll = expanded === null;
 
+  // v6.0: Inject nodes/edges from workspace selection (Add to Workspace)
+  const injectNodes = useCallback((nodes: TwinGraphNode[], edges: TwinGraphEdge[]) => {
+    setRawN(prev => {
+      const existing = new Set(prev.map(n => n.nodeId));
+      const fresh = nodes.filter(n => !existing.has(n.nodeId));
+      return [...prev, ...fresh];
+    });
+    setRawE(prev => {
+      const existing = new Set(prev.map(e => e.edgeId));
+      const fresh = edges.filter(e => !existing.has(e.edgeId));
+      return [...prev, ...fresh];
+    });
+    // Update maps
+    setDMap(prev => {
+      const next = new Map(prev);
+      for (const n of nodes) next.set(n.nodeId, n);
+      return next;
+    });
+    setEMap(prev => {
+      const next = new Map(prev);
+      for (const e of edges) next.set(e.edgeId, e);
+      return next;
+    });
+    // Update adjacency
+    for (const e of edges) {
+      if (!adj.current.has(e.sourceId)) adj.current.set(e.sourceId, new Set());
+      if (!adj.current.has(e.targetId)) adj.current.set(e.targetId, new Set());
+      adj.current.get(e.sourceId)!.add(e.targetId);
+      adj.current.get(e.targetId)!.add(e.sourceId);
+    }
+    // Update meta
+    setMeta(prev => {
+      const lc = { ...prev.labelCounts };
+      const rc = { ...prev.relTypeCounts };
+      for (const n of nodes) lc[n.label] = (lc[n.label] || 0) + 1;
+      for (const e of edges) rc[e.relType] = (rc[e.relType] || 0) + 1;
+      return { ...prev, nodeCount: prev.nodeCount + nodes.length, edgeCount: prev.edgeCount + edges.length, labelCounts: lc, relTypeCounts: rc };
+    });
+    // Show all injected nodes (expand to null = show all)
+    if (expanded !== null) {
+      setExpanded(null);
+      userChoseRef.current = true;
+    }
+  }, [expanded]);
+
   return {
     visibleNodes, visibleRels, allRels, dataMap: dMap, edgeDataMap: eMap, rawEdges: rawE, meta,
-    isLoading: loading, error, refetch, silentRefresh,
+    isLoading: loading, error, refetch, silentRefresh, injectNodes,
     filters, toggleFilter, clearFilters,
     expanded: expanded ?? new Set<string>(), expandNode, collapseNode, expandAll, collapseAll,
     expandedForConfig,
-    isCollapsedForConfig,  // v5.1: NEW — pass this to config persistence
+    isCollapsedForConfig,
     isShowAll,
     neighborCount, isExpandable, showCaptions, setShowCaptions,
     labelStyles, setLabelStyle, relStyles, setRelStyle,

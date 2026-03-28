@@ -1008,6 +1008,9 @@ export async function DELETE(request: NextRequest) {
   await supabaseAdmin.from('project_files').delete().eq('user_id', userId).eq('type', 'object_type').filter('metadata->>objectTypeId', 'eq', id);
   await supabaseAdmin.from('project_files').delete().eq('user_id', userId).eq('type', 'object').filter('metadata->>objectTypeId', 'eq', id);
 
+  // Step 7b: Delete object_extractions referencing this object type
+  await supabaseAdmin.from('object_extractions').delete().eq('object_type_id', id);
+
   // Step 8: Delete the object type itself
   const { error } = await supabaseAdmin.from('object_types').delete().eq('id', id).eq('user_id', userId);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

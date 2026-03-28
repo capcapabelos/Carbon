@@ -47,25 +47,6 @@ export default function DataSourceStep({ value, onChange, showTip, onDismissTip,
         Select a dataset, file, or page that will provide the data for this object type.
       </p>
 
-      {showTip && (
-        <div className={styles.aiTip}>
-          <svg className={styles.aiTipIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" />
-          </svg>
-          <div className={styles.aiTipContent}>
-            <div className={styles.aiTipTitle}>What is an object type?</div>
-            <div className={styles.aiTipText}>
-              An object type represents something real in your business — like <strong>Customers</strong>,
-              <strong> Orders</strong>, or <strong>Products</strong>. Choose which data will back it.
-            </div>
-          </div>
-          <button className={styles.aiTipDismiss} onClick={onDismissTip}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-        </div>
-      )}
 
       {/* Selected source display or Browse button */}
       {value ? (

@@ -13,6 +13,8 @@ export interface TwinViewConfig {
   collapsedNodes?: string[];
   layout: string;
   sidebarOpen: boolean;
+  /** ObjectType IDs the user has added to the workspace via Add Nodes */
+  workspaceTypeIds?: string[];
 }
 
 export function useTwinViewConfig(userId: string | null) {

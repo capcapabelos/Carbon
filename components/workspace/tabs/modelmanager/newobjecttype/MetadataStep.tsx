@@ -57,25 +57,6 @@ export default function MetadataStep({
       <div className={styles.wizStepLabel}>STEP 2</div>
       <h2 className={styles.wizStepTitle}>Configure object type metadata</h2>
 
-      {showTip && (
-        <div className={styles.aiTip}>
-          <svg className={styles.aiTipIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" />
-          </svg>
-          <div className={styles.aiTipContent}>
-            <div className={styles.aiTipTitle}>Give it a real-world name</div>
-            <div className={styles.aiTipText}>
-              Think about what this data represents: <strong>Customers</strong>? <strong>Orders</strong>?
-              Use the name you would use in a conversation.
-            </div>
-          </div>
-          <button className={styles.aiTipDismiss} onClick={onDismissTip}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-        </div>
-      )}
 
       {/* Icon + Name + Plural name */}
       <div className={styles.defFormGroup}>
@@ -113,15 +94,6 @@ export default function MetadataStep({
         </div>
       </div>
 
-      {/* AI suggestion */}
-      {!value.name && sourceName && (
-        <div className={styles.defAiSuggestion} onClick={applySuggestion}>
-          <svg className={styles.defAiIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <path d="M12 2l1.09 3.41L16 4l-1.41 2.91L18 8l-3.41 1.09L16 12l-2.91-1.41L12 14l-1.09-3.41L8 12l1.41-2.91L6 8l3.41-1.09L8 4l2.91 1.41z" />
-          </svg>
-          Suggestion: use <strong style={{ margin: '0 4px' }}>{suggestion.name}</strong> — click to apply
-        </div>
-      )}
 
       {/* Description */}
       <div className={styles.defFormGroup}>

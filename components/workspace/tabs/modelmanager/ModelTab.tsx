@@ -22,6 +22,7 @@ import { ObjectTypeView, renderIconByName } from './objecttype';
 import TrackingSection from './TrackingSection';
 import LinkTypesManager from './linktypes/LinkTypesManager';
 import LinkTypeDetailView from './linktypes/LinkTypeDetailView';
+import CreateLinkTypeWizard from './objecttype/CreateLinkTypeWizard';
 import type { LinkTypeRecord } from './linktypes/types';
 import ReviewChangesModal, { type PendingChange } from './ReviewChangesModal';
 
@@ -39,7 +40,7 @@ interface ObjectTypeRecord {
   titleColumn?: string | null;
 }
 
-type SidebarSection = 'object_types' | 'link_types' | 'tracking' | 'activity' | 'settings';
+type SidebarSection = 'object_types' | 'link_types';
 
 interface NavItem {
   id: SidebarSection; label: string; icon: React.ReactNode;
@@ -49,9 +50,6 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'object_types', label: 'Object types', showCount: true, icon: renderIconByName('cube', 16, '#E07B39') },
   { id: 'link_types', label: 'Link types', showCount: true, icon: renderIconByName('link', 16, '#2d72d2') },
-  { id: 'tracking', label: 'Tracking', showCount: true, icon: renderIconByName('target', 16, '#2d72d2') },
-  { id: 'activity', label: 'Activity', comingSoon: true, icon: renderIconByName('time', 16, '#78909C') },
-  { id: 'settings', label: 'Settings', comingSoon: true, icon: renderIconByName('settings', 16, '#78909C') },
 ];
 
 function mapObjectType(ot: any): ObjectTypeRecord {
@@ -127,6 +125,9 @@ export default function ModelTab() {
   const [searchQuery, setSearchQuery] = useState('');
   const [showWizard, setShowWizard] = useState(false);
   const [showManualInfo, setShowManualInfo] = useState(false);
+  const [showNewMenu, setShowNewMenu] = useState(false);
+  const [showLinkTypeWizard, setShowLinkTypeWizard] = useState(false);
+  const newMenuRef = React.useRef<HTMLDivElement>(null);
 
   const [objectTypes, setObjectTypes] = useState<ObjectTypeRecord[]>([]);
   const [hoveredCard, setHoveredCard] = useState<string | null>(null);
@@ -182,8 +183,8 @@ export default function ModelTab() {
   }, [currentView, isLoading, objectTypes]);
 
   const counts = useMemo<Partial<Record<SidebarSection, number>>>(() => {
-    return { object_types: objectTypes.length, link_types: linkTypeCount, tracking: trackingSourceCount };
-  }, [objectTypes, linkTypeCount, trackingSourceCount]);
+    return { object_types: objectTypes.length, link_types: linkTypeCount };
+  }, [objectTypes, linkTypeCount]);
 
   const handleCreateComplete = useCallback(async (config: ObjectTypeConfig) => {
     try {
@@ -323,18 +324,33 @@ export default function ModelTab() {
             {pendingErrors}
           </span>
         )}
-        <button
-          className={styles.mmTopBarSaveBtn}
-          disabled={pendingEdits === 0 || isSaving}
-          onClick={handleOpenReview}
-        >
-          {isSaving ? 'Saving...' : 'Save'}
-        </button>
-        <div className={styles.mmTopBarNewBtn}>
-          New
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-            <polyline points="6 9 12 15 18 9" />
-          </svg>
+        <div ref={newMenuRef} style={{ position: 'relative' }}>
+          <div className={styles.mmTopBarNewBtn} onClick={() => setShowNewMenu(!showNewMenu)} style={{ cursor: 'pointer' }}>
+            New
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </div>
+          {showNewMenu && (
+            <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, width: 200, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', borderRadius: 6, boxShadow: '0 4px 16px rgba(0,0,0,0.12)', zIndex: 100, overflow: 'hidden' }}
+              onMouseLeave={() => setShowNewMenu(false)}>
+              <div onClick={() => { setShowNewMenu(false); setShowWizard(true); }}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500, color: 'var(--ws-text, #1d1d1f)', transition: 'background 0.1s' }}
+                onMouseEnter={e => e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'}
+                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                {renderIconByName('cube', 16, '#E07B39')}
+                Object Type
+              </div>
+              <div style={{ height: 1, background: 'var(--ws-border, #e5e7eb)' }} />
+              <div onClick={() => { setShowNewMenu(false); setShowLinkTypeWizard(true); }}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500, color: 'var(--ws-text, #1d1d1f)', transition: 'background 0.1s' }}
+                onMouseEnter={e => e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'}
+                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                {renderIconByName('link', 16, '#2d72d2')}
+                Link Type
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -399,8 +415,6 @@ export default function ModelTab() {
       <div className={styles.main}>
         {activeSection === 'link_types' ? (
           <LinkTypesManager userId={userId} onCountChange={setLinkTypeCount} onSelectLinkType={setSelectedLinkType} />
-        ) : activeSection === 'tracking' ? (
-          <TrackingSection userId={userId} objectTypes={objectTypes.map(o => ({ id: o.id, name: o.name, color: o.color }))} onSourceCountChange={setTrackingSourceCount} />
         ) : (
           <>
             <div style={{ padding: '20px 24px 0' }}>
@@ -411,14 +425,7 @@ export default function ModelTab() {
                 onSelectObject={handleSelectObject}
               />
             </div>
-            <div style={{ padding: '0 24px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div className={styles.topBarSpacer} />
-                <div className={styles.topBarActions}>
-                  <button className={styles.topBarNewBtn} onClick={() => setShowWizard(true)}>New ▾</button>
-                </div>
-              </div>
-            </div>
+            <div style={{ padding: '0 24px' }}></div>
             <div className={styles.mainContent}>
               {isLoading && !hasObjectTypes && (
                 <div className={styles.emptyState}>
@@ -469,17 +476,11 @@ export default function ModelTab() {
                 </div>
               ) : !isLoading ? (
                 <div className={styles.emptyState}>
-                  <div className={styles.emptyIcon}><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" /></svg></div>
+                  <div className={styles.emptyIcon} style={{ marginBottom: 8 }}>{renderIconByName('cube', 64, 'var(--ws-text-tertiary, #8b949e)')}</div>
                   <h3 className={styles.emptyTitle}>Your model has no object types</h3>
                   <p className={styles.emptyDesc}>Create an object type and link a dataset to automatically generate objects from its rows.</p>
-                  <div className={styles.emptyActions}>
-                    <div className={styles.emptyActionRow}>
+                  <div className={styles.emptyActions} style={{ display: 'flex', justifyContent: 'center' }}>
                       <button className={styles.emptyActionPrimary} onClick={() => setShowWizard(true)}>Create object type</button>
-                      <div className={styles.infoIconWrap}>
-                        <button className={styles.infoIconBtn} onClick={() => setShowManualInfo(!showManualInfo)} aria-label="More info"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg></button>
-                        {showManualInfo && (<div className={styles.infoPopover}><div className={styles.infoPopoverTitle}>Manual object creation</div><div className={styles.infoPopoverText}>Create a single object type by selecting a backing dataset, then configure its properties step by step.</div><button className={styles.infoPopoverClose} onClick={() => setShowManualInfo(false)}>Got it</button></div>)}
-                      </div>
-                    </div>
                   </div>
                 </div>
               ) : null}
@@ -488,6 +489,7 @@ export default function ModelTab() {
         )}
       </div>
       {showWizard && <CreateObjectWizard onClose={() => setShowWizard(false)} onComplete={handleCreateComplete} isFirstTime={objectTypes.length === 0} userId={userId} />}
+      {showLinkTypeWizard && <CreateLinkTypeWizard sourceObjectType={{ id: '', name: '', color: '#2d72d2', icon: 'cube' }} userId={userId} onClose={() => setShowLinkTypeWizard(false)} onCreated={() => { setShowLinkTypeWizard(false); }} />}
       </div>
       {reviewModal}
     </div>

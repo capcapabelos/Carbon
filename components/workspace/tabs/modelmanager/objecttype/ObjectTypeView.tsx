@@ -382,7 +382,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
     { id: 'properties', label: 'Properties', count: properties.length, icon: renderIconByName('tags', 16, 'currentColor') },
     { id: 'datasources', label: 'Datasources', icon: renderIconByName('database', 16, 'currentColor') },
     { id: 'objects', label: 'Objects', count: objectCount, icon: renderIconByName('cube', 16, 'currentColor') },
-    ...(hasGeoProperties ? [{ id: 'map' as TabId, label: 'Map', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="10" r="3" /><path d="M12 2a8 8 0 018 8c0 5.4-8 12-8 12S4 15.4 4 10a8 8 0 018-8z" /></svg> }] : []),
+    ...(hasGeoProperties ? [{ id: 'map' as TabId, label: 'Map', icon: renderIconByName('map-marker', 16, 'currentColor') }] : []),
     { id: 'twin' as TabId, label: 'Twin', icon: renderIconByName('graph', 16, 'currentColor') },
   ];
 

@@ -477,6 +477,30 @@ async function syncObjectTypesDirect(
           ot.lastSyncAt = datetime()
           ${dynamicSets ? ', ' + dynamicSets : ''}`;
 
+        // Step 1: Read existing prop_/link_ keys to find stale ones
+        const existingResult = await session.run(
+          `MATCH (ot:ObjectType {id: $id, userId: $userId})
+           RETURN [k IN keys(ot) WHERE k STARTS WITH 'prop_' OR k STARTS WITH 'link_'] AS dynamicKeys`,
+          { id: params.id, userId },
+        );
+        const existingKeys: string[] = existingResult.records[0]?.get('dynamicKeys') || [];
+        const freshKeys = new Set(Object.keys(params).filter(k => k.startsWith('prop_') || k.startsWith('link_')));
+        const staleKeys = existingKeys.filter(k => !freshKeys.has(k));
+
+        // Step 2: Remove stale keys + legacy blobs
+        if (staleKeys.length > 0 || existingKeys.length > 0) {
+          const removes = [...staleKeys, 'propertiesSchema', 'linkTypesSchema']
+            .map(k => `ot.\`${k}\` = null`)
+            .join(', ');
+          if (removes) {
+            await session.run(
+              `MATCH (ot:ObjectType {id: $id, userId: $userId}) SET ${removes}`,
+              { id: params.id, userId },
+            );
+          }
+        }
+
+        // Step 3: Write fresh data
         await session.run(
           `MERGE (ot:ObjectType {id: $id})
            ON CREATE SET ot.createdAt = datetime()

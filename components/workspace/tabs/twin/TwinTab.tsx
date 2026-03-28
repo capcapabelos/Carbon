@@ -26,7 +26,7 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
-import { useTwinGraph, getDefaultLabelColor } from './hooks/useTwinGraph';
+import { useTwinGraph, getDefaultLabelColor, getRelColor } from './hooks/useTwinGraph';
 import type { TwinGraphNode, TwinGraphEdge, NodeLabelStyle, RelTypeStyle } from './hooks/useTwinGraph';
 import { useTwinViewConfig, type TwinViewConfig } from './hooks/useTwinViewConfig';
 import TwinNodeMenu, { type TwinMenuPosition } from './TwinNodeMenu';
@@ -154,7 +154,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
   const graph = useTwinGraph({ userId: userId ?? null, isDark: darkMode, initialConfig });
   const {
     visibleNodes, visibleRels, allRels, dataMap, edgeDataMap, meta,
-    isLoading, error, refetch, silentRefresh,
+    isLoading, error, refetch, silentRefresh, injectNodes,
     filters, toggleFilter, clearFilters,
     expanded, expandNode, collapseNode, expandAll, collapseAll,
     expandedForConfig, isCollapsedForConfig, isShowAll,  // v8.1: + isCollapsedForConfig
@@ -175,12 +175,147 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
   // v9.0: Cypher console
   const [showQuery, setShowQuery] = useState(false);
-  // v10.0: Node browser modal
+  // v10.0: Node browser modal + workspace persistence
   const [showNodeBrowser, setShowNodeBrowser] = useState(false);
+  const [workspaceTypeIds, setWorkspaceTypeIds] = useState<string[]>(initialConfig?.workspaceTypeIds || []);
   const [queryHeight, setQueryHeight] = useState(280);
 
-  // v6.1 warm path trigger removed — Twin no longer auto-fetches.
-  // The user builds their workspace via "Add Nodes".
+  // v10.0: Restore workspace from persisted config on mount
+  const restoredRef = useRef(false);
+  const handleAddToWorkspace = useCallback(async (selection: import('./TwinNodeBrowser').WorkspaceSelection) => {
+    if (!userId || selection.typeIds.length === 0) return;
+    try {
+      const typeIdsParam = selection.typeIds;
+
+      // Fetch ObjectTypes + User + all their Objects + all edges
+      const res = await fetch('/api/model/twin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'cypher-query',
+          query: `
+            // Fetch selected ObjectTypes
+            MATCH (ot:ObjectType {userId: $userId}) WHERE ot.id IN $typeIds
+            WITH collect(ot) AS types
+            // Fetch User
+            OPTIONAL MATCH (u:User {id: $userId})
+            WITH types, collect(u) AS users
+            // Fetch Objects belonging to selected types
+            UNWIND types AS ot
+            OPTIONAL MATCH (o:Object {userId: $userId, objectTypeId: ot.id})
+            WITH types, users, collect(o) AS objects
+            // Combine all nodes
+            WITH types + users + objects AS allNodes
+            UNWIND allNodes AS n
+            WITH collect(DISTINCT n) AS nodes
+            // Fetch all edges between these nodes
+            UNWIND nodes AS a
+            UNWIND nodes AS b
+            WITH nodes, a, b WHERE a <> b
+            OPTIONAL MATCH (a)-[r]->(b)
+            WITH nodes, collect(DISTINCT r) AS rels
+            // Return
+            UNWIND nodes AS n
+            RETURN 'node' AS type, elementId(n) AS eid, n.id AS id, n.name AS name,
+                   labels(n)[0] AS label, n.icon AS icon, n.color AS color,
+                   n.objectTypeId AS objectTypeId, n.propertiesJson AS propertiesJson,
+                   null AS relType, null AS fromEid, null AS toEid
+            UNION ALL
+            // OWNS: User → ObjectType
+            MATCH (u:User {id: $userId})-[r:OWNS]->(ot:ObjectType {userId: $userId})
+            WHERE ot.id IN $typeIds
+            RETURN 'edge' AS type, elementId(r) AS eid, null AS id, null AS name,
+                   null AS label, null AS icon, null AS color,
+                   null AS objectTypeId, null AS propertiesJson,
+                   type(r) AS relType, elementId(u) AS fromEid, elementId(ot) AS toEid
+            UNION ALL
+            // RELATES_TO: ObjectType → ObjectType
+            MATCH (a:ObjectType {userId: $userId})-[r:RELATES_TO]->(b:ObjectType {userId: $userId})
+            WHERE a.id IN $typeIds AND b.id IN $typeIds
+            RETURN 'edge' AS type, elementId(r) AS eid, null AS id, null AS name,
+                   null AS label, null AS icon, null AS color,
+                   null AS objectTypeId, null AS propertiesJson,
+                   type(r) AS relType, elementId(a) AS fromEid, elementId(b) AS toEid
+            UNION ALL
+            // INSTANCE_OF: Object → ObjectType
+            MATCH (o:Object {userId: $userId})-[r:INSTANCE_OF]->(ot:ObjectType {userId: $userId})
+            WHERE ot.id IN $typeIds
+            RETURN 'edge' AS type, elementId(r) AS eid, null AS id, null AS name,
+                   null AS label, null AS icon, null AS color,
+                   null AS objectTypeId, null AS propertiesJson,
+                   type(r) AS relType, elementId(o) AS fromEid, elementId(ot) AS toEid
+            UNION ALL
+            // LINKED_TO: Object → Object (between selected types)
+            MATCH (o1:Object {userId: $userId})-[r:LINKED_TO]->(o2:Object {userId: $userId})
+            WHERE o1.objectTypeId IN $typeIds AND o2.objectTypeId IN $typeIds
+            RETURN 'edge' AS type, elementId(r) AS eid, null AS id, null AS name,
+                   null AS label, null AS icon, null AS color,
+                   null AS objectTypeId, null AS propertiesJson,
+                   type(r) AS relType, elementId(o1) AS fromEid, elementId(o2) AS toEid
+          `,
+          params: { typeIds: typeIdsParam },
+        }),
+      });
+
+      if (!res.ok) return;
+      const data = await res.json();
+      const rows = data.rows || [];
+
+      const nodes: import('./hooks/useTwinGraph').TwinGraphNode[] = [];
+      const edges: import('./hooks/useTwinGraph').TwinGraphEdge[] = [];
+
+      for (const row of rows) {
+        if (row.type === 'node' && row.eid) {
+          nodes.push({
+            nodeId: row.eid,
+            label: row.label || 'Unknown',
+            labels: [row.label || 'Unknown'],
+            displayName: row.name || row.label || row.id || 'Unknown',
+            properties: { id: row.id, icon: row.icon, color: row.color, objectTypeId: row.objectTypeId },
+          });
+        } else if (row.type === 'edge' && row.eid && row.fromEid && row.toEid) {
+          edges.push({
+            edgeId: row.eid,
+            sourceId: row.fromEid,
+            targetId: row.toEid,
+            relType: row.relType || 'UNKNOWN',
+            properties: {},
+          });
+        }
+      }
+
+      if (nodes.length > 0) {
+        injectNodes(nodes, edges);
+        // Persist workspace type IDs — update state + immediate save
+        const merged = [...new Set([...workspaceTypeIds, ...selection.typeIds])];
+        setWorkspaceTypeIds(merged);
+        // Force immediate config save so it persists across refreshes
+        saveConfig({
+          twinProjectId: initialConfig?.twinProjectId,
+          twinProjectName: initialConfig?.twinProjectName,
+          labelStyles: Object.fromEntries(labelStyles),
+          relTypeStyles: Object.fromEntries(relStyles),
+          expandedNodes: expandedForConfig,
+          isCollapsed: isCollapsedForConfig,
+          layout: 'forceDirected',
+          sidebarOpen,
+          workspaceTypeIds: merged,
+        });
+      }
+    } catch (err) {
+      console.error('[TwinTab] Add to workspace failed:', err);
+    }
+  }, [userId, injectNodes]);
+
+  // Restore workspace on mount — uses initialConfig directly to avoid dependency cycles
+  useEffect(() => {
+    if (restoredRef.current) return;
+    const savedIds = initialConfig?.workspaceTypeIds;
+    if (!userId || !savedIds || savedIds.length === 0) return;
+    restoredRef.current = true;
+    // Fire restore asynchronously
+    handleAddToWorkspace({ typeIds: savedIds, relationshipIds: [] });
+  }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Auto-save (v8.1: uses expandedForConfig + isCollapsedForConfig) ──
   const readyRef = useRef(false);
@@ -192,11 +327,12 @@ function TwinTabReady({ initialConfig, saveConfig }: {
       labelStyles: Object.fromEntries(labelStyles),
       relTypeStyles: Object.fromEntries(relStyles),
       expandedNodes: expandedForConfig,
-      isCollapsed: isCollapsedForConfig,  // v8.1: persists collapsed vs show-all distinction
+      isCollapsed: isCollapsedForConfig,
       layout: 'forceDirected',
       sidebarOpen,
+      workspaceTypeIds,
     });
-  }, [labelStyles, relStyles, expandedForConfig, isCollapsedForConfig, sidebarOpen, saveConfig]);
+  }, [labelStyles, relStyles, expandedForConfig, isCollapsedForConfig, sidebarOpen, workspaceTypeIds, saveConfig]);
 
   // ── NVL config ──
   const renderer = visibleNodes.length > WEBGL_THRESHOLD ? 'webgl' : 'canvas';
@@ -463,14 +599,16 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
       {/* Node browser modal */}
       {showNodeBrowser && (
-        <TwinNodeBrowser userId={userId!} onClose={() => setShowNodeBrowser(false)} />
+        <TwinNodeBrowser userId={userId!} onClose={() => setShowNodeBrowser(false)} onAdd={handleAddToWorkspace} />
       )}
     </div>
   );
 }
 
 // ════════════════════════════════════════════════════════════════
-// DETAIL PANEL (unchanged)
+// DETAIL PANEL — v10.0: Fetches full properties from Neo4j
+// Sections: Identity, Properties (prop_*), Link Types (link_*),
+//           Relationships (live), System (collapsed)
 // ════════════════════════════════════════════════════════════════
 
 function DetailPanel({ nodeId, dataMap, edgeDataMap, allRels, labelStyles, relStyles, onClose }: {
@@ -478,25 +616,94 @@ function DetailPanel({ nodeId, dataMap, edgeDataMap, allRels, labelStyles, relSt
   allRels: any[]; labelStyles: Map<string, NodeLabelStyle>; relStyles: Map<string, RelTypeStyle>;
   onClose: () => void;
 }) {
-  const [openProps, setOpenProps] = useState<Set<string>>(new Set());
+  const [neoProps, setNeoProps] = useState<Record<string, any> | null>(null);
+  const [neoRels, setNeoRels] = useState<{ direction: string; type: string; targetName: string; color: string }[]>([]);
+  const [systemOpen, setSystemOpen] = useState(false);
+  const [relsOpen, setRelsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!nodeId) { setNeoProps(null); setNeoRels([]); return; }
+    let cancelled = false;
+    (async () => {
+      try {
+        // Fetch node as entity
+        const propRes = await fetch('/api/model/twin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'cypher-query', query: `MATCH (n) WHERE elementId(n) = $eid AND (n.userId = $userId OR n.id = $userId) RETURN n`, params: { eid: nodeId } }),
+        });
+        if (cancelled) return;
+        if (propRes.ok) {
+          const propData = await propRes.json();
+          const graphNodes = propData.graphData?.nodes || [];
+          if (graphNodes.length > 0) {
+            const props = { ...graphNodes[0].properties };
+            delete props.userId;
+            if (props.propertiesJson && typeof props.propertiesJson === 'string') {
+              try { Object.assign(props, JSON.parse(props.propertiesJson)); } catch {}
+              delete props.propertiesJson;
+            }
+            setNeoProps(props);
+          }
+        }
+        // Fetch relationships
+        const relRes = await fetch('/api/model/twin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'cypher-query',
+            query: `MATCH (n)-[r]-(other) WHERE elementId(n) = $eid AND (n.userId = $userId OR n.id = $userId)
+                    RETURN type(r) AS relType,
+                           CASE WHEN startNode(r) = n THEN '→' ELSE '←' END AS direction,
+                           coalesce(other.name, labels(other)[0]) AS targetName`,
+            params: { eid: nodeId },
+          }),
+        });
+        if (cancelled) return;
+        if (relRes.ok) {
+          const relData = await relRes.json();
+          setNeoRels((relData.rows || []).map((r: any) => ({
+            direction: r.direction || '→',
+            type: r.relType || 'UNKNOWN',
+            targetName: r.targetName || '?',
+            color: getRelColor(r.relType || ''),
+          })));
+        }
+      } catch {
+        if (!cancelled) { setNeoProps(null); setNeoRels([]); }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [nodeId]);
+
   if (!nodeId) return null;
   const raw = dataMap.get(nodeId); if (!raw) return null;
-  const { displayName, label, labels, properties } = raw;
+  const { displayName, label, labels } = raw;
   const color = labelStyles.get(label)?.color || getDefaultLabelColor(label);
-  const edges = allRels.filter((r: any) => r.from === nodeId || r.to === nodeId);
-  const allP = Object.entries(properties || {}).filter(([k, v]) => !k.startsWith('_') && k !== 'userId' && v !== null && v !== undefined);
-  const simple: [string, any][] = []; const complex: [string, any][] = [];
-  for (const [k, v] of allP) {
-    (typeof v === 'object' || (typeof v === 'string' && (v.length > 120 || v.startsWith('{'))) ? complex : simple).push([k, v]);
+  const properties = neoProps || raw.properties;
+
+  // Classify
+  const IDENTITY_KEYS = new Set(['name', 'pluralName', 'description', 'icon', 'color', 'primaryKeyColumn', 'titleColumn', 'status']);
+  const SYSTEM_KEYS = new Set(['id', 'syncGen', 'lastSyncAt', 'createdAt', 'sourceService', 'propertyCount', 'totalObjects']);
+  const identity: [string, any][] = [];
+  const schema: [string, any][] = [];
+  const linkDefs: [string, any][] = [];
+  const system: [string, any][] = [];
+
+  for (const [k, v] of Object.entries(properties || {})) {
+    if (k.startsWith('_') || k === 'userId' || v === null || v === undefined) continue;
+    if (k.startsWith('prop_')) schema.push([k.slice(5), v]);
+    else if (k.startsWith('link_')) linkDefs.push([k.slice(5), v]);
+    else if (IDENTITY_KEYS.has(k)) identity.push([k, v]);
+    else system.push([k, v]);
   }
+
   const fmt = (v: any) => {
     if (typeof v === 'boolean') return String(v);
     if (typeof v === 'number') return Number.isInteger(v) ? v.toLocaleString() : v.toFixed(4);
     if (typeof v === 'object') try { return JSON.stringify(v, null, 2); } catch { return String(v); }
     return String(v);
   };
-  const preview = (v: any) => { const s = typeof v === 'object' ? JSON.stringify(v) : String(v); return s.length > 60 ? s.slice(0, 57) + '…' : s; };
-  const toggle = (k: string) => setOpenProps(p => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; });
 
   return (
     <div className={styles.detailPanel}>
@@ -507,59 +714,82 @@ function DetailPanel({ nodeId, dataMap, edgeDataMap, allRels, labelStyles, relSt
         <button className={styles.detailClose} onClick={onClose}>×</button>
       </div>
       <div className={styles.detailBody}>
-        {labels?.length > 1 && (
+        {identity.length > 0 && (
           <div className={styles.detailSection}>
-            <div className={styles.detailSectionTitle}>Labels</div>
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-              {labels.map(l => <span key={l} className={styles.detailLabel} style={{ backgroundColor: `${getDefaultLabelColor(l)}18`, color: getDefaultLabelColor(l), border: `1px solid ${getDefaultLabelColor(l)}30` }}>:{l}</span>)}
-            </div>
-          </div>
-        )}
-        {simple.length > 0 && (
-          <div className={styles.detailSection}>
-            <div className={styles.detailSectionTitle}>Properties ({allP.length})</div>
-            {simple.map(([k, v]) => (
+            <div className={styles.detailSectionTitle}>Identity</div>
+            {identity.map(([k, v]) => (
               <div className={styles.detailPropRow} key={k}>
                 <span className={styles.detailPropKey}>{k}</span>
-                <span className={typeof v === 'number' ? styles.detailPropValueNum : styles.detailPropValue}>{fmt(v)}</span>
+                <span className={styles.detailPropValue}>{fmt(v)}</span>
               </div>
             ))}
           </div>
         )}
-        {complex.length > 0 && (
+        {schema.length > 0 && (
           <div className={styles.detailSection}>
-            <div className={styles.detailSectionTitle}>Data ({complex.length})</div>
-            {complex.map(([k, v]) => {
-              const isOpen = openProps.has(k);
+            <div className={styles.detailSectionTitle}>Properties ({schema.length})</div>
+            {schema.map(([k, v]) => {
+              const str = String(v);
+              const isPK = str.includes('(PK)');
+              const isTitle = str.includes('(Title)');
+              const cleanValue = str.replace(' (PK)', '').replace(' (Title)', '');
               return (
-                <div key={k} className={styles.detailComplexProp}>
-                  <button className={styles.detailComplexHeader} onClick={() => toggle(k)}>
-                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ transform: isOpen ? 'rotate(90deg)' : 'none', transition: 'transform 0.12s', flexShrink: 0 }}><path d="M3 1l4 4-4 4" /></svg>
-                    <span className={styles.detailPropKey}>{k}</span>
-                    {!isOpen && <span className={styles.detailComplexPreview}>{preview(v)}</span>}
-                  </button>
-                  {isOpen && <pre className={styles.detailComplexBody}>{fmt(v)}</pre>}
+                <div className={styles.detailPropRow} key={k}>
+                  <span className={styles.detailPropKey} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {k}
+                    {isPK && renderIconByName('key', 12, '#d4a017')}
+                    {isTitle && renderIconByName('tag', 12, '#2d72d2')}
+                  </span>
+                  <span className={styles.detailPropValue}>{cleanValue}</span>
                 </div>
               );
             })}
           </div>
         )}
-        {edges.length > 0 && (
+        {linkDefs.length > 0 && (
           <div className={styles.detailSection}>
-            <div className={styles.detailEdgesTitle}>Relationships ({edges.length})</div>
-            {edges.map((e: any) => {
-              const out = e.from === nodeId; const other = out ? e.to : e.from;
-              const name = dataMap.get(other)?.displayName || other;
-              const re = edgeDataMap.get(e.id); const rt = re?.relType || 'UNKNOWN';
-              const ec = relStyles.get(rt)?.color || '#64748b';
-              return (
-                <div className={styles.detailEdge} key={e.id}>
-                  <span className={styles.detailEdgeDirection}>{out ? '→' : '←'}</span>
-                  <span className={styles.detailEdgeType} style={{ backgroundColor: `${ec}18`, color: ec, border: `1px solid ${ec}30` }}>{rt}</span>
-                  <span className={styles.detailEdgeTarget}>{name}</span>
-                </div>
-              );
-            })}
+            <div className={styles.detailSectionTitle}>Link Types ({linkDefs.length})</div>
+            {linkDefs.map(([k, v]) => (
+              <div className={styles.detailPropRow} key={k}>
+                <span className={styles.detailPropKey}>{k}</span>
+                <span className={styles.detailPropValue}>{fmt(v)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {neoRels.length > 0 && (
+          <div className={styles.detailSection}>
+            <button
+              onClick={() => setRelsOpen(v => !v)}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ transform: relsOpen ? 'rotate(90deg)' : 'none', transition: 'transform 0.12s' }}><path d="M3 1l4 4-4 4" /></svg>
+              <span className={styles.detailSectionTitle}>Relationships ({neoRels.length})</span>
+            </button>
+            {relsOpen && neoRels.map((r, i) => (
+              <div className={styles.detailEdge} key={i}>
+                <span className={styles.detailEdgeDirection}>{r.direction}</span>
+                <span className={styles.detailEdgeType} style={{ backgroundColor: `${r.color}18`, color: r.color, border: `1px solid ${r.color}30` }}>{r.type}</span>
+                <span className={styles.detailEdgeTarget}>{r.targetName}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {system.length > 0 && (
+          <div className={styles.detailSection}>
+            <button
+              onClick={() => setSystemOpen(v => !v)}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit', opacity: 0.5 }}
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ transform: systemOpen ? 'rotate(90deg)' : 'none', transition: 'transform 0.12s' }}><path d="M3 1l4 4-4 4" /></svg>
+              <span className={styles.detailSectionTitle} style={{ opacity: 1 }}>System ({system.length})</span>
+            </button>
+            {systemOpen && system.map(([k, v]) => (
+              <div className={styles.detailPropRow} key={k}>
+                <span className={styles.detailPropKey} style={{ opacity: 0.5 }}>{k}</span>
+                <span className={styles.detailPropValue} style={{ opacity: 0.5, fontSize: 11 }}>{fmt(v)}</span>
+              </div>
+            ))}
           </div>
         )}
       </div>

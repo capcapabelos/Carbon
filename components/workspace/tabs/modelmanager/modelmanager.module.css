@@ -22,36 +22,37 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 20px;
-  height: 44px;
-  min-height: 44px;
-  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.08));
+  padding: 0 16px;
+  height: 36px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.06));
   background: var(--ws-bg-elevated, #fff);
 }
-.mmTopBarLeft { display: flex; align-items: center; gap: 10px; }
-.mmTopBarTitle { font-size: 14px; font-weight: 600; color: var(--ws-text); }
-.mmTopBarRight { display: flex; align-items: center; gap: 12px; }
-.mmTopBarEdits { font-size: 12px; color: var(--ws-text-secondary); }
+.mmTopBarLeft { display: flex; align-items: center; gap: 8px; }
+.mmTopBarTitle { font-size: 13px; font-weight: 600; color: var(--ws-text); letter-spacing: -0.01em; }
+.mmTopBarRight { display: flex; align-items: center; gap: 10px; }
+.mmTopBarEdits { font-size: 11px; color: var(--ws-text-tertiary); }
 .mmTopBarWarnings {
-  display: flex; align-items: center; gap: 4px;
-  font-size: 12px; font-weight: 600; color: #C87619;
+  display: flex; align-items: center; gap: 3px;
+  font-size: 11px; font-weight: 600; color: #C87619;
 }
 .mmTopBarErrors {
-  display: flex; align-items: center; gap: 4px;
-  font-size: 12px; font-weight: 600; color: #CD4246;
+  display: flex; align-items: center; gap: 3px;
+  font-size: 11px; font-weight: 600; color: #CD4246;
 }
 .mmTopBarSaveBtn {
-  padding: 5px 16px; border: none; border-radius: 5px;
-  background: #2d72d2; color: #fff; font-size: 12px; font-weight: 600;
-  cursor: pointer;
+  padding: 3px 12px; border: none; border-radius: 3px;
+  background: #2d72d2; color: #fff; font-size: 11.5px; font-weight: 600;
+  cursor: pointer; transition: background 0.15s;
 }
 .mmTopBarSaveBtn:hover { background: #215db0; }
 .mmTopBarSaveBtn:disabled { opacity: 0.4; cursor: not-allowed; }
 .mmTopBarNewBtn {
-  display: flex; align-items: center; gap: 5px;
-  padding: 5px 12px; border: 1px solid var(--ws-border, rgba(0,0,0,0.15));
-  border-radius: 5px; background: var(--ws-bg-elevated, #fff);
-  font-size: 12px; font-weight: 500; cursor: pointer; color: var(--ws-text);
+  display: flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border: 1px solid var(--ws-border, rgba(0,0,0,0.12));
+  border-radius: 3px; background: var(--ws-bg-elevated, #fff);
+  font-size: 11.5px; font-weight: 500; cursor: pointer; color: var(--ws-text);
+  transition: all 0.15s;
 }
 .mmTopBarNewBtn:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.04)); }
 

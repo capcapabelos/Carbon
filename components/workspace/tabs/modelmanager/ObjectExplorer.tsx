@@ -227,43 +227,39 @@ export default function ObjectExplorer({
 
       {/* ── Search bar ── */}
       <div style={{
-        display: 'flex', alignItems: 'stretch',
-        border: `1px solid ${t.border}`, borderRadius: 10,
-        background: t.bg,
-        borderBottomLeftRadius: isAnyDropdownOpen ? 0 : 10,
-        borderBottomRightRadius: isAnyDropdownOpen ? 0 : 10,
-        boxShadow: isAnyDropdownOpen ? t.shadowSm : t.shadowXs,
+        display: 'flex', alignItems: 'center',
+        border: `1px solid ${t.border}`, borderRadius: 6,
+        background: t.bg, height: 36,
+        borderBottomLeftRadius: isAnyDropdownOpen ? 0 : 6,
+        borderBottomRightRadius: isAnyDropdownOpen ? 0 : 6,
+        boxShadow: isAnyDropdownOpen ? t.shadowSm : 'none',
         transition: 'box-shadow 0.15s',
       }}>
         {/* ── Left: Search across ── */}
         <button
           onClick={() => { setShowTypeDropdown(v => !v); setShowResults(false); setShowObjectBrowser(false); }}
           style={{
-            display: 'flex', flexDirection: 'column', justifyContent: 'center',
-            padding: '12px 18px', gap: 2,
+            display: 'flex', alignItems: 'center', gap: 6,
+            padding: '0 12px', height: '100%',
             background: 'none', border: 'none', borderRight: `1px solid ${t.border}`,
-            cursor: 'pointer', minWidth: 210, textAlign: 'left',
+            cursor: 'pointer', minWidth: 170, textAlign: 'left', fontSize: 12.5, fontWeight: 500, color: t.text,
           }}
         >
-          <span style={{ fontSize: 11, color: t.textSecondary, fontWeight: 500 }}>Search across</span>
-          <span style={{ fontSize: 14, fontWeight: 500, color: t.text, display: 'flex', alignItems: 'center', gap: 8 }}>
             {selectedType ? (
               <>
-                <span style={{ width: 20, height: 20, borderRadius: 5, background: `${selectedType.color}18`, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  {renderIconByName(selectedType.icon || 'cube', 12, selectedType.color)}
+                <span style={{ width: 18, height: 18, borderRadius: 4, background: `${selectedType.color}18`, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  {renderIconByName(selectedType.icon || 'cube', 11, selectedType.color)}
                 </span>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedType.name}</span>
               </>
             ) : 'All object types'}
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={t.textSecondary} strokeWidth="2.5" style={{ marginLeft: 'auto', flexShrink: 0 }}>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={t.textSecondary} strokeWidth="2.5" style={{ marginLeft: 'auto', flexShrink: 0 }}>
               <polyline points="6 9 12 15 18 9" />
             </svg>
-          </span>
         </button>
 
         {/* ── Right: Search term ── */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '12px 18px', gap: 2 }}>
-          <span style={{ fontSize: 11, color: t.textSecondary, fontWeight: 500 }}>Search term</span>
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', padding: '0 12px', height: '100%' }}>
           <input
             ref={searchInputRef}
             value={searchTerm}
@@ -275,7 +271,7 @@ export default function ObjectExplorer({
             }}
             placeholder="Search for object types or objects..."
             spellCheck={false}
-            style={{ border: 'none', background: 'none', outline: 'none', fontSize: 14, color: t.text, fontWeight: 500, padding: 0, width: '100%' }}
+            style={{ border: 'none', background: 'none', outline: 'none', fontSize: 12.5, color: t.text, fontWeight: 500, padding: 0, width: '100%' }}
           />
         </div>
 
@@ -284,13 +280,11 @@ export default function ObjectExplorer({
           onClick={() => doSearch(searchTerm)}
           style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            width: 52, border: 'none', background: t.accent, cursor: 'pointer',
-            borderRadius: '0 9px 9px 0', color: 'white', flexShrink: 0,
+            width: 36, height: '100%', border: 'none', background: t.accent, cursor: 'pointer',
+            borderRadius: '0 5px 5px 0', color: 'white', flexShrink: 0,
           }}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-            <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
+          {renderIconByName('search', 14, 'white')}
         </button>
       </div>
 
