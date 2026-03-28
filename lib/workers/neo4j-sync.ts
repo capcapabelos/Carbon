@@ -416,79 +416,84 @@ async function syncObjectTypesDirect(
   for (let i = 0; i < otRows.length; i += CFG.BATCH_SIZE) {
     const batch = otRows.slice(i, i + CFG.BATCH_SIZE);
 
-    const batchParams = batch.map(ot => sanitizeParams({
-      id: ot.id,
-      name: ot.name || 'Unknown',
-      pluralName: ot.plural_name || `${ot.name}s`,
-      description: ot.description || '',
-      icon: ot.icon || 'cube',
-      color: ot.color || '#2d72d2',
-      sourceService: ot.source_service || '',
-      primaryKeyColumn: ot.primary_key_column || '',
-      titleColumn: ot.title_column || '',
-      status: ot.status || 'active',
-      propertyCount: parseInt(ot.property_count, 10) || 0,
-      totalObjects: parseInt(ot.object_count, 10) || 0,
-      propertiesSchema: safeJsonString(propsSchema[ot.id] || []),
-      linkTypesSchema: safeJsonString(linksSchema[ot.id] || []),
-    }));
+    // Build per-type params with flattened property/link fields
+    for (const ot of batch) {
+      const props = propsSchema[ot.id] || [];
+      const links = linksSchema[ot.id] || [];
 
-    const session = getNeo4jSession('WRITE');
-    try {
-      await session.run(
-        `UNWIND $batch AS item
-         MERGE (ot:ObjectType {id: item.id})
-         ON CREATE SET ot.createdAt = datetime()
-         SET ot.userId = $userId,
-             ot.name = item.name,
-             ot.pluralName = item.pluralName,
-             ot.description = item.description,
-             ot.icon = item.icon,
-             ot.color = item.color,
-             ot.sourceService = item.sourceService,
-             ot.primaryKeyColumn = item.primaryKeyColumn,
-             ot.titleColumn = item.titleColumn,
-             ot.status = item.status,
-             ot.propertyCount = item.propertyCount,
-             ot.totalObjects = item.totalObjects,
-             ot.propertiesSchema = item.propertiesSchema,
-             ot.linkTypesSchema = item.linkTypesSchema,
-             ot.syncGen = $syncGen,
-             ot.lastSyncAt = datetime()
-         WITH ot
-         MERGE (u:User {id: $userId})
-         MERGE (u)-[:OWNS]->(ot)`,
-        { userId, batch: batchParams, syncGen },
-      );
-
-      synced += batchParams.length;
-    } catch (err: any) {
-      workerLogger.error({ userId, batchStart: i, batchSize: batch.length, err: err.message },
-        '❌ [Neo4jSync] ObjectType batch failed — falling back to individual');
-
-      for (const params of batchParams) {
-        const singleSession = getNeo4jSession('WRITE');
-        try {
-          await singleSession.run(
-            `MERGE (ot:ObjectType {id: $id})
-             ON CREATE SET ot.createdAt = datetime()
-             SET ot.userId = $userId, ot.name = $name, ot.status = $status,
-                 ot.syncGen = $syncGen, ot.lastSyncAt = datetime()
-             WITH ot
-             MERGE (u:User {id: $userId})
-             MERGE (u)-[:OWNS]->(ot)`,
-            { userId, syncGen, ...(params as any) },
-          );
-          synced++;
-        } catch (innerErr: any) {
-          workerLogger.error({ id: (params as any).id, err: innerErr.message },
-            '❌ [Neo4jSync] Individual ObjectType sync failed — skipping');
-        } finally {
-          await singleSession.close();
-        }
+      // Build flat property fields: prop_{column} = "Type (Role)"
+      const propFields: Record<string, string> = {};
+      for (const p of props) {
+        const roleSuffix = p.role === 'primary' ? ' (PK)' : p.role === 'title' ? ' (Title)' : '';
+        propFields[`prop_${p.column}`] = `${p.type}${roleSuffix}`;
       }
-    } finally {
-      await session.close();
+
+      // Build flat link fields: link_{name} = "→ targetName (cardinality)"
+      const linkFields: Record<string, string> = {};
+      for (const l of links) {
+        const dir = l.direction === 'inbound' ? '←' : '→';
+        linkFields[`link_${l.name}`] = `${dir} ${l.targetName} (${l.cardinality})`;
+      }
+
+      const params = sanitizeParams({
+        id: ot.id,
+        name: ot.name || 'Unknown',
+        pluralName: ot.plural_name || `${ot.name}s`,
+        description: ot.description || '',
+        icon: ot.icon || 'cube',
+        color: ot.color || '#2d72d2',
+        sourceService: ot.source_service || '',
+        primaryKeyColumn: ot.primary_key_column || '',
+        titleColumn: ot.title_column || '',
+        status: ot.status || 'active',
+        propertyCount: parseInt(ot.property_count, 10) || 0,
+        totalObjects: parseInt(ot.object_count, 10) || 0,
+        ...propFields,
+        ...linkFields,
+      });
+
+      const session = getNeo4jSession('WRITE');
+      try {
+        // Build dynamic SET clause for prop_ and link_ fields
+        const dynamicSets = Object.keys(params)
+          .filter(k => k.startsWith('prop_') || k.startsWith('link_'))
+          .map(k => `ot.\`${k}\` = $${k}`)
+          .join(', ');
+
+        const setClause = `
+          ot.userId = $userId,
+          ot.name = $name,
+          ot.pluralName = $pluralName,
+          ot.description = $description,
+          ot.icon = $icon,
+          ot.color = $color,
+          ot.sourceService = $sourceService,
+          ot.primaryKeyColumn = $primaryKeyColumn,
+          ot.titleColumn = $titleColumn,
+          ot.status = $status,
+          ot.propertyCount = $propertyCount,
+          ot.totalObjects = $totalObjects,
+          ot.syncGen = $syncGen,
+          ot.lastSyncAt = datetime()
+          ${dynamicSets ? ', ' + dynamicSets : ''}`;
+
+        await session.run(
+          `MERGE (ot:ObjectType {id: $id})
+           ON CREATE SET ot.createdAt = datetime()
+           SET ${setClause}
+           WITH ot
+           MERGE (u:User {id: $userId})
+           MERGE (u)-[:OWNS]->(ot)`,
+          { ...params, userId, syncGen },
+        );
+
+        synced++;
+      } catch (err: any) {
+        workerLogger.error({ userId, otId: ot.id, otName: ot.name, err: err.message },
+          '❌ [Neo4jSync] ObjectType sync failed — skipping');
+      } finally {
+        await session.close();
+      }
     }
   }
 
