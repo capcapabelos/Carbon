@@ -223,9 +223,17 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
         : ot.twin_sync_config;
       if (cfg?.excludedPropertyIds?.length) {
         excludedProps.set(ot.id, new Set(cfg.excludedPropertyIds));
+        workerLogger.info({ otId: ot.id, otName: ot.name, excludedCount: cfg.excludedPropertyIds.length, excludedIds: cfg.excludedPropertyIds },
+          '🔵 [Neo4jSync] Phase 2: Property exclusions from twin_sync_config');
       }
       if (cfg?.excludedLinkTypeIds?.length) {
         for (const ltId of cfg.excludedLinkTypeIds) excludedLinks.add(ltId);
+        workerLogger.info({ otId: ot.id, otName: ot.name, excludedLinkCount: cfg.excludedLinkTypeIds.length },
+          '🔵 [Neo4jSync] Phase 2: Link exclusions from twin_sync_config');
+      }
+      if (!cfg) {
+        workerLogger.info({ otId: ot.id, otName: ot.name, rawConfig: ot.twin_sync_config },
+          '🔵 [Neo4jSync] Phase 2: No twin_sync_config for type');
       }
     }
 
