@@ -218,14 +218,28 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
     const otIds = otRows.map((r: any) => r.id);
     let propsSchema: Record<string, any[]> = {};
     if (otIds.length > 0) {
-      const { rows: propRows } = await workerDb.query(
-        `SELECT p.object_type_id, p.column_name, p.display_name, p.data_type,
-                p.role, p.enabled, p.searchable, p.sort_order, p.description
+      let propQuery = `SELECT p.object_type_id, p.column_name, p.display_name, p.data_type,
+                p.role, p.enabled, p.searchable, p.sort_order
          FROM object_type_properties p
          WHERE p.object_type_id = ANY($1)
-         ORDER BY p.sort_order`,
-        [otIds],
-      );
+         ORDER BY p.sort_order`;
+      let propRows: any[];
+      try {
+        // Try with description column first
+        const res = await workerDb.query(
+          `SELECT p.object_type_id, p.column_name, p.display_name, p.data_type,
+                  p.role, p.enabled, p.searchable, p.sort_order, p.description
+           FROM object_type_properties p
+           WHERE p.object_type_id = ANY($1)
+           ORDER BY p.sort_order`,
+          [otIds],
+        );
+        propRows = res.rows;
+      } catch {
+        // Fallback without description
+        const res = await workerDb.query(propQuery, [otIds]);
+        propRows = res.rows;
+      }
       for (const p of propRows) {
         if (!propsSchema[p.object_type_id]) propsSchema[p.object_type_id] = [];
         propsSchema[p.object_type_id].push({

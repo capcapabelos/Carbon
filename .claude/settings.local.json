@@ -88,7 +88,9 @@
       "Bash(git status:*)",
       "Bash(grep -r renderIconByName /c/storelyAI/components /c/storelyAI/pages --include=*.tsx --include=*.ts)",
       "Bash(find /c/storelyAI/components/workspace/tabs -name *objecttype* -o -name *ModelTab*)",
-      "Bash(grep -rn \"label: ''Properties''\" c:/storelyAI/components/workspace/tabs --include=\"*.tsx\" --include=\"*.jsx\")"
+      "Bash(grep -rn \"label: ''Properties''\" c:/storelyAI/components/workspace/tabs --include=\"*.tsx\" --include=\"*.jsx\")",
+      "Bash(find c:/storelyAI -type f \\\\\\(-name *.ts -o -name *.js -o -name *.sql \\\\\\) -path *supabase*)",
+      "Bash(grep -r \"CREATE TABLE.*object_type_properties\\\\|object_type_properties.*\\(\" c:/storelyAI --include=*.ts --include=*.js --include=*.sql)"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail"
