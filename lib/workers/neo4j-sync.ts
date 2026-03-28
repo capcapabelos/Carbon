@@ -421,18 +421,21 @@ async function syncObjectTypesDirect(
       const props = propsSchema[ot.id] || [];
       const links = linksSchema[ot.id] || [];
 
+      // Sanitize key for Cypher parameter names: replace non-alphanumeric with _
+      const safeKey = (s: string) => s.replace(/[^a-zA-Z0-9_]/g, '_');
+
       // Build flat property fields: prop_{column} = "Type (Role)"
       const propFields: Record<string, string> = {};
       for (const p of props) {
         const roleSuffix = p.role === 'primary' ? ' (PK)' : p.role === 'title' ? ' (Title)' : '';
-        propFields[`prop_${p.column}`] = `${p.type}${roleSuffix}`;
+        propFields[`prop_${safeKey(p.column)}`] = `${p.type}${roleSuffix}`;
       }
 
       // Build flat link fields: link_{name} = "→ targetName (cardinality)"
       const linkFields: Record<string, string> = {};
       for (const l of links) {
         const dir = l.direction === 'inbound' ? '←' : '→';
-        linkFields[`link_${l.name}`] = `${dir} ${l.targetName} (${l.cardinality})`;
+        linkFields[`link_${safeKey(l.name)}`] = `${dir} ${l.targetName} (${l.cardinality})`;
       }
 
       const params = sanitizeParams({
