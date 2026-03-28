@@ -121,6 +121,8 @@ export default function TwinSyncConfig({
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const persistConfig = useCallback(() => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = null;
     const config: TwinSyncConfigData = {
       excludedPropertyIds: properties.filter(p => !propEnabled[p.id]).map(p => p.id),
       excludedLinkTypeIds: relevantLinks.filter(l => !linkEnabled[l.id]).map(l => l.id),
@@ -134,6 +136,12 @@ export default function TwinSyncConfig({
   }, [persistConfig]);
 
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); }, []);
+
+  // Flush any pending config before sync to ensure consistency
+  const handleSync = useCallback(() => {
+    persistConfig(); // flush immediately
+    onPullToNet();
+  }, [persistConfig, onPullToNet]);
 
   const toggleProp = useCallback((id: string, val: boolean) => {
     setPropEnabled(prev => { const next = { ...prev, [id]: val }; setTimeout(() => debouncedPersist(), 0); return next; });
@@ -179,7 +187,7 @@ export default function TwinSyncConfig({
         <button
           className={`${styles.syncBtn} ${status === 'connected' ? styles.syncBtnSynced : ''}`}
           disabled={status === 'syncing' || status === 'checking'}
-          onClick={onPullToNet}
+          onClick={handleSync}
         >
           {status === 'syncing' ? (
             <>
@@ -316,7 +324,7 @@ export default function TwinSyncConfig({
           <button
             className={styles.syncBtn}
             disabled={status === 'syncing' || status === 'checking' || (selectedProps === 0 && selectedLinks === 0)}
-            onClick={onPullToNet}
+            onClick={handleSync}
           >
             {status === 'syncing' ? 'Syncing...' : status === 'connected' ? 'Re-sync to Twin' : 'Sync to Twin'}
           </button>
