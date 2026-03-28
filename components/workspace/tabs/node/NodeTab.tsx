@@ -79,35 +79,19 @@ function timeAgo(iso: string): string {
 // ─────────────────────────────────────────────────────────────────
 
 function GraphIcon() {
-  return <div style={{ width: 36, height: 36, borderRadius: 8, background: '#34d39918', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('layout', 22, '#34d399')}</div>;
+  return <div style={{ width: 36, height: 36, borderRadius: 8, background: '#CF3F3818', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('layout', 22, '#CF3F38')}</div>;
 }
 
 function TemplateIcon() {
-  return (
-    <svg width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="#2d72d2" strokeWidth="1.4" strokeLinecap="round">
-      <rect x="6" y="4" width="24" height="28" rx="3" fill="rgba(45,114,210,0.08)" />
-      <path d="M12 12h12M12 17h8M12 22h10" />
-      <circle cx="26" cy="26" r="5" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
-      <path d="M26 24v4M24 26h4" />
-    </svg>
-  );
+  return <div style={{ width: 36, height: 36, borderRadius: 8, background: 'rgba(45,114,210,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('document', 20, '#2d72d2')}</div>;
 }
 
 function SearchAroundIcon() {
-  return (
-    <svg width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="#2d72d2" strokeWidth="1.4" strokeLinecap="round">
-      <circle cx="18" cy="16" r="8" fill="rgba(45,114,210,0.08)" />
-      <path d="M24 22l5 5" strokeWidth="2" />
-      <circle cx="15" cy="14" r="2" fill="rgba(45,114,210,0.2)" stroke="#2d72d2" strokeWidth="1" />
-      <circle cx="21" cy="14" r="2" fill="rgba(45,114,210,0.2)" stroke="#2d72d2" strokeWidth="1" />
-      <circle cx="18" cy="19" r="2" fill="rgba(45,114,210,0.2)" stroke="#2d72d2" strokeWidth="1" />
-      <path d="M16.5 15.5l1 2M19.5 15.5l-1 2" stroke="#2d72d2" strokeWidth="0.8" />
-    </svg>
-  );
+  return <div style={{ width: 36, height: 36, borderRadius: 8, background: 'rgba(45,114,210,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('search', 20, '#2d72d2')}</div>;
 }
 
 function EmptyTableIcon() { return <svg className={styles.homeTableEmptyIcon} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"><rect x="6" y="8" width="36" height="32" rx="3" /><path d="M6 16h36" /><path d="M14 24h20M14 30h14M14 36h8" /></svg>; }
-function SmallGraphIcon() { return <div style={{ width: 20, height: 20, borderRadius: 4, background: '#34d39914', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('layout', 14, '#34d399')}</div>; }
+function SmallGraphIcon() { return <div style={{ width: 20, height: 20, borderRadius: 4, background: '#CF3F3814', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('layout', 14, '#CF3F38')}</div>; }
 
 // ─────────────────────────────────────────────────────────────────
 // COMPONENT
@@ -282,7 +266,7 @@ export default function NodeTab() {
       key: `graph:${graph.id}`,
       iconType: 'graph',
       label: graph.name,
-      path: `Nerve Center > ${graph.name}`,
+      path: `Graphs > ${graph.name}`,
       nav: { viewType: 'graph', viewLabel: graph.name, deepState: { graphId: graph.id, graphName: graph.name } },
     });
   }, [ws]);
@@ -332,8 +316,8 @@ export default function NodeTab() {
 
   const NerveCenterTopNav = () => (
     <div className={styles.nerveCenterTopNav}>
-      <span className={styles.nerveCenterTopNavIcon}>{renderIconByName('layout', 20, '#34D399')}</span>
-      <span className={styles.nerveCenterTopNavTitle}>Nerve Center</span>
+      <span className={styles.nerveCenterTopNavIcon}>{renderIconByName('layout', 20, '#CF3F38')}</span>
+      <span className={styles.nerveCenterTopNavTitle}>Graphs</span>
     </div>
   );
 
@@ -418,11 +402,11 @@ export default function NodeTab() {
       <NerveCenterTopNav />
       <div className={styles.homeScroll}>
         <div className={styles.homeInner}>
-          <div className={styles.homeHeader}><div><h1 className={styles.homeTitle}>Welcome to Graph</h1><p className={styles.homeSubtitle}>Explore your organization&apos;s digital twin</p></div></div>
+          <div className={styles.homeHeader}><div><h1 className={styles.homeTitle}>Welcome to Graphs</h1></div></div>
           <div className={styles.homeSearchRow}>
-            <div className={styles.homeSearchWrap}><svg className={styles.homeSearchIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="8" cy="8" r="5.5" /><path d="M12 12l4 4" /></svg><input className={styles.homeSearchInput} placeholder="Search for Graphs, Templates, and Search Arounds…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} onFocus={() => { setView('explore'); setExploreTab('graphs'); }} /></div>
+            <div className={styles.homeSearchWrap}><span className={styles.homeSearchIcon}>{renderIconByName('search', 16, 'var(--ws-text-tertiary, #8b949e)')}</span><input className={styles.homeSearchInput} placeholder="Search for Graphs, Templates, and Search Arounds…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} onFocus={() => { setView('explore'); setExploreTab('graphs'); }} /></div>
             <span className={styles.homeOr}>OR</span>
-            <button className={styles.homeNewBtn} onClick={handleNewExploration}><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="8" cy="8" r="6.5" /><path d="M8 5.5v5M5.5 8h5" /></svg>New exploration</button>
+            <button className={styles.homeNewBtn} onClick={handleNewExploration}>+ New exploration</button>
           </div>
           <div className={styles.homeCards}>
             <div className={styles.homeCard} onClick={() => { setView('explore'); setExploreTab('graphs'); }}><div className={styles.homeCardTop}><GraphIcon /><span className={styles.homeCardBadge}>{filteredGraphs.length} available</span></div><h3 className={styles.homeCardTitle}>Graphs</h3><p className={styles.homeCardDesc}>A graph is a collection of nodes and edges with associated styling.</p><button className={styles.homeCardExplore} onClick={e => { e.stopPropagation(); setView('explore'); setExploreTab('graphs'); }}>Explore <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 4l4 4-4 4" /></svg></button></div>

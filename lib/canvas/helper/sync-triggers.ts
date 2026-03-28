@@ -77,19 +77,11 @@ import {
   getPendingSummary,
   MutationType,
 } from './mutation-ledger';
-import { evaluate, toNetworkerTrigger } from './warm-triggers';
+import { evaluate } from './warm-triggers';
 
 // Lazy imports to avoid circular dependencies
-let _enqueueNetworkerJob: typeof import('@/lib/workers/networker').enqueueNetworkerJob | null = null;
+// Networker deprecated — sync goes direct to Neo4j
 let _enqueueNeo4jSyncJob: typeof import('@/lib/workers/neo4j-sync').enqueueNeo4jSyncJob | null = null;
-
-async function getEnqueueNetworkerJob() {
-  if (!_enqueueNetworkerJob) {
-    const mod = await import('@/lib/workers/networker');
-    _enqueueNetworkerJob = mod.enqueueNetworkerJob;
-  }
-  return _enqueueNetworkerJob;
-}
 
 async function getEnqueueNeo4jSyncJob() {
   if (!_enqueueNeo4jSyncJob) {
@@ -147,20 +139,17 @@ async function maybeFireWarmPath(
 
     if (!decision.shouldFire) return;
 
-    const enqueue = await getEnqueueNetworkerJob();
-    const triggerType = toNetworkerTrigger(decision);
+    const enqueue = await getEnqueueNeo4jSyncJob();
 
     await enqueue({
       userId,
+      triggerType: 'manual',
       objectTypeId,
-      triggerType: triggerType as any,
-      facets: decision.facets.length > 0 ? decision.facets : null,
     });
 
     console.log(
       `${LOG_PREFIX} Warm path fired → ${objectTypeId} ` +
-      `(reason: ${decision.reason}, facets: ${decision.facets.join(', ')}, ` +
-      `pending: ${decision.pendingMutations})`,
+      `(reason: ${decision.reason}, pending: ${decision.pendingMutations})`,
     );
   } catch (err: any) {
     console.error(`${LOG_PREFIX} Warm path evaluation failed:`, err.message);
@@ -424,18 +413,16 @@ export const netSync = {
         };
       }
 
-      const enqueue = await getEnqueueNetworkerJob();
-      const triggerType = toNetworkerTrigger(decision);
+      const enqueue = await getEnqueueNeo4jSyncJob();
 
       await enqueue({
         userId,
+        triggerType: 'manual',
         objectTypeId,
-        triggerType: triggerType as any,
-        facets: decision.facets.length > 0 ? decision.facets : null,
       });
 
       console.log(
-        `${LOG_PREFIX} User viewing → warm path fired for ${objectTypeId} ` +
+        `${LOG_PREFIX} User viewing → sync fired for ${objectTypeId} ` +
         `(${decision.pendingMutations} pending mutations)`,
       );
 
@@ -465,12 +452,11 @@ export const netSync = {
         return { fired: false };
       }
 
-      const enqueue = await getEnqueueNetworkerJob();
+      const enqueue = await getEnqueueNeo4jSyncJob();
       await enqueue({
         userId,
-        objectTypeId,
         triggerType: 'manual',
-        facets: null, // All facets
+        objectTypeId,
       });
 
       console.log(`${LOG_PREFIX} Manual refresh → ${objectTypeId}`);

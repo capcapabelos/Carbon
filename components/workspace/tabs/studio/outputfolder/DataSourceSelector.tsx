@@ -257,7 +257,7 @@ export default function DataSourceSelector({ userId, selected, onSelectionChange
         {([
           { id: 'datasets' as SourceTab, label: 'Datasets', icon: renderDatasetIcon(14) as React.ReactNode },
           { id: 'knowledge' as SourceTab, label: 'Knowledge', icon: '◈' as React.ReactNode },
-          { id: 'twin' as SourceTab, label: 'Twin Graph', icon: '◇' as React.ReactNode },
+          { id: 'twin' as SourceTab, label: 'Twin', icon: '◇' as React.ReactNode },
         ]).map(t => (
           <button key={t.id} className={`${styles.tab} ${tab === t.id ? styles.tabActive : ''}`} onClick={() => setTab(t.id)}>
             <span className={styles.tabIcon}>{t.icon}</span>
@@ -307,7 +307,7 @@ export default function DataSourceSelector({ userId, selected, onSelectionChange
           {knowledgeStatus && (
             <div className={styles.statusBar}>
               <span>{knowledgeStatus.exists ? `${knowledgeStatus.folders} folders · ${knowledgeStatus.snippets} snippets` : 'No knowledge generated yet'}</span>
-              {!knowledgeStatus.exists && <span className={styles.statusHint}>Run the Digital Twin to generate knowledge</span>}
+              {!knowledgeStatus.exists && <span className={styles.statusHint}>Run the Twin to generate knowledge</span>}
             </div>
           )}
 
@@ -371,7 +371,7 @@ export default function DataSourceSelector({ userId, selected, onSelectionChange
         <div className={styles.content}>
           {!twinAlive && twinLoaded && (
             <div className={styles.statusBar}>
-              <span>Digital Twin is not active. Run the Twin first to populate graph data.</span>
+              <span>Twin is not active. Run the Twin first to populate graph data.</span>
             </div>
           )}
           <div className={styles.list}>

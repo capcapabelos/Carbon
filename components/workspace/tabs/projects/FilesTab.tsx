@@ -77,7 +77,7 @@ const SEARCH_ICONS: Record<string, { bp: string; color: string }> = {
   object_type: { bp: 'cube', color: '#E07B39' },
   page: { bp: 'document', color: '#FBBF24' },
   file: { bp: 'document', color: '#78909C' },
-  graph: { bp: 'layout', color: '#34D399' },
+  graph: { bp: 'layout', color: '#CF3F38' },
   workflow: { bp: 'flow-branch', color: '#F59E0B' },
   dashboard: { bp: 'page-layout', color: '#2d72d2' },
 };

@@ -97,6 +97,9 @@
   transform: translateY(-50%);
   width: 18px;
   height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--ws-text-quaternary);
   pointer-events: none;
 }
@@ -133,25 +136,25 @@
 }
 
 .homeNewBtn {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 20px;
-  height: 44px;
-  border-radius: 10px;
-  border: none;
-  background: #2d72d2;
-  color: white;
+  padding: 7px 16px;
+  border-radius: 3px;
+  border: 1px solid #238551;
+  background: #238551;
+  color: #fff;
   font-size: 13px;
   font-weight: 600;
-  font-family: inherit;
   cursor: pointer;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all .15s;
   flex-shrink: 0;
-  transition: background 0.15s;
 }
 
 .homeNewBtn:hover {
-  background: #2563b8;
+  background: #1c6e42;
+  border-color: #1c6e42;
 }
 
 /* ── Feature cards row ── */

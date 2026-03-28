@@ -12,6 +12,7 @@
 'use client';
 
 import React, { useState, useCallback, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import styles from './graph.module.css';
 import GraphToolbar from './GraphToolbar';
@@ -570,39 +571,52 @@ const LINEAGE_EDGE_COLORS: Record<string, string> = {
   links_to: 'rgba(100,116,139,0.35)', // gray — link types
 };
 
+/** Compute the point where a ray from center (cx,cy) toward (tx,ty) exits a rectangle of half-dims (hw,hh). */
+function rectEdgePoint(cx: number, cy: number, hw: number, hh: number, tx: number, ty: number): [number, number] {
+  const dx = tx - cx, dy = ty - cy;
+  if (dx === 0 && dy === 0) return [cx + hw, cy];
+  const absDx = Math.abs(dx), absDy = Math.abs(dy);
+  // Which edge is hit first?
+  const scaleX = absDx > 0 ? hw / absDx : Infinity;
+  const scaleY = absDy > 0 ? hh / absDy : Infinity;
+  const s = Math.min(scaleX, scaleY);
+  return [cx + dx * s, cy + dy * s];
+}
+
 function LineageEdgeElement({ edge, sourceNode, targetNode, isGraphNode, dimmed }: { edge: LineageEdge; sourceNode: LineageNode; targetNode: LineageNode; isGraphNode?: 'source' | 'target' | null; dimmed?: boolean }) {
-  const ART_W = 180; // artifact card half-width = 90
-  const NODE_R = 30; // graph node radius (60x60 box → 30 from center)
+  // Dimensions per node type:
+  // Graph node (isGraphNode): 80×60, centered at (x, y) — y already includes +30 offset from caller
+  // Artifact card: 180×44, centered at (x, y)
+  // Graph node in lineage mode: 200×60, centered at (x, y) — also pre-offset
+  const srcCx = sourceNode.x || 0, srcCy = sourceNode.y || 0;
+  const tgtCx = targetNode.x || 0, tgtCy = targetNode.y || 0;
 
-  // Source exit point (right edge)
-  const srcHalfW = isGraphNode === 'source' ? NODE_R : ART_W / 2;
-  const sx = (sourceNode.x || 0) + srcHalfW;
-  const sy = sourceNode.y || 0;
+  // Graph node in lineage mode: LW=200, LH=60 → halfW=100, halfH=30
+  // Artifact card: W=180, H=44 → halfW=90, halfH=22
+  const srcHW = isGraphNode === 'source' ? 100 : 90;
+  const srcHH = isGraphNode === 'source' ? 30 : 22;
+  const tgtHW = isGraphNode === 'target' ? 100 : 90;
+  const tgtHH = isGraphNode === 'target' ? 30 : 22;
 
-  // Target entry point (left edge)
-  const tgtHalfW = isGraphNode === 'target' ? NODE_R : ART_W / 2;
-  const tx = (targetNode.x || 0) - tgtHalfW;
-  const ty = targetNode.y || 0;
+  const GAP = 4; // small gap so arrow doesn't touch the card
+  const [sx, sy] = rectEdgePoint(srcCx, srcCy, srcHW + GAP, srcHH + GAP, tgtCx, tgtCy);
+  const [tx, ty] = rectEdgePoint(tgtCx, tgtCy, tgtHW + GAP, tgtHH + GAP, srcCx, srcCy);
 
-  const dx = tx - sx;
-  // Bezier tension — smooth horizontal curves
-  const tension = Math.max(40, Math.min(Math.abs(dx) * 0.4, 140));
-  const d = `M${sx},${sy} C${sx + tension},${sy} ${tx - tension},${ty} ${tx},${ty}`;
   const color = LINEAGE_EDGE_COLORS[edge.type] || 'var(--ws-text-quaternary, #d0d7de)';
-
-  // Arrow head at target
-  const arrowL = 7;
   const edgeColor = dimmed ? 'rgba(180,180,190,0.2)' : color;
+
+  // Arrowhead (same style as EdgeElement)
+  const angle = Math.atan2(ty - sy, tx - sx);
+  const al = 8;
+  const ax1 = tx - al * Math.cos(angle - 0.4), ay1 = ty - al * Math.sin(angle - 0.4);
+  const ax2 = tx - al * Math.cos(angle + 0.4), ay2 = ty - al * Math.sin(angle + 0.4);
+
   return (
     <g>
-      <path d={d} fill="none" stroke={edgeColor} strokeWidth={1.5}
-        strokeDasharray={edge.type === 'syncs' ? '5 3' : undefined}
+      <line x1={sx} y1={sy} x2={tx} y2={ty} stroke={edgeColor} strokeWidth={1.5}
+        strokeDasharray={edge.type === 'syncs' ? '5 3' : undefined} opacity={0.6}
       />
-      {/* Arrow tip */}
-      <polygon
-        points={`${tx},${ty} ${tx - arrowL},${ty - arrowL * 0.5} ${tx - arrowL},${ty + arrowL * 0.5}`}
-        fill={edgeColor}
-      />
+      <polygon points={`${tx},${ty} ${ax1},${ay1} ${ax2},${ay2}`} fill={edgeColor} opacity={0.6} />
     </g>
   );
 }
@@ -634,16 +648,27 @@ function SelectionPanel({ node, onDismiss, onMaterialize }: { node: GraphNode; o
     </>);
   }
 
+  const [clusterTip, setClusterTip] = useState(false);
+  const clusterIconRef = useRef<HTMLSpanElement>(null);
+
   if (node.isCluster) {
     const objs = node.clusterObjects || [];
     return (<>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 12px 8px' }}>
         <div style={{ width: 36, height: 36, borderRadius: 8, background: `${node.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName(node.icon || 'cube', 20, node.color)}</div>
         <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)' }}>{node.objectTypeName}</div><div style={{ fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>{node.objectCount ?? objs.length} objects</div></div>
-      </div>
-      <div style={{ padding: '8px 12px', margin: '4px 12px', borderRadius: 8, background: `${node.color}08`, border: `1px solid ${node.color}20` }}>
-        <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ws-text-secondary, #57606a)', marginBottom: 4 }}>Object Type Cluster</div>
-        <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', lineHeight: 1.5 }}>This node represents all objects of type &quot;{node.objectTypeName}&quot;. Expand it to see individual objects on the graph.</div>
+        <span ref={clusterIconRef} style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }} onMouseEnter={() => setClusterTip(true)} onMouseLeave={() => setClusterTip(false)}>
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="9.5" fill="#4b83f0" /><text x="10" y="14.5" textAnchor="middle" fontSize="13" fontWeight="700" fontFamily="serif" fill="#ffffff">i</text></svg>
+        </span>
+        {clusterTip && clusterIconRef.current && createPortal(
+          (() => { const r = clusterIconRef.current!.getBoundingClientRect(); return (
+            <div style={{ position: 'fixed', left: r.left + r.width / 2, top: r.bottom + 8, transform: 'translateX(-50%)', width: 280, padding: '7px 14px', borderRadius: 6, background: '#1b1f23', color: '#e6edf3', fontSize: 11.5, fontWeight: 500, lineHeight: 1.5, pointerEvents: 'none', zIndex: 10001, boxShadow: '0 4px 16px rgba(0,0,0,0.3)', whiteSpace: 'normal' }}>
+              Object Type Cluster — represents all &quot;{node.objectTypeName}&quot; objects. Expand to see them individually.
+              <div style={{ position: 'absolute', top: -5, left: '50%', transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '5px solid transparent', borderRight: '5px solid transparent', borderBottom: '5px solid #1b1f23' }} />
+            </div>
+          ); })(),
+          document.body
+        )}
       </div>
       <div style={{ flex: 1, overflowY: 'auto', padding: '8px 12px' }}>
         <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ws-text-tertiary, #8b949e)', marginBottom: 6 }}>Objects ({objs.length})</div>
@@ -1428,7 +1453,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     <div className={styles.container}>
       <div className={styles.topBar}>
         {/* Green icon — matches NerveCenterTopNav position exactly */}
-        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName('layout', 20, '#34D399')}</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName('layout', 20, '#CF3F38')}</span>
         <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 12px', borderRadius: 6, border: '1px solid var(--ws-border, #e5e7eb)', background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 500, color: 'var(--ws-text-secondary, #57606a)', lineHeight: 1, whiteSpace: 'nowrap', transition: 'border-color 0.12s, color 0.12s' }}
           onMouseEnter={e => { e.currentTarget.style.borderColor = '#2d72d2'; e.currentTarget.style.color = '#2d72d2'; }}
           onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--ws-border, #e5e7eb)'; e.currentTarget.style.color = 'var(--ws-text-secondary, #57606a)'; }}>

@@ -29,9 +29,10 @@ import { useObjectOperations } from '@/hooks/useObjectOperations';
 import {
   X, RefreshCw, Trash2, Tag, ChevronRight,
   Loader2, AlertTriangle, Copy, Plus,
-  Settings, Link2, Clock, MessageSquare, Code, Network,
+  Link2, Clock, MessageSquare, Code, Network,
   Check, Edit3, Pencil,
 } from 'lucide-react';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 // ============================================================================
 // TOKENS
@@ -52,8 +53,8 @@ const TYPE_COLORS: Record<string, string> = {
 
 type SectionId = 'properties' | 'links' | 'timeline' | 'annotations' | 'raw';
 
-const SECTIONS: Array<{ id: SectionId; label: string; icon: any }> = [
-  { id: 'properties', label: 'Properties', icon: Settings },
+const SECTIONS: Array<{ id: SectionId; label: string; icon: any; bpIcon?: string }> = [
+  { id: 'properties', label: 'Properties', icon: null, bpIcon: 'tags' },
   { id: 'links', label: 'Links', icon: Link2 },
   { id: 'timeline', label: 'Timeline', icon: Clock },
   { id: 'annotations', label: 'Notes', icon: MessageSquare },
@@ -183,7 +184,7 @@ function ObjectTabContent({ objectId, userId, tab, darkMode }: {
               fontSize: 12.5, fontWeight: active ? 600 : 450,
               transition: `all 0.15s ${EASE}`, marginBottom: -1,
             }}>
-              <Icon size={13} style={{ opacity: active ? 1 : 0.5 }} />
+              {sec.bpIcon ? <span style={{ opacity: active ? 1 : 0.5, display: 'inline-flex' }}>{renderIconByName(sec.bpIcon, 13, 'currentColor')}</span> : <Icon size={13} style={{ opacity: active ? 1 : 0.5 }} />}
               {sec.label}
               {badge > 0 && (
                 <span style={{ fontSize: 10, fontWeight: 600, padding: '1px 5px', borderRadius: 5, background: active ? `${typeColor}20` : (darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)'), color: active ? typeColor : (darkMode ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.25)') }}>{badge}</span>

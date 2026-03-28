@@ -25,7 +25,7 @@ export const QUEUE_NAMES = {
   HUBSPOT_POLLING: 'hubspot-polling',
   // ENTITY_EXTRACTION: removed — objects sync from datasets directly
   // POSITION_INGESTION: 'position-ingestion', // no borrar
-  NETWORKER: 'networker',
+  // NETWORKER: 'networker', // deprecated
   NEO4J_SYNC: 'neo4j-sync',
   DIGITAL_TWIN: 'digital-twin',
   STUDIO_DIGEST: 'studio-digest',
@@ -46,7 +46,7 @@ const persistenceQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES
 const cloudApiQueueConfig = (queueName: string): QueueOptions => ({ ...getBaseQueueConfig(queueName), defaultJobOptions: { ...getBaseQueueConfig(queueName).defaultJobOptions, attempts: 3, backoff: { type: 'exponential', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 12 * 3600, count: 500 }, removeOnFail: { age: 3 * 24 * 3600, count: 200 } } });
 
 // const positionIngestionQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.POSITION_INGESTION), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.POSITION_INGESTION).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 500 }, priority: JobPriority.HIGH, removeOnComplete: { age: 1800, count: 10000 }, removeOnFail: { age: 3600, count: 2000 } } }; // no borrar
-const networkerQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.NETWORKER), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.NETWORKER).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 20000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 3600, count: 100 }, removeOnFail: { age: 86400, count: 200 } } };
+// networkerQueueConfig — deprecated
 const neo4jSyncQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.NEO4J_SYNC), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.NEO4J_SYNC).defaultJobOptions, attempts: 3, backoff: { type: 'exponential', delay: 30000 }, priority: JobPriority.LOW, removeOnComplete: { age: 3600, count: 50 }, removeOnFail: { age: 86400, count: 100 } } };
 const digitalTwinQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.DIGITAL_TWIN), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.DIGITAL_TWIN).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 30000 }, priority: JobPriority.LOW, removeOnComplete: { age: 3600, count: 50 }, removeOnFail: { age: 86400, count: 100 } } };
 const studioDigestQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_DIGEST), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_DIGEST).defaultJobOptions, attempts: 2, backoff: { type: 'fixed', delay: 2000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 600, count: 200 }, removeOnFail: { age: 300, count: 100 } } };
@@ -57,7 +57,7 @@ const studioTrainingStatusQueueConfig: QueueOptions = { ...getBaseQueueConfig(QU
 // QUEUE SINGLETONS
 let shopifyWebhooksQueue: Queue | null = null; let outlookWebhooksQueue: Queue | null = null; let persistenceQueue: Queue | null = null; let dataIngestionQueue: Queue | null = null; let workflowExecutionQueue: Queue | null = null; let profileSyncQueue: Queue | null = null; let hubspotPollingQueue: Queue | null = null;
 // let positionIngestionQueue: Queue | null = null; // no borrar
-let networkerQueue: Queue | null = null; let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null;
+let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null;
 
 // QUEUE GETTERS
 export const getProfileSyncQueue = (): Queue => { if (!profileSyncQueue) { profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig); profileSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue initialized'); } return profileSyncQueue; };
@@ -69,7 +69,7 @@ export const getPersistenceQueue = (): Queue => { if (!persistenceQueue) { persi
 export const getHubSpotPollingQueue = (): Queue => { if (!hubspotPollingQueue) { hubspotPollingQueue = new Queue(QUEUE_NAMES.HUBSPOT_POLLING, cloudApiQueueConfig(QUEUE_NAMES.HUBSPOT_POLLING)); hubspotPollingQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.HUBSPOT_POLLING }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.HUBSPOT_POLLING }, 'Queue initialized'); } return hubspotPollingQueue; };
 
 // export const getPositionIngestionQueue = (): Queue => { if (!positionIngestionQueue) { positionIngestionQueue = new Queue(QUEUE_NAMES.POSITION_INGESTION, positionIngestionQueueConfig); positionIngestionQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.POSITION_INGESTION }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.POSITION_INGESTION }, 'Queue initialized'); } return positionIngestionQueue; }; // no borrar
-export const getNetworkerQueue = (): Queue => { if (!networkerQueue) { networkerQueue = new Queue(QUEUE_NAMES.NETWORKER, networkerQueueConfig); networkerQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.NETWORKER }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.NETWORKER }, 'Queue initialized (Networker)'); } return networkerQueue; };
+// getNetworkerQueue — deprecated
 export const getNeo4jSyncQueue = (): Queue => { if (!neo4jSyncQueue) { neo4jSyncQueue = new Queue(QUEUE_NAMES.NEO4J_SYNC, neo4jSyncQueueConfig); neo4jSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.NEO4J_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.NEO4J_SYNC }, 'Queue initialized (Neo4j Sync)'); } return neo4jSyncQueue; };
 export const getDigitalTwinQueue = (): Queue => { if (!digitalTwinQueue) { digitalTwinQueue = new Queue(QUEUE_NAMES.DIGITAL_TWIN, digitalTwinQueueConfig); digitalTwinQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.DIGITAL_TWIN }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.DIGITAL_TWIN }, 'Queue initialized (Digital Twin)'); } return digitalTwinQueue; };
 export const getStudioDigestQueue = (): Queue => { if (!studioDigestQueue) { studioDigestQueue = new Queue(QUEUE_NAMES.STUDIO_DIGEST, studioDigestQueueConfig); studioDigestQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.STUDIO_DIGEST }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.STUDIO_DIGEST }, 'Queue initialized (Studio Digest)'); } return studioDigestQueue; };
@@ -84,7 +84,7 @@ export const getAllQueues = (): Queue[] => [
   getDataIngestionQueue(), getWorkflowExecutionQueue(),
   getProfileSyncQueue(), getHubSpotPollingQueue(),
   // getPositionIngestionQueue(), // no borrar
-  getNetworkerQueue(), getNeo4jSyncQueue(), getDigitalTwinQueue(),
+  getNeo4jSyncQueue(), getDigitalTwinQueue(),
   getStudioDigestQueue(), getStudioTrainingPairsQueue(), getStudioTrainingStatusQueue(),
   getCanvasWorkflowExecutionQueue(),
 ];
@@ -97,7 +97,7 @@ export const closeAllQueues = async (): Promise<void> => {
     profileSyncQueue,
     hubspotPollingQueue,
     // positionIngestionQueue, // no borrar
-    networkerQueue, neo4jSyncQueue, digitalTwinQueue,
+    neo4jSyncQueue, digitalTwinQueue,
     studioDigestQueue, studioTrainingPairsQueue, studioTrainingStatusQueue,
     canvasWorkflowExecutionQueue,
   ].filter((q): q is Queue => q !== null);
@@ -114,7 +114,7 @@ export const closeAllQueues = async (): Promise<void> => {
   profileSyncQueue = null;
   hubspotPollingQueue = null;
   // positionIngestionQueue = null; // no borrar
-  networkerQueue = null; neo4jSyncQueue = null; digitalTwinQueue = null;
+  neo4jSyncQueue = null; digitalTwinQueue = null;
   studioDigestQueue = null; studioTrainingPairsQueue = null; studioTrainingStatusQueue = null;
   canvasWorkflowExecutionQueue = null;
 };
@@ -128,7 +128,7 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.PROFILE_SYNC]: getProfileSyncQueue,
   [QUEUE_NAMES.HUBSPOT_POLLING]: getHubSpotPollingQueue,
   // [QUEUE_NAMES.POSITION_INGESTION]: getPositionIngestionQueue, // no borrar
-  [QUEUE_NAMES.NETWORKER]: getNetworkerQueue,
+  // NETWORKER: deprecated
   [QUEUE_NAMES.NEO4J_SYNC]: getNeo4jSyncQueue,
   [QUEUE_NAMES.DIGITAL_TWIN]: getDigitalTwinQueue,
   [QUEUE_NAMES.STUDIO_DIGEST]: getStudioDigestQueue,

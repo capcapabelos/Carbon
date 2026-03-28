@@ -502,7 +502,7 @@ export default function PageTab() {
       case 'workflow':
         navigateTo({
           type: 'workflows',
-          label: 'Canvas',
+          label: 'Workflow Builder',
           deepState: {
             workflowId: sourceId || itemId,
             workflowName: name,

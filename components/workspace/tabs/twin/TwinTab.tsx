@@ -34,6 +34,8 @@ import { NodeStyleEditor, RelStyleEditor } from './TwinStyleEditor';
 import TwinOnboarding from './project/TwinOnboarding';
 import TwinKnowledgeView from './folders/TwinKnowledgeView';
 import TwinQueryPanel from './query/TwinQueryPanel';
+import TwinFloatingToolbar from './TwinFloatingToolbar';
+import TwinNodeBrowser from './TwinNodeBrowser';
 import styles from './twin.module.css';
 import ks from './folders/twinKnowledge.module.css';
 
@@ -96,9 +98,9 @@ export default function TwinTab() {
   // Track as recent on mount
   useEffect(() => {
     trackRecent({
-      key: 'twin', iconType: 'twin', label: 'Digital Twin',
-      path: 'Twin', color: '#EF4444',
-      nav: { viewType: 'twin', viewLabel: 'Digital Twin' },
+      key: 'twin', iconType: 'twin', label: 'Twin',
+      path: 'Twin', color: '#2d72d2',
+      nav: { viewType: 'twin', viewLabel: 'Twin' },
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -173,64 +175,12 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
   // v9.0: Cypher console
   const [showQuery, setShowQuery] = useState(false);
+  // v10.0: Node browser modal
+  const [showNodeBrowser, setShowNodeBrowser] = useState(false);
   const [queryHeight, setQueryHeight] = useState(280);
 
-  // ══════════════════════════════════════════════════════════════
-  // v6.1: WARM PATH TRIGGER ON MOUNT
-  // ══════════════════════════════════════════════════════════════
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-
-    const trigger = async () => {
-      try {
-        const res = await fetch('/api/model/net/refresh', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId }),
-        });
-        if (!res.ok || cancelled) return;
-
-        const data = await res.json();
-        const didFire = typeof data.fired === 'number' ? data.fired > 0 : data.fired === true;
-
-        if (!didFire || cancelled) return;
-
-        setWarmStatus('enriching');
-
-        const pollInterval = 8_000;
-        const maxAttempts = 5;
-        let attempt = 0;
-
-        const poll = async () => {
-          if (cancelled) return;
-          attempt++;
-
-          const result = await silentRefresh();
-
-          if (result.updated) {
-            setWarmStatus('done');
-            setTimeout(() => { if (!cancelled) setWarmStatus('idle'); }, 3000);
-            return;
-          }
-
-          if (attempt < maxAttempts) {
-            setTimeout(poll, pollInterval);
-          } else {
-            setWarmStatus('idle');
-          }
-        };
-
-        setTimeout(poll, 15_000);
-
-      } catch {
-        // Non-fatal: twin already works with hot-path data
-      }
-    };
-
-    trigger();
-    return () => { cancelled = true; };
-  }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // v6.1 warm path trigger removed — Twin no longer auto-fetches.
+  // The user builds their workspace via "Add Nodes".
 
   // ── Auto-save (v8.1: uses expandedForConfig + isCollapsedForConfig) ──
   const readyRef = useRef(false);
@@ -368,83 +318,14 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
   return (
     <div className={styles.container}>
-      {/* Toolbar */}
+      {/* Top bar — minimal identity only */}
       <div className={styles.toolbar}>
-        {/* v7.1: Foundry-style — icon in red box, "Twin" label outside */}
-        <div style={twinTitleWrapStyle}>
-          <div style={twinIconBoxStyle}>
-{renderIconByName('graph', 20, '#B91C1C')}
-          </div>
-          <span style={twinLabelStyle}>Twin Graph</span>
-        </div>
-        <div className={styles.toolbarDivider} />
-
-        {/* v6.1: Warm path status */}
-        {warmStatus === 'enriching' && (
-          <span className={styles.rendererBadge} style={{ color: '#f59e0b', borderColor: '#f59e0b40', background: 'rgba(245,158,11,0.08)' }}>
-            <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', backgroundColor: '#f59e0b', marginRight: 5, animation: 'twinSpin 1s linear infinite' }} />
-            Enriching…
-          </span>
-        )}
-        {warmStatus === 'done' && (
-          <span className={styles.rendererBadge} style={{ color: '#10b981', borderColor: '#10b98140', background: 'rgba(16,185,129,0.08)' }}>
-            ✓ Updated
-          </span>
-        )}
-
-        {meta.nodeCount > 0 && (
-          <div className={styles.toolbarStats}>
-            <span><span className={styles.toolbarStatValue}>{visibleNodes.length}</span>/<span style={{ opacity: 0.5 }}>{meta.nodeCount}</span> nodes</span>
-            <span><span className={styles.toolbarStatValue}>{visibleRels.length}</span> rels</span>
-          </div>
-        )}
-        <span className={styles.toolbarSpacer} />
-        {renderer === 'webgl' && <span className={styles.rendererBadge}>WebGL</span>}
-
-        {/* v8.0: isShowAll drives the button — Expand All = show everything, Collapse All = backbone only */}
-        {isShowAll
-          ? <button className={styles.toolbarBtn} onClick={collapseAll}>Collapse All</button>
-          : <button className={styles.toolbarBtn} onClick={expandAll}>Expand All</button>}
-
-        <button className={styles.toolbarBtn} onClick={handleRefresh}>Refresh</button>
-        <button className={styles.toolbarBtn} onClick={handleFit}>Fit</button>
-        {pinned.size > 0 && <button className={styles.toolbarBtn} onClick={handleUnpinAll}>Unpin ({pinned.size})</button>}
-
-        {/* v9.0: Cypher console toggle */}
-        <button
-          className={`${styles.toolbarBtn} ${showQuery ? styles.toolbarBtnActive : ''}`}
-          onClick={() => setShowQuery(p => !p)}
-          title="Cypher console"
-          style={showQuery ? { background: 'rgba(249, 226, 175, 0.1)', borderColor: 'rgba(249, 226, 175, 0.3)', color: '#f9e2af' } : undefined}
-        >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <polyline points="4 17 10 11 4 5" />
-            <line x1="12" y1="19" x2="20" y2="19" />
-          </svg>
-          Query
-        </button>
-
-        {/* v7.0: Knowledge button */}
-        <button
-          className={ks.knowledgeBtn}
-          onClick={() => setShowKnowledge(true)}
-          title="Open Knowledge view"
-        >
-          <span className={ks.knowledgeBtnIcon}>
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-              <path d="M2 3h5l1.5 1.5H14v9.5H2z" />
-              <path d="M5 8h6M5 10.5h4" />
-            </svg>
-          </span>
-          Knowledge
-        </button>
-
-        <div className={styles.toolbarDivider} />
-        <button className={styles.sidebarToggle} onClick={() => setSidebarOpen(v => !v)}>
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-            {sidebarOpen ? <path d="M10 2v12M2 2h12v12H2z" /> : <path d="M6 2v12M2 2h12v12H2z" />}
-          </svg>
-        </button>
+        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          {renderIconByName('graph', 20, '#2d72d2')}
+        </span>
+        <span style={{ fontSize: 14, fontWeight: 600, letterSpacing: '-0.01em', color: 'var(--ws-text)', userSelect: 'none' }}>
+          Twin
+        </span>
       </div>
 
       {/* Body */}
@@ -464,9 +345,39 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           )}
           {isEmpty && (
             <div className={styles.emptyState}>
-              <div className={styles.emptyStateTitle}>Twin</div>
-              <div className={styles.emptyStateDesc}>No graph data. Run a weave to populate.</div>
+              <div className={styles.emptyStateIcon}>
+                <svg width="80" height="80" viewBox="-1 -1 18 18" fill="none" stroke="#bcc3cb" strokeWidth="0.5">
+                  <path d="M14 3c-1.06 0-1.92.83-1.99 1.88l-1.93.97A2.95 2.95 0 008 5c-.56 0-1.08.16-1.52.43L3.97 3.34C3.98 3.23 4 3.12 4 3c0-1.1-.9-2-2-2s-2 .9-2 2 .9 2 2 2c.24 0 .47-.05.68-.13l2.51 2.09C5.08 7.29 5 7.63 5 8c0 .96.46 1.81 1.16 2.35l-.56 1.69c-.91.19-1.6.99-1.6 1.96 0 1.1.9 2 2 2s2-.9 2-2c0-.51-.2-.97-.51-1.32l.56-1.69A2.99 2.99 0 0011 8c0-.12-.02-.24-.04-.36l1.94-.97c.32.21.69.33 1.1.33 1.1 0 2-.9 2-2s-.9-2-2-2" />
+                </svg>
+              </div>
+              <div className={styles.emptyStateText}>
+                Your twin is empty.{' '}
+                <button className={styles.emptyStateLink} onClick={() => setShowNodeBrowser(true)}>
+                  Add resources
+                </button>
+                {' '}to start building.
+              </div>
             </div>
+          )}
+
+          {/* Floating canvas toolbar */}
+          {!isLoading && meta.nodeCount > 0 && (
+            <TwinFloatingToolbar
+              isShowAll={isShowAll}
+              onExpandAll={expandAll}
+              onCollapseAll={collapseAll}
+              onRefresh={handleRefresh}
+              onFit={handleFit}
+              onToggleQuery={() => setShowQuery(p => !p)}
+              showQuery={showQuery}
+              onToggleKnowledge={() => setShowKnowledge(true)}
+              onToggleSidebar={() => setSidebarOpen(v => !v)}
+              onAddNodes={() => setShowNodeBrowser(true)}
+              sidebarOpen={sidebarOpen}
+              hasSelection={!!selected}
+              onUnpinAll={handleUnpinAll}
+              pinnedCount={pinned.size}
+            />
           )}
 
           {/* NVL — ALWAYS mounted if we have data */}
@@ -497,7 +408,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           )}
         </div>
 
-        {sidebarOpen && (
+        {sidebarOpen && !isEmpty && (
           <StyledSidebar
             labelCounts={meta.labelCounts} relTypeCounts={meta.relTypeCounts}
             filters={filters} onToggleFilter={toggleFilter} onClearFilters={clearFilters}
@@ -544,12 +455,16 @@ function TwinTabReady({ initialConfig, saveConfig }: {
       <div className={styles.statsBar}>
         <span className={styles.statsBarItem}>All (<span className={styles.statsBarValue}>{meta.nodeCount}</span>)</span>
         <span className={styles.statsBarItem}>Visible (<span className={styles.statsBarValue}>{visibleNodes.length}</span>)</span>
-        {/* v8.0: Only show "Expanded" count in selective mode */}
         {!isShowAll && expanded.size > 0 && <span className={styles.statsBarItem}>Expanded (<span className={styles.statsBarValue}>{expanded.size}</span>)</span>}
         {pinned.size > 0 && <span className={styles.statsBarItem}>Pinned (<span className={styles.statsBarValue}>{pinned.size}</span>)</span>}
         <span className={styles.statsBarSpacer} />
         {meta.downloadedAt && <span className={styles.statsBarItem}>Fetched <span className={styles.statsBarValue}>{new Date(meta.downloadedAt).toLocaleTimeString()}</span></span>}
       </div>
+
+      {/* Node browser modal */}
+      {showNodeBrowser && (
+        <TwinNodeBrowser userId={userId!} onClose={() => setShowNodeBrowser(false)} />
+      )}
     </div>
   );
 }

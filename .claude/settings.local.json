@@ -83,7 +83,12 @@
       "Bash(grep -r \"update.*object_type\\\\|update.*link_type\\\\|insert.*LinkType\\\\|suggest\\\\|recommend\" /c/storelyAI/app/api/model --include=*.ts)",
       "Bash(grep -ri \"ISA-95\\\\|SCOR\\\\|OPC-UA\\\\|OPC UA\\\\|asset.*admin\\\\|administration.*shell\\\\|W3C\\\\|thing.*description\\\\|openAPI\\\\|REST\\\\|SWAGGER\\\\|json-ld\\\\|jsonld\\\\|RDF\" /c/storelyAI --include=*.ts --include=*.tsx --include=*.md)",
       "Bash(grep -E \"\\\\.\\(sql|ts\\)$\")",
-      "Bash(grep -r \"CREATE TABLE.*link_type\\\\|CREATE TABLE.*LinkType\" /c/storelyAI --include=*.sql --include=*.ts)"
+      "Bash(grep -r \"CREATE TABLE.*link_type\\\\|CREATE TABLE.*LinkType\" /c/storelyAI --include=*.sql --include=*.ts)",
+      "Bash(git checkout:*)",
+      "Bash(git status:*)",
+      "Bash(grep -r renderIconByName /c/storelyAI/components /c/storelyAI/pages --include=*.tsx --include=*.ts)",
+      "Bash(find /c/storelyAI/components/workspace/tabs -name *objecttype* -o -name *ModelTab*)",
+      "Bash(grep -rn \"label: ''Properties''\" c:/storelyAI/components/workspace/tabs --include=\"*.tsx\" --include=\"*.jsx\")"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail"

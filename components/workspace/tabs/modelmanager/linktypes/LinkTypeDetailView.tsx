@@ -1232,11 +1232,7 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
                 <div className={s.card}>
                   <div className={s.cardHeader}>Properties <span className={s.cardHeaderCount}>0</span></div>
                   <div className={s.propsEmpty}>
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-quaternary, #d0d7de)" strokeWidth="1.3" strokeLinecap="round">
-                      <line x1="6" y1="6" x2="20" y2="6" /><circle cx="4" cy="6" r="1.5" fill="var(--ws-text-quaternary)" stroke="none" />
-                      <line x1="6" y1="12" x2="20" y2="12" /><circle cx="4" cy="12" r="1.5" fill="var(--ws-text-quaternary)" stroke="none" />
-                      <line x1="6" y1="18" x2="16" y2="18" /><circle cx="4" cy="18" r="1.5" fill="var(--ws-text-quaternary)" stroke="none" />
-                    </svg>
+                    {renderIconByName('tags', 28, 'var(--ws-text-quaternary, #d0d7de)')}
                     <strong>No properties</strong>
                     <span>Only link types with the object-type join method have properties.</span>
                   </div>

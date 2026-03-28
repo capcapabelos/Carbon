@@ -102,7 +102,7 @@ function LinkCanvasPickerModal({ userId, objectName, onClose, onSelect, onCreate
             {renderIconByName('layout', 18, '#34d399')}
           </div>
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: '#1d1d1f' }}>Open in Nerve Center</div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: '#1d1d1f' }}>Open in Graphs</div>
             <div style={{ fontSize: 12, color: '#8b949e', marginTop: 1 }}>Choose a canvas to create the link on</div>
           </div>
           <button onClick={onClose} style={{ width: 28, height: 28, border: 'none', background: 'none', cursor: 'pointer', borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#8b949e' }}>

@@ -70,7 +70,7 @@ const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   object:      { bp: 'symbol-circle',color: '#06B6D4' },
   link_type:   { bp: 'link',         color: '#2d72d2' },
   link:        { bp: 'link',         color: '#6366f1' },
-  graph:       { bp: 'layout',       color: '#34D399' },
+  graph:       { bp: 'layout',       color: '#CF3F38' },
   notebook:    { bp: 'manual',       color: '#845EF7' },
 };
 

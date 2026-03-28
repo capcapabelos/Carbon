@@ -46,11 +46,11 @@
   width: 56px;
   height: 56px;
   border-radius: 14px;
-  background: rgba(16, 185, 129, 0.08);
+  background: rgba(185, 28, 28, 0.08);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #10b981;
+  color: #2d72d2;
   margin-bottom: 20px;
 }
 
@@ -167,27 +167,23 @@
 }
 
 .createBtn {
-  width: 100%;
-  height: 40px;
-  border-radius: 9px;
-  border: none;
-  background: #10b981;
+  padding: 7px 16px;
+  border-radius: 3px;
+  border: 1px solid #238551;
+  background: #238551;
   color: #fff;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   font-family: inherit;
   cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  transition: background 0.15s, transform 0.1s;
+  gap: 6px;
+  transition: all .15s;
 }
 .createBtn:hover:not(:disabled) {
-  background: #0d9668;
-}
-.createBtn:active:not(:disabled) {
-  transform: scale(0.98);
+  background: #1c6e42;
+  border-color: #1c6e42;
 }
 .createBtn:disabled {
   opacity: 0.5;

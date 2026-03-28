@@ -29,6 +29,9 @@ export interface TwinNodeMenuProps {
   isExpanded: boolean;
   isExpandable: boolean;
   neighborCount: number;
+  /** Optional: select/deselect for workspace browser */
+  onToggleSelect?: (nodeId: string) => void;
+  isSelected?: boolean;
 }
 
 export default function TwinNodeMenu({
@@ -37,6 +40,7 @@ export default function TwinNodeMenu({
   onSelectRelated, onDismissNodes, onFitToNodes,
   onPinNode, onUnpinNode,
   isPinned, isExpanded, isExpandable, neighborCount,
+  onToggleSelect, isSelected,
 }: TwinNodeMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -82,6 +86,23 @@ export default function TwinNodeMenu({
       </div>
 
       <div className={styles.contextMenuDivider} />
+
+      {/* Select / Deselect (browser mode) */}
+      {onToggleSelect && (
+        <button className={styles.contextMenuItem} onClick={() => { onToggleSelect(nodeId); onClose(); }}>
+          {isSelected ? (
+            <>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#cf222e" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="2" /><path d="M5 5l6 6M11 5l-6 6" /></svg>
+              Deselect
+            </>
+          ) : (
+            <>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="2" /><path d="M5 8l2 2 4-4" /></svg>
+              Select for workspace
+            </>
+          )}
+        </button>
+      )}
 
       {/* Inspect */}
       <button className={styles.contextMenuItem} onClick={() => { onInspect(nodeId); onClose(); }}>

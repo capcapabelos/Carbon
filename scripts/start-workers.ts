@@ -62,12 +62,8 @@ import { createBusinessProfileWorker } from '../lib/workers/business-profile-wor
 // } from '../lib/workers/position-resolution-worker'; // no borrar
 
 // ============================================================================
-// NETWORKER (v4.4) — Per-object-type neural net
+// NETWORKER — DEPRECATED (v4.0: removed, sync goes direct to Neo4j)
 // ============================================================================
-import {
-  startNetworkerWorker,
-  stopNetworkerWorker,
-} from '../lib/workers/networker';
 
 // ============================================================================
 // NEO4J SYNC (v5.0) — Net to Neo4j Aura graph materialization
@@ -164,8 +160,8 @@ const CONFIG = {
   // Position Resolution (ON by default)
   // ENABLE_POSITION_RESOLUTION: process.env.ENABLE_POSITION_RESOLUTION !== 'false', // no borrar
 
-  // Networker (ON by default)
-  ENABLE_NETWORKER: process.env.ENABLE_NETWORKER !== 'false',
+  // Networker — DEPRECATED
+  ENABLE_NETWORKER: false,
 
   // Neo4j Sync (ON if NEO4J_URI is set)
   ENABLE_NEO4J_SYNC: !!process.env.NEO4J_URI,
@@ -199,7 +195,7 @@ const workers: Worker[] = [];
 const pollingWorkers: any[] = [];
 const cloudApiWorkers: Worker[] = [];
 
-let networkerWorkerInstance: Worker | null = null;
+// networkerWorkerInstance removed — Networker deprecated
 let neo4jSyncWorkerInstance: Worker | null = null;
 let digitalTwinWorkerInstance: Worker | null = null;
 let netSyncListenerRunning = false;
@@ -283,16 +279,7 @@ async function startWorkers(): Promise<void> {
     //   } // no borrar
     // } // no borrar
 
-    // ── NETWORKER WORKER (v4.4) ──
-    if (CONFIG.ENABLE_NETWORKER) {
-      console.log('\n🕸️  Starting Networker Worker...');
-      try {
-        networkerWorkerInstance = startNetworkerWorker();
-        workerLogger.info('Networker Worker started (per-object-type neural net)');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, 'Failed to start Networker Worker');
-      }
-    }
+    // ── NETWORKER WORKER — DEPRECATED (sync goes direct to Neo4j) ──
 
     // ── NEO4J SYNC WORKER (v5.0) ──
     if (CONFIG.ENABLE_NEO4J_SYNC) {
@@ -365,7 +352,6 @@ async function startWorkers(): Promise<void> {
     // ── SUMMARY ──
     const totalWorkers = workers.length + pollingWorkers.length + cloudApiWorkers.length
       // + (positionResolutionRunning ? 1 : 0) // no borrar
-      + (networkerWorkerInstance ? 1 : 0)
       + (neo4jSyncWorkerInstance ? 1 : 0) + (digitalTwinWorkerInstance ? 1 : 0)
       + (netSyncListenerRunning ? 1 : 0)
       + (reactiveEngineRunning ? 1 : 0)
@@ -375,7 +361,7 @@ async function startWorkers(): Promise<void> {
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
       cloudApiWorkers: cloudApiWorkers.length,
       // positionResolution: positionResolutionRunning ? 1 : 0, // no borrar
-      networker: networkerWorkerInstance ? 1 : 0,
+      // networker: deprecated,
       neo4jSync: neo4jSyncWorkerInstance ? 1 : 0,
       digitalTwin: digitalTwinWorkerInstance ? 1 : 0,
       netSyncListener: netSyncListenerRunning ? 1 : 0,
@@ -392,7 +378,7 @@ async function startWorkers(): Promise<void> {
           webhook: workers.length, polling: pollingWorkers.length,
           cloudApi: cloudApiWorkers.length,
           // positionResolution: positionResolutionRunning ? 'active' : 'disabled', // no borrar
-          networker: networkerWorkerInstance ? 'active' : 'disabled',
+          // networker: deprecated,
           neo4jSync: neo4jSyncWorkerInstance ? 'active' : 'disabled',
           digitalTwin: digitalTwinWorkerInstance ? 'active' : 'disabled',
           netSyncListener: netSyncListenerRunning ? 'active' : 'disabled',
@@ -472,12 +458,7 @@ async function shutdown(): Promise<void> {
     }
 
     // Networker Worker (v4.4)
-    if (networkerWorkerInstance) {
-      workerLogger.info('Shutting down Networker Worker...');
-      await stopNetworkerWorker(networkerWorkerInstance);
-      networkerWorkerInstance = null;
-      workerLogger.info('Networker Worker stopped');
-    }
+    // Networker Worker — deprecated
 
     // Position Resolution Worker (v4.3) // no borrar
     // if (positionResolutionRunning) { // no borrar
@@ -554,7 +535,7 @@ console.log('   - Data Ingestion (Palantir)');
 console.log('   - Workflow Execution');
 console.log(`\n🔬 Entity Extraction:   ❌ (deprecated — objects sync from datasets)`);
 // console.log(`📡 Position Resolution: ${CONFIG.ENABLE_POSITION_RESOLUTION ? '✅' : '❌'}`); // no borrar
-console.log(`🕸️  Networker:           ${CONFIG.ENABLE_NETWORKER ? '✅ (per-type neural net)' : '❌'}`);
+console.log(`🕸️  Networker:           ❌ (deprecated — sync goes direct to Neo4j)`);
 console.log(`🔵 Neo4j Sync:          ${CONFIG.ENABLE_NEO4J_SYNC ? '✅ (graph materialization)' : '❌ (NEO4J_URI not set)'}`);
 console.log(`🧬 Digital Twin:        ${CONFIG.ENABLE_DIGITAL_TWIN ? '✅ (neural graph architect)' : '❌ (NEO4J_URI not set)'}`);
 console.log(`📡 Net Sync Listener:   ${CONFIG.ENABLE_NET_SYNC_LISTENER ? '✅ (PG LISTEN/NOTIFY → twin sync)' : '❌ (NEO4J_URI not set)'}`);

@@ -20,6 +20,43 @@
 .sidebarToggle { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; border: 1px solid var(--ws-border); background: transparent; color: var(--ws-text-tertiary); cursor: pointer; transition: all 0.12s ease; }
 .sidebarToggle:hover { background: var(--ws-hover); color: var(--ws-text); }
 
+/* ── Floating canvas toolbar (GraphEditor-style) ── */
+.floatingToolbar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: var(--ws-bg-elevated, #fff);
+  border: 1px solid var(--ws-border, #e5e7eb);
+  box-shadow: 0 2px 12px var(--ws-shadow, rgba(0, 0, 0, 0.06));
+  z-index: 15;
+}
+.floatingToolbarGroup { display: flex; align-items: center; gap: 1px; }
+.floatingToolbarDivider { width: 1px; height: 24px; background: var(--ws-border, #e5e7eb); margin: 0 6px; }
+.floatingToolbarBtn {
+  display: flex; align-items: center; gap: 5px;
+  padding: 6px 10px; border-radius: 6px; border: none;
+  background: transparent; cursor: pointer;
+  font-size: 12px; font-weight: 500; color: var(--ws-text-secondary, #57606a);
+  font-family: inherit; white-space: nowrap; transition: background 0.1s, color 0.1s;
+}
+.floatingToolbarBtn:hover { background: var(--ws-bg-hover, #f3f4f6); color: var(--ws-text, #1d1d1f); }
+.floatingToolbarBtnActive { background: var(--ws-bg-active, #e8f0fe); color: #2d72d2; }
+.floatingToolbarBtnDisabled { opacity: 0.35; cursor: not-allowed; }
+.floatingToolbarBtnIcon { width: 16px; height: 16px; flex-shrink: 0; }
+.floatingToolbarDropdownArrow { width: 10px; height: 10px; color: var(--ws-text-tertiary, #8b949e); }
+.floatingToolbarBtnSquare {
+  width: 34px; height: 34px; display: flex; align-items: center; justify-content: center;
+  border-radius: 6px; border: 1px solid var(--ws-border, #e5e7eb);
+  background: var(--ws-bg-elevated, #fff); cursor: pointer; color: var(--ws-text-secondary, #57606a);
+}
+.floatingToolbarBtnSquare:hover { border-color: #2d72d2; color: #2d72d2; }
+
 /* ── Body ── */
 .body { flex: 1; display: flex; overflow: hidden; position: relative; }
 .canvasWrapper { flex: 1; position: relative; overflow: hidden; background: #0d0d12; }
@@ -42,10 +79,11 @@
 .errorText { font-size: 13px; color: var(--ws-text-secondary); max-width: 320px; text-align: center; }
 .retryBtn { padding: 6px 16px; border-radius: 6px; border: 1px solid var(--ws-border); background: transparent; color: var(--ws-text-secondary); font-size: 12px; font-weight: 500; font-family: inherit; cursor: pointer; }
 .retryBtn:hover { background: var(--ws-hover); color: var(--ws-text); }
-.emptyState { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); display: flex; flex-direction: column; align-items: center; gap: 12px; pointer-events: none; user-select: none; z-index: 1; }
-.emptyStateIcon { width: 56px; height: 56px; border-radius: 16px; background: rgba(16,185,129,0.08); display: flex; align-items: center; justify-content: center; color: #10b981; }
-.emptyStateTitle { font-size: 15px; font-weight: 600; color: var(--ws-text); opacity: 0.45; }
-.emptyStateDesc { font-size: 12.5px; color: var(--ws-text-tertiary); opacity: 0.6; max-width: 280px; text-align: center; line-height: 1.5; }
+.emptyState { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); display: flex; flex-direction: column; align-items: center; gap: 14px; user-select: none; z-index: 1; }
+.emptyStateIcon { display: flex; align-items: center; justify-content: center; opacity: 0.45; }
+.emptyStateText { font-size: 14px; color: var(--ws-text-tertiary, #8b949e); }
+.emptyStateLink { display: inline; padding: 0; border: none; background: none; color: #2d72d2; font-size: 14px; font-weight: 600; cursor: pointer; font-family: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.emptyStateLink:hover { color: #215db0; }
 
 /* ════════════════════════════════════════════════════════════════════
    DETAIL PANEL — SOLID
@@ -82,7 +120,8 @@
 /* ════════════════════════════════════════════════════════════════════
    SIDEBAR — LARGE items (Neo4j Explore style)
    ════════════════════════════════════════════════════════════════════ */
-.sidebar { width: 240px; flex-shrink: 0; display: flex; flex-direction: column; border-left: 1px solid var(--ws-border); background: var(--ws-surface); overflow: hidden; }
+.sidebar { position: absolute; top: 0; right: 0; bottom: 0; width: 260px; display: flex; flex-direction: column; border-left: 1px solid var(--ws-border); background: var(--ws-surface); overflow: hidden; z-index: 16; box-shadow: -4px 0 20px rgba(0,0,0,0.08); animation: sidebarSlideIn 0.2s ease; }
+@keyframes sidebarSlideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
 .sidebarHeader { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--ws-border); flex-shrink: 0; }
 .sidebarTabs { display: flex; gap: 0; }
 .sidebarTab, .sidebarTabActive { padding: 6px 12px; border: none; background: transparent; font-size: 12px; font-weight: 500; font-family: inherit; cursor: pointer; color: var(--ws-text-tertiary); border-bottom: 2px solid transparent; transition: all 0.12s ease; }

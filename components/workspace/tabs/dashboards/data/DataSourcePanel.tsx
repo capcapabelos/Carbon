@@ -85,7 +85,7 @@ const DS_ICONS: Record<string, { bp: string; color: string }> = {
   object: { bp: 'symbol-circle', color: '#06B6D4' },
   link: { bp: 'link', color: '#6366f1' },
   folder: { bp: 'folder-open', color: '#E8A838' },
-  graph: { bp: 'layout', color: '#34D399' },
+  graph: { bp: 'layout', color: '#CF3F38' },
 };
 
 function SourceIcon({ type, size = 16, color }: { type: string; size?: number; color?: string }) {
@@ -196,7 +196,7 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
         return { id: kf.id, type: 'knowledge', name: kf.name, displayName: kf.name, meta: { folderType: kf.type, children_count: kf.children_count }, fields: [] };
       }
       case 'twin_graph':
-        return { id: 'twin-graph', type: 'twin_graph', name: 'Twin Graph', displayName: 'Twin Graph', meta: item, fields: [] };
+        return { id: 'twin-graph', type: 'twin_graph', name: 'Twin', displayName: 'Twin', meta: item, fields: [] };
       default:
         return { id: item.id, type, name: item.name, displayName: item.name, meta: {}, fields: [] };
     }
@@ -391,9 +391,9 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
               {activeCategory === 'twin_graph' && (twinStats ? (
                 <div className={`${styles.item} ${isStagedOrAttached('twin-graph') ? styles.itemSelected : ''}`} onClick={() => toggleStaged('twin_graph', twinStats)}>
                   <Check checked={isStagedOrAttached('twin-graph')} disabled={alreadyAttachedIds.has('twin-graph')} />
-                  <SourceIcon type="graph" size={18} color="#EF4444" />
+                  <SourceIcon type="graph" size={18} color="#2d72d2" />
                   <div className={styles.itemInfo}>
-                    <span className={styles.itemName}>Twin Graph</span>
+                    <span className={styles.itemName}>Twin</span>
                     <span className={styles.itemMeta}>{twinStats.nodeCount ?? '?'} nodes · {twinStats.edgeCount ?? '?'} edges · {twinStats.labelCount ?? '?'} labels</span>
                   </div>
                   {alreadyAttachedIds.has('twin-graph') && <span className={styles.itemBadge}>Added</span>}

@@ -8,7 +8,7 @@ export const IN_SUITE_BP_ICONS: Record<string, { icon: string; color: string }> 
   'storely-insuite.ontologyManager':  { icon: 'cube',          color: '#E07B39' }, // C.model
   'storely-insuite.objectOperations': { icon: 'cube',          color: '#E07B39' }, // C.model
   'storely-insuite.linkOperations':   { icon: 'link',          color: '#007AFF' }, // C.home (blue)
-  'storely-insuite.twinQuery':        { icon: 'graph',         color: '#EF4444' }, // C.twin (red)
+  'storely-insuite.twinQuery':        { icon: 'graph',         color: '#2d72d2' }, // C.twin (blue)
   'storely-insuite.datasetPipeline':  { icon: 'th',            color: '#2D8659' }, // C.integrations (green)
   'storely-insuite.trainingPipeline': { icon: 'layers',        color: '#8B5CF6' }, // C.studio (purple)
   'storely-insuite.projectFiles':     { icon: 'folder-open',   color: '#4FC3F7' }, // C.files (blue)

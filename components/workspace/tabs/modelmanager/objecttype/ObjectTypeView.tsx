@@ -378,10 +378,10 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
 
   // ── Sidebar nav items ──
   const navItems: { id: TabId; label: string; count?: number; icon: React.ReactNode }[] = [
-    { id: 'overview', label: 'Overview', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg> },
-    { id: 'properties', label: 'Properties', count: properties.length, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></svg> },
-    { id: 'datasources', label: 'Datasources', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" /><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" /></svg> },
-    { id: 'objects', label: 'Objects', count: objectCount, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 00-3-3.87" /><path d="M16 3.13a4 4 0 010 7.75" /></svg> },
+    { id: 'overview', label: 'Overview', icon: renderIconByName('desktop', 16, 'currentColor') },
+    { id: 'properties', label: 'Properties', count: properties.length, icon: renderIconByName('tags', 16, 'currentColor') },
+    { id: 'datasources', label: 'Datasources', icon: renderIconByName('database', 16, 'currentColor') },
+    { id: 'objects', label: 'Objects', count: objectCount, icon: renderIconByName('cube', 16, 'currentColor') },
     ...(hasGeoProperties ? [{ id: 'map' as TabId, label: 'Map', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="10" r="3" /><path d="M12 2a8 8 0 018 8c0 5.4-8 12-8 12S4 15.4 4 10a8 8 0 018-8z" /></svg> }] : []),
     { id: 'twin' as TabId, label: 'Twin', icon: renderIconByName('graph', 16, 'currentColor') },
   ];

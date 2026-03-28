@@ -64,10 +64,10 @@ interface RecentEvent {
 // ============================================================================
 
 const COLORS: Record<string, string> = {
-  nerveCenter: '#34D399', workflows: '#30D158', aiStudio: '#FF2D92',
+  nerveCenter: '#CF3F38', workflows: '#30D158', aiStudio: '#FF2D92',
   integrations: '#2D8659', canvas: '#F59E0B', accent: '#6366f1',
   success: '#22c55e', warning: '#f59e0b', danger: '#ef4444', info: '#3b82f6',
-  files: '#4FC3F7', model: '#E07B39', twin: '#EF4444',
+  files: '#4FC3F7', model: '#E07B39', twin: '#2d72d2',
 };
 
 const TYPE_COLORS: Record<string, string> = {
@@ -454,9 +454,9 @@ export default function WorkspaceHome() {
       <section style={{ marginBottom: 36 }}>
         <SectionHead title="Workspace" icon={Layers} darkMode={darkMode} />
         <div className={s.modulesGrid}>
-          <ModuleCard icon={Network} title="Nerve Center" color={COLORS.nerveCenter} description="Knowledge graph explorer. Visualize entities, relationships, and patterns." onClick={() => ws.openGraph()} stats={health ? `${health.total_objects} entities · ${health.total_links} links` : undefined} darkMode={darkMode} delayClass={s.delay1} />
-          <ModuleCard icon={Network} title="Canvas" color={COLORS.canvas} description="Visual workflow builder. Design, connect, and automate your business processes." onClick={() => ws.openWorkflows()} darkMode={darkMode} delayClass={s.delay2} />
-          <ModuleCard customIcon={<DigitalTwinIcon size={22} />} title="Digital Twin" color={COLORS.twin} description="Build and simulate digital twin models on an interactive canvas." onClick={() => ws.openTwin()} darkMode={darkMode} delayClass={s.delay3} />
+          <ModuleCard icon={Network} title="Graphs" color={COLORS.nerveCenter} description="Knowledge graph explorer. Visualize entities, relationships, and patterns." onClick={() => ws.openGraph()} stats={health ? `${health.total_objects} entities · ${health.total_links} links` : undefined} darkMode={darkMode} delayClass={s.delay1} />
+          <ModuleCard icon={Network} title="Workflow Builder" color={COLORS.canvas} description="Visual workflow builder. Design, connect, and automate your business processes." onClick={() => ws.openWorkflows()} darkMode={darkMode} delayClass={s.delay2} />
+          <ModuleCard customIcon={<DigitalTwinIcon size={22} />} title="Twin" color={COLORS.twin} description="Build and simulate digital twin models on an interactive canvas." onClick={() => ws.openTwin()} darkMode={darkMode} delayClass={s.delay3} />
           <ModuleCard icon={FolderOpen} title="Files" color={COLORS.files} description="File & folder organizer. Manage documents, imports, and exports in one place." onClick={() => ws.openFiles()} darkMode={darkMode} delayClass={s.delay4} />
           <ModuleCard icon={Cuboid} title="Model Manager" color={COLORS.model} description="Ontology model builder. Create, version, and manage your data schemas." onClick={() => ws.openModel()} darkMode={darkMode} delayClass={s.delay5} />
           <ModuleCard icon={Brain} title="AI Studio" color={COLORS.aiStudio} description="Your AI astronauts. Configure assistants, review suggestions, train agents." onClick={() => ws.openTab({ id: 'ai-studio', type: 'ai-studio', label: 'AI Studio' })} darkMode={darkMode} delayClass={s.delay6} />
@@ -479,7 +479,7 @@ export default function WorkspaceHome() {
           <div className={`${s.bottomBox} ${dm(darkMode)}`}>
             <QuickAction icon={Search} label="Open Explorer" onClick={() => ws.openExplorer()} color={COLORS.accent} darkMode={darkMode} />
             <QuickAction icon={Network} label="Open Graph" onClick={() => ws.openGraph()} color={COLORS.nerveCenter} darkMode={darkMode} />
-            <QuickAction icon={Target} label="Digital Twin" onClick={() => ws.openTwin()} color={COLORS.twin} darkMode={darkMode} />
+            <QuickAction icon={Target} label="Twin" onClick={() => ws.openTwin()} color={COLORS.twin} darkMode={darkMode} />
             <QuickAction icon={FolderOpen} label="Open Files" onClick={() => ws.openFiles()} color={COLORS.files} darkMode={darkMode} />
             <QuickAction icon={Cuboid} label="Model Manager" onClick={() => ws.openModel()} color={COLORS.model} darkMode={darkMode} />
             <QuickAction icon={Plus} label="Create Entity" onClick={() => ws.openGraph()} color={COLORS.success} darkMode={darkMode} />

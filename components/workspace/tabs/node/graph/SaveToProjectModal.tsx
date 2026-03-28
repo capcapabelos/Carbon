@@ -107,8 +107,8 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
 
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '18px 22px 14px', borderBottom: '1px solid var(--ws-border, #e5e7eb)' }}>
-          <div style={{ width: 32, height: 32, borderRadius: 8, background: '#34d39918', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            {renderIconByName('layout', 18, '#34d399')}
+          <div style={{ width: 32, height: 32, borderRadius: 8, background: '#CF3F3818', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            {renderIconByName('layout', 18, '#CF3F38')}
           </div>
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)' }}>Save graph</div>

@@ -9,6 +9,7 @@
 'use client';
 
 import React, { useState, useCallback } from 'react';
+import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import styles from './twinOnboarding.module.css';
 
 interface TwinOnboardingProps {
@@ -18,7 +19,7 @@ interface TwinOnboardingProps {
 
 export default function TwinOnboarding({ userId, onComplete }: TwinOnboardingProps) {
   const [phase, setPhase] = useState<'create' | 'welcome'>('create');
-  const [name, setName] = useState('My Digital Twin');
+  const [name, setName] = useState('My Twin');
   const [desc, setDesc] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,7 +39,7 @@ export default function TwinOnboarding({ userId, onComplete }: TwinOnboardingPro
           userId,
           type: 'project',
           name: name.trim(),
-          description: desc.trim() || 'Digital Twin project — graph visualization and analysis',
+          description: desc.trim() || 'Twin project — graph visualization and analysis',
           space: 'Default',
         }),
       });
@@ -73,17 +74,12 @@ export default function TwinOnboarding({ userId, onComplete }: TwinOnboardingPro
         <div className={styles.modal}>
           {/* Icon */}
           <div className={styles.iconWrap}>
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-              <circle cx="12" cy="12" r="9" opacity="0.2" />
-              <circle cx="12" cy="12" r="5" />
-              <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
-              <path d="M12 3v2M12 19v2M3 12h2M19 12h2" opacity="0.3" />
-            </svg>
+            {renderIconByName('graph', 32, '#2d72d2')}
           </div>
 
-          <h2 className={styles.title}>Set up your Digital Twin</h2>
+          <h2 className={styles.title}>Set up your Twin</h2>
           <p className={styles.subtitle}>
-            Your digital twin needs a dedicated project to store its graph data, 
+            Your twin needs a dedicated project to store its graph data, 
             configurations, and analysis outputs.
           </p>
 
@@ -94,7 +90,7 @@ export default function TwinOnboarding({ userId, onComplete }: TwinOnboardingPro
               className={styles.input}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="My Digital Twin"
+              placeholder="My Twin"
               autoFocus
               onKeyDown={(e) => e.key === 'Enter' && name.trim() && handleCreate()}
             />
@@ -130,7 +126,7 @@ export default function TwinOnboarding({ userId, onComplete }: TwinOnboardingPro
                   Creating…
                 </>
               ) : (
-                'Create project'
+                '+ Create project'
               )}
             </button>
           </div>
@@ -157,7 +153,7 @@ export default function TwinOnboarding({ userId, onComplete }: TwinOnboardingPro
           </div>
 
           <h2 className={styles.welcomeTitle}>Success</h2>
-          <p className={styles.welcomeSubtitle}>Explore your organization's digital twin</p>
+          <p className={styles.welcomeSubtitle}>Explore your organization's twin</p>
         </div>
       )}
     </div>

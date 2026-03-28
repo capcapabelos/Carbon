@@ -194,7 +194,7 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
     await job.updateProgress(10);
 
     // ══════════════════════════════════════════════════════════════════
-    // Phase 2: ObjectType nodes — reads directly from `object_types`
+    // Phase 2: ObjectType nodes + property schema + link type schema
     // ══════════════════════════════════════════════════════════════════
 
     let otQuery = `
@@ -214,8 +214,76 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
 
     const { rows: otRows } = await workerDb.query(otQuery, otParams);
 
+    // Load property definitions for all types being synced
+    const otIds = otRows.map((r: any) => r.id);
+    let propsSchema: Record<string, any[]> = {};
+    if (otIds.length > 0) {
+      const { rows: propRows } = await workerDb.query(
+        `SELECT p.object_type_id, p.column_name, p.display_name, p.data_type,
+                p.role, p.enabled, p.searchable, p.sort_order, p.description
+         FROM object_type_properties p
+         WHERE p.object_type_id = ANY($1)
+         ORDER BY p.sort_order`,
+        [otIds],
+      );
+      for (const p of propRows) {
+        if (!propsSchema[p.object_type_id]) propsSchema[p.object_type_id] = [];
+        propsSchema[p.object_type_id].push({
+          column: p.column_name,
+          name: p.display_name || p.column_name,
+          type: p.data_type,
+          role: p.role,
+          enabled: p.enabled,
+          searchable: p.searchable,
+          description: p.description || '',
+        });
+      }
+    }
+
+    // Load link type definitions for all types
+    let linksSchema: Record<string, any[]> = {};
+    if (otIds.length > 0) {
+      const { rows: ltRows } = await workerDb.query(
+        `SELECT lt.id, lt.name, lt.display_name, lt.cardinality,
+                lt.source_type_id, lt.target_type_id,
+                st.name AS source_name, tt.name AS target_name
+         FROM link_types lt
+         LEFT JOIN object_types st ON lt.source_type_id = st.id
+         LEFT JOIN object_types tt ON lt.target_type_id = tt.id
+         WHERE lt.user_id = $1 AND lt.status != 'archived'
+           AND (lt.source_type_id = ANY($2) OR lt.target_type_id = ANY($2))`,
+        [userId, otIds],
+      );
+      for (const lt of ltRows) {
+        const key = lt.source_type_id;
+        if (!linksSchema[key]) linksSchema[key] = [];
+        linksSchema[key].push({
+          id: lt.id,
+          name: lt.display_name || lt.name,
+          cardinality: lt.cardinality,
+          targetTypeId: lt.target_type_id,
+          targetName: lt.target_name || '?',
+          sourceName: lt.source_name || '?',
+        });
+        // Also index on target side
+        const tKey = lt.target_type_id;
+        if (tKey !== key) {
+          if (!linksSchema[tKey]) linksSchema[tKey] = [];
+          linksSchema[tKey].push({
+            id: lt.id,
+            name: lt.display_name || lt.name,
+            cardinality: lt.cardinality,
+            targetTypeId: lt.source_type_id,
+            targetName: lt.source_name || '?',
+            sourceName: lt.target_name || '?',
+            direction: 'inbound',
+          });
+        }
+      }
+    }
+
     if (otRows.length > 0) {
-      const typesSynced = await syncObjectTypesDirect(userId, otRows, syncGen);
+      const typesSynced = await syncObjectTypesDirect(userId, otRows, syncGen, propsSchema, linksSchema);
       workerLogger.info({ userId, typesSynced }, '🔵 [Neo4jSync] ObjectTypes synced');
     }
     await job.updateProgress(25);
@@ -296,6 +364,8 @@ async function syncObjectTypesDirect(
   userId: string,
   otRows: any[],
   syncGen: number,
+  propsSchema: Record<string, any[]> = {},
+  linksSchema: Record<string, any[]> = {},
 ): Promise<number> {
   let synced = 0;
 
@@ -315,6 +385,8 @@ async function syncObjectTypesDirect(
       status: ot.status || 'active',
       propertyCount: parseInt(ot.property_count, 10) || 0,
       totalObjects: parseInt(ot.object_count, 10) || 0,
+      propertiesSchema: safeJsonString(propsSchema[ot.id] || []),
+      linkTypesSchema: safeJsonString(linksSchema[ot.id] || []),
     }));
 
     const session = getNeo4jSession('WRITE');
@@ -335,6 +407,8 @@ async function syncObjectTypesDirect(
              ot.status = item.status,
              ot.propertyCount = item.propertyCount,
              ot.totalObjects = item.totalObjects,
+             ot.propertiesSchema = item.propertiesSchema,
+             ot.linkTypesSchema = item.linkTypesSchema,
              ot.syncGen = $syncGen,
              ot.lastSyncAt = datetime()
          WITH ot

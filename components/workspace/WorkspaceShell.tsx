@@ -310,12 +310,12 @@ const RECENTS_W = 320;
 
 const C: Record<string, string> = {
   home: '#007AFF', object: '#06B6D4', explorer: '#6366f1',
-  graph: '#34D399', analysis: '#f59e0b',
+  graph: '#CF3F38', analysis: '#f59e0b',
   workflows: '#F59E0B', integrations: '#2D8659', 'ai-studio': '#FF2D92',
   settings: '#8E8E93', files: '#4FC3F7', model: '#E07B39',
   search: '#6366f1', notifications: '#f59e0b',
   recents: '#78909C', ciro: '#10B981',
-  twin: '#EF4444',
+  twin: '#2d72d2',
   studio: '#8B5CF6',
   dashboards: '#2d72d2',
   pages: '#FBBF24',
@@ -334,11 +334,11 @@ const VIEW_ICONS: Record<TabType, any> = {
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
-  home: 'Home', object: 'Object', explorer: 'Explorer', graph: 'Nerve Center',
-  analysis: 'Analysis', workflows: 'Canvas',
+  home: 'Home', object: 'Object', explorer: 'Explorer', graph: 'Graphs',
+  analysis: 'Analysis', workflows: 'Workflow Builder',
   integrations: 'Data Connection', 'ai-studio': 'AI Studio',
   settings: 'Settings', files: 'Files', model: 'Model Manager',
-  twin: 'Twin Graph',
+  twin: 'Twin',
   studio: 'Training Studio',
   dashboards: 'Dashboards',
   'sql-editor': 'SQL Editor',
@@ -356,7 +356,7 @@ function BpIcon({ name, size = 18, color = 'currentColor' }: { name: string; siz
 }
 
 function TwinIcon({ size = 22 }: { size?: number }) {
-  return <BpIcon name="graph" size={size} color="#B91C1C" />;
+  return <BpIcon name="graph" size={size} color="#2d72d2" />;
 }
 
 // ============================================================================
@@ -383,9 +383,9 @@ function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: Re
 const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
   folder: '#E8A838', project: '#E8A838', dataset: DATASET_COLOR, notebook: '#845EF7',
   source: '#2D8659', object: '#06B6D4', link: '#6366f1', app: '#26A69A',
-  file: '#78909C', workflow: '#F59E0B', graph: '#34D399',
+  file: '#78909C', workflow: '#F59E0B', graph: '#CF3F38',
   search: '#6366f1', model: '#E07B39', settings: '#8E8E93',
-  twin: '#EF4444',
+  twin: '#2d72d2',
   studio: '#8B5CF6', object_type: '#2d72d2',
   dashboard: '#2d72d2',
   page: '#FBBF24',
@@ -797,15 +797,15 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   // Build app definitions (with React icons) — memoized
   const appDefinitions = useMemo<AppDefinition[]>(() => [
-    { id: 'model-manager', name: 'Model Manager', description: 'Define and manage ontology object types, link types, and data models.', category: 'Models', icon: <BpIcon name="cube" size={18} color={C.model} />, color: C.model, viewType: 'model' },
-    { id: 'node-graph', name: 'Nerve Center', description: 'Visualize and analyze complex relationships between objects and systems.', category: 'Analytics & Operations', icon: <BpIcon name="layout" size={18} color={C.graph} />, color: C.graph, viewType: 'graph' },
-    { id: 'twin', name: 'Twin Graph', description: 'Build and interact with a digital twin of your real-world operations.', category: 'Analytics & Operations', icon: <TwinIcon size={18} />, color: C.twin, viewType: 'twin' },
-    { id: 'canvas', name: 'Canvas', description: 'Design and orchestrate automated workflows with a visual editor.', category: 'Application Development', icon: <BpIcon name="flow-branch" size={18} color={C.workflows} />, color: C.workflows, viewType: 'workflows' },
+    { id: 'model-manager', name: 'Model Manager', description: 'Define and manage ontology paradigms', category: 'Models', icon: <BpIcon name="cube" size={18} color={C.model} />, color: C.model, viewType: 'model' },
+    { id: 'node-graph', name: 'Graphs', description: 'Visualize and analyze complex relationships between objects and systems.', category: 'Analytics & Operations', icon: <BpIcon name="layout" size={18} color={C.graph} />, color: C.graph, viewType: 'graph' },
+    { id: 'twin', name: 'Twin', description: 'Build and interact with a digital twin of your real-world operations.', category: 'Analytics & Operations', icon: <TwinIcon size={18} />, color: C.twin, viewType: 'twin' },
+    { id: 'canvas', name: 'Workflow Builder', description: 'Design and orchestrate automated workflows with a visual editor.', category: 'Application Development', icon: <BpIcon name="flow-branch" size={18} color={C.workflows} />, color: C.workflows, viewType: 'workflows' },
     { id: 'dashboards', name: 'Dashboards', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <BpIcon name="page-layout" size={18} color={C.dashboards} />, color: C.dashboards, viewType: 'dashboards' },
     { id: 'data-connection', name: 'Data Connection', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <BpIcon name="database" size={18} color={C.integrations} />, color: C.integrations, viewType: 'integrations' },
     { id: 'training-studio', name: 'Training Studio', description: 'Train, fine-tune, and evaluate machine learning models.', category: 'AI / ML', icon: <BpIcon name="layers" size={18} color={C.studio} />, color: C.studio, viewType: 'studio' },
-    { id: 'pages', name: 'Page', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <BpIcon name="document" size={18} color={C.pages} />, color: C.pages, viewType: 'pages' },
-    { id: 'datasets-studio', name: 'Datasets', description: 'Browse, inspect, filter, and iterate on all your datasets from a unified Supabase-style data studio.', category: 'Data Integration', icon: <BpIcon name="th" size={18} color={C.datasets} />, color: C.datasets, viewType: 'datasets' },
+    { id: 'pages', name: 'Pages', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <BpIcon name="document" size={18} color={C.pages} />, color: C.pages, viewType: 'pages' },
+    { id: 'datasets-studio', name: 'Datasets', description: 'Browse, inspect, filter, and iterate on all your datasets from a unified data studio.', category: 'Data Integration', icon: <BpIcon name="th" size={18} color={C.datasets} />, color: C.datasets, viewType: 'datasets' },
   ], []);
 
   // handleOpenApp defined after navigateTo
@@ -915,12 +915,12 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   }, [navigateTo, trackRecent]);
 
   const openExplorer     = useCallback((q?: string) => navigateTo({ id: 'explorer', type: 'explorer', label: q ? `Search: ${q}` : 'Explorer', query: q }), [navigateTo]);
-  const openGraph        = useCallback(() => navigateTo({ id: 'graph', type: 'graph', label: 'Nerve Center' }), [navigateTo]);
-  const openWorkflows    = useCallback(() => navigateTo({ id: 'workflows', type: 'workflows', label: 'Canvas' }), [navigateTo]);
+  const openGraph        = useCallback(() => navigateTo({ id: 'graph', type: 'graph', label: 'Graphs' }), [navigateTo]);
+  const openWorkflows    = useCallback(() => navigateTo({ id: 'workflows', type: 'workflows', label: 'Workflow Builder' }), [navigateTo]);
   const openIntegrations = useCallback(() => navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' }), [navigateTo]);
   const openFiles        = useCallback(() => navigateTo({ id: 'files', type: 'files', label: 'Files' }), [navigateTo]);
   const openModel        = useCallback(() => navigateTo({ id: 'model', type: 'model', label: 'Model Manager' }), [navigateTo]);
-  const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Twin Graph' }), [navigateTo]);
+  const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Twin' }), [navigateTo]);
   const openStudio       = useCallback(() => navigateTo({ id: 'studio', type: 'studio', label: 'Training Studio' }), [navigateTo]);
   const openDashboards   = useCallback(() => navigateTo({ id: 'dashboards', type: 'dashboards', label: 'Dashboards' }), [navigateTo]);
   const openSqlEditor    = useCallback(() => navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' }), [navigateTo]);

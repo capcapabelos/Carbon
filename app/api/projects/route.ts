@@ -231,7 +231,10 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    if (matchedFiles && matchedFiles.length > 0) await enrichObjectFiles(matchedFiles); await enrichLinkTypeFiles(matchedFiles);
+    if (matchedFiles && matchedFiles.length > 0) {
+      await enrichObjectFiles(matchedFiles);
+      await enrichLinkTypeFiles(matchedFiles);
+    }
 
     // Track IDs already added from project_files to avoid duplicates
     const seenSourceIds = new Set<string>();

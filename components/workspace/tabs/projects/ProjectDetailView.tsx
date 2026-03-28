@@ -105,7 +105,7 @@ const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   link: { bp: 'link', color: '#6366f1' },
   object_type: { bp: 'cube', color: '#E07B39' },
   object: { bp: 'symbol-circle', color: '#06B6D4' },
-  graph: { bp: 'layout', color: '#34D399' },
+  graph: { bp: 'layout', color: '#CF3F38' },
   workflow: { bp: 'flow-branch', color: '#F59E0B' },
   dashboard: { bp: 'page-layout', color: '#2d72d2' },
   notebook: { bp: 'manual', color: '#845EF7' },
@@ -546,7 +546,7 @@ export default function ProjectDetailView({
         return;
       }
       const ds = { workflowId, workflowName: file.name };
-      ws.navigateTo({ type: 'workflows', label: 'Canvas', deepState: ds });
+      ws.navigateTo({ type: 'workflows', label: 'Workflow Builder', deepState: ds });
       track('workflow', 'workflows', ds);
       return;
     }

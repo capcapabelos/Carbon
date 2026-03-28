@@ -60,7 +60,7 @@ const RP_ICONS: Record<string, { bp: string; color: string }> = {
   folder: { bp: 'folder-open', color: '#E8A838' },
   dataset: { bp: 'th', color: '#2D8659' },
   page: { bp: 'document', color: '#FBBF24' },
-  graph: { bp: 'layout', color: '#34D399' },
+  graph: { bp: 'layout', color: '#CF3F38' },
   object_type: { bp: 'cube', color: '#E07B39' },
   notebook: { bp: 'manual', color: '#845EF7' },
   dashboard: { bp: 'page-layout', color: '#2d72d2' },

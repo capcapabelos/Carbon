@@ -230,29 +230,9 @@ const ALL_FACETS = [
   'synthesis',
 ];
 
-/**
- * Utility: Given a warm decision, determine the Networker trigger type.
- * Maps the warm decision back to the trigger types the Networker understands.
- */
-export function toNetworkerTrigger(decision: WarmDecision): string {
-  if (decision.reason === 'manual_refresh') return 'manual';
-  if (decision.reason === 'structural_change') return 'schema_changed';
-
-  // If only object mutations, use objects_changed
-  const facets = new Set(decision.facets);
-  if (!facets.has('relationship_topology') && !facets.has('cross_type_context')) {
-    return 'objects_changed';
-  }
-  if (!facets.has('population_analysis') && !facets.has('schema_analysis')) {
-    return 'links_changed';
-  }
-
-  // Mixed → use manual to get full coverage
-  return 'manual';
-}
+// toNetworkerTrigger — removed (Networker deprecated)
 
 export default {
   WARM_CONFIG,
   evaluate,
-  toNetworkerTrigger,
 };

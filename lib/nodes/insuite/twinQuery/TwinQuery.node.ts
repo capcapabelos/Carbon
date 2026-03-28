@@ -4,7 +4,7 @@ export const twinQueryNode: INodeTypeDescription = {
   displayName: 'Twin Query',
   name: 'storely-insuite.twinQuery',
   icon: 'fa:project-diagram',
-  iconColor: '#EF4444',
+  iconColor: '#2d72d2',
   group: ['transform'],
   version: [1],
   defaultVersion: 1,

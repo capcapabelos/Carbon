@@ -186,7 +186,10 @@ export function useTwinGraph(o: {
     finally { if (id === fid.current) setLoading(false); }
   }, [userId]);
 
-  useEffect(() => { if (userId) refetch(); }, [userId, refetch]);
+  // v6.0: No auto-fetch on mount. The Twin starts empty.
+  // The user decides what to bring in via the "Add Nodes" browser.
+  // refetch() is still available for manual/programmatic use.
+  // useEffect(() => { if (userId) refetch(); }, [userId, refetch]);
 
   // ══════════════════════════════════════════════════════════════
   // v4.1: SILENT REFRESH (unchanged)

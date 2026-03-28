@@ -48,20 +48,20 @@ import {
   incrementalLinkDelete,
 } from '@/lib/canvas/helper/incremental-sync';
 import { getPendingSummary } from '@/lib/canvas/helper/mutation-ledger';
-import { evaluate, toNetworkerTrigger } from '@/lib/canvas/helper/warm-triggers';
+import { evaluate } from '@/lib/canvas/helper/warm-triggers';
 
 // ============================================================================
 // LAZY IMPORTS (avoid circular dependencies)
 // ============================================================================
 
-let _enqueueNetworkerJob: typeof import('@/lib/workers/networker').enqueueNetworkerJob | null = null;
+let _enqueueNeo4jSyncJob: typeof import('@/lib/workers/neo4j-sync').enqueueNeo4jSyncJob | null = null;
 
-async function getEnqueueNetworkerJob() {
-  if (!_enqueueNetworkerJob) {
-    const mod = await import('@/lib/workers/networker');
-    _enqueueNetworkerJob = mod.enqueueNetworkerJob;
+async function getEnqueueNeo4jSyncJob() {
+  if (!_enqueueNeo4jSyncJob) {
+    const mod = await import('@/lib/workers/neo4j-sync');
+    _enqueueNeo4jSyncJob = mod.enqueueNeo4jSyncJob;
   }
-  return _enqueueNetworkerJob;
+  return _enqueueNeo4jSyncJob;
 }
 
 let _knowledgeReactor: typeof import('@/lib/ai/knowledge-sync-reactor') | null = null;
@@ -141,20 +141,17 @@ async function evaluateWarmPath(
       return;
     }
 
-    const enqueue = await getEnqueueNetworkerJob();
-    const triggerType = toNetworkerTrigger(decision);
+    const enqueue = await getEnqueueNeo4jSyncJob();
 
     await enqueue({
       userId,
+      triggerType: 'manual',
       objectTypeId,
-      triggerType: triggerType as any,
-      facets: decision.facets.length > 0 ? decision.facets : null,
     });
 
     console.log(
       `${LOG_PREFIX} Warm path fired → ${objectTypeId} ` +
-        `(reason: ${decision.reason}, facets: [${decision.facets.join(', ')}], ` +
-        `pending: ${decision.pendingMutations})`,
+        `(reason: ${decision.reason}, pending: ${decision.pendingMutations})`,
     );
   } catch (err: any) {
     console.error(`${LOG_PREFIX} Warm path evaluation failed:`, err.message);
