@@ -1276,6 +1276,7 @@ export async function POST(req: NextRequest) {
         if (!patch && nameUpdate === undefined) {
           return NextResponse.json({ error: 'patch (object) or name (string) required' }, { status: 400 });
         }
+        const supabaseAdmin = (await import('@/lib/db/client')).default;
         if (objectIds.length > 500) {
           return NextResponse.json({ error: 'Max 500 objects per batch' }, { status: 400 });
         }
