@@ -890,6 +890,12 @@ async function syncObjectInstancesBatched(
 
       // Flatten properties into Neo4j-safe scalar map
       const flatProps: Record<string, any> = {};
+      // Reserved keys that must NOT be overwritten by dataset properties
+      const RESERVED_KEYS = new Set([
+        'id', 'userId', 'objectTypeId', 'name', 'primaryKey',
+        'propertiesJson', 'confidence', 'syncGen', 'lastSyncAt',
+        'createdAt', 'location',
+      ]);
       // props may be a string (JSON) or object — normalize
       let propsObj = props;
       if (typeof propsObj === 'string') {
@@ -898,6 +904,7 @@ async function syncObjectInstancesBatched(
       if (propsObj && typeof propsObj === 'object' && !Array.isArray(propsObj)) {
         for (const [key, val] of Object.entries(propsObj)) {
           if (val == null) continue;
+          if (RESERVED_KEYS.has(key)) continue; // never overwrite node identity/meta
           // Only store scalars — Neo4j doesn't support nested objects as properties
           if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
             flatProps[key] = val;
@@ -908,7 +915,7 @@ async function syncObjectInstancesBatched(
       }
 
       const sanitized = sanitizeParams({
-        id: row.id,
+        id: String(row.id),
         objectTypeId: row.object_type_id,
         name: row.name || 'Unnamed',
         primaryKey: row.primary_key || '',

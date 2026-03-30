@@ -138,7 +138,8 @@
       "Bash(grep -r \"objects_resolved\\\\|dataset_row_id\" /c/storelyAI/lib --include=*.ts)",
       "Bash(awk 'NR>=19 && NR<=344' components/workspace/tabs/modelmanager/objecttype/IconColorPicker.tsx)",
       "Bash(awk 'NR>=351 && NR<=368' components/workspace/tabs/modelmanager/objecttype/IconColorPicker.tsx)",
-      "Bash(ls c:/storelyAI/public/images/template2*)"
+      "Bash(ls c:/storelyAI/public/images/template2*)",
+      "Bash(grep -r \"indexOf\\\\|id:.*+\\\\|id:\\\\s*[0-9]\\\\|\\\\.id\\\\s*=\\\\s*offset\\\\|\\\\.id\\\\s*=\\\\s*count\" /c/storelyAI --include=\"*.ts\" ! -path \"*/node_modules/*\")"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail"

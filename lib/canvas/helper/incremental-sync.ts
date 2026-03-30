@@ -92,6 +92,12 @@ export async function incrementalObjectUpsert(
     const batch = objects.map(row => {
       // Flatten properties into Neo4j-safe scalar map
       const flatProps: Record<string, any> = {};
+      // Reserved keys that must NOT be overwritten by dataset properties
+      const RESERVED_KEYS = new Set([
+        'id', 'userId', 'objectTypeId', 'name', 'primaryKey',
+        'propertiesJson', 'confidence', 'syncGen', 'lastSyncAt',
+        'createdAt', 'location',
+      ]);
       let propsObj = row.properties;
       if (typeof propsObj === 'string') {
         try { propsObj = JSON.parse(propsObj); } catch { propsObj = null; }
@@ -99,6 +105,7 @@ export async function incrementalObjectUpsert(
       if (propsObj && typeof propsObj === 'object' && !Array.isArray(propsObj)) {
         for (const [key, val] of Object.entries(propsObj)) {
           if (val == null) continue;
+          if (RESERVED_KEYS.has(key)) continue; // never overwrite node identity/meta
           if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
             flatProps[key] = val;
           } else {
@@ -107,7 +114,7 @@ export async function incrementalObjectUpsert(
         }
       }
       return {
-        id: row.id,
+        id: String(row.id),
         objectTypeId: row.object_type_id,
         name: row.name || 'Unnamed',
         primaryKey: row.primary_key || '',
