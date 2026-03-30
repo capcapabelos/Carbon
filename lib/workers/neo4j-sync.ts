@@ -907,17 +907,19 @@ async function syncObjectInstancesBatched(
         }
       }
 
-      return sanitizeParams({
+      const sanitized = sanitizeParams({
         id: row.id,
         objectTypeId: row.object_type_id,
         name: row.name || 'Unnamed',
         primaryKey: row.primary_key || '',
         propertiesJson: safeJsonString(props),
-        flatProps,
         confidence: typeof row.confidence === 'number' ? row.confidence : 1.0,
         lat,
         lon,
       });
+      // Keep flatProps as a raw map — sanitizeParams would stringify it
+      sanitized.flatProps = flatProps;
+      return sanitized;
     });
 
     const session = getNeo4jSession('WRITE');
