@@ -2581,12 +2581,7 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
       if (meta.category === 'investigation' && snippet.name.includes('Quality')) {
         const entityName = meta.focusEntities?.[0]; const t = entityName ? typeMap.get(entityName) : null;
         if (t) {
-          // ── v2.0: waterfall for this entity's anomalies ──
-          const typeAnoms = anomalies.filter(a => a.parentTypeName === t.name);
-          if (typeAnoms.length >= 2) {
-            const wf = buildAnomalyWaterfallChart([t], typeAnoms);
-            if (wf) sections.push(chartSection('chart-quality-waterfall', 'Issue Impact', wf));
-          }
+          // (v2.0 waterfall chart removed — buildAnomalyWaterfallChart deprecated)
 
           const pop = jp(t.populationAnalysis);
           if (pop?.anomalies?.length > 0) {
