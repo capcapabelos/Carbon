@@ -919,7 +919,6 @@ async function syncObjectInstancesBatched(
         objectTypeId: row.object_type_id,
         name: row.name || 'Unnamed',
         primaryKey: row.primary_key || '',
-        propertiesJson: safeJsonString(props),
         confidence: typeof row.confidence === 'number' ? row.confidence : 1.0,
         lat,
         lon,
@@ -939,7 +938,6 @@ async function syncObjectInstancesBatched(
              o.objectTypeId = item.objectTypeId,
              o.name = item.name,
              o.primaryKey = item.primaryKey,
-             o.propertiesJson = item.propertiesJson,
              o.confidence = item.confidence,
              o.syncGen = $syncGen,
              o.lastSyncAt = datetime(),
@@ -972,7 +970,6 @@ async function syncObjectInstancesBatched(
                  o.objectTypeId = $objectTypeId,
                  o.name = $name,
                  o.primaryKey = $primaryKey,
-                 o.propertiesJson = $propertiesJson,
                  o.confidence = $confidence,
                  o.syncGen = $syncGen,
                  o.lastSyncAt = datetime()
@@ -1333,19 +1330,6 @@ function extractGeoCoordinates(
 
   return { lat: null, lon: null };
 }
-
-function safeJsonString(value: any): string {
-  if (value === null || value === undefined) return '{}';
-  if (typeof value === 'string') return value;
-  try {
-    if (value instanceof Map) return JSON.stringify(Object.fromEntries(value));
-    if (typeof value === 'object' && Object.keys(value).length === 0) return '{}';
-    return JSON.stringify(value);
-  } catch {
-    return '{}';
-  }
-}
-
 
 function sanitizeParams(params: Record<string, any>): Record<string, any> {
   let plain: Record<string, any>;

@@ -118,7 +118,6 @@ export async function incrementalObjectUpsert(
         objectTypeId: row.object_type_id,
         name: row.name || 'Unnamed',
         primaryKey: row.primary_key || '',
-        propertiesJson: safeJsonString(row.properties),
         flatProps,
         confidence: typeof row.confidence === 'number' ? row.confidence : 1.0,
       };
@@ -134,7 +133,6 @@ export async function incrementalObjectUpsert(
              o.objectTypeId = item.objectTypeId,
              o.name = item.name,
              o.primaryKey = item.primaryKey,
-             o.propertiesJson = item.propertiesJson,
              o.confidence = item.confidence,
              o.lastSyncAt = datetime()
          SET o += item.flatProps
@@ -374,20 +372,6 @@ export async function incrementalObjectTypeUpsert(
   } catch (err: any) {
     console.error(`${LOG_PREFIX} ObjectType upsert failed:`, err.message);
     return false;
-  }
-}
-
-// ============================================================================
-// HELPER
-// ============================================================================
-
-function safeJsonString(value: any): string {
-  if (value === null || value === undefined) return '{}';
-  if (typeof value === 'string') return value;
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return '{}';
   }
 }
 
