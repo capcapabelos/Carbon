@@ -92,8 +92,12 @@ export async function incrementalObjectUpsert(
     const batch = objects.map(row => {
       // Flatten properties into Neo4j-safe scalar map
       const flatProps: Record<string, any> = {};
-      if (row.properties && typeof row.properties === 'object') {
-        for (const [key, val] of Object.entries(row.properties)) {
+      let propsObj = row.properties;
+      if (typeof propsObj === 'string') {
+        try { propsObj = JSON.parse(propsObj); } catch { propsObj = null; }
+      }
+      if (propsObj && typeof propsObj === 'object' && !Array.isArray(propsObj)) {
+        for (const [key, val] of Object.entries(propsObj)) {
           if (val == null) continue;
           if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
             flatProps[key] = val;

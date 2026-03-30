@@ -849,14 +849,16 @@ async function syncObjectInstancesBatched(
   while (true) {
     // v3.0.1 FIX: Removed `o.metadata` (does not exist).
     // Added `o.source_refs` which is the actual jsonb metadata column.
-    // Use objects_resolved view to merge dataset_row.data + property_overrides
-    // into the properties field. Falls back to raw objects if view doesn't exist.
+    // Use objects_resolved view to get merged dataset_row.data + property_overrides.
+    // The view may not have source_refs, so we LEFT JOIN raw objects for geo data.
     const { rows } = await workerDb.query(
-      `SELECT o.id, o.name, o.object_type_id, o.primary_key,
-              o.properties, o.source_refs, o.confidence
-       FROM public.objects_resolved o
-       WHERE o.user_id = $1 AND o.status = 'active'
-       ORDER BY o.id
+      `SELECT r.id, r.name, r.object_type_id, r.primary_key,
+              r.properties, r.confidence,
+              raw.source_refs
+       FROM public.objects_resolved r
+       LEFT JOIN public.objects raw ON raw.id = r.id
+       WHERE r.user_id = $1 AND r.status = 'active'
+       ORDER BY r.id
        LIMIT $2 OFFSET $3`,
       [userId, CFG.INSTANCE_BATCH_SIZE, offset],
     ).catch(() => workerDb.query(
@@ -886,10 +888,15 @@ async function syncObjectInstancesBatched(
         props = filtered;
       }
 
-      // Flatten properties into Neo4j-safe scalar map (prefix with `p_` to avoid collisions)
+      // Flatten properties into Neo4j-safe scalar map
       const flatProps: Record<string, any> = {};
-      if (props && typeof props === 'object') {
-        for (const [key, val] of Object.entries(props)) {
+      // props may be a string (JSON) or object — normalize
+      let propsObj = props;
+      if (typeof propsObj === 'string') {
+        try { propsObj = JSON.parse(propsObj); } catch { propsObj = null; }
+      }
+      if (propsObj && typeof propsObj === 'object' && !Array.isArray(propsObj)) {
+        for (const [key, val] of Object.entries(propsObj)) {
           if (val == null) continue;
           // Only store scalars — Neo4j doesn't support nested objects as properties
           if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
