@@ -136,6 +136,7 @@ export async function incrementalObjectUpsert(
              o.confidence = item.confidence,
              o.lastSyncAt = datetime()
          SET o += item.flatProps
+         REMOVE o.propertiesJson
          WITH o, item
          MATCH (ot:ObjectType {id: item.objectTypeId, userId: $userId})
          MERGE (o)-[:INSTANCE_OF]->(ot)`,

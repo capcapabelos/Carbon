@@ -947,6 +947,7 @@ async function syncObjectInstancesBatched(
                ELSE null
              END
          SET o += item.flatProps
+         REMOVE o.propertiesJson
          WITH o, item
          MATCH (ot:ObjectType {id: item.objectTypeId, userId: $userId})
          MERGE (o)-[:INSTANCE_OF]->(ot)`,
@@ -974,6 +975,7 @@ async function syncObjectInstancesBatched(
                  o.syncGen = $syncGen,
                  o.lastSyncAt = datetime()
              SET o += $flatProps
+             REMOVE o.propertiesJson
              WITH o
              MATCH (ot:ObjectType {id: $objectTypeId, userId: $userId})
              MERGE (o)-[:INSTANCE_OF]->(ot)`,
