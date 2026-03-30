@@ -40,7 +40,7 @@ import c from '../chat/ciroChat.module.css';
 interface SnippetSection {
   id: string;
   title: string;
-  type: 'text' | 'metrics' | 'schema' | 'segments' | 'connections' | 'health_bar' | 'diagram' | 'table' | 'chart' | 'map';
+  type: 'text' | 'metrics' | 'schema' | 'segments' | 'connections' | 'diagram' | 'table' | 'chart' | 'map';
   content: any;
 }
 
@@ -119,12 +119,11 @@ interface Props {
 export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Props) {
   const { userId } = useAuth();
   const knowledge = useTwinKnowledge(userId ?? null, projectId);
-  const { tree, activeSnippet, activeSnippetId, breadcrumbs, stats, isLoading } = knowledge;
+  const { tree, activeSnippet, activeSnippetId, breadcrumbs, stats, isLoading, hasLoaded } = knowledge;
 
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeSection, setActiveSection] = useState('');
-  const [scaffolding, setScaffolding] = useState(false);
   const [justRefreshed, setJustRefreshed] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const prevTreeLenRef = useRef(0);
@@ -176,13 +175,15 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
   // from the server. When generation increments, we refetch.
   // This is how DeepWiki detects "wiki updated" — generation counter.
 
-  const [scaffoldGen, setScaffoldGen] = useState<number>(0);
-  const [lastIndexedAt, setLastIndexedAt] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [showRefreshPanel, setShowRefreshPanel] = useState(false);
+  // ════════════════════════════════════════════════════════════
+  // AUTO-REFRESH — Poll scaffold_generation to detect updates
+  // The scaffolder runs automatically after neo4j-sync (Phase 7).
+  // We poll the generation counter and refetch when it changes.
+  // ════════════════════════════════════════════════════════════
+
+  const scaffoldGenRef = useRef<number | null>(null);
   const genPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Poll scaffold generation every 10s — lightweight (single row read)
   useEffect(() => {
     if (!userId || !projectId) return;
 
@@ -192,143 +193,28 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
         if (!res.ok) return;
         const data = await res.json();
         const serverGen = data.generation || 0;
-        const serverUpdatedAt = data.updatedAt || null;
 
-        if (serverUpdatedAt) setLastIndexedAt(serverUpdatedAt);
+        if (scaffoldGenRef.current === null) {
+          // First poll — just record the baseline, don't refetch
+          scaffoldGenRef.current = serverGen;
+          return;
+        }
 
-        if (serverGen > scaffoldGen) {
-          setScaffoldGen(serverGen);
-          // New generation detected — refetch knowledge
+        if (serverGen > scaffoldGenRef.current) {
+          scaffoldGenRef.current = serverGen;
           knowledge.refetch();
           setJustRefreshed(true);
           setTimeout(() => setJustRefreshed(false), 3000);
         }
       } catch {
-        // Silent — polling failure is not critical
+        // Silent
       }
     };
 
-    // Initial check
     pollGeneration();
-
-    // Poll every 10s (more efficient than 20s heartbeat because
-    // it's a single metadata field read, not a full project_files query)
     genPollRef.current = setInterval(pollGeneration, 10_000);
-
-    return () => {
-      if (genPollRef.current) {
-        clearInterval(genPollRef.current);
-        genPollRef.current = null;
-      }
-    };
+    return () => { if (genPollRef.current) clearInterval(genPollRef.current); };
   }, [userId, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ════════════════════════════════════════════════════════════
-  // MANUAL REFRESH — DeepWiki-style "Refresh this knowledge"
-  // Quick: re-scaffolds with current enrichment + fresh counts
-  // Full: enqueues complete Digital Twin pipeline (takes longer)
-  // ════════════════════════════════════════════════════════════
-
-  const handleQuickRefresh = useCallback(async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    try {
-      const res = await fetch('/api/model/twin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'refresh-knowledge', mode: 'quick', projectId }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.generation) setScaffoldGen(data.generation);
-        if (data.updatedAt) setLastIndexedAt(data.updatedAt);
-        await knowledge.refetch();
-        setJustRefreshed(true);
-        setTimeout(() => setJustRefreshed(false), 3000);
-      }
-    } catch (err) {
-      console.error('[TwinKnowledge] Quick refresh failed:', err);
-    } finally {
-      setRefreshing(false);
-      setShowRefreshPanel(false);
-    }
-  }, [refreshing, knowledge, projectId]);
-
-  const handleFullRefresh = useCallback(async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    try {
-      await fetch('/api/model/twin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'refresh-knowledge', mode: 'full', projectId }),
-      });
-      // Full refresh enqueues a pipeline job — it'll take a while.
-      // Start fast-polling to detect when it finishes.
-      if (!fastPollRef.current) {
-        fastPollRef.current = setInterval(() => { knowledge.refetch(); }, 8_000);
-        fastPollTimeoutRef.current = setTimeout(() => {
-          if (fastPollRef.current) { clearInterval(fastPollRef.current); fastPollRef.current = null; }
-        }, 300_000); // poll for up to 5 minutes
-      }
-    } catch (err) {
-      console.error('[TwinKnowledge] Full refresh failed:', err);
-    } finally {
-      setRefreshing(false);
-      setShowRefreshPanel(false);
-    }
-  }, [refreshing, knowledge, projectId]);
-
-  // Legacy heartbeat for backward compat (extended to 300s, lower frequency)
-  const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const heartbeatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const fastPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const fastPollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    if (!userId || !projectId) return;
-    // Reduced frequency — generation polling handles the fast path now
-    heartbeatRef.current = setInterval(() => { knowledge.refetch(); }, 30_000);
-    heartbeatTimeoutRef.current = setTimeout(() => {
-      if (heartbeatRef.current) { clearInterval(heartbeatRef.current); heartbeatRef.current = null; }
-    }, 300_000); // Extended from 180s to 300s
-    return () => {
-      if (heartbeatRef.current) { clearInterval(heartbeatRef.current); heartbeatRef.current = null; }
-      if (heartbeatTimeoutRef.current) { clearTimeout(heartbeatTimeoutRef.current); heartbeatTimeoutRef.current = null; }
-    };
-  }, [userId, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (warmStatus !== 'enriching' && warmStatus !== 'done') return;
-    if (fastPollRef.current) return;
-    fastPollRef.current = setInterval(() => { knowledge.refetch(); }, 12_000);
-    fastPollTimeoutRef.current = setTimeout(() => {
-      if (fastPollRef.current) { clearInterval(fastPollRef.current); fastPollRef.current = null; }
-    }, 180_000);
-    return () => {
-      if (fastPollRef.current) { clearInterval(fastPollRef.current); fastPollRef.current = null; }
-      if (fastPollTimeoutRef.current) { clearTimeout(fastPollTimeoutRef.current); fastPollTimeoutRef.current = null; }
-    };
-  }, [warmStatus]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ════════════════════════════════════════════════════════════
-
-  const handleGenerate = useCallback(async () => {
-    if (scaffolding) return;
-    setScaffolding(true);
-    try {
-      await fetch('/api/model/twin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'scaffold-knowledge', projectId }),
-      });
-      await knowledge.refetch();
-    } catch (err) {
-      console.error('[TwinKnowledge] Generate failed:', err);
-    } finally {
-      setScaffolding(false);
-    }
-  }, [scaffolding, knowledge, projectId]);
 
   useEffect(() => {
     if (tree.length > 0 && expandedFolders.size === 0) {
@@ -418,99 +304,8 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
             <span style={{ fontSize: 10, color: '#10b981', marginLeft: 6, opacity: 1, transition: 'opacity 0.5s' }}>✓ Updated</span>
           )}
 
-          {/* DeepWiki-style refresh trigger */}
-          {!chatMode && tree.length > 0 && (
-            <button
-              onClick={() => setShowRefreshPanel(v => !v)}
-              title="Refresh knowledge"
-              style={{
-                marginLeft: 'auto', background: 'none', border: 'none',
-                color: refreshing ? 'var(--ws-accent, #10b981)' : 'var(--ws-text-tertiary)',
-                cursor: 'pointer', padding: '2px 4px', borderRadius: 4,
-                display: 'flex', alignItems: 'center', flexShrink: 0,
-                transition: 'color 0.15s',
-              }}
-            >
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
-                style={{ animation: refreshing ? 'twinSpin 1s linear infinite' : 'none' }}>
-                <path d="M1.5 8a6.5 6.5 0 0 1 11.3-4.4M14.5 8a6.5 6.5 0 0 1-11.3 4.4" />
-                <path d="M13.5 1v3.5H10M2.5 15v-3.5H6" />
-              </svg>
-            </button>
-          )}
         </div>
 
-        {/* ═══ REFRESH PANEL — DeepWiki style ═══ */}
-        {showRefreshPanel && !chatMode && (
-          <div style={{
-            margin: '0 8px 8px', padding: '12px 14px', borderRadius: 10,
-            background: 'var(--ws-bg-elevated, #1a1a1a)', border: '1px solid var(--ws-border-strong, #333)',
-            position: 'relative', boxShadow: '0 4px 12px var(--ws-shadow, rgba(0,0,0,0.3))',
-          }}>
-            <button
-              onClick={() => setShowRefreshPanel(false)}
-              style={{
-                position: 'absolute', top: 8, right: 8, background: 'none', border: 'none',
-                color: 'var(--ws-text-tertiary)', cursor: 'pointer', padding: '2px',
-                fontSize: 14, lineHeight: 1,
-              }}
-            >✕</button>
-
-            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 4 }}>
-              Refresh this knowledge
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--ws-text-secondary)', marginBottom: 10, lineHeight: 1.4 }}>
-              {lastIndexedAt ? (
-                <>Last indexed: {timeAgo(lastIndexedAt)} <span style={{ color: 'var(--ws-text-tertiary)' }}>({scaffoldGen ? `gen ${scaffoldGen}` : '—'})</span></>
-              ) : (
-                <>Not yet indexed</>
-              )}
-            </div>
-
-            <button
-              onClick={handleQuickRefresh}
-              disabled={refreshing}
-              style={{
-                width: '100%', padding: '8px 0', borderRadius: 8, border: 'none',
-                background: refreshing
-                  ? 'var(--ws-bg-subtle, #2a2a2a)'
-                  : 'linear-gradient(135deg, #10b981, #059669)',
-                color: refreshing ? 'var(--ws-text-tertiary)' : '#fff',
-                fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
-                cursor: refreshing ? 'wait' : 'pointer',
-                transition: 'all 0.15s',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-              }}
-            >
-              {refreshing ? (
-                <><span style={{
-                  display: 'inline-block', width: 8, height: 8, borderRadius: '50%',
-                  border: '2px solid var(--ws-text-tertiary)', borderTopColor: 'transparent',
-                  animation: 'twinSpin 0.6s linear infinite',
-                }} />Refreshing…</>
-              ) : 'Quick refresh'}
-            </button>
-
-            <button
-              onClick={handleFullRefresh}
-              disabled={refreshing}
-              style={{
-                width: '100%', marginTop: 6, padding: '7px 0', borderRadius: 8,
-                border: '1px solid var(--ws-border-strong, #333)',
-                background: 'var(--ws-bg-subtle, #1e1e1e)',
-                color: 'var(--ws-text-secondary)', fontSize: 11, fontFamily: 'inherit',
-                cursor: refreshing ? 'wait' : 'pointer',
-                transition: 'all 0.15s',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
-              }}
-            >
-              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M2 2v5h5M14 14V9H9" /><path d="M13.5 6.5A6 6 0 0 0 3 3.5M2.5 9.5A6 6 0 0 0 13 12.5" />
-              </svg>
-              Full rebuild (re-analyze everything)
-            </button>
-          </div>
-        )}
 
         {chatMode ? (
           <div className={s.treeContainer}>
@@ -580,20 +375,9 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
                   Loading knowledge…
                 </div>
               )}
-              {!isLoading && tree.length === 0 && (
+              {hasLoaded && !isLoading && tree.length === 0 && (
                 <div style={{ padding: '20px 12px', textAlign: 'center' }}>
-                  <div style={{ color: 'var(--ws-text-tertiary)', fontSize: 12, marginBottom: 12 }}>No knowledge yet.</div>
-                  <button onClick={handleGenerate} disabled={scaffolding}
-                    style={{
-                      padding: '8px 16px', borderRadius: 8, border: '1px solid var(--ws-border-strong)',
-                      background: 'var(--ws-bg-subtle)', color: 'var(--ws-text)', fontSize: 12, fontWeight: 600,
-                      fontFamily: 'inherit', cursor: scaffolding ? 'wait' : 'pointer',
-                      opacity: scaffolding ? 0.6 : 1, transition: 'all 0.12s',
-                      display: 'flex', alignItems: 'center', gap: 6, margin: '0 auto',
-                    }}
-                  >
-                    {scaffolding ? (<><span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', border: '1.5px solid var(--ws-text-tertiary)', borderTopColor: 'transparent', animation: 'twinSpin 0.6s linear infinite' }} />Generating…</>) : (<><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3h5l1.5 1.5H14v9.5H2z" /></svg>Generate Knowledge</>)}
-                  </button>
+                  <div style={{ color: 'var(--ws-text-tertiary)', fontSize: 12, marginBottom: 12 }}>No knowledge yet. Sync Object Types to the Twin first.</div>
                 </div>
               )}
               {filtered.map(folder => {
@@ -671,17 +455,20 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
                     </div>
                   ))}
                 </>
-              ) : (
+              ) : isLoading || !hasLoaded ? (
+                <div className={s.emptyContent}>
+                  <span style={{ display: 'inline-block', width: 16, height: 16, borderRadius: '50%', border: '2px solid var(--ws-text-tertiary)', borderTopColor: 'transparent', animation: 'twinSpin 0.6s linear infinite' }} />
+                </div>
+              ) : tree.length === 0 ? (
                 <div className={s.emptyContent}>
                   <div className={s.emptyIcon}>◎</div>
-                  <div className={s.emptyTitle}>{tree.length === 0 ? 'No knowledge yet' : 'Select a snippet'}</div>
-                  <div className={s.emptyDesc}>{tree.length === 0 ? 'Generate the knowledge structure from your digital twin.' : 'Choose from the sidebar to explore your digital twin.'}</div>
-                  {tree.length === 0 && (
-                    <button onClick={handleGenerate} disabled={scaffolding}
-                      style={{ marginTop: 16, padding: '10px 24px', borderRadius: 10, border: '1px solid var(--ws-border-strong)', background: 'var(--ws-bg-elevated)', color: 'var(--ws-text)', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: scaffolding ? 'wait' : 'pointer', opacity: scaffolding ? 0.6 : 1, transition: 'all 0.15s', display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 1px 4px var(--ws-shadow)' }}>
-                      {scaffolding ? (<><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', border: '2px solid var(--ws-text-tertiary)', borderTopColor: 'transparent', animation: 'twinSpin 0.6s linear infinite' }} />Generating knowledge…</>) : (<><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M2 3h5l1.5 1.5H14v9.5H2z" /><path d="M5 8h6M5 10.5h4" /></svg>Generate from Twin</>)}
-                    </button>
-                  )}
+                  <div className={s.emptyTitle}>No knowledge yet</div>
+                  <div className={s.emptyDesc}>Sync Object Types to the Twin from the Model Manager, then refresh.</div>
+                </div>
+              ) : (
+                <div className={s.emptyContent}>
+                  <div className={s.emptyTitle}>Select a snippet</div>
+                  <div className={s.emptyDesc}>Choose from the sidebar to explore your digital twin.</div>
                 </div>
               )}
             </div>
@@ -742,8 +529,6 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
                 <div className={s.tocMetaTitle}>Snippet info</div>
                 {activeSnippet.metadata?.category && <div className={s.tocMetaRow}><span className={s.tocMetaLabel}>Category</span><span className={s.tocMetaValue}>{activeSnippet.metadata.category}</span></div>}
                 {activeSnippet.graphLabel && <div className={s.tocMetaRow}><span className={s.tocMetaLabel}>Source</span><span className={s.tocMetaValue}>{activeSnippet.graphLabel}</span></div>}
-                {activeSnippet.metadata?.healthScore != null && <div className={s.tocMetaRow}><span className={s.tocMetaLabel}>Health</span><span className={`${s.tocMetaValue} ${activeSnippet.metadata.healthScore < 0.5 ? s.healthBad : activeSnippet.metadata.healthScore < 0.7 ? s.healthWarn : s.healthGood}`}>{(activeSnippet.metadata.healthScore * 100).toFixed(0)}%</span></div>}
-                {activeSnippet.metadata?.hubScore != null && <div className={s.tocMetaRow}><span className={s.tocMetaLabel}>Hub Score</span><span className={s.tocMetaValue}>{activeSnippet.metadata.hubScore}</span></div>}
                 <div className={s.tocMetaRow}><span className={s.tocMetaLabel}>Auto-managed</span><span className={s.tocMetaValue}>{activeSnippet.autoManaged ? 'Yes' : 'No'}</span></div>
               </div>
             )}
@@ -758,9 +543,33 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
 // SECTION RENDERERS
 // ════════════════════════════════════════════════════════════════
 
+/** Parse inline markdown: **bold**, *italic*, `code`, [link](url), newlines → <br/> */
+function RichText({ text }: { text: string }) {
+  if (!text) return null;
+  const parts: React.ReactNode[] = [];
+  const lines = text.split('\n');
+  for (let li = 0; li < lines.length; li++) {
+    if (li > 0) parts.push(<br key={`br-${li}`} />);
+    const line = lines[li];
+    const regex = /(\*\*(.+?)\*\*|\*(.+?)\*|`(.+?)`|\[(.+?)\]\((.+?)\))/g;
+    let lastIndex = 0;
+    let match;
+    while ((match = regex.exec(line)) !== null) {
+      if (match.index > lastIndex) parts.push(line.slice(lastIndex, match.index));
+      if (match[2]) parts.push(<strong key={`b-${li}-${match.index}`}>{match[2]}</strong>);
+      else if (match[3]) parts.push(<em key={`i-${li}-${match.index}`}>{match[3]}</em>);
+      else if (match[4]) parts.push(<code key={`c-${li}-${match.index}`} style={{ padding: '1px 5px', borderRadius: 3, background: 'var(--ws-bg-subtle, rgba(0,0,0,0.06))', fontSize: '0.9em' }}>{match[4]}</code>);
+      else if (match[5] && match[6]) parts.push(<a key={`a-${li}-${match.index}`} href={match[6]} target="_blank" rel="noopener noreferrer" style={{ color: '#2d72d2' }}>{match[5]}</a>);
+      lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < line.length) parts.push(line.slice(lastIndex));
+  }
+  return <>{parts}</>;
+}
+
 function SectionRenderer({ section }: { section: SnippetSection }) {
   switch (section.type) {
-    case 'text': return <p className={s.bodyText}>{section.content}</p>;
+    case 'text': return <p className={s.bodyText}><RichText text={String(section.content)} /></p>;
     case 'diagram': return <MermaidDiagram chart={section.content} title={section.title} />;
 
     case 'chart': {
@@ -793,9 +602,15 @@ function SectionRenderer({ section }: { section: SnippetSection }) {
       return (<div className={s.tableWrap}><table className={s.dataTable}><thead><tr>{headers.map((h, i) => <th key={i} className={s.dataTableTh}>{h}</th>)}</tr></thead><tbody>{rows.map((row, ri) => <tr key={ri} className={s.dataTableRow}>{row.map((cell, ci) => <td key={ci} className={ci === 0 ? s.dataTableTdFirst : s.dataTableTd}>{cell}</td>)}</tr>)}</tbody></table></div>);
     }
     case 'metrics': return (<div className={s.metricsGrid}>{section.content.map((m: any, i: number) => <div key={i} className={s.metricCard}><div className={s.metricValue}>{m.v}</div><div className={s.metricLabel}>{m.l}</div></div>)}</div>);
-    case 'schema': return (<div className={s.schemaWrap}>{[['Columns', section.content.cols], ['Primary Key', section.content.pk], ['Foreign Keys', section.content.fks], ['Completeness', section.content.completeness]].map(([k, v]: any, i: number) => <div key={i} className={s.schemaRow}><span className={s.schemaKey}>{k}</span>{k === 'Primary Key' ? <code className={s.schemaCode}>{v}</code> : <span className={s.schemaVal}>{v}</span>}</div>)}</div>);
+    case 'schema': {
+      // Support both legacy object format (cols/pk/fks) and keyvalue string format
+      if (typeof section.content === 'string') {
+        return <p className={s.bodyText}><RichText text={section.content} /></p>;
+      }
+      return (<div className={s.schemaWrap}>{[['Columns', section.content.cols], ['Primary Key', section.content.pk], ['Foreign Keys', section.content.fks], ['Completeness', section.content.completeness]].map(([k, v]: any, i: number) => <div key={i} className={s.schemaRow}><span className={s.schemaKey}>{k}</span>{k === 'Primary Key' ? <code className={s.schemaCode}>{v}</code> : <span className={s.schemaVal}>{v}</span>}</div>)}</div>);
+    }
     case 'segments': return (<div className={s.segmentsWrap}>{section.content.map((seg: any, i: number) => <div key={i} className={s.segmentRow}><span className={s.segmentName}>{seg.name}</span><div className={s.segmentBarBg}><div className={s.segmentBarFill} style={{ width: `${Math.min(seg.pct, 100)}%` }} /></div><span className={s.segmentPct}>{seg.pct.toFixed(0)}%</span></div>)}</div>);
     case 'connections': return (<div className={s.connectionsWrap}>{section.content.map((r: any, i: number) => <div key={i} className={s.connectionRow}><span className={s.connectionTarget}>{r.target}</span><span className={`${s.connectionBadge} ${r.str === 'strong' ? s.strengthStrong : r.str === 'partial' ? s.strengthPartial : s.strengthWeak}`}>{r.rel}</span><span className={s.connectionStrength}>{r.str}</span></div>)}</div>);
-    default: return <p className={s.bodyText}>{String(section.content)}</p>;
+    default: return <p className={s.bodyText}><RichText text={String(section.content)} /></p>;
   }
 }

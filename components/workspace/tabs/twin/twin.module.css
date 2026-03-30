@@ -118,6 +118,20 @@
 .detailEdgeTarget { color: var(--ws-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 
 /* ════════════════════════════════════════════════════════════════════
+   QUERY OVERLAY — slides up from bottom, overlays canvas
+   ════════════════════════════════════════════════════════════════════ */
+.queryOverlay {
+  position: absolute; bottom: 0; left: 0; right: 0;
+  z-index: 18; overflow: hidden;
+  transform: translateY(100%);
+  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), height 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: 0 -4px 20px rgba(0,0,0,0.12);
+}
+.queryOverlayOpen {
+  transform: translateY(0);
+}
+
+/* ════════════════════════════════════════════════════════════════════
    SIDEBAR — LARGE items (Neo4j Explore style)
    ════════════════════════════════════════════════════════════════════ */
 .sidebar { position: absolute; top: 0; right: 0; bottom: 0; width: 260px; display: flex; flex-direction: column; border-left: 1px solid var(--ws-border); background: var(--ws-surface); overflow: hidden; z-index: 16; box-shadow: -4px 0 20px rgba(0,0,0,0.08); animation: sidebarSlideIn 0.2s ease; }

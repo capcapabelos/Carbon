@@ -114,13 +114,13 @@ export function useCiroChat({
 
   // ── Load recent chats ──
   const refreshRecent = useCallback(async () => {
+    if (!projectId) return;
     setRecentChatsLoading(true);
     try {
       const res = await fetch(`${CHATS_API}?projectId=${projectId}&limit=20`);
-      if (res.ok) {
-        const data = await res.json();
-        setRecentChats(data.chats || []);
-      }
+      if (!res.ok) { setRecentChatsLoading(false); return; }
+      const data = await res.json();
+      setRecentChats(data.chats || []);
     } catch { /* non-fatal */ } finally {
       setRecentChatsLoading(false);
     }

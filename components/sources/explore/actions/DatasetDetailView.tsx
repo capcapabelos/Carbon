@@ -301,14 +301,14 @@ export default function DatasetDetailView({
         <button className={styles.dsMenuBtn}>Help ▾</button>
         <div className={styles.dsMenuSep} />
         <span className={styles.dsMenuBranch}>
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#5c7080" strokeWidth="1.5">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5">
             <path d="M6 3v6a3 3 0 0 0 3 3h1" />
             <circle cx="6" cy="3" r="2" /><circle cx="12" cy="12" r="2" />
           </svg>
           {transactions.length || 1}
         </span>
         <span className={styles.dsMenuBranch}>
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#5c7080" strokeWidth="1.5">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5">
             <path d="M3 5h10M3 8h10M3 11h10" />
           </svg>
           master ▾
@@ -402,7 +402,7 @@ export default function DatasetDetailView({
                     <div className={styles.dsMetaField}>
                       <span className={styles.dsMetaLabel}>Size</span>
                       <span className={styles.dsMetaSize}>
-                        {colCount} columns <span style={{ color: '#a7b6c2' }}>·</span> {totalRows} rows <span style={{ color: '#a7b6c2' }}>·</span> {fileSize}
+                        {colCount} columns <span style={{ color: 'var(--ws-text-tertiary)' }}>·</span> {totalRows} rows <span style={{ color: 'var(--ws-text-tertiary)' }}>·</span> {fileSize}
                       </span>
                     </div>
                     <div className={styles.dsMetaField}>
@@ -500,16 +500,16 @@ export default function DatasetDetailView({
           <>
             {/* Left: Timeline */}
             <div style={{
-              width: 280, flexShrink: 0, borderRight: '1px solid #dce0e5', overflow: 'auto',
+              width: 280, flexShrink: 0, borderRight: '1px solid var(--ws-border-light)', overflow: 'auto',
             }}>
               <div style={{
                 display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                padding: '14px 16px', borderBottom: '1px solid #eff1f3',
+                padding: '14px 16px', borderBottom: '1px solid var(--ws-border)',
               }}>
-                <span style={{ fontSize: 14, fontWeight: 700, color: '#1c2127' }}>History</span>
+                <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--ws-text)' }}>History</span>
                 <button style={{
                   display: 'flex', alignItems: 'center', gap: 4, border: 'none',
-                  background: 'none', color: '#5c7080', fontSize: 12, cursor: 'pointer', fontFamily: 'inherit',
+                  background: 'none', color: 'var(--ws-text-secondary)', fontSize: 12, cursor: 'pointer', fontFamily: 'inherit',
                 }}>
                   <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 4h12M5 8h6M7 12h2" /></svg>
                   Filter
@@ -517,7 +517,7 @@ export default function DatasetDetailView({
               </div>
 
               {transactions.length === 0 ? (
-                <div style={{ padding: 24, textAlign: 'center', color: '#8a9ba8', fontSize: 13 }}>
+                <div style={{ padding: 24, textAlign: 'center', color: 'var(--ws-text-tertiary)', fontSize: 13 }}>
                   No transactions yet. Run a sync to create history.
                 </div>
               ) : (
@@ -541,19 +541,19 @@ export default function DatasetDetailView({
                         </div>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                            <span style={{ fontSize: 13, fontWeight: 500, color: '#1c2127' }}>
+                            <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--ws-text)' }}>
                               {formatTimeFull(txn.created_at)}
                             </span>
-                            <span style={{ fontSize: 11, color: '#8a9ba8', flexShrink: 0 }}>({dur})</span>
+                            <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', flexShrink: 0 }}>({dur})</span>
                           </div>
-                          <div style={{ fontSize: 12, color: '#5c7080', marginTop: 2 }}>
+                          <div style={{ fontSize: 12, color: 'var(--ws-text-secondary)', marginTop: 2 }}>
                             {txn.type} •{' '}
                             <svg width="10" height="10" viewBox="0 0 16 16" fill={ok ? '#238551' : '#cd4246'} style={{ verticalAlign: -1 }}><circle cx="8" cy="8" r="6" /></svg>
                             {' '}build • {txn.row_count ?? 0} row{txn.row_count !== 1 ? 's' : ''}
                           </div>
                           {i === transactions.length - 1 && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11, color: '#5c7080' }}>
-                              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#5c7080" strokeWidth="1.5">
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11, color: 'var(--ws-text-secondary)' }}>
+                              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5">
                                 <path d="M6 3v6a3 3 0 0 0 3 3h1" /><circle cx="6" cy="3" r="1.5" /><circle cx="12" cy="12" r="1.5" />
                               </svg>
                               master created
@@ -570,20 +570,20 @@ export default function DatasetDetailView({
             {/* Right: Summary */}
             <div style={{ flex: 1, overflow: 'auto', padding: 24 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-                <span style={{ fontSize: 15, fontWeight: 600, color: '#1c2127' }}>Summary</span>
+                <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text)' }}>Summary</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 4, border: '1px solid #dce0e5', color: '#5c7080', background: '#fff' }}>
-                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#5c7080" strokeWidth="1.5"><rect x="2" y="3" width="12" height="11" rx="1" /><path d="M2 6h12M5 1v4M11 1v4" /></svg>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 4, border: '1px solid var(--ws-border-light)', color: 'var(--ws-text-secondary)', background: 'var(--ws-bg-elevated)' }}>
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><rect x="2" y="3" width="12" height="11" rx="1" /><path d="M2 6h12M5 1v4M11 1v4" /></svg>
                     {dsRecord?.created_at ? formatDate(dsRecord.created_at) : '—'}
                   </span>
-                  <span style={{ padding: '5px 12px', borderRadius: 4, border: '1px solid #dce0e5', color: '#5c7080', background: '#fff' }}>
+                  <span style={{ padding: '5px 12px', borderRadius: 4, border: '1px solid var(--ws-border-light)', color: 'var(--ws-text-secondary)', background: 'var(--ws-bg-elevated)' }}>
                     {formatDate(new Date().toISOString())}
                   </span>
                   <button style={{
                     display: 'flex', alignItems: 'center', gap: 4, padding: '5px 12px', borderRadius: 4,
-                    border: '1px solid #dce0e5', color: '#5c7080', background: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12,
+                    border: '1px solid var(--ws-border-light)', color: 'var(--ws-text-secondary)', background: 'var(--ws-bg-elevated)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12,
                   }}>
-                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#5c7080" strokeWidth="1.5"><path d="M2 6h12M5 2v3M11 2v3" /><rect x="2" y="3" width="12" height="11" rx="1" /></svg>
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><path d="M2 6h12M5 2v3M11 2v3" /><rect x="2" y="3" width="12" height="11" rx="1" /></svg>
                     Job metrics
                   </button>
                 </div>
@@ -592,17 +592,17 @@ export default function DatasetDetailView({
               {/* Metric cards */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 28 }}>
                 {[
-                  { value: historyMetrics.total, label: 'Total jobs', color: '#1c2127', border: '#dce0e5' },
+                  { value: historyMetrics.total, label: 'Total jobs', color: 'var(--ws-text)', border: 'var(--ws-border-light)' },
                   { value: historyMetrics.succeeded, label: 'Succeeded', color: '#238551', border: '#c6e6d5' },
                   { value: historyMetrics.failed, label: 'Failed', color: '#cd4246', border: '#f5c6cb' },
                   { value: `${historyMetrics.medianDuration}s`, label: 'Median duration', color: '#2d72d2', border: '#b3d4fc' },
                 ].map(card => (
                   <div key={card.label} style={{
                     padding: '20px 16px', borderRadius: 6, border: `1px solid ${card.border}`,
-                    background: '#fff', textAlign: 'center',
+                    background: 'var(--ws-bg-elevated)', textAlign: 'center',
                   }}>
                     <div style={{ fontSize: 28, fontWeight: 700, color: card.color, lineHeight: 1.2 }}>{card.value}</div>
-                    <div style={{ fontSize: 12, color: '#5c7080', marginTop: 4 }}>{card.label}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ws-text-secondary)', marginTop: 4 }}>{card.label}</div>
                   </div>
                 ))}
               </div>
@@ -610,24 +610,24 @@ export default function DatasetDetailView({
               {/* Job duration chart */}
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-                  <span style={{ fontSize: 14, fontWeight: 600, color: '#1c2127' }}>Job duration</span>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#5c7080', cursor: 'pointer' }}>
+                  <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>Job duration</span>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ws-text-secondary)', cursor: 'pointer' }}>
                     <div style={{ width: 32, height: 18, borderRadius: 9, background: '#2d72d2', position: 'relative' }}>
-                      <div style={{ width: 14, height: 14, borderRadius: '50%', background: '#fff', position: 'absolute', top: 2, right: 2 }} />
+                      <div style={{ width: 14, height: 14, borderRadius: '50%', background: 'var(--ws-bg-elevated)', position: 'absolute', top: 2, right: 2 }} />
                     </div>
                     Show running average
                   </label>
                 </div>
 
                 {transactions.length > 0 ? (
-                  <div style={{ border: '1px solid #eff1f3', borderRadius: 6, background: '#fafbfc', padding: '16px 16px 12px' }}>
+                  <div style={{ border: '1px solid var(--ws-border)', borderRadius: 6, background: 'var(--ws-bg-subtle)', padding: '16px 16px 12px' }}>
                     <div style={{ display: 'flex', gap: 8 }}>
-                      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', height: 100, width: 30, textAlign: 'right', fontSize: 10, color: '#8a9ba8' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', height: 100, width: 30, textAlign: 'right', fontSize: 10, color: 'var(--ws-text-tertiary)' }}>
                         <span>{Math.max(...historyMetrics.durations, 1).toFixed(0)}s</span>
                         <span>{(Math.max(...historyMetrics.durations, 1) / 2).toFixed(0)}s</span>
                         <span>0s</span>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, flex: 1, height: 100, borderBottom: '1px solid #e1e8ed', borderLeft: '1px solid #e1e8ed' }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, flex: 1, height: 100, borderBottom: '1px solid var(--ws-border-light)', borderLeft: '1px solid var(--ws-border-light)' }}>
                         {transactions.slice(-20).map((txn) => {
                           const duration = txn.committed_at
                             ? (new Date(txn.committed_at).getTime() - new Date(txn.created_at).getTime()) / 1000 : 0;
@@ -648,13 +648,13 @@ export default function DatasetDetailView({
                         })}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 12, fontSize: 11, color: '#8a9ba8', paddingLeft: 38 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 12, fontSize: 11, color: 'var(--ws-text-tertiary)', paddingLeft: 38 }}>
                       {[
                         { color: '#48AFF0', label: 'Starting' },
                         { color: '#2d72d2', label: 'Running' },
                         { color: '#238551', label: 'Succeeded' },
                         { color: '#cd4246', label: 'Failed' },
-                        { color: '#8a9ba8', label: 'Did not run' },
+                        { color: 'var(--ws-text-tertiary)', label: 'Did not run' },
                       ].map(l => (
                         <span key={l.label} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                           <span style={{ width: 8, height: 8, borderRadius: '50%', background: l.color }} /> {l.label}
@@ -663,7 +663,7 @@ export default function DatasetDetailView({
                     </div>
                   </div>
                 ) : (
-                  <div style={{ border: '1px solid #eff1f3', borderRadius: 6, padding: 32, background: '#fafbfc', textAlign: 'center', color: '#8a9ba8', fontSize: 13 }}>
+                  <div style={{ border: '1px solid var(--ws-border)', borderRadius: 6, padding: 32, background: 'var(--ws-bg-subtle)', textAlign: 'center', color: 'var(--ws-text-tertiary)', fontSize: 13 }}>
                     No job history data available yet.
                   </div>
                 )}
@@ -675,22 +675,16 @@ export default function DatasetDetailView({
         {/* ══════════ DETAILS TAB — Foundry sidebar nav ══════════ */}
         {activeTab === 'details' && (
           <>
-            <div style={{ width: 220, flexShrink: 0, borderRight: '1px solid #dce0e5', overflow: 'auto', padding: '8px 0' }}>
+            <div style={{ width: 220, flexShrink: 0, borderRight: '1px solid var(--ws-border-light)', overflow: 'auto', padding: '8px 0' }}>
               {([
                 { id: 'about' as DetailSection, label: 'About' },
                 { id: 'schema' as DetailSection, label: 'Schema' },
                 { id: 'files' as DetailSection, label: 'Files' },
                 { id: 'sync-status' as DetailSection, label: 'Sync status' },
               ]).map(s => (
-                <button key={s.id} onClick={() => setDetailSection(s.id)} style={{
-                  display: 'block', width: '100%', textAlign: 'left', padding: '10px 20px',
-                  border: 'none',
-                  borderLeft: `3px solid ${detailSection === s.id ? '#2d72d2' : 'transparent'}`,
-                  background: detailSection === s.id ? '#eef5ff' : 'transparent',
-                  color: detailSection === s.id ? '#1c2127' : '#5c7080',
-                  fontWeight: detailSection === s.id ? 600 : 400,
-                  fontSize: 13, fontFamily: 'inherit', cursor: 'pointer',
-                }}>{s.label}</button>
+                <button key={s.id} onClick={() => setDetailSection(s.id)}
+                  className={`${styles.dsDetailNavItem} ${detailSection === s.id ? styles.dsDetailNavItemActive : ''}`}
+                >{s.label}</button>
               ))}
             </div>
 
@@ -698,7 +692,7 @@ export default function DatasetDetailView({
               {detailSection === 'about' && (
                 <div style={{ maxWidth: 860 }}>
                   <h3 style={{ fontSize: 16, fontWeight: 600, margin: '0 0 20px', display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="#5c7080" strokeWidth="1.5"><path d="M3 5h10M3 8h10M3 11h10" /></svg>
+                    <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><path d="M3 5h10M3 8h10M3 11h10" /></svg>
                     About
                   </h3>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 32 }}>
@@ -712,16 +706,16 @@ export default function DatasetDetailView({
                           ['Job type', 'Magritte build 1', false],
                           ['Dataset RID', dsRecord?.id || '—', false],
                         ] as [string, string, boolean][]).map(([label, value, isLink]) => (
-                          <tr key={label} style={{ borderBottom: '1px solid #eff1f3' }}>
-                            <td style={{ padding: '10px 12px 10px 0', color: '#5c7080', fontWeight: 500, verticalAlign: 'top', width: 110 }}>{label}</td>
-                            <td style={{ padding: '10px 0', color: isLink ? '#2d72d2' : '#1c2127', whiteSpace: 'pre-line' }}>
+                          <tr key={label} style={{ borderBottom: '1px solid var(--ws-border)' }}>
+                            <td style={{ padding: '10px 12px 10px 0', color: 'var(--ws-text-secondary)', fontWeight: 500, verticalAlign: 'top', width: 110 }}>{label}</td>
+                            <td style={{ padding: '10px 0', color: isLink ? '#2d72d2' : 'var(--ws-text)', whiteSpace: 'pre-line' }}>
                               {label === 'Dataset RID' ? (
                                 <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                  <code style={{ fontSize: 12, padding: '3px 8px', background: '#f5f7fa', borderRadius: 3, border: '1px solid #e1e5ea' }}>
+                                  <code style={{ fontSize: 12, padding: '3px 8px', background: 'var(--ws-bg-subtle)', borderRadius: 3, border: '1px solid var(--ws-border-light)' }}>
                                     {value.substring(0, 28)}…
                                   </code>
                                   <button onClick={() => navigator.clipboard?.writeText(value)}
-                                    style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#5c7080' }}>📋</button>
+                                    style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--ws-text-secondary)' }}>📋</button>
                                 </span>
                               ) : value}
                             </td>
@@ -732,17 +726,17 @@ export default function DatasetDetailView({
                     <div>
                       <div style={{ marginBottom: 24 }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                          <span style={{ fontSize: 13, fontWeight: 600, color: '#1c2127' }}>Inputs</span>
+                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text)' }}>Inputs</span>
                           <button style={{ border: 'none', background: 'none', color: '#2d72d2', fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 4 }}>
                             <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><path d="M6 3v6a3 3 0 0 0 3 3h1" /><circle cx="6" cy="3" r="1.5" /><circle cx="12" cy="12" r="1.5" /></svg>
                             Explore lineage
                           </button>
                         </div>
-                        <span style={{ fontSize: 13, color: '#5c7080' }}>Data Connection — {dataset.service.toUpperCase()}</span>
+                        <span style={{ fontSize: 13, color: 'var(--ws-text-secondary)' }}>Data Connection — {dataset.service.toUpperCase()}</span>
                       </div>
                       <div>
-                        <span style={{ fontSize: 13, fontWeight: 600, color: '#1c2127' }}>Outputs</span>
-                        <p style={{ fontSize: 13, color: '#8a9ba8', margin: '8px 0 0' }}>No downstream consumers.</p>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text)' }}>Outputs</span>
+                        <p style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', margin: '8px 0 0' }}>No downstream consumers.</p>
                       </div>
                     </div>
                   </div>
@@ -755,26 +749,26 @@ export default function DatasetDetailView({
                   {dsRecord?.schema && dsRecord.schema.length > 0 ? (
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                       <thead>
-                        <tr style={{ borderBottom: '2px solid #dce0e5', textAlign: 'left' }}>
-                          <th style={{ padding: '8px 12px', fontWeight: 600, color: '#5c7080', width: 40 }}>#</th>
-                          <th style={{ padding: '8px 12px', fontWeight: 600, color: '#5c7080' }}>Column</th>
-                          <th style={{ padding: '8px 12px', fontWeight: 600, color: '#5c7080' }}>Type</th>
-                          <th style={{ padding: '8px 12px', fontWeight: 600, color: '#5c7080' }}>Nullable</th>
+                        <tr style={{ borderBottom: '2px solid var(--ws-border-light)', textAlign: 'left' }}>
+                          <th style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--ws-text-secondary)', width: 40 }}>#</th>
+                          <th style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Column</th>
+                          <th style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Type</th>
+                          <th style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Nullable</th>
                         </tr>
                       </thead>
                       <tbody>
                         {dsRecord.schema.map((col, i) => (
-                          <tr key={i} style={{ borderBottom: '1px solid #f0f0f0' }}>
-                            <td style={{ padding: '8px 12px', color: '#a7b6c2' }}>{i + 1}</td>
+                          <tr key={i} style={{ borderBottom: '1px solid var(--ws-border)' }}>
+                            <td style={{ padding: '8px 12px', color: 'var(--ws-text-tertiary)' }}>{i + 1}</td>
                             <td style={{ padding: '8px 12px', fontWeight: 500 }}>{col.name}</td>
-                            <td style={{ padding: '8px 12px', fontFamily: 'monospace', fontSize: 12, color: '#5c7080' }}>{col.type}</td>
-                            <td style={{ padding: '8px 12px', color: '#5c7080' }}>{col.nullable ? 'yes' : 'no'}</td>
+                            <td style={{ padding: '8px 12px', fontFamily: 'monospace', fontSize: 12, color: 'var(--ws-text-secondary)' }}>{col.type}</td>
+                            <td style={{ padding: '8px 12px', color: 'var(--ws-text-secondary)' }}>{col.nullable ? 'yes' : 'no'}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   ) : (
-                    <p style={{ color: '#8a9ba8', fontSize: 13 }}>No schema available. Run a sync to populate.</p>
+                    <p style={{ color: 'var(--ws-text-tertiary)', fontSize: 13 }}>No schema available. Run a sync to populate.</p>
                   )}
                 </div>
               )}
@@ -784,17 +778,17 @@ export default function DatasetDetailView({
                   <h3 style={{ fontSize: 16, fontWeight: 600, margin: '0 0 20px' }}>Files</h3>
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                     <thead>
-                      <tr style={{ borderBottom: '2px solid #dce0e5', textAlign: 'left' }}>
-                        <th style={{ padding: '8px 12px', fontWeight: 600, color: '#5c7080' }}>Name</th>
-                        <th style={{ padding: '8px 12px', fontWeight: 600, color: '#5c7080' }}>Size</th>
-                        <th style={{ padding: '8px 12px', fontWeight: 600, color: '#5c7080' }}>Rows</th>
+                      <tr style={{ borderBottom: '2px solid var(--ws-border-light)', textAlign: 'left' }}>
+                        <th style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Name</th>
+                        <th style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Size</th>
+                        <th style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Rows</th>
                       </tr>
                     </thead>
                     <tbody>
-                      <tr style={{ borderBottom: '1px solid #f0f0f0' }}>
+                      <tr style={{ borderBottom: '1px solid var(--ws-border)' }}>
                         <td style={{ padding: '8px 12px', fontWeight: 500 }}>{fileName}</td>
-                        <td style={{ padding: '8px 12px', color: '#5c7080' }}>{fileSize}</td>
-                        <td style={{ padding: '8px 12px', color: '#5c7080' }}>{totalRows}</td>
+                        <td style={{ padding: '8px 12px', color: 'var(--ws-text-secondary)' }}>{fileSize}</td>
+                        <td style={{ padding: '8px 12px', color: 'var(--ws-text-secondary)' }}>{totalRows}</td>
                       </tr>
                     </tbody>
                   </table>
@@ -812,11 +806,11 @@ export default function DatasetDetailView({
                       <circle cx="8" cy="8" r="7" fill="#238551" />
                       <path d="M5 8l2 2 4-4" stroke="#fff" strokeWidth="1.5" fill="none" />
                     </svg>
-                    <span style={{ fontSize: 13, color: '#1c2127' }}>
+                    <span style={{ fontSize: 13, color: 'var(--ws-text)' }}>
                       Last sync: <strong>{dsRecord?.last_sync_at ? formatTimeFull(dsRecord.last_sync_at) : (dsRecord?.updated_at ? formatTimeFull(dsRecord.updated_at) : '—')}</strong>
                     </span>
                   </div>
-                  <p style={{ fontSize: 13, color: '#5c7080' }}>
+                  <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)' }}>
                     This dataset is synced via Data Connection ({dataset.service}).
                     Schedule configuration is managed in the source&apos;s Edit Syncs tab.
                   </p>

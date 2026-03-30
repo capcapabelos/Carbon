@@ -1,87 +1,165 @@
-import type { ICredentialType, ICredentialTestRequest } from '../types';
+// lib/nodes/credentials/mongoDb/MongoDb.credentials.ts
+
+import type { ICredentialType, INodeProperties, ICredentialTestRequest } from '../types';
 
 export class MongoDb implements ICredentialType {
   name = 'mongoDb';
   displayName = 'MongoDB';
-  authValue = 'connectionString';
-  documentationUrl = 'https://www.mongodb.com/docs/manual/reference/connection-string/';
+  documentationUrl = 'https://docs.n8n.io/integrations/builtin/credentials/mongodb/';
 
-  properties = [
+  // Para el sistema de tabs
+  authValue = 'connectionString';
+
+  properties: INodeProperties[] = [
     {
       displayName: 'Configuration Type',
       name: 'configurationType',
-      type: 'options' as const,
+      type: 'options',
       options: [
-        { name: 'Connection String', value: 'connectionString' },
-        { name: 'Values', value: 'values' },
+        {
+          name: 'Connection String',
+          value: 'connectionString',
+          description: 'Provide connection data via string',
+        },
+        {
+          name: 'Values',
+          value: 'values',
+          description: 'Provide connection data via values',
+        },
       ],
       default: 'values',
-      description: 'How to specify the MongoDB connection',
     },
     {
       displayName: 'Connection String',
       name: 'connectionString',
-      type: 'string' as const,
-      default: '',
-      required: true,
+      type: 'string',
       typeOptions: { password: true },
-      placeholder: 'mongodb+srv://user:pass@cluster.mongodb.net/dbname',
-      description: 'Full MongoDB connection string',
-      displayOptions: { show: { configurationType: ['connectionString'] } },
+      displayOptions: {
+        show: {
+          configurationType: ['connectionString'],
+        },
+      },
+      default: '',
+      placeholder:
+        'mongodb://<USERNAME>:<PASSWORD>@localhost:27017/?authSource=admin&readPreference=primary&appname=n8n&ssl=false',
+      description:
+        'If provided, the value here will be used as a MongoDB connection string, and the MongoDB credentials will be ignored',
     },
     {
       displayName: 'Host',
       name: 'host',
-      type: 'string' as const,
+      type: 'string',
+      displayOptions: {
+        show: {
+          configurationType: ['values'],
+        },
+      },
       default: 'localhost',
-      description: 'MongoDB host address',
-      displayOptions: { show: { configurationType: ['values'] } },
-    },
-    {
-      displayName: 'Port',
-      name: 'port',
-      type: 'number' as const,
-      default: 27017,
-      displayOptions: { show: { configurationType: ['values'] } },
     },
     {
       displayName: 'Database',
       name: 'database',
-      type: 'string' as const,
+      type: 'string',
       default: '',
-      required: true,
-      description: 'Database name',
-      displayOptions: { show: { configurationType: ['values'] } },
+      description:
+        'Note: the database should still be provided even if using an override connection string',
     },
     {
       displayName: 'User',
       name: 'user',
-      type: 'string' as const,
+      type: 'string',
+      displayOptions: {
+        show: {
+          configurationType: ['values'],
+        },
+      },
       default: '',
-      displayOptions: { show: { configurationType: ['values'] } },
     },
     {
       displayName: 'Password',
       name: 'password',
-      type: 'string' as const,
-      default: '',
+      type: 'string',
       typeOptions: { password: true },
-      displayOptions: { show: { configurationType: ['values'] } },
+      displayOptions: {
+        show: {
+          configurationType: ['values'],
+        },
+      },
+      default: '',
+    },
+    {
+      displayName: 'Port',
+      name: 'port',
+      type: 'number',
+      displayOptions: {
+        show: {
+          configurationType: ['values'],
+        },
+      },
+      default: 27017,
     },
     {
       displayName: 'Use TLS',
       name: 'tls',
-      type: 'boolean' as const,
+      type: 'boolean',
       default: false,
-      description: 'Whether to use TLS for the connection',
+    },
+    {
+      displayName: 'CA Certificate',
+      name: 'ca',
+      type: 'string',
+      typeOptions: { password: true },
+      displayOptions: {
+        show: {
+          tls: [true],
+        },
+      },
+      default: '',
+    },
+    {
+      displayName: 'Public Client Certificate',
+      name: 'cert',
+      type: 'string',
+      typeOptions: { password: true },
+      displayOptions: {
+        show: {
+          tls: [true],
+        },
+      },
+      default: '',
+    },
+    {
+      displayName: 'Private Client Key',
+      name: 'key',
+      type: 'string',
+      typeOptions: { password: true },
+      displayOptions: {
+        show: {
+          tls: [true],
+        },
+      },
+      default: '',
+    },
+    {
+      displayName: 'Passphrase',
+      name: 'passphrase',
+      type: 'string',
+      typeOptions: { password: true },
+      displayOptions: {
+        show: {
+          tls: [true],
+        },
+      },
+      default: '',
     },
   ];
 
+  // MongoDB no usa un test request HTTP simple; la verificación
+  // se hace programáticamente en el nodo (mongoDbCredentialTest)
   test: ICredentialTestRequest = {
     request: {
-      method: 'POST',
-      url: '/test-connection',
-      body: { type: 'mongodb' },
+      baseURL: '={{$credentials.host}}',
+      url: '/',
     },
   };
 }

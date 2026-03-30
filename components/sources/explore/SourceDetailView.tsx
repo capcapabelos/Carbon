@@ -32,7 +32,7 @@ import BuildView from './BuildView';
 import type { BuildInfo } from './BuildView';
 import { DatasetDetailView } from './actions';
 import type { DatasetInfo } from './actions';
-import { SyncConfigView } from './syncs';
+import { SyncWizardView } from './syncs';
 
 // ============================================================================
 // CONSTANTS
@@ -114,6 +114,9 @@ export default function SourceDetailView({
   // Credential metadata (fetched for existing sources)
   const [credentialMeta, setCredentialMeta] = useState<Record<string, any> | null>(null);
 
+  // Auto-configure toggle — when ON, navigate to SyncConfigView after sync success
+  const [autoConfigureAfterSync, setAutoConfigureAfterSync] = useState(true);
+
   // Resolved output folder info (from sourceConfig or credential metadata)
   const [resolvedOutputFolder, setResolvedOutputFolder] = useState(sourceConfig.outputFolderInfo || null);
 
@@ -179,12 +182,6 @@ export default function SourceDetailView({
     setOpenedDataset(info);
     onSubViewChange?.({ label: datasetName });
   }, [integration, sourceConfig, onSubViewChange]);
-
-  /** Called when user clicks "Configure →" in EditSyncsTab */
-  const handleConfigureSyncs = useCallback((selectedSyncs: SyncItem[]) => {
-    setConfiguringSyncs(selectedSyncs);
-    onSubViewChange?.({ label: 'Configure syncs' });
-  }, [onSubViewChange]);
 
   // ============================================================================
   // v4.0: handleRunSync — triggers sync from EditSyncsTab
@@ -260,11 +257,14 @@ export default function SourceDetailView({
   }, [integration, syncs, userId, sourceConfig, resolvedOutputFolder]);
 
   // ============================================================================
-  // v4.0: handleSaveSchedule — persists schedule via credential-metadata API
+  // v5.0: handleSaveSchedule — persists via sync-config API (sets next_sync_at properly)
   // ============================================================================
 
   const handleSaveSchedule = useCallback(async (syncId: string, schedule: SyncSchedule) => {
-    if (!credentialIdRef.current) return;
+    if (!credentialIdRef.current) {
+      toast.error('Cannot save schedule', { description: 'No credential ID available. Try reconnecting the source.' });
+      return;
+    }
 
     let intervalMinutes: number;
     switch (schedule.unit) {
@@ -275,22 +275,23 @@ export default function SourceDetailView({
     }
 
     try {
-      await fetch('/api/integrations/credential-metadata', {
-        method: 'PATCH',
+      const resp = await fetch('/api/integrations/sync-config', {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId,
           credentialId: credentialIdRef.current,
-          metadataUpdate: {
-            sync_schedule: {
-              ...schedule,
-              interval_minutes: intervalMinutes,
-              updated_at: new Date().toISOString(),
-            },
-            adaptive_interval_minutes: intervalMinutes,
+          serviceType: integration.id,
+          syncSchedule: {
+            enabled: schedule.enabled,
+            interval_minutes: intervalMinutes,
+            configured_at: new Date().toISOString(),
+            configured_by: 'user',
           },
         }),
       });
+
+      if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'Save failed');
 
       setSyncs(prev => prev.map(s =>
         s.id === syncId ? { ...s, schedule } : s
@@ -304,7 +305,7 @@ export default function SourceDetailView({
     } catch (err: any) {
       toast.error('Failed to save schedule', { description: err.message });
     }
-  }, [userId]);
+  }, [userId, integration.id]);
 
   // ============================================================================
   // v4.0: Navigate to Projects & Files at the source output folder
@@ -670,10 +671,10 @@ export default function SourceDetailView({
           }),
         });
         if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `Sync failed`);
-        await pollForCompletion(serviceId, credentialId, now, newSyncs);
+        await pollForCompletion(serviceId, credentialId, now, newSyncs, true);
         return;
       }
-      finalizeBuild(now, newSyncs, true);
+      finalizeBuild(now, newSyncs, true, true);
     } catch (err: any) {
       const failed = newSyncs.map(s => ({ ...s, status: 'failed' as const }));
       setSyncs(prev => [...prev, ...failed]);
@@ -687,7 +688,7 @@ export default function SourceDetailView({
   // HELPERS
   // ============================================================================
 
-  const finalizeBuild = useCallback((startTime: Date, syncItems: SyncItem[], success: boolean) => {
+  const finalizeBuild = useCallback((startTime: Date, syncItems: SyncItem[], success: boolean, isNewSync = false) => {
     const endTime = new Date();
     const secs = Math.round((endTime.getTime() - startTime.getTime()) / 1000);
     const status = success ? 'succeeded' : 'failed';
@@ -695,21 +696,41 @@ export default function SourceDetailView({
     setSyncs(prev => [...prev, ...completed]);
     setBuild(prev => prev ? { ...prev, status, endedAt: endTime.toLocaleString(), duration: `${secs}s`, datasets: completed } : null);
     setIsSyncing(false);
-    if (success) onSyncComplete?.();
-  }, [onSyncComplete]);
+    if (success) {
+      onSyncComplete?.();
+      // Auto-navigate to wizard only for freshly created syncs (not re-runs from Edit Syncs)
+      if (isNewSync && autoConfigureAfterSync) {
+        setConfiguringSyncs(completed);
+        onSubViewChange?.({ label: 'Configure syncs' });
+      }
+    }
+  }, [onSyncComplete, autoConfigureAfterSync, onSubViewChange]);
 
-  const pollForCompletion = useCallback(async (serviceId: string, credentialId: string, startTime: Date, syncItems: SyncItem[]) => {
+  const pollForCompletion = useCallback(async (serviceId: string, credentialId: string, startTime: Date, syncItems: SyncItem[], isNewSync = false) => {
+    let consecutiveErrors = 0;
     for (let i = 0; i < 30; i++) {
       await new Promise(r => setTimeout(r, 2000));
       try {
         const resp = await fetch(`/api/integrations/${serviceId}/tables?userId=${userId}&credentialId=${credentialId}`);
-        if (!resp.ok) continue;
+        if (!resp.ok) { consecutiveErrors++; continue; }
+        consecutiveErrors = 0;
         const data = await resp.json();
-        if (data.lastSyncAt && new Date(data.lastSyncAt) >= startTime) { finalizeBuild(startTime, syncItems, true); return; }
-      } catch { /* keep polling */ }
+        if (data.lastSyncAt && new Date(data.lastSyncAt) >= startTime) {
+          finalizeBuild(startTime, syncItems, true, isNewSync);
+          return;
+        }
+      } catch {
+        consecutiveErrors++;
+        if (consecutiveErrors >= 5) {
+          finalizeBuild(startTime, syncItems, false, isNewSync);
+          toast.error('Sync failed', { description: 'Lost connection while polling for status.' });
+          return;
+        }
+      }
     }
-    finalizeBuild(startTime, syncItems, true);
-    toast.info('Sync en progreso', { description: 'El worker sigue procesando.' });
+    // Timed out — mark as success (worker may still be processing in background)
+    finalizeBuild(startTime, syncItems, true, isNewSync);
+    toast.info('Sync en progreso', { description: 'El worker sigue procesando en background.' });
   }, [userId, finalizeBuild]);
 
   // Group resources by schema for tree display
@@ -760,12 +781,14 @@ export default function SourceDetailView({
 
   if (configuringSyncs) {
     return (
-      <SyncConfigView
+      <SyncWizardView
         syncs={configuringSyncs} userId={userId} credentialId={credentialIdRef.current}
         serviceType={integration.id} sourceName={sourceConfig.sourceName}
         sourcePath={sourceConfig.outputFolder || `/Sources/${integration.name}/raw`}
         onBack={() => { setConfiguringSyncs(null); onSubViewChange?.(null); }}
-        onSaved={() => { setConfiguringSyncs(null); onSubViewChange?.(null); setActiveTab('edit-syncs'); }}
+        onSaved={() => { setConfiguringSyncs(null); onSubViewChange?.(null); setActiveTab('overview'); }}
+        onRunSync={handleRunSync}
+        onSaveSchedule={handleSaveSchedule}
       />
     );
   }
@@ -818,10 +841,10 @@ export default function SourceDetailView({
             {/* Batch syncs */}
             <div style={{ marginBottom: 40 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <h3 style={{ fontSize: 17, fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <h3 style={{ fontSize: 17, fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--ws-text)' }}>
                   Batch syncs
                   {syncs.length > 0 && (
-                    <span style={{ fontSize: 11, fontWeight: 700, padding: '1px 7px', borderRadius: 8, background: '#e1e8ed', color: '#5c7080' }}>{syncs.length}</span>
+                    <span style={{ fontSize: 11, fontWeight: 700, padding: '1px 7px', borderRadius: 8, background: 'var(--ws-bg-subtle)', color: 'var(--ws-text-secondary)' }}>{syncs.length}</span>
                   )}
                 </h3>
                 <button className={styles.newSourceBtn} style={{ fontSize: 12, padding: '5px 14px' }}>
@@ -829,7 +852,7 @@ export default function SourceDetailView({
                   New
                 </button>
               </div>
-              <p style={{ fontSize: 13, color: '#5c7080', margin: '0 0 14px' }}>
+              <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: '0 0 14px' }}>
                 Batch syncs allow scheduled snapshot or incremental syncs to datasets.
               </p>
 
@@ -842,9 +865,9 @@ export default function SourceDetailView({
                   padding: '10px 20px',
                   fontSize: 12,
                   fontWeight: 600,
-                  color: '#5c7080',
-                  borderBottom: '1px solid #dce0e5',
-                  background: '#f7f8fa',
+                  color: 'var(--ws-text-secondary)',
+                  borderBottom: '1px solid var(--ws-border-light)',
+                  background: 'var(--ws-bg-subtle)',
                   gap: 12,
                 }}>
                   <span>Name</span>
@@ -855,7 +878,7 @@ export default function SourceDetailView({
 
                 {/* Table body */}
                 {syncs.length === 0 ? (
-                  <div style={{ padding: '28px 20px', textAlign: 'center', color: '#8a9ba8', fontSize: 13 }}>
+                  <div style={{ padding: '28px 20px', textAlign: 'center', color: 'var(--ws-text-tertiary)', fontSize: 13 }}>
                     No syncs configured yet. Use Explore source to add resources.
                   </div>
                 ) : (
@@ -867,17 +890,17 @@ export default function SourceDetailView({
                         padding: '12px 20px',
                         fontSize: 13,
                         alignItems: 'center',
-                        borderBottom: '1px solid #eff1f3',
+                        borderBottom: '1px solid var(--ws-border)',
                         gap: 12,
                       }}>
                         {/* Name */}
-                        <span style={{ color: '#2d72d2', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <span className={styles.sdvSyncName}>
                           Sync for {truncateSyncName(sync.name)}
                         </span>
 
                         {/* Dataset */}
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
-                          {renderDatasetIcon(14, '#5c7080')}
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', color: 'var(--ws-text)' }}>
+                          {renderDatasetIcon(14, 'var(--ws-text-secondary)')}
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{truncateSyncName(sync.name)}</span>
                         </span>
 
@@ -887,23 +910,23 @@ export default function SourceDetailView({
                             {sync.status === 'succeeded' && (
                               <>
                                 <svg width="14" height="14" viewBox="0 0 24 24" style={{ flexShrink: 0 }}><circle cx="12" cy="12" r="10" fill="#238551" /><polyline points="8 12 11 15 16 9" fill="none" stroke="#fff" strokeWidth="2" /></svg>
-                                <span style={{ color: '#238551', fontWeight: 500 }}>Succeeded</span>
+                                <span className={styles.sdvStatusSucceeded}>Succeeded</span>
                               </>
                             )}
-                            {sync.status === 'running' && <span style={{ color: '#2d72d2', fontWeight: 500 }}>Running…</span>}
-                            {sync.status === 'failed' && <span style={{ color: '#cd4246', fontWeight: 500 }}>Failed</span>}
-                            {sync.status === 'pending' && <span style={{ color: '#8a9ba8' }}>Pending</span>}
+                            {sync.status === 'running' && <span className={styles.sdvStatusRunning}>Running…</span>}
+                            {sync.status === 'failed' && <span className={styles.sdvStatusFailed}>Failed</span>}
+                            {sync.status === 'pending' && <span style={{ color: 'var(--ws-text-tertiary)' }}>Pending</span>}
                           </span>
                           {sync.status === 'succeeded' && (
-                            <span style={{ fontSize: 11, color: '#8a9ba8' }}>1 of 1 job succeeded</span>
+                            <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)' }}>1 of 1 job succeeded</span>
                           )}
                         </span>
 
                         {/* Next run */}
                         <span style={{
                           fontSize: 11.5, padding: '3px 10px', borderRadius: 3,
-                          background: '#e8ecf0', color: '#5c7080', width: 'fit-content',
-                          fontWeight: 500, border: '1px solid #d8dde4',
+                          background: 'var(--ws-bg-subtle)', color: 'var(--ws-text-secondary)', width: 'fit-content',
+                          fontWeight: 500, border: '1px solid var(--ws-border-light)',
                         }}>
                           {sync.schedule?.enabled ? `${sync.schedule.interval}${sync.schedule.unit[0]}` : 'Manual'}
                         </span>
@@ -914,7 +937,7 @@ export default function SourceDetailView({
 
                 {/* Footer */}
                 {syncs.length > 0 && (
-                  <div style={{ padding: '8px 20px', fontSize: 12, color: '#8a9ba8', borderTop: '1px solid #eff1f3' }}>
+                  <div style={{ padding: '8px 20px', fontSize: 12, color: 'var(--ws-text-tertiary)', borderTop: '1px solid var(--ws-border)' }}>
                     {syncs.filter(s => s.status === 'succeeded').length} of {syncs.length} job{syncs.length !== 1 ? 's' : ''} succeeded
                   </div>
                 )}
@@ -923,24 +946,24 @@ export default function SourceDetailView({
 
             {/* Explore source capabilities */}
             <div>
-              <h3 style={{ fontSize: 17, fontWeight: 700, margin: '0 0 6px' }}>Explore source capabilities</h3>
-              <p style={{ fontSize: 13, color: '#5c7080', margin: '0 0 16px' }}>
+              <h3 style={{ fontSize: 17, fontWeight: 700, margin: '0 0 6px', color: 'var(--ws-text)' }}>Explore source capabilities</h3>
+              <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: '0 0 16px' }}>
                 To get the most value out of your data source, it can help to test out the full suite of its capabilities.
               </p>
 
               {[
-                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></svg>), title: 'Table exports', badge: 'BETA', desc: 'Table exports allows exporting data from the platform to external systems using JDBC. This process necessitates providing a destination database, schema, and table.', action: 'Enable' },
-                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.5"><path d="M4 12h16M4 6h16M4 18h16" /><circle cx="18" cy="12" r="3" /></svg>), title: 'CDC syncs', badge: null, desc: 'Change Data Capture (CDC) is a data integration pattern used commonly in enterprises to stream real-time updates from a relational database to other consumers.', action: '+ New' },
-                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.5"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>), title: 'Code imports', badge: null, desc: 'Import this source to write custom code for syncing and exporting data.', action: 'Enable' },
+                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></svg>), title: 'Table exports', badge: 'BETA', desc: 'Table exports allows exporting data from the platform to external systems using JDBC. This process necessitates providing a destination database, schema, and table.', action: 'Enable' },
+                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><path d="M4 12h16M4 6h16M4 18h16" /><circle cx="18" cy="12" r="3" /></svg>), title: 'CDC syncs', badge: null, desc: 'Change Data Capture (CDC) is a data integration pattern used commonly in enterprises to stream real-time updates from a relational database to other consumers.', action: '+ New' },
+                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>), title: 'Code imports', badge: null, desc: 'Import this source to write custom code for syncing and exporting data.', action: 'Enable' },
               ].map(cap => (
                 <div key={cap.title} className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 12 }}>
-                  <div style={{ width: 48, height: 48, borderRadius: 4, background: '#f0f2f5', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{cap.icon}</div>
+                  <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{cap.icon}</div>
                   <div style={{ flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                      <span style={{ fontWeight: 600, fontSize: 14 }}>{cap.title}</span>
-                      {cap.badge && <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 3, background: '#2d72d2', color: '#fff' }}>{cap.badge}</span>}
+                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>{cap.title}</span>
+                      {cap.badge && <span className={styles.sdvBetaBadge}>{cap.badge}</span>}
                     </div>
-                    <p style={{ fontSize: 13, color: '#5c7080', margin: 0, lineHeight: 1.55 }}>{cap.desc}</p>
+                    <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>{cap.desc}</p>
                   </div>
                   <button className={cap.action === '+ New' ? styles.newSourceBtn : styles.wizNetworkBtn}
                     style={{ flexShrink: 0, ...(cap.action === '+ New' ? { fontSize: 12, padding: '5px 12px' } : {}) }}>
@@ -954,28 +977,23 @@ export default function SourceDetailView({
 
         {/* ══════════ CONNECTION SETTINGS (v4.0: centered + real source path) ══════════ */}
         {activeTab === 'connection' && (
-          <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+          <div className={styles.sdvConnLayout}>
             {/* Sidebar */}
-            <aside style={{ width: 240, flexShrink: 0, display: 'flex', flexDirection: 'column', borderRight: '1px solid #dce0e5', background: '#fff', overflow: 'auto', padding: '8px 0' }}>
+            <aside className={styles.sdvConnSidebar}>
               {CONN_SECTIONS.map(s => (
-                <button key={s.id} onClick={() => setConnSection(s.id)} style={{
-                  display: 'block', width: '100%', textAlign: 'left', padding: '10px 20px',
-                  border: 'none', borderLeft: `3px solid ${connSection === s.id ? '#2d72d2' : 'transparent'}`,
-                  background: connSection === s.id ? '#eef5ff' : 'transparent',
-                  color: connSection === s.id ? '#1c2127' : '#5c7080',
-                  fontWeight: connSection === s.id ? 600 : 400,
-                  fontSize: 13, fontFamily: 'inherit', cursor: 'pointer',
-                }}>{s.label}</button>
+                <button key={s.id} onClick={() => setConnSection(s.id)}
+                  className={`${styles.sdvConnSidebarBtn} ${connSection === s.id ? styles.sdvConnSidebarBtnActive : ''}`}
+                >{s.label}</button>
               ))}
             </aside>
 
             {/* Content — v4.0: centered with display:flex justify-content:center */}
-            <main style={{ flex: 1, padding: '28px 40px', overflow: 'auto', display: 'flex', justifyContent: 'center' }}>
+            <main className={styles.sdvConnMain}>
               <div style={{ maxWidth: 680, width: '100%' }}>
 
                 {/* ── Name and location (v4.0: clickable source location) ── */}
                 {connSection === 'name-location' && (<>
-                  <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 24px' }}>Name and Project</h3>
+                  <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 24px', color: 'var(--ws-text)' }}>Name and Project</h3>
                   <div className={styles.wizCard}>
                     <h4 className={styles.wizCardHeading}>Source name</h4>
                     <div className={styles.wizFieldGroup}>
@@ -986,25 +1004,15 @@ export default function SourceDetailView({
                   </div>
                   <div className={styles.wizCard}>
                     <h4 className={styles.wizCardHeading}>Source location</h4>
-                    <button
-                      onClick={handleNavigateToSourceFolder}
-                      style={{
-                        display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px',
-                        background: 'none', border: '1px solid transparent', borderRadius: 6,
-                        cursor: 'pointer', width: '100%', textAlign: 'left', fontFamily: 'inherit',
-                        transition: 'all 0.15s',
-                      }}
-                      onMouseEnter={e => { e.currentTarget.style.background = '#f5f8fa'; e.currentTarget.style.borderColor = '#dce0e5'; }}
-                      onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.borderColor = 'transparent'; }}
-                    >
+                    <button onClick={handleNavigateToSourceFolder} className={styles.sdvFolderLink}>
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="#2d72d2" style={{ flexShrink: 0 }}>
                         <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
                       </svg>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 13, fontWeight: 600, color: '#2d72d2' }}>{resolvedFolderName}</div>
-                        <div style={{ fontSize: 12, color: '#8a9ba8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{resolvedSourcePath}</div>
+                        <div className={styles.sdvFolderName}>{resolvedFolderName}</div>
+                        <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{resolvedSourcePath}</div>
                       </div>
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#8a9ba8" strokeWidth="1.5" style={{ marginLeft: 'auto', flexShrink: 0 }}>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="1.5" style={{ marginLeft: 'auto', flexShrink: 0 }}>
                         <path d="M4 12L12 4M12 4H6M12 4v6" />
                       </svg>
                     </button>
@@ -1013,11 +1021,11 @@ export default function SourceDetailView({
 
                 {connSection === 'connection-details' && (<>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-                    <h3 style={{ fontSize: 18, fontWeight: 600, margin: 0 }}>Source Setup</h3>
+                    <h3 style={{ fontSize: 18, fontWeight: 600, margin: 0, color: 'var(--ws-text)' }}>Source Setup</h3>
                     <span className={styles.wizComputeWorker}>Compute: Foundry worker</span>
                   </div>
                   {integration.category === 'database' && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', background: '#eef5ff', borderRadius: 4, marginBottom: 16, fontSize: 13, color: '#2d72d2', border: '1px solid rgba(45,114,210,0.15)' }}>
+                    <div className={styles.sdvInfoBanner}>
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#2d72d2" opacity="0.15" /><path d="M12 8v4M12 16h.01" stroke="#2d72d2" strokeWidth="2" strokeLinecap="round" /></svg>
                       Connection is active and verified.
                     </div>
@@ -1036,49 +1044,39 @@ export default function SourceDetailView({
                         );
                       })}
                       {Object.keys(credentialDisplay).length === 0 && (
-                        <p style={{ color: '#8a9ba8', fontSize: 13 }}>Connection details are managed by the platform. Credentials are encrypted at rest.</p>
+                        <p style={{ color: 'var(--ws-text-tertiary)', fontSize: 13 }}>Connection details are managed by the platform. Credentials are encrypted at rest.</p>
                       )}
                     </div>
                   </div>
                 </>)}
 
                 {connSection === 'export-config' && (<>
-                  <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 16px' }}>Export configuration</h3>
+                  <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 16px', color: 'var(--ws-text)' }}>Export configuration</h3>
                   <div className={styles.wizCard} style={{ textAlign: 'center', padding: '40px 24px' }}>
-                    <p style={{ color: '#8a9ba8', fontSize: 13, margin: 0 }}>No export configurations. Enable Table exports from the Overview tab to configure.</p>
+                    <p style={{ color: 'var(--ws-text-tertiary)', fontSize: 13, margin: 0 }}>No export configurations. Enable Table exports from the Overview tab to configure.</p>
                   </div>
                 </>)}
 
                 {connSection === 'code-import' && (<>
-                  <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 16px' }}>Code import configuration</h3>
+                  <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 16px', color: 'var(--ws-text)' }}>Code import configuration</h3>
                   <div className={styles.wizCard} style={{ textAlign: 'center', padding: '40px 24px' }}>
-                    <p style={{ color: '#8a9ba8', fontSize: 13, margin: 0 }}>No code imports configured. Enable Code imports from the Overview tab.</p>
+                    <p style={{ color: 'var(--ws-text-tertiary)', fontSize: 13, margin: 0 }}>No code imports configured. Enable Code imports from the Overview tab.</p>
                   </div>
                 </>)}
 
                 {connSection === 'output-folder' && (<>
-                  <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 16px' }}>Output folder</h3>
+                  <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 16px', color: 'var(--ws-text)' }}>Output folder</h3>
                   <div className={styles.wizCard}>
                     <h4 className={styles.wizCardHeading}>Sync output location</h4>
-                    <button
-                      onClick={handleNavigateToSourceFolder}
-                      style={{
-                        display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px',
-                        background: 'none', border: '1px solid transparent', borderRadius: 6,
-                        cursor: 'pointer', width: '100%', textAlign: 'left', fontFamily: 'inherit',
-                        transition: 'all 0.15s',
-                      }}
-                      onMouseEnter={e => { e.currentTarget.style.background = '#f5f8fa'; e.currentTarget.style.borderColor = '#dce0e5'; }}
-                      onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.borderColor = 'transparent'; }}
-                    >
+                    <button onClick={handleNavigateToSourceFolder} className={styles.sdvFolderLink}>
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="#2d72d2" style={{ flexShrink: 0 }}>
                         <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
                       </svg>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 13, fontWeight: 600, color: '#2d72d2' }}>{resolvedFolderName}</div>
-                        <div style={{ fontSize: 12, color: '#8a9ba8' }}>Datasets synced from this source will be placed in this folder.</div>
+                        <div className={styles.sdvFolderName}>{resolvedFolderName}</div>
+                        <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary)' }}>Datasets synced from this source will be placed in this folder.</div>
                       </div>
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#8a9ba8" strokeWidth="1.5" style={{ flexShrink: 0 }}>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="1.5" style={{ flexShrink: 0 }}>
                         <path d="M4 12L12 4M12 4H6M12 4v6" />
                       </svg>
                     </button>
@@ -1089,17 +1087,14 @@ export default function SourceDetailView({
 
             {/* ── Previewing source sidebar (Connection details only) ── */}
             {connSection === 'connection-details' && showPreview && (
-              <aside style={{
-                width: 280, flexShrink: 0, borderLeft: '1px solid #dce0e5',
-                background: '#fff', overflow: 'auto', display: 'flex', flexDirection: 'column',
-              }}>
-                <div style={{ padding: '10px 16px', borderBottom: '1px solid #eff1f3', display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#2d72d2', background: '#eef5ff' }}>
+              <aside className={styles.sdvPreviewSidebar}>
+                <div className={styles.sdvPreviewBanner}>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="#2d72d2"><circle cx="12" cy="12" r="10" opacity="0.2" /><path d="M12 8v4M12 16h.01" stroke="#2d72d2" strokeWidth="2" strokeLinecap="round" fill="none" /></svg>
                   You are previewing resources on the remote source.
                 </div>
-                <div style={{ padding: '14px 16px', borderBottom: '1px solid #eff1f3' }}>
+                <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--ws-border)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                    <span style={{ fontWeight: 600, fontSize: 13, color: '#1c2127' }}>Previewing source</span>
+                    <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--ws-text)' }}>Previewing source</span>
                     <button className={styles.wizNetworkBtn} style={{ fontSize: 11, padding: '3px 10px' }}>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M23 4v6h-6M1 20v-6h6" /><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" /></svg>
@@ -1107,40 +1102,40 @@ export default function SourceDetailView({
                       </span>
                     </button>
                   </div>
-                  <p style={{ fontSize: 12, color: '#8a9ba8', margin: 0, lineHeight: 1.5 }}>
+                  <p style={{ fontSize: 12, color: 'var(--ws-text-tertiary)', margin: 0, lineHeight: 1.5 }}>
                     These resources are a preview of what can be synced into Node.
                   </p>
                 </div>
 
                 {/* Search */}
-                <div style={{ padding: '8px 16px', borderBottom: '1px solid #eff1f3', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#a7b6c2" strokeWidth="2"><circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" /></svg>
+                <div style={{ padding: '8px 16px', borderBottom: '1px solid var(--ws-border)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="2"><circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" /></svg>
                   <input type="text" placeholder="Filter by name..." style={{
-                    border: 'none', background: 'transparent', flex: 1, fontSize: 12, fontFamily: 'inherit', color: '#1c2127', outline: 'none',
+                    border: 'none', background: 'transparent', flex: 1, fontSize: 12, fontFamily: 'inherit', color: 'var(--ws-text)', outline: 'none',
                   }} />
                 </div>
 
                 {/* Tree */}
                 <div style={{ padding: '8px 0', flex: 1 }}>
                   {isLoading ? (
-                    <div style={{ padding: '16px', textAlign: 'center', color: '#8a9ba8', fontSize: 12 }}>Loading…</div>
+                    <div style={{ padding: '16px', textAlign: 'center', color: 'var(--ws-text-tertiary)', fontSize: 12 }}>Loading…</div>
                   ) : Object.entries(resourceTree).map(([schema, items]) => (
                     <div key={schema}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 16px', fontSize: 13, fontWeight: 500, color: '#1c2127' }}>
-                        <svg width="10" height="10" viewBox="0 0 10 10" fill="#5c7080"><path d="M2 3l3 3.5L8 3" /></svg>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="#5c7080"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 16px', fontSize: 13, fontWeight: 500, color: 'var(--ws-text)' }}>
+                        <svg width="10" height="10" viewBox="0 0 10 10" fill="var(--ws-text-secondary)"><path d="M2 3l3 3.5L8 3" /></svg>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="var(--ws-text-secondary)"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>
                         {schema}
                       </div>
                       {items.map(item => (
-                        <div key={item.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 16px 5px 42px', fontSize: 13, color: '#1c2127' }}>
+                        <div key={item.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 16px 5px 42px', fontSize: 13, color: 'var(--ws-text)' }}>
                           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            {renderDatasetIcon(14, '#5c7080')}
+                            {renderDatasetIcon(14, 'var(--ws-text-secondary)')}
                             {item.name}
                           </span>
                           <button style={{
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                             width: 22, height: 22, borderRadius: '50%', border: 'none', background: 'none',
-                            color: '#8a9ba8', cursor: 'pointer', fontSize: 16,
+                            color: 'var(--ws-text-tertiary)', cursor: 'pointer', fontSize: 16,
                           }} title="Add to sync">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
                           </button>
@@ -1149,7 +1144,7 @@ export default function SourceDetailView({
                     </div>
                   ))}
                   {!isLoading && resources.length === 0 && (
-                    <div style={{ padding: '16px', textAlign: 'center', color: '#8a9ba8', fontSize: 12 }}>No resources found.</div>
+                    <div style={{ padding: '16px', textAlign: 'center', color: 'var(--ws-text-tertiary)', fontSize: 12 }}>No resources found.</div>
                   )}
                 </div>
               </aside>
@@ -1166,7 +1161,6 @@ export default function SourceDetailView({
             serviceType={integration.id}
             onRunSync={handleRunSync}
             onSaveSchedule={handleSaveSchedule}
-            onConfigure={handleConfigureSyncs}
           />
         )}
 
@@ -1184,6 +1178,8 @@ export default function SourceDetailView({
             isSyncing={isSyncing}
             credentialId={credentialIdRef.current}
             userId={userId}
+            autoConfigureAfterSync={autoConfigureAfterSync}
+            onAutoConfigureChange={setAutoConfigureAfterSync}
           />
         )}
 

@@ -390,8 +390,8 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({
             success: result.success,
             jobId: result.jobId,
+            generation: result.generation,
             mode: 'full',
-            message: 'Full pipeline enqueued. Knowledge will update when engines complete.',
           });
         }
 
@@ -1190,6 +1190,154 @@ export async function POST(req: NextRequest) {
       // relationship types for Monaco autocompletion in the console.
       // Lightweight: reads from already-indexed metadata.
       // ════════════════════════════════════════════════════════════
+
+      // ════════════════════════════════════════════════════════════
+      // JOIN-SCHEMA — ObjectTypes + REAL_LINK edges for cross-type join builder
+      // Returns the "joinable" graph: which types exist and how they're connected
+      // via actual instance-level LINKED_TO relationships (aggregated as REAL_LINK).
+      // ════════════════════════════════════════════════════════════
+      case 'join-schema': {
+        const session = getNeo4jSession('READ');
+        try {
+          // Step 1: Get all ObjectTypes
+          const typesResult = await session.run(
+            `MATCH (ot:ObjectType {userId: $userId})
+             RETURN ot.id AS id, ot.name AS name,
+                    COALESCE(ot.totalObjects, 0) AS instanceCount
+             ORDER BY ot.name`,
+            { userId },
+          );
+
+          // Step 2: Discover actual cross-type links from LINKED_TO edges.
+          // This is the ground truth — works even if REAL_LINK hasn't been computed.
+          const linksResult = await session.run(
+            `MATCH (src:Object {userId: $userId})-[r:LINKED_TO]->(tgt:Object {userId: $userId})
+             WHERE src.objectTypeId <> tgt.objectTypeId
+             WITH src.objectTypeId AS srcTypeId,
+                  tgt.objectTypeId AS tgtTypeId,
+                  count(r) AS linkCount,
+                  collect(DISTINCT r.linkTypeName) AS linkTypeNames,
+                  avg(COALESCE(r.confidence, 1.0)) AS avgConf
+             RETURN srcTypeId, tgtTypeId, linkCount,
+                    linkTypeNames, avgConf
+             ORDER BY linkCount DESC`,
+            { userId },
+          );
+
+          // Build type map
+          const typeMap = new Map<string, { id: string; name: string; instanceCount: number; links: any[] }>();
+          for (const r of typesResult.records) {
+            const raw = r.get('instanceCount');
+            typeMap.set(r.get('id'), {
+              id: r.get('id'),
+              name: r.get('name'),
+              instanceCount: typeof raw === 'object' ? (raw as any).toNumber?.() ?? raw : raw,
+              links: [],
+            });
+          }
+
+          // Attach links
+          for (const r of linksResult.records) {
+            const srcType = typeMap.get(r.get('srcTypeId'));
+            const tgtType = typeMap.get(r.get('tgtTypeId'));
+            if (!srcType || !tgtType) continue;
+            const rawCount = r.get('linkCount');
+            const names: string[] = r.get('linkTypeNames') || [];
+            srcType.links.push({
+              targetId: tgtType.id,
+              targetName: tgtType.name,
+              linkCount: typeof rawCount === 'object' ? (rawCount as any).toNumber?.() ?? rawCount : rawCount,
+              linkTypeNames: names.filter(Boolean).join(', '),
+              avgConfidence: r.get('avgConf'),
+            });
+          }
+
+          return NextResponse.json({ types: [...typeMap.values()] });
+        } catch (err: any) {
+          return NextResponse.json({ error: err.message }, { status: 500 });
+        } finally {
+          await session.close();
+        }
+      }
+
+      // ════════════════════════════════════════════════════════════
+      // UPDATE-PROPERTIES — Mutate Object properties (inline + bulk)
+      // Writes to Supabase, then triggers incremental Neo4j sync.
+      // Accepts single or multiple object IDs with a property patch.
+      // ════════════════════════════════════════════════════════════
+      case 'update-properties': {
+        const objectIds: string[] = Array.isArray(body.objectIds) ? body.objectIds : (body.objectId ? [body.objectId] : []);
+        const patch: Record<string, any> | undefined = body.patch;       // { status: 'standby', year: 2024 }
+        const nameUpdate: string | undefined = body.name;                 // Optional name change (single only)
+
+        if (objectIds.length === 0) {
+          return NextResponse.json({ error: 'objectIds (array) or objectId (string) required' }, { status: 400 });
+        }
+        if (!patch && nameUpdate === undefined) {
+          return NextResponse.json({ error: 'patch (object) or name (string) required' }, { status: 400 });
+        }
+        if (objectIds.length > 500) {
+          return NextResponse.json({ error: 'Max 500 objects per batch' }, { status: 400 });
+        }
+
+        try {
+          const results: { id: string; ok: boolean; error?: string }[] = [];
+
+          for (const objId of objectIds) {
+            try {
+              // 1. Read current object
+              const { data: obj, error: readErr } = await supabaseAdmin
+                .from('objects').select('id, object_type_id, properties, name')
+                .eq('id', objId).eq('user_id', userId).single();
+              if (readErr || !obj) {
+                results.push({ id: objId, ok: false, error: 'Not found' });
+                continue;
+              }
+
+              // 2. Merge patch into properties
+              const updates: Record<string, any> = { updated_at: new Date().toISOString() };
+              if (patch) {
+                const merged = { ...(obj.properties || {}), ...patch };
+                // Remove keys explicitly set to null (user wants to delete)
+                for (const [k, v] of Object.entries(patch)) {
+                  if (v === null) delete merged[k];
+                }
+                updates.properties = merged;
+              }
+              if (nameUpdate !== undefined && objectIds.length === 1) {
+                updates.name = nameUpdate.trim();
+                const { generatePrimaryKey } = await import('@/lib/utils/primary-key');
+                updates.primary_key = generatePrimaryKey(nameUpdate);
+              }
+
+              // 3. Write to Supabase
+              const { error: writeErr } = await supabaseAdmin
+                .from('objects').update(updates).eq('id', objId).eq('user_id', userId);
+              if (writeErr) {
+                results.push({ id: objId, ok: false, error: writeErr.message });
+                continue;
+              }
+
+              // 4. Incremental Neo4j sync (fire-and-forget)
+              const { incrementalObjectUpsert } = await import('@/lib/canvas/helper/incremental-sync');
+              incrementalObjectUpsert(userId, obj.object_type_id, [objId]).catch(() => {});
+
+              results.push({ id: objId, ok: true });
+            } catch (err: any) {
+              results.push({ id: objId, ok: false, error: err.message });
+            }
+          }
+
+          const successCount = results.filter(r => r.ok).length;
+          return NextResponse.json({
+            updated: successCount,
+            total: objectIds.length,
+            results,
+          });
+        } catch (err: any) {
+          return NextResponse.json({ error: err.message }, { status: 500 });
+        }
+      }
 
       case 'schema-meta': {
         const session = getNeo4jSession('READ');

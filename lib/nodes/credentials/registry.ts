@@ -177,6 +177,9 @@ import { StripeApi } from './stripe/StripeApi.credentials';
 // 🔥 MongoDB
 import { MongoDb } from './mongodb/MongoDb.credentials';
 
+// 🔥 Cortex
+import { CortexApi } from './cortex/CortexApi.credentials';
+
 // ============================================================================
 // REGISTRO AUTOMÁTICO
 // ============================================================================
@@ -352,6 +355,9 @@ const ALL_CREDENTIALS: ICredentialType[] = [
 
   // 🔥 MongoDB
   new MongoDb(),
+
+  // 🔥 Cortex
+  new CortexApi(),
 
 ];
 

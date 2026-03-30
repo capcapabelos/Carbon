@@ -24,9 +24,8 @@ interface TwinSyncConfigProps {
   linkTypes: LinkTypeData[];
   objectCount: number;
   userId: string;
-  netStatus: string;
-  netPulling: boolean;
-  onPullToNet: () => void;
+  twinSyncing: boolean;
+  onSyncToTwin: () => void;
   onFieldChanged?: (updates: Record<string, any>) => void;
 }
 
@@ -50,7 +49,7 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
 
 export default function TwinSyncConfig({
   objectType, properties, linkTypes, objectCount,
-  userId, netStatus, netPulling, onPullToNet, onFieldChanged,
+  userId, twinSyncing, onSyncToTwin, onFieldChanged,
 }: TwinSyncConfigProps) {
 
   // ── Real twin status from Neo4j ──
@@ -90,10 +89,10 @@ export default function TwinSyncConfig({
       }
     })();
     return () => { cancelled = true; };
-  }, [objectType.id, userId, netPulling]);
+  }, [objectType.id, userId, twinSyncing]);
 
-  // When pulling, override status
-  const status: TwinStatus = netPulling ? 'syncing' : twinStatus;
+  // When syncing, override status
+  const status: TwinStatus = twinSyncing ? 'syncing' : twinStatus;
 
   // ── Filter link types ──
   const relevantLinks = useMemo(() =>
@@ -140,8 +139,8 @@ export default function TwinSyncConfig({
   // Flush any pending config before sync to ensure consistency
   const handleSync = useCallback(() => {
     persistConfig(); // flush immediately
-    onPullToNet();
-  }, [persistConfig, onPullToNet]);
+    onSyncToTwin();
+  }, [persistConfig, onSyncToTwin]);
 
   const toggleProp = useCallback((id: string, val: boolean) => {
     setPropEnabled(prev => { const next = { ...prev, [id]: val }; setTimeout(() => debouncedPersist(), 0); return next; });

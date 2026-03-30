@@ -388,9 +388,9 @@ export async function downloadTwinGraph(
         } catch { /* malformed JSON — skip */ }
       }
       // Remove internal graph metadata — users want to see their data, not ours
+      // Keep objectTypeId — needed by the frontend to inherit ObjectType color
       delete clientProps.propertiesJson;
       delete clientProps.syncGen;
-      delete clientProps.objectTypeId;
       delete clientProps.userId;
       delete clientProps.lastSyncAt;
       delete clientProps.createdAt;

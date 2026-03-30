@@ -10,7 +10,7 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: #f7f8fa;
+  background: var(--ws-bg-subtle);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
@@ -21,8 +21,8 @@
   align-items: center;
   gap: 8px;
   padding: 10px 20px;
-  background: #fff;
-  border-bottom: 1px solid #e0e3e8;
+  background: var(--ws-bg-elevated);
+  border-bottom: 1px solid var(--ws-border-light);
   font-size: 13px;
 }
 
@@ -49,20 +49,20 @@
 
 .scHeader {
   padding: 24px 32px 20px;
-  background: #fff;
-  border-bottom: 1px solid #e0e3e8;
+  background: var(--ws-bg-elevated);
+  border-bottom: 1px solid var(--ws-border-light);
 }
 
 .scHeaderTitle {
   font-size: 20px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
   margin: 0 0 6px;
 }
 
 .scHeaderPath {
   font-size: 13px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
 }
 
 /* ── Body ── */
@@ -79,15 +79,15 @@
 /* ── Cards ── */
 
 .scCard {
-  background: #fff;
-  border: 1px solid #e0e3e8;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-light);
   border-radius: 6px;
   overflow: hidden;
 }
 
 .scCardHeader {
   padding: 14px 20px;
-  border-bottom: 1px solid #edf0f2;
+  border-bottom: 1px solid var(--ws-border);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -96,14 +96,14 @@
 .scCardIcon {
   width: 20px;
   height: 20px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   flex-shrink: 0;
 }
 
 .scCardTitle {
   font-size: 14px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .scCardBody {
@@ -122,18 +122,18 @@
 .scScheduleLabel {
   font-size: 13px;
   font-weight: 500;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   width: 120px;
   flex-shrink: 0;
 }
 
 .scScheduleSelect {
   padding: 7px 32px 7px 12px;
-  border: 1px solid #d3d8de;
+  border: 1px solid var(--ws-border-strong);
   border-radius: 3px;
   font-size: 13px;
-  color: #1c2127;
-  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='%235c7080'%3E%3Cpath d='M0 0l5 6 5-6z'/%3E%3C/svg%3E") no-repeat right 10px center;
+  color: var(--ws-text);
+  background: var(--ws-bg-elevated) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='%235c7080'%3E%3Cpath d='M0 0l5 6 5-6z'/%3E%3C/svg%3E") no-repeat right 10px center;
   appearance: none;
   cursor: pointer;
   min-width: 200px;
@@ -157,9 +157,9 @@
 .scPreset {
   padding: 5px 12px;
   border-radius: 3px;
-  border: 1px solid #d3d8de;
-  background: #fff;
-  color: #5c7080;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -190,7 +190,7 @@
   gap: 10px;
   margin-top: 16px;
   padding-top: 16px;
-  border-top: 1px solid #edf0f2;
+  border-top: 1px solid var(--ws-border);
 }
 
 .scToggle {
@@ -198,7 +198,7 @@
   width: 36px;
   height: 20px;
   border-radius: 10px;
-  background: #c5cbd3;
+  background: var(--ws-border-strong);
   cursor: pointer;
   transition: background 0.2s;
   border: none;
@@ -228,13 +228,13 @@
 
 .scToggleLabel {
   font-size: 13px;
-  color: #1c2127;
+  color: var(--ws-text);
   font-weight: 500;
 }
 
 .scToggleDesc {
   font-size: 12px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
 }
 
 /* ── Transaction type ── */
@@ -250,16 +250,16 @@
   align-items: flex-start;
   gap: 12px;
   padding: 12px 16px;
-  border: 1px solid #e0e3e8;
+  border: 1px solid var(--ws-border-light);
   border-radius: 4px;
   cursor: pointer;
   transition: all 0.15s;
-  background: #fff;
+  background: var(--ws-bg-elevated);
 }
 
 .scTransactionOption:hover {
   border-color: #2d72d2;
-  background: #f5f8fc;
+  background: var(--ws-bg-subtle);
 }
 
 .scTransactionOptionActive {
@@ -271,7 +271,7 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  border: 2px solid #c5cbd3;
+  border: 2px solid var(--ws-border-strong);
   flex-shrink: 0;
   margin-top: 1px;
   display: flex;
@@ -303,7 +303,7 @@
 .scTransactionName {
   font-size: 13px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -314,15 +314,15 @@
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 3px;
-  background: #e0e3e8;
-  color: #5c7080;
+  background: var(--ws-border-light);
+  color: var(--ws-text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
 
 .scTransactionDesc {
   font-size: 12.5px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   margin-top: 3px;
   line-height: 1.4;
 }
@@ -344,14 +344,14 @@
 .scStatusLabel {
   font-size: 12px;
   font-weight: 600;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.3px;
 }
 
 .scStatusValue {
   font-size: 14px;
-  color: #1c2127;
+  color: var(--ws-text);
   font-weight: 500;
 }
 
@@ -367,9 +367,9 @@
   margin-top: 16px;
   padding: 7px 16px;
   border-radius: 3px;
-  border: 1px solid #d3d8de;
-  background: #fff;
-  color: #1c2127;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -381,8 +381,8 @@
 }
 
 .scTriggerBtn:hover {
-  background: #f5f6f8;
-  border-color: #bfccd6;
+  background: var(--ws-bg-subtle);
+  border-color: var(--ws-border-strong);
 }
 
 /* ── Footer ── */
@@ -393,16 +393,16 @@
   justify-content: flex-end;
   gap: 10px;
   padding: 14px 32px;
-  background: #fff;
-  border-top: 1px solid #e0e3e8;
+  background: var(--ws-bg-elevated);
+  border-top: 1px solid var(--ws-border-light);
 }
 
 .scCancelBtn {
   padding: 8px 20px;
   border-radius: 3px;
-  border: 1px solid #d3d8de;
-  background: #fff;
-  color: #5c7080;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -411,8 +411,8 @@
 }
 
 .scCancelBtn:hover {
-  background: #f5f6f8;
-  color: #1c2127;
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text);
 }
 
 .scSaveBtn {
@@ -462,20 +462,20 @@
   text-align: left;
   padding: 8px 12px;
   font-weight: 600;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   font-size: 12px;
-  border-bottom: 1px solid #d3d8de;
-  background: #f5f6f8;
+  border-bottom: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-subtle);
 }
 
 .scSyncTable td {
   padding: 8px 12px;
-  border-bottom: 1px solid #edf0f2;
-  color: #1c2127;
+  border-bottom: 1px solid var(--ws-border);
+  color: var(--ws-text);
 }
 
 .scSyncTable tr:hover td {
-  background: #f5f8fc;
+  background: var(--ws-bg-subtle);
 }
 
 .scSyncTableName {
@@ -488,16 +488,16 @@
 .scSyncTableIcon {
   width: 14px;
   height: 14px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
 }
 
 .scSyncTableSelect {
   padding: 4px 8px;
-  border: 1px solid #d3d8de;
+  border: 1px solid var(--ws-border-strong);
   border-radius: 3px;
   font-size: 12px;
-  color: #1c2127;
-  background: #fff;
+  color: var(--ws-text);
+  background: var(--ws-bg-elevated);
   font-family: inherit;
 }
 
@@ -510,8 +510,8 @@
   align-items: center;
   justify-content: space-between;
   padding: 12px 20px;
-  background: #fff;
-  border-top: 1px solid #e0e3e8;
+  background: var(--ws-bg-elevated);
+  border-top: 1px solid var(--ws-border-light);
   position: sticky;
   bottom: 0;
   z-index: 5;
@@ -520,7 +520,7 @@
 .esFooterLabel {
   font-size: 13px;
   font-weight: 500;
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .esConfigureBtn {

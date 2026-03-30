@@ -45,9 +45,6 @@ export interface KnowledgeMetadata {
   suggestedPrompt?: string;
   reason?: string;
   tags?: string[];
-  healthScore?: number;
-  hubScore?: number;
-  riskScore?: number;
   objectCount?: number;
   anomalyCount?: number;
   [key: string]: any;

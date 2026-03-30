@@ -44,6 +44,9 @@ interface ExploreSourceProps {
   isSyncing: boolean;
   credentialId?: string | null;
   userId?: string;
+  /** Whether to auto-navigate to config after sync */
+  autoConfigureAfterSync?: boolean;
+  onAutoConfigureChange?: (enabled: boolean) => void;
 }
 
 // ============================================================================
@@ -63,6 +66,8 @@ export default function ExploreSource({
   isSyncing,
   credentialId,
   userId,
+  autoConfigureAfterSync = true,
+  onAutoConfigureChange,
 }: ExploreSourceProps) {
   const [treeFilter, setTreeFilter] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -227,11 +232,7 @@ export default function ExploreSource({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       {/* ── Info banner ── */}
-      <div style={{
-        display: 'flex', alignItems: 'center', gap: 8, padding: '8px 20px',
-        background: '#eef5ff', borderBottom: '1px solid rgba(45,114,210,0.12)',
-        fontSize: 13, color: '#2d72d2', flexShrink: 0,
-      }}>
+      <div className={styles.expInfoBanner}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
           <circle cx="12" cy="12" r="10" fill="#2d72d2" opacity="0.15" />
           <path d="M12 8v4M12 16h.01" stroke="#2d72d2" strokeWidth="2" strokeLinecap="round" />
@@ -246,16 +247,16 @@ export default function ExploreSource({
         {/* ══ LEFT — Previewing source tree ══ */}
         <aside className={styles.expLeftSidebar} style={{ padding: 0 }}>
           {/* Header */}
-          <div style={{ padding: '14px 16px', borderBottom: '1px solid #eff1f3' }}>
+          <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--ws-border)' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-              <span style={{ fontWeight: 600, fontSize: 14, color: '#1c2127' }}>Previewing source</span>
+              <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>Previewing source</span>
               <span
                 onClick={() => onRefresh?.()}
                 role="button" tabIndex={0}
                 style={{
                 display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 10px',
-                border: '1px solid #dce0e5', borderRadius: 3, background: '#fff',
-                color: '#5c7080', fontSize: 12, fontWeight: 500, cursor: 'pointer',
+                border: '1px solid var(--ws-border-light)', borderRadius: 3, background: 'var(--ws-bg-elevated)',
+                color: 'var(--ws-text-secondary)', fontSize: 12, fontWeight: 500, cursor: 'pointer',
               }}>
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M23 4v6h-6M1 20v-6h6" />
@@ -264,28 +265,28 @@ export default function ExploreSource({
                 Refresh
               </span>
             </div>
-            <p style={{ fontSize: 12, color: '#8a9ba8', margin: 0, lineHeight: 1.5 }}>
+            <p style={{ fontSize: 12, color: 'var(--ws-text-tertiary)', margin: 0, lineHeight: 1.5 }}>
               These resources are a preview of what can be synced into Node.
             </p>
           </div>
 
           {/* Search */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderBottom: '1px solid #eff1f3' }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a7b6c2" strokeWidth="2">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderBottom: '1px solid var(--ws-border)' }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="2">
               <circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" />
             </svg>
             <input type="text" placeholder="Filter by name…" value={treeFilter}
               onChange={e => setTreeFilter(e.target.value)}
-              style={{ border: 'none', background: 'transparent', flex: 1, fontSize: 13, fontFamily: 'inherit', color: '#1c2127', outline: 'none' }}
+              style={{ border: 'none', background: 'transparent', flex: 1, fontSize: 13, fontFamily: 'inherit', color: 'var(--ws-text)', outline: 'none' }}
             />
           </div>
 
           {/* Tree */}
           <div style={{ flex: 1, overflow: 'auto', padding: '4px 0' }}>
             {isLoading ? (
-              <div style={{ padding: 20, textAlign: 'center', color: '#8a9ba8', fontSize: 12 }}>Connecting to source…</div>
+              <div style={{ padding: 20, textAlign: 'center', color: 'var(--ws-text-tertiary)', fontSize: 12 }}>Connecting to source…</div>
             ) : Object.keys(resourceTree).length === 0 ? (
-              <div style={{ padding: 20, textAlign: 'center', color: '#8a9ba8', fontSize: 12 }}>
+              <div style={{ padding: 20, textAlign: 'center', color: 'var(--ws-text-tertiary)', fontSize: 12 }}>
                 {treeFilter ? 'No matching resources.' : 'No resources found.'}
               </div>
             ) : Object.entries(resourceTree).map(([schema, items]) => {
@@ -298,14 +299,14 @@ export default function ExploreSource({
                     role="button" tabIndex={0}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 6, width: '100%',
-                      padding: '7px 16px', cursor: 'pointer', fontSize: 13, fontWeight: 500, color: '#1c2127',
+                      padding: '7px 16px', cursor: 'pointer', fontSize: 13, fontWeight: 500, color: 'var(--ws-text)',
                     }}
                   >
-                    <svg width="8" height="8" viewBox="0 0 8 8" fill="#5c7080"
+                    <svg width="8" height="8" viewBox="0 0 8 8" fill="var(--ws-text-secondary)"
                       style={{ transition: 'transform 0.15s', transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}>
                       <path d="M1 2l3 3.5L7 2" />
                     </svg>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="#a7b6c2">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="var(--ws-text-tertiary)">
                       <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
                     </svg>
                     <span style={{ flex: 1 }}>{schema}</span>
@@ -313,7 +314,7 @@ export default function ExploreSource({
                     <span
                       onClick={e => { e.stopPropagation(); items.forEach(item => toggleAddToSync(item)); }}
                       role="button" tabIndex={0}
-                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: '50%', color: '#8a9ba8', cursor: 'pointer', flexShrink: 0 }}
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: '50%', color: 'var(--ws-text-tertiary)', cursor: 'pointer', flexShrink: 0 }}
                       title="Add all to sync"
                     >
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -330,16 +331,10 @@ export default function ExploreSource({
                     return (
                       <div key={item.id}
                         onClick={() => handlePreviewResource(item)}
-                        style={{
-                          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                          padding: '6px 16px 6px 42px', cursor: 'pointer',
-                          background: isActive ? '#eef5ff' : 'transparent',
-                          borderLeft: isActive ? '3px solid #2d72d2' : '3px solid transparent',
-                          transition: 'background 0.1s',
-                        }}
+                        className={`${styles.expTreeItem} ${isActive ? styles.expTreeItemActive : ''}`}
                       >
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1c2127', minWidth: 0 }}>
-                          {renderDatasetIcon(14, isActive ? '#2d72d2' : '#8a9ba8')}
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--ws-text)', minWidth: 0 }}>
+                          {renderDatasetIcon(14, isActive ? '#2d72d2' : 'var(--ws-text-tertiary)')}
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
                         </span>
                         {isAlreadySynced ? (
@@ -353,7 +348,7 @@ export default function ExploreSource({
                           <span
                             onClick={e => { e.stopPropagation(); toggleAddToSync(item); }}
                             role="button" tabIndex={0}
-                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: '50%', color: isInSync ? '#238551' : '#8a9ba8', cursor: 'pointer', flexShrink: 0 }}
+                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: '50%', color: isInSync ? '#238551' : 'var(--ws-text-tertiary)', cursor: 'pointer', flexShrink: 0 }}
                             title={isInSync ? 'Remove from sync' : 'Add to sync'}
                           >
                             {isInSync ? (
@@ -381,14 +376,14 @@ export default function ExploreSource({
               <div style={{
                 display: 'grid', gridTemplateColumns: '40px 1fr 1fr 80px 140px',
                 padding: '8px 16px', fontSize: 11, fontWeight: 600, textTransform: 'uppercase',
-                letterSpacing: '0.05em', color: '#5c7080', borderBottom: '1px solid #dce0e5', background: '#f7f8fa',
+                letterSpacing: '0.05em', color: 'var(--ws-text-secondary)', borderBottom: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-subtle)',
               }}>
                 <span></span><span>NAME</span><span>PATH</span><span>SIZE</span><span>LAST UPDATED</span>
               </div>
               {Array.from({ length: 8 }).map((_, i) => (
                 <div key={i} style={{
                   display: 'grid', gridTemplateColumns: '40px 1fr 1fr 80px 140px',
-                  padding: '10px 16px', borderBottom: '1px solid #eff1f3', alignItems: 'center',
+                  padding: '10px 16px', borderBottom: '1px solid var(--ws-border)', alignItems: 'center',
                 }}>
                   <span />
                   <span><span className={styles.expSkeleton} style={{ width: `${60 + Math.random() * 80}px` }} /></span>
@@ -405,17 +400,17 @@ export default function ExploreSource({
                 {/* Header */}
                 <div style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                  padding: '10px 16px', borderBottom: '1px solid #dce0e5', background: '#fff', flexShrink: 0,
+                  padding: '10px 16px', borderBottom: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)', flexShrink: 0,
                 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, color: '#1c2127' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>
                     <span style={{
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      width: 20, height: 20, borderRadius: '50%', background: '#e1e8ed', color: '#5c7080', fontSize: 11, fontWeight: 700,
+                      width: 20, height: 20, borderRadius: '50%', background: 'var(--ws-bg-subtle)', color: 'var(--ws-text-secondary)', fontSize: 11, fontWeight: 700,
                     }}>2</span>
                     Preview
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontSize: 12, color: '#8a9ba8' }}>{filteredResources.length} resource{filteredResources.length !== 1 ? 's' : ''} found</span>
+                    <span style={{ fontSize: 12, color: 'var(--ws-text-tertiary)' }}>{filteredResources.length} resource{filteredResources.length !== 1 ? 's' : ''} found</span>
                     <button className={styles.expAddSyncBtn}
                       onClick={() => setSelectedIds(new Set(filteredResources.map(r => r.id)))}>
                       Add sync →
@@ -487,12 +482,12 @@ export default function ExploreSource({
             ) : (
               /* Empty state */
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 40, textAlign: 'center' }}>
-                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#bfccd6" strokeWidth="1" style={{ marginBottom: 16 }}>
+                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1" style={{ marginBottom: 16 }}>
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                   <polyline points="14 2 14 8 20 8" /><path d="M9 15l2 2 4-4" />
                 </svg>
-                <h3 style={{ fontSize: 16, fontWeight: 600, color: '#1c2127', margin: '0 0 8px' }}>Select a resource to preview data</h3>
-                <p style={{ fontSize: 13, color: '#8a9ba8', margin: 0, maxWidth: 400, lineHeight: 1.55 }}>
+                <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--ws-text)', margin: '0 0 8px' }}>Select a resource to preview data</h3>
+                <p style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', margin: 0, maxWidth: 400, lineHeight: 1.55 }}>
                   Select a resource from the left sidebar to preview it here.
                   To synchronize it into Foundry, start by clicking &quot;Add dataset to Sync&quot;.
                 </p>
@@ -503,19 +498,19 @@ export default function ExploreSource({
             <>
               <div style={{
                 display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                padding: '10px 16px', borderBottom: '1px solid #dce0e5', background: '#fff', flexShrink: 0,
+                padding: '10px 16px', borderBottom: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)', flexShrink: 0,
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <button onClick={() => { setPreviewResource(null); setContentPreview(null); }} style={{
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     width: 28, height: 28, border: 'none', borderRadius: 3, background: 'none',
-                    color: '#5c7080', cursor: 'pointer', fontSize: 16,
+                    color: 'var(--ws-text-secondary)', cursor: 'pointer', fontSize: 16,
                   }}>←</button>
                   {previewResource.type === 'table'
-                    ? renderDatasetIcon(16, '#5c7080')
-                    : <svg width="16" height="16" viewBox="0 0 24 24" fill="#5c7080"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /></svg>
+                    ? renderDatasetIcon(16, 'var(--ws-text-secondary)')
+                    : <svg width="16" height="16" viewBox="0 0 24 24" fill="var(--ws-text-secondary)"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /></svg>
                   }
-                  <span style={{ fontSize: 14, fontWeight: 600, color: '#1c2127' }}>
+                  <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>
                     {previewResource.type === 'table'
                       ? `"${previewResource.path.includes('.') ? previewResource.path.split('.')[0] : 'public'}"."${previewResource.name}"`
                       : contentPreview?.title || previewResource.name
@@ -532,29 +527,29 @@ export default function ExploreSource({
                 </button>
               </div>
 
-              <div style={{ flex: 1, overflow: 'auto', background: '#fff' }}>
+              <div style={{ flex: 1, overflow: 'auto', background: 'var(--ws-bg-elevated)' }}>
                 {previewLoading ? (
-                  <div style={{ padding: 40, textAlign: 'center', color: '#8a9ba8', fontSize: 13 }}>Loading preview…</div>
+                  <div style={{ padding: 40, textAlign: 'center', color: 'var(--ws-text-tertiary)', fontSize: 13 }}>Loading preview…</div>
                 ) : previewData && previewData.columns.length > 0 ? (
                   <div style={{ overflow: 'auto', height: '100%' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: previewData.columns.length * 160 }}>
                       <thead>
                         <tr>
-                          <th style={{ position: 'sticky', top: 0, zIndex: 2, padding: '6px 12px', background: '#f7f8fa', borderBottom: '2px solid #dce0e5', textAlign: 'center', fontSize: 11, color: '#8a9ba8', fontWeight: 400, width: 40 }}>#</th>
+                          <th style={{ position: 'sticky', top: 0, zIndex: 2, padding: '6px 12px', background: 'var(--ws-bg-subtle)', borderBottom: '2px solid var(--ws-border-light)', textAlign: 'center', fontSize: 11, color: 'var(--ws-text-tertiary)', fontWeight: 400, width: 40 }}>#</th>
                           {previewData.columns.map(col => (
-                            <th key={col.name} style={{ position: 'sticky', top: 0, zIndex: 2, padding: '8px 12px', background: '#f7f8fa', borderBottom: '2px solid #dce0e5', textAlign: 'left', fontWeight: 600, color: '#1c2127' }}>
+                            <th key={col.name} style={{ position: 'sticky', top: 0, zIndex: 2, padding: '8px 12px', background: 'var(--ws-bg-subtle)', borderBottom: '2px solid var(--ws-border-light)', textAlign: 'left', fontWeight: 600, color: 'var(--ws-text)' }}>
                               <div>{col.name}</div>
-                              <div style={{ fontSize: 10, fontWeight: 500, color: '#8a9ba8', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{col.type}</div>
+                              <div style={{ fontSize: 10, fontWeight: 500, color: 'var(--ws-text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{col.type}</div>
                             </th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
                         {previewData.rows.map((row, i) => (
-                          <tr key={i} style={{ borderBottom: '1px solid #eff1f3' }}>
-                            <td style={{ padding: '6px 12px', color: '#8a9ba8', textAlign: 'center', fontSize: 11 }}>{i + 1}</td>
+                          <tr key={i} style={{ borderBottom: '1px solid var(--ws-border)' }}>
+                            <td style={{ padding: '6px 12px', color: 'var(--ws-text-tertiary)', textAlign: 'center', fontSize: 11 }}>{i + 1}</td>
                             {previewData.columns.map(col => (
-                              <td key={col.name} style={{ padding: '6px 12px', color: '#1c2127', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 300 }}>
+                              <td key={col.name} style={{ padding: '6px 12px', color: 'var(--ws-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 300 }}>
                                 {row[col.name] != null ? String(row[col.name]) : ''}
                               </td>
                             ))}
@@ -562,7 +557,7 @@ export default function ExploreSource({
                         ))}
                       </tbody>
                     </table>
-                    <div style={{ padding: '8px 16px', fontSize: 12, color: '#8a9ba8', borderTop: '1px solid #eff1f3' }}>
+                    <div style={{ padding: '8px 16px', fontSize: 12, color: 'var(--ws-text-tertiary)', borderTop: '1px solid var(--ws-border)' }}>
                       Showing {previewData.rows.length} of {previewData.totalRows} rows
                     </div>
                   </div>
@@ -572,7 +567,7 @@ export default function ExploreSource({
                     {/* Metadata bar */}
                     <div style={{
                       display: 'flex', flexWrap: 'wrap', gap: 16, padding: '12px 20px',
-                      background: '#f7f8fa', borderBottom: '1px solid #eff1f3', fontSize: 12, color: '#5c7080',
+                      background: 'var(--ws-bg-subtle)', borderBottom: '1px solid var(--ws-border)', fontSize: 12, color: 'var(--ws-text-secondary)',
                     }}>
                       {contentPreview.metadata.wordCount != null && (
                         <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -604,7 +599,7 @@ export default function ExploreSource({
                     <div style={{ flex: 1, overflow: 'auto', padding: '20px 24px' }}>
                       {contentPreview.content ? (
                         <div style={{
-                          fontSize: 13, lineHeight: 1.7, color: '#1c2127',
+                          fontSize: 13, lineHeight: 1.7, color: 'var(--ws-text)',
                           whiteSpace: 'pre-wrap', wordBreak: 'break-word',
                           maxWidth: 800, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
                         }}>
@@ -613,8 +608,8 @@ export default function ExploreSource({
                             : contentPreview.content}
                         </div>
                       ) : (
-                        <div style={{ textAlign: 'center', padding: '40px 20px', color: '#8a9ba8' }}>
-                          <p style={{ margin: '0 0 4px', fontWeight: 500, color: '#5c7080', fontSize: 14 }}>No content extracted</p>
+                        <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--ws-text-tertiary)' }}>
+                          <p style={{ margin: '0 0 4px', fontWeight: 500, color: 'var(--ws-text-secondary)', fontSize: 14 }}>No content extracted</p>
                           <p style={{ margin: 0, fontSize: 12 }}>This page may be empty or contain only embeds/images.</p>
                         </div>
                       )}
@@ -622,20 +617,20 @@ export default function ExploreSource({
 
                     {/* Footer */}
                     <div style={{
-                      padding: '8px 20px', fontSize: 11, color: '#8a9ba8',
-                      borderTop: '1px solid #eff1f3', background: '#fafbfc',
+                      padding: '8px 20px', fontSize: 11, color: 'var(--ws-text-tertiary)',
+                      borderTop: '1px solid var(--ws-border)', background: 'var(--ws-bg-subtle)',
                     }}>
                       Live preview from remote source · Content will be synced as-is when you create a sync
                     </div>
                   </div>
                 ) : (
                   <div style={{ padding: 24 }}>
-                    <div style={{ padding: '12px 16px', background: '#f7f8fa', borderRadius: 4, border: '1px solid #eff1f3', marginBottom: 16 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: '#1c2127', marginBottom: 4 }}>{previewResource.name}</div>
-                      <div style={{ fontSize: 12, color: '#8a9ba8' }}>{previewResource.path} · {previewResource.size} · {previewResource.lastUpdated}</div>
+                    <div style={{ padding: '12px 16px', background: 'var(--ws-bg-subtle)', borderRadius: 4, border: '1px solid var(--ws-border)', marginBottom: 16 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 4 }}>{previewResource.name}</div>
+                      <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary)' }}>{previewResource.path} · {previewResource.size} · {previewResource.lastUpdated}</div>
                     </div>
-                    <div style={{ textAlign: 'center', padding: '32px 20px', color: '#8a9ba8', fontSize: 13 }}>
-                      <p style={{ margin: '0 0 8px', fontWeight: 500, color: '#5c7080' }}>This resource is empty or preview is not available</p>
+                    <div style={{ textAlign: 'center', padding: '32px 20px', color: 'var(--ws-text-tertiary)', fontSize: 13 }}>
+                      <p style={{ margin: '0 0 8px', fontWeight: 500, color: 'var(--ws-text-secondary)' }}>This resource is empty or preview is not available</p>
                       <p style={{ margin: 0, fontSize: 12 }}>The resource has no data, or live preview is not supported for this source type.</p>
                     </div>
                   </div>
@@ -656,6 +651,8 @@ export default function ExploreSource({
           isSyncing={isSyncing}
           existingDatasets={existingDatasets}
           userId={userId}
+          autoConfigureAfterSync={autoConfigureAfterSync}
+          onAutoConfigureChange={onAutoConfigureChange}
         />
       </div>
     </div>

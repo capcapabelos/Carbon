@@ -678,4 +678,28 @@ export { StripeApi, stripeApiCredentials } from './stripe/StripeApi.credentials'
 // MONGODB
 // ============================================================================
 export { MongoDb, mongoDbCredentials } from './mongodb/MongoDb.credentials';
+export {
+  mongoDbCredentialsList,
+  mongoDbAuthValueMap,
+  type MongoDbCredentialType
+} from './mongodb';
+
+// ============================================================================
+// STRIPE (extended exports)
+// ============================================================================
+export {
+  stripeCredentials,
+  stripeAuthValueMap,
+  type StripeCredentialType
+} from './stripe';
+
+// ============================================================================
+// CORTEX
+// ============================================================================
+export { CortexApi, cortexApiCredentials } from './cortex/CortexApi.credentials';
+export {
+  cortexCredentials,
+  cortexAuthValueMap,
+  type CortexCredentialType
+} from './cortex';
 

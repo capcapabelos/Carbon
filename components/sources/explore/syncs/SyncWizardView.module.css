@@ -1,0 +1,755 @@
+/* components/sources/explore/syncs/SyncWizardView.module.css */
+/* Post-sync wizard — overview + configure landing page */
+
+/* ============================================================================
+   LAYOUT
+   ============================================================================ */
+
+.container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--ws-bg);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* ── Top bar ── */
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  height: 52px;
+  border-bottom: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  flex-shrink: 0;
+}
+
+.topBarLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.backBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  font-size: 18px;
+  transition: background 0.15s;
+}
+
+.backBtn:hover {
+  background: var(--ws-bg-hover);
+}
+
+.topBarTitle {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.topBarHeading {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.topBarSub {
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+}
+
+.finishBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 16px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.finishBtn:hover {
+  background: var(--ws-bg-hover);
+  border-color: var(--ws-border-strong);
+}
+
+.finishBtnReady {
+  background: #2d72d2;
+  color: #fff;
+  border-color: #2d72d2;
+}
+
+.finishBtnReady:hover {
+  background: #215db0;
+  border-color: #215db0;
+}
+
+/* ── Body layout: sidebar + content ── */
+
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ============================================================================
+   LEFT SIDEBAR
+   ============================================================================ */
+
+.sidebar {
+  width: 340px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  overflow-y: auto;
+}
+
+/* ── Overview nav item ── */
+
+.navItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--ws-border);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.navItem:hover {
+  background: var(--ws-bg-hover);
+}
+
+.navItemActive {
+  background: var(--ws-bg-subtle);
+}
+
+.navItemLabel {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.navItemArrow {
+  color: var(--ws-text-tertiary);
+  font-size: 16px;
+}
+
+/* ── Syncs section ── */
+
+.syncsSection {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.syncsHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.syncsTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.syncsCount {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ws-text-secondary);
+  background: var(--ws-bg-subtle);
+  padding: 1px 7px;
+  border-radius: 8px;
+}
+
+/* ── Sync item row ── */
+
+.syncItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 20px;
+  margin: 0 -20px;
+  cursor: pointer;
+  border-left: 3px solid transparent;
+  transition: background 0.1s;
+}
+
+.syncItem:hover {
+  background: var(--ws-bg-hover);
+}
+
+.syncCheckbox {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  border: 1.5px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  flex-shrink: 0;
+  margin-top: 2px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+.syncCheckboxChecked {
+  background: #2d72d2;
+  border-color: #2d72d2;
+}
+
+.syncInfo {
+  min-width: 0;
+  flex: 1;
+}
+
+.syncName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.syncNameIcon {
+  width: 16px;
+  height: 16px;
+  color: var(--ws-text-secondary);
+  flex-shrink: 0;
+}
+
+.syncPath {
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.syncArrow {
+  color: var(--ws-text-quaternary);
+  flex-shrink: 0;
+  margin-top: 2px;
+  font-size: 14px;
+}
+
+/* ── Configuration Progress ── */
+
+.progressSection {
+  padding: 16px 20px;
+}
+
+.progressHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.progressIcon {
+  width: 18px;
+  height: 18px;
+  color: var(--ws-text-secondary);
+}
+
+.progressTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.progressStat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.progressStatIcon {
+  width: 18px;
+  height: 18px;
+  color: var(--ws-text-tertiary);
+}
+
+.progressStatText {
+  font-size: 13px;
+  color: var(--ws-text-secondary);
+}
+
+.progressBar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ws-bg-subtle);
+  overflow: hidden;
+}
+
+.progressBarFill {
+  height: 100%;
+  border-radius: 2px;
+  background: #2d72d2;
+  transition: width 0.3s ease;
+}
+
+/* ── Focused sync item ── */
+
+.syncItemFocused {
+  background: rgba(45, 114, 210, 0.06);
+  border-left: 3px solid #2d72d2;
+  padding-left: 17px;
+}
+
+:global(.dark) .syncItemFocused {
+  background: rgba(76, 144, 240, 0.08);
+  border-left-color: #4c90f0;
+}
+
+/* ============================================================================
+   SCHEDULE PANEL (when clicking sync body)
+   ============================================================================ */
+
+.schedulePanel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.schedulePanelHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--ws-border-light);
+  flex-shrink: 0;
+}
+
+.syncBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  background: rgba(45, 114, 210, 0.08);
+  color: #2d72d2;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+:global(.dark) .syncBadge {
+  background: rgba(76, 144, 240, 0.1);
+  color: #4c90f0;
+}
+
+.saveScheduleBtn {
+  padding: 6px 16px;
+  border-radius: 4px;
+  background: #238551;
+  color: #fff;
+  border: none;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s;
+}
+
+.saveScheduleBtn:hover {
+  background: #1c6e42;
+}
+
+.saveScheduleBtn:disabled {
+  opacity: 0.7;
+}
+
+.scheduleBody {
+  padding: 0 24px;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.scheduleSectionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.runSingleBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--ws-border-light);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.runSingleBtn:hover {
+  background: var(--ws-bg-hover);
+}
+
+/* ── Form elements ── */
+
+.scheduleSelect {
+  padding: 6px 28px 6px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%235c7080' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+
+.scheduleInput {
+  padding: 6px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.amPmGroup {
+  display: flex;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--ws-border-light);
+}
+
+.amPmBtn {
+  padding: 6px 12px;
+  border: none;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.amPmBtnActive {
+  background: #2d72d2;
+  color: #fff;
+}
+
+/* ============================================================================
+   SELECTION STATE (when syncs are checked)
+   ============================================================================ */
+
+.selectionState {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 40px;
+}
+
+.selectionIcon {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  background: rgba(45, 114, 210, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:global(.dark) .selectionIcon {
+  background: rgba(76, 144, 240, 0.1);
+}
+
+.selectionCount {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ws-text);
+  margin: 0;
+}
+
+.runBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 24px;
+  border-radius: 4px;
+  border: none;
+  background: #2d72d2;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.runBtn:hover {
+  background: #215db0;
+}
+
+.clearBtn {
+  background: none;
+  border: none;
+  color: #2d72d2;
+  font-size: 13px;
+  cursor: pointer;
+  font-family: inherit;
+  padding: 4px 8px;
+}
+
+.clearBtn:hover {
+  text-decoration: underline;
+}
+
+/* ============================================================================
+   RIGHT CONTENT
+   ============================================================================ */
+
+.content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.contentHeading {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ws-text);
+  margin: 0;
+}
+
+/* ── Hero card (sync created message) ── */
+
+.heroCard {
+  border: 1px solid var(--ws-border-light);
+  border-radius: 8px;
+  background: var(--ws-bg-elevated);
+  padding: 40px 32px;
+  text-align: center;
+}
+
+.heroIcon {
+  width: 56px;
+  height: 56px;
+  color: var(--ws-text-secondary);
+  margin: 0 auto 16px;
+}
+
+.heroTitle {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ws-text);
+  margin: 0 0 8px;
+}
+
+.heroDesc {
+  font-size: 13.5px;
+  color: var(--ws-text-tertiary);
+  margin: 0;
+  max-width: 480px;
+  margin-left: auto;
+  margin-right: auto;
+  line-height: 1.55;
+}
+
+/* ── Recommended next steps ── */
+
+.stepsCard {
+  border: 1px solid var(--ws-border-light);
+  border-radius: 8px;
+  background: var(--ws-bg-elevated);
+  overflow: hidden;
+}
+
+.stepsHeader {
+  padding: 16px 24px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text);
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.stepItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.stepItem:last-child {
+  border-bottom: none;
+}
+
+.stepIcon {
+  width: 20px;
+  height: 20px;
+  color: var(--ws-text-secondary);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.stepInfo {
+  flex: 1;
+}
+
+.stepTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text);
+  margin: 0 0 4px;
+}
+
+.stepDesc {
+  font-size: 13px;
+  color: var(--ws-text-tertiary);
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* ============================================================================
+   FOOTER
+   ============================================================================ */
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 24px;
+  border-top: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  flex-shrink: 0;
+}
+
+.footerLabel {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.startBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 20px;
+  border-radius: 4px;
+  border: none;
+  background: #2d72d2;
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.startBtn:hover {
+  background: #215db0;
+}
+
+/* ============================================================================
+   SUMMARY PAGE
+   ============================================================================ */
+
+.summaryPage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 40px;
+  gap: 24px;
+  max-width: 600px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.summaryHeading {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ws-text);
+  margin: 0;
+  align-self: flex-start;
+}
+
+.summaryConfigured {
+  font-size: 13.5px;
+  color: var(--ws-text-secondary);
+  margin: 0;
+}
+
+.summaryLink {
+  background: none;
+  border: none;
+  color: #2d72d2;
+  font-size: inherit;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.summaryLink:hover {
+  color: #215db0;
+}
+
+.summaryGoBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 24px;
+  border-radius: 4px;
+  border: none;
+  background: #2d72d2;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.summaryGoBtn:hover {
+  background: #215db0;
+}

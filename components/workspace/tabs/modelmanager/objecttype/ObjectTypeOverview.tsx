@@ -22,10 +22,8 @@ interface Props {
   userId: string;
   onDeleted?: () => void;
   onFieldChanged?: (updates: Record<string, any>) => void;
-  onPullToNet?: () => void;
   onNavigateToTwin?: () => void;
-  netStatus?: string;
-  netPulling?: boolean;
+  twinSyncing?: boolean;
 }
 
 // ═══════════════════════════════════════════════════
@@ -227,7 +225,7 @@ function ServiceIcon({ service }: { service: string }) {
 
 export default function ObjectTypeOverview({
   objectType, properties, linkTypes, objectCount, userId, onDeleted, onFieldChanged,
-  onPullToNet, onNavigateToTwin, netStatus, netPulling,
+  onNavigateToTwin, twinSyncing,
 }: Props) {
   const { darkMode } = useDarkMode();
   const [selectedLinkType, setSelectedLinkType] = useState<LinkTypeData | null>(null);
@@ -325,14 +323,14 @@ export default function ObjectTypeOverview({
                   style={{
                     display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '10px 14px',
                     border: 'none', background: 'transparent',
-                    color: netStatus === 'ready' ? '#238551' : netStatus === 'error' ? '#c23030' : 'var(--ws-text, #1c2127)',
+                    color: 'var(--ws-text, #1c2127)',
                     fontSize: 13, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
                   }}
                   onMouseEnter={e => { e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'; }}
                   onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
                 >
                   {renderIconByName('graph', 14, 'currentColor')}
-                  {netPulling ? 'Syncing…' : netStatus === 'ready' ? 'Twin (synced)' : 'Twin Sync Config'}
+                  {twinSyncing ? 'Syncing…' : 'Twin Sync Config'}
                 </button>
 
                 <div style={{ height: 1, background: 'var(--ws-border, rgba(0,0,0,0.06))' }} />

@@ -61,7 +61,7 @@
 }
 
 .dark .topBar {
-  background: #161a21;
+  background: var(--ws-bg-elevated);
   border-bottom-color: rgba(255, 255, 255, 0.07);
 }
 
@@ -311,6 +311,14 @@
 
 .newSourceBtn:hover {
   background: #1c6e42;
+}
+
+.dark .newSourceBtn {
+  background: #2b9a5e;
+}
+
+.dark .newSourceBtn:hover {
+  background: #238551;
 }
 
 /* ── Green CTA button (empty states) ── */
@@ -625,7 +633,7 @@
 }
 
 .dark .recentTableHead {
-  background: #161a21;
+  background: var(--ws-bg-elevated);
   border-bottom-color: rgba(255, 255, 255, 0.06);
   color: #8a9ba8;
 }
@@ -888,7 +896,7 @@
 }
 
 .dark .sourcesTableHead {
-  background: #161a21;
+  background: var(--ws-bg-elevated);
   border-bottom-color: rgba(255, 255, 255, 0.06);
   color: #8a9ba8;
 }
@@ -1174,7 +1182,7 @@
 }
 
 .dark .selectorHeader {
-  background: #161a21;
+  background: var(--ws-bg-elevated);
   border-bottom-color: rgba(255, 255, 255, 0.07);
 }
 
@@ -1560,7 +1568,7 @@
 }
 
 .dark .wizSidebar {
-  background: #161a21;
+  background: var(--ws-bg-elevated);
   border-right-color: rgba(255, 255, 255, 0.07);
 }
 
@@ -1970,6 +1978,10 @@
   font-size: 12px;
   color: #8a9ba8;
   line-height: 1.45;
+}
+
+.dark .wizFieldHint {
+  color: rgba(255, 255, 255, 0.35);
 }
 
 .wizCheckboxLabel {
@@ -3191,7 +3203,7 @@
 }
 
 .dark .wizBottomBar {
-  background: #161a21;
+  background: var(--ws-bg-elevated);
   border-top-color: rgba(255, 255, 255, 0.07);
 }
 
@@ -3288,7 +3300,7 @@
 }
 
 .dark .sdvTopBar {
-  background: #161a21;
+  background: var(--ws-bg-elevated);
   border-bottom-color: rgba(255, 255, 255, 0.07);
 }
 
@@ -3367,7 +3379,7 @@
 }
 
 .dark .sdvTabBar {
-  background: #161a21;
+  background: var(--ws-bg-elevated);
   border-bottom-color: rgba(255, 255, 255, 0.07);
 }
 
@@ -3449,6 +3461,314 @@
   width: 100%;
 }
 
+/* ── Connection settings layout ── */
+
+.sdvConnLayout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.sdvConnSidebar {
+  width: 240px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  overflow: auto;
+  padding: 8px 0;
+}
+
+.dark .sdvConnSidebar {
+  border-right-color: rgba(255, 255, 255, 0.07);
+}
+
+.sdvConnSidebarBtn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 20px;
+  border: none;
+  border-left: 3px solid transparent;
+  background: transparent;
+  color: var(--ws-text-secondary);
+  font-weight: 400;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.sdvConnSidebarBtn:hover {
+  background: var(--ws-bg-hover);
+}
+
+.sdvConnSidebarBtnActive {
+  border-left-color: #2d72d2;
+  background: rgba(45, 114, 210, 0.08);
+  color: var(--ws-text);
+  font-weight: 600;
+}
+
+.dark .sdvConnSidebarBtnActive {
+  background: rgba(76, 144, 240, 0.1);
+  border-left-color: #4c90f0;
+}
+
+.sdvConnMain {
+  flex: 1;
+  padding: 28px 40px;
+  overflow: auto;
+  display: flex;
+  justify-content: center;
+}
+
+/* ── Folder link button (Name & location / Output folder) ── */
+
+.sdvFolderLink {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.sdvFolderLink:hover {
+  background: var(--ws-bg-hover);
+  border-color: var(--ws-border-light);
+}
+
+/* ── Info banner (connection active) ── */
+
+.sdvInfoBanner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: rgba(45, 114, 210, 0.08);
+  border-radius: 4px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  color: #2d72d2;
+  border: 1px solid rgba(45, 114, 210, 0.15);
+}
+
+.dark .sdvInfoBanner {
+  background: rgba(76, 144, 240, 0.1);
+  color: #4c90f0;
+  border-color: rgba(76, 144, 240, 0.2);
+}
+
+/* ── Preview sidebar (connection details) ── */
+
+.sdvPreviewSidebar {
+  width: 280px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.dark .sdvPreviewSidebar {
+  border-left-color: rgba(255, 255, 255, 0.07);
+}
+
+.sdvPreviewBanner {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--ws-border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #2d72d2;
+  background: rgba(45, 114, 210, 0.08);
+}
+
+.dark .sdvPreviewBanner {
+  color: #4c90f0;
+  background: rgba(76, 144, 240, 0.1);
+}
+
+/* ── Sync table: name link ── */
+
+.sdvSyncName {
+  color: #2d72d2;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dark .sdvSyncName {
+  color: #4c90f0;
+}
+
+/* ── Sync table: status labels ── */
+
+.sdvStatusSucceeded {
+  color: #238551;
+  font-weight: 500;
+}
+
+.dark .sdvStatusSucceeded {
+  color: #32a467;
+}
+
+.sdvStatusRunning {
+  color: #2d72d2;
+  font-weight: 500;
+}
+
+.dark .sdvStatusRunning {
+  color: #4c90f0;
+}
+
+.sdvStatusFailed {
+  color: #cd4246;
+  font-weight: 500;
+}
+
+.dark .sdvStatusFailed {
+  color: #e76a6e;
+}
+
+/* ── Folder name (blue accent) ── */
+
+.sdvFolderName {
+  font-size: 13px;
+  font-weight: 600;
+  color: #2d72d2;
+}
+
+.dark .sdvFolderName {
+  color: #4c90f0;
+}
+
+/* ── BETA badge ── */
+
+.sdvBetaBadge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #2d72d2;
+  color: #fff;
+}
+
+.dark .sdvBetaBadge {
+  background: #4c90f0;
+}
+
+/* ── EditSyncsTab dark-mode helpers ── */
+
+.estRunSelectedBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 18px;
+  border-radius: 4px;
+  background: #2d72d2;
+  color: #fff;
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s;
+}
+.estRunSelectedBtn:hover {
+  background: #215db0;
+}
+
+.estSelectionIcon {
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #e8f0fe, #d2e3fc);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dark .estSelectionIcon {
+  background: linear-gradient(135deg, #1a3a5c, #1e4d8c);
+}
+
+.estViewDetailsBtn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  font-family: inherit;
+}
+.estViewDetailsBtn:hover {
+  background: var(--ws-bg-hover);
+}
+
+.estRunSingleBtn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 14px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text);
+  cursor: pointer;
+  font-family: inherit;
+}
+.estRunSingleBtn:hover {
+  background: var(--ws-bg-hover);
+}
+
+.estAmPmBtn {
+  padding: 6px 12px;
+  border: none;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+.estAmPmBtnActive {
+  background: #2d72d2;
+  color: #fff;
+}
+
+.estSyncBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px;
+  border-radius: 3px;
+  background: #e8f0fe;
+  color: #2d72d2;
+  font-size: 12px;
+  font-weight: 500;
+}
+.dark .estSyncBadge {
+  background: #1a3a5c;
+  color: #4c90f0;
+}
+
 /* ══════════════════════════════════════════════════════════════════
    EXPLORE SOURCE — 3-panel layout
    ══════════════════════════════════════════════════════════════════ */
@@ -3467,38 +3787,84 @@
   }
 }
 
+/* Info banner */
+
+.expInfoBanner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px;
+  background: rgba(45, 114, 210, 0.08);
+  border-bottom: 1px solid rgba(45, 114, 210, 0.12);
+  font-size: 13px;
+  color: #2d72d2;
+  flex-shrink: 0;
+}
+
+.dark .expInfoBanner {
+  background: rgba(76, 144, 240, 0.1);
+  border-bottom-color: rgba(76, 144, 240, 0.15);
+  color: #4c90f0;
+}
+
 /* Left sidebar */
 
 .expLeftSidebar {
   display: flex;
   flex-direction: column;
   padding: 16px;
-  border-right: 1px solid #dce0e5;
-  background: #fff;
+  border-right: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
   overflow-y: auto;
-}
-
-.dark .expLeftSidebar {
-  background: #161a21;
-  border-right-color: rgba(255, 255, 255, 0.07);
 }
 
 .expLeftTitle {
   font-size: 14px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
   margin: 0 0 6px 0;
-}
-
-.dark .expLeftTitle {
-  color: #f5f6f7;
 }
 
 .expLeftDesc {
   font-size: 12px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   margin: 0 0 20px;
   line-height: 1.5;
+}
+
+/* Tree items (left sidebar resource list) */
+
+.expTreeItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 16px 6px 42px;
+  cursor: pointer;
+  background: transparent;
+  border-left: 3px solid transparent;
+  transition: background 0.1s;
+}
+
+.expTreeItem:hover {
+  background: var(--ws-bg-hover);
+}
+
+.expTreeItemActive {
+  background: rgba(45, 114, 210, 0.08);
+  border-left-color: #2d72d2;
+}
+
+.dark .expTreeItemActive {
+  background: rgba(76, 144, 240, 0.1);
+  border-left-color: #4c90f0;
+}
+
+.expTreeItemActive:hover {
+  background: rgba(45, 114, 210, 0.12);
+}
+
+.dark .expTreeItemActive:hover {
+  background: rgba(76, 144, 240, 0.14);
 }
 
 .expFolderSection {
@@ -3513,11 +3879,7 @@
   gap: 8px;
   font-size: 13px;
   font-weight: 600;
-  color: #1c2127;
-}
-
-.dark .expFolderLabel {
-  color: #f5f6f7;
+  color: var(--ws-text);
 }
 
 .expFolderNumber {
@@ -3543,19 +3905,13 @@
 .expFolderPath {
   flex: 1;
   padding: 6px 10px;
-  border: 1px solid #dce0e5;
+  border: 1px solid var(--ws-border-light);
   border-radius: 3px;
-  background: #fff;
+  background: var(--ws-bg-elevated);
   font-size: 13px;
   font-family: inherit;
-  color: #1c2127;
+  color: var(--ws-text);
   outline: none;
-}
-
-.dark .expFolderPath {
-  background: #0e1117;
-  border-color: rgba(255, 255, 255, 0.08);
-  color: #d4d7dc;
 }
 
 .expFolderCheck {
@@ -3575,12 +3931,8 @@
   padding: 6px 10px;
   border-radius: 3px;
   font-size: 13px;
-  color: #1c2127;
+  color: var(--ws-text);
   cursor: pointer;
-}
-
-.dark .expFolderTreeItem {
-  color: #d4d7dc;
 }
 
 .expFolderTreeItemActive {
@@ -3610,16 +3962,11 @@
   align-items: center;
   justify-content: space-between;
   padding: 10px 16px;
-  border-bottom: 1px solid #dce0e5;
-  background: #fff;
+  border-bottom: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
   gap: 12px;
   flex-shrink: 0;
   flex-wrap: wrap;
-}
-
-.dark .expPreviewHeader {
-  background: #161a21;
-  border-bottom-color: rgba(255, 255, 255, 0.07);
 }
 
 .expPreviewLabel {
@@ -3628,11 +3975,7 @@
   gap: 8px;
   font-size: 14px;
   font-weight: 600;
-  color: #1c2127;
-}
-
-.dark .expPreviewLabel {
-  color: #f5f6f7;
+  color: var(--ws-text);
 }
 
 .expPreviewNumber {
@@ -3642,8 +3985,8 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: #e1e8ed;
-  color: #5c7080;
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text-secondary);
   font-size: 11px;
   font-weight: 700;
 }
@@ -3660,20 +4003,15 @@
 
 .expPreviewMeta {
   font-size: 12px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
 }
 
 .expPreviewBadge {
   font-size: 11.5px;
   padding: 1px 6px;
   border-radius: 3px;
-  background: #e1e8ed;
-  color: #5c7080;
-}
-
-.dark .expPreviewBadge {
-  background: rgba(255, 255, 255, 0.06);
-  color: #8a9ba8;
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text-secondary);
 }
 
 .expAddSyncBtn {
@@ -3701,18 +4039,13 @@
   align-items: center;
   gap: 8px;
   padding: 8px 16px;
-  border-bottom: 1px solid #eff1f3;
-  background: #fff;
+  border-bottom: 1px solid var(--ws-border);
+  background: var(--ws-bg-elevated);
   flex-shrink: 0;
 }
 
-.dark .expFilterBar {
-  background: #161a21;
-  border-bottom-color: rgba(255, 255, 255, 0.05);
-}
-
 .expFilterBar svg {
-  color: #a7b6c2;
+  color: var(--ws-text-tertiary);
   flex-shrink: 0;
 }
 
@@ -3722,20 +4055,12 @@
   background: transparent;
   font-size: 13px;
   font-family: inherit;
-  color: #1c2127;
+  color: var(--ws-text);
   outline: none;
 }
 
 .expFilterInput::placeholder {
-  color: #a7b6c2;
-}
-
-.dark .expFilterInput {
-  color: #d4d7dc;
-}
-
-.dark .expFilterInput::placeholder {
-  color: #5c7080;
+  color: var(--ws-text-tertiary);
 }
 
 /* Preview table */
@@ -3743,11 +4068,7 @@
 .expTable {
   flex: 1;
   overflow-y: auto;
-  background: #fff;
-}
-
-.dark .expTable {
-  background: #1a1f28;
+  background: var(--ws-bg-elevated);
 }
 
 .expTableHead {
@@ -3758,18 +4079,12 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #5c7080;
-  border-bottom: 1px solid #dce0e5;
-  background: #f7f8fa;
+  color: var(--ws-text-secondary);
+  border-bottom: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-subtle);
   position: sticky;
   top: 0;
   z-index: 1;
-}
-
-.dark .expTableHead {
-  background: #161a21;
-  border-bottom-color: rgba(255, 255, 255, 0.06);
-  color: #8a9ba8;
 }
 
 .expTableHead button {
@@ -3785,16 +4100,12 @@
 }
 
 .expTableHead button:hover {
-  color: #1c2127;
-}
-
-.dark .expTableHead button:hover {
-  color: #d4d7dc;
+  color: var(--ws-text);
 }
 
 .expColAdd { }
 .expColName { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.expColPath { color: #8a9ba8; }
+.expColPath { color: var(--ws-text-tertiary); }
 .expColSize { }
 .expColUpdated { }
 
@@ -3803,23 +4114,14 @@
   grid-template-columns: 40px 1fr 1fr 80px 140px;
   padding: 9px 16px;
   align-items: center;
-  border-bottom: 1px solid #eff1f3;
+  border-bottom: 1px solid var(--ws-border);
   font-size: 13px;
-  color: #1c2127;
+  color: var(--ws-text);
   transition: background 0.1s ease;
 }
 
-.dark .expTableRow {
-  border-bottom-color: rgba(255, 255, 255, 0.04);
-  color: #d4d7dc;
-}
-
 .expTableRow:hover {
-  background: #f0f2f5;
-}
-
-.dark .expTableRow:hover {
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--ws-bg-hover);
 }
 
 .expTableRowSelected {
@@ -3831,7 +4133,7 @@
 }
 
 .expResourceIcon {
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   flex-shrink: 0;
 }
 
@@ -3844,7 +4146,7 @@
   border-radius: 50%;
   border: none;
   background: none;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -3866,7 +4168,7 @@
 .expTableEmpty {
   padding: 48px 24px;
   text-align: center;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   font-size: 13.5px;
 }
 
@@ -3898,28 +4200,18 @@
 .expSyncPanel {
   display: flex;
   flex-direction: column;
-  border-left: 1px solid #dce0e5;
-  background: #fff;
+  border-left: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
   overflow-y: auto;
-}
-
-.dark .expSyncPanel {
-  background: #161a21;
-  border-left-color: rgba(255, 255, 255, 0.07);
 }
 
 .expSyncPanelTitle {
   font-size: 13px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
   padding: 12px 16px;
-  border-bottom: 1px solid #eff1f3;
+  border-bottom: 1px solid var(--ws-border);
   margin: 0;
-}
-
-.dark .expSyncPanelTitle {
-  color: #f5f6f7;
-  border-bottom-color: rgba(255, 255, 255, 0.05);
 }
 
 .expSyncEmpty {
@@ -3933,28 +4225,20 @@
 }
 
 .expSyncEmptyIcon {
-  color: #bfccd6;
+  color: var(--ws-text-quaternary);
   margin-bottom: 12px;
-}
-
-.dark .expSyncEmptyIcon {
-  color: #5c7080;
 }
 
 .expSyncEmptyTitle {
   font-size: 14px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
   margin: 0 0 8px 0;
-}
-
-.dark .expSyncEmptyTitle {
-  color: #f5f6f7;
 }
 
 .expSyncEmptyDesc {
   font-size: 12.5px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   line-height: 1.55;
   margin: 0;
 }
@@ -3968,7 +4252,7 @@
 
 .expSyncInstruction {
   font-size: 12.5px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   margin: 0;
   line-height: 1.5;
 }
@@ -4010,7 +4294,7 @@
   width: 36px;
   height: 20px;
   border-radius: 10px;
-  background: #bfccd6;
+  background: var(--ws-text-quaternary);
   position: relative;
   transition: background 0.2s ease;
 }
@@ -4019,29 +4303,29 @@
   background: #2d72d2;
 }
 
+.expSyncToggleOn .expSyncToggleThumb {
+  left: 18px;
+}
+
 .expSyncToggleThumb {
   position: absolute;
   top: 2px;
-  right: 2px;
+  left: 2px;
   width: 16px;
   height: 16px;
   border-radius: 50%;
   background: #fff;
-  transition: right 0.2s ease;
+  transition: left 0.2s ease;
 }
 
 .expSyncToggleLabel {
   font-size: 12.5px;
-  color: #5c7080;
-}
-
-.dark .expSyncToggleLabel {
-  color: #8a9ba8;
+  color: var(--ws-text-secondary);
 }
 
 .expSyncFolderNote {
   font-size: 11.5px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   margin: 0;
   line-height: 1.45;
 }
@@ -4052,12 +4336,8 @@
 
 .expSyncDivider {
   height: 1px;
-  background: #eff1f3;
+  background: var(--ws-border);
   margin: 4px 0;
-}
-
-.dark .expSyncDivider {
-  background: rgba(255, 255, 255, 0.05);
 }
 
 .expSyncList {
@@ -4076,11 +4356,7 @@
 }
 
 .expSyncItem:hover {
-  background: #f0f2f5;
-}
-
-.dark .expSyncItem:hover {
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--ws-bg-hover);
 }
 
 .expSyncItemIcon {
@@ -4102,19 +4378,15 @@
 .expSyncItemName {
   font-size: 12.5px;
   font-weight: 500;
-  color: #1c2127;
+  color: var(--ws-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.dark .expSyncItemName {
-  color: #d4d7dc;
-}
-
 .expSyncItemPath {
   font-size: 11px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4130,20 +4402,15 @@
   border-radius: 3px;
   border: none;
   background: none;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   cursor: pointer;
   flex-shrink: 0;
 }
 
 .expSyncItemEdit:hover,
 .expSyncItemRemove:hover {
-  background: #e1e8ed;
-  color: #5c7080;
-}
-
-.dark .expSyncItemEdit:hover,
-.dark .expSyncItemRemove:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--ws-bg-hover);
+  color: var(--ws-text-secondary);
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -4167,7 +4434,7 @@
 }
 
 .dark .editSyncsSidebar {
-  background: #161a21;
+  background: var(--ws-bg-elevated);
   border-right-color: rgba(255, 255, 255, 0.07);
 }
 
@@ -4395,13 +4662,13 @@
   align-items: center;
   justify-content: center;
   min-height: 400px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   text-align: center;
   padding: 40px;
 }
 
 .buildEmptyIcon {
-  color: #bfccd6;
+  color: var(--ws-text-tertiary);
   margin-bottom: 12px;
 }
 
@@ -4415,25 +4682,16 @@
 
 .buildInfoPanel {
   padding: 20px;
-  border-right: 1px solid #dce0e5;
-  background: #fff;
+  border-right: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
   overflow-y: auto;
-}
-
-.dark .buildInfoPanel {
-  background: #161a21;
-  border-right-color: rgba(255, 255, 255, 0.07);
 }
 
 .buildInfoTitle {
   font-size: 14px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
   margin: 0 0 16px;
-}
-
-.dark .buildInfoTitle {
-  color: #f5f6f7;
 }
 
 .buildInfoGrid {
@@ -4444,24 +4702,16 @@
 }
 
 .buildInfoLabel {
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   font-weight: 500;
 }
 
-.dark .buildInfoLabel {
-  color: #8a9ba8;
-}
-
 .buildInfoValue {
-  color: #1c2127;
+  color: var(--ws-text);
   display: flex;
   align-items: center;
   gap: 6px;
   word-break: break-all;
-}
-
-.dark .buildInfoValue {
-  color: #d4d7dc;
 }
 
 .buildStatusDot {
@@ -4486,12 +4736,8 @@
 .buildProgressHeader h4 {
   font-size: 16px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
   margin: 0;
-}
-
-.dark .buildProgressHeader h4 {
-  color: #f5f6f7;
 }
 
 .buildRebuildBtn {
@@ -4522,11 +4768,7 @@
   align-items: center;
   gap: 4px;
   font-size: 12px;
-  color: #5c7080;
-}
-
-.dark .buildLegendItem {
-  color: #8a9ba8;
+  color: var(--ws-text-secondary);
 }
 
 .buildLegendDot {
@@ -4550,26 +4792,18 @@
   width: 160px;
   flex-shrink: 0;
   font-size: 12.5px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.dark .buildGanttLabel {
-  color: #8a9ba8;
-}
-
 .buildGanttBarTrack {
   flex: 1;
   height: 20px;
-  background: #eff1f3;
+  background: var(--ws-border);
   border-radius: 3px;
   overflow: hidden;
-}
-
-.dark .buildGanttBarTrack {
-  background: rgba(255, 255, 255, 0.05);
 }
 
 .buildGanttBar {
@@ -4579,13 +4813,9 @@
 }
 
 .buildDatasetsTable {
-  border: 1px solid #dce0e5;
+  border: 1px solid var(--ws-border-light);
   border-radius: 4px;
   overflow: hidden;
-}
-
-.dark .buildDatasetsTable {
-  border-color: rgba(255, 255, 255, 0.07);
 }
 
 .buildDatasetsHead {
@@ -4596,15 +4826,9 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #5c7080;
-  background: #f7f8fa;
-  border-bottom: 1px solid #dce0e5;
-}
-
-.dark .buildDatasetsHead {
-  background: #161a21;
-  border-bottom-color: rgba(255, 255, 255, 0.06);
-  color: #8a9ba8;
+  color: var(--ws-text-secondary);
+  background: var(--ws-bg-subtle);
+  border-bottom: 1px solid var(--ws-border-light);
 }
 
 .buildDatasetsRow {
@@ -4613,13 +4837,8 @@
   padding: 12px 16px;
   align-items: center;
   font-size: 13px;
-  color: #1c2127;
-  border-bottom: 1px solid #eff1f3;
-}
-
-.dark .buildDatasetsRow {
-  color: #d4d7dc;
-  border-bottom-color: rgba(255, 255, 255, 0.04);
+  color: var(--ws-text);
+  border-bottom: 1px solid var(--ws-border);
 }
 
 .buildDatasetsRow:last-child {
@@ -4637,13 +4856,9 @@
   color: #2d72d2;
 }
 
-.dark .buildDatasetNameText {
-  color: #4c90f0;
-}
-
 .buildDatasetPath {
   font-size: 11px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4667,21 +4882,37 @@
   width: 26px;
   height: 26px;
   border-radius: 3px;
-  border: 1px solid #dce0e5;
-  background: #fff;
-  color: #5c7080;
+  border: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
   font-size: 13px;
   cursor: pointer;
 }
 
 .buildActionBtn:hover {
-  background: #f0f2f5;
+  background: var(--ws-bg-subtle);
 }
 
-.dark .buildActionBtn {
-  background: #1a1f28;
-  border-color: rgba(255, 255, 255, 0.08);
-  color: #8a9ba8;
+.buildOpenBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 3px;
+  border: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  transition: all 0.15s;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.buildOpenBtn:hover {
+  background: #2d72d2;
+  color: #fff;
+  border-color: #2d72d2;
 }
 
 /* ══════════════════════════════════════════════════════════════════

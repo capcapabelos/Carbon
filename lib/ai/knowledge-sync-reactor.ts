@@ -202,20 +202,48 @@ export async function quickRefresh(userId: string): Promise<{
 }
 
 /**
- * Full refresh — enqueues complete Digital Twin pipeline.
- * Returns immediately. Pipeline runs Tier 2 scaffold at the end.
+ * Full refresh — runs neo4j-sync + scaffold inline.
+ * Previously enqueued via BullMQ but that requires Redis + workers running.
+ * Now executes directly: sync graph data → scaffold knowledge.
  */
 export async function fullRefresh(userId: string): Promise<{
   success: boolean;
   jobId: string;
+  generation?: number;
 }> {
+  const t0 = Date.now();
   try {
-    const { enqueueDigitalTwinJob } = await import('@/lib/workers/digital-twin');
-    const jobId = await enqueueDigitalTwinJob({ userId, triggerType: 'manual' });
-    console.log(`${LOG_PREFIX} Full refresh enqueued → jobId=${jobId}`);
-    return { success: true, jobId };
+    // Step 1: Run neo4j-sync to push latest data (properties, link types, instances) to Neo4j
+    const { enqueueNeo4jSyncJob } = await import('@/lib/workers/neo4j-sync');
+    try {
+      await enqueueNeo4jSyncJob({ userId, triggerType: 'manual' });
+      console.log(`${LOG_PREFIX} Full refresh — neo4j-sync enqueued`);
+    } catch (syncErr: any) {
+      // If BullMQ/Redis unavailable, run sync inline
+      console.log(`${LOG_PREFIX} Full refresh — BullMQ unavailable, running neo4j-sync inline`);
+      const { processNeo4jSyncInline } = await import('@/lib/workers/neo4j-sync');
+      await processNeo4jSyncInline(userId);
+    }
+
+    // Step 2: Run scaffold to generate/update knowledge snippets
+    const projectId = await resolveProjectId(userId);
+    if (!projectId) {
+      return { success: false, jobId: '' };
+    }
+
+    const scaffold = await getScaffolder();
+    const result = await scaffold(userId, projectId, true);
+    const gen = await incrementGeneration(userId);
+    history.set(userId, { lastRunAt: Date.now(), lastGeneration: gen });
+
+    console.log(
+      `${LOG_PREFIX} Full refresh inline → gen=${gen}, ` +
+      `+${result.foldersCreated}f +${result.snippetsCreated}s, ${Date.now() - t0}ms`,
+    );
+
+    return { success: true, jobId: `inline-${Date.now()}`, generation: gen };
   } catch (err: any) {
-    console.error(`${LOG_PREFIX} Full refresh enqueue failed:`, err.message);
+    console.error(`${LOG_PREFIX} Full refresh failed:`, err.message);
     return { success: false, jobId: '' };
   }
 }

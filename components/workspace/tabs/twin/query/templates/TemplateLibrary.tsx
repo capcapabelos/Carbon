@@ -16,7 +16,7 @@ import css from './TemplateLibrary.module.css';
 // TYPES + DATA
 // ═══════════════════════════════════════════════════════════════
 
-export type TemplateCategory = 'discovery' | 'spatial' | 'semantic' | 'topology' | 'analytics' | 'health';
+export type TemplateCategory = 'discovery' | 'spatial' | 'semantic' | 'topology' | 'analytics';
 
 export interface QueryTemplate {
   name: string;
@@ -29,7 +29,7 @@ export interface CategorizedTemplate extends QueryTemplate {
   category: TemplateCategory;
 }
 
-const CATEGORIES: TemplateCategory[] = ['discovery', 'spatial', 'semantic', 'topology', 'analytics', 'health'];
+const CATEGORIES: TemplateCategory[] = ['discovery', 'spatial', 'semantic', 'topology', 'analytics'];
 
 const CAT_META: Record<TemplateCategory, { label: string; icon: string; desc: string }> = {
   discovery: {
@@ -57,20 +57,15 @@ const CAT_META: Record<TemplateCategory, { label: string; icon: string; desc: st
     icon: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6m6 0h6m-6 0V9a2 2 0 012-2h2a2 2 0 012 2v10m0 0h6V5a2 2 0 00-2-2h-2a2 2 0 00-2 2v14',
     desc: 'Hubs, communities, stats',
   },
-  health: {
-    label: 'Health',
-    icon: 'M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z',
-    desc: 'Anomalies, risk, quality',
-  },
 };
 
 export const TEMPLATES: CategorizedTemplate[] = [
   // ═══ DISCOVERY ═══
-  { category: 'discovery', name: 'All Object Types', description: 'Types with instances, health, hub scores',
-    cypher: `MATCH (t:ObjectType)\nRETURN t.name AS type, t.description AS description,\n       COALESCE(t.instanceCount, 0) AS instances,\n       COALESCE(t.healthScore, 0) AS health,\n       COALESCE(t.hubScore, 0) AS hub,\n       t.flowRole AS role, t.riskCategory AS risk\nORDER BY instances DESC` },
-  { category: 'discovery', name: 'Fulltext search', description: 'Fuzzy search across capabilities',
-    cypher: `CALL db.index.fulltext.queryNodes(\n  'capability_search', $searchTerm\n) YIELD node, score\nRETURN node.displayName AS name,\n       labels(node)[0] AS label, score\nORDER BY score DESC LIMIT 25`,
-    params: { searchTerm: '' } },
+  { category: 'discovery', name: 'All Object Types', description: 'Types with instances and properties',
+    cypher: `MATCH (t:ObjectType)\nRETURN t.name AS type, t.description AS description,\n       COALESCE(t.totalObjects, 0) AS objects,\n       COALESCE(t.propertyCount, 0) AS properties,\n       t.status AS status\nORDER BY objects DESC` },
+  { category: 'discovery', name: 'Search across all nodes', description: 'Find any node by name (case-sensitive)',
+    cypher: `MATCH (n)\nWHERE n.name CONTAINS $search\nRETURN n.name AS name, labels(n)[0] AS label,\n       COALESCE(n.objectTypeId, n.id) AS ref\nORDER BY n.name LIMIT 50`,
+    params: { search: '' } },
   { category: 'discovery', name: 'Find object by name', description: 'Partial name match across Objects',
     cypher: `MATCH (o:Object)\nWHERE o.name CONTAINS $search\nRETURN o.name AS name, o.objectTypeId AS typeId,\n       COALESCE(o.degree, 0) AS connections\nORDER BY o.degree DESC LIMIT 50`,
     params: { search: '' } },
@@ -105,44 +100,23 @@ export const TEMPLATES: CategorizedTemplate[] = [
   { category: 'topology', name: 'Shortest path', description: 'Shortest path between two nodes',
     cypher: `MATCH path = shortestPath(\n  (a {name: $nameA})-[*]-(b {name: $nameB})\n)\nRETURN path`,
     params: { nameA: '', nameB: '' } },
-  { category: 'topology', name: 'Dependency chain', description: 'Follow DEPENDS_ON from a type',
-    cypher: `MATCH path = (s:ObjectType {name: $typeName})\n  -[:DEPENDS_ON*1..5]->(dep:ObjectType)\nRETURN path LIMIT 50`,
-    params: { typeName: '' } },
-  { category: 'topology', name: 'Gravitational pull', description: 'Strongest type attractions',
-    cypher: `MATCH (a:ObjectType)-[r:GRAVITATIONAL_PULL]->(b:ObjectType)\nRETURN a.name AS from, b.name AS to,\n       r.gravity AS gravity\nORDER BY r.gravity DESC LIMIT 30` },
   { category: 'topology', name: 'Cross-type links', description: 'Link distribution between types',
     cypher: `MATCH (a:Object)-[:LINKED_TO]->(b:Object)\nMATCH (a)-[:INSTANCE_OF]->(ta:ObjectType)\nMATCH (b)-[:INSTANCE_OF]->(tb:ObjectType)\nRETURN ta.name AS source, tb.name AS target,\n       count(*) AS links\nORDER BY links DESC` },
-  { category: 'topology', name: 'Critical path', description: 'Flow critical path through system',
-    cypher: `MATCH (a:ObjectType)-[:CRITICAL_PATH]->(b:ObjectType)\nRETURN a.name AS from, a.flowRole AS role,\n       b.name AS to\nORDER BY a.flowDepth ASC` },
   { category: 'topology', name: 'Type graph (visual)', description: 'All types and relationships as graph',
-    cypher: `MATCH (t:ObjectType)\nOPTIONAL MATCH (t)-[r:RELATES_TO]->(t2:ObjectType)\nRETURN t, r, t2 LIMIT 200` },
+    cypher: `MATCH (t:ObjectType)\nOPTIONAL MATCH (t)-[r]->(t2:ObjectType)\nRETURN t, r, t2 LIMIT 200` },
+  { category: 'topology', name: 'Linked neighbors', description: 'All objects linked to a given object',
+    cypher: `MATCH (n:Object {id: $nodeId})-[r:LINKED_TO]-(neighbor:Object)\nRETURN n.name AS source, r.linkTypeName AS link,\n       neighbor.name AS neighbor, neighbor.objectTypeId AS type\nLIMIT 50`,
+    params: { nodeId: '' } },
 
   // ═══ ANALYTICS ═══
   { category: 'analytics', name: 'Top hubs by degree', description: 'Most connected objects',
     cypher: `MATCH (o:Object)-[r]-()\nRETURN o.name AS name, count(r) AS degree\nORDER BY degree DESC LIMIT 30` },
-  { category: 'analytics', name: 'Community members', description: 'All types in a community',
-    cypher: `MATCH (ot:ObjectType)\nWHERE ot.communityLabel = toInteger($communityId)\nRETURN ot.name AS type, ot.hubScore AS hub,\n       ot.influenceScore AS influence\nORDER BY ot.influenceScore DESC`,
-    params: { communityId: '0' } },
   { category: 'analytics', name: 'Instance count per type', description: 'How many real objects per type',
     cypher: `MATCH (o:Object)-[:INSTANCE_OF]->(t:ObjectType)\nRETURN t.name AS type, count(o) AS count\nORDER BY count DESC` },
-  { category: 'analytics', name: 'Co-path discovery', description: 'Types sharing co-occurrence paths',
-    cypher: `MATCH (a:ObjectType)-[r:CO_PATH]->(b:ObjectType)\nRETURN a.name AS from, b.name AS to,\n       r.coPathScore AS score\nORDER BY r.coPathScore DESC LIMIT 30` },
-  { category: 'analytics', name: 'Inferred foreign keys', description: 'Discovered FK relationships',
-    cypher: `MATCH (a:ObjectType)-[r:INFERRED_FK]->(b:ObjectType)\nRETURN a.name AS from, b.name AS to,\n       r.fkProperty AS property, r.confidence AS conf\nORDER BY r.confidence DESC` },
   { category: 'analytics', name: 'Embedding coverage', description: 'Check which nodes have embeddings',
-    cypher: `UNWIND ['ObjectType','Object','Segment','Property','LinkPattern','Anomaly'] AS label\nCALL {\n  WITH label\n  MATCH (n)\n  WHERE label IN labels(n) AND n.userId = $userId\n  RETURN label, count(n) AS total, count(n.embeddingAt) AS embedded\n}\nRETURN label, total, embedded,\n       CASE WHEN total > 0 THEN round(embedded*100.0/total) ELSE 0 END AS pct` },
-
-  // ═══ HEALTH ═══
-  { category: 'health', name: 'Anomaly resonance map', description: 'How anomalies propagate between types',
-    cypher: `MATCH (a:Anomaly)-[r:ANOMALY_RESONANCE]->(target)\nRETURN a.parentTypeName AS source,\n       a.anomalyType AS anomaly, a.severity AS severity,\n       r.resonanceType AS resonance,\n       CASE WHEN target:ObjectType THEN target.name\n            ELSE target.parentTypeName END AS target\nORDER BY a.severity DESC` },
-  { category: 'health', name: 'Orphan nodes', description: 'Objects with zero connections',
+    cypher: `UNWIND ['ObjectType','Object'] AS label\nCALL {\n  WITH label\n  MATCH (n)\n  WHERE label IN labels(n) AND n.userId = $userId\n  RETURN label, count(n) AS total, count(n.embeddingAt) AS embedded\n}\nRETURN label, total, embedded,\n       CASE WHEN total > 0 THEN round(embedded*100.0/total) ELSE 0 END AS pct` },
+  { category: 'analytics', name: 'Orphan nodes', description: 'Objects with zero connections',
     cypher: `MATCH (o:Object)\nWHERE NOT (o)-[:LINKED_TO]-()\nRETURN o.name, o.objectTypeId LIMIT 50` },
-  { category: 'health', name: 'Risk types', description: 'Types with critical or warning risk',
-    cypher: `MATCH (ot:ObjectType)\nWHERE ot.riskCategory IN ['critical', 'warning']\nOPTIONAL MATCH (a:Anomaly {parentTypeId: ot.id})\nRETURN ot.name AS type, ot.riskCategory AS risk,\n       ot.healthScore AS health, count(a) AS anomalies\nORDER BY ot.riskScore DESC` },
-  { category: 'health', name: 'Segment correlations', description: 'Correlated segments across types',
-    cypher: `MATCH (s1:Segment)-[r:SEGMENT_CORRELATION]->(s2:Segment)\nRETURN s1.parentTypeName+':'+s1.name AS from,\n       s2.parentTypeName+':'+s2.name AS to,\n       r.correlationType AS type, r.correlation AS corr\nORDER BY abs(r.correlation) DESC LIMIT 30` },
-  { category: 'health', name: 'Data source freshness', description: 'Data sources by staleness',
-    cypher: `MATCH (ds:DataSource)\nRETURN ds.parentTypeName AS type,\n       ds.sourceName AS source,\n       ds.freshness AS freshness\nORDER BY ds.freshness ASC` },
 ];
 
 // ═══════════════════════════════════════════════════════════════

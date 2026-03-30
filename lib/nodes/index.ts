@@ -74,6 +74,11 @@ export { awsDynamoDbNode } from './dynamodb';
 export { hubspotNode, hubspotTriggerNode } from './hubspot';
 export { salesforceNode, salesforceTriggerNode } from './salesforce';
 export { quickBooksNode } from './quickbooks';
+// 🔥 NEW: Cortex, MongoDB, Stripe
+export { cortexNode } from './cortex';
+export { mongoDbNode } from './mongodb';
+export { stripeNode } from './stripe';
+
 // 🔥 NEW: HTTP Request
 export { httpRequestNode } from './http/HttpRequest.node';
 
@@ -160,6 +165,11 @@ import {
   projectFilesNode, alertReportNode,
 } from './insuite';
 
+// 🔥 NEW: Cortex, MongoDB, Stripe
+import { cortexNode } from './cortex';
+import { mongoDbNode } from './mongodb';
+import { stripeNode } from './stripe';
+
 // 🔥 NEW imports
 import { httpRequestNode } from './http/HttpRequest.node';
 import { awsLambdaNode } from './aws/lambda/AwsLambda.node';
@@ -214,6 +224,10 @@ export const appNodes: INodeTypeDescription[] = [
   workflowTriggerNode, manualTriggerNode,
   scheduleTriggerNode,
   webhookNode, setNode,
+  // 🔥 NEW: Cortex, MongoDB, Stripe (3)
+  cortexNode,
+  mongoDbNode,
+  stripeNode,
   // 🔥 NEW: HTTP Request (1)
   httpRequestNode,
   // 🔥 NEW: AWS nodes (12)

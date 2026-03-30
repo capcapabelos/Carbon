@@ -157,33 +157,9 @@ export default function BuildView({ build, onRebuild, onOpenDataset }: BuildView
               <span className={styles.buildDatasetActions}>
                 {ds.status === 'succeeded' && onOpenDataset ? (
                   <button
+                    className={styles.buildOpenBtn}
                     title="Open dataset"
                     onClick={() => onOpenDataset(ds.name)}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      width: 28,
-                      height: 28,
-                      borderRadius: 3,
-                      border: '1px solid #d3d8de',
-                      background: '#fff',
-                      color: '#5c7080',
-                      cursor: 'pointer',
-                      transition: 'all 0.15s',
-                      flexShrink: 0,
-                      padding: 0,
-                    }}
-                    onMouseEnter={e => {
-                      e.currentTarget.style.background = '#2d72d2';
-                      e.currentTarget.style.color = '#fff';
-                      e.currentTarget.style.borderColor = '#2d72d2';
-                    }}
-                    onMouseLeave={e => {
-                      e.currentTarget.style.background = '#fff';
-                      e.currentTarget.style.color = '#5c7080';
-                      e.currentTarget.style.borderColor = '#d3d8de';
-                    }}
                   >
                     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M3 8h10M9 4l4 4-4 4" />

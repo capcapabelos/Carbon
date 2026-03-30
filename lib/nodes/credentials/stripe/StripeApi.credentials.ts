@@ -1,38 +1,55 @@
-import type { ICredentialType, ICredentialTestRequest, IAuthenticateGeneric } from '../types';
+// lib/nodes/credentials/stripe/StripeApi.credentials.ts
+
+import type { ICredentialType, INodeProperties, ICredentialTestRequest } from '../types';
 
 export class StripeApi implements ICredentialType {
   name = 'stripeApi';
   displayName = 'Stripe API';
-  authValue = 'apiKey';
-  documentationUrl = 'https://dashboard.stripe.com/apikeys';
+  documentationUrl = 'https://stripe.com/docs/api';
 
-  properties = [
+  // Para el sistema de tabs
+  authValue = 'secretKey';
+
+  properties: INodeProperties[] = [
     {
       displayName: 'Secret Key',
-      name: 'apiKey',
-      type: 'string' as const,
+      name: 'secretKey',
+      type: 'string',
+      typeOptions: { password: true },
       default: '',
       required: true,
+      description: 'The Stripe secret API key',
+    },
+    {
+      displayName: 'Signature Secret',
+      name: 'signatureSecret',
+      type: 'string',
       typeOptions: { password: true },
-      placeholder: 'sk_live_...',
-      description: 'Your Stripe Secret Key (starts with sk_live_ or sk_test_)',
+      default: '',
+      description:
+        'The signature secret is used to verify the authenticity of requests sent by Stripe',
+    },
+    {
+      displayName:
+        'We strongly recommend setting up a <a href="https://stripe.com/docs/webhooks" target="_blank">signing secret</a> to ensure the authenticity of requests.',
+      name: 'notice',
+      type: 'notice',
+      default: '',
+      displayOptions: {
+        show: {
+          signatureSecret: [''],
+        },
+      },
     },
   ];
 
-  authenticate: IAuthenticateGeneric = {
-    type: 'generic',
-    properties: {
-      headers: {
-        Authorization: 'Bearer {{apiKey}}',
-      },
-    },
-  };
-
   test: ICredentialTestRequest = {
     request: {
-      baseURL: 'https://api.stripe.com',
-      url: '/v1/balance',
-      method: 'GET',
+      baseURL: 'https://api.stripe.com/v1',
+      url: '/charges',
+      headers: {
+        Authorization: '=Bearer {{$credentials.secretKey}}',
+      },
     },
   };
 }

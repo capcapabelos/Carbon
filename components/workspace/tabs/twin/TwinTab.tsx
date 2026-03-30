@@ -19,7 +19,7 @@
 import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { InteractiveNvlWrapper } from '@neo4j-nvl/react';
 import type { default as NVLClass } from '@neo4j-nvl/base';
-import type { Node as NvlNode, HitTargets } from '@neo4j-nvl/base';
+import type { Node as NvlNode, Relationship as NvlRelationship, HitTargets } from '@neo4j-nvl/base';
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
 import { useAuth } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -36,6 +36,11 @@ import TwinKnowledgeView from './folders/TwinKnowledgeView';
 import TwinQueryPanel from './query/TwinQueryPanel';
 import TwinFloatingToolbar from './TwinFloatingToolbar';
 import TwinNodeBrowser from './TwinNodeBrowser';
+import TwinDetailPanel from './TwinDetailPanel';
+import TwinEdgeMenu from './TwinEdgeMenu';
+import QueryGuideModal, { shouldShowQueryGuide } from './QueryGuideModal';
+import TemplateLibrary from './query/templates/TemplateLibrary';
+import type { QueryTemplate } from './query/templates/TemplateLibrary';
 import styles from './twin.module.css';
 import ks from './folders/twinKnowledge.module.css';
 
@@ -92,7 +97,7 @@ const twinLabelStyle: React.CSSProperties = {
 
 export default function TwinTab() {
   const { userId } = useAuth();
-  const { trackRecent } = useWorkspace();
+  const { trackRecent, navigateTo } = useWorkspace();
   const { config, loaded, save, saveNow } = useTwinViewConfig(userId ?? null);
 
   // Track as recent on mount
@@ -148,24 +153,29 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 }) {
   const { darkMode } = useDarkMode();
   const { userId } = useAuth();
+  const { navigateTo } = useWorkspace();
   const nvlRef = useRef<NVLClass>(null);
   const minimapRef = useRef<HTMLDivElement>(null);
 
   const graph = useTwinGraph({ userId: userId ?? null, isDark: darkMode, initialConfig });
   const {
     visibleNodes, visibleRels, allRels, dataMap, edgeDataMap, meta,
-    isLoading, error, refetch, silentRefresh, injectNodes,
+    isLoading, error, refetch, silentRefresh,
     filters, toggleFilter, clearFilters,
     expanded, expandNode, collapseNode, expandAll, collapseAll,
     expandedForConfig, isCollapsedForConfig, isShowAll,  // v8.1: + isCollapsedForConfig
-    neighborCount, isExpandable, showCaptions, setShowCaptions,
+    neighborCount, isExpandable, isCollapsible, showCaptions, setShowCaptions,
     labelStyles, setLabelStyle, relStyles, setRelStyle,
+    typeColorMap,
   } = graph;
 
   const [selected, setSelected] = useState<string | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  const [edgeInspect, setEdgeInspect] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => initialConfig?.sidebarOpen ?? true);
   const [pinned, setPinned] = useState<Set<string>>(new Set());
   const [ctx, setCtx] = useState<{ nodeId: string; position: TwinMenuPosition } | null>(null);
+  const [edgeCtx, setEdgeCtx] = useState<{ edgeId: string; position: TwinMenuPosition } | null>(null);
   const [nodeEditor, setNodeEditor] = useState<{ label: string; rect: DOMRect } | null>(null);
   const [relEditor, setRelEditor] = useState<{ relType: string; rect: DOMRect } | null>(null);
   const [warmStatus, setWarmStatus] = useState<'idle' | 'enriching' | 'done'>('idle');
@@ -175,147 +185,15 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
   // v9.0: Cypher console
   const [showQuery, setShowQuery] = useState(false);
-  // v10.0: Node browser modal + workspace persistence
-  const [showNodeBrowser, setShowNodeBrowser] = useState(false);
-  const [workspaceTypeIds, setWorkspaceTypeIds] = useState<string[]>(initialConfig?.workspaceTypeIds || []);
+  // v9.0: Cypher console height
   const [queryHeight, setQueryHeight] = useState(280);
-
-  // v10.0: Restore workspace from persisted config on mount
-  const restoredRef = useRef(false);
-  const handleAddToWorkspace = useCallback(async (selection: import('./TwinNodeBrowser').WorkspaceSelection) => {
-    if (!userId || selection.typeIds.length === 0) return;
-    try {
-      const typeIdsParam = selection.typeIds;
-
-      // Fetch ObjectTypes + User + all their Objects + all edges
-      const res = await fetch('/api/model/twin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'cypher-query',
-          query: `
-            // Fetch selected ObjectTypes
-            MATCH (ot:ObjectType {userId: $userId}) WHERE ot.id IN $typeIds
-            WITH collect(ot) AS types
-            // Fetch User
-            OPTIONAL MATCH (u:User {id: $userId})
-            WITH types, collect(u) AS users
-            // Fetch Objects belonging to selected types
-            UNWIND types AS ot
-            OPTIONAL MATCH (o:Object {userId: $userId, objectTypeId: ot.id})
-            WITH types, users, collect(o) AS objects
-            // Combine all nodes
-            WITH types + users + objects AS allNodes
-            UNWIND allNodes AS n
-            WITH collect(DISTINCT n) AS nodes
-            // Fetch all edges between these nodes
-            UNWIND nodes AS a
-            UNWIND nodes AS b
-            WITH nodes, a, b WHERE a <> b
-            OPTIONAL MATCH (a)-[r]->(b)
-            WITH nodes, collect(DISTINCT r) AS rels
-            // Return
-            UNWIND nodes AS n
-            RETURN 'node' AS type, elementId(n) AS eid, n.id AS id, n.name AS name,
-                   labels(n)[0] AS label, n.icon AS icon, n.color AS color,
-                   n.objectTypeId AS objectTypeId, n.propertiesJson AS propertiesJson,
-                   null AS relType, null AS fromEid, null AS toEid
-            UNION ALL
-            // OWNS: User → ObjectType
-            MATCH (u:User {id: $userId})-[r:OWNS]->(ot:ObjectType {userId: $userId})
-            WHERE ot.id IN $typeIds
-            RETURN 'edge' AS type, elementId(r) AS eid, null AS id, null AS name,
-                   null AS label, null AS icon, null AS color,
-                   null AS objectTypeId, null AS propertiesJson,
-                   type(r) AS relType, elementId(u) AS fromEid, elementId(ot) AS toEid
-            UNION ALL
-            // RELATES_TO: ObjectType → ObjectType
-            MATCH (a:ObjectType {userId: $userId})-[r:RELATES_TO]->(b:ObjectType {userId: $userId})
-            WHERE a.id IN $typeIds AND b.id IN $typeIds
-            RETURN 'edge' AS type, elementId(r) AS eid, null AS id, null AS name,
-                   null AS label, null AS icon, null AS color,
-                   null AS objectTypeId, null AS propertiesJson,
-                   type(r) AS relType, elementId(a) AS fromEid, elementId(b) AS toEid
-            UNION ALL
-            // INSTANCE_OF: Object → ObjectType
-            MATCH (o:Object {userId: $userId})-[r:INSTANCE_OF]->(ot:ObjectType {userId: $userId})
-            WHERE ot.id IN $typeIds
-            RETURN 'edge' AS type, elementId(r) AS eid, null AS id, null AS name,
-                   null AS label, null AS icon, null AS color,
-                   null AS objectTypeId, null AS propertiesJson,
-                   type(r) AS relType, elementId(o) AS fromEid, elementId(ot) AS toEid
-            UNION ALL
-            // LINKED_TO: Object → Object (between selected types)
-            MATCH (o1:Object {userId: $userId})-[r:LINKED_TO]->(o2:Object {userId: $userId})
-            WHERE o1.objectTypeId IN $typeIds AND o2.objectTypeId IN $typeIds
-            RETURN 'edge' AS type, elementId(r) AS eid, null AS id, null AS name,
-                   null AS label, null AS icon, null AS color,
-                   null AS objectTypeId, null AS propertiesJson,
-                   type(r) AS relType, elementId(o1) AS fromEid, elementId(o2) AS toEid
-          `,
-          params: { typeIds: typeIdsParam },
-        }),
-      });
-
-      if (!res.ok) return;
-      const data = await res.json();
-      const rows = data.rows || [];
-
-      const nodes: import('./hooks/useTwinGraph').TwinGraphNode[] = [];
-      const edges: import('./hooks/useTwinGraph').TwinGraphEdge[] = [];
-
-      for (const row of rows) {
-        if (row.type === 'node' && row.eid) {
-          nodes.push({
-            nodeId: row.eid,
-            label: row.label || 'Unknown',
-            labels: [row.label || 'Unknown'],
-            displayName: row.name || row.label || row.id || 'Unknown',
-            properties: { id: row.id, icon: row.icon, color: row.color, objectTypeId: row.objectTypeId },
-          });
-        } else if (row.type === 'edge' && row.eid && row.fromEid && row.toEid) {
-          edges.push({
-            edgeId: row.eid,
-            sourceId: row.fromEid,
-            targetId: row.toEid,
-            relType: row.relType || 'UNKNOWN',
-            properties: {},
-          });
-        }
-      }
-
-      if (nodes.length > 0) {
-        injectNodes(nodes, edges);
-        // Persist workspace type IDs — update state + immediate save
-        const merged = [...new Set([...workspaceTypeIds, ...selection.typeIds])];
-        setWorkspaceTypeIds(merged);
-        // Force immediate config save so it persists across refreshes
-        saveConfig({
-          twinProjectId: initialConfig?.twinProjectId,
-          twinProjectName: initialConfig?.twinProjectName,
-          labelStyles: Object.fromEntries(labelStyles),
-          relTypeStyles: Object.fromEntries(relStyles),
-          expandedNodes: expandedForConfig,
-          isCollapsed: isCollapsedForConfig,
-          layout: 'forceDirected',
-          sidebarOpen,
-          workspaceTypeIds: merged,
-        });
-      }
-    } catch (err) {
-      console.error('[TwinTab] Add to workspace failed:', err);
-    }
-  }, [userId, injectNodes]);
-
-  // Restore workspace on mount — uses initialConfig directly to avoid dependency cycles
-  useEffect(() => {
-    if (restoredRef.current) return;
-    const savedIds = initialConfig?.workspaceTypeIds;
-    if (!userId || !savedIds || savedIds.length === 0) return;
-    restoredRef.current = true;
-    // Fire restore asynchronously
-    handleAddToWorkspace({ typeIds: savedIds, relationshipIds: [] });
-  }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [showNodeBrowser, setShowNodeBrowser] = useState(false);
+  // Query guide modal — auto-shows once when query panel first opens
+  const [showQueryGuide, setShowQueryGuide] = useState(false);
+  const queryGuideShownRef = useRef(false);
+  // Template library — rendered at Twin level
+  const [showTemplates, setShowTemplates] = useState(false);
+  const insertTemplateRef = useRef<((tmpl: QueryTemplate) => void) | null>(null);
 
   // ── Auto-save (v8.1: uses expandedForConfig + isCollapsedForConfig) ──
   const readyRef = useRef(false);
@@ -330,9 +208,8 @@ function TwinTabReady({ initialConfig, saveConfig }: {
       isCollapsed: isCollapsedForConfig,
       layout: 'forceDirected',
       sidebarOpen,
-      workspaceTypeIds,
     });
-  }, [labelStyles, relStyles, expandedForConfig, isCollapsedForConfig, sidebarOpen, workspaceTypeIds, saveConfig]);
+  }, [labelStyles, relStyles, expandedForConfig, isCollapsedForConfig, sidebarOpen, saveConfig]);
 
   // ── NVL config ──
   const renderer = visibleNodes.length > WEBGL_THRESHOLD ? 'webgl' : 'canvas';
@@ -349,8 +226,9 @@ function TwinTabReady({ initialConfig, saveConfig }: {
   }), []);
 
   const mouseCallbacks = useMemo<MouseEventCallbacks>(() => ({
-    onNodeClick: (n: NvlNode) => { setSelected(n.id); setCtx(null); },
-    onCanvasClick: () => { setSelected(null); setCtx(null); },
+    onNodeClick: (n: NvlNode) => { setSelected(n.id); setSelectedEdge(null); setEdgeInspect(false); nvlRef.current?.deselectAll(); setCtx(null); setEdgeCtx(null); },
+    onRelationshipClick: (r: NvlRelationship) => { nvlRef.current?.deselectAll(); setSelectedEdge(r.id); setEdgeInspect(false); setSelected(null); setCtx(null); setEdgeCtx(null); },
+    onCanvasClick: () => { setSelected(null); setSelectedEdge(null); setEdgeInspect(false); nvlRef.current?.deselectAll(); setCtx(null); setEdgeCtx(null); },
     onNodeDoubleClick: (n: NvlNode) => {
       if (isExpandable(n.id)) expandNode(n.id);
       else {
@@ -359,9 +237,12 @@ function TwinTabReady({ initialConfig, saveConfig }: {
       }
     },
     onNodeRightClick: (n: NvlNode, _: HitTargets, e: MouseEvent) => {
-      e.preventDefault(); setCtx({ nodeId: n.id, position: { x: e.clientX, y: e.clientY } });
+      e.preventDefault(); setCtx({ nodeId: n.id, position: { x: e.clientX, y: e.clientY } }); setEdgeCtx(null);
     },
-    onCanvasRightClick: () => setCtx(null),
+    onRelationshipRightClick: (r: NvlRelationship, _: HitTargets, e: MouseEvent) => {
+      e.preventDefault(); nvlRef.current?.deselectAll(); setSelectedEdge(r.id); setEdgeCtx({ edgeId: r.id, position: { x: e.clientX, y: e.clientY } }); setCtx(null); setSelected(null);
+    },
+    onCanvasRightClick: () => { setCtx(null); setEdgeCtx(null); },
     onDrag: (ns: NvlNode[]) => setPinned(p => { const x = new Set(p); for (const n of ns) x.add(n.id); return x; }),
     onZoom: (z: number) => setShowCaptions(z >= 0.9),
     onMultiSelect: true, onPan: true,
@@ -377,7 +258,30 @@ function TwinTabReady({ initialConfig, saveConfig }: {
   const handleFitTo = useCallback((ids: string[]) => nvlRef.current?.fit(ids), []);
   const handleSelectRelated = useCallback((ids: string[]) => nvlRef.current?.addAndUpdateElementsInGraph(ids.map(id => ({ id, selected: true })), []), []);
 
+  // Decorate rels with selected state — subtle highlight instead of NVL's bright cyan
+  const decoratedRels = useMemo(() => {
+    if (!selectedEdge) return visibleRels;
+    return visibleRels.map(r => r.id === selectedEdge
+      ? { ...r, color: darkMode ? 'rgba(140,180,255,0.7)' : '#2d72d2', width: 3 }
+      : r
+    );
+  }, [visibleRels, selectedEdge, darkMode]);
+
   const isEmpty = visibleNodes.length === 0 && !isLoading && !error;
+
+  // Auto-fit after expand/collapse changes the visible node count
+  const prevCountRef = useRef(visibleNodes.length);
+  useEffect(() => {
+    if (visibleNodes.length !== prevCountRef.current && visibleNodes.length > 0) {
+      prevCountRef.current = visibleNodes.length;
+      const t = setTimeout(() => {
+        const ids = visibleNodes.map(n => n.id);
+        nvlRef.current?.fit(ids);
+      }, 200);
+      return () => clearTimeout(t);
+    }
+    prevCountRef.current = visibleNodes.length;
+  }, [visibleNodes]);
 
   // ══════════════════════════════════════════════════════════════
   // v7.0: KNOWLEDGE VIEW — Foundry-style navigation
@@ -487,12 +391,11 @@ function TwinTabReady({ initialConfig, saveConfig }: {
                 </svg>
               </div>
               <div className={styles.emptyStateText}>
-                Your twin is empty.{' '}
-                <button className={styles.emptyStateLink} onClick={() => setShowNodeBrowser(true)}>
-                  Add resources
-                </button>
-                {' '}to start building.
+                No data in Neo4j yet. Sync an Object Type from the Model Manager to see it here.
               </div>
+              <button className={styles.retryBtn} onClick={handleRefresh} style={{ marginTop: 12 }}>
+                Refresh
+              </button>
             </div>
           )}
 
@@ -504,7 +407,16 @@ function TwinTabReady({ initialConfig, saveConfig }: {
               onCollapseAll={collapseAll}
               onRefresh={handleRefresh}
               onFit={handleFit}
-              onToggleQuery={() => setShowQuery(p => !p)}
+              onToggleQuery={() => {
+                setShowQuery(p => {
+                  const next = !p;
+                  if (next && !queryGuideShownRef.current && shouldShowQueryGuide()) {
+                    queryGuideShownRef.current = true;
+                    setShowQueryGuide(true);
+                  }
+                  return next;
+                });
+              }}
               showQuery={showQuery}
               onToggleKnowledge={() => setShowKnowledge(true)}
               onToggleSidebar={() => setSidebarOpen(v => !v)}
@@ -520,7 +432,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           <InteractiveNvlWrapper
             ref={nvlRef}
             nodes={visibleNodes}
-            rels={visibleRels}
+            rels={decoratedRels}
             layout="forceDirected"
             nvlOptions={nvlOptions}
             nvlCallbacks={nvlCallbacks}
@@ -529,7 +441,53 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
           <div ref={minimapRef} className={styles.minimapContainer} />
 
-          <DetailPanel nodeId={selected} dataMap={dataMap} edgeDataMap={edgeDataMap} allRels={allRels} labelStyles={labelStyles} relStyles={relStyles} onClose={() => setSelected(null)} />
+          <TwinDetailPanel nodeId={selected} dataMap={dataMap} labelStyles={labelStyles} onClose={() => setSelected(null)} />
+
+          {/* Edge detail panel — only shown via Inspect from context menu */}
+          {selectedEdge && edgeInspect && (() => {
+            const edge = edgeDataMap.get(selectedEdge);
+            if (!edge) return null;
+            const srcNode = dataMap.get(edge.sourceId);
+            const tgtNode = dataMap.get(edge.targetId);
+            const edgeColor = getRelColor(edge.relType);
+            const displayName = edge.properties?.displayName || edge.properties?.linkTypeName || edge.properties?.name || edge.relType;
+            const SYSTEM_KEYS = new Set(['id', 'syncGen', 'lastSyncAt', 'userId', 'linkTypeId']);
+            const props = Object.entries(edge.properties || {}).filter(([k, v]) => !SYSTEM_KEYS.has(k) && v !== null && v !== undefined && v !== '');
+            return (
+              <div className={styles.detailPanel}>
+                <div className={styles.detailHeader}>
+                  <div className={styles.detailDot} style={{ backgroundColor: edgeColor }} />
+                  <div className={styles.detailTitle}>{displayName}</div>
+                  <span className={styles.detailLabel} style={{ backgroundColor: `${edgeColor}20`, color: edgeColor, border: `1px solid ${edgeColor}40` }}>{edge.relType}</span>
+                  <button className={styles.detailClose} onClick={() => setSelectedEdge(null)}>&times;</button>
+                </div>
+                <div className={styles.detailBody}>
+                  <div className={styles.detailSection}>
+                    <div className={styles.detailSectionTitle}>Connection</div>
+                    <div className={styles.detailPropRow}>
+                      <span className={styles.detailPropKey}>From</span>
+                      <span className={styles.detailPropValue}>{srcNode?.displayName || edge.sourceId}</span>
+                    </div>
+                    <div className={styles.detailPropRow}>
+                      <span className={styles.detailPropKey}>To</span>
+                      <span className={styles.detailPropValue}>{tgtNode?.displayName || edge.targetId}</span>
+                    </div>
+                  </div>
+                  {props.length > 0 && (
+                    <div className={styles.detailSection}>
+                      <div className={styles.detailSectionTitle}>Properties ({props.length})</div>
+                      {props.map(([k, v]) => (
+                        <div className={styles.detailPropRow} key={k}>
+                          <span className={styles.detailPropKey}>{k}</span>
+                          <span className={styles.detailPropValue}>{String(v)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {ctx && (
             <TwinNodeMenu
@@ -539,41 +497,58 @@ function TwinTabReady({ initialConfig, saveConfig }: {
               onSelectRelated={handleSelectRelated} onDismissNodes={handleDismiss}
               onFitToNodes={handleFitTo} onPinNode={handlePin} onUnpinNode={handleUnpin}
               isPinned={pinned.has(ctx.nodeId)} isExpanded={expanded.has(ctx.nodeId)}
-              isExpandable={isExpandable(ctx.nodeId)} neighborCount={neighborCount(ctx.nodeId)}
+              isExpandable={isExpandable(ctx.nodeId)} isCollapsible={isCollapsible(ctx.nodeId)}
+              neighborCount={neighborCount(ctx.nodeId)}
+            />
+          )}
+
+          {edgeCtx && (
+            <TwinEdgeMenu
+              edgeId={edgeCtx.edgeId}
+              position={edgeCtx.position}
+              edgeDataMap={edgeDataMap}
+              dataMap={dataMap}
+              onClose={() => setEdgeCtx(null)}
+              onInspect={(id) => { setSelectedEdge(id); setEdgeInspect(true); setSelected(null); }}
+              onDismiss={(id) => { nvlRef.current?.removeRelationshipsWithIds([id]); setSelectedEdge(null); }}
+              onViewInModelManager={(linkTypeId) => {
+                navigateTo({ type: 'model', label: 'Model Manager', deepState: { linkTypeId } });
+              }}
             />
           )}
         </div>
 
         {sidebarOpen && !isEmpty && (
           <StyledSidebar
-            labelCounts={meta.labelCounts} relTypeCounts={meta.relTypeCounts}
+            visibleNodes={visibleNodes} relTypeCounts={meta.relTypeCounts}
             filters={filters} onToggleFilter={toggleFilter} onClearFilters={clearFilters}
-            labelStyles={labelStyles} relStyles={relStyles}
+            relStyles={relStyles} dataMap={dataMap}
             onOpenNodeEditor={(l, r) => { setRelEditor(null); setNodeEditor({ label: l, rect: r }); }}
             onOpenRelEditor={(rt, r) => { setNodeEditor(null); setRelEditor({ relType: rt, rect: r }); }}
           />
         )}
-      </div>
 
-      {/* v9.0: Cypher console — Chrome DevTools-style bottom panel */}
-      {showQuery && (
-        <TwinQueryPanel
-          height={queryHeight}
-          onResize={(delta) => setQueryHeight(h => Math.max(160, Math.min(600, h + delta)))}
-          onClose={() => setShowQuery(false)}
-          onGraphResult={(graphData) => {
-            // v9.1: Notify user about graph results and trigger silent refresh
-            // to pick up any new data that may have been affected
-            if (graphData && (graphData.nodes.length > 0 || graphData.edges.length > 0)) {
-              silentRefresh();
-            }
-          }}
-          onNodeSelect={setSelected}
-          selectedNodeId={selected}
-          selectedNodeName={selected ? dataMap.get(selected)?.displayName ?? null : null}
-          isDark={darkMode}
-        />
-      )}
+        {/* v9.0: Cypher console — slides up from bottom, overlays canvas */}
+        <div className={`${styles.queryOverlay} ${showQuery ? styles.queryOverlayOpen : ''}`}
+          style={{ height: showQuery ? queryHeight : 0 }}>
+          {showQuery && (
+            <TwinQueryPanel
+              height={queryHeight}
+              onResize={(delta) => setQueryHeight(h => Math.max(160, Math.min(600, h + delta)))}
+              onClose={() => setShowQuery(false)}
+              onGraphResult={() => {}}
+              onNodeSelect={setSelected}
+              selectedNodeId={selected}
+              selectedNodeName={selected ? dataMap.get(selected)?.displayName ?? null : null}
+              isDark={darkMode}
+              showTemplates={showTemplates}
+              onToggleTemplates={() => setShowTemplates(p => !p)}
+              onCloseTemplates={() => setShowTemplates(false)}
+              insertTemplateRef={insertTemplateRef}
+            />
+          )}
+        </div>
+      </div>
 
       {nodeEditor && (
         <NodeStyleEditor label={nodeEditor.label}
@@ -597,219 +572,97 @@ function TwinTabReady({ initialConfig, saveConfig }: {
         {meta.downloadedAt && <span className={styles.statsBarItem}>Fetched <span className={styles.statsBarValue}>{new Date(meta.downloadedAt).toLocaleTimeString()}</span></span>}
       </div>
 
-      {/* Node browser modal */}
       {showNodeBrowser && (
-        <TwinNodeBrowser userId={userId!} onClose={() => setShowNodeBrowser(false)} onAdd={handleAddToWorkspace} />
+        <TwinNodeBrowser userId={userId!} onClose={() => setShowNodeBrowser(false)} onAdd={() => { refetch(); setShowNodeBrowser(false); }} />
+      )}
+
+      {showQueryGuide && (
+        <QueryGuideModal onClose={() => setShowQueryGuide(false)} />
+      )}
+
+      {showTemplates && (
+        <TemplateLibrary
+          onSelect={(tmpl) => {
+            insertTemplateRef.current?.(tmpl);
+            setShowTemplates(false);
+          }}
+          onClose={() => setShowTemplates(false)}
+        />
       )}
     </div>
   );
 }
 
-// ════════════════════════════════════════════════════════════════
-// DETAIL PANEL — v10.0: Fetches full properties from Neo4j
-// Sections: Identity, Properties (prop_*), Link Types (link_*),
-//           Relationships (live), System (collapsed)
-// ════════════════════════════════════════════════════════════════
-
-function DetailPanel({ nodeId, dataMap, edgeDataMap, allRels, labelStyles, relStyles, onClose }: {
-  nodeId: string | null; dataMap: Map<string, TwinGraphNode>; edgeDataMap: Map<string, TwinGraphEdge>;
-  allRels: any[]; labelStyles: Map<string, NodeLabelStyle>; relStyles: Map<string, RelTypeStyle>;
-  onClose: () => void;
-}) {
-  const [neoProps, setNeoProps] = useState<Record<string, any> | null>(null);
-  const [neoRels, setNeoRels] = useState<{ direction: string; type: string; targetName: string; color: string }[]>([]);
-  const [systemOpen, setSystemOpen] = useState(false);
-  const [relsOpen, setRelsOpen] = useState(false);
-
-  useEffect(() => {
-    if (!nodeId) { setNeoProps(null); setNeoRels([]); return; }
-    let cancelled = false;
-    (async () => {
-      try {
-        // Fetch node as entity
-        const propRes = await fetch('/api/model/twin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'cypher-query', query: `MATCH (n) WHERE elementId(n) = $eid AND (n.userId = $userId OR n.id = $userId) RETURN n`, params: { eid: nodeId } }),
-        });
-        if (cancelled) return;
-        if (propRes.ok) {
-          const propData = await propRes.json();
-          const graphNodes = propData.graphData?.nodes || [];
-          if (graphNodes.length > 0) {
-            const props = { ...graphNodes[0].properties };
-            delete props.userId;
-            if (props.propertiesJson && typeof props.propertiesJson === 'string') {
-              try { Object.assign(props, JSON.parse(props.propertiesJson)); } catch {}
-              delete props.propertiesJson;
-            }
-            setNeoProps(props);
-          }
-        }
-        // Fetch relationships
-        const relRes = await fetch('/api/model/twin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'cypher-query',
-            query: `MATCH (n)-[r]-(other) WHERE elementId(n) = $eid AND (n.userId = $userId OR n.id = $userId)
-                    RETURN type(r) AS relType,
-                           CASE WHEN startNode(r) = n THEN '→' ELSE '←' END AS direction,
-                           coalesce(other.name, labels(other)[0]) AS targetName`,
-            params: { eid: nodeId },
-          }),
-        });
-        if (cancelled) return;
-        if (relRes.ok) {
-          const relData = await relRes.json();
-          setNeoRels((relData.rows || []).map((r: any) => ({
-            direction: r.direction || '→',
-            type: r.relType || 'UNKNOWN',
-            targetName: r.targetName || '?',
-            color: getRelColor(r.relType || ''),
-          })));
-        }
-      } catch {
-        if (!cancelled) { setNeoProps(null); setNeoRels([]); }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [nodeId]);
-
-  if (!nodeId) return null;
-  const raw = dataMap.get(nodeId); if (!raw) return null;
-  const { displayName, label, labels } = raw;
-  const color = labelStyles.get(label)?.color || getDefaultLabelColor(label);
-  const properties = neoProps || raw.properties;
-
-  // Classify
-  const IDENTITY_KEYS = new Set(['name', 'pluralName', 'description', 'icon', 'color', 'primaryKeyColumn', 'titleColumn', 'status']);
-  const SYSTEM_KEYS = new Set(['id', 'syncGen', 'lastSyncAt', 'createdAt', 'sourceService', 'propertyCount', 'totalObjects']);
-  const identity: [string, any][] = [];
-  const schema: [string, any][] = [];
-  const linkDefs: [string, any][] = [];
-  const system: [string, any][] = [];
-
-  for (const [k, v] of Object.entries(properties || {})) {
-    if (k.startsWith('_') || k === 'userId' || v === null || v === undefined) continue;
-    if (k.startsWith('prop_')) schema.push([k.slice(5), v]);
-    else if (k.startsWith('link_')) linkDefs.push([k.slice(5), v]);
-    else if (IDENTITY_KEYS.has(k)) identity.push([k, v]);
-    else system.push([k, v]);
-  }
-
-  const fmt = (v: any) => {
-    if (typeof v === 'boolean') return String(v);
-    if (typeof v === 'number') return Number.isInteger(v) ? v.toLocaleString() : v.toFixed(4);
-    if (typeof v === 'object') try { return JSON.stringify(v, null, 2); } catch { return String(v); }
-    return String(v);
-  };
-
-  return (
-    <div className={styles.detailPanel}>
-      <div className={styles.detailHeader}>
-        <div className={styles.detailDot} style={{ backgroundColor: color }} />
-        <div className={styles.detailTitle}>{displayName}</div>
-        <span className={styles.detailLabel} style={{ backgroundColor: `${color}20`, color, border: `1px solid ${color}40` }}>:{label}</span>
-        <button className={styles.detailClose} onClick={onClose}>×</button>
-      </div>
-      <div className={styles.detailBody}>
-        {identity.length > 0 && (
-          <div className={styles.detailSection}>
-            <div className={styles.detailSectionTitle}>Identity</div>
-            {identity.map(([k, v]) => (
-              <div className={styles.detailPropRow} key={k}>
-                <span className={styles.detailPropKey}>{k}</span>
-                <span className={styles.detailPropValue}>{fmt(v)}</span>
-              </div>
-            ))}
-          </div>
-        )}
-        {schema.length > 0 && (
-          <div className={styles.detailSection}>
-            <div className={styles.detailSectionTitle}>Properties ({schema.length})</div>
-            {schema.map(([k, v]) => {
-              const str = String(v);
-              const isPK = str.includes('(PK)');
-              const isTitle = str.includes('(Title)');
-              const cleanValue = str.replace(' (PK)', '').replace(' (Title)', '');
-              return (
-                <div className={styles.detailPropRow} key={k}>
-                  <span className={styles.detailPropKey} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    {k}
-                    {isPK && renderIconByName('key', 12, '#d4a017')}
-                    {isTitle && renderIconByName('tag', 12, '#2d72d2')}
-                  </span>
-                  <span className={styles.detailPropValue}>{cleanValue}</span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-        {linkDefs.length > 0 && (
-          <div className={styles.detailSection}>
-            <div className={styles.detailSectionTitle}>Link Types ({linkDefs.length})</div>
-            {linkDefs.map(([k, v]) => (
-              <div className={styles.detailPropRow} key={k}>
-                <span className={styles.detailPropKey}>{k}</span>
-                <span className={styles.detailPropValue}>{fmt(v)}</span>
-              </div>
-            ))}
-          </div>
-        )}
-        {neoRels.length > 0 && (
-          <div className={styles.detailSection}>
-            <button
-              onClick={() => setRelsOpen(v => !v)}
-              style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ transform: relsOpen ? 'rotate(90deg)' : 'none', transition: 'transform 0.12s' }}><path d="M3 1l4 4-4 4" /></svg>
-              <span className={styles.detailSectionTitle}>Relationships ({neoRels.length})</span>
-            </button>
-            {relsOpen && neoRels.map((r, i) => (
-              <div className={styles.detailEdge} key={i}>
-                <span className={styles.detailEdgeDirection}>{r.direction}</span>
-                <span className={styles.detailEdgeType} style={{ backgroundColor: `${r.color}18`, color: r.color, border: `1px solid ${r.color}30` }}>{r.type}</span>
-                <span className={styles.detailEdgeTarget}>{r.targetName}</span>
-              </div>
-            ))}
-          </div>
-        )}
-        {system.length > 0 && (
-          <div className={styles.detailSection}>
-            <button
-              onClick={() => setSystemOpen(v => !v)}
-              style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit', opacity: 0.5 }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ transform: systemOpen ? 'rotate(90deg)' : 'none', transition: 'transform 0.12s' }}><path d="M3 1l4 4-4 4" /></svg>
-              <span className={styles.detailSectionTitle} style={{ opacity: 1 }}>System ({system.length})</span>
-            </button>
-            {systemOpen && system.map(([k, v]) => (
-              <div className={styles.detailPropRow} key={k}>
-                <span className={styles.detailPropKey} style={{ opacity: 0.5 }}>{k}</span>
-                <span className={styles.detailPropValue} style={{ opacity: 0.5, fontSize: 11 }}>{fmt(v)}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
 
 // ════════════════════════════════════════════════════════════════
 // SIDEBAR (unchanged)
 // ════════════════════════════════════════════════════════════════
 
-function StyledSidebar({ labelCounts, relTypeCounts, filters, onToggleFilter, onClearFilters, labelStyles, relStyles, onOpenNodeEditor, onOpenRelEditor }: {
-  labelCounts: Record<string, number>; relTypeCounts: Record<string, number>;
+function StyledSidebar({ visibleNodes, relTypeCounts, filters, onToggleFilter, onClearFilters, relStyles, dataMap, onOpenNodeEditor, onOpenRelEditor }: {
+  visibleNodes: NvlNode[]; relTypeCounts: Record<string, number>;
   filters: Set<string>; onToggleFilter: (l: string) => void; onClearFilters: () => void;
-  labelStyles: Map<string, NodeLabelStyle>; relStyles: Map<string, RelTypeStyle>;
+  relStyles: Map<string, RelTypeStyle>;
+  dataMap: Map<string, TwinGraphNode>;
   onOpenNodeEditor: (l: string, r: DOMRect) => void; onOpenRelEditor: (rt: string, r: DOMRect) => void;
 }) {
   const [tab, setTab] = useState<'nodes' | 'rels'>('nodes');
-  const sortedL = useMemo(() => Object.entries(labelCounts).sort(([, a], [, b]) => b - a), [labelCounts]);
   const sortedR = useMemo(() => Object.entries(relTypeCounts).sort(([, a], [, b]) => b - a), [relTypeCounts]);
+
+  // v9.3: Count from VISIBLE nodes only — sidebar reflects exactly what's on canvas.
+  // Color is read directly from the NvlNode (already resolved by useTwinGraph),
+  // so the sidebar can never diverge from the canvas.
+  const { objectTypeItems, otherLabels } = useMemo(() => {
+    // Index ObjectType nodes by their properties.id for O(1) lookup
+    const otIndex = new Map<string, { name: string; color: string }>();
+    for (const nvlNode of visibleNodes) {
+      const data = dataMap.get(nvlNode.id);
+      if (data?.label === 'ObjectType' && data.properties?.id) {
+        otIndex.set(data.properties.id, {
+          name: data.displayName || data.properties.name || data.properties.id,
+          color: nvlNode.color as string, // Resolved by canvas — single source of truth
+        });
+      }
+    }
+
+    const otCounts = new Map<string, { id: string; name: string; color: string; count: number }>();
+    const labelCounts = new Map<string, { count: number; color: string }>();
+
+    for (const nvlNode of visibleNodes) {
+      const data = dataMap.get(nvlNode.id);
+      if (!data) continue;
+
+      if (data.label === 'ObjectType' && data.properties?.id) {
+        const tid = data.properties.id;
+        if (!otCounts.has(tid)) {
+          otCounts.set(tid, { id: tid, name: otIndex.get(tid)!.name, color: nvlNode.color as string, count: 1 });
+        }
+      } else if (data.label === 'Object' && data.properties?.objectTypeId) {
+        const tid = data.properties.objectTypeId;
+        const existing = otCounts.get(tid);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          // Object visible but its ObjectType node isn't on canvas
+          const ot = otIndex.get(tid);
+          otCounts.set(tid, { id: tid, name: ot?.name || tid, color: nvlNode.color as string, count: 1 });
+        }
+      } else {
+        const prev = labelCounts.get(data.label);
+        if (prev) {
+          prev.count += 1;
+        } else {
+          labelCounts.set(data.label, { count: 1, color: nvlNode.color as string });
+        }
+      }
+    }
+
+    const items = [...otCounts.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const others = [...labelCounts.entries()]
+      .map(([label, { count, color }]) => ({ label, count, color }))
+      .sort((a, b) => b.count - a.count);
+
+    return { objectTypeItems: items, otherLabels: others };
+  }, [visibleNodes, dataMap]);
 
   return (
     <div className={styles.sidebar}>
@@ -821,19 +674,34 @@ function StyledSidebar({ labelCounts, relTypeCounts, filters, onToggleFilter, on
         {filters.size > 0 && <button className={styles.toolbarBtn} onClick={onClearFilters} style={{ fontSize: 10, padding: '2px 8px' }}>Clear</button>}
       </div>
       <div className={styles.sidebarContent}>
-        {tab === 'nodes' && sortedL.map(([label, count]) => {
-          const s = labelStyles.get(label);
-          const c = s?.color || getDefaultLabelColor(label);
-          const on = filters.size === 0 || filters.has(label);
-          return (
-            <div key={label} className={styles.categoryItemLarge}>
-              <button className={`${styles.categoryDotLarge} ${!on ? styles.categoryDotInactive : ''}`} style={{ backgroundColor: c }}
-                onClick={e => onOpenNodeEditor(label, e.currentTarget.getBoundingClientRect())} title="Edit style" />
-              <span className={`${styles.categoryLabelLarge} ${!on ? styles.categoryLabelInactive : ''}`} onClick={() => onToggleFilter(label)}>{label}</span>
-              {count > 0 && <span className={styles.categoryCountLarge}>{count}</span>}
-            </div>
-          );
-        })}
+        {tab === 'nodes' && <>
+          {/* Per-ObjectType — real color + count of visible nodes (type + instances) */}
+          {objectTypeItems.map(ot => {
+            const on = filters.size === 0 || filters.has('ObjectType');
+            return (
+              <div key={`ot-${ot.id}`} className={styles.categoryItemLarge}>
+                <button className={`${styles.categoryDotLarge} ${!on ? styles.categoryDotInactive : ''}`} style={{ backgroundColor: ot.color }}
+                  onClick={e => onOpenNodeEditor('ObjectType', e.currentTarget.getBoundingClientRect())} title="Edit style" />
+                <span className={`${styles.categoryLabelLarge} ${!on ? styles.categoryLabelInactive : ''}`} onClick={() => onToggleFilter('ObjectType')}>
+                  {ot.name}
+                </span>
+                <span className={styles.categoryCountLarge}>{ot.count}</span>
+              </div>
+            );
+          })}
+          {/* Other labels — color read from canvas NvlNode, not re-resolved */}
+          {otherLabels.map(({ label, count, color }) => {
+            const on = filters.size === 0 || filters.has(label);
+            return (
+              <div key={label} className={styles.categoryItemLarge}>
+                <button className={`${styles.categoryDotLarge} ${!on ? styles.categoryDotInactive : ''}`} style={{ backgroundColor: color }}
+                  onClick={e => onOpenNodeEditor(label, e.currentTarget.getBoundingClientRect())} title="Edit style" />
+                <span className={`${styles.categoryLabelLarge} ${!on ? styles.categoryLabelInactive : ''}`} onClick={() => onToggleFilter(label)}>{label}</span>
+                {count > 0 && <span className={styles.categoryCountLarge}>{count}</span>}
+              </div>
+            );
+          })}
+        </>}
         {tab === 'rels' && sortedR.map(([rt, count]) => {
           const s = relStyles.get(rt); const c = s?.color || 'rgba(160,170,185,0.5)'; const w = s?.width || 1;
           return (

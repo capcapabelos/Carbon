@@ -135,6 +135,7 @@ export default function ModelTab() {
   const [trackingSourceCount, setTrackingSourceCount] = useState(0);
   const [linkTypeCount, setLinkTypeCount] = useState(0);
   const [selectedLinkType, setSelectedLinkType] = useState<LinkTypeRecord | null>(null);
+  const [initialLinkTypeId, setInitialLinkTypeId] = useState<string | null>(null);
   const [pendingEdits, setPendingEdits] = useState(0);
   const [pendingWarnings, setPendingWarnings] = useState(0);
   const [pendingErrors, setPendingErrors] = useState(0);
@@ -173,7 +174,11 @@ export default function ModelTab() {
     const ds = (currentView as any).deepState as Record<string, any> | undefined;
     if (!ds) return;
 
-    if (ds.objectTypeId) {
+    if (ds.linkTypeId) {
+      setActiveSection('link_types');
+      setInitialLinkTypeId(ds.linkTypeId);
+      deepNavConsumed.current = true;
+    } else if (ds.objectTypeId) {
       setSelectedObjectTypeId(ds.objectTypeId);
       if (ds.objectId && ds.objectName) {
         setSelectedObjectNav({ objectTypeId: ds.objectTypeId, objectId: ds.objectId, objectName: ds.objectName });
@@ -414,7 +419,7 @@ export default function ModelTab() {
         {renderSidebar(false)}
       <div className={styles.main}>
         {activeSection === 'link_types' ? (
-          <LinkTypesManager userId={userId} onCountChange={setLinkTypeCount} onSelectLinkType={setSelectedLinkType} />
+          <LinkTypesManager userId={userId} onCountChange={setLinkTypeCount} onSelectLinkType={setSelectedLinkType} initialLinkTypeId={initialLinkTypeId} />
         ) : (
           <>
             <div style={{ padding: '20px 24px 0' }}>

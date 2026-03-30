@@ -16,7 +16,7 @@
  *   → user_credentials.metadata.sync_schedule = {
  *       enabled: boolean,
  *       interval_minutes: number,
- *       transaction_type: 'SNAPSHOT' | 'UPDATE' | 'APPEND',
+ *       interval_minutes: number,
  *       configured_at: ISO string,
  *       configured_by: 'user'
  *     }
@@ -36,12 +36,9 @@ import type { SyncItem } from '../EditSyncsTab';
 // TYPES
 // ============================================================================
 
-type TransactionType = 'SNAPSHOT' | 'UPDATE' | 'APPEND';
-
 interface SyncSchedule {
   enabled: boolean;
   interval_minutes: number;
-  transaction_type: TransactionType;
   configured_at?: string;
   configured_by?: string;
 }
@@ -82,32 +79,6 @@ const PRESETS = [
   { label: '24h', minutes: 1440 },
 ];
 
-const TRANSACTION_TYPES: Array<{
-  type: TransactionType;
-  name: string;
-  badge: string;
-  desc: string;
-}> = [
-  {
-    type: 'UPDATE',
-    name: 'Update (Incremental)',
-    badge: 'Recommended',
-    desc: 'Only sync changed or new rows since the last sync. Efficient and fast — uses timestamp detection to minimize data transfer.',
-  },
-  {
-    type: 'SNAPSHOT',
-    name: 'Snapshot (Full replace)',
-    badge: '',
-    desc: 'Replace the entire dataset with a fresh copy each sync. Guarantees completeness but uses more resources.',
-  },
-  {
-    type: 'APPEND',
-    name: 'Append only',
-    badge: '',
-    desc: 'Only add new rows. Never update or delete existing data. Useful for event logs and time-series data.',
-  },
-];
-
 // ============================================================================
 // COMPONENT
 // ============================================================================
@@ -125,7 +96,6 @@ export default function SyncConfigView({
   // ── State ──
   const [enabled, setEnabled] = useState(true);
   const [intervalMinutes, setIntervalMinutes] = useState(30);
-  const [transactionType, setTransactionType] = useState<TransactionType>('UPDATE');
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({});
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -149,7 +119,6 @@ export default function SyncConfigView({
         if (data.syncSchedule) {
           setEnabled(data.syncSchedule.enabled ?? true);
           setIntervalMinutes(data.syncSchedule.interval_minutes ?? 30);
-          setTransactionType(data.syncSchedule.transaction_type ?? 'UPDATE');
         }
         if (data.syncStatus) {
           setSyncStatus(data.syncStatus);
@@ -183,7 +152,6 @@ export default function SyncConfigView({
           syncSchedule: {
             enabled,
             interval_minutes: intervalMinutes,
-            transaction_type: transactionType,
             configured_at: new Date().toISOString(),
             configured_by: 'user',
           },
@@ -201,7 +169,7 @@ export default function SyncConfigView({
     } finally {
       setIsSaving(false);
     }
-  }, [userId, credentialId, serviceType, enabled, intervalMinutes, transactionType, onSaved]);
+  }, [userId, credentialId, serviceType, enabled, intervalMinutes, onSaved]);
 
   // ── Trigger manual sync ──
   const handleTriggerSync = useCallback(async () => {
@@ -246,8 +214,8 @@ export default function SyncConfigView({
   if (isLoading) {
     return (
       <div className={styles.scContainer}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60, color: '#5c7080', gap: 10 }}>
-          <div style={{ width: 18, height: 18, border: '2px solid #e0e3e8', borderTopColor: '#2d72d2', borderRadius: '50%', animation: 'spin 0.7s linear infinite' }} />
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60, color: 'var(--ws-text-secondary)', gap: 10 }}>
+          <div style={{ width: 18, height: 18, border: '2px solid var(--ws-border-light)', borderTopColor: '#2d72d2', borderRadius: '50%', animation: 'spin 0.7s linear infinite' }} />
           Loading configuration…
         </div>
       </div>
@@ -346,41 +314,6 @@ export default function SyncConfigView({
           </div>
         </div>
 
-        {/* ════ Transaction Type Card ════ */}
-        <div className={`${styles.scCard} ${!enabled ? styles.scDisabledOverlay : ''}`}>
-          <div className={styles.scCardHeader}>
-            <svg className={styles.scCardIcon} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <rect x="3" y="3" width="14" height="14" rx="2" />
-              <path d="M3 8h14M8 3v14" />
-            </svg>
-            <span className={styles.scCardTitle}>Transaction type</span>
-          </div>
-          <div className={styles.scCardBody}>
-            <div className={styles.scTransactionOptions}>
-              {TRANSACTION_TYPES.map(tt => (
-                <div
-                  key={tt.type}
-                  className={`${styles.scTransactionOption} ${transactionType === tt.type ? styles.scTransactionOptionActive : ''}`}
-                  onClick={() => updateField(setTransactionType, tt.type)}
-                >
-                  <div className={styles.scTransactionRadio}>
-                    <div className={styles.scTransactionRadioDot} />
-                  </div>
-                  <div className={styles.scTransactionInfo}>
-                    <div className={styles.scTransactionName}>
-                      {tt.name}
-                      {tt.badge && (
-                        <span className={styles.scTransactionBadge}>{tt.badge}</span>
-                      )}
-                    </div>
-                    <div className={styles.scTransactionDesc}>{tt.desc}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
         {/* ════ Datasets in this sync ════ */}
         {syncs.length > 0 && (
           <div className={styles.scCard}>
@@ -411,20 +344,20 @@ export default function SyncConfigView({
                           {sync.name}
                         </div>
                       </td>
-                      <td style={{ color: '#8a9ba8', fontSize: 12 }}>{sync.path}</td>
+                      <td style={{ color: 'var(--ws-text-tertiary)', fontSize: 12 }}>{sync.path}</td>
                       <td>
                         <span style={{
                           display: 'inline-flex', alignItems: 'center', gap: 5,
                           fontSize: 12, fontWeight: 500,
                           color: sync.status === 'succeeded' ? '#238551'
                                : sync.status === 'running' ? '#2d72d2'
-                               : sync.status === 'failed' ? '#cd4246' : '#8a9ba8',
+                               : sync.status === 'failed' ? '#cd4246' : 'var(--ws-text-tertiary)',
                         }}>
                           <span style={{
                             width: 6, height: 6, borderRadius: '50%',
                             background: sync.status === 'succeeded' ? '#238551'
                                       : sync.status === 'running' ? '#2d72d2'
-                                      : sync.status === 'failed' ? '#cd4246' : '#c5cbd3',
+                                      : sync.status === 'failed' ? '#cd4246' : 'var(--ws-border-strong)',
                           }} />
                           {sync.status.charAt(0).toUpperCase() + sync.status.slice(1)}
                         </span>

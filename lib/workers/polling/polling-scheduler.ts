@@ -118,6 +118,13 @@ async function fetchDueCredentials(): Promise<DueItem[]> {
 
     for (const c of creds) {
       const meta = await workerDb.getCredentialMetadata(c.id);
+
+      // Skip credentials with sync_schedule explicitly disabled by user
+      if (meta?.sync_schedule?.enabled === false) {
+        workerLogger.debug({}, `⏭️ [SCHEDULER] Skipping ${c.id}: sync_schedule disabled by user`);
+        continue;
+      }
+
       const interval = meta?.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
 
       if (CREDENTIAL_SERVICE_TYPES.includes(c.service_type)) {
@@ -247,6 +254,9 @@ export async function initializeNextSyncTimestamps(): Promise<number> {
     for (const c of creds) {
       const meta = c.metadata || {};
       if (!meta.discovered_at && !meta.last_full_sync) continue;
+
+      // Skip credentials with sync_schedule explicitly disabled
+      if (meta.sync_schedule?.enabled === false) continue;
 
       const interval = meta.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
       const spreadMs = Math.floor(Math.random() * 5 * 60 * 1000);

@@ -144,6 +144,101 @@ export async function enqueueNeo4jSyncJob(data: Neo4jSyncJobData): Promise<strin
 }
 
 // ============================================================================
+// INLINE PROCESSOR — runs full sync without BullMQ/Redis
+// ============================================================================
+
+export async function processNeo4jSyncInline(userId: string): Promise<void> {
+  const t0 = Date.now();
+  workerLogger.info({ userId }, '🔵 [Neo4jSync] Starting inline sync');
+
+  try {
+    await ensureNeo4jSchema();
+    const syncGen = Date.now();
+
+    await syncUserNode(userId);
+
+    // Phase 2: ObjectTypes (same query as processJob)
+    const otQuery = `
+      SELECT ot.id, ot.name, ot.plural_name, ot.description, ot.icon, ot.color,
+             ot.source_service, ot.primary_key_column, ot.title_column,
+             ot.status, ot.created_at, ot.twin_sync_config,
+             (SELECT count(*) FROM object_type_properties p WHERE p.object_type_id = ot.id) AS property_count,
+             (SELECT count(*) FROM objects o WHERE o.object_type_id = ot.id AND o.status = 'active') AS object_count,
+             n.schema_analysis, n.population_analysis, n.cross_type_context,
+             n.data_lineage, n.relationship_topology, n.synthesis
+      FROM object_types ot
+      LEFT JOIN net n ON n.object_type_id = ot.id AND n.user_id = ot.user_id
+      WHERE ot.user_id = $1 AND ot.status != 'archived'
+    `;
+    const { rows: otRows } = await workerDb.query(otQuery, [userId]);
+
+    // Build exclusion sets
+    const excludedProps = new Map<string, Set<string>>();
+    const excludedLinks = new Set<string>();
+    for (const ot of otRows) {
+      const cfg = typeof ot.twin_sync_config === 'string'
+        ? (() => { try { return JSON.parse(ot.twin_sync_config); } catch { return null; } })()
+        : ot.twin_sync_config;
+      if (cfg?.excludePropertyIds?.length > 0) excludedProps.set(ot.id, new Set(cfg.excludePropertyIds));
+      if (cfg?.excludeLinkTypeIds?.length > 0) for (const ltId of cfg.excludeLinkTypeIds) excludedLinks.add(ltId);
+    }
+
+    const otIds = otRows.map((r: any) => r.id);
+    let propsSchema: Record<string, any[]> = {};
+    let linksSchema: Record<string, any[]> = {};
+
+    if (otIds.length > 0) {
+      const { rows: propRows } = await workerDb.query(
+        `SELECT p.id, p.object_type_id, p.column_name, p.data_type, p.role
+         FROM object_type_properties p WHERE p.object_type_id = ANY($1)
+         ORDER BY p.object_type_id, p.sort_order, p.column_name`,
+        [otIds],
+      );
+      for (const p of propRows) {
+        if (excludedProps.has(p.object_type_id) && excludedProps.get(p.object_type_id)!.has(p.id)) continue;
+        if (!propsSchema[p.object_type_id]) propsSchema[p.object_type_id] = [];
+        propsSchema[p.object_type_id].push({ column: p.column_name, type: p.data_type, role: p.role || '' });
+      }
+
+      const { rows: linkRows } = await workerDb.query(
+        `SELECT lt.id, lt.source_type_id, lt.target_type_id, lt.name,
+                lt.cardinality, st.name AS source_name, tt.name AS target_name
+         FROM link_types lt
+         JOIN object_types st ON st.id = lt.source_type_id
+         JOIN object_types tt ON tt.id = lt.target_type_id
+         WHERE (lt.source_type_id = ANY($1) OR lt.target_type_id = ANY($1))
+           AND lt.status != 'archived'`,
+        [otIds],
+      );
+      for (const l of linkRows) {
+        if (excludedLinks.has(l.id)) continue;
+        for (const otId of [l.source_type_id, l.target_type_id]) {
+          if (!otIds.includes(otId)) continue;
+          if (!linksSchema[otId]) linksSchema[otId] = [];
+          const dir = otId === l.source_type_id ? 'outbound' : 'inbound';
+          const targetName = otId === l.source_type_id ? l.target_name : l.source_name;
+          linksSchema[otId].push({ name: l.name, targetName, cardinality: l.cardinality, direction: dir });
+        }
+      }
+    }
+
+    if (otRows.length > 0) await syncObjectTypesDirect(userId, otRows, syncGen, propsSchema, linksSchema);
+    await syncLinkTypeRelationships(userId, syncGen);
+
+    const twinSyncConfigs = await loadTwinSyncConfigs(userId);
+    await syncObjectInstancesBatched(userId, syncGen, twinSyncConfigs);
+    await syncObjectLinksBatched(userId, syncGen, twinSyncConfigs);
+    await cleanupStaleObjects(userId, syncGen);
+
+    workerLogger.info({ userId, typesSynced: otRows.length, durationMs: Date.now() - t0 },
+      '✅ [Neo4jSync] Inline sync done');
+  } catch (err: any) {
+    workerLogger.error({ userId, err: err.message }, '❌ [Neo4jSync] Inline sync failed');
+    throw err;
+  }
+}
+
+// ============================================================================
 // JOB PROCESSOR — v4.0: Direct Supabase → Neo4j (no net/Networker dependency)
 //
 // v4.0 CHANGES:
@@ -202,8 +297,11 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
              ot.source_service, ot.primary_key_column, ot.title_column,
              ot.status, ot.created_at, ot.twin_sync_config,
              (SELECT count(*) FROM object_type_properties p WHERE p.object_type_id = ot.id) AS property_count,
-             (SELECT count(*) FROM objects o WHERE o.object_type_id = ot.id AND o.status = 'active') AS object_count
+             (SELECT count(*) FROM objects o WHERE o.object_type_id = ot.id AND o.status = 'active') AS object_count,
+             n.schema_analysis, n.population_analysis, n.cross_type_context,
+             n.data_lineage, n.relationship_topology, n.synthesis
       FROM object_types ot
+      LEFT JOIN net n ON n.object_type_id = ot.id AND n.user_id = ot.user_id
       WHERE ot.user_id = $1 AND ot.status != 'archived'
     `;
     const otParams: any[] = [userId];
@@ -376,6 +474,21 @@ async function processJob(job: Job<Neo4jSyncJobData>): Promise<void> {
 
     await job.updateProgress(100);
 
+    // ══════════════════════════════════════════════════════════════════
+    // Phase 7: Re-scaffold Knowledge (Tier 1 — structural refresh)
+    // ══════════════════════════════════════════════════════════════════
+    try {
+      const { quickRefresh } = await import('@/lib/ai/knowledge-sync-reactor');
+      const scaffoldResult = await quickRefresh(userId);
+      if (scaffoldResult.success) {
+        workerLogger.info({ userId, generation: scaffoldResult.generation, durationMs: scaffoldResult.durationMs },
+          '🔵 [Neo4jSync] Knowledge scaffolded');
+      }
+    } catch (scaffoldErr: any) {
+      // Non-fatal — sync succeeded, scaffold is best-effort
+      workerLogger.warn({ userId, err: scaffoldErr.message }, '⚠️ [Neo4jSync] Knowledge scaffold failed (non-fatal)');
+    }
+
   } catch (err: any) {
     workerLogger.error({ userId, err: err.message }, '❌ [Neo4jSync] Failed');
     throw err;
@@ -438,6 +551,13 @@ async function syncObjectTypesDirect(
         linkFields[`link_${safeKey(l.name)}`] = `${dir} ${l.targetName} (${l.cardinality})`;
       }
 
+      // Stringify JSON intelligence fields (Neo4j stores them as strings)
+      const safeJson = (v: any): string | null => {
+        if (!v) return null;
+        if (typeof v === 'string') return v;
+        try { return JSON.stringify(v); } catch { return null; }
+      };
+
       const params = sanitizeParams({
         id: ot.id,
         name: ot.name || 'Unknown',
@@ -451,6 +571,12 @@ async function syncObjectTypesDirect(
         status: ot.status || 'active',
         propertyCount: parseInt(ot.property_count, 10) || 0,
         totalObjects: parseInt(ot.object_count, 10) || 0,
+        schemaAnalysis: safeJson(ot.schema_analysis),
+        populationAnalysis: safeJson(ot.population_analysis),
+        crossTypeContext: safeJson(ot.cross_type_context),
+        dataLineage: safeJson(ot.data_lineage),
+        relationshipTopology: safeJson(ot.relationship_topology),
+        synthesis: ot.synthesis || null,
         ...propFields,
         ...linkFields,
       });
@@ -476,6 +602,12 @@ async function syncObjectTypesDirect(
           ot.status = $status,
           ot.propertyCount = $propertyCount,
           ot.totalObjects = $totalObjects,
+          ot.schemaAnalysis = $schemaAnalysis,
+          ot.populationAnalysis = $populationAnalysis,
+          ot.crossTypeContext = $crossTypeContext,
+          ot.dataLineage = $dataLineage,
+          ot.relationshipTopology = $relationshipTopology,
+          ot.synthesis = $synthesis,
           ot.syncGen = $syncGen,
           ot.lastSyncAt = datetime()
           ${dynamicSets ? ', ' + dynamicSets : ''}`;
@@ -717,7 +849,17 @@ async function syncObjectInstancesBatched(
   while (true) {
     // v3.0.1 FIX: Removed `o.metadata` (does not exist).
     // Added `o.source_refs` which is the actual jsonb metadata column.
+    // Use objects_resolved view to merge dataset_row.data + property_overrides
+    // into the properties field. Falls back to raw objects if view doesn't exist.
     const { rows } = await workerDb.query(
+      `SELECT o.id, o.name, o.object_type_id, o.primary_key,
+              o.properties, o.source_refs, o.confidence
+       FROM public.objects_resolved o
+       WHERE o.user_id = $1 AND o.status = 'active'
+       ORDER BY o.id
+       LIMIT $2 OFFSET $3`,
+      [userId, CFG.INSTANCE_BATCH_SIZE, offset],
+    ).catch(() => workerDb.query(
       `SELECT o.id, o.name, o.object_type_id, o.primary_key,
               o.properties, o.source_refs, o.confidence
        FROM public.objects o
@@ -725,7 +867,7 @@ async function syncObjectInstancesBatched(
        ORDER BY o.id
        LIMIT $2 OFFSET $3`,
       [userId, CFG.INSTANCE_BATCH_SIZE, offset],
-    );
+    ));
 
     if (rows.length === 0) break;
 
@@ -744,12 +886,27 @@ async function syncObjectInstancesBatched(
         props = filtered;
       }
 
+      // Flatten properties into Neo4j-safe scalar map (prefix with `p_` to avoid collisions)
+      const flatProps: Record<string, any> = {};
+      if (props && typeof props === 'object') {
+        for (const [key, val] of Object.entries(props)) {
+          if (val == null) continue;
+          // Only store scalars — Neo4j doesn't support nested objects as properties
+          if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+            flatProps[key] = val;
+          } else {
+            flatProps[key] = JSON.stringify(val);
+          }
+        }
+      }
+
       return sanitizeParams({
         id: row.id,
         objectTypeId: row.object_type_id,
         name: row.name || 'Unnamed',
         primaryKey: row.primary_key || '',
         propertiesJson: safeJsonString(props),
+        flatProps,
         confidence: typeof row.confidence === 'number' ? row.confidence : 1.0,
         lat,
         lon,
@@ -775,6 +932,7 @@ async function syncObjectInstancesBatched(
                THEN point({latitude: toFloat(item.lat), longitude: toFloat(item.lon)})
                ELSE null
              END
+         SET o += item.flatProps
          WITH o, item
          MATCH (ot:ObjectType {id: item.objectTypeId, userId: $userId})
          MERGE (o)-[:INSTANCE_OF]->(ot)`,
@@ -802,6 +960,7 @@ async function syncObjectInstancesBatched(
                  o.confidence = $confidence,
                  o.syncGen = $syncGen,
                  o.lastSyncAt = datetime()
+             SET o += $flatProps
              WITH o
              MATCH (ot:ObjectType {id: $objectTypeId, userId: $userId})
              MERGE (o)-[:INSTANCE_OF]->(ot)`,

@@ -64,6 +64,17 @@ export function getRelColor(rt: string) {
   return M[rt] || '#475569';
 }
 
+// ── Cardinality color for RELATES_TO edges ──
+function getCardinalityColor(cardinality: string | undefined): string | null {
+  switch (cardinality) {
+    case 'one_to_one':   return '#3b82f6'; // blue
+    case 'one_to_many':
+    case 'many_to_one':  return '#22c55e'; // green
+    case 'many_to_many': return '#a855f7'; // purple
+    default: return null;
+  }
+}
+
 // ── Constants ──
 
 /** Labels that form the "backbone" — shown when user collapses the view */
@@ -186,10 +197,8 @@ export function useTwinGraph(o: {
     finally { if (id === fid.current) setLoading(false); }
   }, [userId]);
 
-  // v6.0: No auto-fetch on mount. The Twin starts empty.
-  // The user decides what to bring in via the "Add Nodes" browser.
-  // refetch() is still available for manual/programmatic use.
-  // useEffect(() => { if (userId) refetch(); }, [userId, refetch]);
+  // v7.0: Auto-fetch on mount — Twin mirrors the full Neo4j graph.
+  useEffect(() => { if (userId) refetch(); }, [userId, refetch]);
 
   // ══════════════════════════════════════════════════════════════
   // v4.1: SILENT REFRESH (unchanged)
@@ -262,11 +271,20 @@ export function useTwinGraph(o: {
       return new Set(rawN.map(n => n.nodeId));
     }
 
-    // Step 1: backbone + 1-hop neighbors of expanded nodes
+    // Step 1: User node always visible. ObjectTypes visible unless user-collapsed.
     const s = new Set<string>();
+    const userNodeIds: string[] = [];
     for (const n of rawN) {
-      if (BACKBONE.has(n.label)) s.add(n.nodeId);
+      if (n.label === 'User') { s.add(n.nodeId); userNodeIds.push(n.nodeId); }
     }
+    // Show ObjectTypes unless user explicitly collapsed (sentinel marker)
+    const userIsCollapsed = expanded.has('__user_collapsed__');
+    if (!userIsCollapsed) {
+      for (const n of rawN) {
+        if (n.label === 'ObjectType') s.add(n.nodeId);
+      }
+    }
+    // Expand neighbors for explicitly expanded nodes
     for (const eid of expanded) {
       s.add(eid);
       const nb = adj.current.get(eid);
@@ -328,23 +346,31 @@ export function useTwinGraph(o: {
       } as NvlNode;
     }), [rawN, filtIds, labelStyles, typeColorMap]);
 
+  const edgeColor = useCallback((e: TwinGraphEdge) => {
+    const custom = relStyles.get(e.relType)?.color;
+    if (custom) return custom;
+    if (e.relType === 'RELATES_TO') {
+      const cc = getCardinalityColor(e.properties?.cardinality);
+      if (cc) return cc;
+    }
+    return defEdge;
+  }, [relStyles, defEdge]);
+
   const allRels = useMemo(() =>
     rawE.map(e => ({
       id: e.edgeId,
       from: e.sourceId,
       to: e.targetId,
-      color: relStyles.get(e.relType)?.color || defEdge,
+      color: edgeColor(e),
       width: relStyles.get(e.relType)?.width || 1,
     } as NvlRelationship)),
-  [rawE, relStyles, defEdge]);
+  [rawE, relStyles, edgeColor]);
 
   const visibleRels = useMemo(() =>
     rawE.filter(e => filtIds.has(e.sourceId) && filtIds.has(e.targetId)).map(e => {
-      const s = relStyles.get(e.relType); const c = s?.color || defEdge;
-      // Use real link name for LINKED_TO (e.g. "Works at" instead of "LINKED_TO")
-      const captionText = (e.relType === 'LINKED_TO' && e.properties?.linkTypeName)
-        ? e.properties.linkTypeName
-        : e.relType;
+      const c = edgeColor(e);
+      // Use real display name from relationship properties when available
+      const captionText = e.properties?.displayName || e.properties?.linkTypeName || e.properties?.name || e.relType;
       return {
         id: e.edgeId,
         from: e.sourceId,
@@ -352,9 +378,9 @@ export function useTwinGraph(o: {
         caption: showCaptions ? captionText : undefined,
         captionColor: showCaptions ? c : undefined,
         color: c,
-        width: s?.width || 1,
+        width: relStyles.get(e.relType)?.width || 1,
       } as NvlRelationship;
-    }), [rawE, filtIds, showCaptions, relStyles, defEdge]);
+    }), [rawE, filtIds, showCaptions, relStyles, edgeColor]);
 
   // ══════════════════════════════════════════════════════════════
   // v5.2: EXPAND/COLLAPSE
@@ -363,14 +389,23 @@ export function useTwinGraph(o: {
 
   const expandNode = useCallback((id: string) => {
     userChoseRef.current = true;
+    const node = dMap.get(id);
     setExpanded(prev => {
       if (prev === null) return null; // Already showing everything
-      return new Set(prev).add(id);
+      // Expanding a User node → back to backbone mode (ObjectTypes visible, Objects hidden)
+      if (node?.label === 'User') {
+        return new Set<string>();
+      }
+      const n = new Set(prev);
+      n.delete('__user_collapsed__');
+      n.add(id);
+      return n;
     });
-  }, []);
+  }, [dMap]);
 
   const collapseNode = useCallback((id: string) => {
     userChoseRef.current = true;
+    const node = dMap.get(id);
     setExpanded(prev => {
       if (prev === null) {
         // Was showing everything — switch to selective mode with all backbone expanded EXCEPT this one
@@ -381,11 +416,15 @@ export function useTwinGraph(o: {
         allBackbone.delete(id);
         return allBackbone;
       }
+      // Collapsing a User node → collapse everything, show only User
+      if (node?.label === 'User') {
+        return new Set<string>(['__user_collapsed__']);
+      }
       const n = new Set(prev);
       n.delete(id);
       return n;
     });
-  }, [rawN]);
+  }, [rawN, dMap]);
 
   /** Show everything — twin = Neo4j mirror */
   const expandAll = useCallback(() => {
@@ -410,6 +449,25 @@ export function useTwinGraph(o: {
     return false;
   }, [expanded, visIds]);
 
+  // Can this node collapse? (hide its visible neighbors)
+  const isCollapsible = useCallback((id: string) => {
+    if (expanded === null) return false; // show-all mode — use global collapse
+    const node = dMap.get(id);
+    if (!node || !BACKBONE.has(node.label)) return false;
+    const nb = adj.current.get(id);
+    if (!nb?.size) return false;
+    // User node: collapsible if ObjectTypes are visible (not user-collapsed)
+    if (node.label === 'User') return !expanded.has('__user_collapsed__');
+    // ObjectType: collapsible if has visible non-backbone neighbors
+    for (const x of nb) {
+      if (visIds.has(x)) {
+        const n = dMap.get(x);
+        if (n && !BACKBONE.has(n.label)) return true;
+      }
+    }
+    return false;
+  }, [dMap, visIds, expanded]);
+
   const toggleFilter = useCallback((l: string) => setFilters(p => { const n = new Set(p); n.has(l) ? n.delete(l) : n.add(l); return n; }), []);
   const clearFilters = useCallback(() => setFilters(new Set()), []);
 
@@ -425,7 +483,7 @@ export function useTwinGraph(o: {
   //   { isCollapsed: true,  expandedNodes: [x] } → Set([x]) (selective)
   //   { isCollapsed: false, expandedNodes: [] }  → null (show all — user chose this)
   // ══════════════════════════════════════════════════════════════
-  const expandedForConfig = expanded === null ? [] : [...expanded];
+  const expandedForConfig = useMemo(() => expanded === null ? [] : [...expanded], [expanded]);
   const isCollapsedForConfig = expanded !== null;
   const isShowAll = expanded === null;
 
@@ -482,7 +540,8 @@ export function useTwinGraph(o: {
     expandedForConfig,
     isCollapsedForConfig,
     isShowAll,
-    neighborCount, isExpandable, showCaptions, setShowCaptions,
+    neighborCount, isExpandable, isCollapsible, showCaptions, setShowCaptions,
     labelStyles, setLabelStyle, relStyles, setRelStyle,
+    typeColorMap,
   };
 }

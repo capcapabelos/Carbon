@@ -28,6 +28,9 @@ interface SyncPanelProps {
   isSyncing: boolean;
   existingDatasets?: Set<string>;
   userId?: string;
+  /** Whether to auto-navigate to config view after sync */
+  autoConfigureAfterSync?: boolean;
+  onAutoConfigureChange?: (enabled: boolean) => void;
 }
 
 /** Derive human-readable label from selected resources (dataset/page/file) */
@@ -56,6 +59,8 @@ export default function SyncPanel({
   isSyncing,
   existingDatasets,
   userId,
+  autoConfigureAfterSync = true,
+  onAutoConfigureChange,
 }: SyncPanelProps) {
   const [showFolderPicker, setShowFolderPicker] = useState(false);
 
@@ -138,9 +143,12 @@ export default function SyncPanel({
           )}
 
           {/* ── Toggle ── */}
-          <div className={styles.expSyncToggleRow}>
+          <div className={styles.expSyncToggleRow}
+            onClick={() => onAutoConfigureChange?.(!autoConfigureAfterSync)}
+            style={{ cursor: 'pointer' }}
+          >
             <div className={styles.expSyncToggle}>
-              <div className={`${styles.expSyncToggleTrack} ${styles.expSyncToggleOn}`}>
+              <div className={`${styles.expSyncToggleTrack} ${autoConfigureAfterSync ? styles.expSyncToggleOn : ''}`}>
                 <div className={styles.expSyncToggleThumb} />
               </div>
             </div>
@@ -150,21 +158,21 @@ export default function SyncPanel({
           {/* ── Output folder display ── */}
           {folderDisplay ? (
             <p style={{
-              fontSize: 12, color: '#8a9ba8', margin: '8px 0 0', lineHeight: 1.5,
-              padding: '8px 10px', background: '#f7f8fa', borderRadius: 4,
-              border: '1px solid #eff1f3',
+              fontSize: 12, color: 'var(--ws-text-tertiary)', margin: '8px 0 0', lineHeight: 1.5,
+              padding: '8px 10px', background: 'var(--ws-bg-subtle)', borderRadius: 4,
+              border: '1px solid var(--ws-border)',
             }}>
               New syncs will be placed in{' '}
-              <strong style={{ color: '#5c7080', wordBreak: 'break-all' }}>{folderDisplay}</strong>.
+              <strong style={{ color: 'var(--ws-text-secondary)', wordBreak: 'break-all' }}>{folderDisplay}</strong>.
               {onOutputFolderChange && (
                 <span
                   role="button" tabIndex={0}
                   onClick={() => setShowFolderPicker(true)}
                   style={{
                     marginLeft: 6, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                    width: 18, height: 18, borderRadius: 3, border: '1px solid #dce0e5',
-                    color: '#5c7080', fontSize: 11, cursor: 'pointer', verticalAlign: 'middle',
-                    background: '#fff',
+                    width: 18, height: 18, borderRadius: 3, border: '1px solid var(--ws-border-light)',
+                    color: 'var(--ws-text-secondary)', fontSize: 11, cursor: 'pointer', verticalAlign: 'middle',
+                    background: 'var(--ws-bg-elevated)',
                   }}
                   title="Change output folder"
                 >

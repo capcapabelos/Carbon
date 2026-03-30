@@ -124,12 +124,12 @@ export default function CiroChat({ chat, snippetName, onBack }: CiroChatProps) {
         })}
 
         {isWaiting && messages.length > 0 && messages[messages.length - 1]?.content === '' && (
-          <div className={c.typingIndicator}>
-            <span className={c.ciroAvatar} style={{ width: 14, height: 14, fontSize: 8 }}>C</span>
-            <div className={c.typingDots}>
-              <span className={c.typingDot} /><span className={c.typingDot} /><span className={c.typingDot} />
+          <div className={c.thinkingState}>
+            <div className={c.thinkingShimmer}>
+              <div className={c.thinkingLine} style={{ width: '75%' }} />
+              <div className={c.thinkingLine} style={{ width: '50%', animationDelay: '0.15s' }} />
+              <div className={c.thinkingLine} style={{ width: '60%', animationDelay: '0.3s' }} />
             </div>
-            <span className={c.typingLabel}>Ciro is thinking…</span>
           </div>
         )}
 

@@ -927,3 +927,37 @@
   background: #f5f6f8;
   color: #1c2127;
 }
+
+/* ── Dataset Detail: sidebar nav ── */
+
+.dsDetailNavItem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 20px;
+  border: none;
+  border-left: 3px solid transparent;
+  background: transparent;
+  color: var(--ws-text-secondary);
+  font-weight: 400;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.dsDetailNavItem:hover {
+  background: var(--ws-bg-hover);
+}
+
+.dsDetailNavItemActive {
+  border-left-color: #2d72d2;
+  background: #eef5ff;
+  color: var(--ws-text);
+  font-weight: 600;
+}
+
+:global(.dark) .dsDetailNavItemActive {
+  background: rgba(45, 114, 210, 0.08);
+  border-left-color: #4c90f0;
+}

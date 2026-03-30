@@ -45,7 +45,6 @@ interface EditSyncsTabProps {
   serviceType?: string;
   onRunSync?: (syncIds: string[]) => void;
   onSaveSchedule?: (syncId: string, schedule: SyncSchedule) => void;
-  onConfigure?: (selectedSyncs: SyncItem[]) => void;
 }
 
 type PanelMode = 'overview' | 'selection' | 'schedule';
@@ -85,7 +84,6 @@ export default function EditSyncsTab({
   serviceType,
   onRunSync,
   onSaveSchedule,
-  onConfigure,
 }: EditSyncsTabProps) {
   // ── State ──
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -249,8 +247,8 @@ export default function EditSyncsTab({
                 onClick={handleToggleAll}
                 style={{
                   width: 16, height: 16, borderRadius: 3,
-                  border: `1.5px solid ${selectedIds.size === syncs.length && syncs.length > 0 ? '#2d72d2' : '#c5cbd3'}`,
-                  background: selectedIds.size === syncs.length && syncs.length > 0 ? '#2d72d2' : '#fff',
+                  border: `1.5px solid ${selectedIds.size === syncs.length && syncs.length > 0 ? '#2d72d2' : 'var(--ws-border-strong)'}`,
+                  background: selectedIds.size === syncs.length && syncs.length > 0 ? '#2d72d2' : 'var(--ws-bg-elevated)',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                   cursor: 'pointer', flexShrink: 0, transition: 'all 0.15s',
                 }}
@@ -265,14 +263,14 @@ export default function EditSyncsTab({
               <span>Syncs ({syncs.length})</span>
             </div>
 
-            {syncs.map(sync => {
+            {syncs.map((sync, i) => {
               const isChecked = selectedIds.has(sync.id);
               const isFocused = focusedSyncId === sync.id && !hasSelection;
               const isRunning = runningSyncIds.has(sync.id);
 
               return (
                 <button
-                  key={sync.id}
+                  key={`${sync.id}-${i}`}
                   className={`${styles.editSyncsItem} ${isFocused ? styles.editSyncsItemActive : ''}`}
                   onClick={() => handleRowClick(sync.id)}
                   style={{ position: 'relative' }}
@@ -282,8 +280,8 @@ export default function EditSyncsTab({
                     onClick={(e) => handleToggle(sync.id, e)}
                     style={{
                       width: 16, height: 16, borderRadius: 3,
-                      border: `1.5px solid ${isChecked ? '#2d72d2' : '#c5cbd3'}`,
-                      background: isChecked ? '#2d72d2' : '#fff',
+                      border: `1.5px solid ${isChecked ? '#2d72d2' : 'var(--ws-border-strong)'}`,
+                      background: isChecked ? '#2d72d2' : 'var(--ws-bg-elevated)',
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
                       cursor: 'pointer', flexShrink: 0, transition: 'all 0.15s',
                     }}
@@ -312,7 +310,7 @@ export default function EditSyncsTab({
                     }} />
                   )}
 
-                  <span style={{ color: '#a7b6c2', flexShrink: 0 }}>›</span>
+                  <span style={{ color: 'var(--ws-text-tertiary)', flexShrink: 0 }}>›</span>
                 </button>
               );
             })}
@@ -346,7 +344,7 @@ export default function EditSyncsTab({
               <div className={styles.wizCard} style={{ margin: '16px 24px' }}>
                 <div className={styles.editSyncsHero}>
                   <div className={styles.editSyncsHeroIcon}>
-                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1">
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1">
                       <line x1="8" y1="6" x2="8" y2="18" />
                       <line x1="12" y1="4" x2="12" y2="20" />
                       <line x1="16" y1="8" x2="16" y2="16" />
@@ -365,7 +363,7 @@ export default function EditSyncsTab({
                 <div className={styles.editSyncsSteps}>
                   <div className={styles.editSyncsStepItem}>
                     <span className={styles.editSyncsStepIcon}>
-                      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#5c7080" strokeWidth="1.5">
+                      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5">
                         <path d="M4 5h12M4 10h8M4 15h10" />
                         <circle cx="15" cy="12" r="3" />
                       </svg>
@@ -377,7 +375,7 @@ export default function EditSyncsTab({
                   </div>
                   <div className={styles.editSyncsStepItem}>
                     <span className={styles.editSyncsStepIcon}>
-                      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#5c7080" strokeWidth="1.5">
+                      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5">
                         <circle cx="10" cy="10" r="8" />
                         <path d="M10 5v5l3 2" />
                       </svg>
@@ -389,7 +387,7 @@ export default function EditSyncsTab({
                   </div>
                   <div className={styles.editSyncsStepItem}>
                     <span className={styles.editSyncsStepIcon}>
-                      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#5c7080" strokeWidth="1.5">
+                      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5">
                         <rect x="3" y="3" width="14" height="14" rx="2" />
                         <path d="M3 8h14M8 3v14" />
                       </svg>
@@ -411,11 +409,7 @@ export default function EditSyncsTab({
               justifyContent: 'center', height: '100%', gap: 20, padding: 40,
             }}>
               {/* Download icon */}
-              <div style={{
-                width: 64, height: 64, borderRadius: 12,
-                background: 'linear-gradient(135deg, #e8f0fe, #d2e3fc)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
+              <div className={styles.estSelectionIcon}>
                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="2" strokeLinecap="round">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                   <polyline points="7 10 12 15 17 10" />
@@ -423,7 +417,7 @@ export default function EditSyncsTab({
                 </svg>
               </div>
 
-              <p style={{ fontSize: 15, fontWeight: 600, color: '#1c2127', margin: 0 }}>
+              <p style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text)', margin: 0 }}>
                 {selectedIds.size} sync{selectedIds.size !== 1 ? 's' : ''} selected
               </p>
 
@@ -431,16 +425,7 @@ export default function EditSyncsTab({
                 {/* Run N sync button */}
                 <button
                   onClick={handleRunSelected}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    padding: '8px 18px', borderRadius: 4,
-                    background: '#2d72d2', color: '#fff',
-                    border: 'none', fontSize: 13, fontWeight: 600,
-                    cursor: 'pointer', fontFamily: 'inherit',
-                    transition: 'background 0.15s',
-                  }}
-                  onMouseEnter={e => (e.currentTarget.style.background = '#215db0')}
-                  onMouseLeave={e => (e.currentTarget.style.background = '#2d72d2')}
+                  className={styles.estRunSelectedBtn}
                 >
                   <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
                     <polygon points="3,1 14,8 3,15" />
@@ -452,7 +437,7 @@ export default function EditSyncsTab({
               <button
                 onClick={handleClearSelection}
                 style={{
-                  background: 'none', border: 'none', color: '#2d72d2',
+                  background: 'none', border: 'none', color: '#2d72d2', /* accent - keep */
                   fontSize: 13, cursor: 'pointer', fontFamily: 'inherit',
                   padding: '4px 8px',
                 }}
@@ -468,18 +453,13 @@ export default function EditSyncsTab({
               {/* Header */}
               <div style={{
                 display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                padding: '16px 24px', borderBottom: '1px solid #dce0e5',
+                padding: '16px 24px', borderBottom: '1px solid var(--ws-border-light)',
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                  <span style={{ fontSize: 14, fontWeight: 600, color: '#1c2127' }}>
+                  <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>
                     Configure
                   </span>
-                  <span style={{
-                    display: 'inline-flex', alignItems: 'center', gap: 5,
-                    padding: '2px 10px', borderRadius: 3,
-                    background: '#e8f0fe', color: '#2d72d2',
-                    fontSize: 12, fontWeight: 500,
-                  }}>
+                  <span className={styles.estSyncBadge}>
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                       <polyline points="7 10 12 15 17 10" />
@@ -487,7 +467,7 @@ export default function EditSyncsTab({
                     </svg>
                     Sync
                   </span>
-                  <span style={{ fontSize: 13, color: '#5c7080', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span style={{ fontSize: 13, color: 'var(--ws-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     for {truncateName(focusedSync.name, 50)}
                   </span>
                 </div>
@@ -495,12 +475,7 @@ export default function EditSyncsTab({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                   <button
                     onClick={() => { /* TODO: open sync details */ }}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 5,
-                      padding: '6px 12px', borderRadius: 4,
-                      border: '1px solid #dce0e5', background: '#fff',
-                      fontSize: 12, color: '#5c7080', cursor: 'pointer', fontFamily: 'inherit',
-                    }}
+                    className={styles.estViewDetailsBtn}
                   >
                     View sync details
                     <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
@@ -527,25 +502,19 @@ export default function EditSyncsTab({
                 {/* Schedule header */}
                 <div style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                  padding: '16px 0', borderBottom: '1px solid #eff1f3',
+                  padding: '16px 0', borderBottom: '1px solid var(--ws-border)',
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.5">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5">
                       <rect x="3" y="4" width="18" height="18" rx="2" />
                       <path d="M16 2v4M8 2v4M3 10h18" />
                     </svg>
-                    <span style={{ fontSize: 14, fontWeight: 600, color: '#1c2127' }}>Schedule</span>
+                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>Schedule</span>
                   </div>
 
                   <button
                     onClick={() => handleRunSingle(focusedSync.id)}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 5,
-                      padding: '5px 14px', borderRadius: 4,
-                      border: '1px solid #dce0e5', background: '#fff',
-                      fontSize: 12, fontWeight: 500, color: '#1c2127',
-                      cursor: 'pointer', fontFamily: 'inherit',
-                    }}
+                    className={styles.estRunSingleBtn}
                   >
                     <svg width="10" height="10" viewBox="0 0 16 16" fill="#2d72d2">
                       <polygon points="3,1 14,8 3,15" />
@@ -555,16 +524,16 @@ export default function EditSyncsTab({
                 </div>
 
                 {/* Run this import */}
-                <div style={{ padding: '20px 0', borderBottom: '1px solid #eff1f3' }}>
+                <div style={{ padding: '20px 0', borderBottom: '1px solid var(--ws-border)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
-                    <span style={{ fontSize: 13, color: '#5c7080', whiteSpace: 'nowrap' }}>Run this import</span>
+                    <span style={{ fontSize: 13, color: 'var(--ws-text-secondary)', whiteSpace: 'nowrap' }}>Run this import</span>
                     <select
                       value={scheduleEnabled ? 'schedule' : 'manual'}
                       onChange={e => setScheduleEnabled(e.target.value === 'schedule')}
                       style={{
                         padding: '6px 28px 6px 10px', borderRadius: 4,
-                        border: '1px solid #dce0e5', background: '#fff',
-                        fontSize: 13, color: '#1c2127', fontFamily: 'inherit',
+                        border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
+                        fontSize: 13, color: 'var(--ws-text)', fontFamily: 'inherit',
                         cursor: 'pointer', appearance: 'none',
                         backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%235c7080' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E")`,
                         backgroundRepeat: 'no-repeat',
@@ -578,13 +547,13 @@ export default function EditSyncsTab({
 
                   {scheduleEnabled && (
                     <>
-                      <h4 style={{ fontSize: 13, fontWeight: 600, color: '#1c2127', margin: '0 0 16px' }}>
+                      <h4 style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text)', margin: '0 0 16px' }}>
                         Schedule Details
                       </h4>
 
                       {/* Run every N unit */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-                        <span style={{ fontSize: 13, color: '#5c7080', width: 80, flexShrink: 0 }}>Run every</span>
+                        <span style={{ fontSize: 13, color: 'var(--ws-text-secondary)', width: 80, flexShrink: 0 }}>Run every</span>
                         <input
                           type="number"
                           min={1}
@@ -593,7 +562,7 @@ export default function EditSyncsTab({
                           onChange={e => setScheduleInterval(Math.max(1, parseInt(e.target.value) || 1))}
                           style={{
                             width: 64, padding: '6px 10px', borderRadius: 4,
-                            border: '1px solid #dce0e5', background: '#fff',
+                            border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
                             fontSize: 13, fontFamily: 'inherit', textAlign: 'center',
                           }}
                         />
@@ -602,7 +571,7 @@ export default function EditSyncsTab({
                           onChange={e => setScheduleUnit(e.target.value as SyncSchedule['unit'])}
                           style={{
                             padding: '6px 28px 6px 10px', borderRadius: 4,
-                            border: '1px solid #dce0e5', background: '#fff',
+                            border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
                             fontSize: 13, fontFamily: 'inherit', cursor: 'pointer',
                             flex: 1, appearance: 'none',
                             backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%235c7080' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E")`,
@@ -619,7 +588,7 @@ export default function EditSyncsTab({
                       {/* At time (only show for 'days' unit) */}
                       {scheduleUnit === 'days' && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-                          <span style={{ fontSize: 13, color: '#5c7080', width: 80, flexShrink: 0 }}>At</span>
+                          <span style={{ fontSize: 13, color: 'var(--ws-text-secondary)', width: 80, flexShrink: 0 }}>At</span>
                           <input
                             type="text"
                             value={scheduleTime}
@@ -627,25 +596,19 @@ export default function EditSyncsTab({
                             placeholder="12:00"
                             style={{
                               width: 72, padding: '6px 10px', borderRadius: 4,
-                              border: '1px solid #dce0e5', background: '#fff',
+                              border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
                               fontSize: 13, fontFamily: 'inherit', textAlign: 'center',
                             }}
                           />
                           <div style={{
                             display: 'flex', borderRadius: 4, overflow: 'hidden',
-                            border: '1px solid #dce0e5',
+                            border: '1px solid var(--ws-border-light)',
                           }}>
                             {(['AM', 'PM'] as const).map(v => (
                               <button
                                 key={v}
                                 onClick={() => setScheduleAmPm(v)}
-                                style={{
-                                  padding: '6px 12px', border: 'none',
-                                  background: scheduleAmPm === v ? '#2d72d2' : '#fff',
-                                  color: scheduleAmPm === v ? '#fff' : '#5c7080',
-                                  fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                                  fontFamily: 'inherit',
-                                }}
+                                className={`${styles.estAmPmBtn} ${scheduleAmPm === v ? styles.estAmPmBtnActive : ''}`}
                               >
                                 {v}
                               </button>
@@ -656,13 +619,13 @@ export default function EditSyncsTab({
 
                       {/* Timezone */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <span style={{ fontSize: 13, color: '#5c7080', width: 80, flexShrink: 0 }}> </span>
+                        <span style={{ fontSize: 13, color: 'var(--ws-text-secondary)', width: 80, flexShrink: 0 }}> </span>
                         <select
                           value={scheduleTimezone}
                           onChange={e => setScheduleTimezone(e.target.value)}
                           style={{
                             padding: '6px 28px 6px 10px', borderRadius: 4,
-                            border: '1px solid #dce0e5', background: '#fff',
+                            border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
                             fontSize: 13, fontFamily: 'inherit', cursor: 'pointer',
                             flex: 1, appearance: 'none',
                             backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%235c7080' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E")`,
@@ -680,15 +643,15 @@ export default function EditSyncsTab({
                 </div>
 
                 {/* Transaction type section (placeholder, matches Foundry UI) */}
-                <div style={{ padding: '16px 0', borderBottom: '1px solid #eff1f3' }}>
+                <div style={{ padding: '16px 0', borderBottom: '1px solid var(--ws-border)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.5">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5">
                       <rect x="3" y="3" width="18" height="18" rx="2" />
                       <path d="M3 9h18M9 3v18" />
                     </svg>
-                    <span style={{ fontSize: 14, fontWeight: 600, color: '#1c2127' }}>Transaction type</span>
+                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>Transaction type</span>
                   </div>
-                  <p style={{ fontSize: 13, color: '#8a9ba8', margin: '8px 0 0', lineHeight: 1.5 }}>
+                  <p style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', margin: '8px 0 0', lineHeight: 1.5 }}>
                     Transaction types define how the platform adds new, updated data to your existing dataset.
                     Currently using <strong>SNAPSHOT</strong> (full replace on each sync).
                   </p>

@@ -1,5 +1,6 @@
-// components/workspace/tabs/twin/TwinNodeMenu.tsx — v3.0
+// components/workspace/tabs/twin/TwinNodeMenu.tsx — v4.0
 // Context menu with expand/collapse, pin/unpin, inspect, dismiss
+// All icons use Blueprint (BP) icon set via renderIconByName.
 
 'use client';
 
@@ -7,6 +8,7 @@ import React, { useEffect, useRef } from 'react';
 import type { Relationship as NvlRelationship } from '@neo4j-nvl/base';
 import type { TwinGraphNode } from './hooks/useTwinGraph';
 import { getDefaultLabelColor } from './hooks/useTwinGraph';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import styles from './twin.module.css';
 
 export interface TwinMenuPosition { x: number; y: number; }
@@ -28,8 +30,8 @@ export interface TwinNodeMenuProps {
   isPinned: boolean;
   isExpanded: boolean;
   isExpandable: boolean;
+  isCollapsible: boolean;
   neighborCount: number;
-  /** Optional: select/deselect for workspace browser */
   onToggleSelect?: (nodeId: string) => void;
   isSelected?: boolean;
 }
@@ -39,7 +41,7 @@ export default function TwinNodeMenu({
   onClose, onInspect, onExpand, onCollapse,
   onSelectRelated, onDismissNodes, onFitToNodes,
   onPinNode, onUnpinNode,
-  isPinned, isExpanded, isExpandable, neighborCount,
+  isPinned, isExpanded, isExpandable, isCollapsible, neighborCount,
   onToggleSelect, isSelected,
 }: TwinNodeMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -61,7 +63,7 @@ export default function TwinNodeMenu({
   const rawNode = dataMap.get(nodeId);
   const displayName = rawNode?.displayName || nodeId;
   const label = rawNode?.label || 'Unknown';
-  const color = getDefaultLabelColor(label);
+  const color = rawNode?.properties?.color || getDefaultLabelColor(label);
 
   const connectedIds = [...new Set(
     allRelationships
@@ -90,49 +92,42 @@ export default function TwinNodeMenu({
       {/* Select / Deselect (browser mode) */}
       {onToggleSelect && (
         <button className={styles.contextMenuItem} onClick={() => { onToggleSelect(nodeId); onClose(); }}>
-          {isSelected ? (
-            <>
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#cf222e" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="2" /><path d="M5 5l6 6M11 5l-6 6" /></svg>
-              Deselect
-            </>
-          ) : (
-            <>
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="2" /><path d="M5 8l2 2 4-4" /></svg>
-              Select for workspace
-            </>
-          )}
+          {isSelected
+            ? <>{renderIconByName('cross-circle', 14, '#cf222e')} Deselect</>
+            : <>{renderIconByName('tick-circle', 14, '#2d72d2')} Select for workspace</>
+          }
         </button>
       )}
 
       {/* Inspect */}
       <button className={styles.contextMenuItem} onClick={() => { onInspect(nodeId); onClose(); }}>
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="6" /><path d="M8 5v3M8 10h.01" /></svg>
+        {renderIconByName('info-sign', 14, 'currentColor')}
         Inspect properties
       </button>
 
       {/* Expand / Collapse */}
       {isExpandable && !isExpanded && (
         <button className={styles.contextMenuItem} onClick={() => { onExpand(nodeId); onClose(); }}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="3" /><path d="M8 2v3M8 11v3M2 8h3M11 8h3" /></svg>
+          {renderIconByName('object-view', 14, 'currentColor')}
           Expand ({neighborCount} neighbors)
         </button>
       )}
-      {isExpanded && (
+      {(isExpanded || isCollapsible) && (
         <button className={styles.contextMenuItem} onClick={() => { onCollapse(nodeId); onClose(); }}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="5" /><path d="M5.5 8h5" /></svg>
-          Collapse
+          {renderIconByName('object-view', 14, 'currentColor')}
+          Collapse ({neighborCount})
         </button>
       )}
 
       {/* Pin / Unpin */}
       {isPinned ? (
         <button className={styles.contextMenuItem} onClick={() => { onUnpinNode(nodeId); onClose(); }}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M5 3h6v3l1 2v1H4V8l1-2V3zM8 9v4M6 13h4" /><path d="M2 2l12 12" strokeWidth="1.8" /></svg>
+          {renderIconByName('unpin', 14, 'currentColor')}
           Unpin
         </button>
       ) : (
         <button className={styles.contextMenuItem} onClick={() => { onPinNode(nodeId); onClose(); }}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M5 3h6v3l1 2v1H4V8l1-2V3zM8 9v4M6 13h4" /></svg>
+          {renderIconByName('pin', 14, 'currentColor')}
           Pin
         </button>
       )}
@@ -141,11 +136,11 @@ export default function TwinNodeMenu({
         <>
           <div className={styles.contextMenuDivider} />
           <button className={styles.contextMenuItem} onClick={() => { onSelectRelated(connectedIds); onClose(); }}>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="4" r="2" /><circle cx="4" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><path d="M8 6v2M6.5 10L8 8M9.5 10L8 8" /></svg>
+            {renderIconByName('search-around', 14, 'currentColor')}
             Select related ({connectedIds.length})
           </button>
           <button className={styles.contextMenuItem} onClick={() => { onFitToNodes([nodeId, ...connectedIds]); onClose(); }}>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="2" /><path d="M5 5h6v6H5z" opacity="0.4" /></svg>
+            {renderIconByName('zoom-to-fit', 14, 'currentColor')}
             Zoom to neighborhood
           </button>
         </>
@@ -153,7 +148,7 @@ export default function TwinNodeMenu({
 
       <div className={styles.contextMenuDivider} />
       <button className={`${styles.contextMenuItem} ${styles.contextMenuItemDanger}`} onClick={() => { onDismissNodes([nodeId]); onClose(); }}>
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+        {renderIconByName('eye-off', 14, 'currentColor')}
         Dismiss from scene
       </button>
     </div>

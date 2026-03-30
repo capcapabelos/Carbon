@@ -4,7 +4,7 @@
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import LinkTypesList from './LinkTypesList';
 import LinkTypeDetailView from './LinkTypeDetailView';
 import CreateLinkTypeWizard from '../objecttype/CreateLinkTypeWizard';
@@ -14,12 +14,13 @@ interface Props {
   userId: string;
   onCountChange?: (count: number) => void;
   onSelectLinkType?: (lt: LinkTypeRecord) => void;
+  initialLinkTypeId?: string | null;
 }
 
-export default function LinkTypesManager({ userId, onCountChange, onSelectLinkType }: Props) {
+export default function LinkTypesManager({ userId, onCountChange, onSelectLinkType, initialLinkTypeId }: Props) {
   const [linkTypes, setLinkTypes] = useState<LinkTypeRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialLinkTypeId || null);
   const [showWizard, setShowWizard] = useState(false);
 
   const load = useCallback(async () => {
@@ -39,6 +40,18 @@ export default function LinkTypesManager({ userId, onCountChange, onSelectLinkTy
   }, [userId, onCountChange]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Deep-link: auto-select initialLinkTypeId once data loads
+  const deepConsumed = useRef(false);
+  useEffect(() => {
+    if (deepConsumed.current || !initialLinkTypeId || linkTypes.length === 0) return;
+    const lt = linkTypes.find(l => l.id === initialLinkTypeId);
+    if (lt) {
+      deepConsumed.current = true;
+      if (onSelectLinkType) onSelectLinkType(lt);
+      else setSelectedId(lt.id);
+    }
+  }, [linkTypes, initialLinkTypeId, onSelectLinkType]);
 
   const selected = useMemo(() => linkTypes.find(lt => lt.id === selectedId) || null, [linkTypes, selectedId]);
 

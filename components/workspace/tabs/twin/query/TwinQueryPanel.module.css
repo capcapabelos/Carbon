@@ -216,28 +216,43 @@
 
 /* ── Resize handle (top edge) ── */
 .resizeHandle {
-  height: 3px;
+  height: 10px;
   background: transparent;
   cursor: row-resize;
   flex-shrink: 0;
   position: relative;
-  transition: background 0.15s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s;
 }
-.resizeHandle:hover { background: #89b4fa; }
-.resizeHandle::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: 36px;
-  height: 2px;
-  border-radius: 1px;
+.resizeHandle:hover {
+  background: rgba(137, 180, 250, 0.04);
+}
+.resizeHandleActive {
+  background: rgba(137, 180, 250, 0.06);
+}
+
+/* Visible grip pill — always shown */
+.resizeGrip {
+  width: 32px;
+  height: 3px;
+  border-radius: 2px;
   background: var(--ws-text-quaternary, #45475a);
-  opacity: 0;
-  transition: opacity 0.15s;
+  opacity: 0.4;
+  transition: all 0.15s;
+  pointer-events: none;
 }
-.resizeHandle:hover::after { opacity: 1; }
+.resizeHandle:hover .resizeGrip {
+  width: 48px;
+  background: #89b4fa;
+  opacity: 0.7;
+}
+.resizeHandleActive .resizeGrip {
+  width: 48px;
+  background: #89b4fa;
+  opacity: 1;
+}
 
 /* ── Body: editor + results side by side or stacked ── */
 .body {
@@ -779,3 +794,508 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+/* ══════════════════════════════════════════════════════════════════
+   v10: FILTER BAR & SEGMENTATION — client-side result filtering
+   ══════════════════════════════════════════════════════════════════ */
+
+/* ── Filter bar: sits above table ── */
+.filterBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--ws-border-strong, #313244);
+  background: var(--ws-input-bg, #11111b);
+  flex-shrink: 0;
+  min-height: 30px;
+}
+
+.filterBarLeft {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.filterBarRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* ── Add filter / Segment button ── */
+.filterAddBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--ws-border-strong, #313244);
+  border-radius: 4px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ws-text-quaternary, #45475a);
+  cursor: pointer;
+  transition: all 0.12s;
+  white-space: nowrap;
+}
+.filterAddBtn:hover {
+  background: var(--ws-border-strong, #313244);
+  color: var(--ws-text-secondary, #a6adc8);
+}
+.filterAddBtnActive {
+  background: rgba(137, 180, 250, 0.08);
+  border-color: rgba(137, 180, 250, 0.25);
+  color: #89b4fa;
+}
+
+/* ── Dropdown (column picker) ── */
+.filterDropdownWrap {
+  position: relative;
+}
+
+.filterDropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 100;
+  min-width: 160px;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--ws-bg-elevated, #1e1e2e);
+  border: 1px solid var(--ws-border-strong, #313244);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  padding: 4px;
+}
+.filterDropdownRight {
+  left: auto;
+  right: 0;
+}
+.filterDropdown::-webkit-scrollbar { width: 3px; }
+.filterDropdown::-webkit-scrollbar-thumb { background: var(--ws-border-strong, #313244); border-radius: 2px; }
+
+.filterDropdownTitle {
+  padding: 4px 8px 6px;
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--ws-text-quaternary, #45475a);
+}
+
+.filterDropdownItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--ws-text-secondary, #a6adc8);
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s;
+}
+.filterDropdownItem:hover { background: rgba(137, 180, 250, 0.06); }
+.filterDropdownItem:disabled { opacity: 0.4; cursor: default; }
+
+.filterDropdownCheck {
+  color: #a6e3a1;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* ── Filter chip (active filter) ── */
+.filterChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 2px 2px 6px;
+  border: 1px solid rgba(137, 180, 250, 0.2);
+  border-radius: 4px;
+  background: rgba(137, 180, 250, 0.06);
+  font-size: 10px;
+}
+
+.filterChipCol {
+  font-weight: 600;
+  color: #89b4fa;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.filterChipOp {
+  background: transparent;
+  border: none;
+  color: var(--ws-text-tertiary, #6c7086);
+  font-family: inherit;
+  font-size: 10px;
+  cursor: pointer;
+  padding: 1px 2px;
+  outline: none;
+}
+.filterChipOp option {
+  background: var(--ws-bg-elevated, #1e1e2e);
+  color: var(--ws-text, #cdd6f4);
+}
+
+.filterChipInput {
+  background: transparent;
+  border: none;
+  color: var(--ws-text, #cdd6f4);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 10px;
+  width: 80px;
+  padding: 1px 3px;
+  outline: none;
+}
+.filterChipInput::placeholder { color: var(--ws-text-quaternary, #45475a); }
+
+.filterChipRemove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-quaternary, #45475a);
+  cursor: pointer;
+  border-radius: 3px;
+  font-size: 12px;
+}
+.filterChipRemove:hover { background: rgba(243, 139, 168, 0.12); color: #f38ba8; }
+
+.filterClearAll {
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 10px;
+  color: #f38ba8;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.filterClearAll:hover { background: rgba(243, 139, 168, 0.08); }
+
+.filterCount {
+  font-size: 10px;
+  color: var(--ws-text-quaternary, #45475a);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  white-space: nowrap;
+}
+
+/* ── Column header filter indicator ── */
+.thFilterIcon {
+  margin-left: 3px;
+  color: #89b4fa;
+  vertical-align: middle;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   v10: SEGMENTATION PANEL — group-by summary with bar chart
+   ══════════════════════════════════════════════════════════════════ */
+
+.segmentPanel {
+  border-bottom: 1px solid var(--ws-border-strong, #313244);
+  background: var(--ws-bg, #181825);
+  flex-shrink: 0;
+  max-height: 160px;
+  display: flex;
+  flex-direction: column;
+}
+
+.segmentHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  flex-shrink: 0;
+}
+
+.segmentTitle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ws-text-secondary, #a6adc8);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.segmentCount {
+  font-size: 9px;
+  color: var(--ws-text-quaternary, #45475a);
+}
+
+.segmentList {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 6px 6px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+.segmentList::-webkit-scrollbar { width: 3px; }
+.segmentList::-webkit-scrollbar-thumb { background: var(--ws-border-strong, #313244); border-radius: 2px; }
+
+.segmentItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s;
+}
+.segmentItem:hover { background: rgba(137, 180, 250, 0.05); }
+
+.segmentVal {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text, #cdd6f4);
+  min-width: 60px;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+}
+
+.segmentBar {
+  flex: 1;
+  height: 6px;
+  background: var(--ws-border-strong, #313244);
+  border-radius: 3px;
+  overflow: hidden;
+  min-width: 40px;
+}
+
+.segmentBarFill {
+  display: block;
+  height: 100%;
+  background: #89b4fa;
+  border-radius: 3px;
+  transition: width 0.2s ease;
+  min-width: 2px;
+}
+
+.segmentNum {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ws-text-secondary, #a6adc8);
+  min-width: 24px;
+  text-align: right;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+}
+
+.segmentPct {
+  font-size: 9px;
+  color: var(--ws-text-quaternary, #45475a);
+  min-width: 28px;
+  text-align: right;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   v11: INLINE EDITING & BULK UPDATE
+   ══════════════════════════════════════════════════════════════════ */
+
+/* ── Editable cell indicator ── */
+.cellEditable {
+  cursor: text;
+  position: relative;
+}
+.cellEditable:hover {
+  background: rgba(137, 180, 250, 0.04) !important;
+  outline: 1px dashed rgba(137, 180, 250, 0.2);
+  outline-offset: -1px;
+}
+
+/* ── Active editing cell ── */
+.cellEditing {
+  padding: 0 !important;
+}
+
+.cellInput {
+  width: 100%;
+  height: 100%;
+  padding: 4px 10px;
+  border: none;
+  outline: none;
+  background: rgba(137, 180, 250, 0.08);
+  color: var(--ws-text, #cdd6f4);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 11px;
+  box-shadow: inset 0 0 0 1.5px #89b4fa;
+}
+
+/* ── Saving indicator ── */
+.cellSaving {
+  opacity: 0.6;
+  position: relative;
+}
+
+.cellSavingIndicator {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.cellSpinner {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--ws-border-strong, #313244);
+  border-top-color: #89b4fa;
+  border-radius: 50%;
+  animation: tqSpin 0.6s linear infinite;
+}
+
+/* ── Column header edit indicator ── */
+.thEditIcon {
+  margin-left: 3px;
+  color: var(--ws-text-quaternary, #45475a);
+  vertical-align: middle;
+  opacity: 0.5;
+}
+
+/* ── Row checkbox ── */
+.rowCheckbox {
+  width: 12px;
+  height: 12px;
+  accent-color: #89b4fa;
+  cursor: pointer;
+  margin: 0;
+}
+
+/* ── Selected row highlight ── */
+.rowSelected td {
+  background: rgba(137, 180, 250, 0.06) !important;
+}
+
+/* ── Bulk edit bar ── */
+.bulkBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: rgba(137, 180, 250, 0.06);
+  border-bottom: 1px solid rgba(137, 180, 250, 0.15);
+  flex-shrink: 0;
+  min-height: 30px;
+}
+
+.bulkCount {
+  font-size: 11px;
+  font-weight: 600;
+  color: #89b4fa;
+  white-space: nowrap;
+}
+
+.bulkBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid rgba(137, 180, 250, 0.25);
+  border-radius: 4px;
+  background: rgba(137, 180, 250, 0.08);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  color: #89b4fa;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.bulkBtn:hover {
+  background: rgba(137, 180, 250, 0.15);
+  border-color: rgba(137, 180, 250, 0.4);
+}
+
+.bulkForm {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bulkInput {
+  padding: 3px 6px;
+  border: 1px solid rgba(137, 180, 250, 0.25);
+  border-radius: 3px;
+  background: var(--ws-bg, #181825);
+  color: var(--ws-text, #cdd6f4);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 10px;
+  width: 90px;
+  outline: none;
+}
+.bulkInput:focus { border-color: #89b4fa; }
+.bulkInput::placeholder { color: var(--ws-text-quaternary, #45475a); }
+
+.bulkEq {
+  color: var(--ws-text-quaternary, #45475a);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.bulkApply {
+  padding: 3px 10px;
+  border: none;
+  border-radius: 3px;
+  background: #a6e3a1;
+  color: #1e1e2e;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.bulkApply:hover { background: #94e2d5; }
+.bulkApply:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.bulkCancel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-quaternary, #45475a);
+  cursor: pointer;
+  border-radius: 3px;
+  font-size: 13px;
+}
+.bulkCancel:hover { background: rgba(243, 139, 168, 0.12); color: #f38ba8; }
+
+.bulkClear {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 10px;
+  color: var(--ws-text-quaternary, #45475a);
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+.bulkClear:hover { color: #f38ba8; background: rgba(243, 139, 168, 0.06); }

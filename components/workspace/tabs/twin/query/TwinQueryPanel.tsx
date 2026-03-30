@@ -31,8 +31,8 @@ import { InteractiveNvlWrapper } from '@neo4j-nvl/react';
 import type { default as NVLClass } from '@neo4j-nvl/base';
 import type { Node as NvlNode, Relationship as NvlRelationship } from '@neo4j-nvl/base';
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
-import TemplateLibrary from './templates/TemplateLibrary';
 import type { CategorizedTemplate, QueryTemplate } from './templates/TemplateLibrary';
+import CrossTypeJoinBuilder from './CrossTypeJoinBuilder';
 import css from './TwinQueryPanel.module.css';
 
 // ── Label colors (subset of Twin's PASTEL) ──
@@ -81,6 +81,34 @@ export interface CypherResult {
 
 type ResultView = 'graph' | 'table' | 'plan';
 
+// ── v10: Column filters & segmentation ──
+type FilterOp = 'eq' | 'neq' | 'gt' | 'lt' | 'gte' | 'lte' | 'contains' | 'notNull' | 'isNull';
+interface ColumnFilter { op: FilterOp; value: string; }
+
+const FILTER_OP_LABELS: Record<FilterOp, string> = {
+  eq: '=', neq: '≠', gt: '>', lt: '<', gte: '≥', lte: '≤',
+  contains: 'contains', notNull: 'not null', isNull: 'is null',
+};
+
+function matchesFilter(cellValue: any, filter: ColumnFilter): boolean {
+  if (filter.op === 'isNull') return cellValue == null;
+  if (filter.op === 'notNull') return cellValue != null;
+  if (cellValue == null) return false;
+  const str = typeof cellValue === 'object' ? JSON.stringify(cellValue) : String(cellValue);
+  const num = Number(str);
+  const filterNum = Number(filter.value);
+  switch (filter.op) {
+    case 'eq': return str === filter.value;
+    case 'neq': return str !== filter.value;
+    case 'contains': return str.toLowerCase().includes(filter.value.toLowerCase());
+    case 'gt': return !isNaN(num) && !isNaN(filterNum) && num > filterNum;
+    case 'lt': return !isNaN(num) && !isNaN(filterNum) && num < filterNum;
+    case 'gte': return !isNaN(num) && !isNaN(filterNum) && num >= filterNum;
+    case 'lte': return !isNaN(num) && !isNaN(filterNum) && num <= filterNum;
+    default: return true;
+  }
+}
+
 export interface TwinQueryPanelProps {
   /** Height in px — controlled by parent (TwinTab) via resize */
   height: number;
@@ -95,6 +123,12 @@ export interface TwinQueryPanelProps {
   selectedNodeName?: string | null;
   /** Dark mode flag */
   isDark: boolean;
+  /** Template overlay: controlled by parent (renders at Twin level) */
+  showTemplates?: boolean;
+  onToggleTemplates?: () => void;
+  onCloseTemplates?: () => void;
+  /** Ref that parent reads to get insertTemplate function */
+  insertTemplateRef?: React.MutableRefObject<((tmpl: QueryTemplate) => void) | null>;
 }
 
 // ── Templates are in ./templates/TemplateLibrary.tsx ──
@@ -370,12 +404,21 @@ export default function TwinQueryPanel({
   selectedNodeId,
   selectedNodeName,
   isDark,
+  showTemplates: showTemplatesProp,
+  onToggleTemplates,
+  onCloseTemplates,
+  insertTemplateRef,
 }: TwinQueryPanelProps) {
   const [query, setQuery] = useState(DEFAULT_QUERY);
   const [result, setResult] = useState<CypherResult | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [resultView, setResultView] = useState<ResultView>('table');
-  const [showTemplates, setShowTemplates] = useState(false);
+  // Templates: use parent-controlled state if provided, else local fallback
+  const [showTemplatesLocal, setShowTemplatesLocal] = useState(false);
+  const showTemplates = showTemplatesProp ?? showTemplatesLocal;
+  const toggleTemplates = onToggleTemplates ?? (() => setShowTemplatesLocal(p => !p));
+  const closeTemplates = onCloseTemplates ?? (() => setShowTemplatesLocal(false));
+  const [showJoinBuilder, setShowJoinBuilder] = useState(false);
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
 
   // v3: Query parameters — real Neo4j params instead of string replacement
@@ -394,6 +437,20 @@ export default function TwinQueryPanel({
   const [aiConfidence, setAiConfidence] = useState<'high' | 'medium' | 'low' | null>(null);
   const [lastNlQuestion, setLastNlQuestion] = useState<string | null>(null);
   const [fixAttempts, setFixAttempts] = useState(0);
+
+  // v10: Column filters & segmentation
+  const [columnFilters, setColumnFilters] = useState<Record<string, ColumnFilter>>({});
+  const [filterOpen, setFilterOpen] = useState<string | null>(null);
+  const [segmentBy, setSegmentBy] = useState<string | null>(null);
+
+  // v11: Inline editing & bulk update
+  const [editingCell, setEditingCell] = useState<{ rowIdx: number; col: string } | null>(null);
+  const [editValue, setEditValue] = useState('');
+  const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkProp, setBulkProp] = useState('');
+  const [bulkValue, setBulkValue] = useState('');
+  const [savingCells, setSavingCells] = useState<Set<string>>(new Set()); // "rowIdx:col"
 
   // v3: Schema meta for autocompletion
   const [schemaMeta, setSchemaMeta] = useState<SchemaMeta>({ labels: [], propertyKeys: [], relationshipTypes: [] });
@@ -425,6 +482,17 @@ export default function TwinQueryPanel({
     })();
     return () => { cancelled = true; };
   }, []);
+
+  // ── Close filter dropdown on outside click ──
+  useEffect(() => {
+    if (!filterOpen) return;
+    const handler = () => setFilterOpen(null);
+    // Use setTimeout to avoid closing immediately on the same click that opened it
+    const timer = setTimeout(() => {
+      document.addEventListener('mousedown', handler);
+    }, 0);
+    return () => { clearTimeout(timer); document.removeEventListener('mousedown', handler); };
+  }, [filterOpen]);
 
   // ── Close history on outside click ──
   useEffect(() => {
@@ -725,7 +793,7 @@ export default function TwinQueryPanel({
   const insertTemplate = useCallback((tmpl: QueryTemplate) => {
     const cypher = tmpl.cypher;
     setQuery(cypher);
-    setShowTemplates(false);
+    closeTemplates();
 
     // v3: Pre-fill params from template + selected node context
     const newParams: Record<string, string> = { ...(tmpl.params || {}) };
@@ -744,13 +812,23 @@ export default function TwinQueryPanel({
       editor.setValue(cypher);
       editor.focus();
     }
-  }, [selectedNodeId, selectedNodeName]);
+  }, [selectedNodeId, selectedNodeName, closeTemplates]);
+
+  // Expose insertTemplate to parent via ref
+  useEffect(() => {
+    if (insertTemplateRef) insertTemplateRef.current = insertTemplate;
+    return () => { if (insertTemplateRef) insertTemplateRef.current = null; };
+  }, [insertTemplate, insertTemplateRef]);
 
   // ── Resize handling ──
   const resizeStartY = useRef<number | null>(null);
+  const [isResizing, setIsResizing] = useState(false);
   const handleResizeStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     resizeStartY.current = e.clientY;
+    setIsResizing(true);
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
 
     const handleMove = (ev: MouseEvent) => {
       if (resizeStartY.current === null) return;
@@ -760,6 +838,9 @@ export default function TwinQueryPanel({
     };
     const handleUp = () => {
       resizeStartY.current = null;
+      setIsResizing(false);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
       document.removeEventListener('mousemove', handleMove);
       document.removeEventListener('mouseup', handleUp);
     };
@@ -772,10 +853,181 @@ export default function TwinQueryPanel({
     ? `${result.graphData.nodes.length} nodes, ${result.graphData.edges.length} edges`
     : null;
 
+  // v10: Filtered rows
+  const filteredRows = useMemo(() => {
+    if (!result || result.rows.length === 0) return [];
+    const filters = Object.entries(columnFilters);
+    if (filters.length === 0) return result.rows;
+    return result.rows.filter(row =>
+      filters.every(([col, f]) => matchesFilter(row[col], f))
+    );
+  }, [result, columnFilters]);
+
+  // v10: Segmentation data
+  const segmentData = useMemo(() => {
+    if (!segmentBy || !result) return null;
+    const counts = new Map<string, number>();
+    const rows = filteredRows.length > 0 || Object.keys(columnFilters).length > 0 ? filteredRows : result.rows;
+    for (const row of rows) {
+      const val = row[segmentBy];
+      const key = val == null ? '(null)' : (typeof val === 'object' ? JSON.stringify(val) : String(val));
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }, [segmentBy, result, filteredRows, columnFilters]);
+
+  // v10: Reset filters when query result changes
+  useEffect(() => {
+    setColumnFilters({});
+    setFilterOpen(null);
+    setSegmentBy(null);
+    setEditingCell(null);
+    setSelectedRows(new Set());
+    setBulkOpen(false);
+  }, [result]);
+
+  // v11: Detect if results are editable Object rows
+  // Editable when result has "id" column (Object UUID) — the row must contain
+  // an Object identifier to know what to update.
+  const isEditable = useMemo(() => {
+    if (!result || result.rows.length === 0) return false;
+    return result.columns.includes('id');
+  }, [result]);
+
+  // v11: System columns that cannot be edited inline
+  const SYSTEM_COLS = useMemo(() => new Set([
+    'id', 'objectTypeId', 'syncGen', 'lastSyncAt', 'userId',
+    'primaryKey', 'primary_key', 'source_refs', 'propertiesJson',
+    'embedding', 'embeddingAt', 'location',
+  ]), []);
+
+  const isColEditable = useCallback((col: string) => {
+    return isEditable && !SYSTEM_COLS.has(col);
+  }, [isEditable, SYSTEM_COLS]);
+
+  // v11: Save single cell edit
+  const handleCellSave = useCallback(async (rowIdx: number, col: string, newValue: string) => {
+    if (!result) return;
+    const row = filteredRows[rowIdx];
+    if (!row) return;
+    const objectId = row.id;
+    if (!objectId) return;
+
+    const cellKey = `${rowIdx}:${col}`;
+    setSavingCells(prev => new Set(prev).add(cellKey));
+
+    try {
+      const res = await fetch('/api/model/twin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update-properties',
+          objectId,
+          ...(col === 'name' ? { name: newValue } : { patch: { [col]: newValue || null } }),
+        }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        console.error('Cell save failed:', data.error);
+        return;
+      }
+
+      // Optimistic update in the result
+      setResult(prev => {
+        if (!prev) return prev;
+        const newRows = prev.rows.map((r, i) => {
+          // Find the actual row index in unfiltered results
+          if (r.id === objectId) {
+            return { ...r, [col]: newValue || null };
+          }
+          return r;
+        });
+        return { ...prev, rows: newRows };
+      });
+    } catch (err) {
+      console.error('Cell save error:', err);
+    } finally {
+      setSavingCells(prev => {
+        const next = new Set(prev);
+        next.delete(cellKey);
+        return next;
+      });
+      setEditingCell(null);
+    }
+  }, [result, filteredRows]);
+
+  // v11: Bulk update
+  const handleBulkUpdate = useCallback(async () => {
+    if (!result || selectedRows.size === 0 || !bulkProp.trim()) return;
+
+    const objectIds = [...selectedRows]
+      .map(i => filteredRows[i]?.id)
+      .filter(Boolean) as string[];
+
+    if (objectIds.length === 0) return;
+
+    setBulkOpen(false);
+    // Mark all selected as saving
+    const cellKeys = [...selectedRows].map(i => `${i}:${bulkProp}`);
+    setSavingCells(prev => {
+      const next = new Set(prev);
+      cellKeys.forEach(k => next.add(k));
+      return next;
+    });
+
+    try {
+      const res = await fetch('/api/model/twin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update-properties',
+          objectIds,
+          ...(bulkProp === 'name'
+            ? { name: bulkValue }
+            : { patch: { [bulkProp]: bulkValue || null } }),
+        }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        console.error('Bulk update failed:', data.error);
+        return;
+      }
+
+      // Optimistic update
+      const idSet = new Set(objectIds);
+      setResult(prev => {
+        if (!prev) return prev;
+        const newRows = prev.rows.map(r => {
+          if (idSet.has(r.id)) {
+            return { ...r, [bulkProp]: bulkValue || null };
+          }
+          return r;
+        });
+        return { ...prev, rows: newRows };
+      });
+
+      setSelectedRows(new Set());
+      setBulkProp('');
+      setBulkValue('');
+    } catch (err) {
+      console.error('Bulk update error:', err);
+    } finally {
+      setSavingCells(prev => {
+        const next = new Set(prev);
+        cellKeys.forEach(k => next.delete(k));
+        return next;
+      });
+    }
+  }, [result, selectedRows, filteredRows, bulkProp, bulkValue]);
+
   return (
     <div className={css.panel} style={{ height }}>
       {/* Resize handle */}
-      <div className={css.resizeHandle} onMouseDown={handleResizeStart} />
+      <div className={`${css.resizeHandle} ${isResizing ? css.resizeHandleActive : ''}`} onMouseDown={handleResizeStart}>
+        <div className={css.resizeGrip} />
+      </div>
 
       {/* Header */}
       <div className={css.header}>
@@ -813,13 +1065,26 @@ export default function TwinQueryPanel({
         {/* Templates */}
         <button
           className={`${css.templateBtn} ${showTemplates ? css.tabActive : ''}`}
-          onClick={() => setShowTemplates(p => !p)}
+          onClick={toggleTemplates}
         >
           <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
             <rect x="2" y="2" width="12" height="12" rx="2" />
             <path d="M5 6h6M5 8h4M5 10h5" />
           </svg>
           Templates
+        </button>
+
+        {/* Cross-type join */}
+        <button
+          className={`${css.templateBtn} ${showJoinBuilder ? css.tabActive : ''}`}
+          onClick={() => setShowJoinBuilder(p => !p)}
+          title="Cross-type join builder"
+        >
+          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <circle cx="4" cy="8" r="2.5" /><circle cx="12" cy="8" r="2.5" />
+            <path d="M6.5 8h3" />
+          </svg>
+          Join
         </button>
 
         {/* History */}
@@ -1187,43 +1452,358 @@ export default function TwinQueryPanel({
                 )}
 
                 {result && !result.error && result.rows.length > 0 && (
-                  <table className={css.table}>
-                    <thead>
-                      <tr>
-                        <th style={{ width: 32, textAlign: 'center', color: '#45475a' }}>#</th>
-                        {result.columns.map(col => <th key={col}>{col}</th>)}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {result.rows.map((row, i) => (
-                        <tr key={i}>
-                          <td style={{ textAlign: 'center', color: '#45475a' }}>{i + 1}</td>
+                  <>
+                    {/* v10: Filter & Segment bar */}
+                    <div className={css.filterBar}>
+                      <div className={css.filterBarLeft}>
+                        {/* Add filter button */}
+                        <div className={css.filterDropdownWrap}>
+                          <button
+                            className={css.filterAddBtn}
+                            onClick={() => setFilterOpen(filterOpen === '__add__' ? null : '__add__')}
+                          >
+                            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                              <polygon points="1,2 15,2 9,9 9,14 7,14 7,9" />
+                            </svg>
+                            Filter
+                          </button>
+                          {filterOpen === '__add__' && (
+                            <div className={css.filterDropdown}>
+                              <div className={css.filterDropdownTitle}>Filter by column</div>
+                              {result.columns.map(col => (
+                                <button
+                                  key={col}
+                                  className={css.filterDropdownItem}
+                                  onClick={() => {
+                                    setColumnFilters(prev => ({ ...prev, [col]: { op: 'contains', value: '' } }));
+                                    setFilterOpen(col);
+                                  }}
+                                  disabled={col in columnFilters}
+                                >
+                                  {col}
+                                  {col in columnFilters && <span className={css.filterDropdownCheck}>✓</span>}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Active filter chips */}
+                        {Object.entries(columnFilters).map(([col, f]) => (
+                          <div key={col} className={css.filterChip}>
+                            <span className={css.filterChipCol}>{col}</span>
+                            <select
+                              className={css.filterChipOp}
+                              value={f.op}
+                              onChange={e => setColumnFilters(prev => ({
+                                ...prev, [col]: { ...prev[col], op: e.target.value as FilterOp },
+                              }))}
+                            >
+                              {Object.entries(FILTER_OP_LABELS).map(([op, label]) => (
+                                <option key={op} value={op}>{label}</option>
+                              ))}
+                            </select>
+                            {f.op !== 'isNull' && f.op !== 'notNull' && (
+                              <input
+                                className={css.filterChipInput}
+                                value={f.value}
+                                onChange={e => setColumnFilters(prev => ({
+                                  ...prev, [col]: { ...prev[col], value: e.target.value },
+                                }))}
+                                placeholder="value..."
+                                autoFocus
+                                spellCheck={false}
+                              />
+                            )}
+                            <button
+                              className={css.filterChipRemove}
+                              onClick={() => setColumnFilters(prev => {
+                                const next = { ...prev };
+                                delete next[col];
+                                return next;
+                              })}
+                            >×</button>
+                          </div>
+                        ))}
+
+                        {Object.keys(columnFilters).length > 1 && (
+                          <button className={css.filterClearAll} onClick={() => setColumnFilters({})}>
+                            Clear all
+                          </button>
+                        )}
+                      </div>
+
+                      <div className={css.filterBarRight}>
+                        {/* Segment-by dropdown */}
+                        <div className={css.filterDropdownWrap}>
+                          <button
+                            className={`${css.filterAddBtn} ${segmentBy ? css.filterAddBtnActive : ''}`}
+                            onClick={() => setFilterOpen(filterOpen === '__seg__' ? null : '__seg__')}
+                          >
+                            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                              <rect x="2" y="2" width="5" height="5" rx="1" />
+                              <rect x="9" y="2" width="5" height="5" rx="1" />
+                              <rect x="2" y="9" width="5" height="5" rx="1" />
+                              <rect x="9" y="9" width="5" height="5" rx="1" />
+                            </svg>
+                            {segmentBy ? `Segment: ${segmentBy}` : 'Segment'}
+                          </button>
+                          {filterOpen === '__seg__' && (
+                            <div className={`${css.filterDropdown} ${css.filterDropdownRight}`}>
+                              <div className={css.filterDropdownTitle}>Group by column</div>
+                              {segmentBy && (
+                                <button className={css.filterDropdownItem} onClick={() => { setSegmentBy(null); setFilterOpen(null); }}>
+                                  <span style={{ color: '#f38ba8' }}>Clear segmentation</span>
+                                </button>
+                              )}
+                              {result.columns.map(col => (
+                                <button
+                                  key={col}
+                                  className={css.filterDropdownItem}
+                                  onClick={() => { setSegmentBy(col); setFilterOpen(null); }}
+                                >
+                                  {col}
+                                  {segmentBy === col && <span className={css.filterDropdownCheck}>✓</span>}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Row count */}
+                        <span className={css.filterCount}>
+                          {Object.keys(columnFilters).length > 0
+                            ? `${filteredRows.length} / ${result.rows.length}`
+                            : `${result.rows.length}`} rows
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* v10: Segmentation summary */}
+                    {segmentData && segmentData.length > 0 && (
+                      <div className={css.segmentPanel}>
+                        <div className={css.segmentHeader}>
+                          <span className={css.segmentTitle}>
+                            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                              <rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" />
+                              <rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" />
+                            </svg>
+                            {segmentBy}
+                          </span>
+                          <span className={css.segmentCount}>{segmentData.length} segments</span>
+                        </div>
+                        <div className={css.segmentList}>
+                          {segmentData.map(([val, count]) => {
+                            const pct = Math.round((count / (Object.keys(columnFilters).length > 0 ? filteredRows.length : result.rows.length)) * 100);
+                            return (
+                              <button
+                                key={val}
+                                className={css.segmentItem}
+                                onClick={() => {
+                                  if (segmentBy) {
+                                    setColumnFilters(prev => ({
+                                      ...prev,
+                                      [segmentBy]: { op: val === '(null)' ? 'isNull' : 'eq', value: val === '(null)' ? '' : val },
+                                    }));
+                                  }
+                                }}
+                                title={`Click to filter by ${segmentBy} = ${val}`}
+                              >
+                                <span className={css.segmentVal}>{val}</span>
+                                <span className={css.segmentBar}>
+                                  <span className={css.segmentBarFill} style={{ width: `${pct}%` }} />
+                                </span>
+                                <span className={css.segmentNum}>{count}</span>
+                                <span className={css.segmentPct}>{pct}%</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* v11: Bulk edit bar */}
+                    {isEditable && selectedRows.size > 0 && (
+                      <div className={css.bulkBar}>
+                        <span className={css.bulkCount}>{selectedRows.size} selected</span>
+                        {!bulkOpen ? (
+                          <button className={css.bulkBtn} onClick={() => setBulkOpen(true)}>
+                            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                              <path d="M11 1.5l3.5 3.5M3 13l-1 4 4-1L14 8l-3.5-3.5L3 13z" />
+                            </svg>
+                            Set property
+                          </button>
+                        ) : (
+                          <div className={css.bulkForm}>
+                            <input
+                              className={css.bulkInput}
+                              value={bulkProp}
+                              onChange={e => setBulkProp(e.target.value)}
+                              placeholder="property"
+                              spellCheck={false}
+                              autoFocus
+                            />
+                            <span className={css.bulkEq}>=</span>
+                            <input
+                              className={css.bulkInput}
+                              value={bulkValue}
+                              onChange={e => setBulkValue(e.target.value)}
+                              placeholder="value"
+                              spellCheck={false}
+                              onKeyDown={e => { if (e.key === 'Enter') handleBulkUpdate(); if (e.key === 'Escape') setBulkOpen(false); }}
+                            />
+                            <button className={css.bulkApply} onClick={handleBulkUpdate} disabled={!bulkProp.trim()}>
+                              Apply
+                            </button>
+                            <button className={css.bulkCancel} onClick={() => setBulkOpen(false)}>×</button>
+                          </div>
+                        )}
+                        <button
+                          className={css.bulkClear}
+                          onClick={() => setSelectedRows(new Set())}
+                        >
+                          Deselect
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Table */}
+                    <table className={css.table}>
+                      <thead>
+                        <tr>
+                          {/* v11: Select-all checkbox */}
+                          {isEditable && (
+                            <th style={{ width: 28, textAlign: 'center', padding: '0 4px' }}>
+                              <input
+                                type="checkbox"
+                                className={css.rowCheckbox}
+                                checked={selectedRows.size === filteredRows.length && filteredRows.length > 0}
+                                onChange={e => {
+                                  if (e.target.checked) {
+                                    setSelectedRows(new Set(filteredRows.map((_, i) => i)));
+                                  } else {
+                                    setSelectedRows(new Set());
+                                  }
+                                }}
+                              />
+                            </th>
+                          )}
+                          <th style={{ width: 32, textAlign: 'center', color: '#45475a' }}>#</th>
                           {result.columns.map(col => (
-                            <td key={col} title={row[col] != null ? String(row[col]) : ''}>
-                              {row[col] != null
-                                ? (typeof row[col] === 'object' ? JSON.stringify(row[col]) : String(row[col]))
-                                : <span style={{ color: '#45475a', fontStyle: 'italic' }}>NULL</span>
-                              }
-                            </td>
+                            <th key={col}>
+                              {col}
+                              {col in columnFilters && (
+                                <span className={css.thFilterIcon}>
+                                  <svg width="8" height="8" viewBox="0 0 16 16" fill="currentColor">
+                                    <polygon points="1,2 15,2 9,9 9,14 7,14 7,9" />
+                                  </svg>
+                                </span>
+                              )}
+                              {isColEditable(col) && (
+                                <span className={css.thEditIcon} title="Editable — double-click a cell">
+                                  <svg width="7" height="7" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                                    <path d="M11 1.5l3.5 3.5M3 13l-1 4 4-1L14 8l-3.5-3.5L3 13z" />
+                                  </svg>
+                                </span>
+                              )}
+                            </th>
                           ))}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {filteredRows.map((row, i) => (
+                          <tr key={i} className={selectedRows.has(i) ? css.rowSelected : undefined}>
+                            {/* v11: Row checkbox */}
+                            {isEditable && (
+                              <td style={{ textAlign: 'center', padding: '0 4px' }}>
+                                <input
+                                  type="checkbox"
+                                  className={css.rowCheckbox}
+                                  checked={selectedRows.has(i)}
+                                  onChange={e => {
+                                    setSelectedRows(prev => {
+                                      const next = new Set(prev);
+                                      if (e.target.checked) next.add(i); else next.delete(i);
+                                      return next;
+                                    });
+                                  }}
+                                />
+                              </td>
+                            )}
+                            <td style={{ textAlign: 'center', color: '#45475a' }}>{i + 1}</td>
+                            {result.columns.map(col => {
+                              const cellKey = `${i}:${col}`;
+                              const isSaving = savingCells.has(cellKey);
+                              const isEditing = editingCell?.rowIdx === i && editingCell?.col === col;
+                              const editable = isColEditable(col);
+
+                              if (isEditing) {
+                                return (
+                                  <td key={col} className={css.cellEditing}>
+                                    <input
+                                      className={css.cellInput}
+                                      value={editValue}
+                                      onChange={e => setEditValue(e.target.value)}
+                                      onKeyDown={e => {
+                                        if (e.key === 'Enter') handleCellSave(i, col, editValue);
+                                        if (e.key === 'Escape') setEditingCell(null);
+                                      }}
+                                      onBlur={() => handleCellSave(i, col, editValue)}
+                                      autoFocus
+                                      spellCheck={false}
+                                    />
+                                  </td>
+                                );
+                              }
+
+                              return (
+                                <td
+                                  key={col}
+                                  title={row[col] != null ? String(row[col]) : ''}
+                                  className={`${editable ? css.cellEditable : ''} ${isSaving ? css.cellSaving : ''}`}
+                                  onDoubleClick={editable ? () => {
+                                    setEditingCell({ rowIdx: i, col });
+                                    setEditValue(row[col] != null ? String(row[col]) : '');
+                                  } : undefined}
+                                >
+                                  {isSaving ? (
+                                    <span className={css.cellSavingIndicator}>
+                                      <span className={css.cellSpinner} />
+                                    </span>
+                                  ) : null}
+                                  {row[col] != null
+                                    ? (typeof row[col] === 'object' ? JSON.stringify(row[col]) : String(row[col]))
+                                    : <span style={{ color: '#45475a', fontStyle: 'italic' }}>NULL</span>
+                                  }
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {Object.keys(columnFilters).length > 0 && filteredRows.length === 0 && (
+                      <div className={css.success}>No rows match the current filters.</div>
+                    )}
+                  </>
                 )}
               </>
             )}
           </div>
         </div>
       </div>
-      {/* Template Library overlay */}
-      {showTemplates && (
-        <TemplateLibrary
-          onSelect={(tmpl) => {
-            insertTemplate(tmpl);
-            setShowTemplates(false);
+      {/* Cross-Type Join Builder overlay */}
+      {showJoinBuilder && (
+        <CrossTypeJoinBuilder
+          onGenerate={(cypher, params) => {
+            setQuery(cypher);
+            editorRef.current?.setValue(cypher);
+            setQueryParams(params);
+            setShowParams(true);
+            setShowJoinBuilder(false);
+            editorRef.current?.focus();
           }}
-          onClose={() => setShowTemplates(false)}
+          onClose={() => setShowJoinBuilder(false)}
         />
       )}
     </div>

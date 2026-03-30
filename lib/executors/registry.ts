@@ -75,6 +75,7 @@ import { postgresExecutor } from './services/postgres.executor';
 import { oracleSqlExecutor } from './services/oracleSql.executor';
 import { redisExecutor } from './services/redis.executor';
 import { supabaseExecutor } from './services/supabase.executor';
+import { mongodbExecutor } from './services/mongodb.executor';
 
 // Email / Marketing
 import { mailchimpExecutor } from './services/mailchimp.executor';
@@ -85,6 +86,12 @@ import { kafkaExecutor } from './services/kafka.executor';
 // Developer Tools
 import { npmExecutor } from './services/npm.executor';
 import { n8nExecutor } from './services/n8n.executor';
+
+// Payments
+import { stripeExecutor } from './services/stripe.executor';
+
+// Security / Analytics
+import { cortexExecutor } from './services/cortex.executor';
 
 // Core / Generic
 import { httpRequestExecutor } from './services/httpRequest.executor';
@@ -220,6 +227,8 @@ const executorMap = new Map<string, ServiceExecutor>([
   ['oraclesql', oracleSqlExecutor],
   ['redis', redisExecutor],
   ['supabase', supabaseExecutor],
+  ['mongodb', mongodbExecutor],
+  ['mongo', mongodbExecutor],                                 // alias
 
   // ═══════════════════════════════════════════════════════════════════════════
   // EMAIL / MARKETING
@@ -238,6 +247,16 @@ const executorMap = new Map<string, ServiceExecutor>([
   // ═══════════════════════════════════════════════════════════════════════════
   ['npm', npmExecutor],
   ['n8n', n8nExecutor],
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // PAYMENTS
+  // ═══════════════════════════════════════════════════════════════════════════
+  ['stripe', stripeExecutor],
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // SECURITY / ANALYTICS
+  // ═══════════════════════════════════════════════════════════════════════════
+  ['cortex', cortexExecutor],
 
   // ═══════════════════════════════════════════════════════════════════════════
   // CORE / GENERIC

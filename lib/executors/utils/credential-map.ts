@@ -425,6 +425,12 @@ hubspottrigger: {
     alternativeTypes: ['awsAssumeRole'],
   },
 
+  // ── Cortex ── (registry: CortexApi)
+  cortex: {
+    serviceType: 'cortex',
+    credentialType: 'cortexApi',
+  },
+
   // ── NPM ── (registry: NpmApi)
   npm: {
     serviceType: 'npm',

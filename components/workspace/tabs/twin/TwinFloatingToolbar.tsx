@@ -18,7 +18,7 @@ interface Props {
   showQuery: boolean;
   onToggleKnowledge: () => void;
   onToggleSidebar: () => void;
-  onAddNodes: () => void;
+  onAddNodes?: () => void;
   sidebarOpen: boolean;
   hasSelection?: boolean;
   onUnpinAll?: () => void;
@@ -196,16 +196,18 @@ export default function TwinFloatingToolbar({
         </svg>
       </button>
 
-      <div className={styles.floatingToolbarDivider} />
-
-      {/* Add Nodes — opens full-screen graph browser */}
-      <button className={styles.floatingToolbarBtn} onClick={onAddNodes} style={{ color: '#2d72d2', fontWeight: 600 }}>
-        <svg className={styles.floatingToolbarBtnIcon} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.8">
-          <circle cx="9" cy="9" r="7" />
-          <path d="M9 6v6M6 9h6" />
-        </svg>
-        Add Nodes
-      </button>
+      {onAddNodes && (
+        <>
+          <div className={styles.floatingToolbarDivider} />
+          <button className={styles.floatingToolbarBtn} onClick={onAddNodes} style={{ color: '#2d72d2', fontWeight: 600 }}>
+            <svg className={styles.floatingToolbarBtnIcon} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.8">
+              <circle cx="9" cy="9" r="7" />
+              <path d="M9 6v6M6 9h6" />
+            </svg>
+            Add Nodes
+          </button>
+        </>
+      )}
     </div>
   );
 }

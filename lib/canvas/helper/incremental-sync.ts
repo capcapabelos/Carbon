@@ -64,24 +64,54 @@ export async function incrementalObjectUpsert(
   if (!neo4jAvailable() || objectIds.length === 0) return 0;
 
   try {
-    // Read the objects from Supabase
-    const { data: objects, error } = await supabaseAdmin
-      .from('objects')
+    // Read from objects_resolved to get merged dataset_row.data + property_overrides
+    let objects: any[] | null = null;
+    let error: any = null;
+    const resolved = await supabaseAdmin
+      .from('objects_resolved')
       .select('id, name, object_type_id, primary_key, properties, source_refs, confidence')
       .in('id', objectIds)
       .eq('user_id', userId)
       .eq('status', 'active');
+    if (resolved.error || !resolved.data?.length) {
+      // Fallback to raw objects table
+      const raw = await supabaseAdmin
+        .from('objects')
+        .select('id, name, object_type_id, primary_key, properties, source_refs, confidence')
+        .in('id', objectIds)
+        .eq('user_id', userId)
+        .eq('status', 'active');
+      objects = raw.data;
+      error = raw.error;
+    } else {
+      objects = resolved.data;
+    }
 
     if (error || !objects || objects.length === 0) return 0;
 
-    const batch = objects.map(row => ({
-      id: row.id,
-      objectTypeId: row.object_type_id,
-      name: row.name || 'Unnamed',
-      primaryKey: row.primary_key || '',
-      propertiesJson: safeJsonString(row.properties),
-      confidence: typeof row.confidence === 'number' ? row.confidence : 1.0,
-    }));
+    const batch = objects.map(row => {
+      // Flatten properties into Neo4j-safe scalar map
+      const flatProps: Record<string, any> = {};
+      if (row.properties && typeof row.properties === 'object') {
+        for (const [key, val] of Object.entries(row.properties)) {
+          if (val == null) continue;
+          if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+            flatProps[key] = val;
+          } else {
+            flatProps[key] = JSON.stringify(val);
+          }
+        }
+      }
+      return {
+        id: row.id,
+        objectTypeId: row.object_type_id,
+        name: row.name || 'Unnamed',
+        primaryKey: row.primary_key || '',
+        propertiesJson: safeJsonString(row.properties),
+        flatProps,
+        confidence: typeof row.confidence === 'number' ? row.confidence : 1.0,
+      };
+    });
 
     const session = getNeo4jSession('WRITE');
     try {
@@ -96,6 +126,7 @@ export async function incrementalObjectUpsert(
              o.propertiesJson = item.propertiesJson,
              o.confidence = item.confidence,
              o.lastSyncAt = datetime()
+         SET o += item.flatProps
          WITH o, item
          MATCH (ot:ObjectType {id: item.objectTypeId, userId: $userId})
          MERGE (o)-[:INSTANCE_OF]->(ot)`,
