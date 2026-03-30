@@ -368,28 +368,10 @@ export async function downloadTwinGraph(
 
     const { _neoId, ...clientProps } = cleanProps;
 
-    // v4.0: Object nodes — parse propertiesJson into real properties,
-    // remove internal Neo4j metadata that users don't need to see
+    // v4.1: Object nodes — properties are already flat on the node,
+    // just remove internal Neo4j metadata that users don't need to see
     if (isInstance) {
-      // Parse the real object properties from the JSON string
-      if (clientProps.propertiesJson) {
-        try {
-          const realProps = typeof clientProps.propertiesJson === 'string'
-            ? JSON.parse(clientProps.propertiesJson)
-            : clientProps.propertiesJson;
-          if (realProps && typeof realProps === 'object') {
-            // Merge real properties into the node, prefixed for clarity
-            for (const [k, v] of Object.entries(realProps)) {
-              if (v !== null && v !== undefined && v !== '') {
-                clientProps[k] = v;
-              }
-            }
-          }
-        } catch { /* malformed JSON — skip */ }
-      }
-      // Remove internal graph metadata — users want to see their data, not ours
-      // Keep objectTypeId — needed by the frontend to inherit ObjectType color
-      delete clientProps.propertiesJson;
+      delete clientProps.propertiesJson; // legacy — no longer written
       delete clientProps.syncGen;
       delete clientProps.userId;
       delete clientProps.lastSyncAt;

@@ -111,7 +111,9 @@ export default function TwinDetailPanel({ nodeId, dataMap, onClose, labelStyles 
   const properties = neoProps || raw.properties;
 
   // Classify
+  const isInstance = label === 'Object';
   const IDENTITY_KEYS = new Set(['name', 'pluralName', 'description', 'icon', 'color', 'primaryKeyColumn', 'titleColumn', 'status']);
+  const INSTANCE_SYSTEM_KEYS = new Set(['id', 'objectTypeId', 'primaryKey', 'confidence', 'location']);
   const identity: [string, any][] = [];
   const schema: [string, any][] = [];
   const linkDefs: [string, any][] = [];
@@ -122,6 +124,7 @@ export default function TwinDetailPanel({ nodeId, dataMap, onClose, labelStyles 
     if (k.startsWith('prop_')) schema.push([k.slice(5), v]);
     else if (k.startsWith('link_')) linkDefs.push([k.slice(5), v]);
     else if (IDENTITY_KEYS.has(k)) identity.push([k, v]);
+    else if (isInstance && !INSTANCE_SYSTEM_KEYS.has(k)) schema.push([k, v]);
     else system.push([k, v]);
   }
 
