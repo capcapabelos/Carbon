@@ -82,8 +82,8 @@ export const TEMPLATES: CategorizedTemplate[] = [
     params: { lat: '40.4168', lng: '-3.7038', radiusM: '50000' } },
   { category: 'spatial', name: 'Geo distribution', description: 'Count geo-located objects per type',
     cypher: `MATCH (o:Object)-[:INSTANCE_OF]->(t:ObjectType)\nWHERE o.location IS NOT NULL\nRETURN t.name AS type, count(o) AS geoCount\nORDER BY geoCount DESC` },
-  { category: 'spatial', name: 'Distance between objects', description: 'Distance between two named objects',
-    cypher: `MATCH (a:Object {name: $nameA}), (b:Object {name: $nameB})\nWHERE a.location IS NOT NULL AND b.location IS NOT NULL\nRETURN a.name, b.name,\n       round(point.distance(a.location, b.location)) AS meters`,
+  { category: 'spatial', name: 'Distance between objects', description: 'Distance between two named objects (partial name match)',
+    cypher: `MATCH (a:Object), (b:Object)\nWHERE toLower(a.name) CONTAINS toLower($nameA)\n  AND toLower(b.name) CONTAINS toLower($nameB)\n  AND a.location IS NOT NULL AND b.location IS NOT NULL\nRETURN a.name, b.name,\n       round(point.distance(a.location, b.location)) AS meters`,
     params: { nameA: '', nameB: '' } },
 
   // ═══ SEMANTIC ═══
@@ -93,12 +93,12 @@ export const TEMPLATES: CategorizedTemplate[] = [
   { category: 'semantic', name: 'Similar types', description: 'Types connected by SIMILAR_TO',
     cypher: `MATCH (a:ObjectType)-[r:SIMILAR_TO]->(b:ObjectType)\nRETURN a.name AS from, b.name AS to,\n       r.similarity AS sim\nORDER BY r.similarity DESC` },
   { category: 'semantic', name: 'Text similarity', description: 'Compare two names via Levenshtein (APOC)',
-    cypher: `MATCH (a:Object {name: $nameA}), (b:Object {name: $nameB})\nRETURN a.name, b.name,\n       apoc.text.levenshteinSimilarity(a.name, b.name) AS sim`,
+    cypher: `MATCH (a:Object), (b:Object)\nWHERE toLower(a.name) CONTAINS toLower($nameA)\n  AND toLower(b.name) CONTAINS toLower($nameB)\nRETURN a.name, b.name,\n       apoc.text.levenshteinSimilarity(a.name, b.name) AS sim`,
     params: { nameA: '', nameB: '' } },
 
   // ═══ TOPOLOGY ═══
   { category: 'topology', name: 'Shortest path', description: 'Shortest path between two nodes',
-    cypher: `MATCH path = shortestPath(\n  (a {name: $nameA})-[*]-(b {name: $nameB})\n)\nRETURN path`,
+    cypher: `MATCH (a), (b)\nWHERE toLower(a.name) CONTAINS toLower($nameA)\n  AND toLower(b.name) CONTAINS toLower($nameB)\nWITH a, b LIMIT 1\nMATCH path = shortestPath((a)-[*]-(b))\nRETURN path`,
     params: { nameA: '', nameB: '' } },
   { category: 'topology', name: 'Cross-type links', description: 'Link distribution between types',
     cypher: `MATCH (a:Object)-[:LINKED_TO]->(b:Object)\nMATCH (a)-[:INSTANCE_OF]->(ta:ObjectType)\nMATCH (b)-[:INSTANCE_OF]->(tb:ObjectType)\nRETURN ta.name AS source, tb.name AS target,\n       count(*) AS links\nORDER BY links DESC` },
