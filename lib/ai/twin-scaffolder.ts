@@ -2658,8 +2658,7 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
           const commLabel = meta.communityId;
           const comm = communities.find(c => c.label === commLabel);
           if (comm) {
-            const commChart = buildCommunityHealthChart(comm, types);
-            if (commChart) sections.push(chartSection('chart-community', 'Member Health', commChart));
+            // (buildCommunityHealthChart deprecated)
 
             // ── v2.0: heatmap of community quality dimensions ──
             const chm = buildCommunityHeatmap(comm, types);
