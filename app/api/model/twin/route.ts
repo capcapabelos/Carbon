@@ -1532,7 +1532,9 @@ export async function POST(req: NextRequest) {
             setTimeout(() => reject(new Error('Query timeout exceeded')), QUERY_TIMEOUT_MS),
           );
 
-          const queryPromise = tx.run(safeCypher, { ...userParams, userId }).then(async (result) => {
+          const finalParams = { ...userParams, userId };
+          console.log('[cypher-query] DEBUG', { safeCypher, params: finalParams });
+          const queryPromise = tx.run(safeCypher, finalParams).then(async (result) => {
             await tx.commit();
             return result;
           });
