@@ -1,9 +1,9 @@
 'use client';
 
-import { SignIn } from '@clerk/nextjs';
+import { SignUp } from '@clerk/nextjs';
 import Image from 'next/image';
 
-export default function SignInPage() {
+export default function SignUpPage() {
   return (
     <div
       style={{
@@ -45,7 +45,7 @@ export default function SignInPage() {
 
       {/* Clerk SignIn widget */}
       <div style={{ position: 'relative', zIndex: 1 }}>
-        <SignIn
+        <SignUp
           redirectUrl="/dashboard"
           appearance={{
             elements: {

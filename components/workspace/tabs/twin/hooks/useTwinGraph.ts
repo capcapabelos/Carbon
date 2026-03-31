@@ -25,7 +25,7 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type { Node as NvlNode, Relationship as NvlRelationship } from '@neo4j-nvl/base';
 import type { TwinViewConfig } from './useTwinViewConfig';
-import { resolveColor, isCamoColor, getCamoOverlaySvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { getCamoOverlaySvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 // ── Types ──
 
@@ -156,7 +156,21 @@ export function useTwinGraph(o: {
   );
 
   const [labelStyles, setLS] = useState<Map<string, NodeLabelStyle>>(
-    () => new Map(Object.entries(initialConfig?.labelStyles ?? {}))
+    () => {
+      const m = new Map<string, NodeLabelStyle>(Object.entries(initialConfig?.labelStyles ?? {}));
+      // Strip stale per-ObjectType color/pattern overrides on load — DB is source of truth.
+      // Size is preserved. User can re-override color/pattern during the session via the style editor.
+      for (const [key, style] of m) {
+        if (key.startsWith('ot:')) {
+          if (style.size && style.size !== NODE_SIZE) {
+            m.set(key, { color: '', size: style.size }); // keep custom size, clear color/pattern/icon
+          } else {
+            m.delete(key); // no custom size either — remove entirely
+          }
+        }
+      }
+      return m;
+    }
   );
   const [relStyles, setRS] = useState<Map<string, RelTypeStyle>>(
     () => new Map(Object.entries(initialConfig?.relTypeStyles ?? {}))
@@ -321,12 +335,23 @@ export function useTwinGraph(o: {
   // ── NVL output ──
   const defEdge = isDark ? EDGE_DARK : EDGE_LIGHT;
 
-  // Build ObjectType color lookup: objectTypeId → color
+  // Build ObjectType color lookup: objectTypeId → resolved hex color (always valid CSS)
   const typeColorMap = useMemo(() => {
     const m = new Map<string, string>();
     for (const n of rawN) {
       if (n.label === 'ObjectType' && n.properties?.color && n.properties?.id) {
         m.set(n.properties.id, n.properties.color);
+      }
+    }
+    return m;
+  }, [rawN]);
+
+  // Build ObjectType camo pattern lookup: objectTypeId → "camo:Name" (only if camo)
+  const typeCamoMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const n of rawN) {
+      if (n.label === 'ObjectType' && n.properties?.colorPattern && n.properties?.id) {
+        m.set(n.properties.id, n.properties.colorPattern);
       }
     }
     return m;
@@ -340,36 +365,42 @@ export function useTwinGraph(o: {
         : n.label === 'Object' ? n.properties?.objectTypeId
         : null;
       const perTypeStyle = otId ? labelStyles.get(`ot:${otId}`) : undefined;
-      // ObjectTypes use their own color; Objects inherit from their parent ObjectType
-      // DB color (Model Manager) is the source of truth — always wins over saved twin styles
-      const rawColor = n.label === 'ObjectType' && n.properties?.color
+      // DB color — already resolved to hex by downloadTwinGraph (camo:Navy → #0d2147)
+      const nodeColor = n.label === 'ObjectType' && n.properties?.color
         ? n.properties.color
         : n.label === 'Object' && n.properties?.objectTypeId
           ? typeColorMap.get(n.properties.objectTypeId)
           : null;
-      const propCamo = rawColor && isCamoColor(rawColor) ? getCamoOverlaySvg(rawColor) : undefined;
-      const nodeColor = rawColor ? resolveColor(rawColor) : null;
-      // Effective style: per-type > per-label > defaults (for size/icon/pattern only)
-      const effectiveStyle = perTypeStyle || s;
-      // Overlay priority: DB camo > per-type pattern > label icon
-      // Always set both icon & overlayIcon explicitly so NVL clears stale cached values
-      const overlay = propCamo
-        ? { overlayIcon: { url: propCamo, position: [0, 0], size: 1 }, icon: undefined }
-        : effectiveStyle?.icon && effectiveStyle.pattern
-          ? { overlayIcon: { url: effectiveStyle.icon, position: [0, 0], size: 1 }, icon: undefined }
-          : effectiveStyle?.icon
-            ? { icon: effectiveStyle.icon, overlayIcon: undefined }
-            : { icon: undefined, overlayIcon: undefined };
+      // Camo overlay — derived from colorPattern field (set by downloadTwinGraph for camo colors)
+      const camoKey = n.properties?.colorPattern
+        || (n.label === 'Object' && otId ? typeCamoMap.get(otId) : undefined);
+      const propCamo = camoKey ? getCamoOverlaySvg(camoKey) : undefined;
+      // Overlay: only let perTypeStyle control overlay if user explicitly set icon/pattern.
+      // A style with just color/size (from init cleanup) should NOT suppress DB camo.
+      const hasVisualOverride = perTypeStyle && (perTypeStyle.icon !== undefined || perTypeStyle.pattern !== undefined);
+      const overlay = hasVisualOverride
+        ? (perTypeStyle!.pattern && perTypeStyle!.icon
+            ? { overlayIcon: { url: perTypeStyle!.icon, position: [0, 0], size: 1 }, icon: undefined }
+            : perTypeStyle!.icon
+              ? { icon: perTypeStyle!.icon, overlayIcon: undefined }
+              : { icon: undefined, overlayIcon: undefined })
+        : propCamo
+          ? { overlayIcon: { url: propCamo, position: [0, 0], size: 1 }, icon: undefined }
+          : s?.icon && s.pattern
+            ? { overlayIcon: { url: s.icon, position: [0, 0], size: 1 }, icon: undefined }
+            : s?.icon
+              ? { icon: s.icon, overlayIcon: undefined }
+              : { icon: undefined, overlayIcon: undefined };
       return {
         id: n.nodeId,
         caption: n.displayName,
-        color: nodeColor || perTypeStyle?.color || s?.color || getDefaultLabelColor(n.label),
+        color: perTypeStyle?.color || nodeColor || s?.color || getDefaultLabelColor(n.label),
         size: perTypeStyle?.size || s?.size || NODE_SIZE,
         pinned: false,
         ...overlay,
       } as NvlNode;
     });
-  }, [rawN, filtIds, labelStyles, typeColorMap]);
+  }, [rawN, filtIds, labelStyles, typeColorMap, typeCamoMap]);
 
   const edgeColor = useCallback((e: TwinGraphEdge) => {
     const custom = relStyles.get(e.relType)?.color;
@@ -567,6 +598,6 @@ export function useTwinGraph(o: {
     isShowAll,
     neighborCount, isExpandable, isCollapsible, showCaptions, setShowCaptions,
     labelStyles, setLabelStyle, relStyles, setRelStyle,
-    typeColorMap,
+    typeColorMap, typeCamoMap,
   };
 }

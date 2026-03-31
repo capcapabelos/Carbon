@@ -31,7 +31,7 @@ import type { TwinGraphNode, TwinGraphEdge, NodeLabelStyle, RelTypeStyle } from 
 import { useTwinViewConfig, type TwinViewConfig } from './hooks/useTwinViewConfig';
 import TwinNodeMenu, { type TwinMenuPosition } from './TwinNodeMenu';
 import { NodeStyleEditor, RelStyleEditor } from './TwinStyleEditor';
-import { isCamoColor, getCamoOverlaySvg, resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { getCamoOverlaySvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import TwinOnboarding from './project/TwinOnboarding';
 import TwinKnowledgeView from './folders/TwinKnowledgeView';
 import TwinQueryPanel from './query/TwinQueryPanel';
@@ -167,7 +167,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
     expandedForConfig, isCollapsedForConfig, isShowAll,  // v8.1: + isCollapsedForConfig
     neighborCount, isExpandable, isCollapsible, showCaptions, setShowCaptions,
     labelStyles, setLabelStyle, relStyles, setRelStyle,
-    typeColorMap,
+    typeColorMap, typeCamoMap,
   } = graph;
 
   const [selected, setSelected] = useState<string | null>(null);
@@ -523,7 +523,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           <StyledSidebar
             visibleNodes={visibleNodes} relTypeCounts={meta.relTypeCounts}
             filters={filters} onToggleFilter={toggleFilter} onClearFilters={clearFilters}
-            relStyles={relStyles} labelStyles={labelStyles} typeColorMap={typeColorMap} dataMap={dataMap}
+            relStyles={relStyles} labelStyles={labelStyles} typeColorMap={typeColorMap} typeCamoMap={typeCamoMap} dataMap={dataMap}
             onOpenNodeEditor={(l, r) => { setRelEditor(null); setNodeEditor({ label: l, rect: r }); }}
             onOpenRelEditor={(rt, r) => { setNodeEditor(null); setRelEditor({ relType: rt, rect: r }); }}
           />
@@ -605,37 +605,40 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 // SIDEBAR (unchanged)
 // ════════════════════════════════════════════════════════════════
 
-function StyledSidebar({ visibleNodes, relTypeCounts, filters, onToggleFilter, onClearFilters, relStyles, labelStyles, typeColorMap, dataMap, onOpenNodeEditor, onOpenRelEditor }: {
+function StyledSidebar({ visibleNodes, relTypeCounts, filters, onToggleFilter, onClearFilters, relStyles, labelStyles, typeColorMap, typeCamoMap, dataMap, onOpenNodeEditor, onOpenRelEditor }: {
   visibleNodes: NvlNode[]; relTypeCounts: Record<string, number>;
   filters: Set<string>; onToggleFilter: (l: string) => void; onClearFilters: () => void;
   relStyles: Map<string, RelTypeStyle>;
   labelStyles: Map<string, NodeLabelStyle>;
   typeColorMap: Map<string, string>;
+  typeCamoMap: Map<string, string>;
   dataMap: Map<string, TwinGraphNode>;
   onOpenNodeEditor: (l: string, r: DOMRect) => void; onOpenRelEditor: (rt: string, r: DOMRect) => void;
 }) {
   const [tab, setTab] = useState<'nodes' | 'rels'>('nodes');
   const sortedR = useMemo(() => Object.entries(relTypeCounts).sort(([, a], [, b]) => b - a), [relTypeCounts]);
 
-  // Build dot style: DB camo always wins (same priority as node rendering)
+  // Build dot style: same priority as node rendering.
+  // If user set a per-type style → their choice wins. Otherwise DB wins.
   const dotStyle = useCallback((key: string, fallbackColor: string): React.CSSProperties => {
-    // DB camo takes priority — Model Manager is source of truth
+    const s = labelStyles.get(key);
+    // Per-type style exists → user made an explicit choice in the twin editor
+    if (s) {
+      if (s.pattern && s.icon) {
+        return { backgroundImage: `url("${s.icon}")`, backgroundSize: 'cover', backgroundColor: s.color || fallbackColor };
+      }
+      return { backgroundColor: s.color || fallbackColor };
+    }
+    // No user override → DB camo applies if present
     if (key.startsWith('ot:')) {
-      const otId = key.slice(3);
-      const rawColor = typeColorMap.get(otId);
-      if (rawColor && isCamoColor(rawColor)) {
-        const svg = getCamoOverlaySvg(rawColor);
-        if (svg) return { backgroundImage: `url("${svg}")`, backgroundSize: 'cover', backgroundColor: resolveColor(rawColor) };
+      const camoKey = typeCamoMap.get(key.slice(3));
+      if (camoKey) {
+        const svg = getCamoOverlaySvg(camoKey);
+        if (svg) return { backgroundImage: `url("${svg}")`, backgroundSize: 'cover', backgroundColor: fallbackColor };
       }
     }
-    // Per-type style override (from twin style editor)
-    const s = labelStyles.get(key);
-    if (s?.pattern && s.icon) {
-      return { backgroundImage: `url("${s.icon}")`, backgroundSize: 'cover', backgroundColor: s.color || fallbackColor };
-    }
-    if (s) return { backgroundColor: s.color || fallbackColor };
     return { backgroundColor: fallbackColor };
-  }, [labelStyles, typeColorMap]);
+  }, [labelStyles, typeCamoMap]);
 
   // v9.3: Count from VISIBLE nodes only — sidebar reflects exactly what's on canvas.
   // Color is read directly from the NvlNode (already resolved by useTwinGraph),

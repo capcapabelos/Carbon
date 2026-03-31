@@ -167,6 +167,21 @@ function serializeProperties(props: Record<string, any>): Record<string, any> {
   return out;
 }
 
+// ── Camo color resolution ──
+// "camo:Name" → resolved hex base + colorPattern field for overlay rendering.
+// This ensures every consumer receives a valid CSS hex color.
+const CAMO_BASES: Record<string, string> = {
+  'camo:Navy': '#0d2147', 'camo:Ocean': '#0c2d48', 'camo:Arctic': '#142840',
+  'camo:Forest': '#1a2e1a', 'camo:Desert': '#3d2e1a', 'camo:Shadow': '#12121e',
+};
+
+function resolveCamoColor(props: Record<string, any>): void {
+  if (typeof props.color === 'string' && props.color.startsWith('camo:')) {
+    props.colorPattern = props.color; // preserve original for overlay rendering
+    props.color = CAMO_BASES[props.color] || props.color;
+  }
+}
+
 // ============================================================================
 // NODE ID + DISPLAY NAME — v4.0: Extended for :Object
 // ============================================================================
@@ -367,6 +382,9 @@ export async function downloadTwinGraph(
     const displayName = generateDisplayName(raw.labels, cleanProps);
 
     const { _neoId, ...clientProps } = cleanProps;
+
+    // Resolve "camo:Name" → hex base so all consumers get valid CSS colors
+    resolveCamoColor(clientProps);
 
     // v4.1: Object nodes — properties are already flat on the node,
     // just remove internal Neo4j metadata that users don't need to see

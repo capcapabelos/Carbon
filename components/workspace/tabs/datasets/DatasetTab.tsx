@@ -9,21 +9,24 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import {
-  Search, Filter, Plus, ChevronDown, ChevronRight,
+  Search, Filter, Plus, ChevronRight,
   Table2, Code2, FileJson, Columns3, X, ArrowUpDown,
   ArrowUp, ArrowDown, Eye, EyeOff,
   Copy, Trash2, RefreshCw, Database, ChevronLeft,
-  Hash, Type, Calendar, ToggleLeft, List, Link2,
-  Braces, Clock, Layers, Play, Square,
+  Play, Square,
   Check, Loader2, PanelRightClose, AlertCircle,
   ChevronsUpDown,
 } from 'lucide-react';
+import { renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { getTypeMeta, normalizeDbType } from '@/lib/types/base-types';
 import type { OnMount } from '@monaco-editor/react';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { useUser } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
+import CreateDatasetModal from './CreateDatasetModal';
+import ImportDropZone from './ImportDropZone';
 import s from './datasets.module.css';
 
 const MonacoEditor_ = dynamic(() => import('@monaco-editor/react'), { ssr: false });
@@ -66,47 +69,22 @@ interface DatasetRow {
 // TYPE CONFIG
 // ============================================================================
 
-const TYPE_CFG: Record<string, { icon: any; color: string }> = {
-  string:   { icon: Type,       color: '#22c55e' },
-  text:     { icon: Type,       color: '#22c55e' },
-  varchar:  { icon: Type,       color: '#22c55e' },
-  'character varying': { icon: Type, color: '#22c55e' },
-  numeric:  { icon: Hash,       color: '#8b5cf6' },
-  integer:  { icon: Hash,       color: '#3b82f6' },
-  int4:     { icon: Hash,       color: '#3b82f6' },
-  int8:     { icon: Hash,       color: '#3b82f6' },
-  serial:   { icon: Hash,       color: '#3b82f6' },
-  bigint:   { icon: Hash,       color: '#3b82f6' },
-  decimal:  { icon: Hash,       color: '#8b5cf6' },
-  float8:   { icon: Hash,       color: '#8b5cf6' },
-  boolean:  { icon: ToggleLeft, color: '#f59e0b' },
-  bool:     { icon: ToggleLeft, color: '#f59e0b' },
-  datetime: { icon: Clock,      color: '#ec4899' },
-  timestamp:{ icon: Clock,      color: '#ec4899' },
-  'timestamp with time zone': { icon: Clock, color: '#ec4899' },
-  date:     { icon: Calendar,   color: '#ec4899' },
-  uuid:     { icon: Link2,      color: '#6366f1' },
-  jsonb:    { icon: Braces,     color: '#f97316' },
-  json:     { icon: Braces,     color: '#f97316' },
-  array:    { icon: List,       color: '#14b8a6' },
-  enum:     { icon: Layers,     color: '#a855f7' },
+const ICON_SIZE: Record<string, number> = {
+  numerical: 22,
 };
-
-const SHORT_TYPE: Record<string, string> = {
-  string: 'str', text: 'txt', varchar: 'str', 'character varying': 'str',
-  integer: 'int', int4: 'int', int8: 'int', serial: 'ser', bigint: 'big',
-  decimal: 'dec', float8: 'flt', numeric: 'num',
-  boolean: 'bool', bool: 'bool',
-  datetime: 'dt', timestamp: 'ts', 'timestamp with time zone': 'ts', date: 'date',
-  uuid: 'uid', jsonb: 'json', json: 'json', array: 'arr', enum: 'enum',
-};
+const DEFAULT_ICON_SIZE = 14;
 
 function TypeBadge({ type }: { type: string }) {
-  const t = type.toLowerCase();
-  const c = TYPE_CFG[t] || { icon: Type, color: 'var(--text-color-secondary)' };
-  const Icon = c.icon;
-  const label = SHORT_TYPE[t] || (t.length > 5 ? t.slice(0, 4) : t);
-  return <span className={s.typeBadge} style={{ color: c.color }} title={type}><Icon size={10} />{label}</span>;
+  const canonical = normalizeDbType(type);
+  const meta = getTypeMeta(canonical);
+  const size = ICON_SIZE[meta.icon] ?? DEFAULT_ICON_SIZE;
+  const label = canonical.length > 6 ? canonical.slice(0, 5) : canonical;
+  return (
+    <span className={s.typeBadge} style={{ color: meta.color }} title={type}>
+      {renderDataTypeIcon(canonical, size)}
+      {label}
+    </span>
+  );
 }
 
 // ============================================================================
@@ -134,11 +112,6 @@ function getColumns(ds: DatasetRecord, rows: DatasetRow[]): SchemaColumn[] {
   return [];
 }
 
-function groupByService(ds: DatasetRecord[]): Map<string, DatasetRecord[]> {
-  const m = new Map<string, DatasetRecord[]>();
-  for (const d of ds) { const g = d.service || 'other'; if (!m.has(g)) m.set(g, []); m.get(g)!.push(d); }
-  return m;
-}
 
 /** Join class names, filtering falsy */
 function cx(...args: (string | false | null | undefined)[]) { return args.filter(Boolean).join(' '); }
@@ -147,19 +120,17 @@ function cx(...args: (string | false | null | undefined)[]) { return args.filter
 // SIDEBAR
 // ============================================================================
 
-function Sidebar({ datasets, selected, search, loading, onSelect, onSearchChange, onInsertName }: {
+function Sidebar({ datasets, selected, search, loading, onSelect, onSearchChange, onInsertName, onCreateNew }: {
   datasets: DatasetRecord[]; selected: string | null; search: string;
   loading: boolean; onSelect: (id: string) => void; onSearchChange: (v: string) => void;
   onInsertName?: (name: string) => void;
+  onCreateNew?: () => void;
 }) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const filtered = useMemo(() => {
     if (!search.trim()) return datasets;
     const q = search.toLowerCase();
-    return datasets.filter(d => d.name.toLowerCase().includes(q) || (d.display_name || '').toLowerCase().includes(q) || d.service.toLowerCase().includes(q));
+    return datasets.filter(d => d.name.toLowerCase().includes(q) || (d.display_name || '').toLowerCase().includes(q));
   }, [datasets, search]);
-  const grouped = useMemo(() => groupByService(filtered), [filtered]);
-  const toggleGroup = (g: string) => setCollapsed(p => ({ ...p, [g]: !p[g] }));
 
   return (
     <div className={s.sidebar}>
@@ -185,31 +156,22 @@ function Sidebar({ datasets, selected, search, loading, onSelect, onSearchChange
             <div className={s.emptyDesc}>Upload a CSV/Excel file or connect a data source to create your first dataset.</div>
           </div>
         ) : (
-          Array.from(grouped.entries()).map(([group, items]) => (
-            <div key={group} className={s.group}>
-              <button onClick={() => toggleGroup(group)} className={s.groupBtn}>
-                {collapsed[group] ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-                {group}
-                <span className={s.groupCount}>{items.length}</span>
-              </button>
-              {!collapsed[group] && items.map(ds => (
-                <button key={ds.id} onClick={() => onSelect(ds.id)}
-                  onDoubleClick={() => onInsertName?.(`"${ds.display_name || ds.name}"`)}
-                  title="Click to select · Double-click to insert in editor"
-                  className={cx(s.item, ds.id === selected && s.itemActive)}>
-                  {renderDatasetIcon(13)}
-                  <span className={s.itemName}>{ds.display_name || ds.name}</span>
-                  <span className={s.itemMeta}>
-                    {fmtNum(ds.row_count)}
-                    {ds.status === 'syncing' && <span className={s.liveDot} />}
-                  </span>
-                </button>
-              ))}
-            </div>
+          filtered.map(ds => (
+            <button key={ds.id} onClick={() => onSelect(ds.id)}
+              onDoubleClick={() => onInsertName?.(`"${ds.display_name || ds.name}"`)}
+              title="Click to select · Double-click to insert in editor"
+              className={cx(s.item, ds.id === selected && s.itemActive)}>
+              {renderDatasetIcon(13)}
+              <span className={s.itemName}>{ds.display_name || ds.name}</span>
+              <span className={s.itemMeta}>
+                {fmtNum(ds.row_count)}
+                {ds.status === 'syncing' && <span className={s.liveDot} />}
+              </span>
+            </button>
           ))
         )}
       </div>
-      <div className={s.sidebarFooter}><button className={s.newBtn}><Plus size={13} />New dataset</button></div>
+      <div className={s.sidebarFooter}><button className={s.newBtn} onClick={() => onCreateNew?.()}><Plus size={13} />New dataset</button></div>
     </div>
   );
 }
@@ -223,10 +185,10 @@ type ViewTab = 'data' | 'schema' | 'api';
 
 interface SqlResult { columns: string[]; rows: Record<string, any>[]; time: number; error?: string }
 
-function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRows, columns, onPageChange, onRefresh, onSelectRow, selectedRow, userId, darkMode, allDatasets, insertRef }: {
+function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRows, columns, onPageChange, onRefresh, onImported, onSelectRow, selectedRow, userId, darkMode, allDatasets, insertRef }: {
   dataset: DatasetRecord; rows: DatasetRow[]; totalRows: number; page: number; pageSize: number;
   hasMore: boolean; loadingRows: boolean; columns: SchemaColumn[];
-  onPageChange: (p: number) => void; onRefresh: () => void;
+  onPageChange: (p: number) => void; onRefresh: () => void; onImported: () => void;
   onSelectRow: (row: Record<string, any> | null) => void; selectedRow: Record<string, any> | null;
   userId: string; darkMode: boolean; allDatasets: DatasetRecord[];
   insertRef?: React.MutableRefObject<(text: string) => void>;
@@ -574,7 +536,20 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
           loadingRows && rows.length === 0 && !effectiveRows ? (
             <div className={s.loading}><Loader2 size={18} className={s.spinner} />Loading rows…</div>
           ) : displayRows.length === 0 ? (
-            <div className={s.empty}><div className={s.emptyIcon}>{renderDatasetIcon(22)}</div><div className={s.emptyTitle}>No rows</div><div className={s.emptyDesc}>{effectiveRows ? 'Query returned no results.' : 'This dataset is empty. Upload data or run a sync to populate it.'}</div></div>
+            effectiveRows ? (
+              <div className={s.emptyOutput}>
+                <div className={s.emptyOutputIcon}>{renderDatasetIcon(28)}</div>
+                <div className={s.emptyOutputText}>Query returned no results.</div>
+              </div>
+            ) : (
+              <ImportDropZone
+                datasetId={dataset.id}
+                datasetName={dataset.display_name || dataset.name}
+                projectId={dataset.project_id}
+                userId={userId}
+                onImported={onImported}
+              />
+            )
           ) : (
             <>
               {/* Scrollable table — explicit pixel height so overflow:scroll works */}
@@ -586,9 +561,8 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
                     {visibleCols.map(col => (
                       <th key={col.name} onClick={() => handleSort(col.name)} className={s.th}>
                         <div className={s.thInner}>
-                          <TypeBadge type={col.type} />
                           <span className={s.thName}>{col.name}</span>
-                          {!col.nullable && <span className={cx(s.keyBadge, s.keyBadgeNn)}>NN</span>}
+                          <TypeBadge type={col.type} />
                           <span className={cx(s.thSort, sortCol === col.name && s.thSortActive)}>
                             {sortCol === col.name && sortDir === 'asc' ? <ArrowUp size={11} style={{ color: '#2D8659' }} /> :
                              sortCol === col.name && sortDir === 'desc' ? <ArrowDown size={11} style={{ color: '#2D8659' }} /> :
@@ -631,26 +605,36 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
 
         {/* Schema tab */}
         {activeTab === 'schema' && (
-          <div className={s.schema} style={{ flex: 1, overflow: 'auto' }}>
-            <div className={s.schemaContainer}>
-              <div className={s.schemaTitle}>{dataset.display_name || dataset.name}</div>
-              <div className={s.schemaSubtitle}>
-                {activeCols.length} columns · {fmtNum(dataset.row_count)} rows · {fmtBytes(dataset.size_bytes)}
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <div className={s.schemaGridHeader}><span>Column</span><span>Type</span><span>Nullable</span><span></span><span></span></div>
-                {activeCols.map(col => (
-                  <div key={col.name} className={s.schemaRow}>
-                    <span className={s.schemaColName}>{col.name}</span>
-                    <TypeBadge type={col.type} />
-                    <span className={s.schemaNull}>{col.nullable ? 'YES' : 'NO'}</span>
-                    <span>{!col.nullable && <span className={cx(s.keyBadge, s.keyBadgeNn)}>NN</span>}</span>
-                    <span />
-                  </div>
-                ))}
+          activeCols.length === 0 ? (
+            <ImportDropZone
+              datasetId={dataset.id}
+              datasetName={dataset.display_name || dataset.name}
+              projectId={dataset.project_id}
+              userId={userId}
+              onImported={onImported}
+            />
+          ) : (
+            <div className={s.schema} style={{ flex: 1, overflow: 'auto' }}>
+              <div className={s.schemaContainer}>
+                <div className={s.schemaTitle}>{dataset.display_name || dataset.name}</div>
+                <div className={s.schemaSubtitle}>
+                  {activeCols.length} columns · {fmtNum(dataset.row_count)} rows · {fmtBytes(dataset.size_bytes)}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div className={s.schemaGridHeader}><span>Column</span><span>Type</span><span>Nullable</span><span></span><span></span></div>
+                  {activeCols.map(col => (
+                    <div key={col.name} className={s.schemaRow}>
+                      <span className={s.schemaColName}>{col.name}</span>
+                      <TypeBadge type={col.type} />
+                      <span className={s.schemaNull}>{col.nullable ? 'YES' : 'NO'}</span>
+                      <span />
+                      <span />
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
+          )
         )}
 
         {/* API tab */}
@@ -704,9 +688,8 @@ function RowInspector({ row, columns, onClose }: { row: Record<string, any>; col
           return (
             <div key={col.name} className={s.field}>
               <div className={s.fieldHeader}>
-                <TypeBadge type={col.type} />
                 <span className={s.fieldName}>{col.name}</span>
-                {!col.nullable && <span className={cx(s.keyBadge, s.keyBadgeNn)}>NN</span>}
+                <TypeBadge type={col.type} />
                 <button onClick={e => { e.stopPropagation(); copyValue(col.name, val); }} className={cx(s.copyBtn, copied && s.copyBtnCopied)}>
                   {copied ? <Check size={11} /> : <Copy size={11} />}
                 </button>
@@ -748,11 +731,12 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
   const [loadingRows, setLoadingRows] = useState(false);
   const [page, setPage] = useState(0);
   const [selectedRow, setSelectedRow] = useState<Record<string, any> | null>(null);
+  const [showCreateModal, setShowCreateModal] = useState(false);
 
   const dataset = datasets.find(d => d.id === selectedId) || null;
   const columns = useMemo(() => dataset ? getColumns(dataset, rows) : [], [dataset, rows]);
 
-  const fetchDatasets = useCallback(async () => {
+  const fetchDatasets = useCallback(async (selectAfter?: string) => {
     if (!userId) return;
     setLoadingList(true);
     try {
@@ -761,6 +745,11 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
         const json = await res.json();
         const list: DatasetRecord[] = json.datasets || [];
         setDatasets(list);
+        // If caller requested a specific selection, honour it
+        if (selectAfter && list.some(d => d.id === selectAfter)) {
+          setSelectedId(selectAfter);
+          return;
+        }
         // Deep-link: pre-select dataset from deepState (from Files, Recents, Search)
         const targetId = deepState?.selectedDatasetId;
         const targetFileId = deepState?.fileId;
@@ -810,10 +799,10 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
 
   return (
     <div className={cx(s.root, darkMode && s.dark)}>
-      <Sidebar datasets={datasets} selected={selectedId} search={sidebarSearch} loading={loadingList} onSelect={handleSelectDataset} onSearchChange={setSidebarSearch} onInsertName={(t) => insertRef.current(t)} />
+      <Sidebar datasets={datasets} selected={selectedId} search={sidebarSearch} loading={loadingList} onSelect={handleSelectDataset} onSearchChange={setSidebarSearch} onInsertName={(t) => insertRef.current(t)} onCreateNew={() => setShowCreateModal(true)} />
       {dataset ? (
         <>
-          <DataGrid dataset={dataset} rows={rows} totalRows={totalRows} page={page} pageSize={PAGE_SIZE} hasMore={hasMore} loadingRows={loadingRows} columns={columns} onPageChange={handlePageChange} onRefresh={fetchRows} onSelectRow={setSelectedRow} selectedRow={selectedRow} userId={userId} darkMode={darkMode} allDatasets={datasets} insertRef={insertRef} />
+          <DataGrid dataset={dataset} rows={rows} totalRows={totalRows} page={page} pageSize={PAGE_SIZE} hasMore={hasMore} loadingRows={loadingRows} columns={columns} onPageChange={handlePageChange} onRefresh={fetchRows} onImported={() => { fetchDatasets(dataset.id); fetchRows(); }} onSelectRow={setSelectedRow} selectedRow={selectedRow} userId={userId} darkMode={darkMode} allDatasets={datasets} insertRef={insertRef} />
           {selectedRow && <RowInspector row={selectedRow} columns={columns} onClose={() => setSelectedRow(null)} />}
         </>
       ) : (
@@ -823,6 +812,17 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
           <div className={s.emptyDesc}>{loadingList ? 'Fetching your datasets from the server.' : 'Choose a dataset from the sidebar to browse its data, schema, and API.'}</div>
           {loadingList && <Loader2 size={20} className={s.spinner} style={{ color: '#2D8659', marginTop: 8 }} />}
         </div>
+      )}
+
+      {showCreateModal && (
+        <CreateDatasetModal
+          userId={userId}
+          onClose={() => setShowCreateModal(false)}
+          onCreated={({ id }) => {
+            setShowCreateModal(false);
+            fetchDatasets(id);
+          }}
+        />
       )}
     </div>
   );

@@ -145,7 +145,9 @@
       "Bash(ls /c/storelyAI/node_modules/@neo4j-nvl/base/dist/*.d.ts)",
       "Bash(find /c/storelyAI/node_modules/@neo4j-nvl -name *.d.ts -type f)",
       "Read(//c/Users/PC/AppData/Local/Temp/claude/c--storelyAI/613d64f0-8d4e-4180-8702-f160661dab50/tasks/**)",
-      "Bash(xargs ls:*)"
+      "Bash(xargs ls:*)",
+      "Bash(find /c/storelyAI/components -type d -name *data* -o -type d -name *connection* -o -type d -name *upload*)",
+      "Bash(node -e \"const p = require\\(''./package.json''\\); console.log\\(''papaparse:'', p.dependencies?.papaparse || p.devDependencies?.papaparse || ''NOT FOUND''\\); console.log\\(''xlsx:'', p.dependencies?.xlsx || p.devDependencies?.xlsx || ''NOT FOUND''\\);\")"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail"

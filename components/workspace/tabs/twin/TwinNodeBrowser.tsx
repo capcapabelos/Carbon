@@ -7,7 +7,7 @@ import { InteractiveNvlWrapper } from '@neo4j-nvl/react';
 import type { default as NVLClass } from '@neo4j-nvl/base';
 import type { Node as NvlNode, Relationship as NvlRelationship, HitTargets } from '@neo4j-nvl/base';
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
-import { renderIconByName, BP } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { renderIconByName, BP, resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { getDefaultLabelColor, getRelColor, type TwinGraphNode } from './hooks/useTwinGraph';
 
 /** Convert a BP icon name to an NVL-compatible SVG data URI. */
@@ -121,7 +121,7 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
 
         setObjectTypes(otRecords.map((r: any) => ({
           id: r.id || '', name: r.name || 'Unknown', pluralName: r.pluralName || '',
-          icon: r.icon || 'cube', color: r.color || '#2d72d2', description: r.description || '',
+          icon: r.icon || 'cube', color: resolveColor(r.color || '#2d72d2'), description: r.description || '',
           totalObjects: parseInt(r.totalObjects, 10) || 0, propertyCount: parseInt(r.propertyCount, 10) || 0,
         })));
 
@@ -167,7 +167,7 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
         const nodes: NvlNode[] = nodeRecords.map((r: any) => ({
           id: r.eid,
           caption: r.name || r.label,
-          color: r.color || getDefaultLabelColor(r.label),
+          color: resolveColor(r.color) || getDefaultLabelColor(r.label),
           size: r.label === 'ObjectType' ? 40 : 30,
           pinned: false,
         }));
@@ -188,7 +188,7 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
           dm.set(r.eid, {
             nodeId: r.eid, label: r.label, labels: [r.label],
             displayName: r.name || r.label,
-            properties: { id: r.id, icon: r.icon, color: r.color, totalObjects: r.totalObjects },
+            properties: { id: r.id, icon: r.icon, color: resolveColor(r.color) || r.color, totalObjects: r.totalObjects },
           });
           if (r.id) idMap.set(r.id, r.eid);
         }
@@ -340,7 +340,7 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
 
     if (objRecords.length === 0) return;
 
-    const color = node.properties?.color || getDefaultLabelColor('Object');
+    const color = resolveColor(node.properties?.color || getDefaultLabelColor('Object'));
     const newNodes: NvlNode[] = objRecords.map((r: any) => ({
       id: r.eid, caption: r.name || r.id, color, size: 18, pinned: false,
     }));

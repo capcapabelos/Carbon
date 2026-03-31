@@ -206,22 +206,24 @@ export async function POST(request: NextRequest) {
       userId, projectId, folderId, credentialId, service, name, displayName, schema,
     } = body;
 
-    if (!userId || !projectId || !folderId || !service || !name) {
+    if (!userId || !projectId || !name) {
       return NextResponse.json({
-        error: 'userId, projectId, folderId, service, name required',
+        error: 'userId, projectId, name required',
       }, { status: 400 });
     }
+
+    const svc = service || 'manual';
 
     const { data: file, error: fileErr } = await supabaseAdmin
       .from('project_files')
       .insert({
         project_id: projectId,
         user_id: userId,
-        parent_id: folderId,
+        parent_id: folderId || null,
         name,
         type: 'dataset',
         source_id: credentialId || '',
-        metadata: { service, credential_id: credentialId },
+        metadata: { service: svc, credential_id: credentialId },
       })
       .select()
       .single();
@@ -237,7 +239,7 @@ export async function POST(request: NextRequest) {
         project_id: projectId,
         file_id: file.id,
         credential_id: credentialId || null,
-        service,
+        service: svc,
         name,
         display_name: displayName || name,
         schema: schema || [],

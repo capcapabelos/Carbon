@@ -1,0 +1,46 @@
+/* ═══════════════════════════════════════════════════════════════════
+   ImportDropZone — CSS Module
+   ═══════════════════════════════════════════════════════════════════ */
+
+.zone {
+  flex: 1; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 12px; padding: 48px 24px; text-align: center;
+  border: 2px dashed rgba(45, 134, 89, 0.20); border-radius: 8px;
+  margin: 16px; transition: all 0.2s ease;
+  cursor: default;
+}
+.zone:hover { border-color: rgba(45, 134, 89, 0.35); }
+.zoneDragging {
+  border-color: #2D8659; background: rgba(45, 134, 89, 0.06);
+  border-style: solid;
+}
+.zoneImporting { pointer-events: none; opacity: 0.7; }
+
+.icon {
+  width: 56px; height: 56px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(45, 134, 89, 0.08); color: #2D8659;
+}
+
+.text {
+  font-size: 13px; font-weight: 500; color: var(--text-color-secondary);
+  letter-spacing: -0.01em;
+}
+
+.hint {
+  font-size: 11px; color: var(--text-color-secondary); opacity: 0.5;
+}
+
+.link {
+  background: none; border: none; padding: 0; margin: 0;
+  font: inherit; font-size: 13px; font-weight: 600;
+  color: #2D8659; cursor: pointer; text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.link:hover { color: #236B48; }
+
+.error {
+  font-size: 12px; font-weight: 500; color: var(--color-danger, #e53e3e);
+}
+
+.input { display: none; }

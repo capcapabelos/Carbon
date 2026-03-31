@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
 
 async function handleUpsertRows(body: any): Promise<NextResponse> {
   const {
-    userId, credentialId, service, datasetName, projectId, folderId,
+    userId, credentialId, service, datasetName, datasetId, projectId, folderId,
     schema, rows, displayName, metadata,
   } = body;
 
@@ -66,7 +66,19 @@ async function handleUpsertRows(body: any): Promise<NextResponse> {
   // 1. Find or create dataset
   let dataset: any;
 
-  if (credentialId) {
+  // Direct lookup by datasetId (for importing into existing empty datasets)
+  if (datasetId) {
+    const { data: existing } = await supabaseAdmin
+      .from('datasets')
+      .select('*')
+      .eq('id', datasetId)
+      .eq('user_id', userId)
+      .single();
+
+    dataset = existing;
+  }
+
+  if (!dataset && credentialId) {
     // Try to find existing dataset by credential + name
     const { data: existing } = await supabaseAdmin
       .from('datasets')
