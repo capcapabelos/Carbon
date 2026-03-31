@@ -33,6 +33,7 @@ import type { Node as NvlNode, Relationship as NvlRelationship } from '@neo4j-nv
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
 import type { CategorizedTemplate, QueryTemplate } from './templates/TemplateLibrary';
 import CrossTypeJoinBuilder from './CrossTypeJoinBuilder';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import css from './TwinQueryPanel.module.css';
 
 // ── Label colors (subset of Twin's PASTEL) ──
@@ -423,7 +424,7 @@ export default function TwinQueryPanel({
 
   // v3: Query parameters — real Neo4j params instead of string replacement
   const [queryParams, setQueryParams] = useState<Record<string, string>>({});
-  const [showParams, setShowParams] = useState(false);
+  // showParams removed — params always visible when they exist
 
   // v4: Query history — last 20 queries, persisted in memory
   const [queryHistory, setQueryHistory] = useState<string[]>([]);
@@ -570,7 +571,7 @@ export default function TwinQueryPanel({
       return next;
     });
     // Show params panel if there are user params
-    if (detected.length > 0) setShowParams(true);
+    // params always visible — no toggle needed
   }, [query, extractParams]);
 
   // ── Run query ──
@@ -804,7 +805,7 @@ export default function TwinQueryPanel({
       if ('nameA' in newParams) newParams.nameA = selectedNodeName;
     }
     setQueryParams(newParams);
-    if (Object.keys(newParams).length > 0) setShowParams(true);
+    // params always visible — no toggle needed
 
     // Update Monaco editor value
     const editor = editorRef.current;
@@ -1031,112 +1032,35 @@ export default function TwinQueryPanel({
 
       {/* Header */}
       <div className={css.header}>
-        <div className={css.title}>
-          <svg className={css.titleIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <polyline points="4 17 10 11 4 5" />
-            <line x1="12" y1="19" x2="20" y2="19" />
-          </svg>
-          Cypher
+        {/* Mode switch: Cypher ↔ AI */}
+        <div className={css.modeSwitch}>
+          <button
+            className={`${css.modeBtn} ${!aiMode ? css.modeBtnActive : ''}`}
+            onClick={() => { if (aiMode) { setAiMode(false); setAiExplanation(null); setAiConfidence(null); } }}
+          >
+            {renderIconByName('code', 12)} Cypher
+          </button>
+          <button
+            className={`${css.modeBtn} ${aiMode ? css.modeBtnActive : ''}`}
+            onClick={() => { if (!aiMode) { setAiMode(true); setAiExplanation(null); setAiConfidence(null); setQuery(''); editorRef.current?.setValue(''); editorRef.current?.focus(); } }}
+          >
+            {renderIconByName('lightning', 12)} AI
+          </button>
         </div>
 
         {/* Result view tabs */}
         <div className={css.tabs}>
-          <button
-            className={`${css.tab} ${resultView === 'table' ? css.tabActive : ''}`}
-            onClick={() => setResultView('table')}
-          >
-            Table
+          <button className={`${css.tab} ${resultView === 'table' ? css.tabActive : ''}`} onClick={() => setResultView('table')}>
+            {renderIconByName('th', 10)} Table
           </button>
-          <button
-            className={`${css.tab} ${resultView === 'graph' ? css.tabActive : ''}`}
-            onClick={() => setResultView('graph')}
-          >
-            Graph
+          <button className={`${css.tab} ${resultView === 'graph' ? css.tabActive : ''}`} onClick={() => setResultView('graph')}>
+            {renderIconByName('graph', 10)} Graph
           </button>
-          <button
-            className={`${css.tab} ${resultView === 'plan' ? css.tabActive : ''}`}
-            onClick={() => setResultView('plan')}
-            title="EXPLAIN / PROFILE"
-          >
-            Plan
+          <button className={`${css.tab} ${resultView === 'plan' ? css.tabActive : ''}`} onClick={() => setResultView('plan')} title="EXPLAIN / PROFILE">
+            {renderIconByName('diagram-tree', 10)} Plan
           </button>
         </div>
 
-        {/* Templates */}
-        <button
-          className={`${css.templateBtn} ${showTemplates ? css.tabActive : ''}`}
-          onClick={toggleTemplates}
-        >
-          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <rect x="2" y="2" width="12" height="12" rx="2" />
-            <path d="M5 6h6M5 8h4M5 10h5" />
-          </svg>
-          Templates
-        </button>
-
-        {/* Cross-type join */}
-        <button
-          className={`${css.templateBtn} ${showJoinBuilder ? css.tabActive : ''}`}
-          onClick={() => setShowJoinBuilder(p => !p)}
-          title="Cross-type join builder"
-        >
-          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <circle cx="4" cy="8" r="2.5" /><circle cx="12" cy="8" r="2.5" />
-            <path d="M6.5 8h3" />
-          </svg>
-          Join
-        </button>
-
-        {/* History */}
-        {queryHistory.length > 0 && (
-          <button
-            className={`${css.templateBtn} ${showHistory ? css.tabActive : ''}`}
-            onClick={() => setShowHistory(p => !p)}
-            title="Query history (⌘↑/↓)"
-          >
-            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" />
-            </svg>
-            History
-          </button>
-        )}
-        {showHistory && queryHistory.length > 0 && (
-          <div className={css.historyPanel}>
-            {queryHistory.map((h, i) => (
-              <button
-                key={i}
-                className={css.historyItem}
-                onClick={() => {
-                  setQuery(h);
-                  editorRef.current?.setValue(h);
-                  editorRef.current?.focus();
-                  setShowHistory(false);
-                }}
-                title={h}
-              >
-                <span className={css.historyIdx}>{i + 1}</span>
-                <span className={css.historyText}>{h.replace(/\n/g, ' ').slice(0, 80)}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Params toggle */}
-        {Object.keys(queryParams).length > 0 && (
-          <button
-            className={`${css.templateBtn} ${showParams ? css.tabActive : ''}`}
-            onClick={() => setShowParams(p => !p)}
-            title="Query parameters"
-            style={showParams ? { background: 'rgba(137, 180, 250, 0.1)', borderColor: 'rgba(137, 180, 250, 0.3)', color: '#89b4fa' } : undefined}
-          >
-            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M4 2v12M12 2v12M2 6h12M2 10h12" />
-            </svg>
-            Params ({Object.keys(queryParams).length})
-          </button>
-        )}
-
-        {/* Right side */}
         <div className={css.headerRight}>
           {result && !result.error && (
             <span className={css.stats}>
@@ -1146,45 +1070,16 @@ export default function TwinQueryPanel({
             </span>
           )}
 
-          {/* v3: Export buttons */}
           {result && !result.error && result.rows.length > 0 && (
             <>
               <button className={css.templateBtn} onClick={exportCSV} title="Export CSV">
-                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <path d="M2 10v3h12v-3M8 2v8M5 7l3 3 3-3" />
-                </svg>
-                CSV
+                {renderIconByName('export', 10)} CSV
               </button>
               <button className={css.templateBtn} onClick={exportJSON} title="Export JSON">
-                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <path d="M2 10v3h12v-3M8 2v8M5 7l3 3 3-3" />
-                </svg>
-                JSON
+                {renderIconByName('export', 10)} JSON
               </button>
             </>
           )}
-
-          {/* v5: AI mode toggle */}
-          <button
-            className={`${css.aiToggle} ${aiMode ? css.aiToggleActive : ''}`}
-            onClick={() => {
-              setAiMode(p => !p);
-              setAiExplanation(null);
-              setAiConfidence(null);
-              if (!aiMode) {
-                // Entering AI mode — clear editor for NL input
-                setQuery('');
-                editorRef.current?.setValue('');
-                editorRef.current?.focus();
-              }
-            }}
-            title={aiMode ? 'Switch to Cypher mode' : 'Switch to natural language mode'}
-          >
-            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-              <path d="M5 3l6 5-6 5" />
-            </svg>
-            AI
-          </button>
 
           <span className={css.shortcut}>⌘↵</span>
 
@@ -1195,15 +1090,7 @@ export default function TwinQueryPanel({
           >
             {(isRunning || aiLoading) ? (
               <div className={css.spinner} />
-            ) : aiMode ? (
-              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                <path d="M5 3l6 5-6 5" />
-              </svg>
-            ) : (
-              <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor">
-                <path d="M4 2l10 6-10 6z" />
-              </svg>
-            )}
+            ) : renderIconByName('play', 10, '#1e1e2e')}
             {aiMode ? 'Generate' : 'Run'}
           </button>
 
@@ -1227,19 +1114,62 @@ export default function TwinQueryPanel({
         </div>
       )}
 
-      {/* Body: Editor + Results */}
+      {/* Body: Toolbar + Editor + Results */}
       <div className={css.body}>
+        {/* Vertical toolbar */}
+        <div className={css.editorToolbar}>
+          <button
+            className={`${css.toolbarBtn} ${showTemplates ? css.toolbarBtnActive : ''}`}
+            onClick={toggleTemplates}
+            title="Templates"
+          >
+            {renderIconByName('search-template', 15)}
+          </button>
+
+          <button
+            className={`${css.toolbarBtn} ${showJoinBuilder ? css.toolbarBtnActive : ''}`}
+            onClick={() => setShowJoinBuilder(p => !p)}
+            title="Cross-type join builder"
+          >
+            {renderIconByName('inner-join', 15)}
+          </button>
+
+          <button
+            className={`${css.toolbarBtn} ${showHistory ? css.toolbarBtnActive : ''}`}
+            onClick={() => setShowHistory(p => !p)}
+            title="Query history (⌘↑/↓)"
+          >
+            {renderIconByName('history', 15)}
+          </button>
+
+          {/* History dropdown */}
+          {showHistory && queryHistory.length > 0 && (
+            <div className={css.historyPanel}>
+              {queryHistory.map((h, i) => (
+                <button
+                  key={i}
+                  className={css.historyItem}
+                  onClick={() => {
+                    setQuery(h);
+                    editorRef.current?.setValue(h);
+                    editorRef.current?.focus();
+                    setShowHistory(false);
+                  }}
+                  title={h}
+                >
+                  <span className={css.historyIdx}>{i + 1}</span>
+                  <span className={css.historyText}>{h.replace(/\n/g, ' ').slice(0, 80)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Editor */}
         <div className={css.editorPane}>
-          {/* v3: Params panel */}
-          {showParams && Object.keys(queryParams).length > 0 && (
+          {/* Params panel — always visible when params exist */}
+          {Object.keys(queryParams).length > 0 && (
             <div className={css.paramsPanel}>
-              <div className={css.paramsPanelTitle}>
-                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <path d="M4 2v12M12 2v12M2 6h12M2 10h12" />
-                </svg>
-                Parameters
-              </div>
               {Object.entries(queryParams).map(([key, val]) => (
                 <div key={key} className={css.paramRow}>
                   <span className={css.paramKey}>${key}</span>
@@ -1799,7 +1729,6 @@ export default function TwinQueryPanel({
             setQuery(cypher);
             editorRef.current?.setValue(cypher);
             setQueryParams(params);
-            setShowParams(true);
             setShowJoinBuilder(false);
             editorRef.current?.focus();
           }}

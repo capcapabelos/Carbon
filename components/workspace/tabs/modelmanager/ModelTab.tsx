@@ -18,7 +18,7 @@ import styles from './modelmanager.module.css';
 import { CreateObjectWizard, type ObjectTypeConfig } from './newobjecttype';
 
 import ObjectExplorer from './ObjectExplorer';
-import { ObjectTypeView, renderIconByName } from './objecttype';
+import { ObjectTypeView, renderIconByName, resolveColor } from './objecttype';
 import TrackingSection from './TrackingSection';
 import LinkTypesManager from './linktypes/LinkTypesManager';
 import LinkTypeDetailView from './linktypes/LinkTypeDetailView';
@@ -450,7 +450,7 @@ export default function ModelTab() {
                       return (
                         <div key={obj.id} className={`${styles.objectCard} ${isH ? styles.objectCardHover : ''}`} onMouseEnter={() => setHoveredCard(obj.id)} onMouseLeave={() => setHoveredCard(null)} onClick={() => handleSelectObjectType(obj.id)} style={{ cursor: 'pointer' }}>
                           <div className={styles.objectCardTop}>
-                            <div className={styles.objectCardIconCube} style={{ background: `${obj.color}12`, border: `1px solid ${obj.color}25` }}>
+                            <div className={styles.objectCardIconCube} style={{ background: `${resolveColor(obj.color)}12`, border: `1px solid ${resolveColor(obj.color)}25` }}>
                               {renderIconByName(obj.icon || 'cube', 20, obj.color)}
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

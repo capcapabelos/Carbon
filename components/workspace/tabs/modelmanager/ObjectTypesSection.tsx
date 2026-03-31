@@ -5,6 +5,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { resolveColor, isCamoColor } from './objecttype/IconColorPicker';
 import styles from './modelmanager.module.css';
 
 // ═══════════════════════════════════════════════════════════════════
@@ -207,7 +208,7 @@ export default function ObjectTypesSection({ userId, onSelect, onRefresh }: Prop
                   <td>
                     <div
                       className={styles.omColorDot}
-                      style={{ background: ot.color || '#2d72d2' }}
+                      style={{ background: resolveColor(ot.color || '#2d72d2') }}
                     />
                   </td>
                   <td>

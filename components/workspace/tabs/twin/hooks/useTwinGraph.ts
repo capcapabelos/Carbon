@@ -25,6 +25,7 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type { Node as NvlNode, Relationship as NvlRelationship } from '@neo4j-nvl/base';
 import type { TwinViewConfig } from './useTwinViewConfig';
+import { resolveColor, isCamoColor, getCamoOverlaySvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 // ── Types ──
 
@@ -36,7 +37,7 @@ export interface TwinGraphEdge {
   edgeId: string; sourceId: string; targetId: string;
   relType: string; properties: Record<string, any>;
 }
-export interface NodeLabelStyle { color: string; size: number; icon?: string; }
+export interface NodeLabelStyle { color: string; size: number; icon?: string; pattern?: boolean; }
 export interface RelTypeStyle { color: string; width: number; }
 
 // ── Colors (v5.0: +Object, +instance-level labels) ──
@@ -231,6 +232,10 @@ export function useTwinGraph(o: {
         return { updated: true, structural: true };
       }
 
+      // Update raw arrays so visibleNodes/typeColorMap recompute with fresh properties
+      setRawN(d.nodes);
+      setRawE(d.edges);
+
       const dm = new Map<string, TwinGraphNode>();
       for (const n of d.nodes) dm.set(n.nodeId, n);
       setDMap(dm);
@@ -327,24 +332,44 @@ export function useTwinGraph(o: {
     return m;
   }, [rawN]);
 
-  const visibleNodes = useMemo(() =>
-    rawN.filter(n => filtIds.has(n.nodeId)).map(n => {
+  const visibleNodes = useMemo(() => {
+    return rawN.filter(n => filtIds.has(n.nodeId)).map(n => {
       const s = labelStyles.get(n.label);
+      // Per-ObjectType style: ot:{id} key → applies to this type and its instances
+      const otId = n.label === 'ObjectType' ? n.properties?.id
+        : n.label === 'Object' ? n.properties?.objectTypeId
+        : null;
+      const perTypeStyle = otId ? labelStyles.get(`ot:${otId}`) : undefined;
       // ObjectTypes use their own color; Objects inherit from their parent ObjectType
-      const nodeColor = n.label === 'ObjectType' && n.properties?.color
+      // DB color (Model Manager) is the source of truth — always wins over saved twin styles
+      const rawColor = n.label === 'ObjectType' && n.properties?.color
         ? n.properties.color
         : n.label === 'Object' && n.properties?.objectTypeId
           ? typeColorMap.get(n.properties.objectTypeId)
           : null;
+      const propCamo = rawColor && isCamoColor(rawColor) ? getCamoOverlaySvg(rawColor) : undefined;
+      const nodeColor = rawColor ? resolveColor(rawColor) : null;
+      // Effective style: per-type > per-label > defaults (for size/icon/pattern only)
+      const effectiveStyle = perTypeStyle || s;
+      // Overlay priority: DB camo > per-type pattern > label icon
+      // Always set both icon & overlayIcon explicitly so NVL clears stale cached values
+      const overlay = propCamo
+        ? { overlayIcon: { url: propCamo, position: [0, 0], size: 1 }, icon: undefined }
+        : effectiveStyle?.icon && effectiveStyle.pattern
+          ? { overlayIcon: { url: effectiveStyle.icon, position: [0, 0], size: 1 }, icon: undefined }
+          : effectiveStyle?.icon
+            ? { icon: effectiveStyle.icon, overlayIcon: undefined }
+            : { icon: undefined, overlayIcon: undefined };
       return {
         id: n.nodeId,
         caption: n.displayName,
-        color: nodeColor || s?.color || getDefaultLabelColor(n.label),
-        size: s?.size || NODE_SIZE,
+        color: nodeColor || perTypeStyle?.color || s?.color || getDefaultLabelColor(n.label),
+        size: perTypeStyle?.size || s?.size || NODE_SIZE,
         pinned: false,
-        ...(s?.icon ? { icon: s.icon } : {}),
+        ...overlay,
       } as NvlNode;
-    }), [rawN, filtIds, labelStyles, typeColorMap]);
+    });
+  }, [rawN, filtIds, labelStyles, typeColorMap]);
 
   const edgeColor = useCallback((e: TwinGraphEdge) => {
     const custom = relStyles.get(e.relType)?.color;

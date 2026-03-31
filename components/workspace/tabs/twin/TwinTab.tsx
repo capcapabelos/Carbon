@@ -31,6 +31,7 @@ import type { TwinGraphNode, TwinGraphEdge, NodeLabelStyle, RelTypeStyle } from 
 import { useTwinViewConfig, type TwinViewConfig } from './hooks/useTwinViewConfig';
 import TwinNodeMenu, { type TwinMenuPosition } from './TwinNodeMenu';
 import { NodeStyleEditor, RelStyleEditor } from './TwinStyleEditor';
+import { isCamoColor, getCamoOverlaySvg, resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import TwinOnboarding from './project/TwinOnboarding';
 import TwinKnowledgeView from './folders/TwinKnowledgeView';
 import TwinQueryPanel from './query/TwinQueryPanel';
@@ -522,7 +523,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           <StyledSidebar
             visibleNodes={visibleNodes} relTypeCounts={meta.relTypeCounts}
             filters={filters} onToggleFilter={toggleFilter} onClearFilters={clearFilters}
-            relStyles={relStyles} dataMap={dataMap}
+            relStyles={relStyles} labelStyles={labelStyles} typeColorMap={typeColorMap} dataMap={dataMap}
             onOpenNodeEditor={(l, r) => { setRelEditor(null); setNodeEditor({ label: l, rect: r }); }}
             onOpenRelEditor={(rt, r) => { setNodeEditor(null); setRelEditor({ relType: rt, rect: r }); }}
           />
@@ -550,12 +551,18 @@ function TwinTabReady({ initialConfig, saveConfig }: {
         </div>
       </div>
 
-      {nodeEditor && (
-        <NodeStyleEditor label={nodeEditor.label}
-          currentStyle={labelStyles.get(nodeEditor.label) || { color: getDefaultLabelColor(nodeEditor.label), size: 30 }}
-          onApply={s => setLabelStyle(nodeEditor.label, s)}
-          onClose={() => setNodeEditor(null)} anchorRect={nodeEditor.rect} />
-      )}
+      {nodeEditor && (() => {
+        const key = nodeEditor.label;
+        const fallbackColor = key.startsWith('ot:')
+          ? (typeColorMap.get(key.slice(3)) || getDefaultLabelColor('ObjectType'))
+          : getDefaultLabelColor(key);
+        return (
+          <NodeStyleEditor label={key}
+            currentStyle={labelStyles.get(key) || { color: fallbackColor, size: 30 }}
+            onApply={s => setLabelStyle(key, s)}
+            onClose={() => setNodeEditor(null)} anchorRect={nodeEditor.rect} />
+        );
+      })()}
       {relEditor && (
         <RelStyleEditor relType={relEditor.relType}
           currentStyle={relStyles.get(relEditor.relType) || { color: 'rgba(160,170,185,0.5)', width: 1 }}
@@ -598,15 +605,37 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 // SIDEBAR (unchanged)
 // ════════════════════════════════════════════════════════════════
 
-function StyledSidebar({ visibleNodes, relTypeCounts, filters, onToggleFilter, onClearFilters, relStyles, dataMap, onOpenNodeEditor, onOpenRelEditor }: {
+function StyledSidebar({ visibleNodes, relTypeCounts, filters, onToggleFilter, onClearFilters, relStyles, labelStyles, typeColorMap, dataMap, onOpenNodeEditor, onOpenRelEditor }: {
   visibleNodes: NvlNode[]; relTypeCounts: Record<string, number>;
   filters: Set<string>; onToggleFilter: (l: string) => void; onClearFilters: () => void;
   relStyles: Map<string, RelTypeStyle>;
+  labelStyles: Map<string, NodeLabelStyle>;
+  typeColorMap: Map<string, string>;
   dataMap: Map<string, TwinGraphNode>;
   onOpenNodeEditor: (l: string, r: DOMRect) => void; onOpenRelEditor: (rt: string, r: DOMRect) => void;
 }) {
   const [tab, setTab] = useState<'nodes' | 'rels'>('nodes');
   const sortedR = useMemo(() => Object.entries(relTypeCounts).sort(([, a], [, b]) => b - a), [relTypeCounts]);
+
+  // Build dot style: DB camo always wins (same priority as node rendering)
+  const dotStyle = useCallback((key: string, fallbackColor: string): React.CSSProperties => {
+    // DB camo takes priority — Model Manager is source of truth
+    if (key.startsWith('ot:')) {
+      const otId = key.slice(3);
+      const rawColor = typeColorMap.get(otId);
+      if (rawColor && isCamoColor(rawColor)) {
+        const svg = getCamoOverlaySvg(rawColor);
+        if (svg) return { backgroundImage: `url("${svg}")`, backgroundSize: 'cover', backgroundColor: resolveColor(rawColor) };
+      }
+    }
+    // Per-type style override (from twin style editor)
+    const s = labelStyles.get(key);
+    if (s?.pattern && s.icon) {
+      return { backgroundImage: `url("${s.icon}")`, backgroundSize: 'cover', backgroundColor: s.color || fallbackColor };
+    }
+    if (s) return { backgroundColor: s.color || fallbackColor };
+    return { backgroundColor: fallbackColor };
+  }, [labelStyles, typeColorMap]);
 
   // v9.3: Count from VISIBLE nodes only — sidebar reflects exactly what's on canvas.
   // Color is read directly from the NvlNode (already resolved by useTwinGraph),
@@ -678,10 +707,11 @@ function StyledSidebar({ visibleNodes, relTypeCounts, filters, onToggleFilter, o
           {/* Per-ObjectType — real color + count of visible nodes (type + instances) */}
           {objectTypeItems.map(ot => {
             const on = filters.size === 0 || filters.has('ObjectType');
+            const otKey = `ot:${ot.id}`;
             return (
               <div key={`ot-${ot.id}`} className={styles.categoryItemLarge}>
-                <button className={`${styles.categoryDotLarge} ${!on ? styles.categoryDotInactive : ''}`} style={{ backgroundColor: ot.color }}
-                  onClick={e => onOpenNodeEditor('ObjectType', e.currentTarget.getBoundingClientRect())} title="Edit style" />
+                <button className={`${styles.categoryDotLarge} ${!on ? styles.categoryDotInactive : ''}`} style={dotStyle(otKey, ot.color)}
+                  onClick={e => onOpenNodeEditor(otKey, e.currentTarget.getBoundingClientRect())} title="Edit style" />
                 <span className={`${styles.categoryLabelLarge} ${!on ? styles.categoryLabelInactive : ''}`} onClick={() => onToggleFilter('ObjectType')}>
                   {ot.name}
                 </span>
@@ -694,7 +724,7 @@ function StyledSidebar({ visibleNodes, relTypeCounts, filters, onToggleFilter, o
             const on = filters.size === 0 || filters.has(label);
             return (
               <div key={label} className={styles.categoryItemLarge}>
-                <button className={`${styles.categoryDotLarge} ${!on ? styles.categoryDotInactive : ''}`} style={{ backgroundColor: color }}
+                <button className={`${styles.categoryDotLarge} ${!on ? styles.categoryDotInactive : ''}`} style={dotStyle(label, color)}
                   onClick={e => onOpenNodeEditor(label, e.currentTarget.getBoundingClientRect())} title="Edit style" />
                 <span className={`${styles.categoryLabelLarge} ${!on ? styles.categoryLabelInactive : ''}`} onClick={() => onToggleFilter(label)}>{label}</span>
                 {count > 0 && <span className={styles.categoryCountLarge}>{count}</span>}

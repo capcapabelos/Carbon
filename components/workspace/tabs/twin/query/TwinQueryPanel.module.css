@@ -43,6 +43,37 @@
 }
 .titleIcon { color: #f9e2af; width: 14px; height: 14px; flex-shrink: 0; }
 
+/* ── Mode switch: Cypher | AI ── */
+.modeSwitch {
+  display: flex;
+  align-items: center;
+  background: var(--ws-bg, #181825);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 1px;
+}
+.modeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary, #6c7086);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.modeBtn:hover { color: var(--ws-text-secondary, #a6adc8); background: rgba(49, 50, 68, 0.3); }
+.modeBtnActive {
+  background: var(--ws-border-strong, #313244);
+  color: var(--ws-text, #cdd6f4);
+  font-weight: 600;
+}
+
 /* ── Tabs: Graph | Table ── */
 .tabs {
   display: flex;
@@ -54,6 +85,9 @@
   margin-left: 8px;
 }
 .tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 3px 10px;
   border: none;
   border-radius: 3px;
@@ -109,15 +143,15 @@
 /* ── Query history panel ── */
 .historyPanel {
   position: absolute;
-  top: 34px;
-  left: 0;
-  right: 0;
+  top: 0;
+  left: 36px;
+  width: 340px;
   max-height: 220px;
   overflow-y: auto;
   background: var(--ws-bg-elevated, #1e1e2e);
   border: 1px solid var(--ws-border-strong, #313244);
-  border-top: none;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   z-index: 90;
   padding: 2px 4px;
 }
@@ -260,6 +294,46 @@
   flex: 1;
   overflow: hidden;
   min-height: 0;
+}
+
+/* ── Vertical toolbar (left of editor) ── */
+.editorToolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  background: var(--ws-input-bg, #11111b);
+  border-right: 1px solid var(--ws-border-strong, #313244);
+  flex-shrink: 0;
+  width: 36px;
+}
+.toolbarBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ws-text-tertiary, #6c7086);
+  cursor: pointer;
+  transition: all 0.12s;
+  position: relative;
+}
+.toolbarBtn:hover { background: var(--ws-border-strong, #313244); color: var(--ws-text-secondary, #a6adc8); }
+.toolbarBtnActive {
+  background: rgba(137, 180, 250, 0.1);
+  color: #89b4fa;
+}
+.toolbarBtnActive:hover { background: rgba(137, 180, 250, 0.15); }
+.toolbarSep {
+  width: 18px;
+  height: 1px;
+  background: var(--ws-border-strong, #313244);
+  margin: 3px 0;
+  opacity: 0.5;
 }
 
 /* ── Editor pane ── */
@@ -571,67 +645,65 @@
 }
 
 /* ══════════════════════════════════════════════════════════════════
-   v3: PARAMS PANEL — inline bar above editor for $param editing
+   PARAMS PANEL — always-visible parameter inputs above editor
    ══════════════════════════════════════════════════════════════════ */
 .paramsPanel {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  border-bottom: 1px solid var(--ws-border-strong, #313244);
-  background: var(--ws-input-bg, #11111b);
+  gap: 8px 16px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(49, 50, 68, 0.6);
+  background: linear-gradient(180deg, rgba(17, 17, 27, 0.7) 0%, rgba(24, 24, 37, 0.4) 100%);
   font-size: 11px;
   flex-shrink: 0;
-}
-
-.paramsPanelTitle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--ws-text-quaternary, #45475a);
-  font-size: 9px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-right: 2px;
-  white-space: nowrap;
 }
 
 .paramRow {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 200px;
 }
 
 .paramKey {
-  color: #f38ba8;
+  color: #cba6f7;
   font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
   white-space: nowrap;
+  opacity: 0.85;
+  letter-spacing: 0.02em;
 }
 
 .paramInput {
-  background: var(--ws-bg, #181825);
-  border: 1px solid var(--ws-border-strong, #313244);
-  border-radius: 4px;
+  background: rgba(24, 24, 37, 0.6);
+  border: 1px solid rgba(49, 50, 68, 0.7);
+  border-radius: 5px;
   color: var(--ws-text, #cdd6f4);
   font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace;
   font-size: 11px;
-  padding: 2px 7px;
-  height: 22px;
-  width: 150px;
+  padding: 4px 10px;
+  height: 26px;
+  flex: 1;
+  min-width: 0;
   outline: none;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+.paramInput:hover {
+  border-color: rgba(108, 112, 134, 0.6);
+  background: rgba(24, 24, 37, 0.8);
 }
 .paramInput:focus {
-  border-color: #89b4fa;
-  box-shadow: 0 0 0 2px rgba(137, 180, 250, 0.12);
+  border-color: rgba(137, 180, 250, 0.5);
+  background: rgba(17, 17, 27, 0.9);
+  box-shadow: 0 0 0 2px rgba(137, 180, 250, 0.08);
 }
 .paramInput::placeholder {
   color: var(--ws-text-quaternary, #45475a);
   font-style: italic;
+  opacity: 0.7;
 }
 
 /* ── v3: PLAN VIEW — execution plan tree styling ── */
@@ -663,34 +735,7 @@
    v5: AI MODE — Natural language toggle, badge, fix button
    ══════════════════════════════════════════════════════════════════ */
 
-/* ── AI toggle button ── */
-.aiToggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  border: 1px solid var(--ws-border-strong, #313244);
-  border-radius: 4px;
-  background: transparent;
-  font-family: inherit;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--ws-text-quaternary, #45475a);
-  cursor: pointer;
-  transition: all 0.15s;
-  margin-left: 4px;
-}
-.aiToggle:hover {
-  border-color: rgba(203, 166, 247, 0.4);
-  color: #cba6f7;
-  background: rgba(203, 166, 247, 0.06);
-}
-.aiToggleActive {
-  background: rgba(203, 166, 247, 0.12);
-  border-color: rgba(203, 166, 247, 0.4);
-  color: #cba6f7;
-  box-shadow: 0 0 0 1px rgba(203, 166, 247, 0.15);
-}
+/* (aiToggle removed — replaced by modeSwitch in header) */
 
 /* ── AI placeholder over empty editor ── */
 .aiPlaceholder {

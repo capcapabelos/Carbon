@@ -20,7 +20,7 @@ import type { DeckProps } from '@deck.gl/core';
 import { ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import styles from './objects.module.css';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName, resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // 3D Model Rendering
 import { useThreeJsObjectLayer, detect3DModelType, type TrackedEntity } from '@/lib/3d/three-map-layer';
@@ -264,8 +264,9 @@ function DeckOverlay(props: DeckProps) {
 // ═══════════════════════════════════════════════════════════════════
 
 export default function ObjectTypeMapView({
-  objectTypeId, objectTypeName, objectTypeColor, objectTypeIcon, userId, onSelectObject,
+  objectTypeId, objectTypeName, objectTypeColor: rawObjectTypeColor, objectTypeIcon, userId, onSelectObject,
 }: ObjectTypeMapViewProps) {
+  const objectTypeColor = resolveColor(rawObjectTypeColor);
   const mapRef = useRef<MapRef>(null);
   const animRef = useRef<number | null>(null);
 

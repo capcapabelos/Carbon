@@ -4,7 +4,7 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import styles from './objecttype.module.css';
 import type { LinkTypeData, ObjectTypeData } from './ObjectTypeView';
-import { renderIconByName } from './IconColorPicker';
+import { renderIconByName, resolveColor } from './IconColorPicker';
 import CreateLinkTypeWizard from './CreateLinkTypeWizard';
 
 interface Props {
@@ -336,14 +336,14 @@ export default function LinkTypesPanel({ objectType, linkTypes, userId, onCreate
                         gap: 10,
                         padding: '0 14px',
                         borderRadius: 6,
-                        border: `1px solid ${node.isSelf ? node.color + '40' : 'var(--ws-border, rgba(0,0,0,0.08))'}`,
-                        background: node.isSelf ? node.color + '08' : 'var(--ws-bg-elevated, #fff)',
+                        border: `1px solid ${node.isSelf ? resolveColor(node.color) + '40' : 'var(--ws-border, rgba(0,0,0,0.08))'}`,
+                        background: node.isSelf ? resolveColor(node.color) + '08' : 'var(--ws-bg-elevated, #fff)',
                         cursor: node.isSelf ? 'default' : 'pointer',
                         transition: 'box-shadow 0.12s, border-color 0.12s',
-                        boxShadow: popover?.nodeId === node.id ? `0 0 0 2px ${node.color}40` : '0 1px 3px var(--ws-shadow, rgba(0,0,0,0.04))',
+                        boxShadow: popover?.nodeId === node.id ? `0 0 0 2px ${resolveColor(node.color)}40` : '0 1px 3px var(--ws-shadow, rgba(0,0,0,0.04))',
                         zIndex: 1,
                       }}
-                      onMouseEnter={e => { if (!node.isSelf) e.currentTarget.style.borderColor = node.color + '60'; }}
+                      onMouseEnter={e => { if (!node.isSelf) e.currentTarget.style.borderColor = resolveColor(node.color) + '60'; }}
                       onMouseLeave={e => { if (!node.isSelf) e.currentTarget.style.borderColor = 'var(--ws-border, rgba(0,0,0,0.08))'; }}
                     >
                       {renderIconByName(node.icon, 16, node.color)}

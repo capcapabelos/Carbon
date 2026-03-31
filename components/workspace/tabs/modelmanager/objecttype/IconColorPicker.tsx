@@ -389,6 +389,70 @@ const COLOR_PALETTE = [
 ];
 
 // ═══════════════════════════════════════════════════
+// CAMOUFLAGE PATTERNS — "camo:Name" color values
+// ═══════════════════════════════════════════════════
+
+interface CamoDef { name: string; colors: [string, string, string, string]; base: string; }
+
+const CAMO_DEFS: CamoDef[] = [
+  { name: 'Navy',    colors: ['#0d2147', '#1e3a6e', '#4a7ab5', '#8bb8e0'], base: '#0d2147' },
+  { name: 'Ocean',   colors: ['#0c2d48', '#145374', '#2e86ab', '#7ec8e3'], base: '#0c2d48' },
+  { name: 'Arctic',  colors: ['#142840', '#2b4570', '#4682b4', '#87ceeb'], base: '#142840' },
+  { name: 'Forest',  colors: ['#1a2e1a', '#2d5a27', '#4a8c3f', '#7ab86e'], base: '#1a2e1a' },
+  { name: 'Desert',  colors: ['#3d2e1a', '#5c4a32', '#8b7355', '#c4a776'], base: '#3d2e1a' },
+  { name: 'Shadow',  colors: ['#12121e', '#1a1a2e', '#2d2d44', '#4a4a6a'], base: '#12121e' },
+];
+
+const CAMO_MAP = new Map(CAMO_DEFS.map(d => [`camo:${d.name}`, d]));
+
+/** Extract the solid base color from a camo value, or return as-is for normal colors */
+export function resolveColor(color: string): string {
+  if (!color?.startsWith('camo:')) return color;
+  return CAMO_MAP.get(color)?.base || color;
+}
+
+/** Check if a color value is a camo pattern */
+export function isCamoColor(color: string): boolean {
+  return color?.startsWith('camo:') || false;
+}
+
+/** Get the NVL overlay SVG (256×256 circular) for a camo color value */
+export function getCamoOverlaySvg(color: string): string | undefined {
+  const def = CAMO_MAP.get(color);
+  if (!def) return undefined;
+  const [c1, c2, c3, c4] = def.colors;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" shape-rendering="crispEdges">
+<defs><clipPath id="c"><circle cx="128" cy="128" r="128"/></clipPath></defs>
+<g clip-path="url(#c)">
+<rect width="256" height="256" fill="${c2}"/>
+<path d="M32 20c24-12 48 8 64 32s40 16 64 0 56 12 64 40-8 56-32 64-48-4-72-24-32 12-56 32-56-4-56-40 0-48 24-64z" fill="${c1}"/>
+<path d="M160 8c20 8 32 32 24 56s8 40 32 48 16 40-8 56-40 8-56-8-8-40-24-56 8-32 0-56 12-48 32-40z" fill="${c3}"/>
+<path d="M20 120c16-20 48-16 64 0s40 8 48-16 32-8 40 16 0 48-16 64-40 16-64 8-32-24-48-40 16-48 32-56z" fill="${c1}"/>
+<path d="M80 72c12-8 32 0 40 16s24 12 40 4 32 16 24 32-16 24-32 20-24-16-40-24-16 8-32 16-24-12-16-32 4-24 16-32z" fill="${c4}"/>
+<path d="M180 140c16 8 20 32 8 48s4 32 20 40-4 24-20 20-24-16-32-32-4-32 8-48 0-36 16-28z" fill="${c3}"/>
+<path d="M8 192c20-8 40 4 48 24s32 16 48 8 32 12 24 32-24 24-48 16-32-16-48-32-16-24-24-48z" fill="${c4}"/>
+<path d="M112 168c12-12 32-4 40 12s24 8 32-8 24 4 20 20-12 28-28 28-24-8-32-20-8-20 0-32z" fill="${c1}"/>
+<path d="M200 48c12 4 20 20 12 32s0 24 12 28 8 20-4 24-20 0-24-12-4-24 0-36 0-20 4-36z" fill="${c2}"/>
+<path d="M48 40c8-4 20 4 24 16s16 8 24-2 20 6 16 18-8 20-20 18-16-6-24-16-8 6-18 12-16-6-10-20 2-18 8-26z" fill="${c3}"/>
+<path d="M140 100c10-6 24 2 28 14s18 10 28 2 22 10 16 24-12 18-24 14-18-10-28-18-10 8-22 14-18-8-12-22 4-18 14-28z" fill="${c4}"/>
+<path d="M60 140c14-6 28 6 32 22s20 14 34 6 26 10 20 28-16 22-32 18-22-10-32-24-10 10-24 18-22-8-16-26 6-24 18-42z" fill="${c2}"/>
+<path d="M170 200c10 4 14 18 8 28s2 18 12 22-2 14-12 12-14-8-18-18-2-18 4-28 0-20 6-16z" fill="${c1}"/>
+<path d="M4 80c10-8 26-4 32 8s18 10 28 4 22 6 18 18-6 20-18 20-18-2-26-12-8 8-18 14-18-4-18-16 0-20 2-36z" fill="${c4}"/>
+<path d="M220 110c8 6 10 20 4 30s4 16 14 18-2 14-12 14-14-4-18-14-2-16 2-24 2-16 10-24z" fill="${c3}"/>
+<path d="M96 8c10-2 22 6 24 18s14 10 24 6 18 8 14 20-10 16-22 14-16-6-24-14-6 8-16 14-16-4-14-16 4-14 14-42z" fill="${c1}"/>
+</g></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+/** Get the CSS background for a camo swatch preview */
+function camoSwatchBg(def: CamoDef): string {
+  const [c1, c2, c3, c4] = def.colors;
+  return `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='${c2}'/><path d='M4 2c3-2 6 1 8 4s5 2 8 0 7 2 8 5-1 7-4 8-6-1-9-3-4 2-7 4-7-1-7-5 0-6 3-8z' fill='${c1}'/><path d='M20 1c3 1 4 4 3 7s1 5 4 6 2 5-1 7-5 1-7-1-1-5-3-7 1-4 0-7 2-6 4-5z' fill='${c3}'/><path d='M10 9c2-1 4 0 5 2s3 2 5 1 4 2 3 4-2 3-4 3-3-2-5-3-2 1-4 2-3-2-2-4 0-3 2-5z' fill='${c4}'/><path d='M2 20c3-1 5 1 6 3s4 2 6 1 4 2 3 4-3 3-6 2-4-2-6-4-2-3-3-6z' fill='${c1}'/></svg>`
+  )}")`;
+}
+
+// ═══════════════════════════════════════════════════
 // COMPONENT
 // ═══════════════════════════════════════════════════
 
@@ -444,7 +508,8 @@ export default function IconColorPicker({ icon, color, onChangeIcon, onChangeCol
     <div style={{ position: 'relative' }}>
       <button ref={triggerRef} onClick={() => { if (!open) updatePosition(); setOpen(!open); }} title="Change icon and color"
         style={{ width: 36, height: 36, borderRadius: 8, border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
-          background: color + '14', cursor: 'pointer', display: 'flex', alignItems: 'center',
+          background: resolveColor(color) + '14',
+          cursor: 'pointer', display: 'flex', alignItems: 'center',
           justifyContent: 'center', transition: 'all 0.15s ease' }}>
         {renderIconByName(icon || 'cube', 20, color)}
       </button>
@@ -476,15 +541,16 @@ export default function IconColorPicker({ icon, color, onChangeIcon, onChangeCol
                 <div style={P.iconGrid}>
                   {cat.icons.map(name => {
                     const isSelected = name === icon;
+                    const isCamo = isCamoColor(color);
                     return (
                       <button key={name} title={name} onClick={() => onChangeIcon(name)}
                         style={{ width: 34, height: 34, borderRadius: 6, border: 'none',
-                          background: isSelected ? color : 'transparent', cursor: 'pointer',
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          background: isSelected ? (isCamo ? resolveColor(color) : color) : 'transparent',
+                          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
                           transition: 'all 0.12s ease' }}
                         onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'; }}
                         onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}>
-                        {renderIconByName(name, 16, isSelected ? '#fff' : 'var(--ws-text-secondary, #3d4f5f)')}
+                        {renderIconByName(name, 16, isSelected ? (isCamo ? color : '#fff') : 'var(--ws-text-secondary, #3d4f5f)')}
                       </button>
                     );
                   })}
@@ -502,9 +568,25 @@ export default function IconColorPicker({ icon, color, onChangeIcon, onChangeCol
                     outlineOffset: 2, transition: 'outline 0.12s ease' }} />
               ))}
             </div>
+            {/* Camo patterns */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, paddingTop: 6,
+              borderTop: '1px solid var(--ws-border, rgba(0,0,0,0.06))' }}>
+              <span style={{ fontSize: 9, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em',
+                color: 'var(--ws-text-tertiary, #8a9ba8)', whiteSpace: 'nowrap' }}>Camo</span>
+              {CAMO_DEFS.map(d => {
+                const val = `camo:${d.name}`;
+                return (
+                  <button key={d.name} onClick={() => onChangeColor(val)} title={d.name}
+                    style={{ width: 22, height: 22, borderRadius: 5, border: 'none',
+                      background: camoSwatchBg(d), backgroundSize: 'cover', backgroundColor: d.base,
+                      cursor: 'pointer', outline: color === val ? `2px solid ${d.colors[2]}` : '2px solid transparent',
+                      outlineOffset: 2, transition: 'outline 0.12s ease' }} />
+                );
+              })}
+            </div>
             <button style={P.customColorBtn} onClick={() => {
               const input = document.createElement('input');
-              input.type = 'color'; input.value = color;
+              input.type = 'color'; input.value = resolveColor(color);
               input.addEventListener('input', (e: any) => onChangeColor(e.target.value));
               input.click();
             }}>
@@ -531,6 +613,27 @@ export function renderIconByName(
   const name = (!iconName || iconName === '📦') ? 'cube' : iconName;
   const paths = BP[name] || BP['cube'];
   if (!paths) return null;
+
+  // Camo pattern fill — renders icon with embedded SVG pattern
+  const camoDef = color?.startsWith('camo:') ? CAMO_MAP.get(color) : undefined;
+  if (camoDef) {
+    const [c1, c2, c3, c4] = camoDef.colors;
+    const pid = `camo-${camoDef.name}-${size}`;
+    return (
+      <svg width={size} height={size} viewBox="0 0 16 16">
+        <defs>
+          <pattern id={pid} patternUnits="userSpaceOnUse" width="16" height="16">
+            <rect width="16" height="16" fill={c2} />
+            <path d="M-1 0c3-1 6 2 8 5s5 2 9-1v6c-3 2-5 1-7-1S4 7 0 9z" fill={c1} />
+            <path d="M6 8c3-2 6 0 8 3v5H5c-1-3 0-5 1-6z" fill={c3} />
+            <path d="M12-1c2 2 2 5 0 7s-1 5 1 7H8c-1-3 0-5 2-7s1-4-1-6z" fill={c4} />
+          </pattern>
+        </defs>
+        {paths.map((d: string, i: number) => <path key={i} d={d} fill={`url(#${pid})`} fillRule="evenodd" />)}
+      </svg>
+    );
+  }
+
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" style={{ fill: color }}>
       {paths.map((d: string, i: number) => <path key={i} d={d} fillRule="evenodd" />)}

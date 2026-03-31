@@ -14,7 +14,7 @@ import ObjectView from '../objects/ObjectView';
 import TwinSyncConfig from './TwinSyncConfig';
 
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
-import { renderIconByName } from './IconColorPicker';
+import { renderIconByName, resolveColor } from './IconColorPicker';
 
 // ═══════════════════════════════════════════════════
 // TYPES
@@ -349,7 +349,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
 
           {/* Object type identity */}
           <div className={styles.otSidebarHeader}>
-            <div className={styles.otSidebarIcon} style={{ background: objectType.color + '14' }}>
+            <div className={styles.otSidebarIcon} style={{ background: resolveColor(objectType.color) + '14' }}>
               {renderIconByName(objectType.icon || 'cube', 20, objectType.color)}
             </div>
             <div className={styles.otSidebarInfo}>
