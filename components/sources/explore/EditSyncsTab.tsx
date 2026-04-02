@@ -14,6 +14,7 @@
 
 import React, { useState, useCallback, useMemo } from 'react';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import syncStyles from './syncs/syncs.module.css';
 
@@ -28,12 +29,16 @@ export interface SyncItem {
   status: 'succeeded' | 'running' | 'failed' | 'pending';
   /** Schedule config (if any) */
   schedule?: SyncSchedule | null;
+  /** Enrichment fields from the real dataset */
+  row_count?: number | null;
+  last_sync_at?: string | null;
+  created_at?: string | null;
 }
 
 export interface SyncSchedule {
   enabled: boolean;
   interval: number;
-  unit: 'minutes' | 'hours' | 'days';
+  unit: 'minutes' | 'hours' | 'days' | 'weeks' | 'months';
   time?: string;       // HH:mm format
   timezone?: string;   // e.g. "Europe/Madrid"
 }
@@ -71,7 +76,22 @@ const UNIT_OPTIONS: { value: SyncSchedule['unit']; label: string }[] = [
   { value: 'minutes', label: 'Minute' },
   { value: 'hours', label: 'Hour' },
   { value: 'days', label: 'Day' },
+  { value: 'weeks', label: 'Week' },
+  { value: 'months', label: 'Month' },
 ];
+
+// ─────────────────────────────────────────────────────────────────
+// DETAIL ROW — reusable label + value row for the Details section
+// ─────────────────────────────────────────────────────────────────
+
+function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 13 }}>
+      <span style={{ color: 'var(--ws-text-tertiary)', minWidth: 130, flexShrink: 0 }}>{label}</span>
+      {children}
+    </div>
+  );
+}
 
 // ─────────────────────────────────────────────────────────────────
 // COMPONENT
@@ -98,6 +118,10 @@ export default function EditSyncsTab({
   const [scheduleAmPm, setScheduleAmPm] = useState<'AM' | 'PM'>('AM');
   const [scheduleTimezone, setScheduleTimezone] = useState('Europe/Madrid');
   const [savingSchedule, setSavingSchedule] = useState(false);
+  const [savedFeedback, setSavedFeedback] = useState(false);
+
+  // Mark form as dirty (clears saved indicator)
+  const dirty = () => setSavedFeedback(false);
 
   // ── Derived ──
   const hasSelection = selectedIds.size > 0;
@@ -126,6 +150,7 @@ export default function EditSyncsTab({
     if (hasSelection) return; // Don't open schedule if in selection mode
     const sync = syncs.find(s => s.id === syncId);
     setFocusedSyncId(syncId);
+    setSavedFeedback(false);
 
     // Pre-populate schedule form from sync's existing schedule
     if (sync?.schedule?.enabled) {
@@ -142,8 +167,17 @@ export default function EditSyncsTab({
         setScheduleAmPm('AM');
       }
       setScheduleTimezone(sync.schedule.timezone || 'Europe/Madrid');
+    } else if (sync?.schedule?.enabled === false) {
+      // Previously saved as manual
+      setScheduleEnabled(false);
+      setScheduleInterval(1);
+      setScheduleUnit('days');
+      setScheduleTime('12:00');
+      setScheduleAmPm('AM');
+      setScheduleTimezone('Europe/Madrid');
     } else {
-      setScheduleEnabled(true);
+      // Never configured — default to manual
+      setScheduleEnabled(false);
       setScheduleInterval(1);
       setScheduleUnit('days');
       setScheduleTime('12:00');
@@ -215,9 +249,34 @@ export default function EditSyncsTab({
       timezone: scheduleTimezone,
     };
 
-    onSaveSchedule?.(focusedSyncId, schedule);
+    try {
+      await onSaveSchedule?.(focusedSyncId, schedule);
+      setSavedFeedback(true);
+    } catch {
+      setSavedFeedback(false);
+    }
     setSavingSchedule(false);
   }, [focusedSyncId, scheduleEnabled, scheduleInterval, scheduleUnit, scheduleTime, scheduleAmPm, scheduleTimezone, onSaveSchedule]);
+
+  // ── Drop schedule (immediate save) ──
+  const handleDropSchedule = useCallback(async () => {
+    if (!focusedSyncId) return;
+    setScheduleEnabled(false);
+    setSavingSchedule(true);
+    try {
+      await onSaveSchedule?.(focusedSyncId, {
+        enabled: false,
+        interval: scheduleInterval,
+        unit: scheduleUnit,
+        time: scheduleTime,
+        timezone: scheduleTimezone,
+      });
+      setSavedFeedback(true);
+    } catch {
+      setSavedFeedback(false);
+    }
+    setSavingSchedule(false);
+  }, [focusedSyncId, scheduleInterval, scheduleUnit, scheduleTime, scheduleTimezone, onSaveSchedule]);
 
   // ── Truncate sync name for display ──
   const truncateName = (name: string, max: number = 40) =>
@@ -299,7 +358,11 @@ export default function EditSyncsTab({
                     <span className={styles.editSyncsItemName} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {truncateName(sync.name)}
                     </span>
-                    <span className={styles.editSyncsItemPath}>{sync.path}</span>
+                    <span className={styles.editSyncsItemPath}>
+                      {sync.schedule?.enabled
+                        ? `Every ${sync.schedule.interval} ${sync.schedule.unit}`
+                        : 'Manual'}
+                    </span>
                   </div>
 
                   {/* Running indicator */}
@@ -474,25 +537,24 @@ export default function EditSyncsTab({
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                   <button
-                    onClick={() => { /* TODO: open sync details */ }}
-                    className={styles.estViewDetailsBtn}
-                  >
-                    View sync details
-                    <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M4 12L12 4M12 4H6M12 4v6" />
-                    </svg>
-                  </button>
-                  <button
                     onClick={handleSaveSchedule}
-                    disabled={savingSchedule}
+                    disabled={savingSchedule || savedFeedback}
                     style={{
                       padding: '6px 16px', borderRadius: 4,
-                      background: '#238551', color: '#fff', border: 'none',
+                      background: savedFeedback ? '#1c6e42' : '#238551',
+                      color: '#fff', border: 'none',
                       fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
                       opacity: savingSchedule ? 0.7 : 1,
+                      display: 'inline-flex', alignItems: 'center', gap: 5,
+                      transition: 'background 0.2s',
                     }}
                   >
-                    {savingSchedule ? 'Saving…' : 'Save'}
+                    {savingSchedule ? 'Saving…' : savedFeedback ? (
+                      <>
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round"><polyline points="3 8 6.5 11.5 13 5" /></svg>
+                        Saved
+                      </>
+                    ) : 'Save'}
                   </button>
                 </div>
               </div>
@@ -529,7 +591,7 @@ export default function EditSyncsTab({
                     <span style={{ fontSize: 13, color: 'var(--ws-text-secondary)', whiteSpace: 'nowrap' }}>Run this import</span>
                     <select
                       value={scheduleEnabled ? 'schedule' : 'manual'}
-                      onChange={e => setScheduleEnabled(e.target.value === 'schedule')}
+                      onChange={e => { setScheduleEnabled(e.target.value === 'schedule'); dirty(); }}
                       style={{
                         padding: '6px 28px 6px 10px', borderRadius: 4,
                         border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
@@ -559,7 +621,7 @@ export default function EditSyncsTab({
                           min={1}
                           max={999}
                           value={scheduleInterval}
-                          onChange={e => setScheduleInterval(Math.max(1, parseInt(e.target.value) || 1))}
+                          onChange={e => { setScheduleInterval(Math.max(1, parseInt(e.target.value) || 1)); dirty(); }}
                           style={{
                             width: 64, padding: '6px 10px', borderRadius: 4,
                             border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
@@ -568,7 +630,7 @@ export default function EditSyncsTab({
                         />
                         <select
                           value={scheduleUnit}
-                          onChange={e => setScheduleUnit(e.target.value as SyncSchedule['unit'])}
+                          onChange={e => { setScheduleUnit(e.target.value as SyncSchedule['unit']); dirty(); }}
                           style={{
                             padding: '6px 28px 6px 10px', borderRadius: 4,
                             border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
@@ -592,7 +654,7 @@ export default function EditSyncsTab({
                           <input
                             type="text"
                             value={scheduleTime}
-                            onChange={e => setScheduleTime(e.target.value)}
+                            onChange={e => { setScheduleTime(e.target.value); dirty(); }}
                             placeholder="12:00"
                             style={{
                               width: 72, padding: '6px 10px', borderRadius: 4,
@@ -607,7 +669,7 @@ export default function EditSyncsTab({
                             {(['AM', 'PM'] as const).map(v => (
                               <button
                                 key={v}
-                                onClick={() => setScheduleAmPm(v)}
+                                onClick={() => { setScheduleAmPm(v); dirty(); }}
                                 className={`${styles.estAmPmBtn} ${scheduleAmPm === v ? styles.estAmPmBtnActive : ''}`}
                               >
                                 {v}
@@ -622,7 +684,7 @@ export default function EditSyncsTab({
                         <span style={{ fontSize: 13, color: 'var(--ws-text-secondary)', width: 80, flexShrink: 0 }}> </span>
                         <select
                           value={scheduleTimezone}
-                          onChange={e => setScheduleTimezone(e.target.value)}
+                          onChange={e => { setScheduleTimezone(e.target.value); dirty(); }}
                           style={{
                             padding: '6px 28px 6px 10px', borderRadius: 4,
                             border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
@@ -642,20 +704,99 @@ export default function EditSyncsTab({
                   )}
                 </div>
 
-                {/* Transaction type section (placeholder, matches Foundry UI) */}
-                <div style={{ padding: '16px 0', borderBottom: '1px solid var(--ws-border)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5">
-                      <rect x="3" y="3" width="18" height="18" rx="2" />
-                      <path d="M3 9h18M9 3v18" />
-                    </svg>
-                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>Transaction type</span>
+                {/* Details section — collapsed by default, reflects persisted state only */}
+                <details style={{ padding: '20px 0', borderBottom: '1px solid var(--ws-border)' }}>
+                  <summary style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', listStyle: 'none', userSelect: 'none' }}>
+                    {renderIconByName('info-sign', 16, 'var(--ws-text-secondary)')}
+                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)', flex: 1 }}>Details</span>
+                  </summary>
+                  <div style={{ padding: '16px 0 0 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    {/* Output dataset */}
+                    <DetailRow label="Output dataset">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#2d72d2', fontFamily: '"SF Mono", monospace', fontSize: 12 }}>
+                        {renderIconByName('th', 13, '#2d72d2')}
+                        {focusedSync.name}
+                      </span>
+                    </DetailRow>
+                    {/* Source */}
+                    <DetailRow label="Source">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#2d72d2', fontSize: 12 }}>
+                        {renderIconByName('database', 13, '#2d72d2')}
+                        {serviceType ? serviceType.charAt(0).toUpperCase() + serviceType.slice(1) : 'PostgreSQL'}
+                      </span>
+                    </DetailRow>
+                    {/* Build status */}
+                    <DetailRow label="Build details">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: focusedSync.status === 'succeeded' ? '#238551' : focusedSync.status === 'failed' ? '#cd4246' : focusedSync.status === 'running' ? '#2d72d2' : 'var(--ws-text)' }}>
+                        {renderIconByName(focusedSync.status === 'succeeded' ? 'tick-circle' : focusedSync.status === 'failed' ? 'error' : focusedSync.status === 'running' ? 'refresh' : 'time', 13, 'currentColor')}
+                        {focusedSync.status === 'succeeded' ? 'Succeeded' : focusedSync.status === 'failed' ? 'Failed' : focusedSync.status === 'running' ? 'Running…' : 'Pending'}
+                        {focusedSync.last_sync_at && (
+                          <span style={{ color: 'var(--ws-text-tertiary)', fontSize: 11, marginLeft: 4 }}>
+                            on {new Date(focusedSync.last_sync_at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}, {new Date(focusedSync.last_sync_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                          </span>
+                        )}
+                      </span>
+                    </DetailRow>
+                    {/* Row count */}
+                    {focusedSync.row_count != null && focusedSync.row_count > 0 && (
+                      <DetailRow label="Rows">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                          {renderIconByName('list', 13, 'var(--ws-text-secondary)')}
+                          {focusedSync.row_count.toLocaleString()}
+                        </span>
+                      </DetailRow>
+                    )}
+                    {/* Next run — persisted state only */}
+                    <DetailRow label="Next run">
+                      {focusedSync.schedule?.enabled ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 10px', borderRadius: 4, background: 'rgba(45,114,210,0.08)', color: '#2d72d2', fontWeight: 600, fontSize: 11 }}>
+                            {renderIconByName('timeline-events', 11, '#2d72d2')}
+                            Every {focusedSync.schedule.interval} {focusedSync.schedule.unit}
+                          </span>
+                          <button
+                            onClick={handleDropSchedule}
+                            style={{
+                              display: 'inline-flex', alignItems: 'center', gap: 5,
+                              padding: '4px 10px', borderRadius: 4,
+                              border: '1px solid rgba(205,66,70,0.3)', background: 'rgba(205,66,70,0.06)',
+                              color: '#cd4246', fontSize: 11, fontWeight: 600,
+                              cursor: 'pointer', fontFamily: 'inherit', transition: 'all 0.15s',
+                            }}
+                            onMouseEnter={e => { e.currentTarget.style.background = 'rgba(205,66,70,0.12)'; e.currentTarget.style.borderColor = 'rgba(205,66,70,0.5)'; }}
+                            onMouseLeave={e => { e.currentTarget.style.background = 'rgba(205,66,70,0.06)'; e.currentTarget.style.borderColor = 'rgba(205,66,70,0.3)'; }}
+                          >
+                            {renderIconByName('cross', 10, '#cd4246')}
+                            Drop
+                          </button>
+                        </span>
+                      ) : (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 10px', borderRadius: 4, background: 'var(--ws-bg-subtle)', color: 'var(--ws-text-secondary)', fontWeight: 600, fontSize: 11 }}>
+                          {renderIconByName('hand', 11, 'var(--ws-text-secondary)')}
+                          Manual
+                        </span>
+                      )}
+                    </DetailRow>
+                    {/* Sync RID */}
+                    <DetailRow label="Sync RID">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 4, border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)', fontFamily: '"SF Mono", monospace', fontSize: 11, color: 'var(--ws-text-secondary)', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {focusedSync.id}
+                        <span style={{ cursor: 'pointer', flexShrink: 0, display: 'inline-flex' }} onClick={() => navigator.clipboard.writeText(focusedSync.id)}>
+                          {renderIconByName('duplicate', 12, 'var(--ws-text-tertiary)')}
+                        </span>
+                      </span>
+                    </DetailRow>
+                    {/* Created at */}
+                    {focusedSync.created_at && (
+                      <DetailRow label="Created">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ws-text-secondary)' }}>
+                          {renderIconByName('calendar', 13, 'var(--ws-text-tertiary)')}
+                          {new Date(focusedSync.created_at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
+                        </span>
+                      </DetailRow>
+                    )}
                   </div>
-                  <p style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', margin: '8px 0 0', lineHeight: 1.5 }}>
-                    Transaction types define how the platform adds new, updated data to your existing dataset.
-                    Currently using <strong>SNAPSHOT</strong> (full replace on each sync).
-                  </p>
-                </div>
+                </details>
               </div>
             </div>
           )}

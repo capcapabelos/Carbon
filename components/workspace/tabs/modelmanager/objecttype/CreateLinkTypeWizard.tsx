@@ -593,7 +593,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
   }, [relType]);
 
   const selectedTarget = allTypes.find(t => t.id === targetTypeId);
-  const targetPK = targetProps.find(p => p.role === 'primary')
+  const targetPK = targetProps.find(p => p.role === 'primary' || p.role === 'both')
     || (selectedTarget ? { column_name: 'primary_key', display_name: 'Primary Key', data_type: 'Text', role: 'primary' as const } : null);
   const targetTypes = useMemo(() => allTypes.filter(t => t.id !== sourceObjectType.id), [allTypes, sourceObjectType.id]);
   const fkCandidates = useMemo(() => sourceProps, [sourceProps]);
@@ -916,7 +916,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
     return false;
   }, []);
 
-  const sourcePK = sourceProps.find(p => p.role === 'primary');
+  const sourcePK = sourceProps.find(p => p.role === 'primary' || p.role === 'both');
   // Disable FK candidates whose type is incompatible with the target PK
   const fkDisabledFn = useCallback((p: PropertyOption): string | null => {
     if (!targetPK) return null;
@@ -1368,8 +1368,8 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
                         {/* Row 2: Source PK (read-only) */}
                         <div className={`${lk.resField} ${lk.resR2C1}`}>
                           <div className={lk.resPkDisplay}>
-                            <span className={lk.resPkIcon}>{renderDataTypeIcon(sourceProps.find(p => p.role === 'primary')?.data_type || 'Text', 14)}</span>
-                            <span className={lk.resPkName}>{sourceProps.find(p => p.role === 'primary')?.display_name || 'Primary Key'}</span>
+                            <span className={lk.resPkIcon}>{renderDataTypeIcon(sourceProps.find(p => p.role === 'primary' || p.role === 'both')?.data_type || 'Text', 14)}</span>
+                            <span className={lk.resPkName}>{sourceProps.find(p => p.role === 'primary' || p.role === 'both')?.display_name || 'Primary Key'}</span>
                             <span className={lk.resPkKeyIcon} title="Primary key">{renderIconByName('key', 14, 'var(--ws-text-tertiary, #8b949e)')}</span>
                           </div>
                         </div>

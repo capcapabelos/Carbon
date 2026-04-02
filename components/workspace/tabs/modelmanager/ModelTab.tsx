@@ -200,8 +200,8 @@ export default function ModelTab() {
           description: config.metadata.description, icon: config.metadata.icon || 'cube', color: config.metadata.iconColor,
           sourceId: config.source.sourceId, sourceService: config.source.sourceService,
           datasetId: config.source.datasetId, datasetName: config.source.datasetName,
-          primaryKeyColumn: config.properties.find(p => p.role === 'primary')?.columnName || null,
-          titleColumn: config.properties.find(p => p.role === 'title')?.columnName || null,
+          primaryKeyColumn: config.properties.find(p => p.role === 'primary' || p.role === 'both')?.columnName || null,
+          titleColumn: config.properties.find(p => p.role === 'title' || p.role === 'both')?.columnName || null,
           properties: config.properties, saveLocation: config.saveLocation,
         }),
       });

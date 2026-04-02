@@ -92,10 +92,13 @@
   white-space: nowrap; letter-spacing: -0.01em;
 }
 .itemActive .itemName { font-weight: 600; color: #2D8659; }
-.itemMeta {
-  margin-left: auto; font-size: 10px; color: var(--text-color-secondary);
-  font-weight: 500; flex-shrink: 0; display: flex; align-items: center; gap: 5px;
+.itemDots {
+  margin-left: auto; font-size: 14px; font-weight: 700; color: var(--text-color-secondary);
+  flex-shrink: 0; opacity: 0; transition: opacity 0.15s; line-height: 1;
+  padding: 0 2px;
 }
+.item:hover .itemDots { opacity: 0.5; }
+.itemDots:hover { opacity: 1 !important; }
 
 .liveDot {
   width: 6px; height: 6px; border-radius: 3px; flex-shrink: 0;
@@ -103,6 +106,8 @@
   box-shadow: 0 0 6px rgba(var(--color-success-rgb), 0.4);
   animation: ds-pulse-live 2s ease-in-out infinite;
 }
+
+.syncBadge { display: flex; align-items: center; opacity: 0.7; flex-shrink: 0; }
 
 .sidebarFooter { padding: 8px 12px; border-top: 1px solid var(--border-color-light); flex-shrink: 0; }
 .newBtn {
@@ -139,6 +144,44 @@
 .tabActive { background: rgba(45, 134, 89, 0.10); font-weight: 600; color: #2D8659; }
 .tabActive:hover { background: rgba(45, 134, 89, 0.10); }
 .spacer { flex: 1; }
+
+.syncInfoTab {
+  display: flex; align-items: center; justify-content: center;
+  padding: 0 6px; cursor: help; opacity: 0.8; flex-shrink: 0;
+  transition: opacity 0.15s;
+}
+.syncInfoTab:hover { opacity: 1; }
+
+/* Run button */
+.runBtn {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 14px;
+  border: none; border-radius: 5px; background: #2D8659; color: #fff;
+  font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit;
+  flex-shrink: 0; transition: background 0.15s;
+}
+.runBtn:hover { background: #236B48; }
+.runBtnDisabled { opacity: 0.5; cursor: not-allowed; }
+.runBtnCancel {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 14px;
+  border: none; border-radius: 5px; background: #cd4246; color: #fff;
+  font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit;
+  flex-shrink: 0;
+}
+.sqlMeta {
+  font-size: 10.5px; color: var(--text-color-secondary);
+  font-family: "SF Mono", monospace; flex-shrink: 0;
+}
+/* SQL error — full output area */
+.sqlErrorOutput {
+  flex: 1; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 12px; padding: 40px 24px; text-align: center;
+}
+.sqlErrorIcon { color: #cd4246; opacity: 0.6; }
+.sqlErrorMsg {
+  font-size: 13px; font-weight: 500; color: #cd4246; line-height: 1.6;
+  max-width: 480px; font-family: "Source Code Pro", "SF Mono", Menlo, Consolas, monospace;
+  white-space: pre-wrap; word-break: break-word;
+}
 
 .filter {
   display: flex; align-items: center; gap: 6px; height: 30px;
@@ -450,6 +493,15 @@
   font-size: 13px; font-weight: 500; color: var(--text-color-secondary);
   letter-spacing: -0.01em; opacity: 0.7;
 }
+
+/* Edit row overlay — portal at body level */
+.editOverlay {
+  position: fixed; top: 0; right: 0; bottom: 0;
+  z-index: 300; display: flex; justify-content: flex-end;
+  background: rgba(0, 0, 0, 0.15);
+  animation: ds-fade-in 0.15s ease;
+}
+@keyframes ds-fade-in { from { opacity: 0; } to { opacity: 1; } }
 
 .loading {
   flex: 1; display: flex; align-items: center; justify-content: center;

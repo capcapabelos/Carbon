@@ -218,20 +218,30 @@ export default function PropertiesStep({
   }, [value, onChange]);
 
   const setPrimaryKey = useCallback((colName: string) => {
-    const next = value.map(p => ({
-      ...p,
-      role: p.columnName === colName ? 'primary' as const
-        : p.role === 'primary' ? null : p.role,
-    }));
+    const next = value.map(p => {
+      if (p.columnName === colName) {
+        // If already title, become both; otherwise just primary
+        return { ...p, role: (p.role === 'title' || p.role === 'both') ? 'both' as const : 'primary' as const };
+      }
+      // Clear primary from previous holder
+      if (p.role === 'primary') return { ...p, role: null };
+      if (p.role === 'both') return { ...p, role: 'title' as const };
+      return p;
+    });
     onChange(next);
   }, [value, onChange]);
 
   const setTitleProp = useCallback((colName: string) => {
-    const next = value.map(p => ({
-      ...p,
-      role: p.columnName === colName ? 'title' as const
-        : p.role === 'title' ? null : p.role,
-    }));
+    const next = value.map(p => {
+      if (p.columnName === colName) {
+        // If already primary, become both; otherwise just title
+        return { ...p, role: (p.role === 'primary' || p.role === 'both') ? 'both' as const : 'title' as const };
+      }
+      // Clear title from previous holder
+      if (p.role === 'title') return { ...p, role: null };
+      if (p.role === 'both') return { ...p, role: 'primary' as const };
+      return p;
+    });
     onChange(next);
   }, [value, onChange]);
 
@@ -256,8 +266,8 @@ export default function PropertiesStep({
     onChange(value.filter((_, i) => i !== idx));
   }, [value, onChange]);
 
-  const primaryKeyProp = value.find(p => p.role === 'primary');
-  const titleProp = value.find(p => p.role === 'title');
+  const primaryKeyProp = value.find(p => p.role === 'primary' || p.role === 'both');
+  const titleProp = value.find(p => p.role === 'title' || p.role === 'both');
 
   // ── Loading state ──
   if (loading) {
@@ -321,10 +331,10 @@ export default function PropertiesStep({
                 </span>
               </div>
               <div>
-                {prop.role === 'primary' && (
+                {(prop.role === 'primary' || prop.role === 'both') && (
                   <span className={`${styles.propsRoleBadge} ${styles.propsRolePrimary}`}>PK</span>
                 )}
-                {prop.role === 'title' && (
+                {(prop.role === 'title' || prop.role === 'both') && (
                   <span className={`${styles.propsRoleBadge} ${styles.propsRoleTitle}`}>TITLE</span>
                 )}
               </div>

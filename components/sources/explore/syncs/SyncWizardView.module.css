@@ -402,21 +402,26 @@
 .runSingleBtn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 5px 12px;
-  border: 1px solid var(--ws-border-light);
-  border-radius: 4px;
-  background: var(--ws-bg-elevated);
-  color: var(--ws-text);
-  font-size: 12px;
-  font-weight: 500;
+  padding: 7px 16px;
+  border: none;
+  border-radius: 6px;
+  background: #2d72d2;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
   font-family: inherit;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background 0.15s;
 }
 
 .runSingleBtn:hover {
-  background: var(--ws-bg-hover);
+  background: #215db0;
+}
+
+.runSingleBtn svg {
+  fill: #fff;
 }
 
 /* ── Form elements ── */

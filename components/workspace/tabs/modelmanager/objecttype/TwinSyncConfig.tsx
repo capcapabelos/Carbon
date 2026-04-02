@@ -52,7 +52,7 @@ export default function TwinSyncConfig({
   userId, twinSyncing, onSyncToTwin, onFieldChanged,
 }: TwinSyncConfigProps) {
 
-  // ── Real twin status from Neo4j ──
+  // ── Twin status from Supabase (native — no Neo4j) ──
   const [twinStatus, setTwinStatus] = useState<TwinStatus>('checking');
   const [twinMeta, setTwinMeta] = useState<{ objects: number; lastSync: string | null }>({ objects: 0, lastSync: null });
 
@@ -60,26 +60,16 @@ export default function TwinSyncConfig({
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/model/twin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'cypher-query',
-            query: `MATCH (ot:ObjectType {id: $otId, userId: $userId})
-                    OPTIONAL MATCH (o:Object {objectTypeId: $otId, userId: $userId})
-                    RETURN ot.name AS name, ot.lastSyncAt AS lastSync, count(o) AS objectCount`,
-            params: { otId: objectType.id },
-          }),
-        });
+        // Check if the object type exists and has objects — fully native Supabase
+        const res = await fetch(`/api/model?objectTypeId=${objectType.id}&userId=${userId}`);
         if (cancelled) return;
         if (!res.ok) { setTwinStatus('error'); return; }
         const data = await res.json();
-        const records = data.records || data.rows || [];
-        if (records.length > 0 && records[0].name) {
+        if (data.name) {
           setTwinStatus('connected');
           setTwinMeta({
-            objects: parseInt(records[0].objectCount, 10) || 0,
-            lastSync: records[0].lastSync || null,
+            objects: data.object_count || objectCount || 0,
+            lastSync: data.updated_at || null,
           });
         } else {
           setTwinStatus('not_synced');
@@ -89,7 +79,7 @@ export default function TwinSyncConfig({
       }
     })();
     return () => { cancelled = true; };
-  }, [objectType.id, userId, twinSyncing]);
+  }, [objectType.id, userId, objectCount, twinSyncing]);
 
   // When syncing, override status
   const status: TwinStatus = twinSyncing ? 'syncing' : twinStatus;
@@ -230,8 +220,8 @@ export default function TwinSyncConfig({
                   <div className={styles.listItemInfo}>
                     <div className={styles.listItemName}>
                       {p.display_name || p.column_name}
-                      {p.role === 'primary' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 600, color: '#b45309' }}>PK</span>}
-                      {p.role === 'title' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 600, color: '#0369a1' }}>TITLE</span>}
+                      {(p.role === 'primary' || p.role === 'both') && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 600, color: '#b45309' }}>PK</span>}
+                      {(p.role === 'title' || p.role === 'both') && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 600, color: '#0369a1' }}>TITLE</span>}
                     </div>
                     <div className={styles.listItemMeta}>
                       {p.column_name} · <span style={{ color: meta.color }}>{p.data_type}</span>

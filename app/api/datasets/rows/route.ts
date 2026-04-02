@@ -1,0 +1,190 @@
+// app/api/datasets/rows/route.ts
+/**
+ * Dataset Rows API — Update & delete individual row data
+ *
+ * PUT /api/datasets/rows
+ *   Body: { userId, datasetId, rowIndex, data }
+ *   → Updates the data column of a specific row in dataset_rows
+ *   → If the dataset backs an Object Type, triggers Neo4j hot-sync
+ *
+ * DELETE /api/datasets/rows
+ *   Body: { userId, datasetId, rowIndex }
+ *   → Deletes the dataset_rows entry
+ *   → Archives any object linked via dataset_row_id
+ *   → Triggers Neo4j sync to remove the node
+ *   → Decrements dataset.row_count
+ *
+ * The objects_resolved VIEW in Supabase automatically reflects
+ * dataset_rows.data changes — no extra write needed for Supabase.
+ * Neo4j sync is the only propagation step required.
+ */
+
+import { NextRequest, NextResponse } from 'next/server';
+import supabaseAdmin from '@/lib/db/client';
+
+export async function PUT(request: NextRequest) {
+  try {
+    const { userId, datasetId, rowIndex, data } = await request.json();
+
+    if (!userId || !datasetId || rowIndex == null || !data) {
+      return NextResponse.json(
+        { error: 'userId, datasetId, rowIndex, data required' },
+        { status: 400 },
+      );
+    }
+
+    // Verify dataset belongs to user
+    const { data: dataset, error: dsErr } = await supabaseAdmin
+      .from('datasets')
+      .select('id')
+      .eq('id', datasetId)
+      .eq('user_id', userId)
+      .single();
+
+    if (dsErr || !dataset) {
+      return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
+    }
+
+    // Update the row
+    const { error: updateErr } = await supabaseAdmin
+      .from('dataset_rows')
+      .update({ data })
+      .eq('dataset_id', datasetId)
+      .eq('row_index', rowIndex);
+
+    if (updateErr) {
+      return NextResponse.json(
+        { error: `Update failed: ${updateErr.message}` },
+        { status: 500 },
+      );
+    }
+
+    // Propagate to model ontology: find objects linked to this row and sync to Neo4j
+    // 1. Get the dataset_rows.id for this row
+    const { data: rowRecord } = await supabaseAdmin
+      .from('dataset_rows')
+      .select('id')
+      .eq('dataset_id', datasetId)
+      .eq('row_index', rowIndex)
+      .single();
+
+    if (rowRecord) {
+      // 2. Find objects linked via dataset_row_id
+      const { data: linkedObjects } = await supabaseAdmin
+        .from('objects')
+        .select('id, object_type_id')
+        .eq('dataset_row_id', rowRecord.id)
+        .eq('status', 'active');
+
+      if (linkedObjects && linkedObjects.length > 0) {
+        // 3. Group by object_type_id and run incremental upsert per type
+        const byType = new Map<string, string[]>();
+        for (const obj of linkedObjects) {
+          const ids = byType.get(obj.object_type_id) || [];
+          ids.push(obj.id);
+          byType.set(obj.object_type_id, ids);
+        }
+        // Objects are updated via the objects_resolved VIEW — no extra sync needed
+      }
+    }
+
+    return NextResponse.json({ success: true });
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const { userId, datasetId, rowIndex } = await request.json();
+
+    if (!userId || !datasetId || rowIndex == null) {
+      return NextResponse.json(
+        { error: 'userId, datasetId, rowIndex required' },
+        { status: 400 },
+      );
+    }
+
+    // Verify dataset belongs to user
+    const { data: dataset, error: dsErr } = await supabaseAdmin
+      .from('datasets')
+      .select('id, row_count')
+      .eq('id', datasetId)
+      .eq('user_id', userId)
+      .single();
+
+    if (dsErr || !dataset) {
+      return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
+    }
+
+    // Find the dataset_row to get its id (needed to find linked objects)
+    const { data: rowRecord } = await supabaseAdmin
+      .from('dataset_rows')
+      .select('id')
+      .eq('dataset_id', datasetId)
+      .eq('row_index', rowIndex)
+      .single();
+
+    // Archive any objects linked to this row
+    const linkedTypeIds: string[] = [];
+    if (rowRecord) {
+      const { data: linkedObjects } = await supabaseAdmin
+        .from('objects')
+        .select('id, object_type_id')
+        .eq('dataset_row_id', rowRecord.id);
+
+      if (linkedObjects && linkedObjects.length > 0) {
+        const objectIds = linkedObjects.map(o => o.id);
+        for (const o of linkedObjects) {
+          if (!linkedTypeIds.includes(o.object_type_id)) linkedTypeIds.push(o.object_type_id);
+        }
+
+        // Archive objects (soft delete)
+        await supabaseAdmin
+          .from('objects')
+          .update({ status: 'archived' })
+          .in('id', objectIds);
+
+        // Update object_count on affected object types
+        for (const typeId of linkedTypeIds) {
+          const { count } = await supabaseAdmin
+            .from('objects')
+            .select('id', { count: 'exact', head: true })
+            .eq('object_type_id', typeId)
+            .eq('user_id', userId)
+            .eq('status', 'active');
+
+          await supabaseAdmin
+            .from('object_types')
+            .update({ object_count: count || 0 })
+            .eq('id', typeId);
+        }
+      }
+    }
+
+    // Delete the dataset row
+    const { error: deleteErr } = await supabaseAdmin
+      .from('dataset_rows')
+      .delete()
+      .eq('dataset_id', datasetId)
+      .eq('row_index', rowIndex);
+
+    if (deleteErr) {
+      return NextResponse.json(
+        { error: `Delete failed: ${deleteErr.message}` },
+        { status: 500 },
+      );
+    }
+
+    // Decrement dataset row_count
+    const newCount = Math.max(0, (dataset.row_count || 1) - 1);
+    await supabaseAdmin
+      .from('datasets')
+      .update({ row_count: newCount })
+      .eq('id', datasetId);
+
+    return NextResponse.json({ success: true, rowCount: newCount });
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}

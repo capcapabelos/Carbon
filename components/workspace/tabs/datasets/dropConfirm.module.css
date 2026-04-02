@@ -1,0 +1,167 @@
+/* ═══════════════════════════════════════════════════════════════════
+   components/workspace/tabs/datasets/dropConfirm.module.css
+   Drop dataset confirmation dialog
+   ═══════════════════════════════════════════════════════════════════ */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: fadeIn 0.15s ease;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.dialog {
+  width: 540px;
+  max-width: calc(100vw - 32px);
+  border-radius: 12px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-light);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  overflow: hidden;
+  animation: slideUp 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(12px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ── Warning banner ── */
+
+.warningBanner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 28px;
+  background: rgba(229, 72, 77, 0.08);
+  border-bottom: 1px solid rgba(229, 72, 77, 0.12);
+}
+
+.warningIcon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: #e5484d;
+}
+
+.warningText {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e5484d;
+}
+
+/* ── Header ── */
+
+.header {
+  padding: 24px 28px 16px;
+  font-size: 14px;
+  color: var(--ws-text);
+  line-height: 1.6;
+}
+
+.headerBold {
+  font-weight: 700;
+}
+
+/* ── SQL preview ── */
+
+.sqlPreview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 28px;
+  padding: 14px 18px;
+  border-radius: 8px;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border);
+}
+
+.sqlDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ws-text-quaternary);
+  flex-shrink: 0;
+}
+
+.sqlText {
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  font-size: 13px;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sqlKeyword {
+  color: #e5484d;
+  font-weight: 600;
+}
+
+.sqlEntity {
+  color: var(--ws-text-secondary);
+}
+
+/* ── Footer ── */
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 20px 28px;
+  border-top: 1px solid var(--ws-border);
+}
+
+.cancelBtn {
+  padding: 8px 20px;
+  border-radius: 6px;
+  border: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.cancelBtn:hover {
+  background: var(--ws-bg-hover);
+  border-color: var(--ws-border-strong);
+}
+
+.dropBtn {
+  padding: 8px 22px;
+  border-radius: 6px;
+  border: none;
+  background: #e5484d;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.dropBtn:hover {
+  background: #cd2b31;
+  box-shadow: 0 2px 8px rgba(229, 72, 77, 0.3);
+}
+
+.dropBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  box-shadow: none;
+}

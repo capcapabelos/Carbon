@@ -7,6 +7,7 @@
 'use client';
 
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import {
   Search, Filter, Plus, ChevronRight,
@@ -17,7 +18,7 @@ import {
   Check, Loader2, PanelRightClose, AlertCircle,
   ChevronsUpDown,
 } from 'lucide-react';
-import { renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { renderDataTypeIcon, renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { getTypeMeta, normalizeDbType } from '@/lib/types/base-types';
 import type { OnMount } from '@monaco-editor/react';
 import type { editor as MonacoEditor } from 'monaco-editor';
@@ -27,6 +28,10 @@ import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import CreateDatasetModal from './CreateDatasetModal';
 import ImportDropZone from './ImportDropZone';
+import RowContextMenu from './RowContextMenu';
+import RowEditPanel from './RowEditPanel';
+import DatasetContextMenu from './DatasetContextMenu';
+import DropConfirmDialog from './DropConfirmDialog';
 import s from './datasets.module.css';
 
 const MonacoEditor_ = dynamic(() => import('@monaco-editor/react'), { ssr: false });
@@ -57,6 +62,7 @@ interface DatasetRecord {
   file_id: string;
   project_id: string;
   credential_id: string | null;
+  sync_active: boolean;
 }
 
 interface DatasetRow {
@@ -120,12 +126,16 @@ function cx(...args: (string | false | null | undefined)[]) { return args.filter
 // SIDEBAR
 // ============================================================================
 
-function Sidebar({ datasets, selected, search, loading, onSelect, onSearchChange, onInsertName, onCreateNew }: {
+function Sidebar({ datasets, selected, search, loading, onSelect, onSearchChange, onInsertName, onCreateNew, onDeleteDataset, onCloneDataset }: {
   datasets: DatasetRecord[]; selected: string | null; search: string;
   loading: boolean; onSelect: (id: string) => void; onSearchChange: (v: string) => void;
   onInsertName?: (name: string) => void;
   onCreateNew?: () => void;
+  onDeleteDataset?: (ds: DatasetRecord) => void;
+  onCloneDataset?: (ds: DatasetRecord) => void;
 }) {
+  const [dsMenu, setDsMenu] = useState<{ x: number; y: number; ds: DatasetRecord } | null>(null);
+  const [syncTip, setSyncTip] = useState<{ left: number; top: number } | null>(null);
   const filtered = useMemo(() => {
     if (!search.trim()) return datasets;
     const q = search.toLowerCase();
@@ -159,19 +169,57 @@ function Sidebar({ datasets, selected, search, loading, onSelect, onSearchChange
           filtered.map(ds => (
             <button key={ds.id} onClick={() => onSelect(ds.id)}
               onDoubleClick={() => onInsertName?.(`"${ds.display_name || ds.name}"`)}
-              title="Click to select · Double-click to insert in editor"
               className={cx(s.item, ds.id === selected && s.itemActive)}>
               {renderDatasetIcon(13)}
               <span className={s.itemName}>{ds.display_name || ds.name}</span>
-              <span className={s.itemMeta}>
-                {fmtNum(ds.row_count)}
-                {ds.status === 'syncing' && <span className={s.liveDot} />}
-              </span>
+              {ds.sync_active && (
+                <span
+                  className={s.syncBadge}
+                  onMouseEnter={e => { const r = e.currentTarget.getBoundingClientRect(); setSyncTip({ left: r.right + 8, top: r.top + r.height / 2 }); }}
+                  onMouseLeave={() => setSyncTip(null)}
+                >
+                  {renderIconByName('refresh', 10, '#d9822b')}
+                </span>
+              )}
+              {ds.status === 'syncing' && <span className={s.liveDot} />}
+              <span className={s.itemDots} onClick={e => { e.stopPropagation(); setDsMenu({ x: e.clientX, y: e.clientY, ds }); }}>⋮</span>
             </button>
           ))
         )}
       </div>
       <div className={s.sidebarFooter}><button className={s.newBtn} onClick={() => onCreateNew?.()}><Plus size={13} />New dataset</button></div>
+
+      {syncTip && typeof document !== 'undefined' && createPortal(
+        <div style={{ position: 'fixed', left: syncTip.left, top: syncTip.top, transform: 'translateY(-50%)', width: 220, padding: '7px 14px', borderRadius: 6, background: '#1b1f23', color: '#e6edf3', fontSize: 11.5, fontWeight: 500, lineHeight: 1.5, pointerEvents: 'none', zIndex: 10001, boxShadow: '0 4px 16px rgba(0,0,0,0.3)', whiteSpace: 'normal' }}>
+          Synced · Read-only
+          <div style={{ position: 'absolute', top: '50%', left: -5, transform: 'translateY(-50%)', width: 0, height: 0, borderTop: '5px solid transparent', borderBottom: '5px solid transparent', borderRight: '5px solid #1b1f23' }} />
+        </div>,
+        document.body
+      )}
+
+      {dsMenu && (
+        <DatasetContextMenu
+          x={dsMenu.x}
+          y={dsMenu.y}
+          onCopyName={() => {
+            navigator.clipboard.writeText(dsMenu.ds.display_name || dsMenu.ds.name);
+          }}
+          onCopySchema={() => {
+            const schema = dsMenu.ds.schema || [];
+            navigator.clipboard.writeText(JSON.stringify(schema, null, 2));
+          }}
+          onCloneDataset={() => {
+            onCloneDataset?.(dsMenu.ds);
+          }}
+          onExport={(format) => {
+            // TODO: implement export per format
+          }}
+          onDeleteTable={() => {
+            onDeleteDataset?.(dsMenu.ds);
+          }}
+          onClose={() => setDsMenu(null)}
+        />
+      )}
     </div>
   );
 }
@@ -185,12 +233,12 @@ type ViewTab = 'data' | 'schema' | 'api';
 
 interface SqlResult { columns: string[]; rows: Record<string, any>[]; time: number; error?: string }
 
-function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRows, columns, onPageChange, onRefresh, onImported, onSelectRow, selectedRow, userId, darkMode, allDatasets, insertRef }: {
+function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRows, columns, onPageChange, onRefresh, onImported, onSelectRow, onEditRow, onDeleteRow, selectedRow, userId, darkMode, allDatasets, readOnly, insertRef }: {
   dataset: DatasetRecord; rows: DatasetRow[]; totalRows: number; page: number; pageSize: number;
   hasMore: boolean; loadingRows: boolean; columns: SchemaColumn[];
   onPageChange: (p: number) => void; onRefresh: () => void; onImported: () => void;
-  onSelectRow: (row: Record<string, any> | null) => void; selectedRow: Record<string, any> | null;
-  userId: string; darkMode: boolean; allDatasets: DatasetRecord[];
+  onSelectRow: (row: Record<string, any> | null) => void; onEditRow: (row: Record<string, any>) => void; onDeleteRow: (row: Record<string, any>) => void; selectedRow: Record<string, any> | null;
+  userId: string; darkMode: boolean; allDatasets: DatasetRecord[]; readOnly: boolean;
   insertRef?: React.MutableRefObject<(text: string) => void>;
 }) {
   const [sortCol, setSortCol] = useState<string | null>(null);
@@ -201,6 +249,13 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
   const [hiddenCols, setHiddenCols] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<ViewTab>('data');
   const [showColMenu, setShowColMenu] = useState(false);
+
+  // ── Sync info tooltip ──
+  const [syncTip, setSyncTip] = useState(false);
+  const syncInfoRef = useRef<HTMLSpanElement>(null);
+
+  // ── Context menu ──
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; row: Record<string, any>; colName: string } | null>(null);
 
   // ── SQL Console state (always visible) ──
   const [sqlQuery, setSqlQuery] = useState('');
@@ -422,44 +477,6 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
 
       {/* ═══ TOP: SQL Console (always visible) ═══ */}
       <div style={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
-        {/* Run toolbar */}
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: 6, padding: '5px 10px',
-          background: 'var(--ws-bg-elevated)', borderBottom: '1px solid var(--ws-border-subtle)',
-          minHeight: 36,
-        }}>
-          {sqlRunning ? (
-            <button onClick={cancelSql} style={{
-              display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 14px',
-              border: 'none', borderRadius: 5, background: '#cd4246', color: '#fff',
-              fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
-            }}><Square size={10} />Cancel</button>
-          ) : (
-            <button onClick={runSql} disabled={!sqlQuery.trim()} style={{
-              display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 14px',
-              border: 'none', borderRadius: 5, background: '#2D8659', color: '#fff',
-              fontSize: 12, fontWeight: 700, cursor: !sqlQuery.trim() ? 'not-allowed' : 'pointer',
-              fontFamily: 'inherit', opacity: !sqlQuery.trim() ? 0.5 : 1,
-            }}><Play size={10} />Run</button>
-          )}
-          {sqlResult && !sqlRunning && !sqlResult.error && (
-            <>
-              <span style={{ fontSize: 11, color: 'var(--text-color-secondary)', fontFamily: '"SF Mono", monospace' }}>{sqlResult.time}ms</span>
-              <span style={{ fontSize: 10.5, color: 'var(--text-color-secondary)', background: 'var(--ws-bg-subtle)', padding: '2px 8px', borderRadius: 3, fontWeight: 500 }}>{sqlResult.rows.length} rows</span>
-            </>
-          )}
-          {sqlResult?.error && (
-            <span style={{ fontSize: 11, color: '#cd4246', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              <AlertCircle size={11} style={{ verticalAlign: -2, marginRight: 4 }} />{sqlResult.error}
-            </span>
-          )}
-          <div style={{ flex: 1 }} />
-          {dataset.status && dataset.status !== 'active' && (
-            <span className={cx(s.status, dataset.status === 'error' ? s.statusError : dataset.status === 'syncing' ? s.statusSyncing : s.statusInactive)}>
-              {dataset.status === 'error' && <AlertCircle size={10} />}{dataset.status}
-            </span>
-          )}
-        </div>
 
         {/* Monaco editor */}
         <div style={{ height: editorHeight, flexShrink: 0 }}>
@@ -500,6 +517,16 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
               const label = tab === 'data' ? 'Result Table' : tab === 'schema' ? 'Schema' : 'API';
               return <button key={tab} onClick={() => setActiveTab(tab)} className={cx(s.tab, activeTab === tab && s.tabActive)}><Icon size={13} />{label}</button>;
             })}
+            {readOnly && (
+              <span
+                ref={syncInfoRef}
+                className={s.syncInfoTab}
+                onMouseEnter={() => setSyncTip(true)}
+                onMouseLeave={() => setSyncTip(false)}
+              >
+                {renderIconByName('info-sign', 14, '#2D8659')}
+              </span>
+            )}
           </div>
           <div className={s.spacer} />
           {activeTab === 'data' && (
@@ -529,10 +556,26 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
               <div className={s.rowBadge}>{effectiveRows ? `${effectiveRows.length} rows` : `${fmtNum(totalRows)} rows`}</div>
             </>
           )}
+          {sqlResult && !sqlRunning && !sqlResult.error && (
+            <span className={s.sqlMeta}>{sqlResult.time}ms · {sqlResult.rows.length} rows</span>
+          )}
+          {sqlRunning ? (
+            <button onClick={cancelSql} className={s.runBtnCancel}><Square size={10} />Cancel</button>
+          ) : (
+            <button onClick={runSql} disabled={!sqlQuery.trim()} className={cx(s.runBtn, !sqlQuery.trim() && s.runBtnDisabled)}><Play size={10} />Run</button>
+          )}
         </div>
 
+        {/* SQL error — shown in the output area */}
+        {sqlResult?.error && activeTab === 'data' && (
+          <div className={s.sqlErrorOutput}>
+            <div className={s.sqlErrorIcon}><AlertCircle size={20} /></div>
+            <div className={s.sqlErrorMsg}>{sqlResult.error}</div>
+          </div>
+        )}
+
         {/* Result Table tab */}
-        {activeTab === 'data' && (
+        {activeTab === 'data' && !sqlResult?.error && (
           loadingRows && rows.length === 0 && !effectiveRows ? (
             <div className={s.loading}><Loader2 size={18} className={s.spinner} />Loading rows…</div>
           ) : displayRows.length === 0 ? (
@@ -540,6 +583,11 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
               <div className={s.emptyOutput}>
                 <div className={s.emptyOutputIcon}>{renderDatasetIcon(28)}</div>
                 <div className={s.emptyOutputText}>Query returned no results.</div>
+              </div>
+            ) : readOnly ? (
+              <div className={s.emptyOutput}>
+                <div className={s.emptyOutputIcon}>{renderIconByName('refresh', 28, '#d9822b')}</div>
+                <div className={s.emptyOutputText}>This dataset is synced automatically. Waiting for next sync.</div>
               </div>
             ) : (
               <ImportDropZone
@@ -578,7 +626,11 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
                       return (
                         <tr key={row._row_index ?? idx} onClick={() => onSelectRow(isSel ? null : row)} className={cx(s.tr, isSel ? s.trSelected : idx % 2 !== 0 ? s.trStripe : '')}>
                           <td className={s.tdRownum}>{effectiveRows ? idx + 1 : page * pageSize + (row._row_index ?? idx) + 1}</td>
-                          {visibleCols.map(col => <td key={col.name} className={s.td}><span className={s.tdContent}>{renderCell(row[col.name], col)}</span></td>)}
+                          {visibleCols.map(col => (
+                            <td key={col.name} className={s.td} onContextMenu={e => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, row, colName: col.name }); }}>
+                              <span className={s.tdContent}>{renderCell(row[col.name], col)}</span>
+                            </td>
+                          ))}
                         </tr>
                       );
                     })}
@@ -606,13 +658,20 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
         {/* Schema tab */}
         {activeTab === 'schema' && (
           activeCols.length === 0 ? (
-            <ImportDropZone
-              datasetId={dataset.id}
-              datasetName={dataset.display_name || dataset.name}
-              projectId={dataset.project_id}
-              userId={userId}
-              onImported={onImported}
-            />
+            readOnly ? (
+              <div className={s.emptyOutput}>
+                <div className={s.emptyOutputIcon}>{renderIconByName('refresh', 28, '#d9822b')}</div>
+                <div className={s.emptyOutputText}>This dataset is synced automatically. Waiting for next sync.</div>
+              </div>
+            ) : (
+              <ImportDropZone
+                datasetId={dataset.id}
+                datasetName={dataset.display_name || dataset.name}
+                projectId={dataset.project_id}
+                userId={userId}
+                onImported={onImported}
+              />
+            )
           ) : (
             <div className={s.schema} style={{ flex: 1, overflow: 'auto' }}>
               <div className={s.schemaContainer}>
@@ -650,6 +709,40 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
           </div>
         )}
       </div>
+
+      {/* Context menu */}
+      {ctxMenu && (
+        <RowContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          readOnly={readOnly}
+          onCopyCell={() => {
+            const val = ctxMenu.row[ctxMenu.colName];
+            navigator.clipboard.writeText(val == null ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val));
+          }}
+          onCopyRow={() => {
+            navigator.clipboard.writeText(JSON.stringify(ctxMenu.row, null, 2));
+          }}
+          onEditRow={() => {
+            onEditRow(ctxMenu.row);
+          }}
+          onDeleteRow={() => {
+            onDeleteRow(ctxMenu.row);
+          }}
+          onClose={() => setCtxMenu(null)}
+        />
+      )}
+
+      {/* Sync info tooltip (portal) */}
+      {syncTip && syncInfoRef.current && typeof document !== 'undefined' && createPortal(
+        (() => { const r = syncInfoRef.current!.getBoundingClientRect(); return (
+          <div style={{ position: 'fixed', left: r.left + r.width / 2, top: r.bottom + 8, transform: 'translateX(-50%)', width: 280, padding: '7px 14px', borderRadius: 6, background: '#1b1f23', color: '#e6edf3', fontSize: 11.5, fontWeight: 500, lineHeight: 1.5, pointerEvents: 'none', zIndex: 10001, boxShadow: '0 4px 16px rgba(0,0,0,0.3)', whiteSpace: 'normal' }}>
+            This dataset is read-only because it has an active sync schedule.
+            <div style={{ position: 'absolute', top: -5, left: '50%', transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '5px solid transparent', borderRight: '5px solid transparent', borderBottom: '5px solid #1b1f23' }} />
+          </div>
+        ); })(),
+        document.body
+      )}
     </div>
   );
 }
@@ -732,6 +825,9 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
   const [page, setPage] = useState(0);
   const [selectedRow, setSelectedRow] = useState<Record<string, any> | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [cloneSource, setCloneSource] = useState<DatasetRecord | null>(null);
+  const [editingRow, setEditingRow] = useState<Record<string, any> | null>(null);
+  const [dropTarget, setDropTarget] = useState<DatasetRecord | null>(null);
 
   const dataset = datasets.find(d => d.id === selectedId) || null;
   const columns = useMemo(() => dataset ? getColumns(dataset, rows) : [], [dataset, rows]);
@@ -781,6 +877,13 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
 
   useEffect(() => { fetchRows(); }, [fetchRows]);
 
+  // Auto-refresh: poll for new data every 30s when selected dataset has active sync
+  useEffect(() => {
+    if (!dataset?.sync_active) return;
+    const id = setInterval(() => { fetchRows(); fetchDatasets(dataset.id); }, 30_000);
+    return () => clearInterval(id);
+  }, [dataset?.sync_active, dataset?.id, fetchRows, fetchDatasets]);
+
   const handleSelectDataset = useCallback((id: string) => {
     setSelectedId(id); setPage(0); setSelectedRow(null); setRows([]);
     const ds = datasets.find(d => d.id === id);
@@ -795,14 +898,36 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
     }
   }, [datasets, trackRecent]);
   const handlePageChange = useCallback((p: number) => { setPage(Math.max(0, p)); setSelectedRow(null); }, []);
+
+  const handleDeleteRow = useCallback(async (row: Record<string, any>) => {
+    if (!dataset || !userId) return;
+    const rowIndex = row._row_index;
+    if (rowIndex == null) return;
+    try {
+      const res = await fetch('/api/datasets/rows', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, datasetId: dataset.id, rowIndex }),
+      });
+      if (res.ok) {
+        fetchDatasets(dataset.id);
+        fetchRows();
+        if (selectedRow === row) setSelectedRow(null);
+        if (editingRow === row) setEditingRow(null);
+      }
+    } catch (err) {
+      console.error('[DatasetTab] delete row error:', err);
+    }
+  }, [dataset, userId, fetchDatasets, fetchRows, selectedRow, editingRow]);
+
   const insertRef = useRef<(text: string) => void>(() => {});
 
   return (
     <div className={cx(s.root, darkMode && s.dark)}>
-      <Sidebar datasets={datasets} selected={selectedId} search={sidebarSearch} loading={loadingList} onSelect={handleSelectDataset} onSearchChange={setSidebarSearch} onInsertName={(t) => insertRef.current(t)} onCreateNew={() => setShowCreateModal(true)} />
+      <Sidebar datasets={datasets} selected={selectedId} search={sidebarSearch} loading={loadingList} onSelect={handleSelectDataset} onSearchChange={setSidebarSearch} onInsertName={(t) => insertRef.current(t)} onCreateNew={() => setShowCreateModal(true)} onDeleteDataset={(ds) => setDropTarget(ds)} onCloneDataset={(ds) => { setCloneSource(ds); setShowCreateModal(true); }} />
       {dataset ? (
         <>
-          <DataGrid dataset={dataset} rows={rows} totalRows={totalRows} page={page} pageSize={PAGE_SIZE} hasMore={hasMore} loadingRows={loadingRows} columns={columns} onPageChange={handlePageChange} onRefresh={fetchRows} onImported={() => { fetchDatasets(dataset.id); fetchRows(); }} onSelectRow={setSelectedRow} selectedRow={selectedRow} userId={userId} darkMode={darkMode} allDatasets={datasets} insertRef={insertRef} />
+          <DataGrid dataset={dataset} rows={rows} totalRows={totalRows} page={page} pageSize={PAGE_SIZE} hasMore={hasMore} loadingRows={loadingRows} columns={columns} onPageChange={handlePageChange} onRefresh={fetchRows} onImported={() => { fetchDatasets(dataset.id); fetchRows(); }} onSelectRow={setSelectedRow} onEditRow={setEditingRow} onDeleteRow={handleDeleteRow} selectedRow={selectedRow} userId={userId} darkMode={darkMode} allDatasets={datasets} readOnly={dataset.sync_active} insertRef={insertRef} />
           {selectedRow && <RowInspector row={selectedRow} columns={columns} onClose={() => setSelectedRow(null)} />}
         </>
       ) : (
@@ -814,13 +939,71 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
         </div>
       )}
 
+      {/* Edit row panel (portal — full-height right overlay) */}
+      {editingRow && dataset && !dataset.sync_active && typeof document !== 'undefined' && createPortal(
+        <div className={s.editOverlay} onClick={e => { if (e.target === e.currentTarget) setEditingRow(null); }}>
+          <RowEditPanel
+            row={editingRow}
+            columns={columns}
+            datasetId={dataset.id}
+            userId={userId}
+            onSaved={() => { setEditingRow(null); fetchRows(); }}
+            onClose={() => setEditingRow(null)}
+          />
+        </div>,
+        document.body,
+      )}
+
       {showCreateModal && (
         <CreateDatasetModal
           userId={userId}
-          onClose={() => setShowCreateModal(false)}
-          onCreated={({ id }) => {
+          initialName={cloneSource ? `${cloneSource.display_name || cloneSource.name} (1)` : undefined}
+          onClose={() => { setShowCreateModal(false); setCloneSource(null); }}
+          onCreated={async ({ id }) => {
+            // If cloning, copy rows from source to new dataset
+            if (cloneSource) {
+              try {
+                const srcRows = await fetch(`/api/datasets?userId=${encodeURIComponent(userId)}&datasetId=${cloneSource.id}&rows=true&pageSize=50000`);
+                if (srcRows.ok) {
+                  const { rows: srcData } = await srcRows.json();
+                  if (srcData && srcData.length > 0) {
+                    await fetch('/api/datasets/ingest', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        action: 'upsert_rows',
+                        userId,
+                        datasetId: id,
+                        datasetName: `${cloneSource.display_name || cloneSource.name} (1)`,
+                        projectId: cloneSource.project_id,
+                        service: 'postgres',
+                        schema: cloneSource.schema || [],
+                        rows: srcData.map((r: any) => r.data),
+                      }),
+                    });
+                  }
+                }
+              } catch (err) {
+                console.error('[DatasetTab] clone rows error:', err);
+              }
+              setCloneSource(null);
+            }
             setShowCreateModal(false);
             fetchDatasets(id);
+          }}
+        />
+      )}
+
+      {dropTarget && (
+        <DropConfirmDialog
+          datasetName={dropTarget.display_name || dropTarget.name}
+          onCancel={() => setDropTarget(null)}
+          onConfirm={async () => {
+            await fetch('/api/datasets', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, datasetId: dropTarget.id }) });
+            if (selectedId === dropTarget.id) setSelectedId(null);
+            const id = dropTarget.id;
+            setDropTarget(null);
+            fetchDatasets();
           }}
         />
       )}

@@ -18,10 +18,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
-import { netSync } from '@/lib/canvas/helper/sync-triggers';
 import { syncDatasetToObjects } from '@/app/api/model/objects/sync';
-import { enqueueNeo4jSyncJob } from '@/lib/workers/neo4j-sync';
-import { incrementalObjectTypeUpsert } from '@/lib/canvas/helper/incremental-sync';
 
 const DEFAULT_ACTIONS = ['create', 'modify', 'delete'];
 
@@ -797,15 +794,6 @@ export async function PUT(request: NextRequest) {
     const { data, error } = await supabaseAdmin.from('object_types').update(safe).eq('id', id).eq('user_id', userId).select().single();
     if (error) throw error;
 
-    // ── v3.5: Incremental sync to Neo4j — O(1) MATCH+SET of :ObjectType node ──
-    // Fire-and-forget: pushes ALL changed fields to Neo4j directly.
-    // Replaces the old SCHEMA_CHANGE_FIELDS → netSync.schemaChanged() path
-    // which only synced 4 fields and triggered a full warm-path rebuild.
-    // Now it's the same pattern as incrementalObjectUpsert for :Object nodes.
-    incrementalObjectTypeUpsert(userId, id).catch(err => {
-      console.error('[Model API] PUT ObjectType incremental sync failed (non-blocking):', err.message);
-    });
-
     // Sync icon/color/name to project_files metadata for object_type and child objects (fire-and-forget)
     if (updates.icon !== undefined || updates.color !== undefined || updates.name !== undefined) {
       const metaPatch: Record<string, any> = {};
@@ -933,11 +921,6 @@ export async function DELETE(request: NextRequest) {
     const { error } = await supabaseAdmin.from('link_types').delete().eq('id', id).eq('user_id', userId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-    // Step 6: Neo4j sync
-    if (ltData) {
-      await netSync.linkTypeDeleted(userId, ltData.source_type_id, ltData.target_type_id, ltData.name);
-    }
-
     return NextResponse.json({ success: true, deleted: id });
   }
 
@@ -994,14 +977,7 @@ export async function DELETE(request: NextRequest) {
     await supabaseAdmin.from('link_types').delete().in('id', linkIdsToDelete).eq('user_id', userId);
   }
 
-  // Step 5: Neo4j sync for each deleted link type
-  for (const lt of allAffectedLinks) {
-    try {
-      await netSync.linkTypeDeleted(userId, lt.source_type_id, lt.target_type_id, lt.name);
-    } catch {}
-  }
-
-  // Step 6: Mark net as 'deleted' BEFORE any Supabase cascade
+  // Step 5: Mark net as 'deleted' BEFORE any Supabase cascade
   await supabaseAdmin.from('net').delete().eq('object_type_id', id).eq('user_id', userId);
 
   // Step 7: Clean project_files for the object type and its objects
@@ -1014,22 +990,6 @@ export async function DELETE(request: NextRequest) {
   // Step 8: Delete the object type itself
   const { error } = await supabaseAdmin.from('object_types').delete().eq('id', id).eq('user_id', userId);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  // Step 9: Hot path sync
-  await netSync.objectTypeDeleted(userId, id);
-
-  // Step 10: Enqueue Neo4j cleanup with explicit ID
-  try {
-    if (process.env.NEO4J_URI) {
-      await enqueueNeo4jSyncJob({
-        userId,
-        triggerType: 'type_deleted',
-        deletedTypeIds: [id],
-      });
-    }
-  } catch (syncErr: any) {
-    console.warn(`[Model API] Neo4j cleanup enqueue failed for ${id}:`, syncErr.message);
-  }
 
   return NextResponse.json({
     success: true,

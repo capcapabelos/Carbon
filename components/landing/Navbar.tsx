@@ -50,6 +50,20 @@ body[data-theme='dark'] {
   --nb-active-bg: rgba(255,255,255,0.1);
   --nb-logout-bg: rgba(255,59,48,0.12);
 }
+.nb-force-dark {
+  --nb-bg: rgba(28,28,30,0.72);
+  --nb-bg-scroll: rgba(28,28,30,0.88);
+  --nb-border: rgba(255,255,255,0.08);
+  --nb-border-scroll: rgba(255,255,255,0.12);
+  --nb-shadow: 0 4px 24px -4px rgba(0,0,0,0.3), 0 0 1px rgba(255,255,255,0.1) inset;
+  --nb-shadow-scroll: 0 8px 32px -4px rgba(0,0,0,0.5), 0 0 1px rgba(255,255,255,0.15) inset;
+  --nb-text: #f5f5f7;
+  --nb-text2: rgba(255,255,255,0.55);
+  --nb-text-muted: rgba(255,255,255,0.4);
+  --nb-hover-bg: rgba(255,255,255,0.06);
+  --nb-active-bg: rgba(255,255,255,0.1);
+  --nb-logout-bg: rgba(255,59,48,0.12);
+}
 
 /* === Island transitions === */
 .nb-island {
@@ -199,7 +213,7 @@ body[data-theme='dark'] {
 // COMPONENT
 // ============================================================================
 
-export default function Navbar() {
+export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
   const router = useRouter()
   const { user, isLoaded } = useUser()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -236,7 +250,7 @@ export default function Navbar() {
       <style dangerouslySetInnerHTML={{ __html: NAV_STYLES }} />
 
       <header
-        className={`nb-container${scrolled ? ' nb-scrolled' : ''}`}
+        className={`nb-container${scrolled ? ' nb-scrolled' : ''}${forceDark ? ' nb-force-dark' : ''}`}
         style={{
           position: 'fixed', top: 0, left: 0, right: 0, zIndex: 1000,
           display: 'flex', justifyContent: 'center',

@@ -44,9 +44,6 @@ interface ExploreSourceProps {
   isSyncing: boolean;
   credentialId?: string | null;
   userId?: string;
-  /** Whether to auto-navigate to config after sync */
-  autoConfigureAfterSync?: boolean;
-  onAutoConfigureChange?: (enabled: boolean) => void;
 }
 
 // ============================================================================
@@ -66,8 +63,6 @@ export default function ExploreSource({
   isSyncing,
   credentialId,
   userId,
-  autoConfigureAfterSync = true,
-  onAutoConfigureChange,
 }: ExploreSourceProps) {
   const [treeFilter, setTreeFilter] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -651,8 +646,6 @@ export default function ExploreSource({
           isSyncing={isSyncing}
           existingDatasets={existingDatasets}
           userId={userId}
-          autoConfigureAfterSync={autoConfigureAfterSync}
-          onAutoConfigureChange={onAutoConfigureChange}
         />
       </div>
     </div>

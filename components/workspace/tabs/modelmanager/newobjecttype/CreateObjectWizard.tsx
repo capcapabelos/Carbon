@@ -44,7 +44,7 @@ export interface PropertyDef {
   type: string;
   rawType: string;
   enabled: boolean;
-  role: 'primary' | 'title' | null;
+  role: 'primary' | 'title' | 'both' | null;
 }
 
 export interface SaveLocation {
@@ -105,7 +105,7 @@ export default function CreateObjectWizard({
     switch (currentStep) {
       case 'datasource': return !!source;
       case 'metadata': return metadata.name.trim().length > 0;
-      case 'properties': return properties.some(p => p.enabled) && properties.some(p => p.role === 'primary');
+      case 'properties': return properties.some(p => p.enabled) && properties.some(p => p.role === 'primary' || p.role === 'both');
       case 'location': return !!saveLocation;
       default: return false;
     }

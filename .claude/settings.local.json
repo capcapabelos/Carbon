@@ -147,7 +147,26 @@
       "Read(//c/Users/PC/AppData/Local/Temp/claude/c--storelyAI/613d64f0-8d4e-4180-8702-f160661dab50/tasks/**)",
       "Bash(xargs ls:*)",
       "Bash(find /c/storelyAI/components -type d -name *data* -o -type d -name *connection* -o -type d -name *upload*)",
-      "Bash(node -e \"const p = require\\(''./package.json''\\); console.log\\(''papaparse:'', p.dependencies?.papaparse || p.devDependencies?.papaparse || ''NOT FOUND''\\); console.log\\(''xlsx:'', p.dependencies?.xlsx || p.devDependencies?.xlsx || ''NOT FOUND''\\);\")"
+      "Bash(node -e \"const p = require\\(''./package.json''\\); console.log\\(''papaparse:'', p.dependencies?.papaparse || p.devDependencies?.papaparse || ''NOT FOUND''\\); console.log\\(''xlsx:'', p.dependencies?.xlsx || p.devDependencies?.xlsx || ''NOT FOUND''\\);\")",
+      "Bash(find /c/storelyAI/app/api/integrations -name *sync* -type f)",
+      "Bash(grep -r \"sync-config\\\\|sync_schedule\\\\|interval_minutes\" /c/storelyAI/app/api --include=*.ts)",
+      "Bash(find /c/storelyAI/components -name *sync* -type f)",
+      "Bash(grep -r \"next_sync_at\\\\|user_credentials\" /c/storelyAI/supabase --include=*.sql)",
+      "Bash(find /c/storelyAI -path */node_modules -prune -o -type f \\\\\\(-name *.sql -o -name *schema* \\\\\\) -print)",
+      "Bash(grep -r \"CREATE TABLE user_credentials\\\\|ALTER TABLE user_credentials\" /c/storelyAI --include=*.ts --include=*.sql)",
+      "Bash(find c:/storelyAI -type f \\\\\\(-name *Tooltip* -o -name *Popover* -o -name *Hint* \\\\\\))",
+      "Bash(grep -rn \"styled.*tooltip\\\\|css.*tooltip\\\\|tooltip.*hover\" c:/storelyAI/components --include=*.tsx --include=*.ts --include=*.css)",
+      "Bash(grep -r \"CREATE TABLE.*objects\\\\|CREATE TABLE.*object_type\" /c/storelyAI --include=*.sql --include=*.ts)",
+      "Bash(grep -r \"objects_resolved\\\\|CREATE VIEW\\\\|object_type_datasets\" /c/storelyAI --include=*.ts --include=*.sql)",
+      "Bash(grep -r SourceDetailView c:storelyAI --include=*.tsx --include=*.ts --exclude-dir=node_modules --exclude-dir=.next)",
+      "Bash(grep -r \"IntegrationsTab\\\\|openIntegrations\" c:storelyAI --include=*.tsx --include=*.ts --exclude-dir=node_modules --exclude-dir=.next)",
+      "Bash(node -e \":*)",
+      "Bash(node -e ':*)",
+      "Read(//c/Users/PC/AppData/Local/Temp/claude/c--storelyAI/0804a789-8187-4052-b644-c6dd6dd3155c/tasks/**)",
+      "Bash(find /c/storelyAI/components/sources -type f -name \"*.tsx\" -exec grep -l \"sync.*detail\\\\|detail.*sync\" -i {} \\\\;)",
+      "Bash(grep -E \"\\(sql|ts\\)$\")",
+      "Bash(wc -l \"c:/storelyAI/lib/neo4j/\"*.ts)",
+      "Bash(ls c:/storelyAI/lib/db/neo4j*)"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail"

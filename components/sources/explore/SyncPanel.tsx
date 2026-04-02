@@ -28,9 +28,6 @@ interface SyncPanelProps {
   isSyncing: boolean;
   existingDatasets?: Set<string>;
   userId?: string;
-  /** Whether to auto-navigate to config view after sync */
-  autoConfigureAfterSync?: boolean;
-  onAutoConfigureChange?: (enabled: boolean) => void;
 }
 
 /** Derive human-readable label from selected resources (dataset/page/file) */
@@ -59,8 +56,6 @@ export default function SyncPanel({
   isSyncing,
   existingDatasets,
   userId,
-  autoConfigureAfterSync = true,
-  onAutoConfigureChange,
 }: SyncPanelProps) {
   const [showFolderPicker, setShowFolderPicker] = useState(false);
 
@@ -141,19 +136,6 @@ export default function SyncPanel({
               Select output folder to continue
             </button>
           )}
-
-          {/* ── Toggle ── */}
-          <div className={styles.expSyncToggleRow}
-            onClick={() => onAutoConfigureChange?.(!autoConfigureAfterSync)}
-            style={{ cursor: 'pointer' }}
-          >
-            <div className={styles.expSyncToggle}>
-              <div className={`${styles.expSyncToggleTrack} ${autoConfigureAfterSync ? styles.expSyncToggleOn : ''}`}>
-                <div className={styles.expSyncToggleThumb} />
-              </div>
-            </div>
-            <span className={styles.expSyncToggleLabel}>Run syncs after creating</span>
-          </div>
 
           {/* ── Output folder display ── */}
           {folderDisplay ? (

@@ -8,7 +8,6 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { netSync } from '@/lib/canvas/helper/sync-triggers';
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -196,10 +195,6 @@ export async function POST(request: NextRequest) {
       resolveObjectTypeIds(sourceObjectId, targetObjectId),
       getLinkTypeName(linkTypeId),
     ]);
-    if (typeIds.sourceTypeId && typeIds.targetTypeId) {
-      await netSync.linksChanged(userId, typeIds.sourceTypeId, typeIds.targetTypeId, linkTypeName);
-    }
-
     return NextResponse.json({ link: data });
 
   } catch (err: any) {
@@ -281,11 +276,6 @@ export async function PUT(request: NextRequest) {
         .eq('id', pendingLinkId).eq('user_id', userId);
       if (updateErr) throw updateErr;
 
-      // ── v2.2: Hot + Warm sync for both types ──
-      if (sourceTypeId && targetTypeId) {
-        await netSync.linksChanged(userId, sourceTypeId, targetTypeId, pl.relationship || 'related_to');
-      }
-
       return NextResponse.json({ status: 'resolved', targetObjectId, linkTypeId });
     }
 
@@ -339,11 +329,6 @@ export async function DELETE(request: NextRequest) {
     } else {
       const { error } = await supabaseAdmin.from('object_links').delete().eq('id', id).eq('user_id', userId);
       if (error) throw error;
-    }
-
-    // ── v2.2: Hot + Warm sync for affected types ──
-    if (sourceTypeId && targetTypeId) {
-      await netSync.linkDeleted(userId, sourceTypeId, targetTypeId, linkTypeName);
     }
 
     return NextResponse.json({ deleted: true });

@@ -264,8 +264,8 @@ function OtSelector({ value, options, onChange, color, disabledFn, userId }: {
                     <div key={p.column_name} className={s.cfgOtDetailPropRow}>
                       <span className={s.cfgOtDetailPropIcon}>{renderDataTypeIcon(p.data_type, 14)}</span>
                       <span className={s.cfgOtDetailPropName}>{p.display_name || p.column_name}</span>
-                      {p.role === 'primary' && <span className={s.cfgOtDetailPropBadge} title="Primary key">{renderIconByName('key', 12, '#2d72d2')}</span>}
-                      {p.role === 'title' && <span className={s.cfgOtDetailPropBadge} title="Title">{renderIconByName('tag', 12, '#57606a')}</span>}
+                      {(p.role === 'primary' || p.role === 'both') && <span className={s.cfgOtDetailPropBadge} title="Primary key">{renderIconByName('key', 12, '#2d72d2')}</span>}
+                      {(p.role === 'title' || p.role === 'both') && <span className={s.cfgOtDetailPropBadge} title="Title">{renderIconByName('tag', 12, '#57606a')}</span>}
                     </div>
                   ))
                 )}
@@ -561,7 +561,7 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
   }, [sourceTypeId, backingTypeId, backingOt, hasLinkBetween]);
 
   const targetPk = useMemo(() => {
-    const pk = targetProps.find(p => p.role === 'pk' || p.role === 'primary');
+    const pk = targetProps.find(p => p.role === 'pk' || p.role === 'primary' || p.role === 'both');
     return pk || null;
   }, [targetProps]);
 
@@ -997,8 +997,8 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
                           <div className={s.cfgPkRow}>
                             {renderIconByName('citation', 14, '#8b949e')}
                             <span className={s.cfgPkName}>
-                              {sourceProps.find(p => p.role === 'pk' || p.role === 'primary')?.display_name
-                                || sourceProps.find(p => p.role === 'pk' || p.role === 'primary')?.column_name
+                              {sourceProps.find(p => p.role === 'pk' || p.role === 'primary' || p.role === 'both')?.display_name
+                                || sourceProps.find(p => p.role === 'pk' || p.role === 'primary' || p.role === 'both')?.column_name
                                 || 'Id'}
                             </span>
                             <div className={s.cfgPkIcon} title="Primary key">
@@ -1310,8 +1310,8 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
           userId={userId}
           sourceName={srcName}
           targetName={tgtName}
-          sourcePkType={sourceProps.find(p => p.role === 'pk' || p.role === 'primary')?.data_type}
-          targetPkType={targetProps.find(p => p.role === 'pk' || p.role === 'primary')?.data_type}
+          sourcePkType={sourceProps.find(p => p.role === 'pk' || p.role === 'primary' || p.role === 'both')?.data_type}
+          targetPkType={targetProps.find(p => p.role === 'pk' || p.role === 'primary' || p.role === 'both')?.data_type}
           onCancel={() => setShowDatasetModal(false)}
           onConfirm={handleSwitchToDataset}
         />

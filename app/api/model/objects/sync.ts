@@ -18,7 +18,6 @@
 //
 
 import { createClient } from '@supabase/supabase-js';
-import { netSync } from '@/lib/canvas/helper/sync-triggers';
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -104,11 +103,6 @@ export async function syncDatasetToObjects(params: {
       .from('object_types')
       .update({ object_count: count || 0, updated_at: new Date().toISOString() })
       .eq('id', objectTypeId);
-
-    // 5. Notify Neo4j sync
-    if (result.created > 0 || result.updated > 0) {
-      await netSync.objectsChanged(userId, objectTypeId, result.created + result.updated).catch(() => {});
-    }
 
   } catch (err: any) {
     result.errors.push(`Sync error: ${err.message}`);

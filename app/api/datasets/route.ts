@@ -169,7 +169,7 @@ export async function GET(request: NextRequest) {
   let query = supabaseAdmin
     .from('datasets')
     .select(
-      'id, name, display_name, service, status, row_count, column_count, size_bytes, last_sync_at, schema, created_at, updated_at, file_id, project_id, credential_id',
+      'id, name, display_name, service, status, row_count, column_count, size_bytes, last_sync_at, schema, created_at, updated_at, file_id, project_id, credential_id, sync_schedule',
       { count: 'exact' },
     )
     .eq('user_id', userId)
@@ -185,9 +185,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
+  // ── Enrich with sync_active flag ──
+  // A dataset is sync_active when IT has an active per-dataset schedule.
+  const datasets = data || [];
+
+  const enriched = datasets.map((d: any) => {
+    const sc = d.sync_schedule;
+    const active = sc?.enabled === true && sc?.interval_minutes > 0;
+    return { ...d, sync_active: active };
+  });
+
   return NextResponse.json({
-    datasets: data || [],
-    count: data?.length || 0,
+    datasets: enriched,
+    count: enriched.length,
     totalCount: count || 0,
     hasMore: (listOffset + listLimit) < (count || 0),
     offset: listOffset,
@@ -254,6 +264,76 @@ export async function POST(request: NextRequest) {
     }
 
     return NextResponse.json({ dataset, file }, { status: 201 });
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}
+
+// ============================================================================
+// DELETE — Delete a dataset, its rows, linked objects, and project_file
+// ============================================================================
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const { userId, datasetId } = await request.json();
+
+    if (!userId || !datasetId) {
+      return NextResponse.json({ error: 'userId, datasetId required' }, { status: 400 });
+    }
+
+    // Verify ownership
+    const { data: dataset, error: dsErr } = await supabaseAdmin
+      .from('datasets')
+      .select('id, file_id')
+      .eq('id', datasetId)
+      .eq('user_id', userId)
+      .single();
+
+    if (dsErr || !dataset) {
+      return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
+    }
+
+    // 1. Archive linked objects (mark as archived, don't delete)
+    const { data: linkedObjects } = await supabaseAdmin
+      .from('objects')
+      .select('id')
+      .contains('source_dataset_ids', [datasetId]);
+
+    if (linkedObjects && linkedObjects.length > 0) {
+      await supabaseAdmin
+        .from('objects')
+        .update({ status: 'archived' })
+        .in('id', linkedObjects.map(o => o.id));
+    }
+
+    // 2. Remove object_type_datasets links
+    await supabaseAdmin
+      .from('object_type_datasets')
+      .delete()
+      .eq('dataset_id', datasetId)
+      .then(() => {});
+
+    // 3. Clear dataset_id reference on object_types
+    await supabaseAdmin
+      .from('object_types')
+      .update({ dataset_id: null, dataset_name: null })
+      .eq('dataset_id', datasetId);
+
+    // 3. Delete rows
+    await supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', datasetId);
+
+    // 4. Delete transactions
+    await supabaseAdmin.from('dataset_transactions').delete().eq('dataset_id', datasetId);
+
+    // 5. Delete dataset
+    await supabaseAdmin.from('datasets').delete().eq('id', datasetId);
+
+    // 6. Delete project_file
+    if (dataset.file_id) {
+      await supabaseAdmin.from('project_files').delete().eq('id', dataset.file_id);
+    }
+
+    return NextResponse.json({ success: true, archivedObjects: linkedObjects?.length || 0 });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

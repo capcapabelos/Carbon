@@ -20,8 +20,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { generatePrimaryKey } from '@/lib/utils/primary-key';
-import { netSync } from '@/lib/canvas/helper/sync-triggers';
-import { incrementalObjectUpsert } from '@/lib/canvas/helper/incremental-sync';
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -144,10 +142,6 @@ export async function POST(request: NextRequest) {
     if (created.length > 0) {
       await updateObjectCount(objectTypeId);
 
-      // Enrichment removed — properties come directly from dataset_rows via resolved view
-
-      // ── v3.2: Hot + Warm sync with count ──
-      await netSync.objectsChanged(userId, objectTypeId, created.length);
     }
 
     return NextResponse.json({ created, errors, total: created.length }, { status: created.length > 0 ? 201 : 400 });
@@ -188,12 +182,12 @@ async function handleBulkCreate(body: any) {
     return NextResponse.json({ error: 'Dataset has no rows' }, { status: 400 });
   }
 
-  // Ensure dataset is linked to object type (N:M)
+  // Ensure dataset is linked to object type (N:M) — ignore FK errors if dataset was deleted mid-operation
   await supabaseAdmin.from('object_type_datasets').upsert({
     object_type_id: objectTypeId, dataset_id: resolvedDatasetId,
     role: 'primary', dataset_name: rows[0]?.data?.[nameColumn] ? null : null,
     priority: 0,
-  }, { onConflict: 'object_type_id,dataset_id' });
+  }, { onConflict: 'object_type_id,dataset_id' }).then(() => {});
 
   // Create output folder in project_files if saveLocation provided
   let outputFolderId: string | null = null;
@@ -280,10 +274,6 @@ async function handleBulkCreate(body: any) {
   await updateObjectCount(objectTypeId);
 
   const createdIds = created.map((o: any) => o.id);
-  if (createdIds.length > 0) {
-    // ── v3.2: Hot + Warm sync with bulk count ──
-    await netSync.objectsChanged(userId, objectTypeId, createdIds.length);
-  }
 
   return NextResponse.json({
     created, errors, total: created.length, skipped,
@@ -366,17 +356,6 @@ export async function PUT(request: NextRequest) {
       .from('objects').update(updates).eq('id', id).eq('user_id', userId).select().single();
     if (error) throw error;
 
-    // ── v3.4: Incremental sync to Neo4j — O(1) MERGE of this object ──
-    // Fire-and-forget: don't block the API response on Neo4j latency.
-    // If it fails, the object still lives in Supabase and Neo4j catches
-    // up on the next full sync (staleness cron / manual rebuild).
-    const objectTypeId = data.object_type_id;
-    if (objectTypeId) {
-      incrementalObjectUpsert(userId, objectTypeId, [id]).catch(err => {
-        console.error('[Objects API] PUT incremental sync failed (non-blocking):', err.message);
-      });
-    }
-
     return NextResponse.json({ object: data });
   } catch (err: any) {
     console.error('[Objects API] PUT error:', err);
@@ -438,13 +417,6 @@ export async function DELETE(request: NextRequest) {
     // Step 4: Update object counts per type
     const typeIds = [...new Set(objectData.map(d => d.object_type_id))];
     for (const tid of typeIds) await updateObjectCount(tid);
-
-    // Step 5: Hot-sync (fast path — PG trigger + listener also handles this,
-    // but this gives instant feedback in the same request)
-    for (const tid of typeIds) {
-      const countForType = objectData.filter(d => d.object_type_id === tid).length;
-      await netSync.objectsDeleted(userId, tid, countForType);
-    }
 
     return NextResponse.json({ deleted: objectData.length, ids: objectIds });
   } catch (err: any) {

@@ -215,7 +215,7 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
 
   const displayProperties: DisplayProperty[] = useMemo(() => {
     const result: DisplayProperty[] = []; const used = new Set<string>();
-    for (const tp of typeProperties) { if (tp.role === 'primary') continue; used.add(tp.column_name); result.push({ key: tp.column_name, label: tp.display_name, value: rawProperties[tp.column_name] ?? null, source: 'type', dataType: tp.data_type }); }
+    for (const tp of typeProperties) { if (tp.role === 'primary') continue; if (tp.role === 'both') { used.add(tp.column_name); result.push({ key: tp.column_name, label: tp.display_name, value: rawProperties[tp.column_name] ?? null, source: 'type', dataType: tp.data_type }); continue; } used.add(tp.column_name); result.push({ key: tp.column_name, label: tp.display_name, value: rawProperties[tp.column_name] ?? null, source: 'type', dataType: tp.data_type }); }
     for (const [key, value] of Object.entries(rawProperties)) { if (used.has(key) || HIDDEN_KEYS.has(key)) continue; used.add(key); result.push({ key, label: key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), value, source: 'data' }); }
     return result;
   }, [typeProperties, rawProperties]);

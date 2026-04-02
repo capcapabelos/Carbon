@@ -69,9 +69,9 @@ export default function ObjectsList({
     return String(val);
   };
 
-  const titleProp = properties.find(p => p.role === 'title');
+  const titleProp = properties.find(p => p.role === 'title' || p.role === 'both');
   const displayProps = properties
-    .filter(p => p.enabled && p.role !== 'primary' && p.role !== 'title')
+    .filter(p => p.enabled && p.role !== 'primary' && p.role !== 'title' && p.role !== 'both')
     .slice(0, 5);
 
   return (

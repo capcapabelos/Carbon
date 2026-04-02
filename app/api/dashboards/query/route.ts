@@ -36,7 +36,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
-import { neo4jQuery } from '@/lib/db/neo4j';
+import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
 
 // ============================================================================
 // CONFIG
@@ -44,7 +44,7 @@ import { neo4jQuery } from '@/lib/db/neo4j';
 
 const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 10_000;
-const QUERY_TIMEOUT_MS = 15_000;
+
 
 // ============================================================================
 // TYPES
@@ -119,7 +119,7 @@ async function resolveDataset(userId: string, sourceId: string): Promise<Dataset
     .select('id, name, display_name, schema')
     .eq('id', sourceId)
     .eq('user_id', userId)
-    .single();
+    .maybeSingle();
 
   if (error || !data) return null;
   return {
@@ -247,30 +247,7 @@ async function executeQueryDataset(
 ): Promise<{ rows: any[]; error?: string }> {
 
   if (language === 'cypher') {
-    // Direct Neo4j call — avoids auth issues from internal HTTP fetch
-    try {
-      const records = await neo4jQuery(query, { userId }, 'READ');
-      let rows = records.map((r: any) => {
-        if (r.properties) return r.properties;
-        const flat: Record<string, any> = {};
-        for (const [k, v] of Object.entries(r)) {
-          if (v && typeof v === 'object' && 'properties' in (v as any)) {
-            Object.entries((v as any).properties).forEach(([pk, pv]) => { flat[`${k}.${pk}`] = pv; });
-          } else {
-            // Handle Neo4j Integer types
-            flat[k] = (v && typeof v === 'object' && 'low' in (v as any) && 'high' in (v as any))
-              ? (v as any).low
-              : v;
-          }
-        }
-        return flat;
-      });
-
-      rows = aggregateInMemory(rows, req);
-      return { rows };
-    } catch (err: any) {
-      return { rows: [], error: err.message };
-    }
+    return { rows: [], error: 'Cypher queries are no longer supported. Use SQL instead.' };
   }
 
   // SQL — resolve and execute directly via Supabase (no internal HTTP)
@@ -462,43 +439,11 @@ function aggregateInMemory(rows: Record<string, any>[], req: QueryRequest): Reco
 
 async function executeSql(sql: string, params: any[]): Promise<{ rows: any[]; error?: string }> {
   try {
-    const pgResp = await fetch(
-      `${process.env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/rpc/exec_sql`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'apikey': process.env.SUPABASE_SERVICE_ROLE_KEY || '',
-          'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY || ''}`,
-          'Prefer': 'return=representation',
-        },
-        body: JSON.stringify({ query_text: sql, query_params: JSON.stringify(params) }),
-        signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
-      },
-    );
-    if (pgResp.ok) {
-      const rows = await pgResp.json();
-      return { rows: Array.isArray(rows) ? rows : [] };
-    }
-  } catch { /* fall through */ }
-
-  // Fallback: direct dataset_rows
-  if (params.length === 1 && typeof params[0] === 'string') {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('dataset_rows')
-        .select('data')
-        .eq('dataset_id', params[0])
-        .order('row_index', { ascending: true })
-        .limit(DEFAULT_LIMIT);
-      if (!error && data) return { rows: data.map((r: any) => r.data) };
-      return { rows: [], error: error?.message || 'Fallback query failed' };
-    } catch (err: any) {
-      return { rows: [], error: err.message };
-    }
+    const result = await executeReadOnlyQuery(sql, params);
+    return { rows: result.rows };
+  } catch (err: any) {
+    return { rows: [], error: err.message };
   }
-
-  return { rows: [], error: 'exec_sql RPC not available' };
 }
 
 // ============================================================================

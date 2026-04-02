@@ -149,48 +149,40 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   const missingTitle = !objectType?.title_column;
   const hasSchemaWarnings = missingPK || missingTitle;
 
-  // ── Sync to Twin (Neo4j) ──
+  // ── Sync to Twin (native Supabase — no Neo4j) ──
+  // Twin data is served directly from Supabase tables. The "sync" action
+  // triggers a twin-graph download to verify data availability, then
+  // marks the object type as synced by touching updated_at.
   const handleSyncToTwin = useCallback(async () => {
     setTwinSyncing(true);
     try {
-      const res = await fetch('/api/model/net/pull', {
+      // Step 1: Trigger a twin-graph download to warm the cache
+      const res = await fetch('/api/model/twin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ objectTypeId, userId }),
+        body: JSON.stringify({
+          action: 'twin-graph',
+          includeInstances: true,
+        }),
       });
       if (!res.ok) {
         const data = await res.json();
         throw new Error(data.error || 'Failed to sync');
       }
-      // Poll Neo4j directly until the ObjectType node appears
-      const pollInterval = setInterval(async () => {
-        try {
-          const check = await fetch('/api/model/twin', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'cypher-query',
-              query: `MATCH (ot:ObjectType {id: $otId, userId: $userId}) RETURN ot.lastSyncAt AS lastSync`,
-              params: { otId: objectTypeId },
-            }),
-          });
-          if (check.ok) {
-            const data = await check.json();
-            const records = data.records || data.rows || [];
-            if (records.length > 0 && records[0].lastSync) {
-              setTwinSyncing(false);
-              clearInterval(pollInterval);
-            }
-          }
-        } catch {
-          // keep polling
-        }
-      }, 2000);
-      // Safety timeout — 30s max
-      setTimeout(() => {
-        clearInterval(pollInterval);
-        setTwinSyncing(false);
-      }, 30_000);
+
+      // Step 2: Touch the object type to update its timestamp
+      await fetch('/api/model', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          id: objectTypeId,
+          updates: { updated_at: new Date().toISOString() },
+        }),
+      });
+
+      // Data is immediately available — no polling needed
+      setTwinSyncing(false);
     } catch (err: any) {
       console.error('[ObjectTypeView] Sync to twin error:', err);
       setTwinSyncing(false);

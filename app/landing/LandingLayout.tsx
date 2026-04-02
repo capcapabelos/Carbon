@@ -5,7 +5,7 @@ import Footer from '@/components/landing/Footer'
 export default function NewLandingLayout() {
   return (
     <div>
-      <NewNavbar />
+      <NewNavbar forceDark />
       <main>
         <NewHero />
         <Footer />

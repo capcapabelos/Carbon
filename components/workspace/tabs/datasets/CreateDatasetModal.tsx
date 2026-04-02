@@ -7,7 +7,7 @@
 
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
@@ -22,21 +22,25 @@ interface LocationSelection {
 
 interface Props {
   userId: string;
+  initialName?: string;
+  initialDesc?: string;
   onCreated: (dataset: { id: string; name: string; fileId: string }) => void;
   onClose: () => void;
 }
 
-export default function CreateDatasetModal({ userId, onCreated, onClose }: Props) {
-  const [name, setName] = useState('');
-  const [desc, setDesc] = useState('');
+export default function CreateDatasetModal({ userId, initialName, initialDesc, onCreated, onClose }: Props) {
+  const [name, setName] = useState(initialName || '');
+  const [desc, setDesc] = useState(initialDesc || '');
   const [location, setLocation] = useState<LocationSelection | null>(null);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const canSave = name.trim().length > 0 && location !== null && !saving;
+  const savingRef = useRef(false);
 
   const handleSave = useCallback(async () => {
-    if (!canSave || !location) return;
+    if (savingRef.current || !location || !name.trim()) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       const resp = await fetch('/api/datasets', {
@@ -61,7 +65,7 @@ export default function CreateDatasetModal({ userId, onCreated, onClose }: Props
       }
     } catch (err) {
       console.error('[CreateDatasetModal] save error:', err);
-    } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }, [canSave, name, desc, location, userId, onCreated]);

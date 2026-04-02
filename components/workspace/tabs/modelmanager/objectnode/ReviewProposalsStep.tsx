@@ -20,7 +20,7 @@ export interface ProposedProperty {
   displayName: string;
   dataType: string;
   rawType: string;
-  role: 'primary' | 'title' | null;
+  role: 'primary' | 'title' | 'both' | null;
   enabled: boolean;
   searchable: boolean;
 }
@@ -169,8 +169,8 @@ export default function ReviewProposalsStep({
         {proposals.map(proposal => {
           const isExpanded = expandedId === proposal.tempId;
           const enabledProps = proposal.properties.filter(p => p.enabled);
-          const primaryProp = proposal.properties.find(p => p.role === 'primary');
-          const titleProp = proposal.properties.find(p => p.role === 'title');
+          const primaryProp = proposal.properties.find(p => p.role === 'primary' || p.role === 'both');
+          const titleProp = proposal.properties.find(p => p.role === 'title' || p.role === 'both');
 
           return (
             <div
@@ -293,10 +293,11 @@ export default function ReviewProposalsStep({
                         <span className={styles.reviewTypeBadge}>{prop.dataType}</span>
                       </span>
                       <span className={styles.reviewPropsCell} style={{ width: 60 }}>
-                        {prop.role && (
-                          <span className={styles.reviewRoleBadge} data-role={prop.role}>
-                            {prop.role === 'primary' ? 'PK' : 'Title'}
-                          </span>
+                        {(prop.role === 'primary' || prop.role === 'both') && (
+                          <span className={styles.reviewRoleBadge} data-role="primary">PK</span>
+                        )}
+                        {(prop.role === 'title' || prop.role === 'both') && (
+                          <span className={styles.reviewRoleBadge} data-role="title">Title</span>
                         )}
                       </span>
                     </div>

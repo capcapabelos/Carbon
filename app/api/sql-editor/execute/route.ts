@@ -38,6 +38,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
+import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
 
 // ============================================================================
 // CONFIG
@@ -45,7 +46,6 @@ import supabaseAdmin from '@/lib/db/client';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 5000;
-const QUERY_TIMEOUT_MS = 30_000;
 
 // ============================================================================
 // TYPES
@@ -71,23 +71,27 @@ function extractTableNames(sql: string): string[] {
   const tables: string[] = [];
   const reserved = new Set(['SELECT', 'WHERE', 'ORDER', 'GROUP', 'HAVING', 'LIMIT', 'OFFSET', 'UNION', 'INTERSECT', 'EXCEPT', 'AS', 'ON', 'AND', 'OR', 'NOT', 'IN', 'EXISTS', 'BETWEEN', 'LIKE', 'IS', 'NULL', 'TRUE', 'FALSE', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'FULL', 'NATURAL']);
 
-  // Quoted names: FROM "my table" or FROM 'my table'
-  const quoted = /(?:FROM|JOIN)\s+["']([^"']+)["']/gi;
   let match;
-  while ((match = quoted.exec(sql)) !== null) {
+
+  // Schema-qualified quoted: FROM "public"."table_name"
+  const schemaQuoted = /(?:FROM|JOIN)\s+"[^"]*"\."([^"]+)"/gi;
+  while ((match = schemaQuoted.exec(sql)) !== null) {
     const name = match[1].trim();
-    if (name && !tables.includes(name)) {
-      tables.push(name);
-    }
+    if (name && !tables.includes(name)) tables.push(name);
+  }
+
+  // Simple quoted: FROM "my table" (not preceded by "schema".)
+  const simpleQuoted = /(?:FROM|JOIN)\s+"([^"]+)"/gi;
+  while ((match = simpleQuoted.exec(sql)) !== null) {
+    const name = match[1].trim();
+    if (name && !tables.includes(name)) tables.push(name);
   }
 
   // Unquoted identifiers: FROM table_name
   const unquoted = /(?:FROM|JOIN)\s+([a-zA-Z_]\w*)/gi;
   while ((match = unquoted.exec(sql)) !== null) {
     const name = match[1].trim();
-    if (!reserved.has(name.toUpperCase()) && !tables.includes(name)) {
-      tables.push(name);
-    }
+    if (!reserved.has(name.toUpperCase()) && !tables.includes(name)) tables.push(name);
   }
 
   return tables;
@@ -129,10 +133,14 @@ function ensureLimit(sql: string, limit: number): string {
  */
 function jsonbCast(colType: string): string {
   const t = colType.toLowerCase();
-  if (t.includes('int') || t === 'bigint' || t === 'smallint') return '::bigint';
+  if (t.includes('int') || t === 'bigint' || t === 'smallint' || t === 'short' || t === 'long') return '::bigint';
   if (t.includes('numeric') || t.includes('decimal') || t.includes('float') || t.includes('double') || t === 'real') return '::numeric';
   if (t === 'boolean' || t === 'bool') return '::boolean';
-  // Timestamps, dates — keep as text for comparison, Postgres handles it
+  if (t === 'timestamp' || t === 'timestamptz' || t === 'datetime' || t.includes('timestamp')) return '::timestamp';
+  if (t === 'date') return '::date';
+  if (t === 'time') return '::time';
+  if (t === 'uuid' || t === 'guid') return '::uuid';
+  if (t === 'json' || t === 'jsonb' || t === 'object') return '::jsonb';
   return '';
 }
 
@@ -218,14 +226,18 @@ function buildSingleTableQuery(
   limit: number,
 ): { translatedSql: string; params: any[] } {
 
-  const schemaMap = new Map(dataset.schema.map(c => [c.name.toLowerCase(), c]));
+  const schemaMap = new Map((dataset.schema || []).map(c => [c.name.toLowerCase(), c]));
 
   // Build column extraction: SELECT data->>'col' as col, ...
-  // We'll use a CTE to flatten the JSONB first, then let the user's SQL work on it
-  const colExtracts = dataset.schema.map(col => {
+  // For jsonb types use -> (returns jsonb directly) instead of ->> (returns text)
+  // NULLIF guards against empty strings that fail numeric/date casts
+  const colExtracts = (dataset.schema || []).map(col => {
     const cast = jsonbCast(col.type);
+    if (cast === '::jsonb') {
+      return `data->'${col.name}' AS "${col.name}"`;
+    }
     if (cast) {
-      return `(data->>'${col.name}')${cast} AS "${col.name}"`;
+      return `NULLIF(data->>'${col.name}', '')${cast} AS "${col.name}"`;
     }
     return `data->>'${col.name}' AS "${col.name}"`;
   });
@@ -259,10 +271,13 @@ function buildMultiTableQuery(
   let paramIdx = 1;
 
   for (const { userTable, dataset } of resolved) {
-    const colExtracts = dataset.schema.map(col => {
+    const colExtracts = (dataset.schema || []).map(col => {
       const cast = jsonbCast(col.type);
+      if (cast === '::jsonb') {
+        return `data->'${col.name}' AS "${col.name}"`;
+      }
       if (cast) {
-        return `(data->>'${col.name}')${cast} AS "${col.name}"`;
+        return `NULLIF(data->>'${col.name}', '')${cast} AS "${col.name}"`;
       }
       return `data->>'${col.name}' AS "${col.name}"`;
     });
@@ -426,116 +441,30 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: translateErr }, { status: 400 });
     }
 
-    // 4. Execute translated query with timeout
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`Query timeout: exceeded ${QUERY_TIMEOUT_MS / 1000}s. Try a more specific query or add a LIMIT.`)), QUERY_TIMEOUT_MS),
-    );
-
-    const queryPromise = supabaseAdmin.rpc('exec_sql', {
-      query_text: translatedSql,
-      query_params: params,
-    });
-
-    // Try direct PostgREST first — if exec_sql RPC doesn't exist, fall back
-    let rows: any[] = [];
-    let execError: string | null = null;
-
+    // 4. Execute translated query via direct pg pool
     try {
-      // Use supabaseAdmin's underlying fetch to run raw SQL
-      // PostgREST doesn't support raw SQL, so we use the pg-meta approach:
-      // Execute the translated SQL via a Postgres function or direct connection
-      const { data, error } = await Promise.race([
-        supabaseAdmin.from('dataset_rows').select('data').limit(0), // Dummy to test connection
-        timeoutPromise,
-      ]) as any;
+      const { rows } = await executeReadOnlyQuery(translatedSql, params);
+      const execTime = Date.now() - start;
 
-      // Actually execute the translated SQL using Supabase's SQL execution
-      // We'll use the REST API with the translated query through a helper table
-      const pgResp = await fetch(
-        `${process.env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/rpc/exec_sql`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': process.env.SUPABASE_SERVICE_ROLE_KEY || '',
-            'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY || ''}`,
-            'Prefer': 'return=representation',
-          },
-          body: JSON.stringify({
-            query_text: translatedSql,
-            query_params: JSON.stringify(params),
-          }),
-        },
-      );
-
-      if (pgResp.ok) {
-        rows = await pgResp.json();
-      } else {
-        // Fallback: execute CTE-based query via supabaseAdmin raw
-        // Since PostgREST doesn't support raw SQL, we simulate with JSONB queries
-        execError = 'exec_sql function not found. See migration instructions below.';
-      }
-    } catch (err: any) {
-      execError = err.message;
-    }
-
-    // ── Fallback: if exec_sql RPC not available, use direct dataset_rows query ──
-    if (execError && tableNames.length === 1) {
-      const dsName = tableNames[0];
-      const ds = catalog.get(dsName.toLowerCase());
-      if (ds) {
-        try {
-          const { data: rawRows, error: rawErr } = await Promise.race([
-            supabaseAdmin
-              .from('dataset_rows')
-              .select('data')
-              .eq('dataset_id', ds.id)
-              .order('row_index', { ascending: true })
-              .limit(limit),
-            timeoutPromise,
-          ]) as any;
-
-          if (!rawErr && rawRows) {
-            rows = rawRows.map((r: any) => r.data);
-            execError = null;
-          }
-        } catch (err: any) {
-          execError = err.message;
-        }
-      }
-    }
-
-    const execTime = Date.now() - start;
-
-    if (execError) {
+      return NextResponse.json({
+        success: true,
+        data: rows,
+        totalRows: rows.length,
+        executionTimeMs: execTime,
+        mode: 'internal',
+        tablesResolved: tableNames.map(t => {
+          const ds = catalog.get(t.toLowerCase());
+          return { userTable: t, datasetId: ds?.id, datasetName: ds?.display_name };
+        }),
+      });
+    } catch (queryErr: any) {
+      const execTime = Date.now() - start;
       return NextResponse.json({
         success: false,
-        error: execError,
+        error: queryErr.message || 'Query execution failed',
         executionTimeMs: execTime,
-        hint: 'To enable full SQL support, create the exec_sql function in your Supabase database. For now, simple SELECT * FROM "dataset_name" queries work via the fallback path.',
-        migration: `CREATE OR REPLACE FUNCTION exec_sql(query_text text, query_params text DEFAULT '[]')
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER AS $$
-DECLARE
-  result jsonb;
-BEGIN
-  EXECUTE query_text INTO result USING query_params::jsonb;
-  RETURN result;
-END;
-$$;`,
-      }, { status: 500 });
+      }, { status: 400 });
     }
-
-    return NextResponse.json({
-      success: true,
-      data: rows,
-      totalRows: rows.length,
-      executionTimeMs: execTime,
-      mode: 'internal',
-      tablesResolved: tableNames.map(t => {
-        const ds = catalog.get(t.toLowerCase());
-        return { userTable: t, datasetId: ds?.id, datasetName: ds?.display_name };
-      }),
-    });
 
   } catch (err: any) {
     return NextResponse.json({

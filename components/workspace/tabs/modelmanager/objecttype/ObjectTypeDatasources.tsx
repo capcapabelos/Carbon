@@ -35,7 +35,7 @@ export default function ObjectTypeDatasources({ objectType, properties, userId, 
   // State for MapPrimaryKeyModal — shown after selecting a dataset in FileBrowser
   const [pendingDataset, setPendingDataset] = useState<{ id: string; name: string } | null>(null);
 
-  const pkProp = properties?.find(p => p.role === 'primary');
+  const pkProp = properties?.find(p => p.role === 'primary' || p.role === 'both');
   const hasPK = !!objectType.primary_key_column || !!pkProp;
 
   const loadDatasets = useCallback(async () => {

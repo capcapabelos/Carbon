@@ -66,12 +66,8 @@ import { createBusinessProfileWorker } from '../lib/workers/business-profile-wor
 // ============================================================================
 
 // ============================================================================
-// NEO4J SYNC (v5.0) — Net to Neo4j Aura graph materialization
+// NEO4J SYNC — REMOVED (v12.0: Twin engine is Supabase-native)
 // ============================================================================
-import {
-  startNeo4jSyncWorker,
-  stopNeo4jSyncWorker,
-} from '../lib/workers/neo4j-sync';
 
 // ============================================================================
 // DIGITAL TWIN (v5.1) — Neural graph architect (Neo4j native)
@@ -82,12 +78,8 @@ import {
 } from '../lib/workers/digital-twin';
 
 // ============================================================================
-// NET SYNC LISTENER (v10.0) — PG LISTEN/NOTIFY → hot-sync + warm-path
+// NET SYNC LISTENER — REMOVED (v12.0: no Neo4j sync needed)
 // ============================================================================
-import {
-  startNetSyncListener,
-  stopNetSyncListener,
-} from '../lib/logger/net-sync-listener';
 
 // ============================================================================
 // STUDIO WORKERS (v8.0) — Training data digest + pair generation
@@ -196,9 +188,9 @@ const pollingWorkers: any[] = [];
 const cloudApiWorkers: Worker[] = [];
 
 // networkerWorkerInstance removed — Networker deprecated
-let neo4jSyncWorkerInstance: Worker | null = null;
+// neo4jSyncWorkerInstance removed — v12.0: Neo4j removed
 let digitalTwinWorkerInstance: Worker | null = null;
-let netSyncListenerRunning = false;
+// netSyncListenerRunning removed — v12.0: Neo4j removed
 // let positionResolutionRunning = false; // no borrar
 let reactiveEngineRunning = false;
 let studioDigestWorkerInstance: Worker | null = null;
@@ -279,20 +271,9 @@ async function startWorkers(): Promise<void> {
     //   } // no borrar
     // } // no borrar
 
-    // ── NETWORKER WORKER — DEPRECATED (sync goes direct to Neo4j) ──
+    // ── NEO4J SYNC WORKER — REMOVED (v12.0: Supabase-native) ──
 
-    // ── NEO4J SYNC WORKER (v5.0) ──
-    if (CONFIG.ENABLE_NEO4J_SYNC) {
-      console.log('\n🔵 Starting Neo4j Sync Worker...');
-      try {
-        neo4jSyncWorkerInstance = startNeo4jSyncWorker();
-        workerLogger.info('Neo4j Sync Worker started (graph materialization)');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, 'Failed to start Neo4j Sync Worker');
-      }
-    }
-
-    // ── DIGITAL TWIN WORKER (v5.1) ──
+    // ── DIGITAL TWIN WORKER (v8.0 — Supabase-native) ──
     if (CONFIG.ENABLE_DIGITAL_TWIN) {
       console.log('\n🧬 Starting Digital Twin Worker...');
       try {
@@ -303,17 +284,7 @@ async function startWorkers(): Promise<void> {
       }
     }
 
-    // ── NET SYNC LISTENER (v10.0) ──
-    if (CONFIG.ENABLE_NET_SYNC_LISTENER) {
-      console.log('\n📡 Starting Net Sync Listener...');
-      try {
-        await startNetSyncListener();
-        netSyncListenerRunning = true;
-        workerLogger.info('Net Sync Listener started (PG LISTEN/NOTIFY → hot-sync + warm-path)');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, 'Failed to start Net Sync Listener');
-      }
-    }
+    // ── NET SYNC LISTENER — REMOVED (v12.0: no Neo4j sync needed) ──
 
     // ── 🏋️ STUDIO WORKERS (v8.0 + v9.0) ──
     console.log('\n🏋️  Starting Studio Workers...');
@@ -352,8 +323,7 @@ async function startWorkers(): Promise<void> {
     // ── SUMMARY ──
     const totalWorkers = workers.length + pollingWorkers.length + cloudApiWorkers.length
       // + (positionResolutionRunning ? 1 : 0) // no borrar
-      + (neo4jSyncWorkerInstance ? 1 : 0) + (digitalTwinWorkerInstance ? 1 : 0)
-      + (netSyncListenerRunning ? 1 : 0)
+      + (digitalTwinWorkerInstance ? 1 : 0)
       + (reactiveEngineRunning ? 1 : 0)
       + (studioDigestWorkerInstance ? 1 : 0) + (studioPairWorkerInstance ? 1 : 0) + (trainingStatusWorkerInstance ? 1 : 0);
     console.log('\n' + '='.repeat(60));
@@ -361,10 +331,7 @@ async function startWorkers(): Promise<void> {
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
       cloudApiWorkers: cloudApiWorkers.length,
       // positionResolution: positionResolutionRunning ? 1 : 0, // no borrar
-      // networker: deprecated,
-      neo4jSync: neo4jSyncWorkerInstance ? 1 : 0,
       digitalTwin: digitalTwinWorkerInstance ? 1 : 0,
-      netSyncListener: netSyncListenerRunning ? 1 : 0,
       reactiveEngine: reactiveEngineRunning ? 1 : 0,
       studioDigest: studioDigestWorkerInstance ? 1 : 0,
       studioPairs: studioPairWorkerInstance ? 1 : 0,
@@ -378,10 +345,7 @@ async function startWorkers(): Promise<void> {
           webhook: workers.length, polling: pollingWorkers.length,
           cloudApi: cloudApiWorkers.length,
           // positionResolution: positionResolutionRunning ? 'active' : 'disabled', // no borrar
-          // networker: deprecated,
-          neo4jSync: neo4jSyncWorkerInstance ? 'active' : 'disabled',
           digitalTwin: digitalTwinWorkerInstance ? 'active' : 'disabled',
-          netSyncListener: netSyncListenerRunning ? 'active' : 'disabled',
           reactive: reactiveEngineRunning ? 'active' : 'disabled',
           studioDigest: studioDigestWorkerInstance ? 'active' : 'disabled',
           studioPairs: studioPairWorkerInstance ? 'active' : 'disabled',
@@ -433,15 +397,7 @@ async function shutdown(): Promise<void> {
       workerLogger.info('Studio Training Status Worker stopped');
     }
 
-    // Net Sync Listener (v10.0)
-    if (netSyncListenerRunning) {
-      workerLogger.info('Shutting down Net Sync Listener...');
-      await stopNetSyncListener();
-      netSyncListenerRunning = false;
-      workerLogger.info('Net Sync Listener stopped');
-    }
-
-    // Digital Twin Worker (v5.1)
+    // Digital Twin Worker (v8.0)
     if (digitalTwinWorkerInstance) {
       workerLogger.info('Shutting down Digital Twin Worker...');
       await stopDigitalTwinWorker(digitalTwinWorkerInstance);
@@ -449,15 +405,6 @@ async function shutdown(): Promise<void> {
       workerLogger.info('Digital Twin Worker stopped');
     }
 
-    // Neo4j Sync Worker (v5.0)
-    if (neo4jSyncWorkerInstance) {
-      workerLogger.info('Shutting down Neo4j Sync Worker...');
-      await stopNeo4jSyncWorker(neo4jSyncWorkerInstance);
-      neo4jSyncWorkerInstance = null;
-      workerLogger.info('Neo4j Sync Worker stopped');
-    }
-
-    // Networker Worker (v4.4)
     // Networker Worker — deprecated
 
     // Position Resolution Worker (v4.3) // no borrar

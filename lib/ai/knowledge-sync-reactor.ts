@@ -202,7 +202,7 @@ export async function quickRefresh(userId: string): Promise<{
 }
 
 /**
- * Full refresh — runs neo4j-sync + scaffold inline.
+ * Full refresh — refreshes counts + scaffold inline.
  * Previously enqueued via BullMQ but that requires Redis + workers running.
  * Now executes directly: sync graph data → scaffold knowledge.
  */
@@ -213,17 +213,9 @@ export async function fullRefresh(userId: string): Promise<{
 }> {
   const t0 = Date.now();
   try {
-    // Step 1: Run neo4j-sync to push latest data (properties, link types, instances) to Neo4j
-    const { enqueueNeo4jSyncJob } = await import('@/lib/workers/neo4j-sync');
-    try {
-      await enqueueNeo4jSyncJob({ userId, triggerType: 'manual' });
-      console.log(`${LOG_PREFIX} Full refresh — neo4j-sync enqueued`);
-    } catch (syncErr: any) {
-      // If BullMQ/Redis unavailable, run sync inline
-      console.log(`${LOG_PREFIX} Full refresh — BullMQ unavailable, running neo4j-sync inline`);
-      const { processNeo4jSyncInline } = await import('@/lib/workers/neo4j-sync');
-      await processNeo4jSyncInline(userId);
-    }
+    // Step 1: Refresh object counts from Supabase (no Neo4j sync needed)
+    await refreshObjectCounts(userId);
+    console.log(`${LOG_PREFIX} Full refresh — object counts refreshed`);
 
     // Step 2: Run scaffold to generate/update knowledge snippets
     const projectId = await resolveProjectId(userId);
@@ -304,31 +296,27 @@ export function shutdown(): void {
 
 async function refreshObjectCounts(userId: string): Promise<void> {
   try {
-    const { getNeo4jSession } = await import('@/lib/db/neo4j');
-    const session = getNeo4jSession('WRITE');
-    try {
-      // Update ObjectType.totalObjects from actual :Object count
-      await session.run(
-        `MATCH (ot:ObjectType {userId: $userId})
-         OPTIONAL MATCH (o:Object {userId: $userId, objectTypeId: ot.id})
-         WITH ot, count(o) AS realCount
-         SET ot.totalObjects = realCount`,
-        { userId },
-      );
+    const supabaseAdmin = (await import('@/lib/db/client')).default;
 
-      // Update user vitals
-      await session.run(
-        `MATCH (u:User {id: $userId})
-         OPTIONAL MATCH (o:Object {userId: $userId})
-         WITH u, count(o) AS totalObj
-         OPTIONAL MATCH (:Object {userId: $userId})-[r:LINKED_TO]->(:Object {userId: $userId})
-         WITH u, totalObj, count(r) AS totalLinks
-         SET u.vitalTotalObjects = totalObj,
-             u.vitalTotalLinks = totalLinks`,
-        { userId },
-      );
-    } finally {
-      await session.close();
+    // Update object_types.object_count from actual objects count
+    const { data: types } = await supabaseAdmin
+      .from('object_types')
+      .select('id')
+      .eq('user_id', userId)
+      .neq('status', 'archived');
+
+    for (const t of (types || [])) {
+      const { count } = await supabaseAdmin
+        .from('objects')
+        .select('id', { count: 'exact', head: true })
+        .eq('object_type_id', t.id)
+        .eq('user_id', userId)
+        .eq('status', 'active');
+
+      await supabaseAdmin
+        .from('object_types')
+        .update({ object_count: count || 0 })
+        .eq('id', t.id);
     }
   } catch (err: any) {
     console.error(`${LOG_PREFIX} Count refresh failed (non-fatal):`, err.message);

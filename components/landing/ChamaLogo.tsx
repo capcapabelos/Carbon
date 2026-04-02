@@ -18,9 +18,9 @@ export default function NodeLogo({ className = "" }: NodeLogoProps) {
       <style jsx>{`
         .node-logo-container {
           font-size: 1.5rem;
-          font-weight: 800;
-          font-family: 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', sans-serif;
-          letter-spacing: -0.5px;
+          font-weight: 600;
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', sans-serif;
+          letter-spacing: -0.015em;
           display: inline-flex;
           align-items: baseline;
           cursor: pointer;
@@ -29,7 +29,7 @@ export default function NodeLogo({ className = "" }: NodeLogoProps) {
         }
 
         .logo-main-text {
-          color: var(--text-color-primary, #1a202c);
+          color: #ffffff;
           transition: color var(--transition-ease, 0.3s ease);
         }
 
@@ -80,10 +80,6 @@ export default function NodeLogo({ className = "" }: NodeLogoProps) {
           filter: brightness(1.2);
         }
 
-        /* Soporte Dark Mode */
-        :global(body[data-theme='dark']) .logo-main-text {
-          color: var(--text-color-primary, #e2e8f0);
-        }
       `}</style>
     </div>
   )

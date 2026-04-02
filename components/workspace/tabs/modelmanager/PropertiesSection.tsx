@@ -110,8 +110,8 @@ export default function PropertiesSection({ userId }: Props) {
                   </div>
                   <span><span className={styles.propsTypeBadge}>{p.data_type}</span></span>
                   <span>
-                    {p.role === 'primary' && <span className={`${styles.propsRoleBadge} ${styles.propsRolePrimary}`}>PK</span>}
-                    {p.role === 'title' && <span className={`${styles.propsRoleBadge} ${styles.propsRoleTitle}`}>Title</span>}
+                    {(p.role === 'primary' || p.role === 'both') && <span className={`${styles.propsRoleBadge} ${styles.propsRolePrimary}`}>PK</span>}
+                    {(p.role === 'title' || p.role === 'both') && <span className={`${styles.propsRoleBadge} ${styles.propsRoleTitle}`}>Title</span>}
                     {!p.role && <span style={{ color: 'var(--ws-text-quaternary)' }}>—</span>}
                   </span>
                   <span className={styles.tableCellMono}>{p.column_name}</span>

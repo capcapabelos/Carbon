@@ -32,7 +32,6 @@ import BuildView from './BuildView';
 import type { BuildInfo } from './BuildView';
 import { DatasetDetailView } from './actions';
 import type { DatasetInfo } from './actions';
-import { SyncWizardView } from './syncs';
 
 // ============================================================================
 // CONSTANTS
@@ -58,6 +57,8 @@ interface SourceDetailViewProps {
   onSubViewChange?: (subView: { label: string; logo?: string } | null) => void;
   /** Current subView from parent — when set to null, close internal sub-views */
   subView?: { label: string; logo?: string } | null;
+  /** Notify parent when credentialId is resolved (for session persistence) */
+  onCredentialIdChange?: (credentialId: string) => void;
 }
 
 type DetailTab = 'overview' | 'connection' | 'edit-syncs' | 'explore' | 'builds';
@@ -94,6 +95,7 @@ export default function SourceDetailView({
   hideHeader,
   onSubViewChange,
   subView,
+  onCredentialIdChange,
 }: SourceDetailViewProps) {
   const isExisting = !!existingCredentialId;
   const router = useRouter();
@@ -114,8 +116,6 @@ export default function SourceDetailView({
   // Credential metadata (fetched for existing sources)
   const [credentialMeta, setCredentialMeta] = useState<Record<string, any> | null>(null);
 
-  // Auto-configure toggle — when ON, navigate to SyncConfigView after sync success
-  const [autoConfigureAfterSync, setAutoConfigureAfterSync] = useState(true);
 
   // Resolved output folder info (from sourceConfig or credential metadata)
   const [resolvedOutputFolder, setResolvedOutputFolder] = useState(sourceConfig.outputFolderInfo || null);
@@ -156,13 +156,11 @@ export default function SourceDetailView({
   const [openedDataset, setOpenedDataset] = useState<DatasetInfo | null>(null);
 
   // Sync configuration view state
-  const [configuringSyncs, setConfiguringSyncs] = useState<SyncItem[] | null>(null);
 
   // When parent clears subView (breadcrumb click), close internal sub-views
   useEffect(() => {
     if (subView === null) {
       setOpenedDataset(null);
-      setConfiguringSyncs(null);
     }
   }, [subView]);
 
@@ -249,7 +247,6 @@ export default function SourceDetailView({
         }));
         setBuild(prev => prev ? { ...prev, status: 'failed', datasets: failed } : null);
         setIsSyncing(false);
-        toast.error('Sync failed', { description: err.message });
       }
     } else {
       handleCreateSync(syncIds);
@@ -257,36 +254,30 @@ export default function SourceDetailView({
   }, [integration, syncs, userId, sourceConfig, resolvedOutputFolder]);
 
   // ============================================================================
-  // v5.0: handleSaveSchedule — persists via sync-config API (sets next_sync_at properly)
+  // v6.0: handleSaveSchedule — per-dataset schedule via /api/datasets/schedule
   // ============================================================================
 
   const handleSaveSchedule = useCallback(async (syncId: string, schedule: SyncSchedule) => {
-    if (!credentialIdRef.current) {
-      toast.error('Cannot save schedule', { description: 'No credential ID available. Try reconnecting the source.' });
-      return;
-    }
-
     let intervalMinutes: number;
     switch (schedule.unit) {
       case 'minutes': intervalMinutes = schedule.interval; break;
       case 'hours': intervalMinutes = schedule.interval * 60; break;
       case 'days': intervalMinutes = schedule.interval * 1440; break;
+      case 'weeks': intervalMinutes = schedule.interval * 10080; break;
+      case 'months': intervalMinutes = schedule.interval * 43200; break;
       default: intervalMinutes = 30;
     }
 
     try {
-      const resp = await fetch('/api/integrations/sync-config', {
+      const resp = await fetch('/api/datasets/schedule', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId,
-          credentialId: credentialIdRef.current,
-          serviceType: integration.id,
+          datasetId: syncId,
           syncSchedule: {
             enabled: schedule.enabled,
-            interval_minutes: intervalMinutes,
-            configured_at: new Date().toISOString(),
-            configured_by: 'user',
+            interval_minutes: schedule.enabled ? intervalMinutes : 0,
           },
         }),
       });
@@ -297,15 +288,11 @@ export default function SourceDetailView({
         s.id === syncId ? { ...s, schedule } : s
       ));
 
-      toast.success('Schedule saved', {
-        description: schedule.enabled
-          ? `Sync will run every ${schedule.interval} ${schedule.unit}`
-          : 'Sync set to manual only',
-      });
     } catch (err: any) {
-      toast.error('Failed to save schedule', { description: err.message });
+      console.error('[SourceDetail] Failed to save schedule:', err.message);
+      throw err;
     }
-  }, [userId, integration.id]);
+  }, [userId]);
 
   // ============================================================================
   // v4.0: Navigate to Projects & Files at the source output folder
@@ -357,6 +344,7 @@ export default function SourceDetailView({
             const connectData = await connectResp.json();
             credentialId = connectData.credentialId;
             credentialIdRef.current = credentialId;
+            if (credentialId) onCredentialIdChange?.(credentialId);
 
             // Persist output_folder for new sources
             if (sourceConfig.outputFolderInfo && credentialId) {
@@ -392,7 +380,7 @@ export default function SourceDetailView({
                 type: 'table' as const,
               }));
 
-              // For existing: populate syncs from ACTUAL datasets (not all tables)
+              // For existing: populate syncs from ACTUAL datasets (schedule is per-dataset)
               if (isExisting && credentialId) {
                 try {
                   const dsResp = await fetch(`/api/datasets?userId=${userId}&credentialId=${credentialId}`);
@@ -400,14 +388,31 @@ export default function SourceDetailView({
                     const dsData = await dsResp.json();
                     const actualDatasets = dsData.datasets || [];
                     if (actualDatasets.length > 0) {
-                      setSyncs(actualDatasets.map((d: any) => ({
-                        id: d.id || d.name,
-                        name: `"public"."${d.name}"`,
-                        path: sourceConfig.outputFolder || `/Sources/${integration.name}/raw`,
-                        status: d.status === 'error' ? 'failed' as const
-                          : d.row_count > 0 ? 'succeeded' as const
-                          : 'pending' as const,
-                      })));
+                      setSyncs(actualDatasets.map((d: any) => {
+                        const sc = d.sync_schedule;
+                        let schedule: SyncSchedule | undefined;
+                        if (sc?.enabled === true && sc.interval_minutes > 0) {
+                          let unit: SyncSchedule['unit'] = 'minutes';
+                          let interval = sc.interval_minutes;
+                          if (interval >= 43200 && interval % 43200 === 0) { unit = 'months'; interval /= 43200; }
+                          else if (interval >= 10080 && interval % 10080 === 0) { unit = 'weeks'; interval /= 10080; }
+                          else if (interval >= 1440 && interval % 1440 === 0) { unit = 'days'; interval /= 1440; }
+                          else if (interval >= 60 && interval % 60 === 0) { unit = 'hours'; interval /= 60; }
+                          schedule = { enabled: true, interval, unit };
+                        }
+                        return {
+                          id: d.id || d.name,
+                          name: `"public"."${d.name}"`,
+                          path: sourceConfig.outputFolder || `/Sources/${integration.name}/raw`,
+                          status: d.status === 'error' ? 'failed' as const
+                            : d.row_count > 0 ? 'succeeded' as const
+                            : 'pending' as const,
+                          ...(schedule ? { schedule } : {}),
+                          row_count: d.row_count ?? null,
+                          last_sync_at: d.last_sync_at ?? null,
+                          created_at: d.created_at ?? null,
+                        };
+                      }));
                     }
                   }
                 } catch (err) {
@@ -484,14 +489,31 @@ export default function SourceDetailView({
               const dsData = await dsResp.json();
               const actualDatasets = dsData.datasets || [];
               if (actualDatasets.length > 0) {
-                setSyncs(actualDatasets.map((d: any) => ({
-                  id: d.id,
-                  name: d.display_name || d.name,
-                  path: sourceConfig.outputFolder || `/Sources/${integration.name}/raw`,
-                  status: d.status === 'error' ? 'failed' as const
-                    : d.row_count > 0 ? 'succeeded' as const
-                    : 'pending' as const,
-                })));
+                setSyncs(actualDatasets.map((d: any) => {
+                  const sc = d.sync_schedule;
+                  let schedule: SyncSchedule | undefined;
+                  if (sc?.enabled === true && sc.interval_minutes > 0) {
+                    let unit: SyncSchedule['unit'] = 'minutes';
+                    let interval = sc.interval_minutes;
+                    if (interval >= 43200 && interval % 43200 === 0) { unit = 'months'; interval /= 43200; }
+                    else if (interval >= 10080 && interval % 10080 === 0) { unit = 'weeks'; interval /= 10080; }
+                    else if (interval >= 1440 && interval % 1440 === 0) { unit = 'days'; interval /= 1440; }
+                    else if (interval >= 60 && interval % 60 === 0) { unit = 'hours'; interval /= 60; }
+                    schedule = { enabled: true, interval, unit };
+                  }
+                  return {
+                    id: d.id,
+                    name: d.display_name || d.name,
+                    path: sourceConfig.outputFolder || `/Sources/${integration.name}/raw`,
+                    status: d.status === 'error' ? 'failed' as const
+                      : d.row_count > 0 ? 'succeeded' as const
+                      : 'pending' as const,
+                    ...(schedule ? { schedule } : {}),
+                    row_count: d.row_count ?? null,
+                    last_sync_at: d.last_sync_at ?? null,
+                    created_at: d.created_at ?? null,
+                  };
+                }));
               }
             }
           } catch (err) {
@@ -500,9 +522,6 @@ export default function SourceDetailView({
         }
       } catch (err: any) {
         console.error('Failed to fetch resources:', err);
-        toast.error('Error al conectar con el source', {
-          description: err.message || 'Verifica las credenciales e intenta de nuevo.',
-        });
       } finally {
         setIsLoading(false);
       }
@@ -557,10 +576,8 @@ export default function SourceDetailView({
       }
 
       setResources(fetched);
-      toast.success(`Refreshed: ${fetched.length} resource${fetched.length !== 1 ? 's' : ''} found`);
     } catch (err: any) {
       console.error('[SourceDetail] Refresh failed:', err);
-      toast.error('Failed to refresh resources');
     } finally {
       setIsLoading(false);
     }
@@ -677,10 +694,12 @@ export default function SourceDetailView({
       finalizeBuild(now, newSyncs, true, true);
     } catch (err: any) {
       const failed = newSyncs.map(s => ({ ...s, status: 'failed' as const }));
-      setSyncs(prev => [...prev, ...failed]);
+      setSyncs(prev => {
+        const ids = new Set(failed.map(s => s.id));
+        return [...prev.filter(s => !ids.has(s.id)), ...failed];
+      });
       setBuild(prev => prev ? { ...prev, status: 'failed', datasets: failed } : null);
       setIsSyncing(false);
-      toast.error('Error al sincronizar', { description: err.message });
     }
   }, [resources, integration, sourceConfig, userId, onSyncComplete]);
 
@@ -693,18 +712,16 @@ export default function SourceDetailView({
     const secs = Math.round((endTime.getTime() - startTime.getTime()) / 1000);
     const status = success ? 'succeeded' : 'failed';
     const completed = syncItems.map(s => ({ ...s, status: status as 'succeeded' | 'failed' }));
-    setSyncs(prev => [...prev, ...completed]);
+    setSyncs(prev => {
+      const ids = new Set(completed.map(s => s.id));
+      return [...prev.filter(s => !ids.has(s.id)), ...completed];
+    });
     setBuild(prev => prev ? { ...prev, status, endedAt: endTime.toLocaleString(), duration: `${secs}s`, datasets: completed } : null);
     setIsSyncing(false);
     if (success) {
       onSyncComplete?.();
-      // Auto-navigate to wizard only for freshly created syncs (not re-runs from Edit Syncs)
-      if (isNewSync && autoConfigureAfterSync) {
-        setConfiguringSyncs(completed);
-        onSubViewChange?.({ label: 'Configure syncs' });
-      }
     }
-  }, [onSyncComplete, autoConfigureAfterSync, onSubViewChange]);
+  }, [onSyncComplete]);
 
   const pollForCompletion = useCallback(async (serviceId: string, credentialId: string, startTime: Date, syncItems: SyncItem[], isNewSync = false) => {
     let consecutiveErrors = 0;
@@ -723,14 +740,12 @@ export default function SourceDetailView({
         consecutiveErrors++;
         if (consecutiveErrors >= 5) {
           finalizeBuild(startTime, syncItems, false, isNewSync);
-          toast.error('Sync failed', { description: 'Lost connection while polling for status.' });
           return;
         }
       }
     }
     // Timed out — mark as success (worker may still be processing in background)
     finalizeBuild(startTime, syncItems, true, isNewSync);
-    toast.info('Sync en progreso', { description: 'El worker sigue procesando en background.' });
   }, [userId, finalizeBuild]);
 
   // Group resources by schema for tree display
@@ -779,19 +794,6 @@ export default function SourceDetailView({
     );
   }
 
-  if (configuringSyncs) {
-    return (
-      <SyncWizardView
-        syncs={configuringSyncs} userId={userId} credentialId={credentialIdRef.current}
-        serviceType={integration.id} sourceName={sourceConfig.sourceName}
-        sourcePath={sourceConfig.outputFolder || `/Sources/${integration.name}/raw`}
-        onBack={() => { setConfiguringSyncs(null); onSubViewChange?.(null); }}
-        onSaved={() => { setConfiguringSyncs(null); onSubViewChange?.(null); setActiveTab('overview'); }}
-        onRunSync={handleRunSync}
-        onSaveSchedule={handleSaveSchedule}
-      />
-    );
-  }
 
   // Helper: truncate sync name for table display
   const truncateSyncName = (name: string, max: number = 32) => {
@@ -1178,8 +1180,6 @@ export default function SourceDetailView({
             isSyncing={isSyncing}
             credentialId={credentialIdRef.current}
             userId={userId}
-            autoConfigureAfterSync={autoConfigureAfterSync}
-            onAutoConfigureChange={setAutoConfigureAfterSync}
           />
         )}
 

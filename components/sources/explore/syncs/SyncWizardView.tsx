@@ -6,7 +6,6 @@
 'use client';
 
 import React, { useState, useMemo, useCallback } from 'react';
-import { toast } from 'sonner';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import type { SyncItem, SyncSchedule } from '../EditSyncsTab';
 import SyncConfigView from './SyncConfigView';
@@ -41,6 +40,8 @@ const UNIT_OPTIONS: { value: SyncSchedule['unit']; label: string }[] = [
   { value: 'minutes', label: 'Minute' },
   { value: 'hours', label: 'Hour' },
   { value: 'days', label: 'Day' },
+  { value: 'weeks', label: 'Week' },
+  { value: 'months', label: 'Month' },
 ];
 
 // ============================================================================
@@ -62,7 +63,7 @@ export default function SyncWizardView({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [configuring, setConfiguring] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
-  const [configuredIds, setConfiguredIds] = useState<Set<string>>(new Set());
+  const [configuredIds, setConfiguredIds] = useState<Map<string, boolean>>(new Map());
 
   // Schedule panel state (when clicking sync body)
   const [focusedSyncId, setFocusedSyncId] = useState<string | null>(null);
@@ -85,9 +86,10 @@ export default function SyncWizardView({
     [syncs, selectedIds]
   );
 
-  const scheduledCount = syncs.filter(s => configuredIds.has(s.id) || s.schedule?.enabled).length;
-  const progressPct = syncs.length > 0 ? Math.round((scheduledCount / syncs.length) * 100) : 0;
-  const allConfigured = scheduledCount === syncs.length && syncs.length > 0;
+  const savedCount = syncs.filter(s => configuredIds.has(s.id) || s.schedule != null).length;
+  const scheduledCount = syncs.filter(s => configuredIds.get(s.id) === true || s.schedule?.enabled).length;
+  const progressPct = syncs.length > 0 ? Math.round((savedCount / syncs.length) * 100) : 0;
+  const allConfigured = savedCount === syncs.length && syncs.length > 0;
 
   const toggleSync = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -127,9 +129,8 @@ export default function SyncWizardView({
       timezone: scheduleTimezone,
     };
     await onSaveSchedule?.(focusedSyncId, schedule);
-    setConfiguredIds(prev => new Set(prev).add(focusedSyncId));
+    setConfiguredIds(prev => new Map(prev).set(focusedSyncId, scheduleEnabled));
     setSavingSchedule(false);
-    toast.success('Schedule saved');
   }, [focusedSyncId, scheduleEnabled, scheduleInterval, scheduleUnit, scheduleTime, scheduleTimezone, onSaveSchedule]);
 
   const handleRunSelected = () => {
@@ -285,7 +286,7 @@ export default function SyncWizardView({
                 <path d="M3 8h14M7 2v4M13 2v4" />
               </svg>
               <span className={styles.progressStatText}>
-                {scheduledCount}/{syncs.length} syncs have schedules
+                {savedCount}/{syncs.length} syncs configured{scheduledCount > 0 ? ` (${scheduledCount} scheduled)` : ''}
               </span>
             </div>
 
@@ -326,21 +327,6 @@ export default function SyncWizardView({
 
               {/* Schedule section */}
               <div className={styles.scheduleBody}>
-                {/* Schedule header row */}
-                <div className={styles.scheduleSectionRow}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5">
-                      <rect x="3" y="4" width="18" height="18" rx="2" />
-                      <path d="M16 2v4M8 2v4M3 10h18" />
-                    </svg>
-                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>Schedule</span>
-                  </div>
-                  <button className={styles.runSingleBtn} onClick={() => handleRunSingle(focusedSync.id)}>
-                    <svg width="10" height="10" viewBox="0 0 16 16" fill="#2d72d2"><polygon points="3,1 14,8 3,15" /></svg>
-                    Run
-                  </button>
-                </div>
-
                 {/* Run this import */}
                 <div className={styles.scheduleSectionRow}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%' }}>
@@ -386,12 +372,20 @@ export default function SyncWizardView({
                     )}
 
                     {/* Timezone */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
                       <span style={{ fontSize: 13, color: 'var(--ws-text-secondary)', width: 80, flexShrink: 0 }}> </span>
                       <select value={scheduleTimezone} onChange={e => setScheduleTimezone(e.target.value)}
                         className={styles.scheduleSelect} style={{ flex: 1 }}>
                         {TIMEZONES.map(tz => <option key={tz.value} value={tz.value}>{tz.label}</option>)}
                       </select>
+                    </div>
+
+                    {/* Run button */}
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <button className={styles.runSingleBtn} onClick={() => handleRunSingle(focusedSync.id)}>
+                        <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><polygon points="3,1 14,8 3,15" /></svg>
+                        Run now
+                      </button>
                     </div>
                   </div>
                 )}
@@ -490,7 +484,7 @@ export default function SyncWizardView({
       {contentMode !== 'schedule' && (
         <div className={styles.footer}>
           <span className={styles.footerLabel}>
-            {scheduledCount}/{syncs.length} syncs configured
+            {savedCount}/{syncs.length} syncs configured
           </span>
           {contentMode === 'selection' ? (
             <button className={styles.startBtn} onClick={handleRunSelected} disabled={selectedIds.size === 0}>

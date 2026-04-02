@@ -662,7 +662,7 @@ export class DatasetWriter {
         .eq('user_id', this.userId)
         .eq('credential_id', this.credentialId)
         .eq('name', datasetName)
-        .single();
+        .maybeSingle();
       existing = data;
     } else {
       const { data } = await supabaseAdmin.from('datasets')
@@ -671,7 +671,7 @@ export class DatasetWriter {
         .eq('service', this.serviceType)
         .eq('name', datasetName)
         .eq('project_id', this.projectId!)
-        .single();
+        .maybeSingle();
       existing = data;
     }
 

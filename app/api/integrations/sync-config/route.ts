@@ -148,9 +148,12 @@ export async function PUT(request: NextRequest) {
   }
 
   // Validate syncSchedule
+  const isEnabled = !!syncSchedule.enabled;
   const validSchedule = {
-    enabled: !!syncSchedule.enabled,
-    interval_minutes: Math.max(5, Math.min(1440, syncSchedule.interval_minutes || 30)),
+    enabled: isEnabled,
+    interval_minutes: isEnabled
+      ? Math.max(5, syncSchedule.interval_minutes || 30)
+      : 0,
     transaction_type: ['SNAPSHOT', 'UPDATE', 'APPEND'].includes(syncSchedule.transaction_type)
       ? syncSchedule.transaction_type
       : 'UPDATE',
