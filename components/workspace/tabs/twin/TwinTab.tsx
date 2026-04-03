@@ -1,5 +1,5 @@
 // components/workspace/tabs/twin/TwinTab.tsx — v9.0
-// v9.0: Cypher console — embedded query panel with Monaco editor.
+// v9.0: SQL console — embedded query panel with Monaco editor.
 //        Toggle via toolbar button or ⌘⇧C. Results render as table
 //        or graph (nodes added to canvas). Templates pre-fill from
 //        selected node context.
@@ -168,6 +168,8 @@ function TwinTabReady({ initialConfig, saveConfig }: {
     neighborCount, isExpandable, isCollapsible, showCaptions, setShowCaptions,
     labelStyles, setLabelStyle, relStyles, setRelStyle,
     typeColorMap, typeCamoMap,
+    hiddenNodes, hideNode, unhideNode, unhideAll,
+    workspaceTypeIds, setWorkspaceTypeIds,
   } = graph;
 
   const [selected, setSelected] = useState<string | null>(null);
@@ -184,10 +186,11 @@ function TwinTabReady({ initialConfig, saveConfig }: {
   // v7.0: Knowledge view toggle
   const [showKnowledge, setShowKnowledge] = useState(false);
 
-  // v9.0: Cypher console
+  // v9.0: SQL console
   const [showQuery, setShowQuery] = useState(false);
-  // v9.0: Cypher console height
   const [queryHeight, setQueryHeight] = useState(280);
+  // Query graph result nodes — merged into detail panel's dataMap
+  const [queryGraphData, setQueryGraphData] = useState<{ nodes: any[]; edges: any[] } | null>(null);
   const [showNodeBrowser, setShowNodeBrowser] = useState(false);
   // Query guide modal — auto-shows once when query panel first opens
   const [showQueryGuide, setShowQueryGuide] = useState(false);
@@ -209,8 +212,10 @@ function TwinTabReady({ initialConfig, saveConfig }: {
       isCollapsed: isCollapsedForConfig,
       layout: 'forceDirected',
       sidebarOpen,
+      workspaceTypeIds,
+      hiddenNodeIds: [...hiddenNodes],
     });
-  }, [labelStyles, relStyles, expandedForConfig, isCollapsedForConfig, sidebarOpen, saveConfig]);
+  }, [labelStyles, relStyles, expandedForConfig, isCollapsedForConfig, sidebarOpen, hiddenNodes, workspaceTypeIds, saveConfig]);
 
   // ── NVL config ──
   const renderer = visibleNodes.length > WEBGL_THRESHOLD ? 'webgl' : 'canvas';
@@ -270,15 +275,57 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
   const isEmpty = visibleNodes.length === 0 && !isLoading && !error;
 
-  // Auto-fit after expand/collapse changes the visible node count
+  // Combined dataMap: twin graph + query result nodes (for detail panel)
+  // Builds a unified map that resolves raw UUIDs to Twin's rich nodes
+  const combinedDataMap = useMemo(() => {
+    const m = new Map(dataMap);
+
+    // Create reverse lookup: raw UUID → Twin node (Twin uses obj:uuid for Objects, raw uuid for ObjectTypes)
+    for (const [key, node] of dataMap) {
+      if (key.startsWith('obj:')) {
+        const rawId = key.slice(4);
+        if (!m.has(rawId)) m.set(rawId, node);
+      }
+    }
+
+    // Add query result nodes — resolve synthetic IDs (row:0) to Twin's rich nodes via properties
+    if (queryGraphData?.nodes?.length) {
+      for (const n of queryGraphData.nodes) {
+        if (m.has(n.id)) continue;
+        // Try to find the rich Twin node using real UUIDs from the row's properties
+        const realId = n.properties?.id || n.properties?.object_type_id;
+        const twinNode = realId ? (m.get(realId) || m.get(`obj:${realId}`)) : null;
+        if (twinNode) {
+          m.set(n.id, twinNode);
+        } else {
+          m.set(n.id, { nodeId: n.id, label: n.label, labels: [n.label], displayName: n.displayName || n.properties?.name || n.label, properties: n.properties || {} });
+        }
+      }
+    }
+    return m;
+  }, [dataMap, queryGraphData]);
+
+  const combinedEdgeDataMap = useMemo(() => {
+    if (!queryGraphData?.edges?.length) return edgeDataMap;
+    const m = new Map(edgeDataMap);
+    for (const e of queryGraphData.edges) {
+      if (!m.has(e.id)) {
+        m.set(e.id, { edgeId: e.id, sourceId: e.from, targetId: e.to, relType: e.caption || 'LINKED_TO', properties: { displayName: e.caption } });
+      }
+    }
+    return m;
+  }, [edgeDataMap, queryGraphData]);
+
+  // Auto-fit after expand/collapse changes the visible node count.
   const prevCountRef = useRef(visibleNodes.length);
   useEffect(() => {
     if (visibleNodes.length !== prevCountRef.current && visibleNodes.length > 0) {
+      const wasEmpty = prevCountRef.current === 0;
       prevCountRef.current = visibleNodes.length;
+      // Longer delay for first load to let force-directed layout settle
       const t = setTimeout(() => {
-        const ids = visibleNodes.map(n => n.id);
-        nvlRef.current?.fit(ids);
-      }, 200);
+        nvlRef.current?.fit(visibleNodes.map(n => n.id));
+      }, wasEmpty ? 600 : 300);
       return () => clearTimeout(t);
     }
     prevCountRef.current = visibleNodes.length;
@@ -392,16 +439,18 @@ function TwinTabReady({ initialConfig, saveConfig }: {
                 </svg>
               </div>
               <div className={styles.emptyStateText}>
-                No data in Neo4j yet. Sync an Object Type from the Model Manager to see it here.
+                Twin is empty.{' '}
+                <span
+                  style={{ color: '#2d72d2', cursor: 'pointer', fontWeight: 500 }}
+                  onClick={() => setShowNodeBrowser(true)}
+                >Add resources</span>
+                {' '}or push from the Model Manager.
               </div>
-              <button className={styles.retryBtn} onClick={handleRefresh} style={{ marginTop: 12 }}>
-                Refresh
-              </button>
             </div>
           )}
 
-          {/* Floating canvas toolbar */}
-          {!isLoading && meta.nodeCount > 0 && (
+          {/* Floating canvas toolbar — always visible, even on empty state */}
+          {!isLoading && (
             <TwinFloatingToolbar
               isShowAll={isShowAll}
               onExpandAll={expandAll}
@@ -442,7 +491,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
           <div ref={minimapRef} className={styles.minimapContainer} />
 
-          <TwinDetailPanel nodeId={selected} dataMap={dataMap} labelStyles={labelStyles} onClose={() => setSelected(null)} />
+          <TwinDetailPanel nodeId={selected} dataMap={combinedDataMap} edgeDataMap={combinedEdgeDataMap} labelStyles={labelStyles} onClose={() => setSelected(null)} />
 
           {/* Edge detail panel — only shown via Inspect from context menu */}
           {selectedEdge && edgeInspect && (() => {
@@ -500,6 +549,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
               isPinned={pinned.has(ctx.nodeId)} isExpanded={expanded.has(ctx.nodeId)}
               isExpandable={isExpandable(ctx.nodeId)} isCollapsible={isCollapsible(ctx.nodeId)}
               neighborCount={neighborCount(ctx.nodeId)}
+              onHideNode={hideNode}
             />
           )}
 
@@ -529,7 +579,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           />
         )}
 
-        {/* v9.0: Cypher console — slides up from bottom, overlays canvas */}
+        {/* v9.0: SQL console — slides up from bottom, overlays canvas */}
         <div className={`${styles.queryOverlay} ${showQuery ? styles.queryOverlayOpen : ''}`}
           style={{ height: showQuery ? queryHeight : 0 }}>
           {showQuery && (
@@ -537,11 +587,35 @@ function TwinTabReady({ initialConfig, saveConfig }: {
               height={queryHeight}
               onResize={(delta) => setQueryHeight(h => Math.max(160, Math.min(600, h + delta)))}
               onClose={() => setShowQuery(false)}
-              onGraphResult={() => {}}
-              onNodeSelect={setSelected}
+              onGraphResult={(gd) => setQueryGraphData(gd || null)}
+              onNodeSelect={(id) => {
+                if (!id) { setSelected(null); return; }
+                // Resolve query node ID → Twin dataMap key
+                if (dataMap.has(id)) { setSelected(id); return; }
+                if (dataMap.has(`obj:${id}`)) { setSelected(`obj:${id}`); return; }
+
+                // Synthetic IDs (row:0) — resolve via properties or displayName
+                const qn = queryGraphData?.nodes?.find(n => n.id === id);
+                if (qn) {
+                  // Try every string property as potential UUID
+                  for (const val of Object.values(qn.properties || {})) {
+                    if (typeof val === 'string' && /^[0-9a-f]{8}-/.test(val)) {
+                      if (dataMap.has(val)) { setSelected(val); return; }
+                      if (dataMap.has(`obj:${val}`)) { setSelected(`obj:${val}`); return; }
+                    }
+                  }
+                  // Match by displayName
+                  for (const [key, node] of dataMap) {
+                    if (node.displayName === qn.displayName) { setSelected(key); return; }
+                  }
+                }
+                setSelected(id);
+              }}
               selectedNodeId={selected}
               selectedNodeName={selected ? dataMap.get(selected)?.displayName ?? null : null}
               isDark={darkMode}
+              typeColorMap={typeColorMap}
+              typeCamoMap={typeCamoMap}
               showTemplates={showTemplates}
               onToggleTemplates={() => setShowTemplates(p => !p)}
               onCloseTemplates={() => setShowTemplates(false)}
@@ -580,7 +654,15 @@ function TwinTabReady({ initialConfig, saveConfig }: {
       </div>
 
       {showNodeBrowser && (
-        <TwinNodeBrowser userId={userId!} onClose={() => setShowNodeBrowser(false)} onAdd={() => { refetch(); setShowNodeBrowser(false); }} />
+        <TwinNodeBrowser userId={userId!} onClose={() => setShowNodeBrowser(false)} onAdd={(selection) => {
+          if (selection.typeIds.length === 0) return;
+          const merged = new Set<string>(workspaceTypeIds);
+          for (const id of selection.typeIds) merged.add(id);
+          unhideAll();
+          setWorkspaceTypeIds([...merged]);
+          expandAll();
+          setShowNodeBrowser(false);
+        }} />
       )}
 
       {showQueryGuide && (

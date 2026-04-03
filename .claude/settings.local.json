@@ -166,7 +166,10 @@
       "Bash(find /c/storelyAI/components/sources -type f -name \"*.tsx\" -exec grep -l \"sync.*detail\\\\|detail.*sync\" -i {} \\\\;)",
       "Bash(grep -E \"\\(sql|ts\\)$\")",
       "Bash(wc -l \"c:/storelyAI/lib/neo4j/\"*.ts)",
-      "Bash(ls c:/storelyAI/lib/db/neo4j*)"
+      "Bash(ls c:/storelyAI/lib/db/neo4j*)",
+      "Bash(ls node_modules/@neo4j-nvl/base/dist/*.d.ts)",
+      "Bash(grep -oP 'function.{0,50}overlayIcon.{0,200}' node_modules/@neo4j-nvl/base/dist/base.mjs)",
+      "Bash(grep -n \"sql: \\\\`SELECT\" c:/storelyAI/components/workspace/tabs/twin/query/templates/TemplateLibrary.tsx)"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail"

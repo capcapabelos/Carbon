@@ -25,7 +25,7 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type { Node as NvlNode, Relationship as NvlRelationship } from '@neo4j-nvl/base';
 import type { TwinViewConfig } from './useTwinViewConfig';
-import { getCamoOverlaySvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { createCamoHtmlOverlay } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 // ── Types ──
 
@@ -131,23 +131,30 @@ export function useTwinGraph(o: {
   //   - isCollapsed: false + expandedNodes: []     → null   (show all — user chose this)
   //   - isCollapsed: undefined (no saved config)   → Set()  (backbone — safe default)
   // ══════════════════════════════════════════════════════════════
+  // v12.0: Always start collapsed (backbone only). Restore only individually
+  // expanded nodes from the saved config — never restore "show all" mode.
   const [expanded, setExpanded] = useState<ExpandState>(() => {
     const saved = initialConfig?.expandedNodes;
-    const isCollapsed = (initialConfig as any)?.isCollapsed;
-
-    // User explicitly chose "show all" last time — honor it
-    if (isCollapsed === false) {
-      return null;
-    }
-
-    // Collapsed with specific expanded nodes
     if (saved && saved.length > 0) {
       return new Set(saved);
     }
-
-    // Default: backbone only (collapsed). Always safe, always fast.
     return new Set();
   });
+
+  // v12.0: Hidden nodes — persisted in TwinViewConfig, excluded from visibility
+  const [hiddenNodes, setHiddenNodes] = useState<Set<string>>(
+    () => new Set(initialConfig?.hiddenNodeIds || []),
+  );
+
+  const hideNode = useCallback((id: string) => {
+    setHiddenNodes(prev => { const n = new Set(prev); n.add(id); return n; });
+  }, []);
+
+  const unhideNode = useCallback((id: string) => {
+    setHiddenNodes(prev => { const n = new Set(prev); n.delete(id); return n; });
+  }, []);
+
+  const unhideAll = useCallback(() => setHiddenNodes(new Set()), []);
 
   // v5.2: Track whether user has explicitly chosen expand/collapse.
   // Starts false — first explicit action sets it true.
@@ -178,31 +185,41 @@ export function useTwinGraph(o: {
   const [filters, setFilters] = useState<Set<string>>(new Set());
   const [showCaptions, setShowCaptions] = useState(false);
 
-  // ── Full fetch (triggers NVL layout) ──
+  // ── Active workspace types (user-driven scoping) ──
+  // Ref for stable access inside fetch callbacks; state for React reactivity (auto-save).
+  const activeTypeIds = useRef<string[]>(initialConfig?.workspaceTypeIds || []);
+  const [workspaceTypeIds, setWorkspaceTypeIdsState] = useState<string[]>(initialConfig?.workspaceTypeIds || []);
+
+  // ── Full fetch — always uses activeTypeIds.current ──
   const fid = useRef(0);
   const refetch = useCallback(async () => {
     if (!userId) return;
     const id = ++fid.current;
+    const typeIds = activeTypeIds.current;
+
+    // No workspace types = empty twin
+    if (typeIds.length === 0) {
+      setRawN([]); setRawE([]); setDMap(new Map()); setEMap(new Map());
+      nodeIdsRef.current = new Set(); edgeIdsRef.current = new Set();
+      setMeta({ nodeCount: 0, edgeCount: 0, labelCounts: {}, relTypeCounts: {}, downloadedAt: null });
+      setLoading(false);
+      return;
+    }
+
     setLoading(true); setError(null);
     try {
+      const body: any = { action: 'twin-graph', includeInstances: true, typeIds };
+
       const r = await fetch('/api/model/twin', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'twin-graph', includeInstances: true }),
+        body: JSON.stringify(body),
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       if (id !== fid.current) return;
-      setRawN(d.nodes); setRawE(d.edges);
+      setRawN(d.nodes || []); setRawE(d.edges || []);
       const dm = new Map<string, TwinGraphNode>(); for (const n of d.nodes) dm.set(n.nodeId, n); setDMap(dm);
       const em = new Map<string, TwinGraphEdge>(); for (const e of d.edges) em.set(e.edgeId, e); setEMap(em);
-      const a = new Map<string, Set<string>>();
-      for (const e of d.edges) {
-        if (!a.has(e.sourceId)) a.set(e.sourceId, new Set());
-        if (!a.has(e.targetId)) a.set(e.targetId, new Set());
-        a.get(e.sourceId)!.add(e.targetId);
-        a.get(e.targetId)!.add(e.sourceId);
-      }
-      adj.current = a;
 
       nodeIdsRef.current = new Set(d.nodes.map((n: TwinGraphNode) => n.nodeId));
       edgeIdsRef.current = new Set(d.edges.map((e: TwinGraphEdge) => e.edgeId));
@@ -212,10 +229,30 @@ export function useTwinGraph(o: {
     finally { if (id === fid.current) setLoading(false); }
   }, [userId]);
 
-  // v7.0: Auto-fetch on mount — Twin mirrors the full Neo4j graph.
+  // Auto-fetch on mount — uses saved workspace types
   useEffect(() => { if (userId) refetch(); }, [userId, refetch]);
 
+  /** Update active type IDs and refetch. Called by TwinTab after Add to Workspace. */
+  const setWorkspaceTypeIds = useCallback(async (ids: string[]) => {
+    activeTypeIds.current = ids;
+    setWorkspaceTypeIdsState(ids);
+    await refetch();
+  }, [refetch]);
+
   // ══════════════════════════════════════════════════════════════
+  // v12.0: Rebuild adjacency map reactively (excludes hidden nodes)
+  useEffect(() => {
+    const a = new Map<string, Set<string>>();
+    for (const e of rawE) {
+      if (hiddenNodes.has(e.sourceId) || hiddenNodes.has(e.targetId)) continue;
+      if (!a.has(e.sourceId)) a.set(e.sourceId, new Set());
+      if (!a.has(e.targetId)) a.set(e.targetId, new Set());
+      a.get(e.sourceId)!.add(e.targetId);
+      a.get(e.targetId)!.add(e.sourceId);
+    }
+    adj.current = a;
+  }, [rawE, hiddenNodes]);
+
   // v4.1: SILENT REFRESH (unchanged)
   // ══════════════════════════════════════════════════════════════
   const silentRefresh = useCallback(async (): Promise<{
@@ -227,7 +264,10 @@ export function useTwinGraph(o: {
     try {
       const r = await fetch('/api/model/twin', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'twin-graph', includeInstances: true }),
+        body: JSON.stringify({
+          action: 'twin-graph', includeInstances: true,
+          ...(activeTypeIds.current.length > 0 ? { typeIds: activeTypeIds.current } : {}),
+        }),
       });
       if (!r.ok) return { updated: false, structural: false };
 
@@ -285,7 +325,7 @@ export function useTwinGraph(o: {
   // ══════════════════════════════════════════════════════════════
 
   const visIds = useMemo(() => {
-    // null = show everything (default, twin = mirror of Neo4j)
+    // null = show everything (all nodes visible)
     if (expanded === null) {
       return new Set(rawN.map(n => n.nodeId));
     }
@@ -326,32 +366,49 @@ export function useTwinGraph(o: {
   }, [rawN, expanded, dMap]);
 
   const filtIds = useMemo(() => {
-    if (filters.size === 0) return visIds;
-    const f = new Set<string>();
-    for (const id of visIds) { const r = dMap.get(id); if (r && filters.has(r.label)) f.add(id); }
-    return f;
-  }, [visIds, filters, dMap]);
+    let base = visIds;
+    if (filters.size > 0) {
+      const f = new Set<string>();
+      for (const id of base) { const r = dMap.get(id); if (r && filters.has(r.label)) f.add(id); }
+      base = f;
+    }
+    // v12.0: Remove user-hidden nodes
+    if (hiddenNodes.size > 0) {
+      const h = new Set<string>();
+      for (const id of base) { if (!hiddenNodes.has(id)) h.add(id); }
+      return h;
+    }
+    return base;
+  }, [visIds, filters, dMap, hiddenNodes]);
 
   // ── NVL output ──
   const defEdge = isDark ? EDGE_DARK : EDGE_LIGHT;
 
   // Build ObjectType color lookup: objectTypeId → resolved hex color (always valid CSS)
+  // Also index by lowercase name so query results that alias away the UUID can still resolve colors
   const typeColorMap = useMemo(() => {
     const m = new Map<string, string>();
     for (const n of rawN) {
       if (n.label === 'ObjectType' && n.properties?.color && n.properties?.id) {
         m.set(n.properties.id, n.properties.color);
+        if (n.properties.name) {
+          m.set(n.properties.name.toLowerCase(), n.properties.color);
+        }
       }
     }
     return m;
   }, [rawN]);
 
   // Build ObjectType camo pattern lookup: objectTypeId → "camo:Name" (only if camo)
+  // Also index by lowercase name for query result matching
   const typeCamoMap = useMemo(() => {
     const m = new Map<string, string>();
     for (const n of rawN) {
       if (n.label === 'ObjectType' && n.properties?.colorPattern && n.properties?.id) {
         m.set(n.properties.id, n.properties.colorPattern);
+        if (n.properties.name) {
+          m.set(n.properties.name.toLowerCase(), n.properties.colorPattern);
+        }
       }
     }
     return m;
@@ -374,28 +431,30 @@ export function useTwinGraph(o: {
       // Camo overlay — derived from colorPattern field (set by downloadTwinGraph for camo colors)
       const camoKey = n.properties?.colorPattern
         || (n.label === 'Object' && otId ? typeCamoMap.get(otId) : undefined);
-      const propCamo = camoKey ? getCamoOverlaySvg(camoKey) : undefined;
+      const nodeSize = perTypeStyle?.size || s?.size || NODE_SIZE;
+      // Use NVL's html prop for camo (renders at native browser resolution, not 64x64)
+      const camoHtml = camoKey ? createCamoHtmlOverlay(camoKey, n.displayName) : undefined;
       // Overlay: only let perTypeStyle control overlay if user explicitly set icon/pattern.
       // A style with just color/size (from init cleanup) should NOT suppress DB camo.
       const hasVisualOverride = perTypeStyle && (perTypeStyle.icon !== undefined || perTypeStyle.pattern !== undefined);
       const overlay = hasVisualOverride
         ? (perTypeStyle!.pattern && perTypeStyle!.icon
-            ? { overlayIcon: { url: perTypeStyle!.icon, position: [0, 0], size: 1 }, icon: undefined }
+            ? { overlayIcon: { url: perTypeStyle!.icon, position: [0, 0], size: 1 }, icon: undefined, html: undefined }
             : perTypeStyle!.icon
-              ? { icon: perTypeStyle!.icon, overlayIcon: undefined }
-              : { icon: undefined, overlayIcon: undefined })
-        : propCamo
-          ? { overlayIcon: { url: propCamo, position: [0, 0], size: 1 }, icon: undefined }
+              ? { icon: perTypeStyle!.icon, overlayIcon: undefined, html: undefined }
+              : { icon: undefined, overlayIcon: undefined, html: undefined })
+        : camoHtml
+          ? { html: camoHtml, overlayIcon: undefined, icon: undefined }
           : s?.icon && s.pattern
-            ? { overlayIcon: { url: s.icon, position: [0, 0], size: 1 }, icon: undefined }
+            ? { overlayIcon: { url: s.icon, position: [0, 0], size: 1 }, icon: undefined, html: undefined }
             : s?.icon
-              ? { icon: s.icon, overlayIcon: undefined }
-              : { icon: undefined, overlayIcon: undefined };
+              ? { icon: s.icon, overlayIcon: undefined, html: undefined }
+              : { icon: undefined, overlayIcon: undefined, html: undefined };
       return {
         id: n.nodeId,
         caption: n.displayName,
         color: perTypeStyle?.color || nodeColor || s?.color || getDefaultLabelColor(n.label),
-        size: perTypeStyle?.size || s?.size || NODE_SIZE,
+        size: nodeSize,
         pinned: false,
         ...overlay,
       } as NvlNode;
@@ -413,14 +472,16 @@ export function useTwinGraph(o: {
   }, [relStyles, defEdge]);
 
   const allRels = useMemo(() =>
-    rawE.map(e => ({
-      id: e.edgeId,
-      from: e.sourceId,
-      to: e.targetId,
-      color: edgeColor(e),
-      width: relStyles.get(e.relType)?.width || 1,
-    } as NvlRelationship)),
-  [rawE, relStyles, edgeColor]);
+    rawE
+      .filter(e => !hiddenNodes.has(e.sourceId) && !hiddenNodes.has(e.targetId))
+      .map(e => ({
+        id: e.edgeId,
+        from: e.sourceId,
+        to: e.targetId,
+        color: edgeColor(e),
+        width: relStyles.get(e.relType)?.width || 1,
+      } as NvlRelationship)),
+  [rawE, relStyles, edgeColor, hiddenNodes]);
 
   const visibleRels = useMemo(() =>
     rawE.filter(e => filtIds.has(e.sourceId) && filtIds.has(e.targetId)).map(e => {
@@ -436,7 +497,8 @@ export function useTwinGraph(o: {
         color: c,
         width: relStyles.get(e.relType)?.width || 1,
       } as NvlRelationship;
-    }), [rawE, filtIds, showCaptions, relStyles, edgeColor]);
+    }),
+  [rawE, filtIds, showCaptions, relStyles, edgeColor]);
 
   // ══════════════════════════════════════════════════════════════
   // v5.2: EXPAND/COLLAPSE
@@ -482,7 +544,7 @@ export function useTwinGraph(o: {
     });
   }, [rawN, dMap]);
 
-  /** Show everything — twin = Neo4j mirror */
+  /** Show everything — all nodes visible */
   const expandAll = useCallback(() => {
     userChoseRef.current = true;
     setExpanded(null);
@@ -497,21 +559,29 @@ export function useTwinGraph(o: {
   const neighborCount = useCallback((id: string) => adj.current.get(id)?.size || 0, []);
 
   const isExpandable = useCallback((id: string) => {
-    // In show-all mode, nothing needs expanding (everything visible)
-    if (expanded === null) return false;
+    if (expanded === null) return false; // show-all: everything already visible
     const nb = adj.current.get(id);
     if (!nb?.size) return false;
     for (const x of nb) if (!visIds.has(x)) return true;
     return false;
   }, [expanded, visIds]);
 
-  // Can this node collapse? (hide its visible neighbors)
+  // Can this node collapse? (hide its non-backbone neighbors)
   const isCollapsible = useCallback((id: string) => {
-    if (expanded === null) return false; // show-all mode — use global collapse
     const node = dMap.get(id);
     if (!node || !BACKBONE.has(node.label)) return false;
     const nb = adj.current.get(id);
     if (!nb?.size) return false;
+
+    // show-all mode: backbone nodes with non-backbone neighbors can collapse
+    if (expanded === null) {
+      for (const x of nb) {
+        const n = dMap.get(x);
+        if (n && !BACKBONE.has(n.label)) return true;
+      }
+      return false;
+    }
+
     // User node: collapsible if ObjectTypes are visible (not user-collapsed)
     if (node.label === 'User') return !expanded.has('__user_collapsed__');
     // ObjectType: collapsible if has visible non-backbone neighbors
@@ -599,5 +669,8 @@ export function useTwinGraph(o: {
     neighborCount, isExpandable, isCollapsible, showCaptions, setShowCaptions,
     labelStyles, setLabelStyle, relStyles, setRelStyle,
     typeColorMap, typeCamoMap,
+    // v12.0: Hidden nodes + workspace scoping
+    hiddenNodes, hideNode, unhideNode, unhideAll,
+    workspaceTypeIds, setWorkspaceTypeIds,
   };
 }

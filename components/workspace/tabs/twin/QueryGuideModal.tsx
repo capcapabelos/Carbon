@@ -55,20 +55,18 @@ export default function QueryGuideModal({ onClose }: QueryGuideModalProps) {
         {/* ── Body ── */}
         <div className={css.body}>
 
-          {/* ─ 1 · Cypher + AI ─ */}
+          {/* ─ 1 · SQL + AI ─ */}
           <article className={css.entry}>
             <div className={css.entryMeta}>
               <div className={css.tags}>
-                <span className={css.tag}>Cypher Engine</span>
-                <span className={css.tag}>AI Mode</span>
-                <span className={`${css.tag} ${css.tagAccent}`}>Feature</span>
+                <span className={css.tag}>SQL</span>
+                <span className={css.tag}>AI</span>
               </div>
             </div>
-            <h3 className={css.entryTitle}>Cypher Engine + Natural Language</h3>
+            <h3 className={css.entryTitle}>Write SQL or ask in natural language</h3>
             <p className={css.entryBody}>
-              Write Cypher queries directly or toggle <strong>AI mode</strong> to describe what you
-              want in plain language — the system generates Cypher with confidence scoring and
-              auto-fix if the first attempt fails.
+              Query your Twin directly with SQL. Toggle <strong>AI mode</strong> to describe what
+              you need in plain language — the system generates and runs SQL for you.
             </p>
           </article>
 
@@ -79,16 +77,15 @@ export default function QueryGuideModal({ onClose }: QueryGuideModalProps) {
             <div className={css.entryMeta}>
               <div className={css.tags}>
                 <span className={css.tag}>Templates</span>
-                <span className={`${css.tag} ${css.tagAccent}`}>Feature</span>
               </div>
             </div>
-            <h3 className={css.entryTitle}>Ready-to-use query templates</h3>
+            <h3 className={css.entryTitle}>Pre-built query templates</h3>
             <p className={css.entryBody}>
-              Pre-built queries organized in 5 categories. Click <strong>Templates</strong> in
-              the toolbar to browse.
+              Click <strong>Templates</strong> in the toolbar. Organized in 5 categories with
+              multi-value parameters.
             </p>
             <div className={css.accordionGroup}>
-              <TemplateAccordion icon="search" category="discovery" label="Discovery" image="/images/template2.PNG" onImageClick={setLightbox} />
+              <TemplateAccordion icon="search" category="discovery" label="Discovery" onImageClick={setLightbox} />
               <TemplateAccordion icon="map-marker" category="spatial" label="Spatial" onImageClick={setLightbox} />
               <TemplateAccordion icon="learning" category="semantic" label="Semantic" onImageClick={setLightbox} />
               <TemplateAccordion icon="layout" category="topology" label="Topology" onImageClick={setLightbox} />
@@ -98,118 +95,56 @@ export default function QueryGuideModal({ onClose }: QueryGuideModalProps) {
 
           <hr className={css.sep} />
 
-          {/* ─ 3 · Cross-Type Joins ─ */}
+          {/* ─ 3 · Table + Graph ─ */}
           <article className={css.entry}>
             <div className={css.entryMeta}>
               <div className={css.tags}>
-                <span className={css.tag}>Cross-Type Joins</span>
-                <span className={`${css.tag} ${css.tagAccent}`}>Feature</span>
+                <span className={css.tag}>Output</span>
               </div>
             </div>
-            <h3 className={css.entryTitle}>Cross-type joins across instance relationships</h3>
+            <h3 className={css.entryTitle}>Table and Graph views</h3>
             <p className={css.entryBody}>
-              Click <strong>Join</strong> to visually traverse LINKED_TO relationships between
-              Object types. Pick source and target types, add property filters, and generate
-              Cypher automatically.
+              Switch between <strong>Table</strong> and <strong>Graph</strong> to see the same
+              results as rows or as interactive nodes. Right-click any cell to copy, filter,
+              inspect, or find neighbors.
             </p>
-            <div className={css.imageSlot} onClick={() => setLightbox('/images/Cross-Type-Join.png')}>
-              <img src="/images/Cross-Type-Join.png" alt="Cross-Type Join builder" draggable={false} />
-            </div>
-          </article>
-
-          <hr className={css.sep} />
-
-          {/* ─ 4 · Inline & Bulk Editing ─ */}
-          <article className={css.entry}>
-            <div className={css.entryMeta}>
-              <div className={css.tags}>
-                <span className={css.tag}>Editing</span>
-                <span className={`${css.tag} ${css.tagGreen}`}>Enhancement</span>
-              </div>
-            </div>
-            <h3 className={css.entryTitle}>Inline & bulk property editing</h3>
-            <p className={css.entryBody}>
-              Results with an <strong>id</strong> column become editable. <strong>Double-click</strong> any
-              cell to edit inline. Use checkboxes to select rows, then <strong>Set property</strong> to
-              bulk-update all selected objects. Changes sync to Postgres + Neo4j in real-time.
-            </p>
-          </article>
-
-          <hr className={css.sep} />
-
-          {/* ─ 5 · Filter & Segment ─ */}
-          <article className={css.entry}>
-            <div className={css.entryMeta}>
-              <div className={css.tags}>
-                <span className={css.tag}>Filter</span>
-                <span className={css.tag}>Segment</span>
-                <span className={`${css.tag} ${css.tagGreen}`}>Enhancement</span>
-              </div>
-            </div>
-            <h3 className={css.entryTitle}>Filter & segment results by any column</h3>
-            <p className={css.entryBody}>
-              Add column filters with operators (=, &gt;, &lt;, contains, null). Use <strong>Segment</strong> to
-              group by any column with inline bar charts. Click a segment to drill down.
-            </p>
-          </article>
-
-          <hr className={css.sep} />
-
-          {/* ─ 6 · Visualization & Export ─ */}
-          <article className={css.entry}>
-            <div className={css.entryMeta}>
-              <div className={css.tags}>
-                <span className={css.tag}>Visualization</span>
-                <span className={css.tag}>Export</span>
-              </div>
-            </div>
-            <h3 className={css.entryTitle}>Three result views + export</h3>
             <div className={css.chipRow}>
               <Chip icon="th" label="Table" />
               <Chip icon="graph" label="Graph" />
-              <Chip icon="diagram-tree" label="Plan" />
               <Chip icon="export" label="CSV / JSON" />
             </div>
           </article>
 
           <hr className={css.sep} />
 
-          {/* ─ 7 · Editor ─ */}
+          {/* ─ 4 · Context menu ─ */}
           <article className={css.entry}>
             <div className={css.entryMeta}>
               <div className={css.tags}>
-                <span className={css.tag}>Editor</span>
-                <span className={`${css.tag} ${css.tagGreen}`}>Enhancement</span>
+                <span className={css.tag}>Interact</span>
               </div>
             </div>
-            <h3 className={css.entryTitle}>Smart editor with autocompletion</h3>
+            <h3 className={css.entryTitle}>Right-click to explore</h3>
             <p className={css.entryBody}>
-              Schema-aware autocomplete for labels, relationships, properties and parameters.
-              Query history navigable from the toolbar.
+              Right-click any cell in table view or any node in graph view to access actions:
+              copy, filter by value, inspect properties in the Twin panel, find neighbors,
+              or edit the cell directly.
             </p>
-            <div className={css.kbdRow}>
-              <Kbd keys="⌘ Enter" label="Run query" />
-              <Kbd keys="⌘ ↑" label="Previous" />
-              <Kbd keys="⌘ ↓" label="Next" />
-              <Kbd keys="$param" label="Parameters" />
-            </div>
           </article>
 
           <hr className={css.sep} />
 
-          {/* ─ 8 · Graph Analytics ─ */}
+          {/* ─ 5 · Cross-Type Joins ─ */}
           <article className={css.entry}>
             <div className={css.entryMeta}>
               <div className={css.tags}>
-                <span className={css.tag}>Graph Intelligence</span>
-                <span className={`${css.tag} ${css.tagAccent}`}>Feature</span>
+                <span className={css.tag}>Join Builder</span>
               </div>
             </div>
-            <h3 className={css.entryTitle}>Built-in graph analytics</h3>
+            <h3 className={css.entryTitle}>Visual cross-type join builder</h3>
             <p className={css.entryBody}>
-              The system discovers 13 relationship types automatically — from real links and
-              inferred FKs to gravitational pull, co-paths, and structural similarity. Use
-              templates to explore these connections.
+              Click <strong>Join</strong> to visually pick source and target types, add property
+              filters, and generate SQL — no manual query writing needed.
             </p>
           </article>
 

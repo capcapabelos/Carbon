@@ -15,6 +15,8 @@ export interface TwinViewConfig {
   sidebarOpen: boolean;
   /** ObjectType IDs the user has added to the workspace via Add Nodes */
   workspaceTypeIds?: string[];
+  /** Node IDs hidden from Twin view by user (persisted across sessions) */
+  hiddenNodeIds?: string[];
 }
 
 export function useTwinViewConfig(userId: string | null) {
@@ -34,6 +36,7 @@ export function useTwinViewConfig(userId: string | null) {
   const save = useCallback((c: TwinViewConfig) => {
     const j = JSON.stringify(c);
     if (j === lastRef.current) return;
+    setConfig(c);                 // ← update local state immediately so callers see fresh config
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
       lastRef.current = j;

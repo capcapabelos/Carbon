@@ -88,7 +88,7 @@
 /* ════════════════════════════════════════════════════════════════════
    DETAIL PANEL — SOLID
    ════════════════════════════════════════════════════════════════════ */
-.detailPanel { position: absolute; top: 12px; left: 12px; width: 300px; max-height: calc(100% - 60px); border-radius: 10px; background: #1e1e26; border: 1px solid #2a2a35; box-shadow: 0 8px 32px rgba(0,0,0,0.4); z-index: 15; display: flex; flex-direction: column; overflow: hidden; animation: panelSlideIn 0.15s ease; }
+.detailPanel { position: absolute; top: 12px; left: 12px; width: 300px; max-height: calc(100% - 60px); border-radius: 10px; background: #1e1e26; border: 1px solid #2a2a35; box-shadow: 0 8px 32px rgba(0,0,0,0.4); z-index: 20; display: flex; flex-direction: column; overflow: hidden; animation: panelSlideIn 0.15s ease; }
 :global(.light) .detailPanel, :global([data-theme="light"]) .detailPanel { background: #ffffff; border-color: #e0e0e4; box-shadow: 0 8px 32px rgba(0,0,0,0.1); }
 @keyframes panelSlideIn { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: translateX(0); } }
 .detailHeader { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #2a2a35; flex-shrink: 0; }

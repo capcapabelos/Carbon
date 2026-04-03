@@ -34,6 +34,7 @@ export interface TwinNodeMenuProps {
   neighborCount: number;
   onToggleSelect?: (nodeId: string) => void;
   isSelected?: boolean;
+  onHideNode?: (nodeId: string) => void;
 }
 
 export default function TwinNodeMenu({
@@ -43,6 +44,7 @@ export default function TwinNodeMenu({
   onPinNode, onUnpinNode,
   isPinned, isExpanded, isExpandable, isCollapsible, neighborCount,
   onToggleSelect, isSelected,
+  onHideNode,
 }: TwinNodeMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -147,10 +149,16 @@ export default function TwinNodeMenu({
       )}
 
       <div className={styles.contextMenuDivider} />
-      <button className={`${styles.contextMenuItem} ${styles.contextMenuItemDanger}`} onClick={() => { onDismissNodes([nodeId]); onClose(); }}>
+      <button className={styles.contextMenuItem} onClick={() => { onDismissNodes([nodeId]); onClose(); }}>
         {renderIconByName('eye-off', 14, 'currentColor')}
         Dismiss from scene
       </button>
+      {onHideNode && (
+        <button className={`${styles.contextMenuItem} ${styles.contextMenuItemDanger}`} onClick={() => { onHideNode(nodeId); onClose(); }}>
+          {renderIconByName('trash', 14, 'currentColor')}
+          Delete from Twin
+        </button>
+      )}
     </div>
   );
 }

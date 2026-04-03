@@ -1,26 +1,23 @@
 // lib/supabase/twin-graph-download.ts
 // ═══════════════════════════════════════════════════════════════════
-// Twin Graph Download — Native Supabase Engine v1.0
+// Twin Graph Download — Native Supabase Engine v2.0
 // ═══════════════════════════════════════════════════════════════════
 //
-// Drop-in replacement for lib/neo4j/twin-graph-download.ts.
-// Produces the identical TwinGraphDownload structure from Supabase
-// tables alone — zero Neo4j dependency.
+// Produces the TwinGraphDownload structure from Supabase tables.
+// Zero Neo4j dependency.
 //
-// Data sources:
-//   Tier 1: object_types, net (schema backbone)
-//   Tier 2: object_type_properties, link_types, object_type_datasets
-//           (extracted nodes: Property, LinkPattern, DataSource)
-//   Tier 3: objects_resolved + object_links (instances + links)
+// Graph structure:
+//   Nodes:  User, ObjectType, Object (instances)
+//   Edges:  OWNS (User→OT), RELATES_TO (OT→OT), INSTANCE_OF (Obj→OT), LINKED_TO (Obj→Obj)
 //
-// The TwinGraphDownload interface is the contract with useTwinGraph —
-// the frontend sees no difference.
+// link_types are EDGES (RELATES_TO), NOT nodes.
+// Properties, DataSources are metadata on ObjectType — not separate nodes.
 // ═══════════════════════════════════════════════════════════════════
 
 import supabaseAdmin from '@/lib/db/client';
 
 // ============================================================================
-// TYPES — re-exported from canonical definitions (kept identical)
+// TYPES
 // ============================================================================
 
 export interface TwinGraphNode {
@@ -58,7 +55,7 @@ export interface TwinGraphOptions {
 }
 
 // ============================================================================
-// CONFIG (mirrors Neo4j version)
+// CONFIG
 // ============================================================================
 
 const CFG = {
@@ -68,7 +65,7 @@ const CFG = {
 };
 
 // ============================================================================
-// CAMO COLOR RESOLUTION (identical to Neo4j version)
+// CAMO COLOR RESOLUTION
 // ============================================================================
 
 const CAMO_BASES: Record<string, string> = {
@@ -84,7 +81,7 @@ function resolveCamoColor(props: Record<string, any>): void {
 }
 
 // ============================================================================
-// TWIN SYNC CONFIG — parse exclusions from object_types.twin_sync_config
+// TWIN SYNC CONFIG
 // ============================================================================
 
 interface TwinSyncConfig {
@@ -111,7 +108,7 @@ export async function downloadTwinGraph(
   typeIdsOrOptions?: string[] | TwinGraphOptions,
 ): Promise<TwinGraphDownload> {
 
-  // ── Parse options (backward compatible with string[] signature) ──
+  // ── Parse options ──
   let typeIds: string[] | undefined;
   let includeInstances = false;
 
@@ -125,76 +122,67 @@ export async function downloadTwinGraph(
   const isScoped = typeIds && typeIds.length > 0;
 
   // ══════════════════════════════════════════════════════════════════
-  // PARALLEL FETCH — all tiers at once
+  // PARALLEL FETCH
   // ══════════════════════════════════════════════════════════════════
 
-  // Tier 1: ObjectTypes
+  // ObjectTypes — use select('*') to avoid failing on missing columns
   let otQuery = supabaseAdmin
     .from('object_types')
-    .select('id, name, plural_name, description, icon, color, status, primary_key_column, title_column, object_count, dataset_id, dataset_name, source_service, twin_sync_config, created_at, updated_at')
+    .select('*')
     .eq('user_id', userId)
     .neq('status', 'archived');
   if (isScoped) otQuery = otQuery.in('id', typeIds!);
 
-  // Tier 2a: Properties (for Property extracted nodes)
-  let propsQuery = supabaseAdmin
-    .from('object_type_properties')
-    .select('id, object_type_id, column_name, display_name, data_type, raw_type, role, enabled, sort_order');
-  // We'll filter by objectTypeId after we have the OT list
-
-  // Tier 2b: LinkTypes (for RELATES_TO edges + LinkPattern nodes)
+  // LinkTypes (become RELATES_TO edges)
   let ltQuery = supabaseAdmin
     .from('link_types')
-    .select('id, name, display_name, description, source_type_id, target_type_id, cardinality, foreign_key_column, status, created_at')
+    .select('id, name, display_name, source_type_id, target_type_id, cardinality, foreign_key_column, status')
     .eq('user_id', userId)
     .eq('status', 'active');
 
-  // Tier 2c: DataSources (object_type_datasets)
-  let dsQuery = supabaseAdmin
-    .from('object_type_datasets')
-    .select('id, object_type_id, dataset_id, dataset_name, source_service, role, key_column');
-  // We'll filter by objectTypeId after we have the OT list
+  const [otResult, ltResult] = await Promise.all([otQuery, ltQuery]);
 
-  // Fire all non-instance queries in parallel
-  const [otResult, propsResult, ltResult, dsResult] = await Promise.all([
-    otQuery,
-    propsQuery,
-    ltQuery,
-    dsQuery,
-  ]);
+  if (otResult.error) console.error(`[twin-download] ObjectTypes query error:`, otResult.error.message);
+  if (ltResult.error) console.error(`[twin-download] LinkTypes query error:`, ltResult.error.message);
 
   const objectTypes = otResult.data || [];
-  const allProperties = propsResult.data || [];
   const linkTypes = ltResult.data || [];
-  const allDataSources = dsResult.data || [];
 
-  // Build OT ID set for scoping
-  const otIds = new Set(objectTypes.map(ot => ot.id));
-
-  // Build per-OT sync config map (for filtering properties/links)
-  const syncConfigMap = new Map<string, TwinSyncConfig>();
-  for (const ot of objectTypes) {
-    const cfg = parseTwinSyncConfig(ot.twin_sync_config);
-    if (cfg) syncConfigMap.set(ot.id, cfg);
+  // Fetch property definitions for these ObjectTypes (filtered by OT IDs, not user_id)
+  const otIdsForProps = objectTypes.map(ot => ot.id);
+  let allProperties: any[] = [];
+  if (otIdsForProps.length > 0) {
+    const { data: propData } = await supabaseAdmin
+      .from('object_type_properties')
+      .select('id, object_type_id, column_name, display_name, data_type, role, enabled, sort_order')
+      .in('object_type_id', otIdsForProps)
+      .order('sort_order', { ascending: true });
+    allProperties = propData || [];
   }
 
-  // Build excluded property IDs set (global across all OTs)
-  const excludedPropIds = new Set<string>();
-  syncConfigMap.forEach(cfg => {
-    for (const id of cfg.excludedPropertyIds) excludedPropIds.add(id);
-  });
+  // Group properties by ObjectType ID
+  const propsByOt = new Map<string, typeof allProperties>();
+  for (const p of allProperties) {
+    if (!p.enabled) continue;
+    const arr = propsByOt.get(p.object_type_id) || [];
+    arr.push(p);
+    propsByOt.set(p.object_type_id, arr);
+  }
+  console.log(`[twin-download] Found ${objectTypes.length} ObjectTypes, ${linkTypes.length} LinkTypes for user ${userId.slice(0, 12)}...`);
 
-  // Build excluded link type IDs set
+  // Build sets
+  const otIds = new Set(objectTypes.map(ot => ot.id));
+
+  // Build excluded link type IDs from twin_sync_config
   const excludedLinkTypeIds = new Set<string>();
-  syncConfigMap.forEach(cfg => {
-    for (const id of cfg.excludedLinkTypeIds) excludedLinkTypeIds.add(id);
-  });
+  for (const ot of objectTypes) {
+    const cfg = parseTwinSyncConfig(ot.twin_sync_config);
+    if (cfg) {
+      for (const id of cfg.excludedLinkTypeIds) excludedLinkTypeIds.add(id);
+    }
+  }
 
-  // Filter properties/datasources to relevant OTs
-  const properties = allProperties.filter(p => otIds.has(p.object_type_id) && !excludedPropIds.has(p.id));
-  const dataSources = allDataSources.filter(ds => otIds.has(ds.object_type_id));
-
-  // Filter link types: both ends must be in scope (if scoped) + not excluded
+  // Filter link types
   const filteredLinkTypes = linkTypes.filter(lt => {
     if (excludedLinkTypeIds.has(lt.id)) return false;
     if (isScoped) return otIds.has(lt.source_type_id) || otIds.has(lt.target_type_id);
@@ -212,16 +200,13 @@ export async function downloadTwinGraph(
 
   function addNode(node: TwinGraphNode): boolean {
     if (nodeIdSet.has(node.nodeId)) return false;
-    if (nodes.length >= CFG.MAX_DOWNLOAD_NODES) {
-      const isBackbone = ['User', 'ObjectType'].includes(node.label);
-      if (!isBackbone) { truncated = true; return false; }
-    }
+    if (nodes.length >= CFG.MAX_DOWNLOAD_NODES) { truncated = true; return false; }
     nodeIdSet.add(node.nodeId);
     nodes.push(node);
     return true;
   }
 
-  // ── Tier 1: User node (synthetic) ──
+  // ── User node ──
   addNode({
     nodeId: userId,
     label: 'User',
@@ -230,7 +215,7 @@ export async function downloadTwinGraph(
     properties: { id: userId },
   });
 
-  // ── Tier 1: ObjectType nodes ──
+  // ── ObjectType nodes ──
   for (const ot of objectTypes) {
     const props: Record<string, any> = {
       id: ot.id,
@@ -251,22 +236,30 @@ export async function downloadTwinGraph(
       updatedAt: ot.updated_at,
     };
 
-    // Add dynamic prop_* fields (property schema metadata)
-    const otProps = properties.filter(p => p.object_type_id === ot.id && p.enabled);
-    props.propertyCount = otProps.length;
-    for (const p of otProps) {
-      props[`prop_${p.column_name}`] = `${p.display_name} (${p.data_type})${p.role ? ` [${p.role}]` : ''}`;
-    }
-
-    // Add dynamic link_* fields (link type metadata)
-    const otLinks = filteredLinkTypes.filter(lt => lt.source_type_id === ot.id || lt.target_type_id === ot.id);
-    props.linkCount = otLinks.length;
-    for (const lt of otLinks) {
-      const dir = lt.source_type_id === ot.id ? 'out' : 'in';
-      props[`link_${lt.name}`] = `${lt.display_name} (${lt.cardinality}) [${dir}]`;
-    }
-
     resolveCamoColor(props);
+
+    // Inject property definitions (prop_* prefix for detail panel)
+    const otProps = propsByOt.get(ot.id);
+    if (otProps) {
+      for (const p of otProps) {
+        const label = p.display_name || p.column_name;
+        let val = p.data_type || 'Text';
+        if (p.role === 'primary') val += ' (PK)';
+        else if (p.role === 'title') val += ' (Title)';
+        props[`prop_${label}`] = val;
+      }
+    }
+
+    // Inject link type definitions (link_* prefix for detail panel)
+    for (const lt of filteredLinkTypes) {
+      if (lt.source_type_id === ot.id) {
+        const targetOt = objectTypes.find(o => o.id === lt.target_type_id);
+        props[`link_${lt.display_name || lt.name}`] = `→ ${targetOt?.name || 'Unknown'} (${lt.cardinality || '?'})`;
+      } else if (lt.target_type_id === ot.id) {
+        const sourceOt = objectTypes.find(o => o.id === lt.source_type_id);
+        props[`link_${lt.display_name || lt.name}`] = `← ${sourceOt?.name || 'Unknown'} (${lt.cardinality || '?'})`;
+      }
+    }
 
     addNode({
       nodeId: ot.id,
@@ -277,77 +270,17 @@ export async function downloadTwinGraph(
     });
   }
 
-  // ── Tier 2a: Property nodes (extracted) ──
-  for (const p of properties) {
-    if (!p.enabled) continue;
-    addNode({
-      nodeId: `prop:${p.object_type_id}:${p.column_name}`,
-      label: 'Property',
-      labels: ['Property'],
-      displayName: p.display_name || p.column_name,
-      properties: {
-        parentTypeId: p.object_type_id,
-        name: p.column_name,
-        displayName: p.display_name,
-        dataType: p.data_type,
-        rawType: p.raw_type,
-        role: p.role,
-        sortOrder: p.sort_order,
-        userId,
-      },
-    });
-  }
-
-  // ── Tier 2b: LinkPattern nodes (extracted from link_types) ──
-  for (const lt of filteredLinkTypes) {
-    addNode({
-      nodeId: `lp:${lt.source_type_id}:${lt.name}`,
-      label: 'LinkPattern',
-      labels: ['LinkPattern'],
-      displayName: lt.display_name || lt.name || 'Link',
-      properties: {
-        sourceTypeId: lt.source_type_id,
-        targetTypeId: lt.target_type_id,
-        linkName: lt.name,
-        displayName: lt.display_name,
-        cardinality: lt.cardinality,
-        foreignKeyColumn: lt.foreign_key_column,
-        userId,
-      },
-    });
-  }
-
-  // ── Tier 2c: DataSource nodes (extracted from object_type_datasets) ──
-  for (const ds of dataSources) {
-    addNode({
-      nodeId: `ds:${ds.object_type_id}:${ds.dataset_name || ds.dataset_id}`,
-      label: 'DataSource',
-      labels: ['DataSource'],
-      displayName: ds.dataset_name || 'DataSource',
-      properties: {
-        parentTypeId: ds.object_type_id,
-        sourceName: ds.dataset_name,
-        sourceService: ds.source_service,
-        datasetId: ds.dataset_id,
-        role: ds.role,
-        keyColumn: ds.key_column,
-        userId,
-      },
-    });
-  }
-
   // ══════════════════════════════════════════════════════════════════
-  // TIER 3: Object instances (optional)
+  // INSTANCES (optional)
   // ══════════════════════════════════════════════════════════════════
 
-  // Map objectId → objectTypeId for building INSTANCE_OF edges later
   const objectTypeMap = new Map<string, string>();
 
   if (includeInstances && objectTypes.length > 0) {
-    // Build excluded column names per OT (from twin_sync_config.excludedPropertyIds)
+    // Build excluded column names per OT (reuses allProperties fetched above)
     const excludedColumnsPerOt = new Map<string, Set<string>>();
     for (const ot of objectTypes) {
-      const cfg = syncConfigMap.get(ot.id);
+      const cfg = parseTwinSyncConfig(ot.twin_sync_config);
       if (!cfg || cfg.excludedPropertyIds.length === 0) continue;
       const excludedIds = new Set(cfg.excludedPropertyIds);
       const excludedCols = new Set<string>();
@@ -359,7 +292,6 @@ export async function downloadTwinGraph(
       if (excludedCols.size > 0) excludedColumnsPerOt.set(ot.id, excludedCols);
     }
 
-    // Fetch instances per ObjectType (top N by name, limited globally)
     let totalInstancesFetched = 0;
 
     for (const ot of objectTypes) {
@@ -368,26 +300,26 @@ export async function downloadTwinGraph(
       const remaining = CFG.MAX_TOTAL_INSTANCES - totalInstancesFetched;
       const limit = Math.min(CFG.MAX_INSTANCES_PER_TYPE, remaining);
 
-      // Try objects_resolved first (merged dataset_rows.data + property_overrides)
-      let objQuery = supabaseAdmin
+      // Try objects_resolved first
+      let { data: objRows, error: objErr } = await supabaseAdmin
         .from('objects_resolved')
-        .select('id, name, object_type_id, primary_key, properties, source_refs, confidence')
+        .select('id, name, object_type_id, primary_key, properties, confidence')
         .eq('object_type_id', ot.id)
         .eq('user_id', userId)
-        .eq('status', 'active')
+        .neq('status', 'archived')
         .order('name', { ascending: true })
         .limit(limit);
 
-      let { data: objRows, error: objErr } = await objQuery;
+      console.log(`[twin-download] OT "${ot.name}" (${ot.id}): resolved=${objRows?.length ?? 0} err=${objErr?.message ?? 'none'}`);
 
-      // Fallback to raw objects table if view fails
+      // Fallback to raw objects
       if (objErr || !objRows) {
         const fallback = await supabaseAdmin
           .from('objects')
-          .select('id, name, object_type_id, primary_key, properties, property_overrides, source_refs, confidence')
+          .select('id, name, object_type_id, primary_key, properties, property_overrides, confidence')
           .eq('object_type_id', ot.id)
           .eq('user_id', userId)
-          .eq('status', 'active')
+          .neq('status', 'archived')
           .order('name', { ascending: true })
           .limit(limit);
         objRows = (fallback.data || []).map(o => ({
@@ -401,21 +333,11 @@ export async function downloadTwinGraph(
       for (const obj of objRows) {
         if (totalInstancesFetched >= CFG.MAX_TOTAL_INSTANCES) { truncated = true; break; }
 
-        // Flatten properties for NVL display (same as Neo4j sync)
         const flatProps: Record<string, any> = {};
         const rawProps = obj.properties || {};
         for (const [k, v] of Object.entries(rawProps)) {
           if (excludedCols?.has(k)) continue;
           if (v !== null && v !== undefined) flatProps[k] = v;
-        }
-
-        // Extract geo if present
-        const sourceRefs = obj.source_refs;
-        if (sourceRefs && typeof sourceRefs === 'object') {
-          if (sourceRefs.lat != null) flatProps.lat = sourceRefs.lat;
-          if (sourceRefs.lng != null) flatProps.lng = sourceRefs.lng;
-          if (sourceRefs.longitude != null) flatProps.lng = sourceRefs.longitude;
-          if (sourceRefs.latitude != null) flatProps.lat = sourceRefs.latitude;
         }
 
         const nodeProps: Record<string, any> = {
@@ -453,7 +375,6 @@ export async function downloadTwinGraph(
   const edgeSeen = new Set<string>();
 
   function addEdge(edge: TwinGraphEdge): void {
-    // Both endpoints must exist in our node set
     if (!nodeIdSet.has(edge.sourceId) || !nodeIdSet.has(edge.targetId)) return;
     if (edgeSeen.has(edge.edgeId)) return;
     edgeSeen.add(edge.edgeId);
@@ -471,11 +392,8 @@ export async function downloadTwinGraph(
     });
   }
 
-  // ── RELATES_TO: ObjectType → ObjectType (from link_types) ──
+  // ── RELATES_TO: ObjectType → ObjectType (from link_types — these are EDGES, not nodes) ──
   for (const lt of filteredLinkTypes) {
-    // Count actual object_links for this link type
-    const linkCountEstimate = 0; // will be enriched later if needed
-
     addEdge({
       edgeId: `e:${lt.source_type_id}:RELATES_TO:${lt.target_type_id}:${lt.id}`,
       sourceId: lt.source_type_id,
@@ -488,55 +406,11 @@ export async function downloadTwinGraph(
         linkTypeName: lt.display_name || lt.name,
         cardinality: lt.cardinality,
         foreignKeyColumn: lt.foreign_key_column,
-        linkCount: linkCountEstimate,
       },
     });
   }
 
-  // ── PROPERTY_OF: Property → ObjectType ──
-  for (const p of properties) {
-    if (!p.enabled) continue;
-    addEdge({
-      edgeId: `e:prop:${p.object_type_id}:${p.column_name}:PROPERTY_OF:${p.object_type_id}`,
-      sourceId: `prop:${p.object_type_id}:${p.column_name}`,
-      targetId: p.object_type_id,
-      relType: 'PROPERTY_OF',
-      properties: {},
-    });
-  }
-
-  // ── LINKS: LinkPattern → ObjectType (source + target) ──
-  for (const lt of filteredLinkTypes) {
-    const lpId = `lp:${lt.source_type_id}:${lt.name}`;
-    addEdge({
-      edgeId: `e:${lpId}:LINKS:${lt.source_type_id}`,
-      sourceId: lpId,
-      targetId: lt.source_type_id,
-      relType: 'LINKS',
-      properties: { direction: 'source' },
-    });
-    addEdge({
-      edgeId: `e:${lpId}:LINKS:${lt.target_type_id}`,
-      sourceId: lpId,
-      targetId: lt.target_type_id,
-      relType: 'LINKS',
-      properties: { direction: 'target' },
-    });
-  }
-
-  // ── FEEDS: DataSource → ObjectType ──
-  for (const ds of dataSources) {
-    const dsId = `ds:${ds.object_type_id}:${ds.dataset_name || ds.dataset_id}`;
-    addEdge({
-      edgeId: `e:${dsId}:FEEDS:${ds.object_type_id}`,
-      sourceId: dsId,
-      targetId: ds.object_type_id,
-      relType: 'FEEDS',
-      properties: { role: ds.role, keyColumn: ds.key_column },
-    });
-  }
-
-  // ── Instance edges (only if instances were fetched) ──
+  // ── Instance edges ──
   if (includeInstances && instanceNodeCount > 0) {
     // INSTANCE_OF: Object → ObjectType
     objectTypeMap.forEach((otId, objId) => {
@@ -549,12 +423,10 @@ export async function downloadTwinGraph(
       });
     });
 
-    // LINKED_TO: Object → Object (from object_links)
-    // Only fetch links where both endpoints are in our downloaded set
+    // LINKED_TO: Object → Object
     const downloadedObjIds = Array.from(objectTypeMap.keys());
 
     if (downloadedObjIds.length > 0) {
-      // Batch fetch: object_links where source is in our set
       const { data: links } = await supabaseAdmin
         .from('object_links')
         .select('id, source_object_id, target_object_id, link_type_id, properties, confidence')
@@ -563,9 +435,7 @@ export async function downloadTwinGraph(
 
       if (links) {
         for (const link of links) {
-          // Only include if target is also in our downloaded set
           if (!objectTypeMap.has(link.target_object_id)) continue;
-          // Respect link type exclusions
           if (excludedLinkTypeIds.has(link.link_type_id)) continue;
 
           addEdge({
@@ -585,7 +455,7 @@ export async function downloadTwinGraph(
   }
 
   // ══════════════════════════════════════════════════════════════════
-  // SUMMARY STATS
+  // SUMMARY
   // ══════════════════════════════════════════════════════════════════
 
   const labelCounts: Record<string, number> = {};
@@ -597,6 +467,8 @@ export async function downloadTwinGraph(
   for (const edge of edges) {
     relTypeCounts[edge.relType] = (relTypeCounts[edge.relType] || 0) + 1;
   }
+
+  console.log(`[twin-download] RESULT: ${nodes.length} nodes (${instanceNodeCount} instances), ${edges.length} edges, labels=${JSON.stringify(labelCounts)}, rels=${JSON.stringify(relTypeCounts)}`);
 
   return {
     nodes,

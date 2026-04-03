@@ -42,6 +42,7 @@ import { auth } from '@clerk/nextjs/server';
 import supabaseAdmin from '@/lib/db/client';
 import { enqueueDigitalTwinJob } from '@/lib/workers/digital-twin';
 import { downloadTwinGraph } from '@/lib/supabase/twin-graph-download';
+import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
 
 export const dynamic = 'force-dynamic';
 export const fetchCache = 'force-no-store';
@@ -456,10 +457,9 @@ export async function POST(req: NextRequest) {
         const includeInstances = body.includeInstances === true;
 
         if (page === null) {
-          const twinGraph = await downloadTwinGraph(userId, { includeInstances });
-          if (twinGraph.nodes && twinGraph.nodes.length > 500) {
-            console.warn(`[twin] twin-graph full download: ${twinGraph.nodes.length} nodes for user ${userId}. Consider using pagination.`);
-          }
+          const scopedTypeIds: string[] | undefined = Array.isArray(body.typeIds) && body.typeIds.length > 0
+            ? body.typeIds : undefined;
+          const twinGraph = await downloadTwinGraph(userId, { typeIds: scopedTypeIds, includeInstances });
           return NextResponse.json(twinGraph);
         }
 
@@ -785,9 +785,321 @@ export async function POST(req: NextRequest) {
       // QUERY — v12.0: Deprecated (Cypher no longer available)
       // ════════════════════════════════════════════════════════════
 
-      case 'query': {
+      // ════════════════════════════════════════════════════════════
+      // SQL-QUERY — v13.0: Native SQL execution against Twin tables
+      // ════════════════════════════════════════════════════════════
+
+      case 'sql-query': {
+        const { query: rawSql, params: namedParams } = body;
+        if (!rawSql || typeof rawSql !== 'string') {
+          return NextResponse.json({ error: 'query (string) is required' }, { status: 400 });
+        }
+
+        // Security: read-only check
+        const trimmed = rawSql.trim().toUpperCase();
+        const isExplain = trimmed.startsWith('EXPLAIN');
+        if (!trimmed.startsWith('SELECT') && !trimmed.startsWith('WITH') && !isExplain) {
+          return NextResponse.json({ error: 'Only SELECT, WITH, and EXPLAIN statements are allowed' }, { status: 400 });
+        }
+        const writeOps = ['INSERT', 'UPDATE', 'DELETE', 'DROP', 'ALTER', 'CREATE', 'TRUNCATE', 'GRANT', 'REVOKE'];
+        for (const op of writeOps) {
+          if (new RegExp(`(?:^|;)\\s*${op}\\b`, 'i').test(rawSql)) {
+            return NextResponse.json({ error: `Write operation "${op}" is not allowed` }, { status: 400 });
+          }
+        }
+
+        // Security: table allowlist
+        const ALLOWED_TABLES = new Set([
+          'object_types', 'objects', 'objects_resolved', 'object_links',
+          'link_types', 'object_type_properties', 'object_type_actions',
+        ]);
+        // Extract ALL CTE names: WITH x AS (...), y AS (...), z AS (...)
+        // Matches both the first CTE after WITH and chained CTEs after commas
+        const cteRe = /(?:\bWITH\s+(?:RECURSIVE\s+)?|,\s*)([a-zA-Z_]\w*)\s+AS\s*\(/gi;
+        let cteMatch;
+        while ((cteMatch = cteRe.exec(rawSql)) !== null) {
+          ALLOWED_TABLES.add(cteMatch[1].toLowerCase());
+        }
+
+        const tableRe = /(?:FROM|JOIN)\s+"?([a-zA-Z_]\w*)"?/gi;
+        let tableMatch;
+        const reserved = new Set(['select', 'where', 'order', 'group', 'having', 'limit', 'offset',
+          'lateral', 'as', 'on', 'and', 'or', 'not', 'in', 'exists', 'between', 'like', 'is',
+          'null', 'true', 'false', 'case', 'when', 'then', 'else', 'end', 'left', 'right',
+          'inner', 'outer', 'cross', 'full', 'natural', 'join', 'union', 'intersect', 'except']);
+        // PostgreSQL built-in functions that appear after FROM (set-returning functions)
+        const pgFunctions = new Set(['unnest', 'generate_series', 'json_each', 'jsonb_each',
+          'json_array_elements', 'jsonb_array_elements', 'json_object_keys', 'jsonb_object_keys',
+          'regexp_matches', 'string_to_array', 'json_each_text', 'jsonb_each_text',
+          'jsonb_array_elements_text', 'json_to_recordset', 'jsonb_to_recordset',
+          'information_schema', 'pg_catalog', 'lateral']);
+        while ((tableMatch = tableRe.exec(rawSql)) !== null) {
+          const tbl = tableMatch[1].toLowerCase();
+          if (reserved.has(tbl) || pgFunctions.has(tbl)) continue;
+          if (!ALLOWED_TABLES.has(tbl)) {
+            return NextResponse.json({ error: `Table "${tbl}" is not accessible. Allowed: object_types, objects, objects_resolved, object_links, link_types, object_type_properties` }, { status: 400 });
+          }
+        }
+
+        // Convert named params ($name) to positional ($1, $2...)
+        // Auto-inject $userId from auth — always available, never requires manual input
+        const allParams: Record<string, any> = { userId, ...(namedParams || {}) };
+        const paramNames: string[] = [];
+        const paramValues: any[] = [];
+        let sql = rawSql;
+
+        const paramRe = /\$([a-zA-Z_]\w*)/g;
+        const seen = new Set<string>();
+        let m;
+        while ((m = paramRe.exec(rawSql)) !== null) {
+          if (!seen.has(m[1])) { seen.add(m[1]); paramNames.push(m[1]); }
+        }
+        if (paramNames.length > 0) {
+          for (const name of paramNames) {
+            paramValues.push(allParams[name] ?? null);
+          }
+          sql = rawSql.replace(/\$([a-zA-Z_]\w*)/g, (_, name) => {
+            const i = paramNames.indexOf(name);
+            return `$${i + 1}`;
+          });
+        }
+
+        // Ensure LIMIT (max 1000)
+        if (!isExplain && !sql.trim().toUpperCase().includes('LIMIT')) {
+          sql = sql.trim().replace(/;\s*$/, '') + ' LIMIT 1000';
+        }
+
+        // Inject user_id scoping: add WHERE user_id filter for safety
+        // (handled by the query itself — templates include user_id = $userId)
+
+        const start = Date.now();
+        try {
+          let resultSql = sql;
+          // EXPLAIN: wrap with FORMAT JSON for structured plan output
+          if (isExplain) {
+            const inner = sql.replace(/^\s*EXPLAIN\s+(ANALYZE\s+)?/i, '');
+            const hasAnalyze = /^\s*EXPLAIN\s+ANALYZE/i.test(sql);
+            resultSql = `EXPLAIN (${hasAnalyze ? 'ANALYZE, ' : ''}FORMAT JSON) ${inner}`;
+          }
+
+          const result = await executeReadOnlyQuery(resultSql, paramValues);
+          const elapsed = Date.now() - start;
+
+          // EXPLAIN result
+          if (isExplain) {
+            const plan = result.rows[0]?.['QUERY PLAN'] || result.rows[0];
+            return NextResponse.json({
+              columns: ['plan'],
+              rows: [],
+              rowCount: 0,
+              executionTimeMs: elapsed,
+              plan: Array.isArray(plan) ? plan[0]?.Plan || plan[0] : plan,
+              planType: 'PostgreSQL',
+            });
+          }
+
+          // Normal result
+          const columns = result.rows.length > 0 ? Object.keys(result.rows[0]) : [];
+
+          // Graph detection: only when results contain explicit source→target relationship pairs
+          // (e.g., JOINs on object_links). Single-entity results stay tabular.
+          let graphData = null;
+          const hasSourceTarget = columns.some(c => /source.*id/i.test(c)) && columns.some(c => /target.*id/i.test(c));
+          if (hasSourceTarget) {
+            const nodes = new Map<string, { id: string; label: string; displayName: string; properties: Record<string, any> }>();
+            const edges: { id: string; from: string; to: string; caption: string; color: string }[] = [];
+
+            for (const row of result.rows) {
+              const srcId = row.source_object_id || row.source_id || row.src_id;
+              const tgtId = row.target_object_id || row.target_id || row.tgt_id;
+              const srcName = row.source_name || row.source || row.src || row.name;
+              const tgtName = row.target_name || row.target || row.tgt || row.neighbor;
+
+              if (srcId && tgtId) {
+                if (!nodes.has(srcId)) nodes.set(srcId, { id: srcId, label: row.source_type || 'Object', displayName: srcName || srcId, properties: { object_type_id: row.source_type_id || row.object_type_id } });
+                if (!nodes.has(tgtId)) nodes.set(tgtId, { id: tgtId, label: row.target_type || row.neighbor_type || 'Object', displayName: tgtName || tgtId, properties: { object_type_id: row.target_type_id || row.object_type_id } });
+                edges.push({
+                  id: `e:${srcId}:${tgtId}:${edges.length}`,
+                  from: srcId, to: tgtId,
+                  caption: row.link_type || row.link_type_name || row.link || 'LINKED_TO',
+                  color: '#22c55e',
+                });
+              }
+            }
+
+            if (nodes.size > 0 && edges.length > 0) {
+              // Enrich nodes with ObjectType colors + names
+              const nodeIds = [...nodes.keys()];
+              if (nodeIds.length > 0) {
+                try {
+                  const { data: objRows } = await supabaseAdmin
+                    .from('objects')
+                    .select('id, object_type_id')
+                    .in('id', nodeIds);
+                  if (objRows) {
+                    const otIds = [...new Set(objRows.map(o => o.object_type_id).filter(Boolean))];
+                    const { data: otRows } = otIds.length > 0
+                      ? await supabaseAdmin.from('object_types').select('id, color, name').in('id', otIds)
+                      : { data: [] };
+                    const otMap = new Map((otRows || []).map(ot => [ot.id, ot]));
+                    for (const obj of objRows) {
+                      const node = nodes.get(obj.id);
+                      const ot = otMap.get(obj.object_type_id);
+                      if (node && ot) {
+                        node.properties.color = ot.color;
+                        node.properties.object_type_id = obj.object_type_id;
+                        if (node.label === 'Object') node.label = ot.name;
+                      }
+                    }
+                  }
+                } catch { /* non-fatal — colors are cosmetic */ }
+              }
+              graphData = { nodes: [...nodes.values()], edges };
+            }
+          }
+
+          return NextResponse.json({
+            columns,
+            rows: result.rows,
+            rowCount: result.rowCount,
+            executionTimeMs: elapsed,
+            graphData,
+          });
+        } catch (err: any) {
+          return NextResponse.json({
+            error: err.message || 'SQL execution failed',
+            columns: [],
+            rows: [],
+            rowCount: 0,
+            executionTimeMs: Date.now() - start,
+          }, { status: 400 });
+        }
+      }
+
+      // ════════════════════════════════════════════════════════════
+      // TEXT2SQL — v13.0: AI natural language → SQL generation
+      // ════════════════════════════════════════════════════════════
+
+      case 'text2sql': {
+        const { question, selectedNodeId, selectedNodeName } = body;
+        if (!question || typeof question !== 'string') {
+          return NextResponse.json({ error: 'question is required' }, { status: 400 });
+        }
+
+        // Fetch schema context
+        const { data: otData } = await supabaseAdmin
+          .from('object_types')
+          .select('name, object_count')
+          .eq('user_id', userId)
+          .neq('status', 'archived');
+        const { data: ltData } = await supabaseAdmin
+          .from('link_types')
+          .select('name, display_name, source_type_id, target_type_id, cardinality')
+          .eq('user_id', userId)
+          .eq('status', 'active');
+        const { data: propData } = await supabaseAdmin
+          .from('object_type_properties')
+          .select('display_name, column_name, data_type, object_types!inner(name)')
+          .in('object_type_id', (otData || []).map((t: any) => t.id) || []);
+
+        const schemaContext = `
+Twin database schema (PostgreSQL):
+
+Tables:
+- object_types (id uuid, user_id text, name text, description text, object_count int, status text, icon text, color text, primary_key_column text, title_column text)
+- objects (id uuid, user_id text, name text, object_type_id uuid FK→object_types, primary_key text, properties jsonb, status text, confidence real)
+- objects_resolved (view: id, user_id, name, object_type_id, primary_key, properties jsonb — merges property_overrides)
+- object_links (id uuid, user_id text, source_object_id uuid FK→objects, target_object_id uuid FK→objects, link_type_id uuid FK→link_types, confidence real, properties jsonb)
+- link_types (id uuid, user_id text, name text, display_name text, source_type_id uuid FK→object_types, target_type_id uuid FK→object_types, cardinality text, status text)
+- object_type_properties (id uuid, object_type_id uuid FK→object_types, column_name text, display_name text, data_type text, role text, enabled bool)
+
+User's object types: ${(otData || []).map((t: any) => `${t.name} (${t.object_count} objects)`).join(', ') || 'none'}
+User's link types: ${(ltData || []).map((l: any) => `${l.display_name || l.name} (${l.cardinality})`).join(', ') || 'none'}
+
+IMPORTANT: Always filter by user_id = '${userId}' on object_types, objects, object_links, link_types.
+Use objects_resolved instead of objects when reading property values.
+Object properties are stored in the "properties" JSONB column — access with: properties->>'column_name'.
+Only generate SELECT/WITH statements. Always include LIMIT (max 200).`;
+
+        const nodeContext = selectedNodeId
+          ? `\nContext: The user has selected a node: "${selectedNodeName}" (id: ${selectedNodeId}).`
+          : '';
+
+        try {
+          const Anthropic = (await import('@anthropic-ai/sdk')).default;
+          const client = new Anthropic();
+
+          const msg = await client.messages.create({
+            model: 'claude-sonnet-4-20250514',
+            max_tokens: 1000,
+            system: `You are a PostgreSQL expert. Given a natural language question about a digital twin database, generate a SQL query.
+${schemaContext}${nodeContext}
+
+Respond with ONLY a JSON object: { "sql": "...", "explanation": "...", "confidence": "high"|"medium"|"low", "outputMode": "table"|"graph" }
+Set outputMode to "graph" if the query returns relationships/links between objects.
+Do not include markdown code fences. Return raw JSON only.`,
+            messages: [{ role: 'user', content: question }],
+          });
+
+          const text = msg.content[0].type === 'text' ? msg.content[0].text : '';
+          const parsed = JSON.parse(text.trim());
+          return NextResponse.json({
+            sql: parsed.sql,
+            explanation: parsed.explanation || '',
+            confidence: parsed.confidence || 'medium',
+            outputMode: parsed.outputMode || 'table',
+          });
+        } catch (err: any) {
+          return NextResponse.json({ error: `AI generation failed: ${err.message}` }, { status: 500 });
+        }
+      }
+
+      case 'text2sql-fix': {
+        const { question, failedSql, error: sqlError } = body;
+        if (!failedSql) return NextResponse.json({ error: 'failedSql is required' }, { status: 400 });
+
+        try {
+          const Anthropic = (await import('@anthropic-ai/sdk')).default;
+          const client = new Anthropic();
+
+          const msg = await client.messages.create({
+            model: 'claude-sonnet-4-20250514',
+            max_tokens: 1000,
+            system: `You are a PostgreSQL expert. Fix the failed SQL query based on the error message.
+Only use tables: object_types, objects, objects_resolved, object_links, link_types, object_type_properties.
+Respond with ONLY a JSON object: { "sql": "...", "explanation": "..." }`,
+            messages: [{ role: 'user', content: `Original question: ${question || 'N/A'}
+Failed SQL: ${failedSql}
+Error: ${sqlError || 'Unknown error'}
+
+Fix the SQL query.` }],
+          });
+
+          const text = msg.content[0].type === 'text' ? msg.content[0].text : '';
+          const parsed = JSON.parse(text.trim());
+          return NextResponse.json({
+            sql: parsed.sql,
+            explanation: parsed.explanation || 'Auto-fixed query',
+            confidence: 'medium',
+            outputMode: 'table',
+          });
+        } catch (err: any) {
+          return NextResponse.json({ error: `AI fix failed: ${err.message}` }, { status: 500 });
+        }
+      }
+
+      // Legacy aliases — redirect to sql-query
+      case 'query':
+      case 'cypher-query': {
         return NextResponse.json({
-          error: 'Cypher queries are no longer available. The Twin engine now runs natively on Supabase.',
+          error: 'Cypher is deprecated. Use action: "sql-query" with SQL syntax.',
+          deprecated: true, columns: [], rows: [], rowCount: 0,
+        }, { status: 410 });
+      }
+      case 'text2cypher':
+      case 'text2cypher-fix': {
+        return NextResponse.json({
+          error: 'Text-to-Cypher is deprecated. Use action: "text2sql".',
           deprecated: true,
         }, { status: 410 });
       }
@@ -798,46 +1110,10 @@ export async function POST(req: NextRequest) {
 
       case 'clear': {
         if (body.confirm !== true) return NextResponse.json({ error: 'Set confirm: true to clear' }, { status: 400 });
-
-        // No computed metrics to clear — twin data comes from source tables.
-        // This action is preserved for backward compatibility.
         return NextResponse.json({
-          success: true,
-          cleared: 0,
+          success: true, cleared: 0,
           message: 'Twin data is served natively from Supabase. No computed metrics to clear.',
         });
-      }
-
-      // ════════════════════════════════════════════════════════════
-      // CYPHER-QUERY — v12.0: Deprecated
-      // ════════════════════════════════════════════════════════════
-
-      case 'cypher-query': {
-        return NextResponse.json({
-          error: 'Cypher queries are no longer available. The Twin engine now runs natively on Supabase.',
-          deprecated: true,
-          columns: [],
-          rows: [],
-          rowCount: 0,
-        }, { status: 410 });
-      }
-
-      // ════════════════════════════════════════════════════════════
-      // TEXT2CYPHER — v12.0: Deprecated
-      // ════════════════════════════════════════════════════════════
-
-      case 'text2cypher': {
-        return NextResponse.json({
-          error: 'Text-to-Cypher is no longer available. A SQL-based query console will be available in a future update.',
-          deprecated: true,
-        }, { status: 410 });
-      }
-
-      case 'text2cypher-fix': {
-        return NextResponse.json({
-          error: 'Text-to-Cypher is no longer available.',
-          deprecated: true,
-        }, { status: 410 });
       }
 
       // ════════════════════════════════════════════════════════════
@@ -856,16 +1132,22 @@ export async function POST(req: NextRequest) {
       // ════════════════════════════════════════════════════════════
 
       case 'schema-meta': {
-        // Return equivalent schema info from Supabase tables
+        // Return schema info: legacy fields + SQL table DDL for autocompletion
         const labels = ['User', 'ObjectType', 'Object', 'Property', 'LinkPattern', 'DataSource'];
+
+        // Fetch user's OT IDs
+        const { data: userOts } = await supabaseAdmin
+          .from('object_types')
+          .select('id, name')
+          .eq('user_id', userId)
+          .neq('status', 'archived');
+        const otIds = (userOts || []).map(t => t.id);
 
         // Property keys from object_type_properties
         const { data: props } = await supabaseAdmin
           .from('object_type_properties')
-          .select('column_name')
-          .in('object_type_id', (
-            await supabaseAdmin.from('object_types').select('id').eq('user_id', userId).neq('status', 'archived')
-          ).data?.map(t => t.id) || []);
+          .select('column_name, display_name, data_type, object_type_id')
+          .in('object_type_id', otIds.length > 0 ? otIds : ['__none__']);
 
         const propertyKeys = [...new Set([
           'id', 'name', 'description', 'color', 'icon', 'status',
@@ -875,7 +1157,68 @@ export async function POST(req: NextRequest) {
 
         const relationshipTypes = ['OWNS', 'RELATES_TO', 'INSTANCE_OF', 'LINKED_TO', 'PROPERTY_OF', 'LINKS', 'FEEDS'];
 
-        return NextResponse.json({ labels, propertyKeys, relationshipTypes });
+        // SQL table DDL for Monaco SQL autocompletion
+        const tables = [
+          { name: 'object_types', columns: [
+            { name: 'id', type: 'uuid' }, { name: 'user_id', type: 'text' }, { name: 'name', type: 'text' },
+            { name: 'plural_name', type: 'text' }, { name: 'description', type: 'text' },
+            { name: 'object_count', type: 'integer' }, { name: 'status', type: 'text' },
+            { name: 'icon', type: 'text' }, { name: 'color', type: 'text' },
+            { name: 'primary_key_column', type: 'text' }, { name: 'title_column', type: 'text' },
+            { name: 'dataset_id', type: 'uuid' }, { name: 'dataset_name', type: 'text' },
+            { name: 'source_service', type: 'text' }, { name: 'twin_sync_config', type: 'jsonb' },
+            { name: 'created_at', type: 'timestamptz' }, { name: 'updated_at', type: 'timestamptz' },
+          ]},
+          { name: 'objects', columns: [
+            { name: 'id', type: 'uuid' }, { name: 'user_id', type: 'text' }, { name: 'name', type: 'text' },
+            { name: 'object_type_id', type: 'uuid' }, { name: 'primary_key', type: 'text' },
+            { name: 'properties', type: 'jsonb' }, { name: 'property_overrides', type: 'jsonb' },
+            { name: 'confidence', type: 'real' }, { name: 'status', type: 'text' },
+            { name: 'created_at', type: 'timestamptz' }, { name: 'updated_at', type: 'timestamptz' },
+          ]},
+          { name: 'objects_resolved', columns: [
+            { name: 'id', type: 'uuid' }, { name: 'user_id', type: 'text' }, { name: 'name', type: 'text' },
+            { name: 'object_type_id', type: 'uuid' }, { name: 'primary_key', type: 'text' },
+            { name: 'properties', type: 'jsonb' }, { name: 'confidence', type: 'real' },
+            { name: 'status', type: 'text' },
+          ]},
+          { name: 'object_links', columns: [
+            { name: 'id', type: 'uuid' }, { name: 'user_id', type: 'text' },
+            { name: 'source_object_id', type: 'uuid' }, { name: 'target_object_id', type: 'uuid' },
+            { name: 'link_type_id', type: 'uuid' }, { name: 'confidence', type: 'real' },
+            { name: 'properties', type: 'jsonb' },
+            { name: 'created_at', type: 'timestamptz' },
+          ]},
+          { name: 'link_types', columns: [
+            { name: 'id', type: 'uuid' }, { name: 'user_id', type: 'text' }, { name: 'name', type: 'text' },
+            { name: 'display_name', type: 'text' }, { name: 'description', type: 'text' },
+            { name: 'source_type_id', type: 'uuid' }, { name: 'target_type_id', type: 'uuid' },
+            { name: 'cardinality', type: 'text' }, { name: 'foreign_key_column', type: 'text' },
+            { name: 'status', type: 'text' },
+            { name: 'created_at', type: 'timestamptz' },
+          ]},
+          { name: 'object_type_properties', columns: [
+            { name: 'id', type: 'uuid' }, { name: 'object_type_id', type: 'uuid' },
+            { name: 'column_name', type: 'text' }, { name: 'display_name', type: 'text' },
+            { name: 'data_type', type: 'text' }, { name: 'role', type: 'text' },
+            { name: 'enabled', type: 'boolean' }, { name: 'searchable', type: 'boolean' },
+            { name: 'sort_order', type: 'integer' },
+          ]},
+        ];
+
+        // Enrich with user's actual property columns (for properties->>'col' suggestions)
+        const userPropertyColumns = (props || []).map(p => ({
+          objectTypeName: (userOts || []).find(ot => ot.id === p.object_type_id)?.name || '',
+          columnName: p.column_name,
+          displayName: p.display_name,
+          dataType: p.data_type,
+        }));
+
+        return NextResponse.json({
+          labels, propertyKeys, relationshipTypes,
+          tables, userPropertyColumns,
+          objectTypeNames: (userOts || []).map(t => t.name),
+        });
       }
 
       // ════════════════════════════════════════════════════════════

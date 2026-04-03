@@ -177,7 +177,7 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
 
   // ════════════════════════════════════════════════════════════
   // AUTO-REFRESH — Poll scaffold_generation to detect updates
-  // The scaffolder runs automatically after neo4j-sync (Phase 7).
+  // The scaffolder runs automatically after twin data sync.
   // We poll the generation counter and refetch when it changes.
   // ════════════════════════════════════════════════════════════
 

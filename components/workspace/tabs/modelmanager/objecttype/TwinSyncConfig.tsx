@@ -65,11 +65,12 @@ export default function TwinSyncConfig({
         if (cancelled) return;
         if (!res.ok) { setTwinStatus('error'); return; }
         const data = await res.json();
-        if (data.name) {
+        const ot = data.objectType;
+        if (ot?.name) {
           setTwinStatus('connected');
           setTwinMeta({
-            objects: data.object_count || objectCount || 0,
-            lastSync: data.updated_at || null,
+            objects: ot.object_count || objectCount || 0,
+            lastSync: ot.updated_at || null,
           });
         } else {
           setTwinStatus('not_synced');

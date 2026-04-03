@@ -1,6 +1,6 @@
 // components/workspace/tabs/twin/query/TwinQueryPanel.tsx
 // ══════════════════════════════════════════════════════════════════
-// Twin Cypher Workspace v4 — The operational center of the Twin
+// Twin SQL Workspace v5 — The operational center of the Twin
 //
 // v4.0 CHANGES (from v3):
 // ─────────────────────────────────────────────────────────────────
@@ -25,6 +25,7 @@
 'use client';
 
 import React, { useState, useRef, useCallback, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import Editor, { type Monaco, type OnMount } from '@monaco-editor/react';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { InteractiveNvlWrapper } from '@neo4j-nvl/react';
@@ -33,7 +34,7 @@ import type { Node as NvlNode, Relationship as NvlRelationship } from '@neo4j-nv
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
 import type { CategorizedTemplate, QueryTemplate } from './templates/TemplateLibrary';
 import CrossTypeJoinBuilder from './CrossTypeJoinBuilder';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { renderIconByName, resolveColor, createCamoHtmlOverlay } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import css from './TwinQueryPanel.module.css';
 
 // ── Label colors (subset of Twin's PASTEL) ──
@@ -51,36 +52,46 @@ interface SchemaMeta {
   labels: string[];
   propertyKeys: string[];
   relationshipTypes: string[];
+  tables?: Array<{ name: string; columns: Array<{ name: string; type: string }> }>;
+  userPropertyColumns?: Array<{ objectTypeName: string; columnName: string; displayName: string; dataType: string }>;
+  objectTypeNames?: string[];
 }
 
-/** EXPLAIN / PROFILE plan node */
+/** EXPLAIN ANALYZE plan node (PostgreSQL) */
 interface PlanNode {
   operatorType: string;
-  arguments: Record<string, any>;
-  identifiers: string[];
-  dbHits: number | null;
+  'Node Type'?: string;
+  'Relation Name'?: string;
+  'Plan Rows'?: number;
+  'Actual Rows'?: number;
+  'Total Cost'?: number;
+  'Startup Cost'?: number;
+  'Actual Total Time'?: number;
+  Plans?: PlanNode[];
+  // Compatibility
   rows: number | null;
   estRows: number | null;
   children: PlanNode[];
+  [key: string]: any;
 }
 
-export interface CypherResult {
+export interface QueryResult {
   columns: string[];
   rows: Record<string, any>[];
   rowCount: number;
   executionTimeMs: number;
   error?: string;
-  /** Nodes/edges extracted from RETURN — for graph rendering */
+  /** Nodes/edges for graph rendering (auto-detected from SQL results) */
   graphData?: {
-    nodes: Array<{ id: string; label: string; properties: Record<string, any> }>;
-    edges: Array<{ id: string; from: string; to: string; type: string }>;
+    nodes: Array<{ id: string; label: string; displayName?: string; properties: Record<string, any> }>;
+    edges: Array<{ id: string; from: string; to: string; caption?: string; color?: string }>;
   };
-  /** EXPLAIN / PROFILE plan */
+  /** EXPLAIN ANALYZE plan */
   plan?: PlanNode | null;
-  planType?: 'explain' | 'profile';
+  planType?: 'PostgreSQL' | string;
 }
 
-type ResultView = 'graph' | 'table' | 'plan';
+type ResultView = 'graph' | 'table';
 
 // ── v10: Column filters & segmentation ──
 type FilterOp = 'eq' | 'neq' | 'gt' | 'lt' | 'gte' | 'lte' | 'contains' | 'notNull' | 'isNull';
@@ -116,7 +127,7 @@ export interface TwinQueryPanelProps {
   onResize: (deltaY: number) => void;
   onClose: () => void;
   /** When graph results arrive, parent can render them on canvas */
-  onGraphResult?: (data: CypherResult['graphData']) => void;
+  onGraphResult?: (data: QueryResult['graphData']) => void;
   /** When a node is clicked in graph results, select it in the main Twin canvas */
   onNodeSelect?: (nodeId: string | null) => void;
   /** Currently selected node in the Twin canvas — pre-fills templates */
@@ -124,6 +135,10 @@ export interface TwinQueryPanelProps {
   selectedNodeName?: string | null;
   /** Dark mode flag */
   isDark: boolean;
+  /** ObjectType color map from Twin graph — for coloring query result nodes */
+  typeColorMap?: Map<string, string>;
+  /** ObjectType camo pattern map — for camo overlays on query result nodes */
+  typeCamoMap?: Map<string, string>;
   /** Template overlay: controlled by parent (renders at Twin level) */
   showTemplates?: boolean;
   onToggleTemplates?: () => void;
@@ -136,117 +151,76 @@ export interface TwinQueryPanelProps {
 
 // (Templates data moved to ./templates/TemplateLibrary.tsx)
 
-// ── Monaco setup (reuse Cypher language + Catppuccin theme from SqlEditor) ──
+// ── Monaco setup (PostgreSQL language + Catppuccin theme) ──
 
 /** Shared ref for schema meta — updated after fetch, consumed by completion provider */
 let _schemaMeta: SchemaMeta = { labels: [], propertyKeys: [], relationshipTypes: [] };
+let _sqlCompletionRegistered = false;
 
 function setupMonaco(monaco: Monaco) {
-  // Theme
-  if (!monaco.editor.getModels().length || true) {
-    monaco.editor.defineTheme('twin-cypher-dark', {
-      base: 'vs-dark',
-      inherit: true,
-      rules: [
-        { token: '', foreground: 'cdd6f4' },
-        { token: 'comment.cypher', foreground: '6c7086', fontStyle: 'italic' },
-        { token: 'keyword.cypher', foreground: 'cba6f7', fontStyle: 'bold' },
-        { token: 'type.cypher', foreground: '89b4fa' },
-        { token: 'string.cypher', foreground: 'a6e3a1' },
-        { token: 'number.cypher', foreground: 'fab387' },
-        { token: 'delimiter.cypher', foreground: '9399b2' },
-        { token: 'variable.cypher', foreground: 'f38ba8' },
-      ],
-      colors: {
-        'editor.background': '#181825',
-        'editor.foreground': '#cdd6f4',
-        'editorLineNumber.foreground': '#45475a',
-        'editorLineNumber.activeForeground': '#a6adc8',
-        'editor.selectionBackground': '#45475a80',
-        'editor.lineHighlightBackground': '#31324420',
-        'editorCursor.foreground': '#f5e0dc',
-        'editorSuggestWidget.background': '#11111b',
-        'editorSuggestWidget.border': '#313244',
-        'editorSuggestWidget.selectedBackground': '#31324480',
-        'editorSuggestWidget.highlightForeground': '#89b4fa',
-      },
-    });
+  // ── Twin SQL themes (Catppuccin palette) ──
+  monaco.editor.defineTheme('twin-sql-dark', {
+    base: 'vs-dark',
+    inherit: true,
+    rules: [
+      { token: '', foreground: 'cdd6f4' },
+      { token: 'comment', foreground: '6c7086', fontStyle: 'italic' },
+      { token: 'keyword', foreground: 'cba6f7', fontStyle: 'bold' },
+      { token: 'type', foreground: '89b4fa' },
+      { token: 'string', foreground: 'a6e3a1' },
+      { token: 'string.sql', foreground: 'a6e3a1' },
+      { token: 'number', foreground: 'fab387' },
+      { token: 'delimiter', foreground: '9399b2' },
+      { token: 'predefined', foreground: 'f38ba8' },
+      { token: 'operator', foreground: '89dceb' },
+    ],
+    colors: {
+      'editor.background': '#181825',
+      'editor.foreground': '#cdd6f4',
+      'editorLineNumber.foreground': '#45475a',
+      'editorLineNumber.activeForeground': '#a6adc8',
+      'editor.selectionBackground': '#45475a80',
+      'editor.lineHighlightBackground': '#31324420',
+      'editorCursor.foreground': '#f5e0dc',
+      'editorSuggestWidget.background': '#11111b',
+      'editorSuggestWidget.border': '#313244',
+      'editorSuggestWidget.selectedBackground': '#31324480',
+      'editorSuggestWidget.highlightForeground': '#89b4fa',
+    },
+  });
 
-    monaco.editor.defineTheme('twin-cypher-light', {
-      base: 'vs',
-      inherit: true,
-      rules: [
-        { token: '', foreground: '1c2127' },
-        { token: 'comment.cypher', foreground: '8a9ba8', fontStyle: 'italic' },
-        { token: 'keyword.cypher', foreground: '7c3aed', fontStyle: 'bold' },
-        { token: 'type.cypher', foreground: '2563eb' },
-        { token: 'string.cypher', foreground: '059669' },
-        { token: 'number.cypher', foreground: 'ea580c' },
-        { token: 'delimiter.cypher', foreground: '5c7080' },
-        { token: 'variable.cypher', foreground: 'e11d48' },
-      ],
-      colors: {
-        'editor.background': '#f7f8fa',
-        'editor.foreground': '#1c2127',
-        'editorLineNumber.foreground': '#c5cbd3',
-        'editorLineNumber.activeForeground': '#5c7080',
-        'editor.selectionBackground': '#2d72d230',
-        'editor.lineHighlightBackground': '#f0f2f5',
-        'editorCursor.foreground': '#1c2127',
-        'editorSuggestWidget.background': '#ffffff',
-        'editorSuggestWidget.border': '#e1e5ea',
-      },
-    });
-  }
+  monaco.editor.defineTheme('twin-sql-light', {
+    base: 'vs',
+    inherit: true,
+    rules: [
+      { token: '', foreground: '1c2127' },
+      { token: 'comment', foreground: '8a9ba8', fontStyle: 'italic' },
+      { token: 'keyword', foreground: '7c3aed', fontStyle: 'bold' },
+      { token: 'type', foreground: '2563eb' },
+      { token: 'string', foreground: '059669' },
+      { token: 'string.sql', foreground: '059669' },
+      { token: 'number', foreground: 'ea580c' },
+      { token: 'delimiter', foreground: '5c7080' },
+      { token: 'predefined', foreground: 'e11d48' },
+    ],
+    colors: {
+      'editor.background': '#f7f8fa',
+      'editor.foreground': '#1c2127',
+      'editorLineNumber.foreground': '#c5cbd3',
+      'editorLineNumber.activeForeground': '#5c7080',
+      'editor.selectionBackground': '#2d72d230',
+      'editor.lineHighlightBackground': '#f0f2f5',
+      'editorCursor.foreground': '#1c2127',
+      'editorSuggestWidget.background': '#ffffff',
+      'editorSuggestWidget.border': '#e1e5ea',
+    },
+  });
 
-  // Cypher language (idempotent)
-  const langs = monaco.languages.getLanguages();
-  if (!langs.some((l: { id: string }) => l.id === 'cypher')) {
-    monaco.languages.register({ id: 'cypher' });
-    monaco.languages.setMonarchTokensProvider('cypher', {
-      keywords: [
-        'MATCH', 'OPTIONAL', 'WHERE', 'RETURN', 'WITH', 'ORDER', 'BY',
-        'SKIP', 'LIMIT', 'CREATE', 'MERGE', 'DELETE', 'DETACH', 'SET',
-        'REMOVE', 'FOREACH', 'UNWIND', 'UNION', 'ALL', 'CALL', 'YIELD',
-        'AS', 'AND', 'OR', 'NOT', 'XOR', 'IN', 'IS', 'NULL', 'TRUE',
-        'FALSE', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'DISTINCT',
-        'ASC', 'DESC', 'ON', 'EXISTS', 'COUNT', 'COLLECT', 'NODES',
-        'RELATIONSHIPS', 'TYPE', 'LABELS', 'PROPERTIES', 'STARTS',
-        'ENDS', 'CONTAINS', 'EXPLAIN', 'PROFILE',
-      ],
-      typeKeywords: ['String', 'Integer', 'Float', 'Boolean', 'Node', 'Relationship', 'Path', 'Map', 'List'],
-      operators: ['=', '<>', '<', '<=', '>', '>=', '+', '-', '*', '/', '%', '^', '=~', '.', ':', '|'],
-      symbols: /[=><!~?:&|+\-*\/\^%]+/,
-      tokenizer: {
-        root: [
-          [/\/\/.*$/, 'comment.cypher'],
-          [/\/\*/, 'comment.cypher', '@comment'],
-          [/\$[a-zA-Z_]\w*/, 'variable.cypher'],
-          [/:[A-Z][a-zA-Z_]*/, 'type.cypher'],
-          [/'[^']*'/, 'string.cypher'],
-          [/"[^"]*"/, 'string.cypher'],
-          [/\d+(\.\d+)?/, 'number.cypher'],
-          [/[a-zA-Z_]\w*/, {
-            cases: {
-              '@keywords': 'keyword.cypher',
-              '@typeKeywords': 'type.cypher',
-              '@default': 'identifier',
-            },
-          }],
-          [/[{}()\[\]]/, 'delimiter.cypher'],
-          [/@symbols/, 'delimiter.cypher'],
-        ],
-        comment: [
-          [/[^/*]+/, 'comment.cypher'],
-          [/\*\//, 'comment.cypher', '@pop'],
-          [/[/*]/, 'comment.cypher'],
-        ],
-      },
-    } as any);
-
-    // ── v3: Schema-aware autocompletion ──
-    monaco.languages.registerCompletionItemProvider('cypher', {
-      triggerCharacters: [':', '.', '$', '(', '['],
+  // ── SQL autocompletion (register once) ──
+  if (!_sqlCompletionRegistered) {
+    _sqlCompletionRegistered = true;
+    monaco.languages.registerCompletionItemProvider('pgsql', {
+      triggerCharacters: ['.', '$', ' ', "'"],
       provideCompletionItems: (model: any, position: any) => {
         const word = model.getWordUntilPosition(position);
         const range = {
@@ -255,126 +229,106 @@ function setupMonaco(monaco: Monaco) {
           startColumn: word.startColumn,
           endColumn: word.endColumn,
         };
-
-        // Check what character precedes the cursor
         const lineContent = model.getLineContent(position.lineNumber);
+        const textBefore = lineContent.substring(0, position.column - 1).toUpperCase();
         const charBefore = lineContent[position.column - 2] || '';
-
         const suggestions: any[] = [];
 
-        // After ':' → suggest labels
-        if (charBefore === ':') {
-          for (const label of _schemaMeta.labels) {
-            suggestions.push({
-              label, kind: monaco.languages.CompletionItemKind.Class,
-              insertText: label, range,
-              detail: 'Node label',
-              sortText: '0' + label,
-            });
-          }
-        }
-
-        // After '[' or '-[' → suggest relationship types
-        if (charBefore === '[' || charBefore === ':') {
-          for (const rt of _schemaMeta.relationshipTypes) {
-            suggestions.push({
-              label: rt, kind: monaco.languages.CompletionItemKind.Interface,
-              insertText: rt, range,
-              detail: 'Relationship type',
-              sortText: '1' + rt,
-            });
-          }
-        }
-
-        // After '.' → suggest property keys
+        // After '.' → suggest column names for the table alias
         if (charBefore === '.') {
-          for (const key of _schemaMeta.propertyKeys) {
+          // Try to find table name from alias
+          const tables = _schemaMeta.tables || [];
+          for (const tbl of tables) {
+            for (const col of tbl.columns) {
+              suggestions.push({
+                label: col.name, kind: monaco.languages.CompletionItemKind.Field,
+                insertText: col.name, range,
+                detail: `${tbl.name}.${col.name} (${col.type})`,
+                sortText: '0' + col.name,
+              });
+            }
+          }
+          // Also suggest JSONB property access patterns
+          for (const p of (_schemaMeta.userPropertyColumns || [])) {
             suggestions.push({
-              label: key, kind: monaco.languages.CompletionItemKind.Property,
-              insertText: key, range,
-              detail: 'Property',
-              sortText: '2' + key,
+              label: `properties->>'${p.columnName}'`,
+              kind: monaco.languages.CompletionItemKind.Snippet,
+              insertText: `properties->>'${p.columnName}'`,
+              range,
+              detail: `${p.objectTypeName}.${p.displayName} (${p.dataType})`,
+              sortText: '1' + p.columnName,
             });
           }
+          return { suggestions };
         }
 
         // After '$' → suggest parameter names
         if (charBefore === '$') {
-          for (const p of ['userId', 'nodeId', 'nameA', 'nameB']) {
+          for (const p of ['userId', 'nodeId', 'search', 'fromTypeId', 'toTypeId', 'propName', 'propValue']) {
             suggestions.push({
               label: p, kind: monaco.languages.CompletionItemKind.Variable,
               insertText: p, range,
-              detail: 'Parameter',
-              sortText: '3' + p,
+              detail: 'Query parameter',
+              sortText: '0' + p,
             });
           }
+          return { suggestions };
         }
 
-        // Default: suggest Cypher keywords + labels + property keys + procedures
-        if (suggestions.length === 0) {
-          const kws = [
-            'MATCH', 'WHERE', 'RETURN', 'WITH', 'ORDER BY', 'LIMIT', 'SKIP',
-            'OPTIONAL MATCH', 'UNWIND', 'UNION', 'DISTINCT', 'AS', 'AND', 'OR',
-            'NOT', 'IN', 'STARTS WITH', 'ENDS WITH', 'CONTAINS', 'IS NULL',
-            'IS NOT NULL', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END',
-            'count', 'collect', 'sum', 'avg', 'min', 'max', 'size', 'length',
-            'head', 'tail', 'last', 'nodes', 'relationships', 'type', 'labels',
-            'keys', 'properties', 'id', 'toInteger', 'toFloat', 'toString',
-            'point', 'point.distance', 'round', 'abs', 'coalesce',
-            'EXPLAIN', 'PROFILE', 'CALL', 'YIELD', 'CYPHER 25', 'CYPHER 5',
-          ];
-          for (const kw of kws) {
+        // After FROM/JOIN → suggest table names
+        if (/(?:FROM|JOIN)\s*$/i.test(textBefore)) {
+          for (const tbl of (_schemaMeta.tables || [])) {
             suggestions.push({
-              label: kw, kind: monaco.languages.CompletionItemKind.Keyword,
-              insertText: kw, range,
-              sortText: '5' + kw,
+              label: tbl.name, kind: monaco.languages.CompletionItemKind.Class,
+              insertText: tbl.name, range,
+              detail: `Table (${tbl.columns.length} cols)`,
+              sortText: '0' + tbl.name,
             });
           }
-          // Procedure suggestions
-          const procs = [
-            { name: 'db.index.fulltext.queryNodes', snippet: "db.index.fulltext.queryNodes('$1', $2) YIELD node, score" },
-            { name: 'db.index.vector.queryNodes', snippet: "db.index.vector.queryNodes('$1', $2, $3) YIELD node AS sim, score" },
-            { name: 'apoc.path.expandConfig', snippet: "apoc.path.expandConfig(startNode, {minLevel: 1, maxLevel: 3})" },
-            { name: 'apoc.text.levenshteinSimilarity', snippet: "apoc.text.levenshteinSimilarity($1, $2)" },
-            { name: 'apoc.text.fuzzyMatch', snippet: "apoc.text.fuzzyMatch($1, $2)" },
-            { name: 'apoc.node.degree', snippet: "apoc.node.degree(node, 'LINKED_TO')" },
-            { name: 'apoc.meta.schema', snippet: 'apoc.meta.schema() YIELD value' },
-          ];
-          for (const proc of procs) {
-            suggestions.push({
-              label: proc.name, kind: monaco.languages.CompletionItemKind.Function,
-              insertText: proc.snippet, range,
-              insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-              detail: 'Procedure',
-              sortText: '3' + proc.name,
-            });
-          }
-          // Relationship type suggestions
-          const relTypes = [
-            'LINKED_TO', 'INSTANCE_OF', 'OWNS', 'RELATES_TO', 'DEPENDS_ON',
-            'INFERRED_FK', 'SHARED_KEY', 'GRAVITATIONAL_PULL', 'TEMPORAL_COHORT',
-            'SIMILAR_TO', 'CRITICAL_PATH', 'CO_PATH', 'REAL_LINK',
-            'ANOMALY_RESONANCE', 'SEGMENT_CORRELATION', 'STRUCTURALLY_SIMILAR',
-            'SEGMENT_OF', 'PROPERTY_OF', 'LINKS', 'ANOMALY_IN', 'BRIDGES', 'FEEDS',
-            ..._schemaMeta.relationshipTypes,
-          ];
-          const uniqueRels = [...new Set(relTypes)];
-          for (const rt of uniqueRels) {
-            suggestions.push({
-              label: rt, kind: monaco.languages.CompletionItemKind.Interface,
-              insertText: rt, range,
-              detail: 'Relationship type',
-              sortText: '4r' + rt,
-            });
-          }
-          for (const label of _schemaMeta.labels) {
-            suggestions.push({
-              label, kind: monaco.languages.CompletionItemKind.Class,
-              insertText: label, range,
-              detail: 'Node label',
-              sortText: '4' + label,
-            });
-          }
+          return { suggestions };
+        }
+
+        // Default: SQL keywords + table names + functions
+        const sqlKeywords = [
+          'SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'NOT', 'IN', 'EXISTS',
+          'JOIN', 'LEFT JOIN', 'RIGHT JOIN', 'INNER JOIN', 'CROSS JOIN',
+          'ON', 'AS', 'GROUP BY', 'ORDER BY', 'HAVING', 'LIMIT', 'OFFSET',
+          'UNION', 'UNION ALL', 'INTERSECT', 'EXCEPT',
+          'DISTINCT', 'ALL', 'BETWEEN', 'LIKE', 'ILIKE', 'IS NULL', 'IS NOT NULL',
+          'CASE', 'WHEN', 'THEN', 'ELSE', 'END',
+          'WITH', 'RECURSIVE', 'EXPLAIN', 'EXPLAIN ANALYZE',
+          'ASC', 'DESC', 'NULLS FIRST', 'NULLS LAST',
+          'TRUE', 'FALSE', 'NULL',
+          'COALESCE', 'NULLIF', 'GREATEST', 'LEAST',
+          'COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'ARRAY_AGG', 'STRING_AGG',
+          'CAST', 'EXTRACT', 'DATE_TRUNC', 'NOW', 'CURRENT_TIMESTAMP',
+          'LOWER', 'UPPER', 'TRIM', 'LENGTH', 'SUBSTRING', 'REPLACE', 'CONCAT',
+          'JSONB_EXTRACT_PATH_TEXT', 'JSONB_ARRAY_ELEMENTS',
+        ];
+        for (const kw of sqlKeywords) {
+          suggestions.push({
+            label: kw, kind: monaco.languages.CompletionItemKind.Keyword,
+            insertText: kw, range,
+            sortText: '5' + kw,
+          });
+        }
+        // Table names
+        for (const tbl of (_schemaMeta.tables || [])) {
+          suggestions.push({
+            label: tbl.name, kind: monaco.languages.CompletionItemKind.Class,
+            insertText: tbl.name, range,
+            detail: 'Table',
+            sortText: '2' + tbl.name,
+          });
+        }
+        // Object type names as string values
+        for (const name of (_schemaMeta.objectTypeNames || [])) {
+          suggestions.push({
+            label: name, kind: monaco.languages.CompletionItemKind.Value,
+            insertText: `'${name}'`, range,
+            detail: 'ObjectType name',
+            sortText: '3' + name,
+          });
         }
 
         return { suggestions };
@@ -385,12 +339,13 @@ function setupMonaco(monaco: Monaco) {
 
 // ── Default query ──
 
-const DEFAULT_QUERY = `// Explore your digital twin with Cypher
-// Press ⌘+Enter to run
+const DEFAULT_QUERY = `-- Explore your digital twin with SQL
+-- Press Cmd+Enter to run
 
-MATCH (t:ObjectType)
-RETURN t.name AS type, t.objectCount AS count
-ORDER BY count DESC`;
+SELECT name AS type, object_count AS count
+FROM object_types
+WHERE user_id = $userId
+ORDER BY object_count DESC`;
 
 // ══════════════════════════════════════════════════════════════════
 // COMPONENT
@@ -405,13 +360,15 @@ export default function TwinQueryPanel({
   selectedNodeId,
   selectedNodeName,
   isDark,
+  typeColorMap,
+  typeCamoMap,
   showTemplates: showTemplatesProp,
   onToggleTemplates,
   onCloseTemplates,
   insertTemplateRef,
 }: TwinQueryPanelProps) {
   const [query, setQuery] = useState(DEFAULT_QUERY);
-  const [result, setResult] = useState<CypherResult | null>(null);
+  const [result, setResult] = useState<QueryResult | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [resultView, setResultView] = useState<ResultView>('table');
   // Templates: use parent-controlled state if provided, else local fallback
@@ -422,8 +379,8 @@ export default function TwinQueryPanel({
   const [showJoinBuilder, setShowJoinBuilder] = useState(false);
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
 
-  // v3: Query parameters — real Neo4j params instead of string replacement
-  const [queryParams, setQueryParams] = useState<Record<string, string>>({});
+  // Query parameters — each param supports multiple values (multi-search)
+  const [queryParams, setQueryParams] = useState<Record<string, string[]>>({});
   // showParams removed — params always visible when they exist
 
   // v4: Query history — last 20 queries, persisted in memory
@@ -439,6 +396,33 @@ export default function TwinQueryPanel({
   const [lastNlQuestion, setLastNlQuestion] = useState<string | null>(null);
   const [fixAttempts, setFixAttempts] = useState(0);
 
+  // Build graph data for canvas: API-provided graphData or tabular rows converted to nodes
+  const graphDataForCanvas = useMemo(() => {
+    if (!result || result.error) return null;
+    if (result.graphData && result.graphData.nodes.length > 0) return result.graphData;
+    if (!result.rows.length) return null;
+    const nodes: NonNullable<QueryResult['graphData']>['nodes'] = [];
+    const edges: NonNullable<QueryResult['graphData']>['edges'] = [];
+    for (const row of result.rows) {
+      const id = row.id || row.object_type_id || `row:${nodes.length}`;
+      const name = row.name || row.type || row.display_name || String(id).slice(0, 12);
+      const label = row.label || row.type || (row.object_type_id ? 'Object' : 'Node');
+      const otId = row.object_type_id || row.objectTypeId;
+      const resolvedColor = row.color
+        || (otId && typeColorMap?.get(otId))
+        || typeColorMap?.get(String(id))
+        || typeColorMap?.get(name.toLowerCase())
+        || undefined;
+      nodes.push({ id: String(id), label, displayName: name, properties: { ...row, ...(resolvedColor ? { color: resolvedColor } : {}) } });
+    }
+    return nodes.length > 0 ? { nodes, edges } : null;
+  }, [result, typeColorMap]);
+
+  // Notify parent about graph data (including tabular-derived nodes) for detail panel lookup
+  useEffect(() => {
+    if (graphDataForCanvas && onGraphResult) onGraphResult(graphDataForCanvas);
+  }, [graphDataForCanvas, onGraphResult]);
+
   // v10: Column filters & segmentation
   const [columnFilters, setColumnFilters] = useState<Record<string, ColumnFilter>>({});
   const [filterOpen, setFilterOpen] = useState<string | null>(null);
@@ -448,6 +432,8 @@ export default function TwinQueryPanel({
   const [editingCell, setEditingCell] = useState<{ rowIdx: number; col: string } | null>(null);
   const [editValue, setEditValue] = useState('');
   const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
+  // Table cell context menu
+  const [cellCtx, setCellCtx] = useState<{ x: number; y: number; rowIdx: number; col: string; row: Record<string, any> } | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkProp, setBulkProp] = useState('');
   const [bulkValue, setBulkValue] = useState('');
@@ -564,9 +550,9 @@ export default function TwinQueryPanel({
   useEffect(() => {
     const detected = extractParams(query);
     setQueryParams(prev => {
-      const next: Record<string, string> = {};
+      const next: Record<string, string[]> = {};
       for (const p of detected) {
-        next[p] = prev[p] ?? '';
+        next[p] = prev[p] ?? [''];
       }
       return next;
     });
@@ -594,37 +580,41 @@ export default function TwinQueryPanel({
     try {
       const t0 = Date.now();
 
-      // v3: Send params alongside the query
+      // Serialize params: single-value → string, multi-value → comma-separated
+      const serializedParams: Record<string, string> = {};
+      for (const [k, vals] of Object.entries(queryParams)) {
+        const filtered = vals.filter(v => v.trim() !== '');
+        serializedParams[k] = filtered.length <= 1 ? (filtered[0] || '') : filtered.join(',');
+      }
+
       const res = await fetch('/api/model/twin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'cypher-query',
+          action: 'sql-query',
           query: q,
-          params: queryParams,
+          params: serializedParams,
         }),
       });
 
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-        setResult({ columns: [], rows: [], rowCount: 0, executionTimeMs: Date.now() - t0, error: err.error || err.message || 'Query failed' });
+      const data = await res.json();
+      const elapsed = data.executionTimeMs ?? (Date.now() - t0);
+
+      if (!res.ok || data.error) {
+        setResult({ columns: data.columns || [], rows: data.rows || [], rowCount: 0, executionTimeMs: elapsed, error: data.error || `HTTP ${res.status}` });
         return;
       }
 
-      const data = await res.json();
-      const elapsed = Date.now() - t0;
-
-      // v3: Handle EXPLAIN/PROFILE plan responses
-      if (data.type === 'explain' || data.type === 'profile') {
+      // Handle EXPLAIN ANALYZE plan responses — show as plan in table view
+      if (data.plan) {
         setResult({
           columns: [],
           rows: [],
           rowCount: 0,
           executionTimeMs: elapsed,
           plan: data.plan,
-          planType: data.type,
+          planType: data.planType || 'PostgreSQL',
         });
-        setResultView('plan');
         return;
       }
 
@@ -632,17 +622,12 @@ export default function TwinQueryPanel({
         columns: data.columns || [],
         rows: data.rows || [],
         rowCount: data.rowCount ?? (data.rows?.length || 0),
-        executionTimeMs: data.executionTimeMs ?? elapsed,
+        executionTimeMs: elapsed,
         error: data.error,
         graphData: data.graphData,
       });
 
-      // Auto-switch to graph view if graph data returned
-      if (data.graphData && data.graphData.nodes?.length > 0) {
-        setResultView('graph');
-      }
-
-      // Notify parent about graph results
+      // Notify parent about graph results (for detail panel lookup)
       if (data.graphData && onGraphResult) {
         onGraphResult(data.graphData);
       }
@@ -660,7 +645,7 @@ export default function TwinQueryPanel({
   // (Ref sync moved after handleUnifiedRun definition below)
   historyRef.current = queryHistory;
 
-  // ── v5: AI natural language → Cypher generation ──
+  // ── AI natural language → SQL generation ──
   const handleAiGenerate = useCallback(async () => {
     const q = query.trim();
     if (!q || aiLoading) return;
@@ -676,7 +661,7 @@ export default function TwinQueryPanel({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'text2cypher',
+          action: 'text2sql',
           question: q,
           selectedNodeId,
           selectedNodeName,
@@ -692,17 +677,15 @@ export default function TwinQueryPanel({
         return;
       }
 
-      // Insert generated Cypher into editor
-      setQuery(data.cypher);
-      editorRef.current?.setValue(data.cypher);
+      // Insert generated SQL into editor
+      setQuery(data.sql);
+      editorRef.current?.setValue(data.sql);
       setAiExplanation(data.explanation || null);
       setAiConfidence(data.confidence || null);
 
-      // Pre-set the result view based on detected intent
-      if (data.outputMode === 'graph') setResultView('graph');
-      else if (data.outputMode === 'table') setResultView('table');
+      // Don't auto-switch view — respect the user's current selection
 
-      // Switch out of AI mode so next ⌘+Enter runs the Cypher
+      // Switch out of AI mode so next ⌘+Enter runs the SQL
       setAiMode(false);
     } catch (err: any) {
       setResult({
@@ -714,7 +697,7 @@ export default function TwinQueryPanel({
     }
   }, [query, aiLoading, selectedNodeId, selectedNodeName]);
 
-  // ── v5: Self-healing — fix failed AI query ──
+  // ── Self-healing — fix failed SQL query ──
   const handleAiFix = useCallback(async () => {
     if (!result?.error || fixAttempts >= 2 || aiLoading) return;
 
@@ -724,9 +707,9 @@ export default function TwinQueryPanel({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'text2cypher-fix',
+          action: 'text2sql-fix',
           question: lastNlQuestion,
-          failedCypher: query,
+          failedSql: query,
           error: result.error,
         }),
       });
@@ -734,8 +717,8 @@ export default function TwinQueryPanel({
       const data = await res.json();
       if (!res.ok || data.error) return;
 
-      setQuery(data.cypher);
-      editorRef.current?.setValue(data.cypher);
+      setQuery(data.sql);
+      editorRef.current?.setValue(data.sql);
       setAiExplanation(data.explanation || 'AI-corrected');
       setFixAttempts(prev => prev + 1);
       setResult(null);
@@ -743,7 +726,7 @@ export default function TwinQueryPanel({
     finally { setAiLoading(false); }
   }, [result, query, lastNlQuestion, fixAttempts, aiLoading]);
 
-  // ── v5: Unified run — AI or Cypher based on mode ──
+  // ── Unified run — AI or SQL based on mode ──
   const handleUnifiedRun = useCallback(() => {
     if (aiMode) handleAiGenerate();
     else handleRun();
@@ -792,17 +775,25 @@ export default function TwinQueryPanel({
 
   // ── Insert template (v3: uses real params) ──
   const insertTemplate = useCallback((tmpl: QueryTemplate) => {
-    const cypher = tmpl.cypher;
-    setQuery(cypher);
+    const sql = tmpl.sql;
+    setQuery(sql);
     closeTemplates();
 
-    // v3: Pre-fill params from template + selected node context
-    const newParams: Record<string, string> = { ...(tmpl.params || {}) };
-    if (selectedNodeId && 'nodeId' in newParams) {
-      newParams.nodeId = selectedNodeId;
+    // Pre-fill params from template + selected node context
+    const newParams: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(tmpl.params || {})) {
+      newParams[k] = [v];
     }
-    if (selectedNodeName) {
-      if ('nameA' in newParams) newParams.nameA = selectedNodeName;
+    if (selectedNodeId && 'nodeId' in newParams) {
+      // Strip obj: prefix and ensure we have a clean UUID, not a display name
+      let cleanId = selectedNodeId.replace(/^obj:/, '');
+      // If it doesn't look like a UUID, it might be a display name — skip pre-fill
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(cleanId)) {
+        newParams.nodeId = [cleanId];
+      }
+    }
+    if (selectedNodeName && 'nameA' in newParams) {
+      newParams.nameA = [selectedNodeName];
     }
     setQueryParams(newParams);
     // params always visible — no toggle needed
@@ -810,7 +801,7 @@ export default function TwinQueryPanel({
     // Update Monaco editor value
     const editor = editorRef.current;
     if (editor) {
-      editor.setValue(cypher);
+      editor.setValue(sql);
       editor.focus();
     }
   }, [selectedNodeId, selectedNodeName, closeTemplates]);
@@ -892,7 +883,11 @@ export default function TwinQueryPanel({
   // an Object identifier to know what to update.
   const isEditable = useMemo(() => {
     if (!result || result.rows.length === 0) return false;
-    return result.columns.includes('id');
+    // Editable only when results are individual object rows (have id + name, no aggregations)
+    const cols = result.columns;
+    const hasId = cols.includes('id');
+    const hasAggregation = cols.some(c => /count|sum|avg|degree|coverage|instances|links|link_count|usage_count|geo_count/i.test(c));
+    return hasId && !hasAggregation;
   }, [result]);
 
   // v11: System columns that cannot be edited inline
@@ -1032,13 +1027,13 @@ export default function TwinQueryPanel({
 
       {/* Header */}
       <div className={css.header}>
-        {/* Mode switch: Cypher ↔ AI */}
+        {/* Mode switch: SQL ↔ AI */}
         <div className={css.modeSwitch}>
           <button
             className={`${css.modeBtn} ${!aiMode ? css.modeBtnActive : ''}`}
             onClick={() => { if (aiMode) { setAiMode(false); setAiExplanation(null); setAiConfidence(null); } }}
           >
-            {renderIconByName('code', 12)} Cypher
+            {renderIconByName('code', 12)} SQL
           </button>
           <button
             className={`${css.modeBtn} ${aiMode ? css.modeBtnActive : ''}`}
@@ -1055,9 +1050,6 @@ export default function TwinQueryPanel({
           </button>
           <button className={`${css.tab} ${resultView === 'graph' ? css.tabActive : ''}`} onClick={() => setResultView('graph')}>
             {renderIconByName('graph', 10)} Graph
-          </button>
-          <button className={`${css.tab} ${resultView === 'plan' ? css.tabActive : ''}`} onClick={() => setResultView('plan')} title="EXPLAIN / PROFILE">
-            {renderIconByName('diagram-tree', 10)} Plan
           </button>
         </div>
 
@@ -1081,8 +1073,6 @@ export default function TwinQueryPanel({
             </>
           )}
 
-          <span className={css.shortcut}>⌘↵</span>
-
           <button
             className={`${css.runBtn} ${(isRunning || aiLoading) ? css.runBtnDisabled : ''}`}
             onClick={handleUnifiedRun}
@@ -1090,7 +1080,11 @@ export default function TwinQueryPanel({
           >
             {(isRunning || aiLoading) ? (
               <div className={css.spinner} />
-            ) : renderIconByName('play', 10, '#1e1e2e')}
+            ) : (
+              <svg width="10" height="12" viewBox="0 0 10 12" fill="#1e1e2e">
+                <path d="M0 0v12l10-6z" />
+              </svg>
+            )}
             {aiMode ? 'Generate' : 'Run'}
           </button>
 
@@ -1170,16 +1164,35 @@ export default function TwinQueryPanel({
           {/* Params panel — always visible when params exist */}
           {Object.keys(queryParams).length > 0 && (
             <div className={css.paramsPanel}>
-              {Object.entries(queryParams).map(([key, val]) => (
-                <div key={key} className={css.paramRow}>
+              {Object.entries(queryParams).map(([key, values]) => (
+                <div key={key} className={css.paramGroup}>
                   <span className={css.paramKey}>${key}</span>
-                  <input
-                    className={css.paramInput}
-                    value={val}
-                    onChange={e => setQueryParams(prev => ({ ...prev, [key]: e.target.value }))}
-                    placeholder={key === 'nodeId' ? (selectedNodeId || 'node ID...') : `value for $${key}`}
-                    spellCheck={false}
-                  />
+                  <div className={css.paramValues}>
+                    {values.map((val, i) => (
+                      <div key={i} className={css.paramValueRow}>
+                        <input
+                          className={css.paramInput}
+                          value={val}
+                          onChange={e => setQueryParams(prev => {
+                            const arr = [...(prev[key] || [''])];
+                            arr[i] = e.target.value;
+                            return { ...prev, [key]: arr };
+                          })}
+                          placeholder={key === 'nodeId' ? (selectedNodeId?.replace(/^obj:/, '') || `name or UUID ${i + 1}`) : `${key} ${values.length > 1 ? i + 1 : ''}`}
+                          spellCheck={false}
+                        />
+                        {values.length > 1 && (
+                          <button className={css.paramRemove} onClick={() => setQueryParams(prev => {
+                            const arr = (prev[key] || ['']).filter((_, j) => j !== i);
+                            return { ...prev, [key]: arr.length ? arr : [''] };
+                          })}>×</button>
+                        )}
+                      </div>
+                    ))}
+                    <button className={css.paramAdd} onClick={() => setQueryParams(prev => ({
+                      ...prev, [key]: [...(prev[key] || ['']), ''],
+                    }))}>+</button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1191,12 +1204,12 @@ export default function TwinQueryPanel({
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
                   <path d="M5 3l6 5-6 5" />
                 </svg>
-                Ask in natural language — e.g. "show me all clients connected to delayed orders"
+                Ask in natural language.
               </div>
             )}
             <Editor
-              theme={isDark ? 'twin-cypher-dark' : 'twin-cypher-light'}
-              defaultLanguage="cypher"
+              theme={isDark ? 'twin-sql-dark' : 'twin-sql-light'}
+              defaultLanguage="pgsql"
               value={query}
               onChange={(v) => setQuery(v || '')}
               onMount={handleEditorMount}
@@ -1232,65 +1245,13 @@ export default function TwinQueryPanel({
 
         {/* Results */}
         <div className={css.resultsPane}>
-          <div className={css.resultsHeader}>
-            <span className={css.resultsTitle}>
-              {resultView === 'plan' ? 'Execution Plan' : resultView === 'graph' ? 'Graph' : 'Results'}
-            </span>
-            {resultView === 'graph' && result?.graphData && (
-              <span className={css.stats}>
-                {result.graphData.nodes.length} nodes · {result.graphData.edges.length} edges
-              </span>
-            )}
-            {resultView === 'plan' && result?.planType && (
-              <span className={css.stats}>{result.planType.toUpperCase()}</span>
-            )}
-          </div>
           <div className={`${css.resultsBody} ${resultView === 'graph' ? css.resultsBodyGraph : css.resultsBodyTable}`}>
 
-            {/* ═══════════════════════════════════════════════════
-                PLAN VIEW — EXPLAIN/PROFILE execution plan tree
-                ═══════════════════════════════════════════════════ */}
-            {resultView === 'plan' && (
-              <>
-                {!result && !isRunning && (
-                  <div className={css.empty}>
-                    <svg className={css.emptyIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                      <path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2" />
-                      <rect x="9" y="3" width="6" height="4" rx="1" />
-                      <path d="M9 12h6M9 16h4" />
-                    </svg>
-                    <div className={css.emptyTitle}>Query execution plan</div>
-                    <div className={css.emptyDesc}>Prefix your query with EXPLAIN or PROFILE to see the plan</div>
-                  </div>
-                )}
-                {isRunning && (
-                  <div className={css.empty}>
-                    <div className={css.spinner} />
-                    <div style={{ color: '#6c7086', fontSize: 11 }}>Analyzing…</div>
-                  </div>
-                )}
-                {result?.error && (
-                  <div className={css.error}>
-                    {result.error}
-                    {lastNlQuestion && fixAttempts < 2 && (
-                      <button className={css.fixBtn} onClick={handleAiFix} disabled={aiLoading}>
-                        {aiLoading ? "Fixing..." : "Fix with AI"}
-                      </button>
-                    )}
-                  </div>
-                )}
-                {result?.plan && <PlanTree plan={result.plan} isProfile={result.planType === 'profile'} />}
-                {result && !result.error && !result.plan && (
-                  <div className={css.empty}>
-                    <div className={css.emptyTitle}>No plan data</div>
-                    <div className={css.emptyDesc}>
-                      Prefix your query with <code style={{ color: '#cba6f7', background: 'rgba(203,166,247,0.1)', padding: '1px 4px', borderRadius: 3 }}>EXPLAIN</code> or{' '}
-                      <code style={{ color: '#cba6f7', background: 'rgba(203,166,247,0.1)', padding: '1px 4px', borderRadius: 3 }}>PROFILE</code> to see the execution plan.
-                    </div>
-                  </div>
-                )}
-              </>
+            {/* EXPLAIN plan — shown inline when result has plan data */}
+            {result?.plan && (
+              <PlanTree plan={result.plan} isProfile={!!result.plan?.['Actual Rows'] || !!result.plan?.['Actual Total Time']} />
             )}
+
             {/* ═══════════════════════════════════════════════════
                 GRAPH VIEW — Mini NVL canvas in results pane
                 ═══════════════════════════════════════════════════ */}
@@ -1298,12 +1259,9 @@ export default function TwinQueryPanel({
               <>
                 {!result && !isRunning && (
                   <div className={css.empty}>
-                    <svg className={css.emptyIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                      <circle cx="6" cy="12" r="3" /><circle cx="18" cy="6" r="3" /><circle cx="18" cy="18" r="3" />
-                      <path d="M8.5 10.5L15.5 7.5M8.5 13.5L15.5 16.5" />
-                    </svg>
+                    <span className={css.emptyIcon}>{renderIconByName('graph', 28, '#45475a')}</span>
                     <div className={css.emptyTitle}>Graph results appear here</div>
-                    <div className={css.emptyDesc}>RETURN nodes and relationships to see them visualized</div>
+                    <div className={css.emptyDesc}>Switch to Table to write and run a query first</div>
                   </div>
                 )}
                 {isRunning && (
@@ -1322,27 +1280,33 @@ export default function TwinQueryPanel({
                     )}
                   </div>
                 )}
-                {result?.graphData && result.graphData.nodes.length > 0 && (
-                  <GraphResultCanvas
-                    graphData={result.graphData}
-                    isDark={isDark}
-                    onNodeSelect={onNodeSelect}
-                    onQueryFromNode={(nodeId, nodeName) => {
-                      const q = `MATCH (n {id: '${nodeId}'})-[r]-(neighbor)\nRETURN n, r, neighbor\nLIMIT 50`;
-                      setQuery(q);
-                      if (editorRef.current) {
-                        editorRef.current.setValue(q);
-                        editorRef.current.focus();
-                      }
-                    }}
-                  />
-                )}
-                {result && !result.error && (!result.graphData || result.graphData.nodes.length === 0) && (
-                  <div className={css.empty}>
-                    <div className={css.emptyTitle}>No graph data</div>
-                    <div className={css.emptyDesc}>This query returned tabular data only. Switch to Table view.</div>
-                  </div>
-                )}
+                {result && !result.error && (() => {
+                  if (!graphDataForCanvas) return (
+                    <div className={css.empty}>
+                      <div className={css.emptyTitle}>No data to visualize</div>
+                      <div className={css.emptyDesc}>Run a query to see results as graph nodes.</div>
+                    </div>
+                  );
+
+                  return (
+                    <GraphResultCanvas
+                      graphData={graphDataForCanvas}
+                      isDark={isDark}
+                      typeColorMap={typeColorMap}
+                      typeCamoMap={typeCamoMap}
+                      onNodeSelect={onNodeSelect}
+                      onQueryFromNode={(nodeId, nodeName) => {
+                        const rawId = nodeId.replace(/^obj:/, '');
+                        const q = `-- Neighbors of "${nodeName}"\nSELECT o.name AS source, o.id AS source_id,\n       lt.display_name AS link_type,\n       o2.name AS neighbor, o2.id AS target_id\nFROM object_links ol\nJOIN objects o ON ol.source_object_id = o.id\nJOIN objects o2 ON ol.target_object_id = o2.id\nLEFT JOIN link_types lt ON ol.link_type_id = lt.id\nWHERE ol.source_object_id = '${rawId}'\n   OR ol.target_object_id = '${rawId}'\nLIMIT 50`;
+                        setQuery(q);
+                        if (editorRef.current) {
+                          editorRef.current.setValue(q);
+                          editorRef.current.focus();
+                        }
+                      }}
+                    />
+                  );
+                })()}
               </>
             )}
 
@@ -1351,11 +1315,9 @@ export default function TwinQueryPanel({
               <>
                 {!result && !isRunning && (
                   <div className={css.empty}>
-                    <svg className={css.emptyIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                      <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
-                    </svg>
+                    <span className={css.emptyIcon}>{renderIconByName('th', 28, '#45475a')}</span>
                     <div className={css.emptyTitle}>Query your digital twin</div>
-                    <div className={css.emptyDesc}>Write Cypher and press ⌘+Enter</div>
+                    <div className={css.emptyDesc}>Write SQL and press Cmd+Enter</div>
                   </div>
                 )}
 
@@ -1383,174 +1345,6 @@ export default function TwinQueryPanel({
 
                 {result && !result.error && result.rows.length > 0 && (
                   <>
-                    {/* v10: Filter & Segment bar */}
-                    <div className={css.filterBar}>
-                      <div className={css.filterBarLeft}>
-                        {/* Add filter button */}
-                        <div className={css.filterDropdownWrap}>
-                          <button
-                            className={css.filterAddBtn}
-                            onClick={() => setFilterOpen(filterOpen === '__add__' ? null : '__add__')}
-                          >
-                            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                              <polygon points="1,2 15,2 9,9 9,14 7,14 7,9" />
-                            </svg>
-                            Filter
-                          </button>
-                          {filterOpen === '__add__' && (
-                            <div className={css.filterDropdown}>
-                              <div className={css.filterDropdownTitle}>Filter by column</div>
-                              {result.columns.map(col => (
-                                <button
-                                  key={col}
-                                  className={css.filterDropdownItem}
-                                  onClick={() => {
-                                    setColumnFilters(prev => ({ ...prev, [col]: { op: 'contains', value: '' } }));
-                                    setFilterOpen(col);
-                                  }}
-                                  disabled={col in columnFilters}
-                                >
-                                  {col}
-                                  {col in columnFilters && <span className={css.filterDropdownCheck}>✓</span>}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Active filter chips */}
-                        {Object.entries(columnFilters).map(([col, f]) => (
-                          <div key={col} className={css.filterChip}>
-                            <span className={css.filterChipCol}>{col}</span>
-                            <select
-                              className={css.filterChipOp}
-                              value={f.op}
-                              onChange={e => setColumnFilters(prev => ({
-                                ...prev, [col]: { ...prev[col], op: e.target.value as FilterOp },
-                              }))}
-                            >
-                              {Object.entries(FILTER_OP_LABELS).map(([op, label]) => (
-                                <option key={op} value={op}>{label}</option>
-                              ))}
-                            </select>
-                            {f.op !== 'isNull' && f.op !== 'notNull' && (
-                              <input
-                                className={css.filterChipInput}
-                                value={f.value}
-                                onChange={e => setColumnFilters(prev => ({
-                                  ...prev, [col]: { ...prev[col], value: e.target.value },
-                                }))}
-                                placeholder="value..."
-                                autoFocus
-                                spellCheck={false}
-                              />
-                            )}
-                            <button
-                              className={css.filterChipRemove}
-                              onClick={() => setColumnFilters(prev => {
-                                const next = { ...prev };
-                                delete next[col];
-                                return next;
-                              })}
-                            >×</button>
-                          </div>
-                        ))}
-
-                        {Object.keys(columnFilters).length > 1 && (
-                          <button className={css.filterClearAll} onClick={() => setColumnFilters({})}>
-                            Clear all
-                          </button>
-                        )}
-                      </div>
-
-                      <div className={css.filterBarRight}>
-                        {/* Segment-by dropdown */}
-                        <div className={css.filterDropdownWrap}>
-                          <button
-                            className={`${css.filterAddBtn} ${segmentBy ? css.filterAddBtnActive : ''}`}
-                            onClick={() => setFilterOpen(filterOpen === '__seg__' ? null : '__seg__')}
-                          >
-                            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                              <rect x="2" y="2" width="5" height="5" rx="1" />
-                              <rect x="9" y="2" width="5" height="5" rx="1" />
-                              <rect x="2" y="9" width="5" height="5" rx="1" />
-                              <rect x="9" y="9" width="5" height="5" rx="1" />
-                            </svg>
-                            {segmentBy ? `Segment: ${segmentBy}` : 'Segment'}
-                          </button>
-                          {filterOpen === '__seg__' && (
-                            <div className={`${css.filterDropdown} ${css.filterDropdownRight}`}>
-                              <div className={css.filterDropdownTitle}>Group by column</div>
-                              {segmentBy && (
-                                <button className={css.filterDropdownItem} onClick={() => { setSegmentBy(null); setFilterOpen(null); }}>
-                                  <span style={{ color: '#f38ba8' }}>Clear segmentation</span>
-                                </button>
-                              )}
-                              {result.columns.map(col => (
-                                <button
-                                  key={col}
-                                  className={css.filterDropdownItem}
-                                  onClick={() => { setSegmentBy(col); setFilterOpen(null); }}
-                                >
-                                  {col}
-                                  {segmentBy === col && <span className={css.filterDropdownCheck}>✓</span>}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Row count */}
-                        <span className={css.filterCount}>
-                          {Object.keys(columnFilters).length > 0
-                            ? `${filteredRows.length} / ${result.rows.length}`
-                            : `${result.rows.length}`} rows
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* v10: Segmentation summary */}
-                    {segmentData && segmentData.length > 0 && (
-                      <div className={css.segmentPanel}>
-                        <div className={css.segmentHeader}>
-                          <span className={css.segmentTitle}>
-                            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                              <rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" />
-                              <rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" />
-                            </svg>
-                            {segmentBy}
-                          </span>
-                          <span className={css.segmentCount}>{segmentData.length} segments</span>
-                        </div>
-                        <div className={css.segmentList}>
-                          {segmentData.map(([val, count]) => {
-                            const pct = Math.round((count / (Object.keys(columnFilters).length > 0 ? filteredRows.length : result.rows.length)) * 100);
-                            return (
-                              <button
-                                key={val}
-                                className={css.segmentItem}
-                                onClick={() => {
-                                  if (segmentBy) {
-                                    setColumnFilters(prev => ({
-                                      ...prev,
-                                      [segmentBy]: { op: val === '(null)' ? 'isNull' : 'eq', value: val === '(null)' ? '' : val },
-                                    }));
-                                  }
-                                }}
-                                title={`Click to filter by ${segmentBy} = ${val}`}
-                              >
-                                <span className={css.segmentVal}>{val}</span>
-                                <span className={css.segmentBar}>
-                                  <span className={css.segmentBarFill} style={{ width: `${pct}%` }} />
-                                </span>
-                                <span className={css.segmentNum}>{count}</span>
-                                <span className={css.segmentPct}>{pct}%</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
 
                     {/* v11: Bulk edit bar */}
                     {isEditable && selectedRows.size > 0 && (
@@ -1695,6 +1489,10 @@ export default function TwinQueryPanel({
                                     setEditingCell({ rowIdx: i, col });
                                     setEditValue(row[col] != null ? String(row[col]) : '');
                                   } : undefined}
+                                  onContextMenu={e => {
+                                    e.preventDefault();
+                                    setCellCtx({ x: e.clientX, y: e.clientY, rowIdx: i, col, row });
+                                  }}
                                 >
                                   {isSaving ? (
                                     <span className={css.cellSavingIndicator}>
@@ -1715,6 +1513,44 @@ export default function TwinQueryPanel({
                     {Object.keys(columnFilters).length > 0 && filteredRows.length === 0 && (
                       <div className={css.success}>No rows match the current filters.</div>
                     )}
+
+                    {/* ── Cell context menu (portal) ── */}
+                    {cellCtx && createPortal(
+                      <CellContextMenu
+                        x={cellCtx.x} y={cellCtx.y}
+                        cellValue={cellCtx.row[cellCtx.col]}
+                        row={cellCtx.row}
+                        col={cellCtx.col}
+                        hasId={!!cellCtx.row.id}
+                        isEditable={isColEditable(cellCtx.col)}
+                        onCopyCell={() => {
+                          const val = cellCtx.row[cellCtx.col];
+                          navigator.clipboard.writeText(val == null ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val));
+                        }}
+                        onCopyRow={() => navigator.clipboard.writeText(JSON.stringify(cellCtx.row, null, 2))}
+                        onFilter={() => {
+                          const val = cellCtx.row[cellCtx.col];
+                          setColumnFilters(prev => ({ ...prev, [cellCtx.col]: { op: 'eq' as FilterOp, value: val == null ? '' : String(val) } }));
+                        }}
+                        onInspect={() => {
+                          const id = cellCtx.row.id;
+                          if (id) onNodeSelect?.(String(id));
+                        }}
+                        onFindNeighbors={() => {
+                          const id = String(cellCtx.row.id || '').replace(/^obj:/, '');
+                          const name = cellCtx.row.name || cellCtx.row.source || id.slice(0, 12);
+                          const q = `-- Neighbors of "${name}"\nSELECT o.name AS source, o.id AS source_id,\n       lt.display_name AS link_type,\n       o2.name AS neighbor, o2.id AS target_id\nFROM object_links ol\nJOIN objects o ON ol.source_object_id = o.id\nJOIN objects o2 ON ol.target_object_id = o2.id\nLEFT JOIN link_types lt ON ol.link_type_id = lt.id\nWHERE ol.user_id = $userId\n  AND (ol.source_object_id = '${id}'\n       OR ol.target_object_id = '${id}')\nLIMIT 50`;
+                          setQuery(q);
+                          editorRef.current?.setValue(q);
+                        }}
+                        onEditCell={() => {
+                          setEditingCell({ rowIdx: cellCtx.rowIdx, col: cellCtx.col });
+                          setEditValue(cellCtx.row[cellCtx.col] != null ? String(cellCtx.row[cellCtx.col]) : '');
+                        }}
+                        onClose={() => setCellCtx(null)}
+                      />,
+                      document.body,
+                    )}
                   </>
                 )}
               </>
@@ -1725,10 +1561,12 @@ export default function TwinQueryPanel({
       {/* Cross-Type Join Builder overlay */}
       {showJoinBuilder && (
         <CrossTypeJoinBuilder
-          onGenerate={(cypher, params) => {
-            setQuery(cypher);
-            editorRef.current?.setValue(cypher);
-            setQueryParams(params);
+          onGenerate={(sql, params) => {
+            setQuery(sql);
+            editorRef.current?.setValue(sql);
+            const arrParams: Record<string, string[]> = {};
+            for (const [k, v] of Object.entries(params)) arrParams[k] = [v];
+            setQueryParams(arrParams);
             setShowJoinBuilder(false);
             editorRef.current?.focus();
           }}
@@ -1747,25 +1585,139 @@ export default function TwinQueryPanel({
 // Scroll-wheel zoom. Right-click context menu for explore/dismiss.
 // ══════════════════════════════════════════════════════════════════
 
-function GraphResultCanvas({ graphData, isDark, onNodeSelect, onQueryFromNode }: {
-  graphData: NonNullable<CypherResult['graphData']>;
+// ══════════════════════════════════════════════════════════════════
+// CELL CONTEXT MENU — Right-click menu for table cells
+// ══════════════════════════════════════════════════════════════════
+
+function CellContextMenu({ x, y, cellValue, row, col, hasId, isEditable, onCopyCell, onCopyRow, onFilter, onInspect, onFindNeighbors, onEditCell, onClose }: {
+  x: number; y: number;
+  cellValue: any; row: Record<string, any>; col: string;
+  hasId: boolean; isEditable: boolean;
+  onCopyCell: () => void; onCopyRow: () => void;
+  onFilter: () => void;
+  onInspect: () => void; onFindNeighbors: () => void;
+  onEditCell: () => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
+    const handleKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('mousedown', handleClick);
+    document.addEventListener('keydown', handleKey);
+    return () => { document.removeEventListener('mousedown', handleClick); document.removeEventListener('keydown', handleKey); };
+  }, [onClose]);
+
+  const itemCount = 2 + 1 + (hasId ? 2 : 0) + (isEditable ? 1 : 0);
+  const menuHeight = itemCount * 32 + 32;
+  const flipUp = y + menuHeight > window.innerHeight - 8;
+
+  const style: React.CSSProperties = {
+    position: 'fixed',
+    left: Math.min(x, window.innerWidth - 220),
+    top: flipUp ? undefined : y,
+    bottom: flipUp ? window.innerHeight - y : undefined,
+    zIndex: 10002,
+    minWidth: 200,
+    padding: 4,
+    background: '#1a1a22',
+    border: '1px solid rgba(255,255,255,0.08)',
+    borderRadius: 8,
+    boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
+    display: 'flex',
+    flexDirection: 'column' as const,
+  };
+
+  const itemStyle: React.CSSProperties = {
+    display: 'flex', alignItems: 'center', gap: 8,
+    padding: '6px 10px', border: 'none', background: 'none',
+    borderRadius: 4, fontSize: 12, fontWeight: 500,
+    color: '#cdd6f4', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left' as const,
+  };
+
+  const sepStyle: React.CSSProperties = { height: 1, margin: '3px 8px', background: 'rgba(255,255,255,0.06)' };
+
+  return (
+    <div ref={ref} style={style}>
+      <button style={itemStyle} onMouseOver={e => (e.currentTarget.style.background = 'rgba(137,180,250,0.08)')} onMouseOut={e => (e.currentTarget.style.background = 'none')} onClick={() => { onCopyCell(); onClose(); }}>
+        {renderIconByName('duplicate', 13, '#8b8b9e')} Copy cell
+      </button>
+      <button style={itemStyle} onMouseOver={e => (e.currentTarget.style.background = 'rgba(137,180,250,0.08)')} onMouseOut={e => (e.currentTarget.style.background = 'none')} onClick={() => { onCopyRow(); onClose(); }}>
+        {renderIconByName('clipboard', 13, '#8b8b9e')} Copy row as JSON
+      </button>
+      <div style={sepStyle} />
+      <button style={itemStyle} onMouseOver={e => (e.currentTarget.style.background = 'rgba(137,180,250,0.08)')} onMouseOut={e => (e.currentTarget.style.background = 'none')} onClick={() => { onFilter(); onClose(); }}>
+        {renderIconByName('filter', 13, '#8b8b9e')} Filter: {col} = {cellValue != null ? String(cellValue).slice(0, 20) : 'NULL'}
+      </button>
+      {hasId && (
+        <>
+          <div style={sepStyle} />
+          <button style={itemStyle} onMouseOver={e => (e.currentTarget.style.background = 'rgba(137,180,250,0.08)')} onMouseOut={e => (e.currentTarget.style.background = 'none')} onClick={() => { onInspect(); onClose(); }}>
+            {renderIconByName('info-sign', 13, '#8b8b9e')} Inspect in Twin
+          </button>
+          <button style={itemStyle} onMouseOver={e => (e.currentTarget.style.background = 'rgba(137,180,250,0.08)')} onMouseOut={e => (e.currentTarget.style.background = 'none')} onClick={() => { onFindNeighbors(); onClose(); }}>
+            {renderIconByName('search-around', 13, '#8b8b9e')} Find neighbors
+          </button>
+        </>
+      )}
+      {isEditable && (
+        <>
+          <div style={sepStyle} />
+          <button style={itemStyle} onMouseOver={e => (e.currentTarget.style.background = 'rgba(137,180,250,0.08)')} onMouseOut={e => (e.currentTarget.style.background = 'none')} onClick={() => { onEditCell(); onClose(); }}>
+            {renderIconByName('edit', 13, '#8b8b9e')} Edit cell
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════════════════════════
+// GRAPH RESULT CANVAS — Mini NVL canvas in results pane
+// ══════════════════════════════════════════════════════════════════
+
+function GraphResultCanvas({ graphData, isDark, typeColorMap, typeCamoMap, onNodeSelect, onQueryFromNode }: {
+  graphData: NonNullable<QueryResult['graphData']>;
   isDark: boolean;
+  typeColorMap?: Map<string, string>;
+  typeCamoMap?: Map<string, string>;
   onNodeSelect?: (nodeId: string | null) => void;
   onQueryFromNode: (nodeId: string, nodeName: string) => void;
 }) {
   const nvlRef = useRef<NVLClass>(null);
   const [ctxMenu, setCtxMenu] = useState<{ nodeId: string; x: number; y: number } | null>(null);
 
-  // ── Convert graphData to NVL format ──
+  // ── Convert graphData to NVL format (resolve real ObjectType colors) ──
   const nvlNodes = useMemo<NvlNode[]>(() =>
-    graphData.nodes.map(n => ({
-      id: n.id,
-      caption: n.properties.name || n.properties.displayName || n.label,
-      color: labelColor(n.label),
-      size: n.label === 'ObjectType' ? 35 : 25,
-      pinned: false,
-    })),
-  [graphData.nodes]);
+    graphData.nodes.map(n => {
+      // Resolve color: API-enriched color → typeColorMap by object_type_id → typeColorMap by node id → fallback
+      const otId = n.properties?.object_type_id || n.properties?.objectTypeId;
+      const caption = n.displayName || n.properties?.name || n.label;
+      const rawColor = n.properties?.color
+        || (otId && typeColorMap?.get(otId))
+        || typeColorMap?.get(n.id)
+        || typeColorMap?.get(caption.toLowerCase())
+        || typeColorMap?.get(n.label.toLowerCase())
+        || labelColor(n.label);
+      const color = resolveColor(rawColor);
+      // Camo overlay: lookup by object_type_id, node id, or name
+      const camoKey = n.properties?.colorPattern
+        || (otId && typeCamoMap?.get(otId))
+        || typeCamoMap?.get(n.id)
+        || typeCamoMap?.get(caption.toLowerCase())
+        || typeCamoMap?.get(n.label.toLowerCase());
+      const camoHtml = camoKey ? createCamoHtmlOverlay(camoKey, caption) : undefined;
+      return {
+        id: n.id,
+        caption,
+        color,
+        size: 30,
+        pinned: false,
+        ...(camoHtml ? { html: camoHtml } : {}),
+      };
+    }),
+  [graphData.nodes, typeColorMap, typeCamoMap]);
 
   const nvlRels = useMemo<NvlRelationship[]>(() =>
     graphData.edges.map(e => ({
@@ -1774,7 +1726,7 @@ function GraphResultCanvas({ graphData, isDark, onNodeSelect, onQueryFromNode }:
       to: e.to,
       color: isDark ? 'rgba(160,170,185,0.35)' : 'rgba(100,110,125,0.3)',
       width: 1.2,
-      caption: e.type === 'LINKED_TO' ? ((e as any).properties?.linkTypeName || '') : e.type,
+      caption: e.caption || '',
     })),
   [graphData.edges, isDark]);
 
@@ -1801,7 +1753,6 @@ function GraphResultCanvas({ graphData, isDark, onNodeSelect, onQueryFromNode }:
 
   const mouseCallbacks = useMemo<MouseEventCallbacks>(() => ({
     onNodeClick: (n: NvlNode) => {
-      // Select in the MAIN Twin DetailPanel
       onNodeSelect?.(n.id);
       setCtxMenu(null);
     },
@@ -1815,6 +1766,7 @@ function GraphResultCanvas({ graphData, isDark, onNodeSelect, onQueryFromNode }:
     },
     onNodeRightClick: (n: NvlNode, _: any, e: MouseEvent) => {
       e.preventDefault();
+      e.stopPropagation();
       setCtxMenu({ nodeId: n.id, x: e.clientX, y: e.clientY });
     },
     onCanvasRightClick: () => setCtxMenu(null),
@@ -1836,7 +1788,13 @@ onMultiSelect: true,
   }, [ctxMenu]);
 
   // ── Context menu data ──
-  const ctxNode = ctxMenu ? graphData.nodes.find(n => n.id === ctxMenu.nodeId) : null;
+  const ctxNode = useMemo(() => {
+    if (!ctxMenu) return null;
+    // Try exact match first, then partial match (NVL may use internal element IDs)
+    return graphData.nodes.find(n => n.id === ctxMenu.nodeId)
+      || graphData.nodes.find(n => ctxMenu.nodeId.includes(n.id) || n.id.includes(ctxMenu.nodeId))
+      || { id: ctxMenu.nodeId, label: 'Node', displayName: ctxMenu.nodeId, properties: { name: ctxMenu.nodeId } };
+  }, [ctxMenu, graphData.nodes]);
   const ctxNodeEdges = ctxMenu
     ? graphData.edges.filter(e => e.from === ctxMenu.nodeId || e.to === ctxMenu.nodeId)
     : [];
@@ -1862,7 +1820,7 @@ onMultiSelect: true,
   }, [graphData.edges]);
 
   return (
-    <div className={css.graphCanvas}>
+    <div className={css.graphCanvas} onContextMenu={e => e.preventDefault()}>
       {/* NVL mini canvas */}
       <div className={css.graphCanvasInner}>
         <InteractiveNvlWrapper
@@ -1883,7 +1841,7 @@ onMultiSelect: true,
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
           onMouseDown={e => e.stopPropagation()}
         >
-          {/* Inspect in main panel */}
+          {/* Inspect properties */}
           <button className={css.ctxMenuItem} onClick={() => {
             onNodeSelect?.(ctxMenu.nodeId);
             setCtxMenu(null);
@@ -1957,7 +1915,7 @@ onMultiSelect: true,
                 return (
                   <div key={i} className={css.ctxMenuRel}>
                     <span style={{ color: '#6c7086' }}>{isOut ? '→' : '←'}</span>
-                    <span className={css.ctxMenuRelType}>{e.type === 'LINKED_TO' ? ((e as any).properties?.linkTypeName || 'LINKED_TO') : e.type}</span>
+                    <span className={css.ctxMenuRelType}>{e.caption || 'LINKED_TO'}</span>
                     <span className={css.ctxMenuRelTarget}>{other?.properties.name || otherId.slice(0, 8)}</span>
                   </div>
                 );
@@ -2006,19 +1964,43 @@ onMultiSelect: true,
 // ══════════════════════════════════════════════════════════════════
 // PLAN TREE — v3: EXPLAIN / PROFILE execution plan visualization
 //
-// Renders the Neo4j query plan as a collapsible tree with operator
+// Renders the PostgreSQL query plan as a collapsible tree with operator
 // types, estimated/actual rows, and db hits (for PROFILE).
 // ══════════════════════════════════════════════════════════════════
 
 function PlanTree({ plan, isProfile }: { plan: PlanNode; isProfile: boolean }) {
+  // Normalize PG EXPLAIN JSON into our PlanNode shape
+  const normalized = useMemo(() => normalizePgPlan(plan), [plan]);
   return (
     <div style={{ padding: '8px 12px', overflow: 'auto', height: '100%', fontFamily: "'SF Mono', 'Fira Code', monospace", fontSize: 11 }}>
       <div style={{ marginBottom: 8, color: '#6c7086', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-        {isProfile ? 'Profile' : 'Explain'} Plan
+        {isProfile ? 'EXPLAIN ANALYZE' : 'EXPLAIN'} Plan
       </div>
-      <PlanNodeRow node={plan} depth={0} isProfile={isProfile} />
+      <PlanNodeRow node={normalized} depth={0} isProfile={isProfile} />
     </div>
   );
+}
+
+/** Normalize PostgreSQL EXPLAIN (FORMAT JSON) plan node into a flat shape */
+function normalizePgPlan(raw: any): PlanNode {
+  if (!raw) return { operatorType: 'Unknown', rows: null, estRows: null, children: [] } as any;
+  const nodeType = raw['Node Type'] || raw.operatorType || 'Unknown';
+  const relation = raw['Relation Name'] || raw['Index Name'] || '';
+  const label = relation ? `${nodeType} on ${relation}` : nodeType;
+  return {
+    operatorType: label,
+    rows: raw['Actual Rows'] ?? raw.rows ?? null,
+    estRows: raw['Plan Rows'] ?? raw.estRows ?? null,
+    children: (raw.Plans || raw.children || []).map(normalizePgPlan),
+    // Extra PG fields for display
+    'Total Cost': raw['Total Cost'],
+    'Startup Cost': raw['Startup Cost'],
+    'Actual Total Time': raw['Actual Total Time'],
+    'Filter': raw['Filter'],
+    'Join Type': raw['Join Type'],
+    'Hash Cond': raw['Hash Cond'],
+    'Index Cond': raw['Index Cond'],
+  } as PlanNode;
 }
 
 function PlanNodeRow({ node, depth, isProfile }: { node: PlanNode; depth: number; isProfile: boolean }) {
@@ -2026,14 +2008,20 @@ function PlanNodeRow({ node, depth, isProfile }: { node: PlanNode; depth: number
   const hasChildren = node.children && node.children.length > 0;
   const indent = depth * 20;
 
-  // Color-code operators
-  const opColor = node.operatorType.includes('Scan') ? '#f38ba8'
-    : node.operatorType.includes('Seek') || node.operatorType.includes('Index') ? '#a6e3a1'
-    : node.operatorType.includes('Filter') ? '#f9e2af'
-    : node.operatorType.includes('Expand') ? '#89b4fa'
-    : node.operatorType.includes('Join') ? '#cba6f7'
-    : node.operatorType.includes('Projection') ? '#94e2d5'
+  // Color-code PostgreSQL operators
+  const op = node.operatorType;
+  const opColor = op.includes('Seq Scan') ? '#f38ba8'
+    : op.includes('Index') ? '#a6e3a1'
+    : op.includes('Bitmap') ? '#89dceb'
+    : op.includes('Filter') ? '#f9e2af'
+    : op.includes('Hash Join') || op.includes('Merge Join') || op.includes('Nested Loop') ? '#cba6f7'
+    : op.includes('Sort') ? '#89b4fa'
+    : op.includes('Aggregate') || op.includes('Group') ? '#94e2d5'
+    : op.includes('Append') || op.includes('Union') ? '#fab387'
     : '#cdd6f4';
+
+  const totalCost = node['Total Cost'] as number | undefined;
+  const actualTime = node['Actual Total Time'] as number | undefined;
 
   return (
     <div>
@@ -2048,49 +2036,43 @@ function PlanNodeRow({ node, depth, isProfile }: { node: PlanNode; depth: number
         onMouseOver={e => (e.currentTarget.style.background = 'rgba(255,255,255,0.03)')}
         onMouseOut={e => (e.currentTarget.style.background = 'transparent')}
       >
-        {/* Collapse indicator */}
         <span style={{ width: 12, textAlign: 'center', color: '#45475a', fontSize: 9, flexShrink: 0 }}>
           {hasChildren ? (collapsed ? '▶' : '▼') : '·'}
         </span>
 
-        {/* Operator name */}
-        <span style={{ color: opColor, fontWeight: 600, minWidth: 120 }}>
+        <span style={{ color: opColor, fontWeight: 600, minWidth: 140 }}>
           {node.operatorType}
         </span>
 
         {/* Estimated rows */}
         {node.estRows != null && (
           <span style={{ color: '#6c7086', fontSize: 10 }}>
-            est: {typeof node.estRows === 'number' ? Math.round(node.estRows).toLocaleString() : node.estRows}
+            est: {Math.round(node.estRows as number).toLocaleString()}
           </span>
         )}
 
-        {/* Actual rows (PROFILE only) */}
+        {/* Actual rows (EXPLAIN ANALYZE) */}
         {isProfile && node.rows != null && (
           <span style={{ color: '#a6e3a1', fontSize: 10 }}>
-            rows: {typeof node.rows === 'number' ? node.rows.toLocaleString() : node.rows}
+            rows: {(node.rows as number).toLocaleString()}
           </span>
         )}
 
-        {/* DB hits (PROFILE only) */}
-        {isProfile && node.dbHits != null && (
-          <span style={{
-            color: (node.dbHits as number) > 10000 ? '#f38ba8' : (node.dbHits as number) > 1000 ? '#f9e2af' : '#6c7086',
-            fontSize: 10,
-          }}>
-            hits: {typeof node.dbHits === 'number' ? node.dbHits.toLocaleString() : node.dbHits}
+        {/* Cost */}
+        {totalCost != null && (
+          <span style={{ color: totalCost > 1000 ? '#f38ba8' : totalCost > 100 ? '#f9e2af' : '#6c7086', fontSize: 10 }}>
+            cost: {totalCost.toFixed(1)}
           </span>
         )}
 
-        {/* Identifiers */}
-        {node.identifiers.length > 0 && (
-          <span style={{ color: '#45475a', fontSize: 10, marginLeft: 'auto' }}>
-            {node.identifiers.join(', ')}
+        {/* Actual time (EXPLAIN ANALYZE) */}
+        {isProfile && actualTime != null && (
+          <span style={{ color: actualTime > 100 ? '#f38ba8' : actualTime > 10 ? '#f9e2af' : '#6c7086', fontSize: 10, marginLeft: 'auto' }}>
+            {actualTime.toFixed(2)}ms
           </span>
         )}
       </div>
 
-      {/* Children */}
       {hasChildren && !collapsed && node.children.map((child, i) => (
         <PlanNodeRow key={i} node={child} depth={depth + 1} isProfile={isProfile} />
       ))}

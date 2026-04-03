@@ -1,5 +1,5 @@
 // components/workspace/tabs/twin/TwinDetailPanel.tsx
-// Shared detail panel for inspecting Neo4j nodes.
+// Shared detail panel for inspecting twin graph nodes.
 // Used by TwinTab (main graph) and TwinNodeBrowser (preview).
 'use client';
 
@@ -12,11 +12,12 @@ import styles from './twin.module.css';
 interface DetailPanelProps {
   nodeId: string | null;
   dataMap: Map<string, TwinGraphNode>;
+  edgeDataMap?: Map<string, TwinGraphEdge>;
   onClose: () => void;
   labelStyles?: Map<string, NodeLabelStyle>;
 }
 
-export default function TwinDetailPanel({ nodeId, dataMap, onClose, labelStyles }: DetailPanelProps) {
+export default function TwinDetailPanel({ nodeId, dataMap, edgeDataMap, onClose, labelStyles }: DetailPanelProps) {
   const [neoProps, setNeoProps] = useState<Record<string, any> | null>(null);
   const [neoRels, setNeoRels] = useState<{ direction: string; type: string; displayName: string; targetName: string; color: string }[]>([]);
   const [open, setOpen] = useState<Record<string, boolean>>({ identity: true, properties: true, linkTypes: true, relationships: true, system: false });
@@ -24,85 +25,44 @@ export default function TwinDetailPanel({ nodeId, dataMap, onClose, labelStyles 
 
   useEffect(() => {
     if (!nodeId) { setNeoProps(null); setNeoRels([]); return; }
-    let cancelled = false;
-    (async () => {
-      try {
-        // Detect ID format: Neo4j elementId (e.g. "4:abc:123") vs custom (UUID, obj:UUID)
-        const isElementId = /^\d+:[0-9a-f-]+:\d+$/.test(nodeId);
-        const rawId = nodeId.startsWith('obj:') ? nodeId.slice(4) : nodeId;
 
-        // Build WHERE clause that works for both ID formats.
-        // Always reference $userId to prevent the endpoint from auto-injecting
-        // a userId filter on all node variables (which breaks cross-label matches).
-        const whereClause = isElementId
-          ? `elementId(n) = $eid AND ($userId IS NOT NULL)`
-          : `n.id = $nid AND (n.userId = $userId OR n.id = $userId)`;
-        const params: Record<string, any> = isElementId
-          ? { eid: nodeId }
-          : { nid: rawId };
-
-        // Fetch node properties
-        const propRes = await fetch('/api/model/twin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'cypher-query',
-            query: `MATCH (n) WHERE ${whereClause} RETURN n`,
-            params,
-          }),
-        });
-        if (cancelled) return;
-        if (propRes.ok) {
-          const propData = await propRes.json();
-          const graphNodes = propData.graphData?.nodes || [];
-          if (graphNodes.length > 0) {
-            const props = { ...graphNodes[0].properties };
-            delete props.userId;
-            if (props.propertiesJson && typeof props.propertiesJson === 'string') {
-              try { Object.assign(props, JSON.parse(props.propertiesJson)); } catch {}
-              delete props.propertiesJson;
-            }
-            setNeoProps(props);
-          }
-        }
-        // Fetch relationships with displayName for real labels
-        const relRes = await fetch('/api/model/twin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'cypher-query',
-            query: `MATCH (n)-[r]-(other)
-                    WHERE ${whereClause}
-                    RETURN type(r) AS relType,
-                           CASE WHEN r.displayName IS NOT NULL AND r.displayName <> ''
-                                THEN r.displayName
-                                WHEN r.name IS NOT NULL AND r.name <> ''
-                                THEN r.name
-                                WHEN r.linkTypeName IS NOT NULL AND r.linkTypeName <> ''
-                                THEN r.linkTypeName
-                                ELSE type(r) END AS displayName,
-                           CASE WHEN startNode(r) = n THEN '\u2192' ELSE '\u2190' END AS direction,
-                           coalesce(other.name, labels(other)[0]) AS targetName`,
-            params,
-          }),
-        });
-        if (cancelled) return;
-        if (relRes.ok) {
-          const relData = await relRes.json();
-          setNeoRels((relData.rows || []).map((r: any) => ({
-            direction: r.direction || '\u2192',
-            type: r.relType || 'UNKNOWN',
-            displayName: r.displayName || r.relType || 'UNKNOWN',
-            targetName: r.targetName || '?',
-            color: getRelColor(r.relType || ''),
-          })));
-        }
-      } catch {
-        if (!cancelled) { setNeoProps(null); setNeoRels([]); }
+    // Read properties directly from the already-downloaded dataMap (no API call needed)
+    const node = dataMap.get(nodeId);
+    if (node) {
+      const props = { ...node.properties };
+      delete props.userId;
+      delete props.syncGen;
+      delete props.lastSyncAt;
+      if (props.propertiesJson && typeof props.propertiesJson === 'string') {
+        try { Object.assign(props, JSON.parse(props.propertiesJson)); } catch {}
+        delete props.propertiesJson;
       }
-    })();
-    return () => { cancelled = true; };
-  }, [nodeId]);
+      setNeoProps(props);
+    } else {
+      setNeoProps(null);
+    }
+
+    // Build relationships from edges connected to this node
+    if (edgeDataMap && edgeDataMap.size > 0) {
+      const rels: typeof neoRels = [];
+      for (const edge of edgeDataMap.values()) {
+        if (edge.sourceId !== nodeId && edge.targetId !== nodeId) continue;
+        const isOutgoing = edge.sourceId === nodeId;
+        const otherId = isOutgoing ? edge.targetId : edge.sourceId;
+        const otherNode = dataMap.get(otherId);
+        rels.push({
+          direction: isOutgoing ? '→' : '←',
+          type: edge.relType,
+          displayName: edge.properties?.displayName || edge.properties?.linkTypeName || edge.relType,
+          targetName: otherNode?.displayName || otherId,
+          color: getRelColor(edge.relType),
+        });
+      }
+      setNeoRels(rels);
+    } else {
+      setNeoRels([]);
+    }
+  }, [nodeId, dataMap, edgeDataMap]);
 
   if (!nodeId) return null;
   const raw = dataMap.get(nodeId); if (!raw) return null;

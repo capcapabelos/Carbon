@@ -1,5 +1,5 @@
 // components/workspace/tabs/twin/TwinNodeBrowser.tsx
-// Full-screen modal — Left: ontology catalog from Neo4j, Right: NVL graph preview
+// Full-screen modal — Left: ontology catalog, Right: NVL graph preview
 'use client';
 
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
@@ -57,18 +57,21 @@ interface Props {
 }
 
 // ═══════════════════════════════════════════════════
-// NEO4J QUERY HELPER
+// SUPABASE-NATIVE HELPERS (v12.0 — no Neo4j)
 // ═══════════════════════════════════════════════════
 
-async function cypherQuery(query: string, params?: Record<string, any>): Promise<any[]> {
-  const res = await fetch('/api/model/twin', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'cypher-query', query, params }),
-  });
+async function fetchObjectTypes(userId: string): Promise<any[]> {
+  const res = await fetch(`/api/model?userId=${userId}`);
   if (!res.ok) return [];
   const data = await res.json();
-  return data.records || data.rows || [];
+  return data.objectTypes || [];
+}
+
+async function fetchLinkTypes(userId: string): Promise<any[]> {
+  const res = await fetch(`/api/model?userId=${userId}&scope=all_link_types`);
+  if (!res.ok) return [];
+  const data = await res.json();
+  return data.linkTypes || [];
 }
 
 // ═══════════════════════════════════════════════════
@@ -99,110 +102,76 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
   const [otIdToEid, setOtIdToEid] = useState<Map<string, string>>(new Map());
   const [relIdToEid, setRelIdToEid] = useState<Map<string, string>>(new Map());
 
-  // Load catalog from Neo4j
+  // Load catalog from Supabase (native — no Neo4j)
   useEffect(() => {
     (async () => {
       try {
-        const [otRecords, relRecords] = await Promise.all([
-          cypherQuery(`
-            MATCH (ot:ObjectType {userId: $userId})
-            RETURN ot.id AS id, ot.name AS name, ot.pluralName AS pluralName,
-                   ot.icon AS icon, ot.color AS color, ot.description AS description,
-                   ot.totalObjects AS totalObjects, ot.propertyCount AS propertyCount
-            ORDER BY ot.name
-          `, { userId }),
-          cypherQuery(`
-            MATCH (a:ObjectType {userId: $userId})-[r:RELATES_TO]->(b:ObjectType {userId: $userId})
-            RETURN r.id AS id, r.name AS name, r.displayName AS displayName,
-                   a.id AS sourceTypeId, b.id AS targetTypeId, r.cardinality AS cardinality
-            ORDER BY r.name
-          `, { userId }),
+        const [otRecords, ltRecords] = await Promise.all([
+          fetchObjectTypes(userId),
+          fetchLinkTypes(userId),
         ]);
 
         setObjectTypes(otRecords.map((r: any) => ({
-          id: r.id || '', name: r.name || 'Unknown', pluralName: r.pluralName || '',
+          id: r.id || '', name: r.name || 'Unknown', pluralName: r.plural_name || '',
           icon: r.icon || 'cube', color: resolveColor(r.color || '#2d72d2'), description: r.description || '',
-          totalObjects: parseInt(r.totalObjects, 10) || 0, propertyCount: parseInt(r.propertyCount, 10) || 0,
+          totalObjects: r.object_count || 0, propertyCount: r.property_count || 0,
         })));
 
-        setRelationships(relRecords.map((r: any) => ({
-          id: r.id || '', name: r.name || '', displayName: r.displayName || r.name || '',
-          sourceTypeId: r.sourceTypeId || '', targetTypeId: r.targetTypeId || '', cardinality: r.cardinality || '',
+        setRelationships(ltRecords.map((r: any) => ({
+          id: r.id || '', name: r.name || '', displayName: r.display_name || r.name || '',
+          sourceTypeId: r.source_type_id || '', targetTypeId: r.target_type_id || '', cardinality: r.cardinality || '',
         })));
       } catch (err) {
-        console.error('[TwinNodeBrowser] Neo4j load error:', err);
+        console.error('[TwinNodeBrowser] Load error:', err);
       } finally {
         setLoading(false);
       }
     })();
   }, [userId]);
 
-  // Load full twin graph for NVL preview
+  // Load twin graph for NVL preview (native Supabase via twin-graph)
   useEffect(() => {
     (async () => {
       try {
-        // Schema-level only: ObjectTypes + User + OWNS + RELATES_TO
-        const [nodeRecords, edgeRecords] = await Promise.all([
-          cypherQuery(`
-            MATCH (ot:ObjectType {userId: $userId})
-            WITH collect(ot) AS types
-            OPTIONAL MATCH (u:User {id: $userId})
-            WITH types, collect(u) AS users
-            UNWIND (types + users) AS n
-            RETURN elementId(n) AS eid, n.id AS id, n.name AS name,
-                   labels(n)[0] AS label, n.icon AS icon, n.color AS color,
-                   n.totalObjects AS totalObjects
-          `),
-          cypherQuery(`
-            MATCH (u:User {id: $userId})-[r:OWNS]->(ot:ObjectType {userId: $userId})
-            RETURN elementId(r) AS eid, elementId(u) AS fromEid, elementId(ot) AS toEid,
-                   type(r) AS relType, r.displayName AS displayName
-            UNION
-            MATCH (a:ObjectType {userId: $userId})-[r:RELATES_TO]->(b:ObjectType {userId: $userId})
-            RETURN elementId(r) AS eid, elementId(a) AS fromEid, elementId(b) AS toEid,
-                   type(r) AS relType, r.displayName AS displayName
-          `),
-        ]);
+        // Use the native twin-graph download (schema-level only, no instances)
+        const res = await fetch('/api/model/twin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'twin-graph', includeInstances: false }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
 
-        const nodes: NvlNode[] = nodeRecords.map((r: any) => ({
-          id: r.eid,
-          caption: r.name || r.label,
-          color: resolveColor(r.color) || getDefaultLabelColor(r.label),
-          size: r.label === 'ObjectType' ? 40 : 30,
+        const nodes: NvlNode[] = (d.nodes || []).map((n: any) => ({
+          id: n.nodeId,
+          caption: n.displayName || n.label,
+          color: resolveColor(n.properties?.color) || getDefaultLabelColor(n.label),
+          size: 30,
           pinned: false,
         }));
 
-        const rels: NvlRelationship[] = edgeRecords.map((r: any) => ({
-          id: r.eid,
-          from: r.fromEid,
-          to: r.toEid,
-          caption: r.displayName || r.relType,
-          color: getRelColor(r.relType),
-          width: r.relType === 'RELATES_TO' ? 1.5 : 0.8,
+        const rels: NvlRelationship[] = (d.edges || []).map((e: any) => ({
+          id: e.edgeId,
+          from: e.sourceId,
+          to: e.targetId,
+          color: getRelColor(e.relType),
+          width: 1,
         }));
 
-        // Build dataMap + ID mappings — allProps contains every property from Neo4j
+        // Build dataMap + ID mappings from downloaded graph
         const dm = new Map<string, TwinGraphNode>();
         const idMap = new Map<string, string>();
-        for (const r of nodeRecords) {
-          dm.set(r.eid, {
-            nodeId: r.eid, label: r.label, labels: [r.label],
-            displayName: r.name || r.label,
-            properties: { id: r.id, icon: r.icon, color: resolveColor(r.color) || r.color, totalObjects: r.totalObjects },
-          });
-          if (r.id) idMap.set(r.id, r.eid);
+        for (const n of (d.nodes || [])) {
+          dm.set(n.nodeId, n);
+          if (n.properties?.id) idMap.set(n.properties.id, n.nodeId);
         }
         setDataMap(dm);
         setOtIdToEid(idMap);
 
-        // Build rel ID mapping (RELATES_TO r.id → elementId)
+        // Build rel ID mapping
         const rMap = new Map<string, string>();
-        for (const r of edgeRecords) {
-          if (r.relType === 'RELATES_TO') {
-            // Match by finding the corresponding relationship from the catalog query
-            // The rel catalog uses r.id property, the edge query uses elementId
-            rMap.set(r.eid, r.eid); // We'll match by source+target below
-          }
+        for (const e of (d.edges || [])) {
+          rMap.set(e.edgeId, e.edgeId);
         }
         setRelIdToEid(rMap);
 
@@ -289,21 +258,22 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
   const anySelected = selectedTypes.size > 0 || selectedRels.size > 0;
 
   const displayNodes = useMemo(() =>
-    nvlNodes.map(n => ({
-      ...n,
-      selected: highlightedNodes.has(n.id),
-      ...(anySelected && !highlightedNodes.has(n.id) ? { color: '#3a3a42', size: (n.size || 30) * 0.7 } : {}),
-    })),
+    nvlNodes.map(n => {
+      const isHighlighted = highlightedNodes.has(n.id);
+      if (!anySelected) return n;
+      // Selected nodes: keep original color/size, just add a subtle outline via activated state
+      if (isHighlighted) return { ...n, activated: true };
+      // Non-selected: dim opacity slightly but keep size
+      return { ...n, color: '#3a3a42' };
+    }),
   [nvlNodes, highlightedNodes, anySelected]);
 
   const displayRels = useMemo(() =>
-    nvlRels.map(r => ({
-      ...r,
-      ...(anySelected && !highlightedRels.has(r.id)
-        ? { color: 'rgba(60,60,70,0.3)', width: 0.3 }
-        : {}),
-      ...(highlightedRels.has(r.id) ? { color: '#2d72d2', width: 2 } : {}),
-    })),
+    nvlRels.map(r => {
+      if (!anySelected) return r;
+      if (highlightedRels.has(r.id)) return { ...r, color: '#2d72d2', width: 1.5 };
+      return { ...r, color: 'rgba(60,60,70,0.25)', width: 0.5 };
+    }),
   [nvlRels, highlightedRels, anySelected]);
 
   const nvlOptions = useMemo(() => ({
@@ -317,42 +287,39 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
     onError: (e: any) => console.error('[NVL Preview]', e),
   }), []);
 
-  // Expand: load Objects for an ObjectType from Neo4j and add to canvas
+  // Expand: load Objects for an ObjectType from Supabase
   const handleExpand = useCallback(async (nodeId: string) => {
     const node = dataMap.get(nodeId);
     if (!node || node.label !== 'ObjectType') return;
     const otId = node.properties?.id;
     if (!otId) return;
 
-    const [objRecords, linkRecords] = await Promise.all([
-      cypherQuery(`
-        MATCH (o:Object {objectTypeId: $otId, userId: $userId})
-        RETURN elementId(o) AS eid, o.id AS id, o.name AS name
-        LIMIT 100
-      `, { otId }),
-      cypherQuery(`
-        MATCH (o:Object {objectTypeId: $otId, userId: $userId})
-        MATCH (o)-[r:INSTANCE_OF]->(ot:ObjectType {id: $otId})
-        RETURN elementId(r) AS eid, elementId(o) AS fromEid, elementId(ot) AS toEid
-        LIMIT 100
-      `, { otId }),
-    ]);
+    // Fetch instances via the native instances action
+    const res = await fetch('/api/model/twin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'instances', objectTypeId: otId, page: 1, pageSize: 100 }),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const objRecords = data.instances || [];
 
     if (objRecords.length === 0) return;
 
     const color = resolveColor(node.properties?.color || getDefaultLabelColor('Object'));
     const newNodes: NvlNode[] = objRecords.map((r: any) => ({
-      id: r.eid, caption: r.name || r.id, color, size: 18, pinned: false,
+      id: `obj:${r.id}`, caption: r.name || r.id, color, size: 18, pinned: false,
     }));
-    const newRels: NvlRelationship[] = linkRecords.map((r: any) => ({
-      id: r.eid, from: r.fromEid, to: r.toEid, color: getRelColor('INSTANCE_OF'), width: 0.5,
+    const newRels: NvlRelationship[] = objRecords.map((r: any) => ({
+      id: `e:obj:${r.id}:INSTANCE_OF:${otId}`, from: `obj:${r.id}`, to: otId, color: getRelColor('INSTANCE_OF'), width: 0.5,
     }));
 
-    // Update dataMap
+    // Update dataMap with the same IDs used in NVL nodes
     setDataMap(prev => {
       const next = new Map(prev);
       for (const r of objRecords) {
-        next.set(r.eid, { nodeId: r.eid, label: 'Object', labels: ['Object'], displayName: r.name || r.id, properties: { id: r.id } });
+        const nid = `obj:${r.id}`;
+        next.set(nid, { nodeId: nid, label: 'Object', labels: ['Object'], displayName: r.name || r.id, properties: { id: r.id, objectTypeId: otId } });
       }
       return next;
     });
@@ -374,15 +341,14 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
       if (n.label === 'Object' && n.properties?.objectTypeId === otId) toRemove.add(eid);
     });
 
-    // Simpler: just remove all nodes added from this expand via NVL
+    // Remove Object nodes belonging to this ObjectType
     setNvlNodes(prev => prev.filter(n => {
       const d = dataMap.get(n.id);
-      return !d || d.label !== 'Object';
+      return !d || d.label !== 'Object' || d.properties?.objectTypeId !== otId;
     }));
     setNvlRels(prev => prev.filter(r => {
       const fromD = dataMap.get(r.from);
-      const toD = dataMap.get(r.to);
-      return (!fromD || fromD.label !== 'Object') && (!toD || toD.label !== 'Object');
+      return !fromD || fromD.label !== 'Object' || fromD.properties?.objectTypeId !== otId;
     }));
 
     setExpanded(prev => { const n = new Set(prev); n.delete(nodeId); return n; });
@@ -397,8 +363,10 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
 
   const isExpandable = useCallback((nodeId: string): boolean => {
     const node = dataMap.get(nodeId);
-    return !!node && node.label === 'ObjectType' && (node.properties?.totalObjects || 0) > 0;
-  }, [dataMap]);
+    if (!node || node.label !== 'ObjectType') return false;
+    if (expanded.has(nodeId)) return false; // already expanded
+    return true; // always allow expand attempt — fetch will return empty if no instances
+  }, [dataMap, expanded]);
 
   // Toggle select from NVL context menu → syncs with left panel
   const handleToggleSelectFromCanvas = useCallback((eid: string) => {
@@ -604,7 +572,7 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
                           onSelectRelated={handleSelectRelated} onDismissNodes={handleDismiss}
                           onFitToNodes={handleFitTo} onPinNode={handlePin} onUnpinNode={handleUnpin}
                           isPinned={pinned.has(ctx.nodeId)} isExpanded={expanded.has(ctx.nodeId)}
-                          isExpandable={isExpandable(ctx.nodeId)} isCollapsible={false} neighborCount={neighborCount(ctx.nodeId)}
+                          isExpandable={isExpandable(ctx.nodeId)} isCollapsible={expanded.has(ctx.nodeId)} neighborCount={neighborCount(ctx.nodeId)}
                           onToggleSelect={dataMap.get(ctx.nodeId)?.label === 'ObjectType' ? handleToggleSelectFromCanvas : undefined}
                           isSelected={isNodeSelected(ctx.nodeId)}
                         />
@@ -636,7 +604,6 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
                   typeIds: [...selectedTypes],
                   relationshipIds: [...selectedRels],
                 });
-                onClose();
               }}
             >
               Add to Workspace

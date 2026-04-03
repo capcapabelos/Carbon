@@ -10,7 +10,7 @@
 //     RETURN a.name AS Hangar, b.name AS Fighter, ...
 //
 // Non-intrusive: lives as a small panel toggled from the toolbar.
-// Generates Cypher that the user can inspect/edit before running.
+// Generates SQL that the user can inspect/edit before running.
 // ══════════════════════════════════════════════════════════════════
 
 'use client';
@@ -44,7 +44,7 @@ interface PropertyFilter {
 }
 
 export interface CrossTypeJoinBuilderProps {
-  onGenerate: (cypher: string, params: Record<string, string>) => void;
+  onGenerate: (sql: string, params: Record<string, string>) => void;
   onClose: () => void;
 }
 
@@ -158,50 +158,57 @@ export default function CrossTypeJoinBuilder({ onGenerate, onClose }: CrossTypeJ
     setFilters(prev => prev.map(f => f.id === id ? { ...f, ...patch } : f));
   }, []);
 
-  // ── Generate Cypher ──
-  const generateCypher = useCallback(() => {
+  // ── Generate SQL ──
+  const generateSql = useCallback(() => {
     if (!sourceType || !targetType) return;
 
-    const arrow = direction === 'out' ? '-[:LINKED_TO]->' : '-[:LINKED_TO]-';
-    const srcAlias = sourceType.name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'src';
-    const tgtAlias = targetType.name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'tgt';
-
-    let cypher = `// Cross-type join: ${sourceType.name} → ${targetType.name}\n`;
-    cypher += `MATCH (${srcAlias}:Object)${arrow}(${tgtAlias}:Object)\n`;
-    cypher += `WHERE ${srcAlias}.objectTypeId = $sourceTypeId\n`;
-    cypher += `  AND ${tgtAlias}.objectTypeId = $targetTypeId\n`;
+    const srcCol = sourceType.name.replace(/\s/g, '_').toLowerCase();
+    const tgtCol = targetType.name.replace(/\s/g, '_').toLowerCase();
+    const dirClause = direction === 'out'
+      ? `ol.source_object_id = src.id AND ol.target_object_id = tgt.id`
+      : `(ol.source_object_id = src.id AND ol.target_object_id = tgt.id)
+      OR (ol.source_object_id = tgt.id AND ol.target_object_id = src.id)`;
 
     const params: Record<string, string> = {
       sourceTypeId: sourceId,
       targetTypeId: targetId,
     };
 
-    // Property filters
+    let where = '';
     for (const f of filters) {
       if (!f.property.trim()) continue;
-      const alias = f.side === 'source' ? srcAlias : tgtAlias;
+      const alias = f.side === 'source' ? 'src' : 'tgt';
       const paramKey = `${f.side}_${f.property.replace(/[^a-zA-Z0-9]/g, '')}`;
+      const col = f.property === 'name' ? `${alias}.name` : `${alias}.properties->>'${f.property}'`;
 
       if (f.op === 'IS NULL') {
-        cypher += `  AND ${alias}.${f.property} IS NULL\n`;
+        where += `  AND ${col} IS NULL\n`;
       } else if (f.op === 'IS NOT NULL') {
-        cypher += `  AND ${alias}.${f.property} IS NOT NULL\n`;
+        where += `  AND ${col} IS NOT NULL\n`;
       } else if (f.op === 'CONTAINS') {
-        cypher += `  AND ${alias}.${f.property} CONTAINS $${paramKey}\n`;
+        where += `  AND ${col} ILIKE '%' || $${paramKey} || '%'\n`;
         params[paramKey] = f.value;
       } else {
-        cypher += `  AND ${alias}.${f.property} ${f.op} $${paramKey}\n`;
+        where += `  AND ${col} ${f.op} $${paramKey}\n`;
         params[paramKey] = f.value;
       }
     }
 
-    cypher += `RETURN ${srcAlias}.name AS ${sourceType.name.replace(/\s/g, '_')},\n`;
-    cypher += `       ${tgtAlias}.name AS ${targetType.name.replace(/\s/g, '_')},\n`;
-    cypher += `       ${tgtAlias}.degree AS degree\n`;
-    cypher += `ORDER BY ${tgtAlias}.degree DESC\n`;
-    cypher += `LIMIT ${parseInt(limit) || 50}`;
+    const sql = `-- Cross-type join: ${sourceType.name} → ${targetType.name}
+SELECT src.name AS ${srcCol}, src.id AS source_id,
+       tgt.name AS ${tgtCol}, tgt.id AS target_id,
+       lt.display_name AS link_type
+FROM object_links ol
+JOIN objects src ON ol.source_object_id = src.id
+JOIN objects tgt ON ol.target_object_id = tgt.id
+LEFT JOIN link_types lt ON ol.link_type_id = lt.id
+WHERE (${dirClause})
+  AND src.object_type_id = $sourceTypeId
+  AND tgt.object_type_id = $targetTypeId
+${where}ORDER BY src.name, tgt.name
+LIMIT ${parseInt(limit) || 50}`;
 
-    onGenerate(cypher, params);
+    onGenerate(sql, params);
   }, [sourceType, targetType, sourceId, targetId, filters, direction, limit, onGenerate]);
 
   // ── Render ──
@@ -382,10 +389,10 @@ export default function CrossTypeJoinBuilder({ onGenerate, onClose }: CrossTypeJ
       <div className={css.footer}>
         <button
           className={css.generateBtn}
-          onClick={generateCypher}
+          onClick={generateSql}
           disabled={!sourceId || !targetId}
         >
-          Generate Cypher
+          Generate SQL
         </button>
       </div>
     </div>

@@ -39,6 +39,7 @@ export const BP: Record<string, string[]> = {
 "signal-search": ["M5.474 7.971A5.31 5.31 0 006.66 8.9l.007.019.018.056c.015.038.038.06.045.098l1.5 5.999a.75.75 0 01-1.455.36l-.42-1.68h-.704l-.42 1.68a.746.746 0 01-.907.547.746.746 0 01-.547-.907l1.5-6c.007-.037.03-.06.044-.097.015-.037.015-.075.038-.112a.722.722 0 01-.105-.36c0-.207.084-.394.22-.53zM2.795 5.277a.763.763 0 00-.015-1.065.756.756 0 00-1.065.015c-2.286 2.34-2.286 6.21 0 8.549a.747.747 0 101.072-1.042c-1.709-1.763-1.709-4.702.008-6.457zM7.808 9.388a5.318 5.318 0 001.58.211 2.236 2.236 0 01-.656.98.756.756 0 01-1.057-.098.756.756 0 01.097-1.057l.036-.036zM11.544 9.105l.378.378a6.02 6.02 0 01-1.638 3.285c-.285.3-.757.3-1.057.015a.74.74 0 01-.015-1.057 4.52 4.52 0 001.185-2.24c.4-.083.785-.212 1.147-.381z","M4.054 9.424c-.427-.352-.352-1.582-.03-1.822a.752.752 0 00.15-1.05.752.752 0 00-1.05-.15c-1.079.802-1.221 3.18-.03 4.177a.75.75 0 10.96-1.155zM9.318 0a4.318 4.318 0 014.317 4.318c0 .206-.02.402-.049.598-.01.05-.01.088-.02.138-.039.196-.078.382-.137.569v.01c-.059.186-.137.363-.216.54l-.039.087a5.285 5.285 0 01-.294.51l2.884 2.886a.878.878 0 01.236.559.787.787 0 01-.785.785.785.785 0 01-.56-.226L11.772 7.89a5.285 5.285 0 01-.51.295l-.089.039c-.176.079-.353.157-.54.216h-.01a3.701 3.701 0 01-.568.137c-.05.01-.099.02-.138.02-.196.03-.392.049-.598.049A4.318 4.318 0 015 4.327 4.332 4.332 0 019.318 0zm-.02 1.1A3.195 3.195 0 006.1 4.298a3.195 3.195 0 003.198 3.198 3.195 3.195 0 003.198-3.198A3.195 3.195 0 009.298 1.1z"],
 "aimpoints-target": ["M2.1 9.101a3.99 3.99 0 00-1.828.974A8 8 0 0110.075.272 3.99 3.99 0 009.1 2.1a6 6 0 00-7 7zM14 8a6.03 6.03 0 00-.1-1.101 3.99 3.99 0 001.828-.974 8 8 0 01-9.803 9.803A3.99 3.99 0 006.9 13.9 6 6 0 0014 8z","M8 3a1 1 0 00-1 1v2a1 1 0 002 0V4a1 1 0 00-1-1zM9 8a1 1 0 011-1h2a1 1 0 010 2h-2a1 1 0 01-1-1zM3 8a1 1 0 011-1h2a1 1 0 010 2H4a1 1 0 01-1-1zM7 10a1 1 0 012 0v2a1 1 0 01-2 0v-2zM5 13a2 2 0 11-4 0 2 2 0 014 0zM13 5a2 2 0 100-4 2 2 0 000 4z"],
 "satellite": ["M3 9c0-.6.4-1 1-1s1 .4 1 1c0 1.1.9 2 2 2 .6 0 1 .4 1 1s-.4 1-1 1c-2.2 0-4-1.8-4-4zM0 9c0-.6.4-1 1-1s1 .4 1 1c0 2.8 2.2 5 5 5 .6 0 1 .4 1 1s-.4 1-1 1c-3.9 0-7-3.1-7-7zm7 1c-.6 0-1-.4-1-1s.4-1 1-1 1 .4 1 1-.4 1-1 1zm1.3-2.8c-.4-.4-.4-1 0-1.4l4.5-4.5c.4-.4 1-.4 1.4 0l.5.5c.4.4.4 1 0 1.4l-4.5 4.5c-.4.4-1 .4-1.4 0l-.5-.5zM5.2.3c.4-.4 1-.4 1.4 0l2.1 2.1c.4.4.4 1 0 1.4l-.9.9c-.4.4-1 .4-1.4 0L4.3 2.6c-.4-.4-.4-1 0-1.4l.9-.9zm7 7c.4-.4 1-.4 1.4 0l2.1 2.1c.4.4.4 1 0 1.4l-.9.9c-.4.4-1 .4-1.4 0l-2.1-2.1c-.4-.4-.4-1 0-1.4l.9-.9z"],
+  "trash": ["M14.49 3.99h-13c-.28 0-.5.22-.5.5s.22.5.5.5h.5l.95 10c.05.55.46.99.99 1.01h8.14c.52-.02.94-.46.99-1.01l.95-10h.5c.28 0 .5-.22.5-.5s-.24-.5-.52-.5zm-9.5 9.5c-.28 0-.5-.22-.5-.5l-.5-8c0-.28.22-.5.5-.5s.5.22.5.5l.5 8c0 .28-.22.5-.5.5zm3.5-.5c0 .28-.22.5-.5.5s-.5-.22-.5-.5v-8c0-.28.22-.5.5-.5s.5.22.5.5v8zm3 .5c-.28 0-.5-.22-.5-.5l.5-8c0-.28.22-.5.5-.5s.5.22.5.5l-.5 8c0 .28-.22.5-.5.5zM12.49.99h-3c0-.55-.45-1-1-1h-1c-.55 0-1 .45-1 1h-3c-.55 0-1 .45-1 1v1h11v-1c0-.55-.45-1-1-1z"],
   "pin": ["M9.41.92c-.51.51-.41 1.5.15 2.56L4.34 7.54C2.8 6.48 1.45 6.05.92 6.58l3.54 3.54-3.54 4.95 4.95-3.54 3.54 3.54c.53-.53.1-1.88-.96-3.42l4.06-5.22c1.06.56 2.04.66 2.55.15L9.41.92z"],
 "unpin": ["M9.39 1c-.5.5-.4 1.48.15 2.53L4.38 7.54C2.85 6.5 1.52 6.07 1 6.59l3.5 3.5c-.02.02-1.4 2.8-1.4 2.8l2.8-1.4 3.5 3.5c.53-.53.1-1.86-.95-3.38l4.02-5.16c1.04.55 2.01.65 2.51.14L9.39 1z"],
   "tint": ["M7.88 0c.18 0 .35.09.47.24C8.67.65 12 5.2 12 8.14 12 11.38 10.21 14 7.88 14S3.76 11.38 3.76 8.14C3.76 5.2 7.09.65 7.41.24A.6.6 0 017.88 0zm-.44 12c1.77 0 3.22-1.72 3.22-3.86 0-.47-.07-.97-.2-1.49a.48.48 0 00-.58-.35c-.26.06-.42.32-.35.58.11.44.17.86.17 1.26C9.7 9.89 8.52 11.2 7.44 11.2a.48.48 0 00-.48.48c0 .18.22.32.48.32z"],
@@ -417,11 +418,9 @@ export function isCamoColor(color: string): boolean {
 }
 
 /** Get the NVL overlay SVG (256×256 circular) for a camo color value */
-export function getCamoOverlaySvg(color: string): string | undefined {
-  const def = CAMO_MAP.get(color);
-  if (!def) return undefined;
-  const [c1, c2, c3, c4] = def.colors;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" shape-rendering="crispEdges">
+// Raw SVG string for a camo pattern
+function buildCamoSvg(c1: string, c2: string, c3: string, c4: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" shape-rendering="geometricPrecision">
 <defs><clipPath id="c"><circle cx="128" cy="128" r="128"/></clipPath></defs>
 <g clip-path="url(#c)">
 <rect width="256" height="256" fill="${c2}"/>
@@ -441,7 +440,36 @@ export function getCamoOverlaySvg(color: string): string | undefined {
 <path d="M220 110c8 6 10 20 4 30s4 16 14 18-2 14-12 14-14-4-18-14-2-16 2-24 2-16 10-24z" fill="${c3}"/>
 <path d="M96 8c10-2 22 6 24 18s14 10 24 6 18 8 14 20-10 16-22 14-16-6-24-14-6 8-16 14-16-4-14-16 4-14 14-42z" fill="${c1}"/>
 </g></svg>`;
+}
+
+/** Get camo overlay as data URI SVG (used by overlayIcon for NVL) */
+export function getCamoOverlaySvg(color: string): string | undefined {
+  const def = CAMO_MAP.get(color);
+  if (!def) return undefined;
+  const [c1, c2, c3, c4] = def.colors;
+  const svg = buildCamoSvg(c1, c2, c3, c4);
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+/** Create an HTMLElement for NVL's `html` prop — renders camo at native browser resolution.
+ *  NVL controls the outer container size/position; inner div fills it 100%.
+ *  Includes caption text since NVL's html prop replaces the default caption rendering. */
+export function createCamoHtmlOverlay(color: string, caption?: string): HTMLElement | undefined {
+  const def = CAMO_MAP.get(color);
+  if (!def) return undefined;
+  if (typeof document === 'undefined') return undefined;
+  const [c1, c2, c3, c4] = def.colors;
+  const svg = buildCamoSvg(c1, c2, c3, c4);
+  const dataUri = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  const el = document.createElement('div');
+  el.style.cssText = `width:100%;height:100%;border-radius:50%;background:url("${dataUri}") center/cover no-repeat;pointer-events:none;display:flex;align-items:center;justify-content:center;`;
+  if (caption) {
+    const span = document.createElement('span');
+    span.textContent = caption;
+    span.style.cssText = 'color:#fff;font-size:10px;font-weight:600;text-shadow:0 1px 3px rgba(0,0,0,0.7);text-align:center;line-height:1.1;overflow:hidden;text-overflow:ellipsis;max-width:90%;word-break:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;';
+    el.appendChild(span);
+  }
+  return el;
 }
 
 /** Get the CSS background for a camo swatch preview */

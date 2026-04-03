@@ -1,7 +1,7 @@
 /* components/workspace/tabs/twin/query/TwinQueryPanel.module.css */
 /* ══════════════════════════════════════════════════════════════════
-   Twin Cypher Workspace v4 — Chrome DevTools-style bottom panel.
-   v4: +categorized template browser, +query history, +28 templates
+   Twin SQL Workspace v5 — Chrome DevTools-style bottom panel.
+   v5: SQL engine, +categorized template browser, +query history
    ══════════════════════════════════════════════════════════════════ */
 
 /* ── Container: slides up from bottom ── */
@@ -43,7 +43,7 @@
 }
 .titleIcon { color: #f9e2af; width: 14px; height: 14px; flex-shrink: 0; }
 
-/* ── Mode switch: Cypher | AI ── */
+/* ── Mode switch: SQL | AI ── */
 .modeSwitch {
   display: flex;
   align-items: center;
@@ -650,22 +650,82 @@
 .paramsPanel {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px 16px;
   padding: 8px 12px;
   border-bottom: 1px solid rgba(49, 50, 68, 0.6);
   background: linear-gradient(180deg, rgba(17, 17, 27, 0.7) 0%, rgba(24, 24, 37, 0.4) 100%);
   font-size: 11px;
   flex-shrink: 0;
+  max-height: 120px;
+  overflow-y: auto;
 }
+.paramsPanel::-webkit-scrollbar { width: 3px; }
+.paramsPanel::-webkit-scrollbar-thumb { background: rgba(49, 50, 68, 0.8); border-radius: 2px; }
 
-.paramRow {
+.paramGroup {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   flex: 1 1 auto;
   min-width: 200px;
 }
+.paramGroup .paramKey {
+  height: 26px;
+  line-height: 26px;
+}
+
+.paramValues {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.paramValueRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 120px;
+}
+
+.paramRemove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: #6c7086;
+  cursor: pointer;
+  border-radius: 3px;
+  font-size: 12px;
+  flex-shrink: 0;
+  transition: all 0.1s;
+}
+.paramRemove:hover { background: rgba(243, 139, 168, 0.15); color: #f38ba8; }
+
+.paramAdd {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px dashed rgba(49, 50, 68, 0.7);
+  background: transparent;
+  color: #6c7086;
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+  transition: all 0.12s;
+}
+.paramAdd:hover { border-color: #89b4fa; color: #89b4fa; background: rgba(137, 180, 250, 0.06); }
 
 .paramKey {
   color: #cba6f7;
