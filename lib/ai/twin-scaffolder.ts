@@ -49,7 +49,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { logger } from '@/lib/logger';
-import { neo4jQuery } from '@/lib/db/neo4j';
+import supabaseAdmin from '@/lib/db/client';
 
 // ════════════════════════════════════════════════════════════════
 // TYPES
@@ -995,72 +995,9 @@ export async function scaffoldTwinKnowledge(
     return emptyResult(t0);
   }
 
-  let patterns: any[] = [];
-  try {
-    const { detectGlobalPatterns } = await import('@/lib/neo4j/twin-pattern-detector');
-    const detectorInput = {
-      computedAt: new Date().toISOString(),
-      computeMs: 0,
-      twin: { status: 'alive', lastTwinAt: null, synthesis: intel.vitals.synthesis, synthesisAt: null },
-      scope: {
-        types: intel.types.map(t => ({
-          ...t,
-          role: 'focus' as const,
-          synthesis: '',
-          schemaDigest: digestSchema(t.schemaAnalysis),
-          populationDigest: digestPopulation(t.populationAnalysis),
-          relationshipDigest: null,
-        })),
-        relationships: intel.connections.map(c => ({
-          sourceId: c.fromId, sourceName: c.fromName,
-          targetId: c.toId, targetName: c.toName,
-          type: c.relType, weight: c.weight, properties: {},
-        })),
-        properties: [],
-        segments: intel.segments.map(seg => ({
-          name: seg.name, parentTypeName: seg.parentTypeName,
-          memberCount: seg.estimatedCount, percentage: seg.percentage, criteria: '',
-        })),
-        anomalies: intel.anomalies.map(a => ({
-          parentTypeName: a.parentTypeName, anomalyType: a.anomalyType,
-          severity: a.severity, description: a.description,
-          metric: '', expected: '', actual: '',
-        })),
-        linkPatterns: [],
-        totals: {
-          types: intel.types.length,
-          objects: intel.types.reduce((s, t) => s + t.totalObjects, 0),
-          connections: intel.connections.length,
-          properties: 0,
-          segments: intel.segments.length,
-          anomalies: intel.anomalies.length,
-        },
-      },
-      vitals: {
-        health: intel.vitals.avgHealth,
-        risk: intel.vitals.avgRisk,
-        typeCount: intel.vitals.typeCount,
-        totalObjects: intel.vitals.totalObjects,
-        totalLinks: intel.vitals.totalLinks,
-        segmentCount: intel.vitals.segmentCount,
-        anomalyCount: intel.vitals.anomalyCount,
-        communityCount: intel.vitals.communityCount,
-        graphDensity: intel.vitals.graphDensity,
-        criticalTypes: intel.vitals.criticalTypes,
-        warningTypes: intel.vitals.warningTypes,
-      },
-      communities: intel.communities.map(c => ({
-        label: c.label, memberCount: c.memberCount,
-        memberNames: c.memberNames, avgHealth: c.avgHealth,
-        totalObjects: c.totalObjects,
-      })),
-      criticalPath: intel.criticalPath,
-      narrative: { identity: '', state: '', topology: '', intelligence: '', risks: '' },
-    };
-    patterns = detectGlobalPatterns(detectorInput as any).patterns;
-  } catch (err) {
-    logger.warn({ userId, err }, '📁 [TwinScaffold] Pattern detection failed — continuing without');
-  }
+  // v12.0: Pattern detection was Neo4j-based — skipped in Supabase-native mode.
+  // The scaffolder works fine with empty patterns; it just skips Investigation snippets.
+  const patterns: any[] = [];
 
   const plan = planGlobalStructure(intel, patterns);
 
@@ -1107,263 +1044,252 @@ export async function scaffoldTwinKnowledge(
 // ════════════════════════════════════════════════════════════════
 
 async function buildTwinIntelligence(userId: string): Promise<TwinIntelligence> {
-  const vitalsRaw = await neo4jQuery<any>(
-    `MATCH (u:User {id: $userId})
-     RETURN u.vitalTypeCount AS typeCount, u.vitalTotalObjects AS totalObjects,
-            u.vitalTotalLinks AS totalLinks, u.vitalSegmentCount AS segmentCount,
-            u.vitalAnomalyCount AS anomalyCount, u.vitalCommunityCount AS communityCount,
-            u.vitalAvgHealth AS avgHealth, u.vitalAvgRisk AS avgRisk,
-            u.vitalGraphDensity AS graphDensity, u.vitalCriticalTypes AS criticalTypes,
-            u.vitalWarningTypes AS warningTypes, u.twinSynthesis AS synthesis`,
-    { userId }, 'READ',
-  );
-  const v = vitalsRaw[0] || {};
+  // ── Parallel batch 1: All independent Supabase queries ──
+  const [
+    objectTypesRes,
+    linkTypesRes,
+    objectLinksCountRes,
+    propertiesRes,
+    locatableRes,
+  ] = await Promise.all([
+    // 1. Object types — use select('*') to avoid failing on missing columns
+    supabaseAdmin
+      .from('object_types')
+      .select('*')
+      .eq('user_id', userId)
+      .neq('status', 'archived'),
 
-  const typesRaw = await neo4jQuery<any>(
-    `MATCH (ot:ObjectType {userId: $userId})
-     RETURN ot.id AS id, ot.name AS name, ot.description AS description,
-            ot.pluralName AS pluralName, ot.synthesis AS synthesis,
-            ot.sourceService AS sourceService,
-            COALESCE(ot.totalObjects, 0) AS totalObjects,
-            COALESCE(ot.healthScore, 0) AS healthScore,
-            COALESCE(ot.riskScore, 0) AS riskScore,
-            COALESCE(ot.riskCategory, 'healthy') AS riskCategory,
-            COALESCE(ot.hubScore, 0) AS hubScore,
-            COALESCE(ot.pageRank, 0) AS pageRank,
-            COALESCE(ot.bridgeScore, 0) AS bridgeScore,
-            COALESCE(ot.influenceScore, 0) AS influenceScore,
-            COALESCE(ot.flowRole, 'isolated') AS flowRole,
-            COALESCE(ot.flowDepth, 0) AS flowDepth,
-            COALESCE(ot.communityId, '') AS communityId,
-            COALESCE(ot.communityLabel, 0) AS communityLabel,
-            COALESCE(ot.cascadeImpact, 0) AS cascadeImpact,
-            COALESCE(ot.contagionRisk, 0) AS contagionRisk,
-            COALESCE(ot.degree, 0) AS degree,
-            ot.schemaAnalysis AS schemaAnalysis, ot.populationAnalysis AS populationAnalysis,
-            ot.crossTypeContext AS crossTypeContext, ot.dataLineage AS dataLineage,
-            ot.relationshipTopology AS relationshipTopology
-     ORDER BY ot.influenceScore DESC`,
-    { userId }, 'READ',
-  );
+    // 2. Link types with source/target ObjectType names via foreign keys
+    supabaseAdmin
+      .from('link_types')
+      .select('id, name, display_name, source_type_id, target_type_id, cardinality, foreign_key_column, status')
+      .eq('user_id', userId)
+      .eq('status', 'active'),
 
-  const segmentsRaw = await neo4jQuery<any>(
-    `MATCH (seg:Segment {userId: $userId})
-     MATCH (ot:ObjectType {id: seg.parentTypeId, userId: $userId})
-     RETURN seg.id AS id, seg.name AS name, seg.parentTypeId AS parentTypeId,
-            ot.name AS parentTypeName, COALESCE(seg.estimatedCount, 0) AS estimatedCount,
-            COALESCE(seg.percentage, 0) AS percentage, seg.description AS segDescription
-     ORDER BY seg.estimatedCount DESC`,
-    { userId }, 'READ',
-  );
+    // 3. Total object_links count for vitals
+    supabaseAdmin
+      .from('object_links')
+      .select('source_object_id', { count: 'exact', head: true })
+      .eq('user_id', userId),
 
-  const anomaliesRaw = await neo4jQuery<any>(
-    `MATCH (a:Anomaly {userId: $userId})
-     MATCH (ot:ObjectType {id: a.parentTypeId, userId: $userId})
-     RETURN a.id AS id, a.anomalyType AS anomalyType, a.severity AS severity,
-            a.description AS description, a.parentTypeId AS parentTypeId,
-            ot.name AS parentTypeName, COALESCE(a.weight, 0) AS weight
-     ORDER BY a.weight DESC`,
-    { userId }, 'READ',
-  );
+    // 4. Object type properties — placeholder, fetched after we have OT IDs
+    Promise.resolve({ data: null, error: null }),
 
-  const connectionsRaw = await neo4jQuery<any>(
-    `MATCH (a:ObjectType {userId: $userId})-[r]->(b:ObjectType {userId: $userId})
-     WHERE type(r) IN ['INFERRED_FK', 'DEPENDS_ON', 'GRAVITATIONAL_PULL',
-                        'TEMPORAL_COHORT', 'SHARED_KEY', 'STRUCTURALLY_SIMILAR']
-     RETURN a.id AS fromId, a.name AS fromName, b.id AS toId, b.name AS toName,
-            type(r) AS relType, COALESCE(r.weight, 0.5) AS weight,
-            COALESCE(r.confidence, 0.5) AS confidence, COALESCE(r.meaning, '') AS meaning,
-            COALESCE(r.fkProperty, '') AS fkProperty
-     ORDER BY r.weight DESC`,
-    { userId }, 'READ',
-  );
+    // 5. Locatable objects — placeholder, fetched after we have OT IDs
+    Promise.resolve({ data: null, error: null }),
+  ]);
 
-  const communitiesRaw = await neo4jQuery<any>(
-    `MATCH (ot:ObjectType {userId: $userId})
-     WITH ot.communityLabel AS label, collect(ot.name) AS names, collect(ot.id) AS ids,
-          count(ot) AS cnt, avg(ot.healthScore) AS avgHealth,
-          sum(COALESCE(ot.totalObjects, 0)) AS totalObjects
-     WHERE label IS NOT NULL
-     RETURN label, cnt AS memberCount, names AS memberNames, ids AS memberIds, avgHealth, totalObjects
-     ORDER BY cnt DESC`,
-    { userId }, 'READ',
-  );
+  // ── Extract results with safe fallbacks ──
+  const objectTypes = objectTypesRes.data || [];
+  const linkTypes = linkTypesRes.data || [];
+  const totalLinksCount = objectLinksCountRes.count || 0;
 
-  const critPathRaw = await neo4jQuery<any>(
-    `MATCH (a:ObjectType {userId: $userId})-[:CRITICAL_PATH]->(b:ObjectType {userId: $userId})
-     RETURN a.name AS from, b.name AS to ORDER BY a.flowDepth ASC`,
-    { userId }, 'READ',
-  );
+  if (objectTypesRes.error) logger.warn({ userId, err: objectTypesRes.error }, '📁 [TwinScaffold] object_types query failed');
+  if (linkTypesRes.error) logger.warn({ userId, err: linkTypesRes.error }, '📁 [TwinScaffold] link_types query failed');
+  if (objectLinksCountRes.error) logger.warn({ userId, err: objectLinksCountRes.error }, '📁 [TwinScaffold] object_links count query failed');
 
-  // ── v3.0: Load locatable objects from Neo4j spatial index ──
-  // Strategy: primary query uses spatial `o.location`, fallback parses propertiesJson
-  let locatableRaw: any[] = [];
-  try {
-    locatableRaw = await neo4jQuery<any>(
-      `MATCH (o:Object {userId: $userId})
-       WHERE o.location IS NOT NULL
-       MATCH (ot:ObjectType {id: o.objectTypeId, userId: $userId})
-       RETURN o.id AS id, o.name AS name,
-              o.objectTypeId AS objectTypeId, ot.name AS objectTypeName,
-              o.location.latitude AS lat, o.location.longitude AS lng,
-              o.propertiesJson AS propertiesJson
-       ORDER BY ot.name, o.name
-       LIMIT 5000`,
-      { userId }, 'READ',
-    );
-  } catch (err) {
-    logger.warn({ userId, err }, '📁 [TwinScaffold] Spatial index query failed — trying propertiesJson fallback');
+  // ── Batch 2: Queries that depend on OT IDs ──
+  const otIds = objectTypes.map((ot: any) => ot.id);
+
+  let propertiesRaw: any[] = [];
+  if (otIds.length > 0) {
+    const { data, error } = await supabaseAdmin
+      .from('object_type_properties')
+      .select('id, object_type_id, column_name, display_name, data_type, role, enabled, sort_order')
+      .in('object_type_id', otIds)
+      .eq('enabled', true)
+      .order('sort_order', { ascending: true });
+    if (error) logger.warn({ userId, err: error }, '📁 [TwinScaffold] object_type_properties query failed');
+    propertiesRaw = data || [];
   }
 
-  // v3.0 fix: Fallback — if spatial index returned 0, search propertiesJson for geo fields
-  if (locatableRaw.length === 0) {
+  // Locatable objects — scan properties JSONB for geo fields
+  let locatableRaw: any[] = [];
+  if (otIds.length > 0) {
     try {
-      locatableRaw = await neo4jQuery<any>(
-        `MATCH (o:Object {userId: $userId})
-         WHERE o.propertiesJson CONTAINS 'geo_latitude'
-            OR o.propertiesJson CONTAINS '"latitude"'
-            OR o.propertiesJson CONTAINS '"lat"'
-         MATCH (ot:ObjectType {id: o.objectTypeId, userId: $userId})
-         RETURN o.id AS id, o.name AS name,
-                o.objectTypeId AS objectTypeId, ot.name AS objectTypeName,
-                0.0 AS lat, 0.0 AS lng,
-                o.propertiesJson AS propertiesJson
-         ORDER BY ot.name, o.name
-         LIMIT 5000`,
-        { userId }, 'READ',
-      );
-      if (locatableRaw.length > 0) {
-        logger.info({ userId, count: locatableRaw.length }, '🌍 [TwinScaffold] Locatable objects found via propertiesJson fallback');
+      const { data, error } = await supabaseAdmin
+        .from('objects_resolved')
+        .select('id, name, object_type_id, properties')
+        .in('object_type_id', otIds)
+        .neq('status', 'archived')
+        .limit(5000);
+      if (error) {
+        logger.warn({ userId, err: error }, '📁 [TwinScaffold] locatable objects query failed');
+      } else if (data) {
+        // Filter in-memory for objects with geo coordinates in properties
+        locatableRaw = data.filter((o: any) => {
+          const p = o.properties;
+          if (!p || typeof p !== 'object') return false;
+          return (p.geo_latitude != null || p.latitude != null || p.lat != null);
+        });
       }
     } catch (err) {
-      logger.warn({ userId, err }, '📁 [TwinScaffold] propertiesJson fallback query also failed — continuing without geo');
+      logger.warn({ userId, err }, '📁 [TwinScaffold] locatable objects query failed');
     }
   }
-  logger.info({ userId, locatable: locatableRaw.length }, '🌍 [TwinScaffold] Locatable objects loaded');
 
-  // ── v4.0: Real property definitions from neo4j-sync prop_ fields ──
-  const propertiesRaw = await neo4jQuery<any>(
-    `MATCH (ot:ObjectType {userId: $userId})
-     WITH ot, [k IN keys(ot) WHERE k STARTS WITH 'prop_'] AS propKeys
-     UNWIND propKeys AS pk
-     RETURN ot.id AS objectTypeId, ot.name AS objectTypeName,
-            substring(pk, 5) AS column, ot[pk] AS definition
-     ORDER BY ot.name, pk`,
-    { userId }, 'READ',
-  );
+  // ── Build ObjectType lookup for joins ──
+  const otLookup = new Map<string, { id: string; name: string }>();
+  for (const ot of objectTypes) otLookup.set(ot.id, { id: ot.id, name: ot.name });
 
-  // ── v4.0: Real user-defined link types (RELATES_TO edges) ──
-  const linkTypesRaw = await neo4jQuery<any>(
-    `MATCH (src:ObjectType {userId: $userId})-[r:RELATES_TO]->(tgt:ObjectType {userId: $userId})
-     RETURN r.id AS id, r.name AS name, r.displayName AS displayName,
-            r.description AS description,
-            src.id AS sourceTypeId, src.name AS sourceTypeName,
-            tgt.id AS targetTypeId, tgt.name AS targetTypeName,
-            r.cardinality AS cardinality, r.foreignKeyColumn AS foreignKeyColumn
-     ORDER BY src.name, tgt.name`,
-    { userId }, 'READ',
-  );
+  // ── Compute degree per ObjectType (count of link_types where it is source or target) ──
+  const degreeCounts = new Map<string, number>();
+  for (const lt of linkTypes) {
+    degreeCounts.set(lt.source_type_id, (degreeCounts.get(lt.source_type_id) || 0) + 1);
+    degreeCounts.set(lt.target_type_id, (degreeCounts.get(lt.target_type_id) || 0) + 1);
+  }
 
-  logger.info({ userId, properties: propertiesRaw.length, linkTypes: linkTypesRaw.length }, '📁 [TwinScaffold] v4.0 real data loaded');
+  // ── Parallel batch 2: Instance link stats (depends on linkTypes for names) ──
+  let instanceLinkStatsRaw: any[] = [];
+  try {
+    // Use RPC or join-based query: fetch object_links grouped by link_type_id
+    const { data: linkStatsData, error: linkStatsErr } = await supabaseAdmin
+      .from('object_links')
+      .select('link_type_id, source_object_id')
+      .eq('user_id', userId);
 
-  // ── v4.0: Instance link stats — aggregated LINKED_TO counts ──
-  const instanceLinkStatsRaw = await neo4jQuery<any>(
-    `MATCH (a:Object {userId: $userId})-[r:LINKED_TO]->(b:Object {userId: $userId})
-     MATCH (sta:ObjectType {id: a.objectTypeId, userId: $userId})
-     MATCH (stb:ObjectType {id: b.objectTypeId, userId: $userId})
-     RETURN r.displayName AS linkTypeName,
-            sta.name AS sourceTypeName, stb.name AS targetTypeName,
-            count(r) AS linkCount
-     ORDER BY linkCount DESC
-     LIMIT 50`,
-    { userId }, 'READ',
-  );
+    if (linkStatsErr) {
+      logger.warn({ userId, err: linkStatsErr }, '📁 [TwinScaffold] instance link stats query failed');
+    } else if (linkStatsData) {
+      // Aggregate counts per link_type_id
+      const countsByLinkType = new Map<string, number>();
+      for (const row of linkStatsData) {
+        countsByLinkType.set(row.link_type_id, (countsByLinkType.get(row.link_type_id) || 0) + 1);
+      }
+      // Map to stats with type names
+      for (const [linkTypeId, count] of countsByLinkType) {
+        const lt = linkTypes.find((l: any) => l.id === linkTypeId);
+        if (!lt) continue;
+        const srcOt = otLookup.get(lt.source_type_id);
+        const tgtOt = otLookup.get(lt.target_type_id);
+        instanceLinkStatsRaw.push({
+          linkTypeName: lt.display_name || lt.name || 'related_to',
+          sourceTypeName: srcOt?.name || '',
+          targetTypeName: tgtOt?.name || '',
+          linkCount: count,
+        });
+      }
+      // Sort by linkCount desc, limit 50
+      instanceLinkStatsRaw.sort((a: any, b: any) => b.linkCount - a.linkCount);
+      instanceLinkStatsRaw = instanceLinkStatsRaw.slice(0, 50);
+    }
+  } catch (err) {
+    logger.warn({ userId, err }, '📁 [TwinScaffold] instance link stats aggregation failed');
+  }
+
+  logger.info({ userId, properties: propertiesRaw.length, linkTypes: linkTypes.length }, '📁 [TwinScaffold] v4.0 real data loaded');
+
+  // ── Vitals — computed from available Supabase data ──
+  const totalObjects = objectTypes.reduce((sum: number, ot: any) => sum + num(ot.object_count), 0);
+  const typeCount = objectTypes.length;
+
+  logger.info({ userId, typeCount, totalObjects, types: objectTypes.map((ot: any) => ot.name), locatable: locatableRaw.length }, '📁 [TwinScaffold] Intelligence ready');
 
   return {
     vitals: {
-      typeCount: num(v.typeCount), totalObjects: num(v.totalObjects),
-      totalLinks: num(v.totalLinks), segmentCount: num(v.segmentCount),
-      anomalyCount: num(v.anomalyCount), communityCount: num(v.communityCount),
-      avgHealth: num(v.avgHealth), avgRisk: num(v.avgRisk),
-      graphDensity: num(v.graphDensity), criticalTypes: num(v.criticalTypes),
-      warningTypes: num(v.warningTypes), synthesis: v.synthesis || null,
+      typeCount,
+      totalObjects,
+      totalLinks: totalLinksCount,
+      segmentCount: 0,
+      anomalyCount: 0,
+      communityCount: 0,
+      avgHealth: 0,
+      avgRisk: 0,
+      graphDensity: typeCount > 1 ? linkTypes.length / (typeCount * (typeCount - 1)) : 0,
+      criticalTypes: 0,
+      warningTypes: 0,
+      synthesis: null,
     },
-    types: typesRaw.map((t: any) => ({
-      id: t.id, name: t.name, description: t.description || '', pluralName: t.pluralName || '',
-      synthesis: t.synthesis || '', sourceService: t.sourceService || '',
-      totalObjects: num(t.totalObjects), healthScore: num(t.healthScore),
-      riskScore: num(t.riskScore), riskCategory: t.riskCategory || 'healthy',
-      hubScore: num(t.hubScore), pageRank: num(t.pageRank),
-      bridgeScore: num(t.bridgeScore), influenceScore: num(t.influenceScore),
-      flowRole: t.flowRole || 'isolated', flowDepth: num(t.flowDepth),
-      communityId: t.communityId, communityLabel: num(t.communityLabel),
-      cascadeImpact: num(t.cascadeImpact), contagionRisk: num(t.contagionRisk),
-      degree: num(t.degree), schemaAnalysis: t.schemaAnalysis || null,
-      populationAnalysis: t.populationAnalysis || null, crossTypeContext: t.crossTypeContext || null,
-      dataLineage: t.dataLineage || null, relationshipTopology: t.relationshipTopology || null,
+    types: objectTypes.map((ot: any) => ({
+      id: ot.id,
+      name: ot.name,
+      description: ot.description || '',
+      pluralName: ot.plural_name || '',
+      synthesis: '',
+      sourceService: ot.source_service || '',
+      totalObjects: num(ot.object_count),
+      healthScore: 0,
+      riskScore: 0,
+      riskCategory: 'healthy',
+      hubScore: 0,
+      pageRank: 0,
+      bridgeScore: 0,
+      influenceScore: 0,
+      flowRole: 'isolated',
+      flowDepth: 0,
+      communityId: 0,
+      communityLabel: 0,
+      cascadeImpact: 0,
+      contagionRisk: 0,
+      degree: num(degreeCounts.get(ot.id)),
+      schemaAnalysis: null,
+      populationAnalysis: null,
+      crossTypeContext: null,
+      dataLineage: null,
+      relationshipTopology: null,
     })),
-    segments: segmentsRaw.map((s: any) => ({
-      id: s.id, name: s.name, parentTypeId: s.parentTypeId, parentTypeName: s.parentTypeName,
-      estimatedCount: num(s.estimatedCount), percentage: num(s.percentage), description: s.segDescription || '',
-    })),
-    anomalies: anomaliesRaw.map((a: any) => ({
-      id: a.id, anomalyType: a.anomalyType || 'unknown', severity: a.severity || 'low',
-      description: a.description || '', parentTypeId: a.parentTypeId,
-      parentTypeName: a.parentTypeName, weight: num(a.weight),
-    })),
-    connections: connectionsRaw.map((c: any) => ({
-      fromId: c.fromId, fromName: c.fromName, toId: c.toId, toName: c.toName,
-      relType: c.relType, weight: num(c.weight), confidence: num(c.confidence),
-      meaning: c.meaning || '', fkProperty: c.fkProperty || '',
-    })),
-    communities: communitiesRaw.map((c: any) => ({
-      label: num(c.label), memberCount: num(c.memberCount),
-      memberNames: c.memberNames || [], memberIds: c.memberIds || [],
-      avgHealth: num(c.avgHealth), totalObjects: num(c.totalObjects),
-    })),
-    criticalPath: critPathRaw.map((p: any) => ({ from: p.from, to: p.to })),
-    locatableObjects: locatableRaw.map((o: any) => {
-      let lat = num(o.lat);
-      let lng = num(o.lng);
-
-      // v3.0 fix: If lat/lng are 0 (fallback query or missing spatial), parse from propertiesJson
-      if (lat === 0 && lng === 0 && o.propertiesJson) {
-        const props = safeParse(o.propertiesJson, null);
-        if (props) {
-          lat = num(props.geo_latitude ?? props.latitude ?? props.lat ?? 0);
-          lng = num(props.geo_longitude ?? props.longitude ?? props.lng ?? props.lon ?? 0);
-        }
-      }
-
+    segments: [],
+    anomalies: [],
+    connections: linkTypes.map((lt: any) => {
+      const srcOt = otLookup.get(lt.source_type_id);
+      const tgtOt = otLookup.get(lt.target_type_id);
       return {
-        id: o.id, name: o.name || '',
-        objectTypeId: o.objectTypeId, objectTypeName: o.objectTypeName || '',
-        lat, lng,
-        propertiesJson: o.propertiesJson || null,
-      };
-    // v3.0 fix: Validate non-zero AND within valid geographic range
-    }).filter(o => o.lat !== 0 && o.lng !== 0 && o.lat >= -90 && o.lat <= 90 && o.lng >= -180 && o.lng <= 180),
-    properties: propertiesRaw.map((p: any) => {
-      const def = (p.definition || '') as string;
-      const match = def.match(/^([^(]+?)(?:\s*\((.+)\))?$/);
-      return {
-        id: `${p.objectTypeId}::${p.column}`,
-        objectTypeId: p.objectTypeId,
-        objectTypeName: p.objectTypeName || '',
-        column: p.column || '',
-        displayName: p.column || '',
-        dataType: match ? match[1].trim() : def,
-        role: match && match[2] ? match[2].trim() : '',
+        fromId: lt.source_type_id,
+        fromName: srcOt?.name || '',
+        toId: lt.target_type_id,
+        toName: tgtOt?.name || '',
+        relType: 'USER_DEFINED',
+        weight: 1,
+        confidence: 1,
+        meaning: lt.display_name || lt.name || '',
+        fkProperty: lt.foreign_key_column || '',
       };
     }),
-    linkTypes: linkTypesRaw.map((l: any) => ({
-      id: l.id || '', name: l.name || '', displayName: l.displayName || l.name || '',
-      description: l.description || '',
-      sourceTypeId: l.sourceTypeId, sourceTypeName: l.sourceTypeName || '',
-      targetTypeId: l.targetTypeId, targetTypeName: l.targetTypeName || '',
-      cardinality: l.cardinality || 'many_to_many',
-      foreignKeyColumn: l.foreignKeyColumn || '',
+    communities: [],
+    criticalPath: [],
+    locatableObjects: locatableRaw.map((o: any) => {
+      const props = o.properties || {};
+      const lat = num(props.geo_latitude ?? props.latitude ?? props.lat ?? 0);
+      const lng = num(props.geo_longitude ?? props.longitude ?? props.lng ?? props.lon ?? 0);
+      // Look up ObjectType name from the map
+      const otName = otLookup.get(o.object_type_id)?.name || '';
+
+      return {
+        id: o.id,
+        name: o.name || '',
+        objectTypeId: o.object_type_id,
+        objectTypeName: otName,
+        lat,
+        lng,
+        propertiesJson: JSON.stringify(props),
+      };
+    // Validate non-zero AND within valid geographic range
+    }).filter(o => o.lat !== 0 && o.lng !== 0 && o.lat >= -90 && o.lat <= 90 && o.lng >= -180 && o.lng <= 180),
+    properties: propertiesRaw.map((p: any) => ({
+      id: p.id || `${p.object_type_id}::${p.column_name}`,
+      objectTypeId: p.object_type_id,
+      objectTypeName: otLookup.get(p.object_type_id)?.name || '',
+      column: p.column_name || '',
+      displayName: p.display_name || p.column_name || '',
+      dataType: p.data_type || '',
+      role: p.role || '',
     })),
+    linkTypes: linkTypes.map((lt: any) => {
+      const srcOt = otLookup.get(lt.source_type_id);
+      const tgtOt = otLookup.get(lt.target_type_id);
+      return {
+        id: lt.id || '',
+        name: lt.name || '',
+        displayName: lt.display_name || lt.name || '',
+        description: '',
+        sourceTypeId: lt.source_type_id,
+        sourceTypeName: srcOt?.name || '',
+        targetTypeId: lt.target_type_id,
+        targetTypeName: tgtOt?.name || '',
+        cardinality: lt.cardinality || 'many_to_many',
+        foreignKeyColumn: lt.foreign_key_column || '',
+      };
+    }),
     instanceLinkStats: instanceLinkStatsRaw.map((s: any) => ({
       linkTypeName: s.linkTypeName || 'related_to',
       sourceTypeName: s.sourceTypeName || '',

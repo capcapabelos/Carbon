@@ -43,12 +43,52 @@ export async function GET(request: NextRequest) {
   const userId = searchParams.get('userId');
   const objectTypeId = searchParams.get('objectTypeId');
   const objectId = searchParams.get('objectId');
+  const scope = searchParams.get('scope');
 
   if (!userId) {
     return NextResponse.json({ error: 'userId required' }, { status: 400 });
   }
 
   try {
+    // ── Full relation index: all dataset↔credential and dataset↔OT links for this user ──
+    if (scope === 'relation_index') {
+      const [dsRes, otdRes] = await Promise.all([
+        supabaseAdmin.from('datasets').select('id, credential_id').eq('user_id', userId),
+        supabaseAdmin.from('object_type_datasets').select('dataset_id, object_type_id'),
+      ]);
+      return NextResponse.json({
+        datasetCredentials: (dsRes.data || []).filter(d => d.credential_id).map(d => ({ datasetId: d.id, credentialId: d.credential_id })),
+        datasetObjectTypes: (otdRes.data || []).map(l => ({ datasetId: l.dataset_id, objectTypeId: l.object_type_id })),
+      });
+    }
+
+    // ── Reverse lookup: which object types are backed by a given dataset? ──
+    if (scope === 'by_dataset') {
+      const datasetId = searchParams.get('datasetId');
+      if (!datasetId) return NextResponse.json({ error: 'datasetId required' }, { status: 400 });
+
+      const { data: links } = await supabaseAdmin
+        .from('object_type_datasets')
+        .select('object_type_id, key_column, dataset_name, source_service')
+        .eq('dataset_id', datasetId);
+
+      if (!links || links.length === 0) return NextResponse.json({ objectTypes: [] });
+
+      const otIds = links.map(l => l.object_type_id);
+      const { data: ots } = await supabaseAdmin
+        .from('object_types')
+        .select('id, name, color, icon, status')
+        .in('id', otIds)
+        .eq('user_id', userId)
+        .neq('status', 'archived');
+
+      return NextResponse.json({
+        objectTypes: (ots || []).map(ot => ({
+          id: ot.id, name: ot.name, color: ot.color, icon: ot.icon,
+        })),
+      });
+    }
+
     // If objectId is given, resolve its object type first
     let resolvedTypeId = objectTypeId;
     let focusedObjectMeta: Record<string, any> | null = null;

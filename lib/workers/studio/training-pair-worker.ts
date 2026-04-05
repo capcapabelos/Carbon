@@ -408,7 +408,7 @@ async function processJob(job: Job<PairGenerationJobData>): Promise<PairGenerati
     workerLogger.info({
       purpose: pipeConfig.purposeTitle,
       taskCategory: pipeConfig.taskCategory,
-      isCanvas: pipeConfig.isCanvasAgent,
+      isCanvas: (pipeConfig as any).isCanvasAgent,
       promptStyle: pipeConfig.prompt.promptStyle,
       seedCount: pipeConfig.seeds.count,
       strategies: pipeConfig.expansion.strategies.filter(s => s.enabled).length,

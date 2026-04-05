@@ -160,7 +160,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
 
   const graph = useTwinGraph({ userId: userId ?? null, isDark: darkMode, initialConfig });
   const {
-    visibleNodes, visibleRels, allRels, dataMap, edgeDataMap, meta,
+    visibleNodes, visibleRels, allRels, dataMap, edgeDataMap, meta, dataVersion,
     isLoading, error, refetch, silentRefresh,
     filters, toggleFilter, clearFilters,
     expanded, expandNode, collapseNode, expandAll, collapseAll,
@@ -263,6 +263,53 @@ function TwinTabReady({ initialConfig, saveConfig }: {
   const handleDismiss = useCallback((ids: string[]) => nvlRef.current?.removeNodesWithIds(ids), []);
   const handleFitTo = useCallback((ids: string[]) => nvlRef.current?.fit(ids), []);
   const handleSelectRelated = useCallback((ids: string[]) => nvlRef.current?.addAndUpdateElementsInGraph(ids.map(id => ({ id, selected: true })), []), []);
+
+  // Pending fit-in-twin target — waits for the node to appear in visibleNodes after expand
+  const pendingFitRef = useRef<string | null>(null);
+
+  /** Fit in Twin — resolve a query-output node to the twin canvas with smooth zoom. */
+  const handleFitInTwin = useCallback((queryNodeId: string) => {
+    const rawId = queryNodeId.replace(/^obj:/, '');
+    let twinNodeId: string | null = null;
+
+    if (dataMap.has(queryNodeId)) twinNodeId = queryNodeId;
+    else if (dataMap.has(`obj:${rawId}`)) twinNodeId = `obj:${rawId}`;
+    else if (dataMap.has(rawId)) twinNodeId = rawId;
+    else {
+      for (const [key, node] of dataMap) {
+        if (node.properties?.id === rawId || key.includes(rawId)) { twinNodeId = key; break; }
+      }
+    }
+    if (!twinNodeId) return;
+
+    const node = dataMap.get(twinNodeId);
+    if (!node) return;
+
+    // Check if the node is already visible — if so, just smooth-zoom directly
+    const alreadyVisible = visibleNodes.some(n => n.id === twinNodeId);
+    if (alreadyVisible) {
+      pendingFitRef.current = null;
+      setTimeout(() => nvlRef.current?.fit([twinNodeId!], { animated: true, maxZoom: 2.5 }), 50);
+      return;
+    }
+
+    // Node not visible — expand its parent and queue the fit for when it appears
+    if (node.label === 'Object' && node.properties?.objectTypeId) {
+      expandNode(node.properties.objectTypeId);
+    }
+    pendingFitRef.current = twinNodeId;
+  }, [dataMap, expandNode, visibleNodes]);
+
+  // When visibleNodes changes, check if our pending fit target is now visible
+  useEffect(() => {
+    const target = pendingFitRef.current;
+    if (!target) return;
+    const found = visibleNodes.some(n => n.id === target);
+    if (!found) return;
+    pendingFitRef.current = null;
+    // Let NVL finish laying out the new nodes, then smooth-zoom
+    setTimeout(() => nvlRef.current?.fit([target], { animated: true, maxZoom: 2.5 }), 600);
+  }, [visibleNodes]);
 
   // Decorate rels with selected state — subtle highlight instead of NVL's bright cyan
   const decoratedRels = useMemo(() => {
@@ -479,7 +526,10 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           )}
 
           {/* NVL — ALWAYS mounted if we have data */}
+          {/* key={dataVersion} forces NVL to re-mount on refetch so stale html
+              overlays (e.g. camo patterns from a previous color) are cleaned up. */}
           <InteractiveNvlWrapper
+            key={dataVersion}
             ref={nvlRef}
             nodes={visibleNodes}
             rels={decoratedRels}
@@ -620,6 +670,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
               onToggleTemplates={() => setShowTemplates(p => !p)}
               onCloseTemplates={() => setShowTemplates(false)}
               insertTemplateRef={insertTemplateRef}
+              onFitInTwin={handleFitInTwin}
             />
           )}
         </div>
@@ -660,7 +711,6 @@ function TwinTabReady({ initialConfig, saveConfig }: {
           for (const id of selection.typeIds) merged.add(id);
           unhideAll();
           setWorkspaceTypeIds([...merged]);
-          expandAll();
           setShowNodeBrowser(false);
         }} />
       )}

@@ -176,6 +176,13 @@ export function useTwinGraph(o: {
           }
         }
       }
+      // Also strip stale icon/pattern from the global 'ObjectType' label style.
+      // These leak in when a camo ObjectType's style is saved as the global default,
+      // then incorrectly overlay all non-camo ObjectType nodes.
+      const otGlobal = m.get('ObjectType');
+      if (otGlobal && (otGlobal.icon || otGlobal.pattern)) {
+        m.set('ObjectType', { color: otGlobal.color, size: otGlobal.size });
+      }
       return m;
     }
   );
@@ -189,6 +196,10 @@ export function useTwinGraph(o: {
   // Ref for stable access inside fetch callbacks; state for React reactivity (auto-save).
   const activeTypeIds = useRef<string[]>(initialConfig?.workspaceTypeIds || []);
   const [workspaceTypeIds, setWorkspaceTypeIdsState] = useState<string[]>(initialConfig?.workspaceTypeIds || []);
+
+  // ── Data version — increments on every successful fetch, used as NVL key to
+  //    force a clean re-mount so stale html overlays (e.g. camo) are removed. ──
+  const [dataVersion, setDataVersion] = useState(0);
 
   // ── Full fetch — always uses activeTypeIds.current ──
   const fid = useRef(0);
@@ -225,6 +236,7 @@ export function useTwinGraph(o: {
       edgeIdsRef.current = new Set(d.edges.map((e: TwinGraphEdge) => e.edgeId));
 
       setMeta({ nodeCount: d.nodeCount, edgeCount: d.edgeCount, labelCounts: d.labelCounts, relTypeCounts: d.relTypeCounts, downloadedAt: d.downloadedAt });
+      setDataVersion(v => v + 1);
     } catch (e: any) { if (id === fid.current) setError(e.message); }
     finally { if (id === fid.current) setLoading(false); }
   }, [userId]);
@@ -437,6 +449,10 @@ export function useTwinGraph(o: {
       // Overlay: only let perTypeStyle control overlay if user explicitly set icon/pattern.
       // A style with just color/size (from init cleanup) should NOT suppress DB camo.
       const hasVisualOverride = perTypeStyle && (perTypeStyle.icon !== undefined || perTypeStyle.pattern !== undefined);
+      // When a node has its own DB color (nodeColor) and no camo, the global label style's
+      // icon/pattern overlay should NOT be applied — it would paint a stale camo pattern from
+      // another ObjectType over nodes that have their own explicit color.
+      const hasOwnColor = !!nodeColor && !camoHtml;
       const overlay = hasVisualOverride
         ? (perTypeStyle!.pattern && perTypeStyle!.icon
             ? { overlayIcon: { url: perTypeStyle!.icon, position: [0, 0], size: 1 }, icon: undefined, html: undefined }
@@ -445,9 +461,9 @@ export function useTwinGraph(o: {
               : { icon: undefined, overlayIcon: undefined, html: undefined })
         : camoHtml
           ? { html: camoHtml, overlayIcon: undefined, icon: undefined }
-          : s?.icon && s.pattern
+          : !hasOwnColor && s?.icon && s.pattern
             ? { overlayIcon: { url: s.icon, position: [0, 0], size: 1 }, icon: undefined, html: undefined }
-            : s?.icon
+            : !hasOwnColor && s?.icon
               ? { icon: s.icon, overlayIcon: undefined, html: undefined }
               : { icon: undefined, overlayIcon: undefined, html: undefined };
       return {
@@ -659,7 +675,7 @@ export function useTwinGraph(o: {
   }, [expanded]);
 
   return {
-    visibleNodes, visibleRels, allRels, dataMap: dMap, edgeDataMap: eMap, rawEdges: rawE, meta,
+    visibleNodes, visibleRels, allRels, dataMap: dMap, edgeDataMap: eMap, rawEdges: rawE, meta, dataVersion,
     isLoading: loading, error, refetch, silentRefresh, injectNodes,
     filters, toggleFilter, clearFilters,
     expanded: expanded ?? new Set<string>(), expandNode, collapseNode, expandAll, collapseAll,

@@ -221,7 +221,7 @@
 
 .tableHead {
   display: grid;
-  grid-template-columns: 2.5fr 1fr 1fr 1fr 0.8fr 60px;
+  grid-template-columns: 2fr 0.8fr 1fr 0.9fr 1.8fr 60px;
   padding: 10px 16px;
   background: var(--ws-bg-elevated, rgba(255, 255, 255, 0.02));
   border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
@@ -237,7 +237,7 @@
 
 .tableRow {
   display: grid;
-  grid-template-columns: 2.5fr 1fr 1fr 1fr 0.8fr 60px;
+  grid-template-columns: 2fr 0.8fr 1fr 0.9fr 1.8fr 60px;
   padding: 12px 16px;
   align-items: center;
   border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.04));
@@ -256,6 +256,14 @@
 .tableCell {
   font-size: 13px;
   color: var(--ws-text-secondary, #8b929a);
+}
+
+.descriptionCell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ws-text-tertiary, rgba(255, 255, 255, 0.35));
+  font-size: 12.5px;
 }
 
 /* ── Model Name Cell ── */

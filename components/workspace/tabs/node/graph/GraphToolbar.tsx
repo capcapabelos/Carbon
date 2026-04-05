@@ -7,6 +7,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import styles from './graph.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 export type LayoutType = 'hierarchy' | 'vertical_hierarchy' | 'level' | 'force' | 'color' | 'grid' | 'vertical' | 'horizontal';
 
@@ -19,6 +20,8 @@ interface Props {
   onLayout: (type: LayoutType) => void;
   /** When true, toolbar shifts left to make room for the color panel */
   shifted?: boolean;
+  onLineage?: () => void;
+  lineageActive?: boolean;
 }
 
 const LAYOUTS: { id: LayoutType; label: string; shortcut: string; icon: React.ReactNode }[] = [
@@ -56,7 +59,7 @@ const LAYOUTS: { id: LayoutType; label: string; shortcut: string; icon: React.Re
   },
 ];
 
-export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, hasSelection, onLayout, shifted }: Props) {
+export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, hasSelection, onLayout, shifted, onLineage, lineageActive }: Props) {
   const [showLayoutMenu, setShowLayoutMenu] = useState(false);
   const layoutRef = useRef<HTMLDivElement>(null);
 
@@ -215,11 +218,8 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
 
       <div className={styles.toolbarDivider} />
 
-      <button className={styles.toolbarBtnSquare}>
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" />
-          <rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" />
-        </svg>
+      <button className={`${styles.toolbarBtnSquare} ${lineageActive ? styles.toolbarBtnSquareActive : ''}`} title="Data Lineage" onClick={onLineage}>
+        {renderIconByName('data-lineage', 16, lineageActive ? '#2d72d2' : 'currentColor')}
       </button>
     </div>
   );

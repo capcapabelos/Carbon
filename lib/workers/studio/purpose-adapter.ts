@@ -14,8 +14,7 @@
  * What we do: the PurposeSuggestion (rich object from the wizard) becomes a PipelineConfig
  * that tells each module HOW to behave for THIS specific purpose.
  *
- * Key insight: taskType is NOT a binary switch (canvas vs non-canvas).
- * It's a spectrum that configures:
+ * Key insight: taskType is a spectrum that configures:
  *   - Which augmentation strategies to use and with what weights
  *   - What the judge should prioritize (fidelity for extraction, creativity for generation)
  *   - How many seeds to generate and at what difficulty distribution
@@ -60,12 +59,10 @@ export interface PipelineConfig {
   purposeId: string;
   purposeTitle: string;
   taskCategory: TaskCategory;
-  isCanvasAgent: boolean;
-  canvasMode?: 'collaborative' | 'supervised' | 'autonomous';
 
   // ── Prompt construction (→ prompt-builder) ──
   prompt: {
-    systemMessage: string;           // Cleaned system prompt (canvas directives extracted)
+    systemMessage: string;           // Cleaned system prompt
     coreExpertise: string;           // Domain expertise extracted from systemPrompt
     inputStructure: string;          // How user messages should be structured
     outputStructure: string;         // What the model should produce
@@ -120,7 +117,6 @@ export type TaskCategory =
   | 'regression'
   | 'anomaly-detection'
   | 'recommendation'
-  | 'canvas-agent'
   | 'conversational'
   | 'custom';
 
@@ -128,7 +124,6 @@ export type PromptStyle =
   | 'data-centric'       // "Given this row, analyze..."
   | 'instruction-centric' // "Write a summary of..."
   | 'conversational'      // "A user asks about..."
-  | 'workflow'            // Canvas agent: "Design a workflow..."
   | 'hybrid';            // Mix of data + instruction
 
 export interface StrategyConfig {
@@ -165,11 +160,9 @@ export function adaptPurpose(
   },
 ): PipelineConfig {
   const taskCategory = resolveTaskCategory(purpose.taskType);
-  const isCanvas = taskCategory === 'canvas-agent';
-  const canvasMode = isCanvas ? extractCanvasMode(purpose.taskType) : undefined;
 
-  // ── Extract clean system prompt (strip canvas directives if present) ──
-  const { coreExpertise, cleanedPrompt } = parseSystemPrompt(purpose.systemPrompt, isCanvas);
+  // ── Extract clean system prompt ──
+  const { coreExpertise, cleanedPrompt } = parseSystemPrompt(purpose.systemPrompt);
 
   // ── Determine which columns matter most ──
   const focusColumns = resolveFocusColumns(purpose.relevantSources, schema);
@@ -185,8 +178,6 @@ export function adaptPurpose(
     purposeId: purpose.id,
     purposeTitle: purpose.title,
     taskCategory,
-    isCanvasAgent: isCanvas,
-    canvasMode,
 
     prompt: {
       systemMessage: cleanedPrompt,
@@ -201,14 +192,14 @@ export function adaptPurpose(
 
     expansion: {
       strategies,
-      maxExpandRatio: isCanvas ? 0.4 : taskCategory === 'extraction' ? 0.7 : 0.6,
+      maxExpandRatio: taskCategory === 'extraction' ? 0.7 : 0.6,
       coherenceStrictness: taskCategory === 'extraction' ? 'high' : taskCategory === 'generation' ? 'low' : 'medium',
     },
 
     judge: {
       enabled: globalConfig?.enableJudge !== false,
       weights: judgeWeights,
-      threshold: globalConfig?.qualityThreshold ?? (isCanvas ? 0.55 : 0.6),
+      threshold: globalConfig?.qualityThreshold ?? 0.6,
       batchSize: 20,
     },
 
@@ -230,10 +221,6 @@ export function adaptPurpose(
 // ============================================================================
 
 function resolveTaskCategory(taskType: string): TaskCategory {
-  if (taskType.startsWith('canvas-agent') || taskType.startsWith('canvas-orchestrator')) {
-    return 'canvas-agent';
-  }
-
   const known: Record<string, TaskCategory> = {
     'classification': 'classification',
     'extraction': 'extraction',
@@ -249,41 +236,15 @@ function resolveTaskCategory(taskType: string): TaskCategory {
   return known[taskType] || 'custom';
 }
 
-function extractCanvasMode(taskType: string): 'collaborative' | 'supervised' | 'autonomous' {
-  if (taskType.includes('autonomous')) return 'autonomous';
-  if (taskType.includes('supervised')) return 'supervised';
-  return 'collaborative';
-}
-
 // ============================================================================
 // SYSTEM PROMPT PARSING
 // ============================================================================
 
-/**
- * Extract core expertise and clean canvas directives from systemPrompt.
- * Canvas agents have [Canvas Agent Directives], [Agent Mission], etc.
- * embedded in the systemPrompt. We extract these for structured use
- * and return the clean domain expertise portion.
- */
 function parseSystemPrompt(
   systemPrompt: string,
-  isCanvas: boolean,
 ): { coreExpertise: string; cleanedPrompt: string } {
-  if (!isCanvas || !systemPrompt.includes('[Canvas Agent Directives]')) {
-    return {
-      coreExpertise: systemPrompt.substring(0, 500),
-      cleanedPrompt: systemPrompt,
-    };
-  }
-
-  // Extract everything before [Canvas Agent Directives] as core expertise
-  const directivesStart = systemPrompt.indexOf('[Canvas Agent Directives]');
-  const coreExpertise = systemPrompt.substring(0, directivesStart).trim();
-
-  // The full prompt is still useful as the system message —
-  // the canvas directives help the model understand its orchestration role
   return {
-    coreExpertise: coreExpertise || systemPrompt.substring(0, 500),
+    coreExpertise: systemPrompt.substring(0, 500),
     cleanedPrompt: systemPrompt,
   };
 }
@@ -340,7 +301,6 @@ function resolvePromptStyle(task: TaskCategory): PromptStyle {
     'summarization': 'instruction-centric',
     'question-answering': 'conversational',
     'recommendation': 'conversational',
-    'canvas-agent': 'workflow',
     'conversational': 'conversational',
     'custom': 'hybrid',
   };
@@ -362,8 +322,7 @@ function resolveSeedConfig(
 
   // Base count varies by task complexity
   let count = 6;
-  if (task === 'canvas-agent') count = 5;               // Canvas needs fewer but more specialized seeds
-  else if (task === 'extraction') count = 8;             // Extraction benefits from more pattern variety
+  if (task === 'extraction') count = 8;             // Extraction benefits from more pattern variety
   else if (task === 'question-answering') count = 8;     // QA needs diverse question types
   else if (task === 'generation') count = 7;
   else if (task === 'classification') count = 6;
@@ -387,7 +346,7 @@ function resolveSeedConfig(
   return {
     count,
     difficulty: { easy, medium, hard },
-    requireMultiTurn: ['question-answering', 'conversational', 'canvas-agent', 'recommendation'].includes(task),
+    requireMultiTurn: ['question-answering', 'conversational', 'recommendation'].includes(task),
     minColumnsPerPair: Math.min(
       task === 'classification' ? 3 : task === 'extraction' ? 2 : 4,
       colCount,
@@ -407,7 +366,6 @@ function resolveSeedConfig(
  * Extraction: heavy on partial info (extract from incomplete data)
  * Generation: heavy on format variation + specificity gradient
  * QA: heavy on reformulation + multi-turn
- * Canvas: heavy on multi-turn + negation (edge cases in workflows)
  */
 function resolveStrategies(
   task: TaskCategory,
@@ -482,14 +440,6 @@ function resolveStrategies(
       strategies.entity_crossover.weight = 0.10;
       break;
 
-    case 'canvas-agent':
-      strategies.multi_turn.weight = 0.30;           // Workflows are multi-step conversations
-      strategies.negation.weight = 0.20;             // "What if this step fails?"
-      strategies.format_shift.weight = 0.15;
-      strategies.entity_crossover.weight = 0.05;     // Less useful for canvas
-      strategies.partial_info.weight = 0.05;
-      break;
-
     case 'regression':
       strategies.entity_crossover.weight = 0.25;     // Different numeric inputs
       strategies.partial_info.weight = 0.20;         // Predict from missing features
@@ -538,7 +488,6 @@ function resolveJudgeWeights(task: TaskCategory): JudgeWeights {
     'regression':         { coherence: 0.15, fidelity: 0.35, complexity: 0.15, utility: 0.25, naturalness: 0.10 },
     'anomaly-detection':  { coherence: 0.20, fidelity: 0.30, complexity: 0.20, utility: 0.20, naturalness: 0.10 },
     'recommendation':     { coherence: 0.15, fidelity: 0.15, complexity: 0.20, utility: 0.25, naturalness: 0.25 },
-    'canvas-agent':       { coherence: 0.25, fidelity: 0.10, complexity: 0.25, utility: 0.25, naturalness: 0.15 },
     'conversational':     { coherence: 0.15, fidelity: 0.15, complexity: 0.15, utility: 0.25, naturalness: 0.30 },
     'custom':             { coherence: 0.20, fidelity: 0.20, complexity: 0.20, utility: 0.20, naturalness: 0.20 },
   };
@@ -557,9 +506,7 @@ function resolveDifficultyDistribution(
   // High-confidence data can support more hard pairs
   // Low-confidence data needs more easy pairs for a stable base
   if (confidence > 0.7) {
-    return task === 'canvas-agent'
-      ? { easy: 0.20, medium: 0.40, hard: 0.40 }   // Canvas agents need complex reasoning
-      : { easy: 0.30, medium: 0.35, hard: 0.35 };
+    return { easy: 0.30, medium: 0.35, hard: 0.35 };
   }
   if (confidence > 0.4) {
     return { easy: 0.40, medium: 0.35, hard: 0.25 }; // Default balanced
@@ -597,8 +544,6 @@ function inferInputStructure(task: TaskCategory, schema: SchemaProfile): string 
       return `Evaluate this data point for anomalies: ${numCols.concat(catCols).slice(0, 6).join(', ')}`;
     case 'recommendation':
       return `Based on: ${colNames.slice(0, 5).map(c => `${c}: {${c}}`).join(', ')}. What would you recommend?`;
-    case 'canvas-agent':
-      return `Design a workflow for: {task_description}. Available data: ${colNames.slice(0, 4).join(', ')}`;
     default:
       return `Given: ${colNames.slice(0, 6).map(c => `${c}: {${c}}`).join(', ')}`;
   }
@@ -623,8 +568,6 @@ function inferOutputStructure(task: TaskCategory, schema: SchemaProfile): string
       return 'Ranked recommendations with rationale based on the data';
     case 'regression':
       return 'Predicted value with confidence interval and key contributing factors';
-    case 'canvas-agent':
-      return 'Workflow definition with steps, conditions, and expected outputs';
     default:
       return 'Detailed analytical response based on the provided data';
   }

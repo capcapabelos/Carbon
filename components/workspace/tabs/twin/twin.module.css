@@ -206,18 +206,24 @@
 /* ════════════════════════════════════════════════════════════════════
    CONTEXT MENU — SOLID
    ════════════════════════════════════════════════════════════════════ */
-.contextMenu { background: #1e1e26; border: 1px solid #2a2a35; border-radius: 10px; box-shadow: 0 8px 32px rgba(0,0,0,0.5); padding: 4px 0; min-width: 210px; animation: menuFadeIn 0.1s ease; overflow: hidden; }
-:global(.light) .contextMenu, :global([data-theme="light"]) .contextMenu { background: #ffffff; border-color: #e0e0e4; box-shadow: 0 8px 32px rgba(0,0,0,0.12); }
+.contextMenu { background: #0e0e12; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04); padding: 5px; min-width: 220px; max-width: 300px; font-size: 13px; animation: menuFadeIn 0.1s ease; overflow: hidden; }
+:global(.light) .contextMenu, :global([data-theme="light"]) .contextMenu { background: #ffffff; border-color: #d8dde4; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.06); }
 @keyframes menuFadeIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
-.contextMenuHeader { display: flex; align-items: center; gap: 7px; padding: 8px 12px; }
+.contextMenuHeader { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
 .contextMenuDot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-.contextMenuName { font-size: 12px; font-weight: 600; color: var(--ws-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.contextMenuName { font-size: 13px; font-weight: 600; color: #e0e0e8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+:global(.light) .contextMenuName { color: #000 !important; }
 .contextMenuLabel { font-size: 9.5px; font-weight: 600; font-family: 'SF Mono','Fira Code',monospace; flex-shrink: 0; }
-.contextMenuDivider { height: 1px; background: #2a2a35; margin: 3px 0; }
+.contextMenuDivider { height: 1px; background: rgba(255, 255, 255, 0.06); margin: 4px 8px; }
 :global(.light) .contextMenuDivider { background: #e8e8ec; }
-.contextMenuItem { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 12px; border: none; background: transparent; color: var(--ws-text-secondary); font-size: 12px; font-weight: 450; font-family: inherit; cursor: pointer; text-align: left; transition: background 0.08s; }
-.contextMenuItem:hover { background: rgba(255,255,255,0.05); color: var(--ws-text); }
-:global(.light) .contextMenuItem:hover { background: rgba(0,0,0,0.04); }
+.contextMenuItem { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border: none; border-radius: 6px; background: transparent; color: #e0e0e8; font-size: 13px; font-weight: 500; font-family: inherit; cursor: pointer; text-align: left; transition: background 0.1s; }
+.contextMenuItem:hover { background: rgba(255, 255, 255, 0.06); }
+.contextMenuItem svg { color: #8b8b9e; flex-shrink: 0; }
+.contextMenuItem:hover svg { color: #c0c0d0; }
+:global(.light) .contextMenuItem { color: #000 !important; }
+:global(.light) .contextMenuItem:hover { background: rgba(0, 0, 0, 0.04); }
+:global(.light) .contextMenuItem svg { color: #374151 !important; }
+:global(.light) .contextMenuItem:hover svg { color: #000 !important; }
 .contextMenuItemDanger:hover { background: rgba(244,63,94,0.08) !important; color: #f43f5e !important; }
 
 /* ════════════════════════════════════════════════════════════════════

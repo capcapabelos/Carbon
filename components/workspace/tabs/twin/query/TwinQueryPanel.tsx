@@ -34,6 +34,7 @@ import type { Node as NvlNode, Relationship as NvlRelationship } from '@neo4j-nv
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
 import type { CategorizedTemplate, QueryTemplate } from './templates/TemplateLibrary';
 import CrossTypeJoinBuilder from './CrossTypeJoinBuilder';
+import QueryNodeMenu from './QueryNodeMenu';
 import { renderIconByName, resolveColor, createCamoHtmlOverlay } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import css from './TwinQueryPanel.module.css';
 
@@ -145,6 +146,8 @@ export interface TwinQueryPanelProps {
   onCloseTemplates?: () => void;
   /** Ref that parent reads to get insertTemplate function */
   insertTemplateRef?: React.MutableRefObject<((tmpl: QueryTemplate) => void) | null>;
+  /** Navigate the main Twin canvas to focus on a specific node */
+  onFitInTwin?: (nodeId: string) => void;
 }
 
 // ── Templates are in ./templates/TemplateLibrary.tsx ──
@@ -366,6 +369,7 @@ export default function TwinQueryPanel({
   onToggleTemplates,
   onCloseTemplates,
   insertTemplateRef,
+  onFitInTwin,
 }: TwinQueryPanelProps) {
   const [query, setQuery] = useState(DEFAULT_QUERY);
   const [result, setResult] = useState<QueryResult | null>(null);
@@ -1295,6 +1299,7 @@ export default function TwinQueryPanel({
                       typeColorMap={typeColorMap}
                       typeCamoMap={typeCamoMap}
                       onNodeSelect={onNodeSelect}
+                      onFitInTwin={onFitInTwin}
                       onQueryFromNode={(nodeId, nodeName) => {
                         const rawId = nodeId.replace(/^obj:/, '');
                         const q = `-- Neighbors of "${nodeName}"\nSELECT o.name AS source, o.id AS source_id,\n       lt.display_name AS link_type,\n       o2.name AS neighbor, o2.id AS target_id\nFROM object_links ol\nJOIN objects o ON ol.source_object_id = o.id\nJOIN objects o2 ON ol.target_object_id = o2.id\nLEFT JOIN link_types lt ON ol.link_type_id = lt.id\nWHERE ol.source_object_id = '${rawId}'\n   OR ol.target_object_id = '${rawId}'\nLIMIT 50`;
@@ -1677,16 +1682,18 @@ function CellContextMenu({ x, y, cellValue, row, col, hasId, isEditable, onCopyC
 // GRAPH RESULT CANVAS — Mini NVL canvas in results pane
 // ══════════════════════════════════════════════════════════════════
 
-function GraphResultCanvas({ graphData, isDark, typeColorMap, typeCamoMap, onNodeSelect, onQueryFromNode }: {
+function GraphResultCanvas({ graphData, isDark, typeColorMap, typeCamoMap, onNodeSelect, onFitInTwin, onQueryFromNode }: {
   graphData: NonNullable<QueryResult['graphData']>;
   isDark: boolean;
   typeColorMap?: Map<string, string>;
   typeCamoMap?: Map<string, string>;
   onNodeSelect?: (nodeId: string | null) => void;
+  onFitInTwin?: (nodeId: string) => void;
   onQueryFromNode: (nodeId: string, nodeName: string) => void;
 }) {
   const nvlRef = useRef<NVLClass>(null);
   const [ctxMenu, setCtxMenu] = useState<{ nodeId: string; x: number; y: number } | null>(null);
+  const [pinned, setPinned] = useState<Set<string>>(new Set());
 
   // ── Convert graphData to NVL format (resolve real ObjectType colors) ──
   const nvlNodes = useMemo<NvlNode[]>(() =>
@@ -1773,19 +1780,12 @@ function GraphResultCanvas({ graphData, isDark, typeColorMap, typeCamoMap, onNod
     // v3.1: Drag nodes — pin them in place after dragging
     onDrag: (ns: NvlNode[]) => {
       for (const n of ns) nvlRef.current?.pinNode(n.id);
+      setPinned(p => { const x = new Set(p); for (const n of ns) x.add(n.id); return x; });
     },
     onPan: true,  
 onZoom: true,  
 onMultiSelect: true,
   }), [graphData.nodes, onQueryFromNode, onNodeSelect]);
-
-  // Close context menu on outside click
-  useEffect(() => {
-    if (!ctxMenu) return;
-    const handler = () => setCtxMenu(null);
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [ctxMenu]);
 
   // ── Context menu data ──
   const ctxNode = useMemo(() => {
@@ -1836,96 +1836,21 @@ onMultiSelect: true,
 
       {/* ── Context menu (right-click) ── */}
       {ctxMenu && ctxNode && (
-        <div
-          className={css.ctxMenu}
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
-          onMouseDown={e => e.stopPropagation()}
-        >
-          {/* Inspect properties */}
-          <button className={css.ctxMenuItem} onClick={() => {
-            onNodeSelect?.(ctxMenu.nodeId);
-            setCtxMenu(null);
-          }}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" />
-            </svg>
-            Inspect properties
-          </button>
-
-          {/* Expand: query neighbors */}
-          <button className={css.ctxMenuItem} onClick={() => {
-            onQueryFromNode(ctxNode.id, ctxNode.properties.name || ctxNode.label);
-            setCtxMenu(null);
-          }}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <polyline points="15 3 21 3 21 9" /><polyline points="9 21 3 21 3 15" />
-              <line x1="21" y1="3" x2="14" y2="10" /><line x1="3" y1="21" x2="10" y2="14" />
-            </svg>
-            Expand neighbors
-          </button>
-
-          {/* Focus: fit this node + neighbors */}
-          <button className={css.ctxMenuItem} onClick={() => {
-            handleFitNode(ctxMenu.nodeId);
-            setCtxMenu(null);
-          }}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <circle cx="6" cy="12" r="3" /><circle cx="18" cy="6" r="3" /><circle cx="18" cy="18" r="3" />
-              <path d="M8.5 10.5L15.5 7.5M8.5 13.5L15.5 16.5" />
-            </svg>
-            Focus neighborhood
-          </button>
-
-          <div className={css.ctxMenuSep} />
-
-          {/* Dismiss */}
-          <button className={css.ctxMenuItem} onClick={() => {
-            nvlRef.current?.removeNodesWithIds([ctxMenu.nodeId]);
-            setCtxMenu(null);
-          }}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-            Dismiss
-          </button>
-
-          {/* Unpin */}
-          <button className={css.ctxMenuItem} onClick={() => {
-            nvlRef.current?.unPinNode([ctxMenu.nodeId]);
-            setCtxMenu(null);
-          }}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <path d="M12 17v5M9.5 14.4l-5 5M14.5 14.4l5 5" />
-              <path d="M6 11a6 6 0 0112 0c0 3-3 5-6 8-3-3-6-5-6-8z" />
-            </svg>
-            Unpin
-          </button>
-
-          {/* Relationship preview */}
-          {ctxNodeEdges.length > 0 && (
-            <>
-              <div className={css.ctxMenuSep} />
-              <div className={css.ctxMenuSection}>
-                {ctxNodeEdges.length} relationship{ctxNodeEdges.length !== 1 ? 's' : ''}
-              </div>
-              {ctxNodeEdges.slice(0, 5).map((e, i) => {
-                const isOut = e.from === ctxMenu.nodeId;
-                const otherId = isOut ? e.to : e.from;
-                const other = graphData.nodes.find(n => n.id === otherId);
-                return (
-                  <div key={i} className={css.ctxMenuRel}>
-                    <span style={{ color: '#6c7086' }}>{isOut ? '→' : '←'}</span>
-                    <span className={css.ctxMenuRelType}>{e.caption || 'LINKED_TO'}</span>
-                    <span className={css.ctxMenuRelTarget}>{other?.properties.name || otherId.slice(0, 8)}</span>
-                  </div>
-                );
-              })}
-              {ctxNodeEdges.length > 5 && (
-                <div className={css.ctxMenuRel} style={{ color: '#45475a' }}>+{ctxNodeEdges.length - 5} more</div>
-              )}
-            </>
-          )}
-        </div>
+        <QueryNodeMenu
+          nodeId={ctxMenu.nodeId}
+          position={{ x: ctxMenu.x, y: ctxMenu.y }}
+          node={ctxNode}
+          edges={ctxNodeEdges}
+          isPinned={pinned.has(ctxMenu.nodeId)}
+          allNodes={graphData.nodes}
+          onClose={() => setCtxMenu(null)}
+          onInspect={(id) => onNodeSelect?.(id)}
+          onFocusNeighborhood={handleFitNode}
+          onFitInTwin={(id) => onFitInTwin?.(id)}
+          onPin={(id) => { nvlRef.current?.pinNode(id); setPinned(p => new Set(p).add(id)); }}
+          onUnpin={(id) => { nvlRef.current?.unPinNode([id]); setPinned(p => { const n = new Set(p); n.delete(id); return n; }); }}
+          onDismiss={(id) => nvlRef.current?.removeNodesWithIds([id])}
+        />
       )}
 
       {/* ── Floating toolbar — lower-right corner ── */}

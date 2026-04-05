@@ -22,10 +22,47 @@ import type { AddObjectsResult } from './AddObjectsModal';
 import CreateLinkModal from './links/CreateLinkModal';
 import type { LinkSourceNode, CreateLinkResult } from './links/CreateLinkModal';
 import { BP, renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { resolveColor, isCamoColor, getCamoRectSvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+
+// ─────────────────────────────────────────────────────────────────
+// CAMO SVG PATTERNS — Square 128×128 tile in userSpace coordinates.
+// The tile never stretches: rectangular elements simply show a crop
+// of the same square texture, like cutting fabric to shape.
+// ─────────────────────────────────────────────────────────────────
+
+const CAMO_KEYS = ['camo:Navy', 'camo:Ocean', 'camo:Arctic', 'camo:Forest', 'camo:Desert', 'camo:Shadow'] as const;
+const CAMO_TILE = 128;
+
+function camoPatternId(color: string): string {
+  return `graph-camo-${color.replace('camo:', '')}`;
+}
+
+/** 6 patterns rendered once in <defs>. userSpaceOnUse tiles at fixed size. */
+function CamoPatternDefs() {
+  return (
+    <defs>
+      {CAMO_KEYS.map(key => {
+        const dataUri = getCamoRectSvg(key);
+        if (!dataUri) return null;
+        const pid = camoPatternId(key);
+        return (
+          <pattern key={pid} id={pid}
+            patternUnits="userSpaceOnUse"
+            width={CAMO_TILE} height={CAMO_TILE}
+          >
+            <image href={dataUri} width={CAMO_TILE} height={CAMO_TILE} />
+          </pattern>
+        );
+      })}
+    </defs>
+  );
+}
 import CreateLinkTypeWizard from '@/components/workspace/tabs/modelmanager/objecttype/CreateLinkTypeWizard';
 import NodeContextMenu, { ArtifactContextMenu } from './NodeContextMenu';
 import ColorGroupEditor from './ColorGroupEditor';
 import type { ColorGroup } from './ColorGroupEditor';
+import LineageSidebar from './LineageSidebar';
+import type { LineageItemSelection } from './LineageSidebar';
 
 // ─────────────────────────────────────────────────────────────────
 // TYPES
@@ -65,7 +102,9 @@ export interface GraphEdge {
 // Lineage types
 interface LineageNode {
   id: string;
-  type: 'credential' | 'dataset' | 'sync' | 'mapping' | 'object_type' | 'link_type';
+  type: 'credential' | 'dataset' | 'sync' | 'mapping' | 'object_type' | 'link_type'
+    | 'file' | 'graph' | 'page' | 'workflow' | 'dashboard' | 'notebook'
+    | 'training_run' | 'trained_model';
   name: string;
   metadata: Record<string, any>;
   depth: number;
@@ -274,6 +313,9 @@ function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart, o
   if (node.isLineageMode) {
     const LW = 200, topH = 32, botH = 28, LH = topH + botH;
     const color = effectiveNode.color || '#2d72d2';
+    const lmIsCamo = isCamoColor(color);
+    const lmSolid = lmIsCamo ? resolveColor(color) : color;
+    const lmFill = lmIsCamo ? `url(#${camoPatternId(color)})` : color;
     const displayLabel = (node.label || node.objectTypeName || '?');
     const truncLabel = displayLabel.length > 18 ? displayLabel.substring(0, 18) + '…' : displayLabel;
 
@@ -282,7 +324,7 @@ function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart, o
         {/* Selection ring */}
         {isSelected && (
           <rect x={-LW / 2 - 4} y={-4} width={LW + 8} height={LH + 8} rx={12}
-            fill="none" stroke={color} strokeWidth={3} />
+            fill="none" stroke={lmSolid} strokeWidth={3} />
         )}
 
         {/* ── Card container (clipping for rounded corners) ── */}
@@ -293,16 +335,16 @@ function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart, o
         >
           {/* Outer border */}
           <rect x={-LW / 2} y={0} width={LW} height={LH} rx={8}
-            fill="none" stroke={color} strokeWidth={1.5}
+            fill="none" stroke={lmSolid} strokeWidth={1.5}
           />
 
           {/* ── Top band: object type color ── */}
           <rect x={-LW / 2 + 0.5} y={0.5} width={LW - 1} height={topH} rx={7.5}
-            fill={color} opacity={0.85}
+            fill={lmFill} opacity={0.85}
           />
           {/* Square off bottom corners of top band */}
           <rect x={-LW / 2 + 0.5} y={topH - 8} width={LW - 1} height={9}
-            fill={color} opacity={0.85}
+            fill={lmFill} opacity={0.85}
           />
 
           {/* Icon (centered in top band) */}
@@ -373,14 +415,15 @@ function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart, o
   if (node.isCluster) {
     const count = node.objectCount ?? 0;
     const clrColor = effectiveNode.color;
+    const clSolid = resolveColor(clrColor);
     return (
       <g transform={`translate(${node.x}, ${node.y})`} onClick={e => { e.stopPropagation(); onSelect(node.id); }} onContextMenu={e => onContextMenu(e, node.id)} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onDragStart(e, node.id); }}} style={{ cursor: isPaintMode ? 'pointer' : 'grab' }}>
         {isSelected && (<rect x={-W / 2 - 4} y={-4} width={W + 8} height={98} rx={8} fill="none" stroke="#e8a838" strokeWidth={2.5} strokeDasharray="4 2" />)}
         {/* Main box */}
-        <rect x={-30} y={0} width={60} height={60} rx={10} fill={clrColor} opacity={0.10} />
-        <rect x={-30} y={0} width={60} height={60} rx={10} fill="none" stroke={clrColor} strokeWidth={1.2} opacity={0.35} />
+        <rect x={-30} y={0} width={60} height={60} rx={10} fill={clSolid} opacity={0.10} />
+        <rect x={-30} y={0} width={60} height={60} rx={10} fill="none" stroke={clSolid} strokeWidth={1.2} opacity={0.35} />
         {/* Icon */}
-        <g transform="translate(-12, 18)"><svg width={24} height={24} viewBox="0 0 16 16" fill={clrColor}>{(BP[node.icon || 'cube'] || BP['cube']).map((d: string, i: number) => <path key={i} d={d} fillRule="evenodd" />)}</svg></g>
+        <g transform="translate(-12, 18)">{renderIconByName(node.icon || 'cube', 24, clrColor)}</g>
         {/* Label pill */}
         <rect x={-W / 2} y={65} width={W} height={22} rx={4} fill="var(--ws-bg-elevated, white)" stroke={isSelected ? '#e8a838' : 'var(--ws-border, #e5e7eb)'} strokeWidth={isSelected ? 1.5 : 1} />
         <text x={0} y={79} textAnchor="middle" fontSize={12} fill="var(--ws-text, #1d1d1f)" fontFamily="inherit" fontWeight={600}>{count}</text>
@@ -388,16 +431,17 @@ function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart, o
     );
   }
 
-  // ── Standard node (individual object) ──
+  // ── Standard node (individual object) ─��
   const stdColor = effectiveNode.color;
+  const stdSolid = resolveColor(stdColor);
   return (
     <g transform={`translate(${node.x}, ${node.y})`} onClick={e => { e.stopPropagation(); onSelect(node.id); }} onContextMenu={e => onContextMenu(e, node.id)} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onDragStart(e, node.id); }}} style={{ cursor: isPaintMode ? 'pointer' : 'grab' }} opacity={isPending ? 0.55 : 1}>
       {isSelected && (<rect x={-W / 2 - 4} y={-4} width={W + 8} height={98} rx={6} fill="none" stroke={isPending ? '#d97706' : '#e8a838'} strokeWidth={2.5} strokeDasharray={isPending ? '6 3' : '4 2'} />)}
       {isSelected && (<g transform="translate(-24, -28)"><rect width={64} height={22} rx={4} fill={isPending ? '#92400e' : '#3d3d3f'} /><g stroke="white" strokeWidth="1.2" opacity={0.7} transform="translate(4,3)"><circle cx="5" cy="5" r="1" /><circle cx="11" cy="5" r="1" /><circle cx="5" cy="9" r="1" /><circle cx="11" cy="9" r="1" /><circle cx="5" cy="13" r="1" /><circle cx="11" cy="13" r="1" /></g>
         {isPending ? (<><text x={30} y={15} textAnchor="middle" fontSize={11} fill="white" fontWeight={700}>?</text><g transform="translate(42,3)"><circle cx="8" cy="8" r="7" fill="#ef4444" opacity={0.8} /><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="white" strokeWidth="1.5" /></g></>) : (<><path d="M30 5l3 3-7 7H23v-3z" stroke="white" strokeWidth="1.1" fill="none" opacity={0.7} /><g transform="translate(42,3)"><circle cx="8" cy="8" r="7" fill="#ef4444" opacity={0.8} /><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="white" strokeWidth="1.5" /></g></>)}</g>)}
-      <rect x={-30} y={0} width={60} height={60} rx={8} fill={isPending ? '#fef3c7' : stdColor} opacity={isPending ? 0.3 : 0.12} strokeDasharray={isPending ? '4 3' : undefined} stroke={isPending ? '#d97706' : stdColor} strokeWidth={isPending ? 1.5 : 1} />
-      {!isPending && (<rect x={-30} y={0} width={60} height={60} rx={8} fill="none" stroke={stdColor} strokeWidth={1} opacity={0.3} />)}
-      {isPending ? (<g transform="translate(0, 30)"><path d="M0-14L14-7V7L0 14L-14 7V-7Z" fill="none" stroke="#d97706" strokeWidth={1.5} strokeDasharray="3 2" opacity={0.5} /><text x={0} y={6} textAnchor="middle" fontSize={18} fill="#d97706" fontWeight={700} opacity={0.7}>?</text></g>) : (<g transform="translate(-12, 18)"><svg width={24} height={24} viewBox="0 0 16 16" fill={stdColor}>{(BP[node.icon || 'cube'] || BP['cube']).map((d: string, i: number) => <path key={i} d={d} fillRule="evenodd" />)}</svg></g>)}
+      <rect x={-30} y={0} width={60} height={60} rx={8} fill={isPending ? '#fef3c7' : stdSolid} opacity={isPending ? 0.3 : 0.12} strokeDasharray={isPending ? '4 3' : undefined} stroke={isPending ? '#d97706' : stdSolid} strokeWidth={isPending ? 1.5 : 1} />
+      {!isPending && (<rect x={-30} y={0} width={60} height={60} rx={8} fill="none" stroke={stdSolid} strokeWidth={1} opacity={0.3} />)}
+      {isPending ? (<g transform="translate(0, 30)"><path d="M0-14L14-7V7L0 14L-14 7V-7Z" fill="none" stroke="#d97706" strokeWidth={1.5} strokeDasharray="3 2" opacity={0.5} /><text x={0} y={6} textAnchor="middle" fontSize={18} fill="#d97706" fontWeight={700} opacity={0.7}>?</text></g>) : (<g transform="translate(-12, 18)">{renderIconByName(node.icon || 'cube', 24, stdColor)}</g>)}
       <rect x={-W / 2} y={65} width={W} height={22} rx={3} fill={isPending ? '#fffbeb' : 'var(--ws-bg-elevated, white)'} stroke={isPending ? '#d97706' : isSelected ? '#e8a838' : 'var(--ws-border, #e5e7eb)'} strokeWidth={isSelected ? 1.5 : 1} strokeDasharray={isPending ? '3 2' : undefined} />
       <text x={0} y={79} textAnchor="middle" fontSize={isPending ? 10 : 11} fill={isPending ? '#92400e' : 'var(--ws-text, #1d1d1f)'} fontFamily="inherit" fontWeight={500} fontStyle={isPending ? 'italic' : 'normal'}>{isPending ? '⏳ ' : ''}{(node.label || '?').length > 8 ? (node.label || '?').substring(0, 8) + '…' : node.label || '?'}</text>
     </g>
@@ -410,21 +454,31 @@ function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart, o
 
 // Artifact type label colors (used for the small type pill only)
 const LINEAGE_TYPE_ACCENT: Record<string, string> = {
-  credential: '#8b5cf6', sync: '#ec4899', dataset: '#ea580c',
+  credential: '#8b5cf6', sync: '#ec4899', dataset: '#2D8659',
   mapping: '#c2410c', link_type: '#64748b', object_type: '#2d72d2',
+  file: '#78909C', graph: '#CF3F38', page: '#FBBF24', workflow: '#F59E0B',
+  dashboard: '#2d72d2', notebook: '#845EF7', training_run: '#8B5CF6', trained_model: '#8B5CF6',
 };
 
 // Default appearance: white/neutral cards waiting to be painted
 const LINEAGE_COLORS: Record<string, { bg: string; border: string; text: string; icon: string }> = {
   credential: { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8b5cf6', icon: 'database' },
   sync:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#ec4899', icon: 'refresh' },
-  dataset:    { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#ea580c', icon: 'th' },
+  dataset:    { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2D8659', icon: 'th' },
   mapping:    { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#c2410c', icon: 'property' },
   link_type:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#64748b', icon: 'link' },
   object_type:{ bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'cube' },
+  file:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#78909C', icon: 'document' },
+  graph:      { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#CF3F38', icon: 'layout' },
+  page:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#FBBF24', icon: 'document' },
+  workflow:   { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#F59E0B', icon: 'flow-branch' },
+  dashboard:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'page-layout' },
+  notebook:   { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#845EF7', icon: 'manual' },
+  training_run:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8B5CF6', icon: 'learning' },
+  trained_model: { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8B5CF6', icon: 'model' },
 };
 
-function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onContextMenu, colorOverride, isPaintMode, onExpandLeft, onExpandRight, hasLeft, hasRight, leftExpanded, rightExpanded, dimmed }: {
+function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onContextMenu, colorOverride, isPaintMode, onExpandLeft, onExpandRight, hasLeft, hasRight, leftExpanded, rightExpanded, dimmed, isDragging }: {
   node: LineageNode; isSelected: boolean;
   onSelect: (id: string) => void;
   onDragStart: (e: React.MouseEvent, id: string) => void;
@@ -438,6 +492,7 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
   leftExpanded?: boolean;
   rightExpanded?: boolean;
   dimmed?: boolean;
+  isDragging?: boolean;
 }) {
   const W = 180, H = 44;
   const scheme = LINEAGE_COLORS[node.type] || LINEAGE_COLORS.dataset;
@@ -446,9 +501,18 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
   const x = node.x || 0, y = node.y || 0;
 
   const painted = !!colorOverride;
+  const paintedCamo = painted && isCamoColor(colorOverride!);
+  const paintedSolid = paintedCamo ? resolveColor(colorOverride!) : (colorOverride || undefined);
+  const paintedFill = paintedCamo ? `url(#${camoPatternId(colorOverride!)})` : (colorOverride || undefined);
 
   // Type label
-  const typeLabel = node.type === 'credential' ? 'SOURCE' : node.type === 'sync' ? 'SYNC' : node.type === 'dataset' ? 'DATASET' : node.type === 'mapping' ? 'MAPPING' : node.type === 'link_type' ? 'LINK TYPE' : 'OBJECT TYPE';
+  const TYPE_LABELS: Record<string, string> = {
+    credential: 'SOURCE', sync: 'SYNC', dataset: 'DATASET', mapping: 'MAPPING',
+    link_type: 'LINK TYPE', object_type: 'OBJECT TYPE', file: 'FILE', graph: 'GRAPH',
+    page: 'PAGE', workflow: 'WORKFLOW', dashboard: 'DASHBOARD', notebook: 'NOTEBOOK',
+    training_run: 'TRAINING RUN', trained_model: 'MODEL',
+  };
+  const typeLabel = TYPE_LABELS[node.type] || node.type.toUpperCase().replace(/_/g, ' ');
 
   // Subtitle
   let subtitle = '';
@@ -463,9 +527,9 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
   const dim = dimmed && !isSelected;
   const dimPainted = dim && painted; // painted + dimmed = keep color, just lower opacity
   const dimUnpainted = dim && !painted; // unpainted + dimmed = gray
-  const cardBg = dimUnpainted ? 'var(--ws-bg-elevated, #f3f4f6)' : (painted ? colorOverride : scheme.bg);
-  const cardStroke = dimUnpainted ? 'var(--ws-border, #d1d5db)' : (painted ? colorOverride : (isSelected ? typeAccent : scheme.border));
-  const pillBg = dimUnpainted ? '#9ca3af' : (painted ? colorOverride : typeAccent);
+  const cardBg = dimUnpainted ? 'var(--ws-bg-elevated, #f3f4f6)' : (painted ? (paintedFill || colorOverride!) : scheme.bg);
+  const cardStroke = dimUnpainted ? 'var(--ws-border, #d1d5db)' : (painted ? (paintedSolid || colorOverride!) : (isSelected ? typeAccent : scheme.border));
+  const pillBg = dimUnpainted ? '#9ca3af' : (painted ? (paintedFill || colorOverride!) : typeAccent);
   const pillText = '#fff';
   const iconColor = dimUnpainted ? '#9ca3af' : (painted ? 'white' : typeAccent);
   const nameColor = dimUnpainted ? '#9ca3af' : (painted ? 'white' : 'var(--ws-text, #1d1d1f)');
@@ -477,9 +541,91 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
   const chevW = 20;
   // Text area start (after left chevron if present)
   const textX = -W / 2 + (hasLeft ? chevW + 8 : 12);
+  // No CSS transition for position — animation is driven by state updates so edges follow
 
+  // ── Two-band card for object_type / link_type (matches graph node lineage style) ──
+  const isTwoBand = node.type === 'object_type' || node.type === 'link_type';
+  if (isTwoBand) {
+    const LW = 200, topH = 32, botH = 28, LH = topH + botH;
+    const color = node.metadata?.color || typeAccent;
+    const lmIsCamo = isCamoColor(color);
+    const lmSolid = lmIsCamo ? resolveColor(color) : color;
+    const lmFill = lmIsCamo ? `url(#${camoPatternId(color)})` : color;
+    const truncLabel = node.name.length > 18 ? node.name.substring(0, 18) + '…' : node.name;
+
+    return (
+      <g style={{ transform: `translate(${x}px, ${y}px)`, opacity: groupOpacity }}>
+        {/* Selection ring */}
+        {isSelected && (
+          <rect x={-LW / 2 - 4} y={-LH / 2 - 4} width={LW + 8} height={LH + 8} rx={12}
+            fill="none" stroke={lmSolid} strokeWidth={3} />
+        )}
+
+        <g onClick={e => { e.stopPropagation(); onSelect(node.id); }}
+          onContextMenu={e => { if (onContextMenu) { e.preventDefault(); e.stopPropagation(); onContextMenu(e, node.id); } }}
+          onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onDragStart(e, node.id); } }}
+          style={{ cursor: isPaintMode ? 'pointer' : 'grab' }}
+        >
+          {/* Outer border */}
+          <rect x={-LW / 2} y={-LH / 2} width={LW} height={LH} rx={8}
+            fill="none" stroke={lmSolid} strokeWidth={1.5} />
+
+          {/* Top band: colored */}
+          <rect x={-LW / 2 + 0.5} y={-LH / 2 + 0.5} width={LW - 1} height={topH} rx={7.5}
+            fill={lmFill} opacity={0.85} />
+          <rect x={-LW / 2 + 0.5} y={-LH / 2 + topH - 8} width={LW - 1} height={9}
+            fill={lmFill} opacity={0.85} />
+
+          {/* Icon (centered in top band) */}
+          <g transform={`translate(-10, ${-LH / 2 + topH / 2 - 10})`}>
+            <svg width={20} height={20} viewBox="0 0 16 16" fill="white" opacity={0.9}>
+              {(BP[icon] || BP['cube']).map((d: string, i: number) => <path key={i} d={d} fillRule="evenodd" />)}
+            </svg>
+          </g>
+
+          {/* Link icon (top-right) */}
+          <g transform={`translate(${LW / 2 - 20}, ${-LH / 2 + topH / 2 - 7})`} opacity={0.7}>
+            <svg width={14} height={14} viewBox="0 0 16 16" fill="white">
+              {(BP['link'] || BP['cube']).map((d: string, i: number) => <path key={i} d={d} fillRule="evenodd" />)}
+            </svg>
+          </g>
+
+          {/* Bottom band: dark */}
+          <rect x={-LW / 2 + 0.5} y={-LH / 2 + topH} width={LW - 1} height={botH}
+            fill="var(--ws-lineage-card-bg, #1a1a2e)" />
+          <rect x={-LW / 2 + 0.5} y={-LH / 2 + topH} width={LW - 1} height={botH - 0.5}
+            fill="var(--ws-lineage-card-bg, #1a1a2e)" rx={0}
+            style={{ clipPath: 'inset(0 round 0 0 7px 7px)' }} />
+        </g>
+
+        {/* Bottom band content: ‹ Name › */}
+        {hasLeft && (
+          <g onClick={e => { e.stopPropagation(); onExpandLeft?.(); }} style={{ cursor: 'pointer' }}>
+            <text x={-LW / 2 + 10} y={-LH / 2 + topH + botH / 2 + 5}
+              fontSize={18} fontWeight={700} fontFamily="inherit"
+              fill={leftExpanded ? 'white' : 'rgba(255,255,255,0.55)'}
+            >{leftExpanded ? '›' : '‹'}</text>
+          </g>
+        )}
+        <text x={0} y={-LH / 2 + topH + botH / 2 + 5}
+          textAnchor="middle" fontSize={12} fontWeight={600}
+          fill="white" fontFamily="inherit"
+        >{truncLabel}</text>
+        {hasRight && (
+          <g onClick={e => { e.stopPropagation(); onExpandRight?.(); }} style={{ cursor: 'pointer' }}>
+            <text x={LW / 2 - 16} y={-LH / 2 + topH + botH / 2 + 5}
+              fontSize={18} fontWeight={700} fontFamily="inherit"
+              fill={rightExpanded ? '‹' : 'rgba(255,255,255,0.55)'}
+            >{rightExpanded ? '‹' : '›'}</text>
+          </g>
+        )}
+      </g>
+    );
+  }
+
+  // ── Single-band card for other artifact types (credential, dataset, etc.) ──
   return (
-    <g transform={`translate(${x}, ${y})`} opacity={groupOpacity}>
+    <g style={{ transform: `translate(${x}px, ${y}px)`, opacity: groupOpacity }}>
       {/* Main card group */}
       <g onClick={e => { e.stopPropagation(); onSelect(node.id); }}
         onContextMenu={e => { if (onContextMenu) { e.preventDefault(); e.stopPropagation(); onContextMenu(e, node.id); } }}
@@ -489,7 +635,7 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
         {/* Selection ring */}
         {isSelected && (
           <rect x={-W / 2 - 3} y={-H / 2 - 3} width={W + 6} height={H + 6} rx={10}
-            fill="none" stroke={painted ? colorOverride : typeAccent} strokeWidth={2} strokeDasharray="4 2" opacity={0.6}
+            fill="none" stroke={painted ? (paintedSolid || colorOverride) : typeAccent} strokeWidth={2} strokeDasharray="4 2" opacity={0.6}
           />
         )}
         {/* Shadow */}
@@ -532,7 +678,7 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
         )}
       </g>
 
-      {/* ── Left chevron (expand deeper / collapse) ── */}
+      {/* ── Left chevron ── */}
       {hasLeft && (
         <g onClick={e => { e.stopPropagation(); onExpandLeft?.(); }} style={{ cursor: 'pointer' }}>
           <rect x={-W / 2} y={-H / 2} width={chevW} height={H} rx={0} fill="transparent" />
@@ -545,7 +691,7 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
         </g>
       )}
 
-      {/* ── Right chevron (expand shallower / collapse) ── */}
+      {/* ── Right chevron ── */}
       {hasRight && (
         <g onClick={e => { e.stopPropagation(); onExpandRight?.(); }} style={{ cursor: 'pointer' }}>
           <rect x={W / 2 - chevW} y={-H / 2} width={chevW} height={H} rx={0} fill="transparent" />
@@ -655,7 +801,7 @@ function SelectionPanel({ node, onDismiss, onMaterialize }: { node: GraphNode; o
     const objs = node.clusterObjects || [];
     return (<>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 12px 8px' }}>
-        <div style={{ width: 36, height: 36, borderRadius: 8, background: `${node.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName(node.icon || 'cube', 20, node.color)}</div>
+        <div style={{ width: 36, height: 36, borderRadius: 8, background: `${resolveColor(node.color)}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName(node.icon || 'cube', 20, node.color)}</div>
         <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)' }}>{node.objectTypeName}</div><div style={{ fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>{node.objectCount ?? objs.length} objects</div></div>
         <span ref={clusterIconRef} style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }} onMouseEnter={() => setClusterTip(true)} onMouseLeave={() => setClusterTip(false)}>
           <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="9.5" fill="#4b83f0" /><text x="10" y="14.5" textAnchor="middle" fontSize="13" fontWeight="700" fontFamily="serif" fill="#ffffff">i</text></svg>
@@ -674,7 +820,7 @@ function SelectionPanel({ node, onDismiss, onMaterialize }: { node: GraphNode; o
         <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ws-text-tertiary, #8b949e)', marginBottom: 6 }}>Objects ({objs.length})</div>
         {objs.slice(0, 50).map(o => (
           <div key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
-            <div style={{ width: 6, height: 6, borderRadius: 2, background: node.color, flexShrink: 0 }} />
+            <div style={{ width: 6, height: 6, borderRadius: 2, background: resolveColor(node.color), flexShrink: 0 }} />
             <span style={{ color: 'var(--ws-text, #1d1d1f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{o.name || o.primary_key}</span>
           </div>
         ))}
@@ -687,7 +833,7 @@ function SelectionPanel({ node, onDismiss, onMaterialize }: { node: GraphNode; o
 
   return (<>
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 12px 8px' }}>
-      <div style={{ width: 36, height: 36, borderRadius: 8, background: `${node.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName(node.icon || 'cube', 20, node.color)}</div>
+      <div style={{ width: 36, height: 36, borderRadius: 8, background: `${resolveColor(node.color)}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName(node.icon || 'cube', 20, node.color)}</div>
       <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)' }}>{node.label}</div><div style={{ fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>&quot;{node.objectTypeName}&quot;</div></div>
     </div>
     <div style={{ display: 'flex', gap: 0, padding: '0 12px', borderBottom: '1px solid var(--ws-border, #e5e7eb)' }}>
@@ -709,6 +855,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   const [isEditingName, setIsEditingName] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('layers');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [lineageSidebarOpen, setLineageSidebarOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
 
@@ -1018,6 +1165,522 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     onMaterialize({ pendingLinkId: pe?.pendingLinkId || null, ghostNodeId: ghostNode.id, targetObjectName: ghostNode.label || '', targetObjectTypeId: ghostNode.objectTypeId || '', targetObjectTypeName: ghostNode.objectTypeName || '', targetProperties: ghostNode.properties || {}, sourceObjectId: sourceNode?.objectId, sourceObjectName: sourceNode?.label, linkTypeName: pe?.linkTypeName || '' }); setContextMenu(null);
   }, [onMaterialize, edges, nodes]);
 
+  // ── Lineage sidebar: place item on canvas in lineage mode ──
+  const [cameraAnimating, setCameraAnimating] = useState(false);
+  const [revealNodeId, setRevealNodeId] = useState<string | null>(null);
+
+  // Per-artifact expansion state — ref for synchronous guard, state for render
+  const artifactExpandedRef = useRef<Set<string>>(new Set());
+  const [artifactExpanded, setArtifactExpanded] = useState<Map<string, { left: boolean; right: boolean }>>(new Map());
+  const [artifactLoading, setArtifactLoading] = useState<Set<string>>(new Set());
+
+  // Keep refs in sync for use in async callbacks
+  const lineageNodesRef = useRef(lineageNodes);
+  lineageNodesRef.current = lineageNodes;
+  const lineageEdgesRef = useRef(lineageEdges);
+  lineageEdgesRef.current = lineageEdges;
+  const artifactExpandedStateRef = useRef(artifactExpanded);
+  artifactExpandedStateRef.current = artifactExpanded;
+  const viewOffsetRef = useRef(viewOffset);
+  viewOffsetRef.current = viewOffset;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+
+  /**
+   * Probe an artifact's real connections and store _hasLeft/_hasRight in metadata.
+   * Called once when an artifact is placed on canvas. Chevrons derive from this.
+   */
+  /** Verify which directions an artifact actually has data for. Sets _hasLeft/_hasRight in metadata.
+   *  Only sets a direction if we got a definitive answer — leaves undefined (optimistic) on failure. */
+  const probeDirections = useCallback(async (nodeId: string, type: string, srcId: string, knownLeft?: boolean, knownRight?: boolean) => {
+    const result: Record<string, boolean> = {};
+    if (knownLeft != null) result._hasLeft = knownLeft;
+    if (knownRight != null) result._hasRight = knownRight;
+    try {
+      if (type === 'credential' && knownRight == null) {
+        const r = await fetch(`/api/datasets?userId=${encodeURIComponent(userId)}&credentialId=${encodeURIComponent(srcId)}&limit=1`);
+        if (r.ok) { const j = await r.json(); result._hasRight = (j.datasets || []).length > 0; }
+      } else if (type === 'dataset') {
+        if (knownLeft == null) {
+          try {
+            const r = await fetch(`/api/datasets?userId=${encodeURIComponent(userId)}&datasetId=${encodeURIComponent(srcId)}`);
+            if (r.ok) { const j = await r.json(); result._hasLeft = !!(j.dataset?.credential_id); }
+          } catch {}
+        }
+        if (knownRight == null) {
+          try {
+            const r = await fetch(`/api/data-lineage?scope=by_dataset&datasetId=${encodeURIComponent(srcId)}&userId=${encodeURIComponent(userId)}`);
+            if (r.ok) { const j = await r.json(); result._hasRight = (j.objectTypes || []).length > 0; }
+          } catch {}
+        }
+      } else if (type === 'object_type' && knownLeft == null) {
+        const r = await fetch(`/api/data-lineage?objectTypeId=${encodeURIComponent(srcId)}&userId=${encodeURIComponent(userId)}`);
+        if (r.ok) { const j = await r.json(); result._hasLeft = ((j.nodes || []) as any[]).some((nd: any) => nd.type === 'dataset'); }
+      }
+    } catch {}
+    // Only update fields we actually resolved — leave others untouched
+    if (Object.keys(result).length > 0) {
+      setLineageNodes(prev => prev.map(n => n.id === nodeId ? { ...n, metadata: { ...n.metadata, ...result } } : n));
+    }
+  }, [userId]);
+
+  /** Global relation index — pre-loaded when lineage sidebar opens, before any node is placed. */
+  const relationCacheRef = useRef<{
+    credToDs: Map<string, Set<string>>;
+    dsToCred: Map<string, string>;
+    dsToOt: Map<string, Set<string>>;
+    otToDs: Map<string, Set<string>>;
+  } | null>(null);
+
+  // Build relation cache from API response
+  const buildRelationCache = useCallback((j: any) => {
+    const cache = {
+      credToDs: new Map<string, Set<string>>(),
+      dsToCred: new Map<string, string>(),
+      dsToOt: new Map<string, Set<string>>(),
+      otToDs: new Map<string, Set<string>>(),
+    };
+    for (const r of (j.datasetCredentials || [])) {
+      cache.dsToCred.set(r.datasetId, r.credentialId);
+      if (!cache.credToDs.has(r.credentialId)) cache.credToDs.set(r.credentialId, new Set());
+      cache.credToDs.get(r.credentialId)!.add(r.datasetId);
+    }
+    for (const r of (j.datasetObjectTypes || [])) {
+      if (!cache.dsToOt.has(r.datasetId)) cache.dsToOt.set(r.datasetId, new Set());
+      cache.dsToOt.get(r.datasetId)!.add(r.objectTypeId);
+      if (!cache.otToDs.has(r.objectTypeId)) cache.otToDs.set(r.objectTypeId, new Set());
+      cache.otToDs.get(r.objectTypeId)!.add(r.datasetId);
+    }
+    relationCacheRef.current = cache;
+    return cache;
+  }, []);
+
+  const fetchRelationCache = useCallback(async () => {
+    if (relationCacheRef.current) return relationCacheRef.current;
+    const r = await fetch(`/api/data-lineage?scope=relation_index&userId=${encodeURIComponent(userId)}`);
+    const j = r.ok ? await r.json() : { datasetCredentials: [], datasetObjectTypes: [] };
+    return buildRelationCache(j);
+  }, [userId, buildRelationCache]);
+
+  // Pre-load on mount + when sidebar opens
+  useEffect(() => {
+    if (relationCacheRef.current) return;
+    fetchRelationCache();
+  }, [lineageSidebarOpen, fetchRelationCache]);
+
+  /** Link a node to all related nodes on canvas. Sync if cache ready, async fallback if not. */
+  const autoLinkNode = useCallback((nodeId: string, nodeType: string, srcId: string) => {
+    const doLink = (cache: NonNullable<typeof relationCacheRef.current>) => {
+      const others = lineageNodesRef.current.filter(n => n.id !== nodeId);
+      if (others.length === 0) return;
+      const newEdges: LineageEdge[] = [];
+      const otherBySrc = new Map(others.map(o => [o.metadata?._sourceItemId || o.id.replace('la-', ''), o]));
+
+      if (nodeType === 'credential') {
+        for (const dsId of cache.credToDs.get(srcId) || []) {
+          const o = otherBySrc.get(dsId);
+          if (o?.type === 'dataset') newEdges.push({ id: `e-${[nodeId, o.id].sort().join('-')}`, sourceId: nodeId, targetId: o.id, type: 'sources' });
+        }
+      } else if (nodeType === 'dataset') {
+        const credId = cache.dsToCred.get(srcId);
+        if (credId) {
+          const o = otherBySrc.get(credId);
+          if (o?.type === 'credential') newEdges.push({ id: `e-${[nodeId, o.id].sort().join('-')}`, sourceId: o.id, targetId: nodeId, type: 'sources' });
+        }
+        for (const otId of cache.dsToOt.get(srcId) || []) {
+          const o = otherBySrc.get(otId);
+          if (o?.type === 'object_type') newEdges.push({ id: `e-${[nodeId, o.id].sort().join('-')}`, sourceId: nodeId, targetId: o.id, type: 'backs' });
+        }
+      } else if (nodeType === 'object_type') {
+        for (const dsId of cache.otToDs.get(srcId) || []) {
+          const o = otherBySrc.get(dsId);
+          if (o?.type === 'dataset') newEdges.push({ id: `e-${[nodeId, o.id].sort().join('-')}`, sourceId: o.id, targetId: nodeId, type: 'backs' });
+        }
+      }
+
+      if (newEdges.length > 0) {
+        setLineageEdges(prev => {
+          const ids = new Set(prev.map(e => e.id));
+          const fresh = newEdges.filter(e => !ids.has(e.id));
+          return fresh.length > 0 ? [...prev, ...fresh] : prev;
+        });
+      }
+    };
+
+    // Sync path: cache ready → instant
+    if (relationCacheRef.current) {
+      doLink(relationCacheRef.current);
+    } else {
+      // Fallback: fetch cache then link
+      fetchRelationCache().then(cache => { if (cache) doLink(cache); });
+    }
+  }, [fetchRelationCache]);
+
+  /**
+   * Toggle-expand a sidebar artifact: > expands (fetch + connect), < collapses
+   * (remove edges from this artifact in that direction; prune orphaned nodes).
+   * Ecosystem rule: never duplicate — reuse existing canvas nodes.
+   */
+  const expandArtifact = useCallback(async (artifactId: string, direction: 'left' | 'right') => {
+    // Guard prevents concurrent in-flight calls for the same artifact+direction
+    const guardKey = `${artifactId}:${direction}`;
+    if (artifactExpandedRef.current.has(guardKey)) return;
+    artifactExpandedRef.current.add(guardKey);
+
+    const artifact = lineageNodesRef.current.find(n => n.id === artifactId);
+    if (!artifact) { artifactExpandedRef.current.delete(guardKey); return; }
+
+    // ── COLLAPSE: recursive — remove this artifact's children in this direction,
+    //    and everything downstream of them (their children, their children's children, etc.)
+    const artState = artifactExpandedStateRef.current.get(artifactId);
+    if (artState?.[direction]) {
+      const currentEdges = lineageEdgesRef.current || [];
+      const currentNodes = lineageNodesRef.current;
+
+      // Walk the tree from artifactId in the given direction, collecting all downstream node IDs
+      const toRemove = new Set<string>();
+      const queue = [artifactId];
+      while (queue.length > 0) {
+        const parentId = queue.shift()!;
+        for (const e of currentEdges) {
+          const isOutgoing = direction === 'right' ? e.sourceId === parentId : e.targetId === parentId;
+          if (!isOutgoing) continue;
+          const childId = e.sourceId === parentId ? e.targetId : e.sourceId;
+          if (childId !== artifactId && childId.startsWith('la-') && !toRemove.has(childId)) {
+            toRemove.add(childId);
+            queue.push(childId); // recurse into this child's children
+          }
+        }
+      }
+
+      // Keep nodes that still have edges from OTHER artifacts (not in the removal tree)
+      const survivorIds = new Set<string>();
+      for (const e of currentEdges) {
+        const srcInTree = toRemove.has(e.sourceId) || e.sourceId === artifactId;
+        const tgtInTree = toRemove.has(e.targetId) || e.targetId === artifactId;
+        // Edge connects something outside the tree to a node we want to remove → survivor
+        if (!srcInTree && toRemove.has(e.targetId)) survivorIds.add(e.targetId);
+        if (!tgtInTree && toRemove.has(e.sourceId)) survivorIds.add(e.sourceId);
+      }
+      for (const sid of survivorIds) toRemove.delete(sid);
+
+      // Remove edges that connect artifactId to its direct children in this direction
+      const edgesToRemove = new Set<string>();
+      for (const e of currentEdges) {
+        const isDirectEdge = direction === 'right' ? e.sourceId === artifactId : e.targetId === artifactId;
+        if (isDirectEdge) edgesToRemove.add(e.id);
+        // Also remove edges between removed nodes
+        if (toRemove.has(e.sourceId) || toRemove.has(e.targetId)) edgesToRemove.add(e.id);
+      }
+
+      // Animate orphaned nodes back to parent, then remove
+      const collapseX = artifact.x || 0, collapseY = artifact.y || 0;
+      if (toRemove.size > 0) {
+        // Capture start positions
+        const startPos = new Map<string, { x: number; y: number }>();
+        for (const n of lineageNodesRef.current) {
+          if (toRemove.has(n.id)) startPos.set(n.id, { x: n.x || 0, y: n.y || 0 });
+        }
+        const DURATION = 300;
+        const startTime = performance.now();
+        const ease = (t: number) => t * (2 - t); // easeOutQuad
+        const step = (now: number) => {
+          const t = Math.min((now - startTime) / DURATION, 1);
+          const e = ease(t);
+          setLineageNodes(prev => prev.map(n => {
+            const sp = startPos.get(n.id);
+            if (!sp) return n;
+            return { ...n, x: sp.x + (collapseX - sp.x) * e, y: sp.y + (collapseY - sp.y) * e };
+          }));
+          if (t < 1) { requestAnimationFrame(step); }
+          else {
+            // Animation done — remove nodes + edges
+            setLineageEdges(prev => prev.filter(e2 => !edgesToRemove.has(e2.id)));
+            setLineageNodes(p => p.filter(n => !toRemove.has(n.id)));
+            setArtifactExpanded(p => {
+              const m = new Map(p);
+              for (const rid of toRemove) m.delete(rid);
+              return m;
+            });
+          }
+        };
+        requestAnimationFrame(step);
+      } else {
+        // No nodes to animate, just remove edges
+        setLineageEdges(prev => prev.filter(e2 => !edgesToRemove.has(e2.id)));
+      }
+
+      setArtifactExpanded(prev => {
+        const n = new Map(prev);
+        const cur = n.get(artifactId) || { left: false, right: false };
+        n.set(artifactId, { ...cur, [direction]: false });
+        return n;
+      });
+      artifactExpandedRef.current.delete(guardKey);
+      return;
+    }
+
+    // ── EXPAND: fetch related items and connect ──
+    setArtifactLoading(prev => new Set(prev).add(`${artifactId}-${direction}`));
+
+    try {
+      let candidates: { id: string; type: LineageNode['type']; name: string; metadata: Record<string, any> }[] = [];
+      let edgeType: LineageEdge['type'] = 'sources';
+      let edgeDirection: 'outgoing' | 'incoming' = direction === 'right' ? 'outgoing' : 'incoming';
+      const srcItemId = artifact.metadata?._sourceItemId || artifact.id.replace('la-', '');
+
+      if (artifact.type === 'credential' && direction === 'right') {
+        const res = await fetch(`/api/datasets?userId=${encodeURIComponent(userId)}&limit=500`);
+        if (res.ok) {
+          const json = await res.json();
+          candidates = (json.datasets || [])
+            .filter((ds: any) => ds.credential_id === srcItemId)
+            .map((ds: any) => ({
+              id: ds.id, type: 'dataset' as const, name: ds.display_name || ds.name,
+              metadata: { service: ds.service, rowCount: ds.row_count, columnCount: ds.column_count, _sourceItemId: ds.id },
+            }));
+          edgeType = 'sources';
+        }
+      } else if (artifact.type === 'dataset' && direction === 'left') {
+        const res = await fetch(`/api/datasets?userId=${encodeURIComponent(userId)}&limit=500`);
+        if (res.ok) {
+          const json = await res.json();
+          const ds = (json.datasets || []).find((d: any) => d.id === srcItemId);
+          if (ds?.credential_id) {
+            const credRes = await fetch('/api/credentials', { headers: { 'X-User-Id': userId } });
+            if (credRes.ok) {
+              const credJson = await credRes.json();
+              const cred = (credJson.data || []).find((c: any) => c.id === ds.credential_id);
+              if (cred) {
+                candidates = [{ id: cred.id, type: 'credential', name: cred.service_type, metadata: { service_type: cred.service_type, _sourceItemId: cred.id } }];
+                edgeType = 'sources';
+              }
+            }
+          }
+        }
+      } else if (artifact.type === 'dataset' && direction === 'right') {
+        const res = await fetch(`/api/data-lineage?scope=by_dataset&datasetId=${encodeURIComponent(srcItemId)}&userId=${encodeURIComponent(userId)}`);
+        if (res.ok) {
+          const json = await res.json();
+          candidates = (json.objectTypes || []).map((ot: any) => ({
+            id: ot.id, type: 'object_type' as const, name: ot.name,
+            metadata: { objectTypeId: ot.id, color: ot.color, icon: ot.icon, _sourceItemId: ot.id },
+          }));
+          edgeType = 'backs';
+        }
+      } else if (artifact.type === 'object_type' && direction === 'left') {
+        // Object type → datasets that back it
+        const res = await fetch(`/api/data-lineage?objectTypeId=${encodeURIComponent(srcItemId)}&userId=${encodeURIComponent(userId)}`);
+        if (res.ok) {
+          const json = await res.json();
+          candidates = ((json.nodes || []) as any[])
+            .filter((n: any) => n.type === 'dataset')
+            .map((n: any) => ({
+              id: n.id.replace('ds-', ''), type: 'dataset' as const, name: n.name,
+              metadata: { service: n.metadata?.service, rowCount: n.metadata?.rowCount, columnCount: n.metadata?.columnCount, _sourceItemId: n.id.replace('ds-', '') },
+            }));
+          edgeType = 'backs';
+          edgeDirection = 'incoming';
+        }
+      }
+
+      if (candidates.length === 0) {
+        // Update metadata to hide this chevron
+        const key = direction === 'right' ? '_hasRight' : '_hasLeft';
+        setLineageNodes(prev => prev.map(n => n.id === artifactId ? { ...n, metadata: { ...n.metadata, [key]: false } } : n));
+        return;
+      }
+
+      // ── Ecosystem: find-or-create nodes, always create edges ──
+      const currentNodes = lineageNodesRef.current;
+      const existingById = new Map(currentNodes.map(n => [n.id, n]));
+      const GAP_X = 260, GAP_Y = 70;
+      const parentX = artifact.x || 0, parentY = artifact.y || 0;
+      const targetX = parentX + (direction === 'right' ? GAP_X : -GAP_X);
+
+      // Spawn point: center of the user's current viewport
+      const canvas = canvasRef.current;
+      const rect = canvas?.getBoundingClientRect();
+      const vo = viewOffsetRef.current, z = zoomRef.current;
+      const spawnX = rect ? (rect.width / 2 - vo.x) / z : parentX;
+      const spawnY = rect ? (rect.height / 2 - vo.y) / z : parentY;
+
+      const newNodes: LineageNode[] = [];
+      const newEdges: LineageEdge[] = [];
+      const targetPositions: { id: string; x: number; y: number }[] = [];
+      let slotIndex = 0;
+
+      for (const c of candidates) {
+        const nodeId = `la-${c.id}`;
+        if (!existingById.has(nodeId)) {
+          const targetY = parentY + slotIndex * GAP_Y - (candidates.length - 1) * GAP_Y / 2;
+          // Born at viewport center — CSS transition will animate to target
+          newNodes.push({ id: nodeId, type: c.type, name: c.name, metadata: c.metadata, depth: 0, x: spawnX, y: spawnY });
+          targetPositions.push({ id: nodeId, x: targetX, y: targetY });
+          slotIndex++;
+        }
+        const sourceId = edgeDirection === 'outgoing' ? artifactId : nodeId;
+        const targetId = edgeDirection === 'outgoing' ? nodeId : artifactId;
+        const edgeId = `e-${[artifactId, nodeId].sort().join('-')}`;
+        newEdges.push({ id: edgeId, sourceId, targetId, type: edgeType });
+      }
+
+      setLineageNodes(prev => {
+        const ids = new Set(prev.map(n => n.id));
+        const fresh = newNodes.filter(n => { if (ids.has(n.id)) return false; ids.add(n.id); return true; });
+        return fresh.length > 0 ? [...prev, ...fresh] : prev;
+      });
+
+      setLineageEdges(prev => {
+        const ids = new Set(prev.map(e => e.id));
+        const fresh = newEdges.filter(e => { if (ids.has(e.id)) return false; ids.add(e.id); return true; });
+        return fresh.length > 0 ? [...prev, ...fresh] : prev;
+      });
+
+      // Animate nodes from spawn to target — edges follow because both use state
+      if (targetPositions.length > 0) {
+        const DURATION = 350;
+        const start = performance.now();
+        const tpMap = new Map(targetPositions.map(t => [t.id, t]));
+        const ease = (t: number) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        const step = (now: number) => {
+          const t = Math.min((now - start) / DURATION, 1);
+          const e = ease(t);
+          setLineageNodes(prev => prev.map(n => {
+            const tp = tpMap.get(n.id);
+            if (!tp) return n;
+            return { ...n, x: spawnX + (tp.x - spawnX) * e, y: spawnY + (tp.y - spawnY) * e };
+          }));
+          if (t < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }
+
+      setArtifactExpanded(prev => {
+        const n = new Map(prev);
+        const cur = n.get(artifactId) || { left: false, right: false };
+        n.set(artifactId, { ...cur, [direction]: true });
+        return n;
+      });
+
+      // Probe child nodes + auto-link them to any related nodes already on canvas
+      for (const nn of newNodes) {
+        const nnSrcId = nn.metadata?._sourceItemId || nn.id.replace('la-', '');
+        const knownLeft = direction === 'right' ? true : undefined;
+        const knownRight = direction === 'left' ? true : undefined;
+        probeDirections(nn.id, nn.type, nnSrcId, knownLeft, knownRight);
+        autoLinkNode(nn.id, nn.type, nnSrcId);
+      }
+
+    } catch (err) {
+      console.error('[GraphEditor] expandArtifact error:', err);
+    } finally {
+      setArtifactLoading(prev => { const n = new Set(prev); n.delete(`${artifactId}-${direction}`); return n; });
+      artifactExpandedRef.current.delete(guardKey);
+    }
+  }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps — uses refs for lineageNodes + artifactExpandedStateRef
+
+  // Artifact types render as LineageArtifactElement, not the two-band card
+  const ARTIFACT_TYPES = new Set<string>(['data_source', 'dataset', 'file', 'object_type']);
+
+  const handleLineageSelect = useCallback((item: LineageItemSelection) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const isArtifact = ARTIFACT_TYPES.has(item.type);
+    const targetZoom = 2.2;
+
+    // ── Ecosystem: if the item already exists as a LineageNode, select + pan to it ──
+    const existingLineage = lineageNodes.find(n => n.id === `la-${item.id}`);
+    if (existingLineage) {
+      const wx = existingLineage.x ?? 0;
+      const wy = existingLineage.y ?? 0;
+      setSelectedLineageId(existingLineage.id);
+      const sidebarW = sidebarCollapsed ? 20 : 300;
+      const availW = rect.width - sidebarW;
+      setZoom(targetZoom);
+      setViewOffset({ x: sidebarW + availW / 2 - wx * targetZoom, y: rect.height / 2 - wy * targetZoom });
+      return;
+    }
+    // If it exists as a legacy GraphNode, remove it so we can re-create as a proper artifact
+    const existingGraph = nodes.find(n => n.objectId === item.id && n.isLineageMode);
+    if (existingGraph) {
+      setNodes(prev => prev.filter(n => n.id !== existingGraph.id));
+    }
+
+    // ── Find next free position (check both arrays) ──
+    const allPositions = [
+      ...nodes.map(n => ({ x: n.x, y: n.y })),
+      ...lineageNodes.filter(n => n.x != null).map(n => ({ x: n.x!, y: n.y! })),
+    ];
+    const GAP = 260;
+    let wx = 400, wy = 300;
+    if (allPositions.length > 0) {
+      const maxX = Math.max(...allPositions.map(p => p.x));
+      const atMaxX = allPositions.filter(p => p.x === maxX);
+      wx = maxX + GAP;
+      wy = atMaxX.reduce((s, p) => s + p.y, 0) / atMaxX.length;
+    }
+
+    const nodeId = isArtifact ? `la-${item.id}` : `lineage-${item.type}-${item.id}-${Date.now()}`;
+
+    if (isArtifact) {
+      const artifactType = item.type === 'data_source' ? 'credential'
+        : item.type === 'dataset' ? 'dataset'
+        : item.type === 'object_type' ? 'object_type'
+        : (item.meta?.file_type as string) || 'file';
+      const newArtifact: LineageNode = {
+        id: nodeId,
+        type: artifactType as LineageNode['type'],
+        name: item.name,
+        metadata: { ...item.meta, icon: item.icon, color: item.color, _sourceItemId: item.id },
+        depth: 0,
+        x: wx,
+        y: wy,
+      };
+      setLineageNodes(prev => [...prev, newArtifact]);
+      setSelectedLineageId(nodeId);
+      // Probe directions + auto-link to any related nodes already on canvas
+      const knownLeft = artifactType === 'dataset' && item.meta?.credential_id ? true : undefined;
+      const knownRight = artifactType === 'credential' && item.meta?.dataset_count != null ? (item.meta.dataset_count > 0) : undefined;
+      probeDirections(nodeId, artifactType, item.id, knownLeft, knownRight);
+      autoLinkNode(nodeId, artifactType, item.id);
+    } else {
+      const newNode: GraphNode = {
+        id: nodeId,
+        objectId: item.id,
+        objectTypeId: item.type === 'object_type' ? item.id : '',
+        objectTypeName: item.name,
+        color: item.color,
+        icon: item.icon,
+        label: item.name,
+        properties: item.meta || {},
+        x: wx,
+        y: wy,
+        isLineageMode: true,
+      };
+      setNodes(prev => [...prev, newNode]);
+      setSelectedNodeId(nodeId);
+    }
+
+    // Animate camera toward the new node
+    const sidebarW = sidebarCollapsed ? 20 : 300;
+    const availW = rect.width - sidebarW;
+    const ofsX = sidebarW + availW / 2 - wx * targetZoom;
+    const ofsY = rect.height / 2 - wy * targetZoom;
+
+    setCameraAnimating(true);
+    setZoom(targetZoom);
+    setViewOffset({ x: ofsX, y: ofsY });
+
+    const revealId = nodeId;
+    setTimeout(() => {
+      setCameraAnimating(false);
+      setRevealNodeId(revealId);
+      setTimeout(() => setRevealNodeId(null), 650);
+    }, 420);
+  }, [sidebarCollapsed, nodes, lineageNodes]);
+
   const handleCreateLinkFromNode = useCallback((nodeId: string) => {
     const node = nodes.find(n => n.id === nodeId);
     if (!node || node.isPending) return;
@@ -1030,52 +1693,53 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     setShowCreateLink(true); setContextMenu(null);
   }, [nodes]);
 
-  // ── Lineage: toggle node between normal and lineage mode ──
+  // ── Lineage: "View in Data Lineage" — create or focus an artifact for this node ──
   const handleToggleLineage = useCallback((nodeId: string) => {
     setContextMenu(null);
-    setNodes(prev => prev.map(n => {
-      if (n.id !== nodeId) return n;
-      const entering = !n.isLineageMode;
-      if (!entering) {
-        // Exiting lineage mode — clean up artifacts
-        setLineageNodes([]);
-        setLineageEdges([]);
-        setLineageForNodeId(null);
-        setLineageWidgetNodeId(null);
-        setLineageCache(null);
-        setParentDepth(0);
-        setChildDepth(0);
-      } else {
-        // Entering lineage mode — fetch data and show widget
-        setLoadingLineage(true);
-        fetch(`/api/data-lineage?objectTypeId=${n.objectTypeId}&userId=${userId}`)
-          .then(res => res.ok ? res.json() : null)
-          .then(data => {
-            if (!data) { setLoadingLineage(false); return; }
-            const filteredNodes: LineageNode[] = (data.nodes || []).filter(
-              (ln: LineageNode) => !(ln.type === 'object_type' && ln.metadata?.objectTypeId === n.objectTypeId)
-            );
-            const otNodeId = `ot-${n.objectTypeId}`;
-            const remappedEdges: LineageEdge[] = (data.edges || []).map((e: LineageEdge) => ({
-              ...e,
-              sourceId: e.sourceId === otNodeId ? nodeId : e.sourceId,
-              targetId: e.targetId === otNodeId ? nodeId : e.targetId,
-            }));
-            const parentNodes = filteredNodes.filter(ln => ln.depth > 0);
-            const childNodes = filteredNodes.filter(ln => ln.depth === 0);
-            setLineageCache({ nodes: filteredNodes, edges: remappedEdges });
-            setMaxParentDepth(parentNodes.length > 0 ? Math.max(...parentNodes.map(ln => ln.depth)) : 0);
-            setMaxChildDepth(childNodes.length > 0 ? 1 : 0);
-            setParentDepth(0);
-            setChildDepth(0);
-            setLineageWidgetNodeId(nodeId);
-            setLoadingLineage(false);
-          })
-          .catch(() => setLoadingLineage(false));
+    const node = nodes.find(n => n.id === nodeId);
+    if (!node) return;
+
+    const artifactId = `la-${node.objectTypeId || node.objectId}`;
+
+    // If the artifact already exists, just select + pan to it
+    const existing = lineageNodes.find(n => n.id === artifactId);
+    if (existing) {
+      setSelectedLineageId(artifactId);
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const rect = canvas.getBoundingClientRect();
+        const targetZoom = 2.2;
+        const sidebarW = sidebarCollapsed ? 20 : 300;
+        const availW = rect.width - sidebarW;
+        setZoom(targetZoom);
+        setViewOffset({
+          x: sidebarW + availW / 2 - (existing.x || 0) * targetZoom,
+          y: rect.height / 2 - (existing.y || 0) * targetZoom,
+        });
       }
-      return { ...n, isLineageMode: !n.isLineageMode };
-    }));
-  }, [userId]);
+      return;
+    }
+
+    // Create a new artifact at a position near the graph node
+    const newArtifact: LineageNode = {
+      id: artifactId,
+      type: 'object_type',
+      name: node.objectTypeName || node.label || '?',
+      metadata: {
+        objectTypeId: node.objectTypeId,
+        color: node.color,
+        icon: node.icon,
+        _sourceItemId: node.objectTypeId || node.objectId,
+      },
+      depth: 0,
+      x: node.x + 240,
+      y: node.y,
+    };
+    setLineageNodes(prev => [...prev, newArtifact]);
+    setSelectedLineageId(artifactId);
+    probeDirections(artifactId, 'object_type', node.objectTypeId || node.objectId);
+    autoLinkNode(artifactId, 'object_type', node.objectTypeId || node.objectId);
+  }, [nodes, lineageNodes, sidebarCollapsed, probeDirections, autoLinkNode]);
 
   const handleLinkCreated = useCallback((result: CreateLinkResult) => {
     setShowCreateLink(false); setCreateLinkSourceNode(null);
@@ -1171,6 +1835,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
 
   // Lineage artifact drag
   const lineageDragRef = useRef<DragState | null>(null);
+  const [draggingLineageId, setDraggingLineageId] = useState<string | null>(null);
   const [selectedLineageId, setSelectedLineageId] = useState<string | null>(null);
   // Artifact context menu
   const [artifactContextMenu, setArtifactContextMenu] = useState<{ x: number; y: number; nodeId: string } | null>(null);
@@ -1326,6 +1991,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     const node = lineageNodes.find(n => n.id === id);
     if (!node) return;
     lineageDragRef.current = { nodeId: id, startX: e.clientX, startY: e.clientY, nodeStartX: node.x || 0, nodeStartY: node.y || 0 };
+    setDraggingLineageId(id);
     setSelectedLineageId(id);
   }, [lineageNodes]);
 
@@ -1341,7 +2007,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
       const lDrag = lineageDragRef.current; if (lDrag) { e.preventDefault(); const dx = (e.clientX - lDrag.startX) / zoom; const dy = (e.clientY - lDrag.startY) / zoom; const nid = lDrag.nodeId, nsx = lDrag.nodeStartX, nsy = lDrag.nodeStartY; setLineageNodes(prev => prev.map(n => n.id === nid ? { ...n, x: nsx + dx, y: nsy + dy } : n)); }
       const pan = panRef.current; if (pan) { e.preventDefault(); const dx = e.clientX - pan.startX; const dy = e.clientY - pan.startY; if (Math.abs(dx) > 3 || Math.abs(dy) > 3) { didPanRef.current = true; } setViewOffset({ x: pan.offsetStartX + dx, y: pan.offsetStartY + dy }); }
     };
-    const handleMouseUp = () => { dragRef.current = null; lineageDragRef.current = null; panRef.current = null; setIsPanning(false); };
+    const handleMouseUp = () => { dragRef.current = null; lineageDragRef.current = null; panRef.current = null; setIsPanning(false); setDraggingLineageId(null); };
     document.addEventListener('mousemove', handleMouseMove); document.addEventListener('mouseup', handleMouseUp);
     return () => { document.removeEventListener('mousemove', handleMouseMove); document.removeEventListener('mouseup', handleMouseUp); };
   }, [zoom]);
@@ -1493,12 +2159,13 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         {sidebarCollapsed && (<button onClick={() => setSidebarCollapsed(false)} style={{ position: 'absolute', left: 4, top: '50%', transform: 'translateY(-50%)', zIndex: 12, width: 20, height: 40, borderRadius: '0 6px 6px 0', border: '1px solid var(--ws-border, #e5e7eb)', borderLeft: 'none', background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg></button>)}
 
         <div ref={canvasRef} className={styles.canvas} onContextMenu={e => { if (!(e.target as HTMLElement).closest('g')) { e.preventDefault(); setContextMenu(null); setArtifactContextMenu(null); } }} onMouseMove={pendingPlacement ? handlePlacementMouseMove : undefined} onClick={pendingPlacement ? handlePlacementClick : undefined} style={pendingPlacement ? { cursor: 'crosshair' } : undefined}>
-          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} onLayout={handleLayout} shifted={isAnyLineageActive} />
+          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} onLayout={handleLayout} shifted={isAnyLineageActive} onLineage={() => setLineageSidebarOpen(p => !p)} lineageActive={lineageSidebarOpen} />
           {isLoadingLinks && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Discovering links…</div>)}
           {loadingLineage && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Loading data lineage…</div>)}
           {isEmpty && !pendingPlacement ? (<div className={styles.canvasEmpty}>This graph is empty,<button className={styles.canvasEmptyLink} onClick={() => setShowAddModal(true)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><circle cx="8" cy="8" r="6" /><path d="M8 5.5v5M5.5 8h5" /></svg>add objects</button>to get started.</div>) : (
             <svg ref={svgRef} width="100%" height="100%" style={{ position: 'absolute', top: 0, left: 0, cursor: pendingPlacement ? 'crosshair' : isPanning ? 'grabbing' : 'grab', userSelect: 'none', WebkitUserSelect: 'none', pointerEvents: pendingPlacement ? 'none' : 'auto' }} onMouseDown={pendingPlacement ? undefined : handleCanvasPanStart} onClick={pendingPlacement ? undefined : () => { if (didPanRef.current) { didPanRef.current = false; return; } setSelectedNodeId(null); setSelectedLineageId(null); setContextMenu(null); setArtifactContextMenu(null); setHighlightedGroupId(null); }}>
-              <g transform={`translate(${viewOffset.x}, ${viewOffset.y}) scale(${zoom})`}>
+              <CamoPatternDefs />
+              <g transform={`translate(${viewOffset.x}, ${viewOffset.y}) scale(${zoom})`} style={cameraAnimating ? { transition: 'transform 0.4s cubic-bezier(0.4, 0, 0.2, 1)' } : undefined}>
                 <g opacity={(selectedLineageId || highlightedGroupId) ? 0.15 : 1}>
                 {linksVisible && realEdges.map(e => { const src = nodeMap.get(e.sourceNodeId), tgt = nodeMap.get(e.targetNodeId); if (!src || !tgt) return null; return <EdgeElement key={e.id} edge={e} sourceNode={src} targetNode={tgt} />; })}
                 {linksVisible && pendingEdges.map(e => { const src = nodeMap.get(e.sourceNodeId), tgt = nodeMap.get(e.targetNodeId); if (!src || !tgt) return null; return <EdgeElement key={e.id} edge={e} sourceNode={src} targetNode={tgt} />; })}
@@ -1520,9 +2187,15 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
                     if (lineageForNodeId) highlightedIds.add(lineageForNodeId);
                   }
 
+                  // Dedup by id to prevent React duplicate-key warnings (can happen when saved state contains legacy collisions)
+                  const seenEdgeIds = new Set<string>();
+                  const dedupedEdges = lineageEdges.filter(e => { if (seenEdgeIds.has(e.id)) return false; seenEdgeIds.add(e.id); return true; });
+                  const seenNodeIds = new Set<string>();
+                  const dedupedNodes = lineageNodes.filter(n => { if (seenNodeIds.has(n.id)) return false; seenNodeIds.add(n.id); return true; });
+
                   return (
                     <>
-                      {lineageEdges.map(e => {
+                      {dedupedEdges.map(e => {
                         let src = lineageNodeMap.get(e.sourceId);
                         let tgt = lineageNodeMap.get(e.targetId);
                         let isGraphNode: 'source' | 'target' | null = null;
@@ -1539,16 +2212,39 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
                         const edgeDimmedByGroup = highlightedNodeIds ? !(highlightedNodeIds.has(`lineage-${e.sourceId}`) || highlightedNodeIds.has(`lineage-${e.targetId}`) || e.sourceId === lineageForNodeId || e.targetId === lineageForNodeId) : false;
                         return <LineageEdgeElement key={e.id} edge={e} sourceNode={src} targetNode={tgt} isGraphNode={isGraphNode} dimmed={edgeDimmedBySelection || edgeDimmedByGroup} />;
                       })}
-                      {lineageNodes.map(n => {
-                        // Left chevron: deeper depth exists in cache (depth+1 for parents)
-                        const hasLeftData = n.depth > 0 && (lineageCache?.nodes.some(ln => ln.depth > n.depth) || false);
-                        const leftIsExpanded = hasLeftData && lineageNodes.some(ln => ln.depth === n.depth + 1);
-                        // Right chevron: shallower depth exists (depth-1, but not 0 since that's the graph node)
-                        const hasRightData = n.depth > 1 && (lineageCache?.nodes.some(ln => ln.depth === n.depth - 1) || false);
-                        const rightIsExpanded = hasRightData && lineageNodes.some(ln => ln.depth === n.depth - 1);
+                      {dedupedNodes.map(n => {
+                        const isSidebarArtifact = n.id.startsWith('la-');
+                        const artState = artifactExpanded.get(n.id);
+                        const artLeftLoading = artifactLoading.has(`${n.id}-left`);
+                        const artRightLoading = artifactLoading.has(`${n.id}-right`);
 
+                        // Chevrons: tri-state metadata (_hasLeft/_hasRight):
+                        //   true  = confirmed has data → show
+                        //   false = confirmed empty → hide
+                        //   undefined = not probed yet → show optimistic if type allows
+                        const hasEdgeLeft = lineageEdges.some(e => e.targetId === n.id);
+                        const hasEdgeRight = lineageEdges.some(e => e.sourceId === n.id);
+                        const canLeft = n.type === 'dataset' || n.type === 'object_type';
+                        const canRight = n.type === 'credential' || n.type === 'dataset';
+                        const metaL = n.metadata?._hasLeft;
+                        const metaR = n.metadata?._hasRight;
+                        const hasLeftData = isSidebarArtifact
+                          ? (hasEdgeLeft || metaL === true || (metaL === undefined && canLeft))
+                          : (n.depth > 0 && (lineageCache?.nodes.some(ln => ln.depth > n.depth) || false));
+                        const leftIsExpanded = isSidebarArtifact
+                          ? (artState?.left || false)
+                          : (hasLeftData && lineageNodes.some(ln => ln.depth === n.depth + 1));
+                        const hasRightData = isSidebarArtifact
+                          ? (hasEdgeRight || metaR === true || (metaR === undefined && canRight))
+                          : (n.depth > 1 && (lineageCache?.nodes.some(ln => ln.depth === n.depth - 1) || false));
+                        const rightIsExpanded = isSidebarArtifact
+                          ? (artState?.right || false)
+                          : (hasRightData && lineageNodes.some(ln => ln.depth === n.depth - 1));
+
+                        const isArtHidden = cameraAnimating && n.id === (selectedLineageId) && !revealNodeId;
                         return (
-                          <LineageArtifactElement key={n.id} node={n}
+                          <g key={n.id} opacity={isArtHidden ? 0 : undefined}>
+                          <LineageArtifactElement node={n}
                             isSelected={selectedLineageId === n.id}
                             onSelect={id => {
                               if (activeColorGroupId) { handlePaintLineageNode(id); return; }
@@ -1562,10 +2258,12 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
                             hasRight={hasRightData}
                             leftExpanded={leftIsExpanded}
                             rightExpanded={rightIsExpanded}
-                            onExpandLeft={hasLeftData ? () => handleArtifactExpandLeft(n.id) : undefined}
-                            onExpandRight={hasRightData ? () => handleArtifactExpandRight(n.id) : undefined}
+                            onExpandLeft={hasLeftData ? () => (isSidebarArtifact ? expandArtifact(n.id, 'left') : handleArtifactExpandLeft(n.id)) : undefined}
+                            onExpandRight={hasRightData ? () => (isSidebarArtifact ? expandArtifact(n.id, 'right') : handleArtifactExpandRight(n.id)) : undefined}
                             dimmed={(highlightedIds ? !highlightedIds.has(n.id) : false) || isArtifactDimmedByGroup(n.id)}
+                            isDragging={draggingLineageId === n.id}
                           />
+                          </g>
                         );
                       })}
                     </>
@@ -1580,8 +2278,10 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
                   const nodeDimmedByGroup = isNodeDimmedByGroup(n.id);
                   const nodeDimmedBySelection = !!selectedLineageId;
                   const nodeOpacity = (nodeDimmedByGroup || nodeDimmedBySelection) ? 0.3 : 1;
+                  const isRevealing = revealNodeId === n.id;
+                  const isAwaitingReveal = cameraAnimating && n.id === selectedNodeId && !revealNodeId;
                   return (
-                    <g key={n.id} opacity={nodeOpacity}>
+                    <g key={n.id} opacity={isAwaitingReveal ? 0 : nodeOpacity} className={isRevealing ? styles.nodeReveal : undefined}>
                     <NodeElement node={n} isSelected={selectedNodeId === n.id}
                       onSelect={id => {
                         if (activeColorGroupId) { handlePaintNode(id); return; }
@@ -1663,6 +2363,8 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
           <div className={styles.timelineLabel}>Timeline</div>
           <div className={styles.seriesLabel}>Series</div>
         </div>
+
+        <LineageSidebar open={lineageSidebarOpen} onClose={() => setLineageSidebarOpen(false)} userId={userId} onSelectItem={handleLineageSelect} />
       </div>
 
       {showAddModal && <AddObjectsModal userId={userId} onClose={() => setShowAddModal(false)} onAdd={handleAddObjects} />}

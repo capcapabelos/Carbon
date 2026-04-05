@@ -1,26 +1,15 @@
-// components/workspace/tabs/studio/StudioTab.tsx — v5.1
+// components/workspace/tabs/studio/StudioTab.tsx — v6.0
 /**
- * Training Studio Tab — Complete with fine-tuning command center.
+ * Training Studio Tab — LLM Fine-tuning + Classical ML.
  *
  * LIST VIEW: Models table with stats, filters, search.
- * DETAIL VIEW (6 tabs):
- *   1. Overview      — Config + status + pair generation metrics
- *   2. Training Data — Full data explorer (TrainingDataTab)
- *   3. Purposes      — View/edit training purposes
- *   4. Training      — ★ Fine-tuning command center (TrainingPanel) ★
- *   5. Playground    — Test the fine-tuned model (PlaygroundTab)
- *   6. API & Export  — Endpoints, export, deploy
+ * DETAIL VIEW (dynamic tabs per model_type):
+ *   LLM:      Overview, Training Data, Purposes, Training, Playground, API & Export
+ *   Classical: Overview, Data Preview, Training, Results, Deploy
  *
  * Wizard lives in ./outputfolder/TrainingWizard.tsx
- * Data explorer lives in ./data/TrainingDataTab.tsx
- * Training panel lives in ./training/TrainingPanel.tsx
- * Playground lives in ./playground/PlaygroundTab.tsx
- *
- * Backend:
- *   POST/GET/DELETE /api/studio/train  → orchestrates fine-tuning jobs
- *   POST /api/studio/playground        → proxies inference to providers
- *   lib/training/providers.ts          → OpenAI, Vertex AI, Together AI adapters
- *   lib/workers/studio/training-status-worker.ts → background polling
+ * LLM components: ./data/, ./training/, ./playground/, ./export/
+ * ML components:  ./classical/
  */
 
 'use client';
@@ -28,6 +17,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useUser } from '@clerk/nextjs';
+import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace } from '../../WorkspaceShell';
 import TrainingWizard from './outputfolder/TrainingWizard';
 import type { ModelType } from './outputfolder/TrainingWizard';
@@ -35,8 +25,15 @@ import TrainingDataTab from './data/TrainingDataTab';
 import TrainingPanel from './training/TrainingPanel';
 import { PlaygroundTab } from './playground';
 import { ApiExportTab } from './export';
+import ClassicalOverview from './classical/ClassicalOverview';
+import DataPreviewTab from './classical/DataPreviewTab';
+import ClassicalTrainingPanel from './classical/ClassicalTrainingPanel';
+import ResultsTab from './classical/ResultsTab';
+import DeployTab from './classical/DeployTab';
+import Image from 'next/image';
 import styles from './studio.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { getModelIconPath } from './modelIcons';
 
 // ============================================================================
 // TYPES
@@ -44,7 +41,8 @@ import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objec
 
 type TopTab = 'models' | 'runs' | 'endpoints' | 'playground';
 type FilterTab = 'all' | 'ready' | 'training' | 'failed';
-type DetailTab = 'overview' | 'training-data' | 'purposes' | 'training' | 'playground' | 'api';
+type DetailTab = 'overview' | 'training-data' | 'purposes' | 'training' | 'playground' | 'api'
+              | 'data-preview' | 'results' | 'deploy';
 type TrainingStatus = 'queued' | 'training' | 'ready' | 'failed';
 
 interface PurposeMetadata {
@@ -84,6 +82,11 @@ interface TrainingRunMetrics {
   fine_tuned_model_id?: string;
   training_loss?: number;
   validation_loss?: number;
+  // Classical ML metrics
+  rmse?: number;
+  cluster_count?: number;
+  anomaly_count?: number;
+  feature_importance?: Array<{ name: string; score: number }>;
 }
 
 interface TrainingRunMetadata {
@@ -91,6 +94,7 @@ interface TrainingRunMetadata {
   base_model_name?: string;
   provider: string;
   provider_label?: string;
+  model_family?: string;
   model_type: ModelType;
   status: TrainingStatus;
   progress: number;
@@ -148,48 +152,60 @@ function TypeIcon({ type, size = 18 }: { type: ModelType; size?: number }) {
   return <svg style={s} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M5 7h8M5 10h5" /><path d="M14 10l-2 2-2-2" strokeWidth="1.5" /></svg>;
 }
 
+function BrandIcon({ meta, size = 16, darkMode }: { meta: { base_model?: string; provider?: string; model_family?: string; base_model_name?: string }; size?: number; darkMode?: boolean }) {
+  const iconSrc = getModelIconPath(meta.model_family, meta.provider, meta.base_model, darkMode);
+  if (!iconSrc) return null;
+  return <Image src={iconSrc} alt="" width={size} height={size} style={{ borderRadius: 2, flexShrink: 0 }} />;
+}
+
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
   if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
   return `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`;
 }
 
-// Detail tab config
-const DETAIL_TABS: Array<{ id: DetailTab; label: string; icon: React.ReactNode }> = [
-  {
-    id: 'overview', label: 'Overview',
-    icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>,
-  },
-  {
-    id: 'training-data', label: 'Training Data',
-    icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6h12M6 6v7" /></svg>,
-  },
-  {
-    id: 'purposes', label: 'Purposes',
-    icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="3" /><circle cx="8" cy="8" r="0.5" fill="currentColor" /></svg>,
-  },
-  {
-    id: 'training', label: 'Training',
-    icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M2 12l3-4 3 2 4-6" /><path d="M10 4h4v4" /></svg>,
-  },
-  {
-    id: 'playground', label: 'Playground',
-    icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M3 13V3l10 5-10 5z" /></svg>,
-  },
-  {
-    id: 'api', label: 'API & Export',
-    icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M4 4l-2 4 2 4M12 4l2 4-2 4M9 2l-2 12" /></svg>,
-  },
-];
+// Detail tab config — dynamic per model type
+const ICON = {
+  overview:  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>,
+  table:     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6h12M6 6v7" /></svg>,
+  target:    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="3" /><circle cx="8" cy="8" r="0.5" fill="currentColor" /></svg>,
+  training:  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M2 12l3-4 3 2 4-6" /><path d="M10 4h4v4" /></svg>,
+  play:      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M3 13V3l10 5-10 5z" /></svg>,
+  code:      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M4 4l-2 4 2 4M12 4l2 4-2 4M9 2l-2 12" /></svg>,
+  results:   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M2 14V8h3v6H2zM7 14V5h3v9H7zM12 14V2h3v12h-3z" /></svg>,
+  deploy:    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M2 11v2a1 1 0 001 1h10a1 1 0 001-1v-2M8 2v9M5 5l3-3 3 3" /></svg>,
+};
+
+function getDetailTabs(mt: ModelType): Array<{ id: DetailTab; label: string; icon: React.ReactNode }> {
+  if (mt === 'classical') {
+    return [
+      { id: 'overview',      label: 'Overview',      icon: ICON.overview },
+      { id: 'data-preview',  label: 'Data',          icon: ICON.table },
+      { id: 'training',      label: 'Training',      icon: ICON.training },
+      { id: 'results',       label: 'Results',       icon: ICON.results },
+      { id: 'deploy',        label: 'Deploy',        icon: ICON.deploy },
+    ];
+  }
+  // LLM fine-tune & extraction
+  return [
+    { id: 'overview',       label: 'Overview',      icon: ICON.overview },
+    { id: 'training-data',  label: 'Training Data', icon: ICON.table },
+    { id: 'purposes',       label: 'Purposes',      icon: ICON.target },
+    { id: 'training',       label: 'Training',      icon: ICON.training },
+    { id: 'playground',     label: 'Playground',     icon: ICON.play },
+    { id: 'api',            label: 'API & Export',   icon: ICON.code },
+  ];
+}
 
 // ============================================================================
 // COMPONENT
 // ============================================================================
 
-export default function StudioTab() {
+export default function StudioTab({ deepState }: { deepState?: Record<string, any> }) {
   const { user, isLoaded } = useUser();
   const userId = user?.id || '';
   const { trackRecent } = useWorkspace();
+  const { darkMode } = useDarkMode();
 
   // ── List view state ──
   const [topTab, setTopTab] = useState<TopTab>('models');
@@ -237,10 +253,12 @@ export default function StudioTab() {
     setShowWizard(false);
     fetchRuns();
     if (run?.id) {
+      const mt = run.metadata?.model_type || 'llm-finetune';
+      const initialTab: DetailTab = mt === 'classical' ? 'overview' : 'training-data';
       const enrichedRun = runs.find(r => r.id === run.id);
       if (enrichedRun) {
         setSelectedRun(enrichedRun);
-        setDetailTab('training-data');
+        setDetailTab(initialTab);
       } else {
         setTimeout(async () => {
           const r = await fetch(`/api/projects?userId=${userId}&scope=training_runs`);
@@ -250,7 +268,7 @@ export default function StudioTab() {
           const created = freshRuns.find((rr: TrainingRun) => rr.id === run.id);
           if (created) {
             setSelectedRun(created);
-            setDetailTab('training-data');
+            setDetailTab(initialTab);
           }
         }, 500);
       }
@@ -267,15 +285,25 @@ export default function StudioTab() {
 
   const selectRun = useCallback((run: TrainingRun) => {
     setSelectedRun(run);
+    const mt = run.metadata?.model_type || 'llm-finetune';
     const tj = run.metadata?.training_job;
-    const hasPairs = (run.metadata?.metrics?.total_pairs || 0) > 0;
     const isTraining = tj?.status === 'running' || tj?.status === 'queued' || tj?.status === 'validating';
-    const hasModel = tj?.fineTunedModelId || run.metadata?.metrics?.fine_tuned_model_id;
 
-    if (isTraining) setDetailTab('training');
-    else if (hasModel) setDetailTab('training');
-    else if (hasPairs) setDetailTab('training-data');
-    else setDetailTab('overview');
+    if (mt === 'classical') {
+      const hasResults = run.metadata?.metrics?.accuracy !== undefined || run.metadata?.metrics?.loss !== undefined
+            || run.metadata?.metrics?.rmse !== undefined || run.metadata?.metrics?.cluster_count !== undefined
+            || run.metadata?.metrics?.anomaly_count !== undefined || (run.metadata?.metrics?.feature_importance || []).length > 0;
+      if (isTraining) setDetailTab('training');
+      else if (hasResults) setDetailTab('results');
+      else setDetailTab('overview');
+    } else {
+      const hasPairs = (run.metadata?.metrics?.total_pairs || 0) > 0;
+      const hasModel = tj?.fineTunedModelId || run.metadata?.metrics?.fine_tuned_model_id;
+      if (isTraining) setDetailTab('training');
+      else if (hasModel) setDetailTab('training');
+      else if (hasPairs) setDetailTab('training-data');
+      else setDetailTab('overview');
+    }
 
     trackRecent({
       key: `training:${run.id}`,
@@ -286,6 +314,15 @@ export default function StudioTab() {
       nav: { viewType: 'studio', viewLabel: 'Training Studio', deepState: { runId: run.id } },
     });
   }, [trackRecent]);
+
+  // ── Deep state: auto-select a run when navigated from Files or recents ──
+  useEffect(() => {
+    if (!deepState?.runId || runs.length === 0) return;
+    const target = runs.find(r => r.id === deepState.runId);
+    if (target && selectedRun?.id !== deepState.runId) {
+      selectRun(target);
+    }
+  }, [deepState?.runId, runs, selectedRun?.id, selectRun]);
 
   // ── Purpose editing ──
   const startEditPurpose = useCallback((purpose: PurposeMetadata) => {
@@ -393,27 +430,62 @@ export default function StudioTab() {
           <button className={styles.detailBackBtn} onClick={() => { setSelectedRun(null); fetchRuns(); }}>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M10 3L5 8l5 5" /></svg>
           </button>
-          <div className={`${styles.modelIcon} ${typeStyle(meta.model_type || 'llm-finetune')}`}>
-            <TypeIcon type={meta.model_type || 'llm-finetune'} />
-          </div>
+          {(() => {
+            const brandSrc = getModelIconPath(meta.model_family, meta.provider, meta.base_model, darkMode);
+            return brandSrc ? (
+              <div className={styles.modelIcon} style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.06)' }}>
+                <Image src={brandSrc} alt="" width={20} height={20} style={{ borderRadius: 2 }} />
+              </div>
+            ) : (
+              <div className={`${styles.modelIcon} ${typeStyle(meta.model_type || 'llm-finetune')}`}>
+                <TypeIcon type={meta.model_type || 'llm-finetune'} />
+              </div>
+            );
+          })()}
           <div className={styles.detailTitleGroup}>
             <h2 className={styles.detailTitle}>{m.name}</h2>
             <span className={styles.detailMeta}>
-              {typeLabel(meta.model_type || 'llm-finetune')} · {meta.base_model || '—'} · {providerLabel(meta.provider || '')} · {formatDateShort(m.created_at)}
+              {typeLabel(meta.model_type || 'llm-finetune')} · {meta.base_model_name || meta.base_model || '—'} · {providerLabel(meta.provider || '')} · {formatDateShort(m.created_at)}
             </span>
           </div>
           <div className={styles.detailActions}>
             {(() => {
+              const isClassical = (meta.model_type || 'llm-finetune') === 'classical';
               const tj = meta.training_job;
-              const hasModel = tj?.fineTunedModelId || meta.metrics?.fine_tuned_model_id;
               const isTraining = tj?.status === 'running' || tj?.status === 'queued' || tj?.status === 'validating';
 
+              if (isClassical) {
+                const hasResults = metrics.accuracy !== undefined || metrics.loss !== undefined
+                  || metrics.rmse !== undefined || metrics.cluster_count !== undefined
+                  || metrics.anomaly_count !== undefined || (metrics.feature_importance || []).length > 0;
+                if (isTraining) {
+                  return (
+                    <button className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`} onClick={() => setDetailTab('training')} style={{ gap: 8 }}>
+                      <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#fbbf24', animation: 'pulse 1.5s ease-in-out infinite', boxShadow: '0 0 6px rgba(251,191,36,0.4)' }} />
+                      Training {Math.round(meta.progress || 0)}%
+                    </button>
+                  );
+                }
+                if (hasResults) {
+                  return (
+                    <button className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`} onClick={() => setDetailTab('results')}>
+                      View Results
+                    </button>
+                  );
+                }
+                return (
+                  <button className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`} onClick={() => setDetailTab('training')}>
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" stroke="none"><path d="M4 2l10 6-10 6V2z" /></svg>
+                    Start Training
+                  </button>
+                );
+              }
+
+              // LLM / extraction
+              const hasModel = tj?.fineTunedModelId || metrics.fine_tuned_model_id;
               if (hasModel) {
                 return (
-                  <button
-                    className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`}
-                    onClick={() => setDetailTab('playground')}
-                  >
+                  <button className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`} onClick={() => setDetailTab('playground')}>
                     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 13V3l10 5-10 5z" /></svg>
                     Test Model
                   </button>
@@ -421,45 +493,32 @@ export default function StudioTab() {
               }
               if (isTraining) {
                 return (
-                  <button
-                    className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`}
-                    onClick={() => setDetailTab('training')}
-                    style={{ gap: 8 }}
-                  >
-                    <span style={{
-                      width: 8, height: 8, borderRadius: '50%', background: '#fbbf24',
-                      animation: 'pulse 1.5s ease-in-out infinite',
-                      boxShadow: '0 0 6px rgba(251,191,36,0.4)',
-                    }} />
+                  <button className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`} onClick={() => setDetailTab('training')} style={{ gap: 8 }}>
+                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#fbbf24', animation: 'pulse 1.5s ease-in-out infinite', boxShadow: '0 0 6px rgba(251,191,36,0.4)' }} />
                     Training {Math.round(meta.progress || 0)}%
                   </button>
                 );
               }
-              if ((meta.metrics?.total_pairs || 0) > 0 && !tj?.externalJobId) {
+              if ((metrics.total_pairs || 0) > 0 && !tj?.externalJobId) {
                 return (
-                  <button
-                    className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`}
-                    onClick={() => setDetailTab('training')}
-                  >
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                      <path d="M4 2l10 6-10 6V2z" fill="currentColor" stroke="none" />
-                    </svg>
-                    Start Training
+                  <button className={`${styles.detailActionBtn} ${styles.detailActionBtnPrimary}`} onClick={() => setDetailTab('training')}>
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" stroke="none"><path d="M4 2l10 6-10 6V2z" /></svg>
+                    Start Fine-tuning
                   </button>
                 );
               }
               return null;
             })()}
-            <button className={styles.detailActionBtn} onClick={() => setDetailTab('api')}>
+            <button className={styles.detailActionBtn} onClick={() => setDetailTab((meta.model_type || 'llm-finetune') === 'classical' ? 'deploy' : 'api')}>
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 11v2a1 1 0 001 1h10a1 1 0 001-1v-2M8 2v9M5 5l3-3 3 3" /></svg>
-              Export
+              {(meta.model_type || 'llm-finetune') === 'classical' ? 'Deploy' : 'Export'}
             </button>
           </div>
         </div>
 
         {/* ═══ TABS ═══ */}
         <div className={styles.detailTabs}>
-          {DETAIL_TABS.map(tab => (
+          {getDetailTabs(meta.model_type || 'llm-finetune').map((tab: { id: DetailTab; label: string; icon: React.ReactNode }) => (
             <span
               key={tab.id}
               className={`${styles.detailTab} ${detailTab === tab.id ? styles.detailTabActive : ''}`}
@@ -477,6 +536,11 @@ export default function StudioTab() {
               ) : tab.id === 'training' && meta.training_job?.status === 'succeeded' ? (
                 <span className={styles.detailTabBadge} style={{ background: 'rgba(34,197,94,0.12)', color: '#4ade80' }}>✓</span>
               ) : null}
+              {tab.id === 'results' && metrics.accuracy !== undefined ? (
+                <span className={styles.detailTabBadge} style={{ background: 'rgba(34,197,94,0.12)', color: '#4ade80' }}>
+                  {(metrics.accuracy * 100).toFixed(0)}%
+                </span>
+              ) : null}
             </span>
           ))}
         </div>
@@ -484,7 +548,15 @@ export default function StudioTab() {
         {/* ═══ TAB CONTENT ═══ */}
 
         {/* ── 1. OVERVIEW ── */}
-        {detailTab === 'overview' && (
+        {detailTab === 'overview' && (meta.model_type || 'llm-finetune') === 'classical' && (
+          <ClassicalOverview
+            metadata={meta}
+            runName={m.name}
+            createdAt={m.created_at}
+            onNavigate={(tab) => setDetailTab(tab as DetailTab)}
+          />
+        )}
+        {detailTab === 'overview' && (meta.model_type || 'llm-finetune') !== 'classical' && (
           <div className={styles.detailContent}>
             {metrics.total_pairs !== undefined && (
               <div className={styles.statsBar} style={{ padding: '0 0 20px' }}>
@@ -528,10 +600,25 @@ export default function StudioTab() {
             <div className={styles.overviewGrid}>
               <div className={styles.overviewSection}>
                 <h4 className={styles.overviewSectionTitle}>Configuration</h4>
+                <div className={styles.overviewRow}>
+                  <span className={styles.overviewLabel}>Model type</span>
+                  <span className={styles.overviewValue}>{typeLabel(meta.model_type || 'llm-finetune')}</span>
+                </div>
+                <div className={styles.overviewRow}>
+                  <span className={styles.overviewLabel}>Base model</span>
+                  <span className={styles.overviewValue} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <BrandIcon meta={meta} size={14} darkMode={darkMode} />
+                    {meta.base_model_name || meta.base_model || '—'}
+                  </span>
+                </div>
+                <div className={styles.overviewRow}>
+                  <span className={styles.overviewLabel}>Provider</span>
+                  <span className={styles.overviewValue} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <BrandIcon meta={{ ...meta, model_family: undefined, base_model: undefined }} size={14} darkMode={darkMode} />
+                    {providerLabel(meta.provider || '')}
+                  </span>
+                </div>
                 {[
-                  ['Model type', typeLabel(meta.model_type || 'llm-finetune')],
-                  ['Base model', meta.base_model || '—'],
-                  ['Provider', providerLabel(meta.provider || '')],
                   ['Learning rate', meta.config?.learning_rate || '—'],
                   ['Epochs', String(meta.config?.epochs || '—')],
                   ['Batch size', String(meta.config?.batch_size || '—')],
@@ -823,7 +910,15 @@ export default function StudioTab() {
         )}
 
         {/* ── 4. TRAINING ── */}
-        {detailTab === 'training' && (
+        {detailTab === 'training' && (meta.model_type || 'llm-finetune') === 'classical' && (
+          <ClassicalTrainingPanel
+            userId={userId}
+            trainingRunId={m.id}
+            metadata={meta as any}
+            onStatusChange={() => fetchRuns()}
+          />
+        )}
+        {detailTab === 'training' && (meta.model_type || 'llm-finetune') !== 'classical' && (
           <TrainingPanel
             userId={userId}
             trainingRunId={m.id}
@@ -833,6 +928,23 @@ export default function StudioTab() {
           />
         )}
 
+        {/* ── ML: DATA PREVIEW ── */}
+        {detailTab === 'data-preview' && (
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            <DataPreviewTab userId={userId} metadata={meta as any} />
+          </div>
+        )}
+
+        {/* ── ML: RESULTS ── */}
+        {detailTab === 'results' && (
+          <ResultsTab metadata={meta as any} onNavigate={(tab) => setDetailTab(tab as DetailTab)} />
+        )}
+
+        {/* ── ML: DEPLOY ── */}
+        {detailTab === 'deploy' && (
+          <DeployTab userId={userId} trainingRunId={m.id} runName={m.name} metadata={meta as any} />
+        )}
+
         {/* ── 5. PLAYGROUND ── */}
         {detailTab === 'playground' && (
           <PlaygroundTab
@@ -840,8 +952,8 @@ export default function StudioTab() {
             userId={userId}
             metadata={meta as any}
             onSwitchTab={(idx) => {
-              const tabIds: DetailTab[] = ['overview', 'training-data', 'purposes', 'training', 'playground', 'api'];
-              setDetailTab(tabIds[idx] || 'training');
+              const tabs = getDetailTabs(meta.model_type || 'llm-finetune');
+              setDetailTab(tabs[idx]?.id || 'training');
             }}
           />
         )}
@@ -887,7 +999,7 @@ export default function StudioTab() {
 
       <div className={styles.heroSection}>
         <h1 className={styles.heroTitle}>Training Studio</h1>
-        <p className={styles.heroSubtitle}>Fine-tune AI models with your data. Train, test, deploy, and integrate into workflows.</p>
+        <p className={styles.heroSubtitle}>Fine-tune LLMs and train ML models with your data.</p>
       </div>
 
       <div className={styles.statsBar}>
@@ -942,11 +1054,11 @@ export default function StudioTab() {
           <div className={styles.table}>
             <div className={styles.tableInner}>
               <div className={styles.tableHead}>
-                <span className={styles.tableHeadCell}>Model</span>
+                <span className={styles.tableHeadCell}>Name</span>
                 <span className={styles.tableHeadCell}>Status</span>
                 <span className={styles.tableHeadCell}>Type</span>
-                <span className={styles.tableHeadCell}>Training Data</span>
                 <span className={styles.tableHeadCell}>Updated</span>
+                <span className={styles.tableHeadCell}>Description</span>
                 <span className={styles.tableHeadCell}></span>
               </div>
 
@@ -981,13 +1093,22 @@ export default function StudioTab() {
                 return (
                   <div key={run.id} className={styles.tableRow} onClick={() => selectRun(run)}>
                     <div className={styles.modelName}>
-                      <div className={`${styles.modelIcon} ${typeStyle(runMeta.model_type || 'llm-finetune')}`}>
-                        <TypeIcon type={runMeta.model_type || 'llm-finetune'} />
-                      </div>
+                      {(() => {
+                        const brandSrc = getModelIconPath(runMeta.model_family, runMeta.provider, runMeta.base_model, darkMode);
+                        return brandSrc ? (
+                          <div className={styles.modelIcon} style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.06)' }}>
+                            <Image src={brandSrc} alt="" width={20} height={20} style={{ borderRadius: 2 }} />
+                          </div>
+                        ) : (
+                          <div className={`${styles.modelIcon} ${typeStyle(runMeta.model_type || 'llm-finetune')}`}>
+                            <TypeIcon type={runMeta.model_type || 'llm-finetune'} />
+                          </div>
+                        );
+                      })()}
                       <div className={styles.modelInfo}>
                         <span className={styles.modelTitle}>{run.name}</span>
                         <span className={styles.modelBase}>
-                          {runMeta.base_model || '—'} · {providerLabel(runMeta.provider || '')}
+                          {runMeta.base_model_name || runMeta.base_model || '—'} · {providerLabel(runMeta.provider || '')}
                         </span>
                       </div>
                     </div>
@@ -1008,39 +1129,11 @@ export default function StudioTab() {
                       {typeLabel(runMeta.model_type || 'llm-finetune')}
                     </span>
 
-                    <div className={styles.metricsCell}>
-                      {runMetrics.total_pairs !== undefined ? (
-                        <>
-                          <span className={styles.metricRow}>
-                            <span className={styles.metricLabel}>Pairs:</span>
-                            <span className={styles.metricValue}>{(runMetrics.total_pairs || 0).toLocaleString()}</span>
-                          </span>
-                          {runMetrics.avg_quality !== undefined && (
-                            <span className={styles.metricRow}>
-                              <span className={styles.metricLabel}>Quality:</span>
-                              <span className={styles.metricValue}>{Math.round((runMetrics.avg_quality || 0) * 100)}%</span>
-                            </span>
-                          )}
-                        </>
-                      ) : runMetrics.accuracy !== undefined ? (
-                        <>
-                          <span className={styles.metricRow}>
-                            <span className={styles.metricLabel}>Acc:</span>
-                            <span className={styles.metricValue}>{(runMetrics.accuracy * 100).toFixed(1)}%</span>
-                          </span>
-                          {runMetrics.loss !== undefined && (
-                            <span className={styles.metricRow}>
-                              <span className={styles.metricLabel}>Loss:</span>
-                              <span className={styles.metricValue}>{runMetrics.loss.toFixed(3)}</span>
-                            </span>
-                          )}
-                        </>
-                      ) : (
-                        <span className={styles.tableCell}>—</span>
-                      )}
-                    </div>
-
                     <span className={styles.tableCell}>{formatDate(run.updated_at)}</span>
+
+                    <span className={`${styles.tableCell} ${styles.descriptionCell}`}>
+                      {runMeta.description || '—'}
+                    </span>
 
                     <div className={styles.actionsCell}>
                       <button className={styles.actionBtn} onClick={e => { e.stopPropagation(); toast.info('Menu coming soon'); }}>

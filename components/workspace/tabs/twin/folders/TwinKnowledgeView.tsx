@@ -169,50 +169,56 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
   }, [chat]);
 
   // ════════════════════════════════════════════════════════════
-  // REACTIVE KNOWLEDGE SYNC — Generation-based polling
+  // SMART SYNC — check-knowledge on open, scaffold if stale
   // ════════════════════════════════════════════════════════════
-  // Instead of time-based heartbeat, we poll scaffold_generation
-  // from the server. When generation increments, we refetch.
-  // This is how DeepWiki detects "wiki updated" — generation counter.
-
-  // ════════════════════════════════════════════════════════════
-  // AUTO-REFRESH — Poll scaffold_generation to detect updates
-  // The scaffolder runs automatically after twin data sync.
-  // We poll the generation counter and refetch when it changes.
-  // ════════════════════════════════════════════════════════════
+  // On open: fast fingerprint check. If data changed → scaffold
+  // runs in background on server. We poll generation to detect
+  // completion, then refetch. If no changes → instant load.
 
   const scaffoldGenRef = useRef<number | null>(null);
   const genPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [isScaffolding, setIsScaffolding] = useState(false);
 
+  // On mount: check if knowledge is stale and trigger background scaffold
   useEffect(() => {
     if (!userId || !projectId) return;
 
-    const pollGeneration = async () => {
+    (async () => {
       try {
-        const res = await fetch(`/api/model/twin?action=scaffold-status&projectId=${projectId}`);
+        const res = await fetch(`/api/model/twin?action=check-knowledge`);
         if (!res.ok) return;
         const data = await res.json();
-        const serverGen = data.generation || 0;
 
-        if (scaffoldGenRef.current === null) {
-          // First poll — just record the baseline, don't refetch
-          scaffoldGenRef.current = serverGen;
-          return;
+        if (data.stale) {
+          // Scaffold is running in background on the server.
+          // Start polling generation to detect when it finishes.
+          setIsScaffolding(true);
+
+          const baseRes = await fetch(`/api/model/twin?action=scaffold-status&projectId=${projectId}`);
+          const baseData = baseRes.ok ? await baseRes.json() : { generation: 0 };
+          scaffoldGenRef.current = baseData.generation || 0;
+
+          genPollRef.current = setInterval(async () => {
+            try {
+              const r = await fetch(`/api/model/twin?action=scaffold-status&projectId=${projectId}`);
+              if (!r.ok) return;
+              const d = await r.json();
+              const serverGen = d.generation || 0;
+              if (serverGen > (scaffoldGenRef.current || 0)) {
+                scaffoldGenRef.current = serverGen;
+                if (genPollRef.current) clearInterval(genPollRef.current);
+                genPollRef.current = null;
+                setIsScaffolding(false);
+                knowledge.refetch();
+                setJustRefreshed(true);
+                setTimeout(() => setJustRefreshed(false), 3000);
+              }
+            } catch { /* silent */ }
+          }, 3_000);
         }
+      } catch { /* silent */ }
+    })();
 
-        if (serverGen > scaffoldGenRef.current) {
-          scaffoldGenRef.current = serverGen;
-          knowledge.refetch();
-          setJustRefreshed(true);
-          setTimeout(() => setJustRefreshed(false), 3000);
-        }
-      } catch {
-        // Silent
-      }
-    };
-
-    pollGeneration();
-    genPollRef.current = setInterval(pollGeneration, 10_000);
     return () => { if (genPollRef.current) clearInterval(genPollRef.current); };
   }, [userId, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -237,6 +243,10 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
 
   const sections = useMemo(() => {
     if (!activeSnippet) return [];
+    if (activeSnippet.name === 'Twin Overview') {
+      const proseBody = activeSnippet.metadata?.content?.[0]?.body || '';
+      console.log('[KNOWLEDGE-DEBUG] Overview snippet id=', activeSnippet.id, 'desc=', activeSnippet.metadata?.description?.slice(0, 80), 'body=', proseBody.slice(0, 120));
+    }
     return buildSections(activeSnippet);
   }, [activeSnippet]);
 

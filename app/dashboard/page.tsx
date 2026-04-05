@@ -23,6 +23,7 @@ import {
   Target, Cpu, Box, Bell, Link2,
   RefreshCw, Command, Lightbulb, FolderOpen, Cuboid,
 } from 'lucide-react';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import s from './page.module.css';
 
 // ============================================================================
@@ -160,82 +161,241 @@ function useHomeData(userId: string | undefined) {
 }
 
 // ============================================================================
-// ISOMETRIC SCENE SVG
+// HERO GLOBE — MapLibre world cartography
 // ============================================================================
 
-function IsometricScene({ darkMode }: { darkMode: boolean }) {
-  const a = darkMode ? 1 : 0.7;
-  return (
-    <svg viewBox="0 0 1400 380" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice" className={s.heroSvg}>
-      <defs>
-        <linearGradient id="prismTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={`rgba(100,180,255,${0.18*a})`}/><stop offset="100%" stopColor={`rgba(80,140,220,${0.08*a})`}/></linearGradient>
-        <linearGradient id="prismLeft" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor={`rgba(60,120,200,${0.12*a})`}/><stop offset="100%" stopColor={`rgba(40,80,160,${0.04*a})`}/></linearGradient>
-        <linearGradient id="prismRight" x1="1" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={`rgba(80,150,240,${0.15*a})`}/><stop offset="100%" stopColor={`rgba(60,110,200,${0.06*a})`}/></linearGradient>
-        <linearGradient id="glassTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={`rgba(120,200,255,${0.22*a})`}/><stop offset="100%" stopColor={`rgba(100,170,240,${0.1*a})`}/></linearGradient>
-        <linearGradient id="glassLeft" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor={`rgba(70,130,210,${0.15*a})`}/><stop offset="100%" stopColor={`rgba(50,100,180,${0.05*a})`}/></linearGradient>
-        <linearGradient id="glassRight" x1="1" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={`rgba(90,160,250,${0.18*a})`}/><stop offset="100%" stopColor={`rgba(70,130,220,${0.07*a})`}/></linearGradient>
-        <linearGradient id="accentGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor={`rgba(0,200,220,${0.25*a})`}/><stop offset="100%" stopColor={`rgba(60,140,255,${0.12*a})`}/></linearGradient>
-        <linearGradient id="chartBar" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stopColor={`rgba(80,180,255,${0.05*a})`}/><stop offset="100%" stopColor={`rgba(80,180,255,${0.3*a})`}/></linearGradient>
-        <linearGradient id="networkLine" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor={`rgba(80,160,240,${0.3*a})`}/><stop offset="100%" stopColor={`rgba(80,160,240,${0.05*a})`}/></linearGradient>
-        <filter id="glow"><feGaussianBlur stdDeviation="3" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-      </defs>
-      {/* Left Prism */}
-      <g className={`${s.floatSlow} ${s.floatD1}`} opacity="0.9">
-        <polygon points="180,95 220,75 260,95 220,115" fill="url(#prismTop)" stroke={`rgba(100,170,255,${0.2*a})`} strokeWidth="0.5"/>
-        <polygon points="180,95 220,115 220,195 180,175" fill="url(#prismLeft)" stroke={`rgba(100,170,255,${0.12*a})`} strokeWidth="0.5"/>
-        <polygon points="260,95 220,115 220,195 260,175" fill="url(#prismRight)" stroke={`rgba(100,170,255,${0.15*a})`} strokeWidth="0.5"/>
-      </g>
-      {/* Small Cube */}
-      <g className={`${s.floatMed} ${s.floatD3}`} opacity="0.7">
-        <polygon points="140,140 160,130 180,140 160,150" fill="url(#glassTop)" stroke={`rgba(100,180,255,${0.18*a})`} strokeWidth="0.5"/>
-        <polygon points="140,140 160,150 160,175 140,165" fill="url(#glassLeft)" stroke={`rgba(100,180,255,${0.1*a})`} strokeWidth="0.5"/>
-        <polygon points="180,140 160,150 160,175 180,165" fill="url(#glassRight)" stroke={`rgba(100,180,255,${0.12*a})`} strokeWidth="0.5"/>
-      </g>
-      {/* Bar Chart */}
-      <g className={`${s.floatSlow} ${s.floatD2}`} opacity="0.85">
-        <polygon points="300,210 370,175 440,210 370,245" fill={`rgba(60,120,200,${0.06*a})`} stroke={`rgba(80,150,240,${0.12*a})`} strokeWidth="0.5"/>
-        <polygon points="315,218 325,213 325,190 315,195" fill="url(#chartBar)" stroke={`rgba(80,180,255,${0.2*a})`} strokeWidth="0.4"><animate attributeName="opacity" values="0.4;0.9;0.4" dur="4s" repeatCount="indefinite"/></polygon>
-        <polygon points="340,218 350,213 350,178 340,183" fill="url(#chartBar)" stroke={`rgba(80,180,255,${0.2*a})`} strokeWidth="0.4"><animate attributeName="opacity" values="0.5;1;0.5" dur="3.5s" begin="0.5s" repeatCount="indefinite"/></polygon>
-        <polygon points="365,218 375,213 375,165 365,170" fill="url(#chartBar)" stroke={`rgba(0,200,220,${0.25*a})`} strokeWidth="0.4"><animate attributeName="opacity" values="0.6;1;0.6" dur="3s" begin="1s" repeatCount="indefinite"/></polygon>
-        <polygon points="390,218 400,213 400,185 390,190" fill="url(#chartBar)" stroke={`rgba(80,180,255,${0.2*a})`} strokeWidth="0.4"><animate attributeName="opacity" values="0.45;0.95;0.45" dur="4.2s" begin="1.5s" repeatCount="indefinite"/></polygon>
-        <polygon points="415,218 425,213 425,195 415,200" fill="url(#chartBar)" stroke={`rgba(80,180,255,${0.2*a})`} strokeWidth="0.4"><animate attributeName="opacity" values="0.3;0.85;0.3" dur="3.8s" begin="0.8s" repeatCount="indefinite"/></polygon>
-      </g>
-      {/* Network */}
-      <g opacity="0.6" filter="url(#glow)">
-        <line x1="650" y1="150" x2="710" y2="130" stroke="url(#networkLine)" strokeWidth="0.8" strokeDasharray="4,3"><animate attributeName="stroke-dashoffset" values="14;0" dur="3s" repeatCount="indefinite"/></line>
-        <line x1="710" y1="130" x2="750" y2="170" stroke="url(#networkLine)" strokeWidth="0.8" strokeDasharray="4,3"><animate attributeName="stroke-dashoffset" values="14;0" dur="2.8s" begin="0.5s" repeatCount="indefinite"/></line>
-        <line x1="750" y1="170" x2="690" y2="190" stroke="url(#networkLine)" strokeWidth="0.6" strokeDasharray="4,3"><animate attributeName="stroke-dashoffset" values="14;0" dur="3.2s" begin="1s" repeatCount="indefinite"/></line>
-        <line x1="690" y1="190" x2="650" y2="150" stroke="url(#networkLine)" strokeWidth="0.6" strokeDasharray="4,3"><animate attributeName="stroke-dashoffset" values="14;0" dur="2.5s" begin="0.3s" repeatCount="indefinite"/></line>
-        <circle cx="650" cy="150" r="3" fill={`rgba(80,180,255,${0.5*a})`}><animate attributeName="r" values="2.5;3.5;2.5" dur="4s" repeatCount="indefinite"/></circle>
-        <circle cx="710" cy="130" r="4" fill={`rgba(0,200,220,${0.6*a})`}><animate attributeName="r" values="3;5;3" dur="3.5s" repeatCount="indefinite"/></circle>
-        <circle cx="750" cy="170" r="3" fill={`rgba(100,160,255,${0.5*a})`}><animate attributeName="r" values="2.5;3.5;2.5" dur="4.2s" begin="0.5s" repeatCount="indefinite"/></circle>
-        <circle cx="690" cy="190" r="2.5" fill={`rgba(80,180,255,${0.4*a})`}/>
-      </g>
-      {/* Large Cube */}
-      <g className={`${s.floatSlow} ${s.floatD4}`} opacity="0.8">
-        <polygon points="950,110 1010,80 1070,110 1010,140" fill="url(#glassTop)" stroke={`rgba(100,180,255,${0.2*a})`} strokeWidth="0.7"/>
-        <polygon points="950,110 1010,140 1010,220 950,190" fill="url(#glassLeft)" stroke={`rgba(100,180,255,${0.12*a})`} strokeWidth="0.7"/>
-        <polygon points="1070,110 1010,140 1010,220 1070,190" fill="url(#glassRight)" stroke={`rgba(100,180,255,${0.15*a})`} strokeWidth="0.7"/>
-        <rect x="970" y="150" width="18" height="2" rx="1" fill={`rgba(0,200,220,${0.3*a})`}><animate attributeName="width" values="8;22;8" dur="3s" repeatCount="indefinite"/></rect>
-        <rect x="975" y="162" width="14" height="2" rx="1" fill={`rgba(80,180,255,${0.25*a})`}><animate attributeName="width" values="14;6;14" dur="2.8s" begin="0.5s" repeatCount="indefinite"/></rect>
-        <rect x="968" y="174" width="20" height="2" rx="1" fill={`rgba(100,170,255,${0.2*a})`}><animate attributeName="width" values="12;24;12" dur="3.4s" begin="1s" repeatCount="indefinite"/></rect>
-      </g>
-      {/* Small Prism Right */}
-      <g className={`${s.floatFast} ${s.floatD5}`} opacity="0.65">
-        <polygon points="1180,145 1210,130 1240,145 1210,160" fill="url(#prismTop)" stroke={`rgba(100,180,255,${0.18*a})`} strokeWidth="0.5"/>
-        <polygon points="1180,145 1210,160 1210,200 1180,185" fill="url(#prismLeft)" stroke={`rgba(100,180,255,${0.1*a})`} strokeWidth="0.5"/>
-        <polygon points="1240,145 1210,160 1210,200 1240,185" fill="url(#prismRight)" stroke={`rgba(100,180,255,${0.12*a})`} strokeWidth="0.5"/>
-      </g>
-      {/* Accent dots */}
-      <circle cx="480" cy="120" r="2" fill={`rgba(100,170,255,${0.2*a})`}><animate attributeName="opacity" values="0.15;0.4;0.15" dur="5s" repeatCount="indefinite"/></circle>
-      <circle cx="560" cy="230" r="1.5" fill={`rgba(0,200,220,${0.25*a})`}><animate attributeName="opacity" values="0.2;0.5;0.2" dur="4s" begin="1s" repeatCount="indefinite"/></circle>
-      <circle cx="870" cy="100" r="2" fill={`rgba(100,180,255,${0.18*a})`}><animate attributeName="opacity" values="0.1;0.35;0.1" dur="6s" begin="2s" repeatCount="indefinite"/></circle>
-      {/* Inter-element connections */}
-      <line x1="260" y1="95" x2="300" y2="210" stroke={`rgba(80,150,240,${0.06*a})`} strokeWidth="0.5" strokeDasharray="4,6"/>
-      <line x1="440" y1="210" x2="650" y2="150" stroke={`rgba(80,150,240,${0.05*a})`} strokeWidth="0.5" strokeDasharray="3,8"/>
-      <line x1="790" y1="155" x2="950" y2="110" stroke={`rgba(80,150,240,${0.05*a})`} strokeWidth="0.5" strokeDasharray="3,8"/>
-    </svg>
-  );
+const BASEMAP_DARK = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
+const BASEMAP_LIGHT = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
+
+// Blueprint SVG paths
+const BP_TAG_PATH = 'M1 3a2 2 0 012-2h4.584a2 2 0 011.414.586l5.413 5.412a2 2 0 010 2.829L9.827 14.41a2 2 0 01-2.829 0L1.586 8.998A2 2 0 011 7.584zm3.487-.007a1.494 1.494 0 100 2.988 1.494 1.494 0 000-2.988';
+const BP_PERSON_PATH = 'M15.68 14.32c-.46-1.05-2.68-1.75-4.16-2.4s-1.28-1.05-1.33-1.59c-.01-.07-.01-.15-.01-.23.51-.45.92-1.07 1.19-1.78 0 0 .01-.04.02-.05.06-.15.11-.32.15-.48.34-.07.54-.44.61-.78.08-.14.23-.48.2-.87-.05-.5-.25-.73-.47-.82v-.09c0-.63-.06-1.55-.17-2.15A3.67 3.67 0 0010.32.72C9.68.25 8.79-.01 8-.01S6.32.24 5.69.72c-.61.47-1.06 1.13-1.28 1.86-.05.17-.09.33-.11.5-.12.6-.17 1.51-.17 2.15v.08c-.24.09-.45.32-.5.83-.03.38.13.72.2.86.08.35.28.72.63.78.04.17.09.33.15.49 0 .01.01.02.01.03l.01.01c.27.72.7 1.35 1.22 1.8 0 .07-.01.14-.01.21-.05.54.1.94-1.37 1.59-1.48.65-3.7 1.35-4.16 2.4s-.27 1.67-.27 1.67h15.92c-.01.01.18-.61-.28-1.66';
+
+// Dot markers (no label)
+const HERO_DOTS: [number, number][] = [
+  [-73.94, 40.67],   // New York
+  [2.35, 48.86],     // Paris
+  [13.40, 52.52],    // Berlin
+  [37.62, 55.75],    // Moscow
+  [28.98, 41.01],    // Istanbul
+  [31.24, 30.04],    // Cairo
+  [55.27, 25.20],    // Dubai
+  [72.88, 19.08],    // Mumbai
+  [77.21, 28.61],    // New Delhi
+  [100.50, 13.75],   // Bangkok
+  [103.85, 1.29],    // Singapore
+  [139.69, 35.69],   // Tokyo
+  [151.21, -33.87],  // Sydney
+  [-46.63, -23.55],  // São Paulo
+  [-99.13, 19.43],   // Mexico City
+  [36.82, -1.29],    // Nairobi
+  [18.42, -33.92],   // Cape Town
+  [-118.24, 34.05],  // Los Angeles
+];
+
+// Tag label markers at specific strategic positions
+const HERO_TAGS: { lng: number; lat: number; text: string }[] = [
+  { lng: 117.20, lat: 39.90, text: '' },
+];
+
+/** Render BP tag rotated so tip points down */
+function createTagImage(size: number, fill: string, stroke: string, personFill: string): ImageData {
+  const pad = Math.ceil(size * 0.25);
+  const canvasSize = size + pad * 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvasSize;
+  canvas.height = canvasSize;
+  const ctx = canvas.getContext('2d')!;
+  const cx = canvasSize / 2;
+  const cy = canvasSize / 2;
+
+  // --- Tag (rotated 225° so tip points down) ---
+  const tagScale = size / 18;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((225 * Math.PI) / 180);
+  ctx.scale(tagScale, tagScale);
+  ctx.translate(-8, -8);
+  const tag = new Path2D(BP_TAG_PATH);
+  ctx.fillStyle = fill;
+  ctx.fill(tag, 'evenodd');
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 0.8;
+  ctx.stroke(tag);
+  ctx.restore();
+
+  // --- Person icon — dead center of the tag ---
+  const personScale = size / 48;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(personScale, personScale);
+  ctx.translate(-8, -8);
+  const person = new Path2D(BP_PERSON_PATH);
+  ctx.translate(0.8, -1.5);
+  ctx.fillStyle = personFill;
+  ctx.fill(person, 'evenodd');
+  ctx.restore();
+
+  return ctx.getImageData(0, 0, canvasSize, canvasSize);
+}
+
+function addMarkerLayers(map: any, dark: boolean) {
+  const dotGeo = {
+    type: 'FeatureCollection' as const,
+    features: HERO_DOTS.map(([lng, lat]) => ({
+      type: 'Feature' as const,
+      geometry: { type: 'Point' as const, coordinates: [lng, lat] },
+      properties: {},
+    })),
+  };
+
+  const tagGeo = {
+    type: 'FeatureCollection' as const,
+    features: HERO_TAGS.map(t => ({
+      type: 'Feature' as const,
+      geometry: { type: 'Point' as const, coordinates: [t.lng, t.lat] },
+      properties: { text: t.text },
+    })),
+  };
+
+  // Clean up
+  ['hero-tags', 'hero-markers-dot', 'hero-markers-pulse'].forEach(id => {
+    if (map.getLayer(id)) map.removeLayer(id);
+  });
+  ['hero-dots', 'hero-tags'].forEach(id => {
+    if (map.getSource(id)) map.removeSource(id);
+  });
+
+  // Register tag icon image
+  const tagFill = dark ? 'rgba(140, 140, 150, 0.35)' : 'rgba(160, 160, 170, 0.35)';
+  const tagStroke = dark ? 'rgba(160, 160, 170, 0.5)' : 'rgba(130, 130, 140, 0.5)';
+  const personColor = dark ? '#238551' : '#238551';
+  if (map.hasImage('bp-tag')) map.removeImage('bp-tag');
+  map.addImage('bp-tag', createTagImage(96, tagFill, tagStroke, personColor), { pixelRatio: 2 });
+
+  map.addSource('hero-dots', { type: 'geojson', data: dotGeo });
+  map.addSource('hero-tags', { type: 'geojson', data: tagGeo });
+
+  // Dot markers — outer ring
+  map.addLayer({
+    id: 'hero-markers-pulse',
+    type: 'circle',
+    source: 'hero-dots',
+    paint: {
+      'circle-radius': 8,
+      'circle-color': dark ? 'rgba(99, 102, 241, 0.15)' : 'rgba(99, 102, 241, 0.12)',
+      'circle-stroke-width': 1,
+      'circle-stroke-color': dark ? 'rgba(99, 102, 241, 0.3)' : 'rgba(99, 102, 241, 0.25)',
+    },
+  });
+
+  // Dot markers — inner dot
+  map.addLayer({
+    id: 'hero-markers-dot',
+    type: 'circle',
+    source: 'hero-dots',
+    paint: {
+      'circle-radius': 3,
+      'circle-color': dark ? '#818cf8' : '#6366f1',
+      'circle-stroke-width': 1,
+      'circle-stroke-color': dark ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.7)',
+    },
+  });
+
+  // Tag icon + text labels
+  map.addLayer({
+    id: 'hero-tags',
+    type: 'symbol',
+    source: 'hero-tags',
+    layout: {
+      'icon-image': 'bp-tag',
+      'icon-size': 0.65,
+      'icon-anchor': 'bottom',
+      'icon-offset': [0, 4],
+      'text-field': ['get', 'text'],
+      'text-font': ['Open Sans Semibold', 'Arial Unicode MS Bold'],
+      'text-size': 11,
+      'text-offset': [0, -2.8],
+      'text-anchor': 'bottom',
+      'text-allow-overlap': true,
+      'icon-allow-overlap': true,
+    },
+    paint: {
+      'text-color': dark ? 'rgba(200, 205, 255, 0.75)' : 'rgba(50, 60, 100, 0.7)',
+      'text-halo-color': dark ? 'rgba(20, 20, 30, 0.85)' : 'rgba(255, 255, 255, 0.85)',
+      'text-halo-width': 1.5,
+    },
+  });
+}
+
+function HeroMap({ darkMode }: { darkMode: boolean }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapInstanceRef = useRef<any>(null);
+  const styleUrl = darkMode ? BASEMAP_DARK : BASEMAP_LIGHT;
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || mapInstanceRef.current) return;
+
+    import('maplibre-gl').then(({ Map }) => {
+      const map = new Map({
+        container,
+        style: styleUrl,
+        center: [20, 30],
+        zoom: 2.5,
+        interactive: false,
+        attributionControl: false,
+        renderWorldCopies: true,
+      });
+
+      mapInstanceRef.current = map;
+
+      map.on('load', () => {
+        // Hide all text labels & add markers
+        map.getStyle().layers?.forEach((layer: any) => {
+          if (layer.type === 'symbol') {
+            map.setLayoutProperty(layer.id, 'visibility', 'none');
+          }
+        });
+        addMarkerLayers(map, darkMode);
+
+        const spin = () => {
+          const center = map.getCenter();
+          map.easeTo({
+            center: [center.lng + 20, center.lat],
+            duration: 20000,
+            easing: (t: number) => t,
+          });
+        };
+        map.on('moveend', spin);
+        spin();
+      });
+    });
+
+    return () => {
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+      }
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    map.setStyle(styleUrl);
+    map.once('style.load', () => {
+      map.getStyle().layers?.forEach((layer: any) => {
+        if (layer.type === 'symbol') {
+          map.setLayoutProperty(layer.id, 'visibility', 'none');
+        }
+      });
+      addMarkerLayers(map, darkMode);
+    });
+  }, [darkMode, styleUrl]);
+
+  return <div ref={containerRef} style={{ width: '100%', height: '100%' }} />;
 }
 
 // ============================================================================
@@ -415,9 +575,7 @@ export default function WorkspaceHome() {
     <div>
       {/* ═══════════════════ HERO ═══════════════════ */}
       <section className={`${s.hero} ${dm(darkMode)}`}>
-        <div className={s.heroGrid} />
-        <div className={s.heroIsometry}><IsometricScene darkMode={darkMode} /></div>
-        <div className={s.heroGlow} />
+        <div className={s.heroMap}><HeroMap darkMode={darkMode} /></div>
         <div className={`${s.heroFade} ${dm(darkMode)}`} />
         <div className={s.heroContent}>
           <h1 className={s.heroTitle}>{greeting}, {firstName}</h1>

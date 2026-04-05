@@ -20,7 +20,10 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import Image from 'next/image';
+import { useDarkMode } from '@/context/DarkModeContext';
 import styles from './ModelSelector.module.css';
+import { getModelIconPath } from '../modelIcons';
 
 // ============================================================================
 // TYPES (exported for wizard + training panel)
@@ -399,24 +402,26 @@ export const MODEL_CATALOG: ModelDefinition[] = [
 
 type ProviderFilter = 'all' | ProviderKey;
 
-const PROVIDERS: Array<{ id: ProviderFilter; label: string; icon: React.ReactNode }> = [
-  {
-    id: 'all', label: 'All',
-    icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>,
-  },
-  {
-    id: 'openai', label: 'OpenAI',
-    icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.998 5.998 0 0 0-3.998 2.9 6.05 6.05 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073zM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.141-.081 4.779-2.758a.795.795 0 0 0 .392-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494zM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646zM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855l-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667zm2.01-3.023l-.141-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681zm1.097-2.365l2.602-1.5 2.607 1.5v2.999l-2.597 1.5-2.607-1.5z" /></svg>,
-  },
-  {
-    id: 'google', label: 'Vertex AI',
-    icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0L1.608 6v12L12 24l10.392-6V6zm-1.2 17.674L4.2 13.878V8.122l6.6 3.796zm1.2-6.374L5.4 7.5 12 3.698 18.6 7.5zm1.2 6.374V11.918l6.6-3.796v5.756z" /></svg>,
-  },
-  {
-    id: 'together', label: 'Together AI',
-    icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="5" cy="5" r="2.5" /><circle cx="11" cy="5" r="2.5" /><circle cx="5" cy="11" r="2.5" /><circle cx="11" cy="11" r="2.5" /><path d="M7 5h2M5 7v2M11 7v2M7 11h2" /></svg>,
-  },
+function ModelIcon({ family, provider, modelId, size = 16, darkMode }: { family?: string; provider?: string; modelId?: string; size?: number; darkMode?: boolean }) {
+  const iconPath = getModelIconPath(family, provider, modelId, darkMode);
+  if (iconPath) return <Image src={iconPath} alt="" width={size} height={size} style={{ borderRadius: 2 }} />;
+  return null;
+}
+
+const PROVIDER_TABS: Array<{ id: ProviderFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'openai', label: 'OpenAI' },
+  { id: 'google', label: 'Vertex AI' },
+  { id: 'together', label: 'Together AI' },
 ];
+
+function ProviderTabIcon({ id, darkMode }: { id: ProviderFilter; darkMode?: boolean }) {
+  if (id === 'openai') return <Image src={darkMode ? '/icons/openaidark.svg' : '/icons/openai.svg'} alt="" width={14} height={14} style={{ borderRadius: 2 }} />;
+  if (id === 'google') return <Image src="/icons/gemini.svg" alt="" width={14} height={14} style={{ borderRadius: 2 }} />;
+  if (id === 'together') return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="5" cy="5" r="2.5" /><circle cx="11" cy="5" r="2.5" /><circle cx="5" cy="11" r="2.5" /><circle cx="11" cy="11" r="2.5" /><path d="M7 5h2M5 7v2M11 7v2M7 11h2" /></svg>;
+  // "all" tab
+  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>;
+}
 
 // Tag colors
 function tagColor(tag: string): { bg: string; fg: string } {
@@ -451,6 +456,7 @@ interface ModelSelectorProps {
 // ============================================================================
 
 export default function ModelSelector({ selectedModelId, onSelect, modelType }: ModelSelectorProps) {
+  const { darkMode } = useDarkMode();
   const [providerFilter, setProviderFilter] = useState<ProviderFilter>('all');
   const [search, setSearch] = useState('');
 
@@ -514,13 +520,13 @@ export default function ModelSelector({ selectedModelId, onSelect, modelType }: 
       {/* ── Provider tabs + Search ── */}
       <div className={styles.toolbar}>
         <div className={styles.providerTabs}>
-          {PROVIDERS.map(p => (
+          {PROVIDER_TABS.map(p => (
             <button
               key={p.id}
               className={`${styles.providerTab} ${providerFilter === p.id ? styles.providerTabActive : ''}`}
               onClick={() => setProviderFilter(p.id)}
             >
-              {p.icon}
+              <ProviderTabIcon id={p.id} darkMode={darkMode} />
               {p.label}
               <span className={styles.providerCount}>{providerCounts[p.id] || 0}</span>
             </button>
@@ -554,6 +560,7 @@ export default function ModelSelector({ selectedModelId, onSelect, modelType }: 
             <React.Fragment key={familyKey}>
               {/* Family header */}
               <div className={styles.familyHeader}>
+                <ModelIcon family={models[0].family} provider={models[0].provider} modelId={models[0].id} size={15} darkMode={darkMode} />
                 <span className={styles.familyName}>{models[0].family}</span>
                 <span className={styles.familyProvider}>{models[0].providerLabel}</span>
               </div>
@@ -569,6 +576,7 @@ export default function ModelSelector({ selectedModelId, onSelect, modelType }: 
                   >
                     {/* Top row: name + badges */}
                     <div className={styles.cardHeader}>
+                      <ModelIcon family={m.family} provider={m.provider} modelId={m.id} size={18} darkMode={darkMode} />
                       <span className={styles.cardName}>{m.name}</span>
                       <div className={styles.cardBadges}>
                         {m.recommended && (
@@ -643,20 +651,24 @@ export default function ModelSelector({ selectedModelId, onSelect, modelType }: 
       </div>
 
       {/* ── Selection summary ── */}
-      {selectedModelId && (
-        <div className={styles.selectionBar}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-accent)" strokeWidth="1.5">
-            <circle cx="8" cy="8" r="6" />
-            <path d="M5 8l2 2 4-4" />
-          </svg>
-          <span className={styles.selectionText}>
-            {MODEL_CATALOG.find(m => m.id === selectedModelId)?.name || selectedModelId}
-          </span>
-          <span className={styles.selectionProvider}>
-            {MODEL_CATALOG.find(m => m.id === selectedModelId)?.providerLabel}
-          </span>
-        </div>
-      )}
+      {selectedModelId && (() => {
+        const sel = MODEL_CATALOG.find(m => m.id === selectedModelId);
+        return (
+          <div className={styles.selectionBar}>
+            {sel && <ModelIcon family={sel.family} provider={sel.provider} modelId={sel.id} size={16} darkMode={darkMode} />}
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-accent)" strokeWidth="1.5">
+              <circle cx="8" cy="8" r="6" />
+              <path d="M5 8l2 2 4-4" />
+            </svg>
+            <span className={styles.selectionText}>
+              {sel?.name || selectedModelId}
+            </span>
+            <span className={styles.selectionProvider}>
+              {sel?.providerLabel}
+            </span>
+          </div>
+        );
+      })()}
     </div>
   );
 }

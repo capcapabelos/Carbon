@@ -26,8 +26,13 @@ import type { SelectedDataSource } from './DataSourceSelector';
 import PurposeConfigurator from './PurposeConfigurator';
 import type { PurposeSuggestion, PurposeAPIResponse } from './PurposeConfigurator';
 import PairGenerationProgress from './PairGenerationProgress';
+import Image from 'next/image';
+import { useDarkMode } from '@/context/DarkModeContext';
 import ModelSelector from '../selectmodel/ModelSelector';
 import type { SelectedModel } from '../selectmodel/ModelSelector';
+import { getModelIconPath } from '../modelIcons';
+import { ML_TASKS, createDefaultMLConfig } from './MLConfigStep';
+import type { MLConfig, MLTaskType } from './MLConfigStep';
 import wizStyles from '../../modelmanager/modelmanager.module.css';
 import styles from './outputfolder.module.css';
 
@@ -52,7 +57,7 @@ interface TrainingRunMetadata {
   progress: 0;
   data_sources: Array<{ id: string; name: string; type: string; sourceType?: string; rows?: number }>;
   purposes: Array<{ id: string; title: string; description: string; taskType: string; systemPrompt: string; inputTemplate: string; outputFormat: string; relevantSources: string[]; estimatedExamples: number; confidence: number; tags: string[]; source: string }>;
-  config: { epochs: number; learning_rate: string; batch_size: number };
+  config: Record<string, any>;
   metrics: Record<string, never>;
   description: string;
   started_at: null;
@@ -80,21 +85,45 @@ const CLASSICAL_MODELS: Array<{ id: string; name: string; provider: string; meta
   { id: 'linear', name: 'Linear / Logistic', provider: 'local', meta: 'Simple · Baseline · Interpretable' },
 ];
 
-const STEPS: WizardStep[] = ['name', 'model', 'data', 'purpose', 'review'];
-const SIDEBAR_STEPS: WizardStep[] = ['name', 'model', 'data', 'purpose', 'review', 'generating'];
 
-const STEP_LABELS: Record<WizardStep, string> = {
-  name: 'Name & Location', model: 'Base Model', data: 'Training Data', purpose: 'Purpose', review: 'Review', generating: 'Generating',
-};
+function getSteps(mt: ModelType): WizardStep[] {
+  if (mt === 'classical') return ['name', 'model', 'data', 'review'];
+  return ['name', 'model', 'data', 'purpose', 'review'];
+}
+function getSidebarSteps(mt: ModelType): WizardStep[] {
+  if (mt === 'classical') return ['name', 'model', 'data', 'review', 'generating'];
+  return ['name', 'model', 'data', 'purpose', 'review', 'generating'];
+}
 
-const STEP_TITLES: Record<WizardStep, { title: string; desc: string }> = {
-  name:       { title: 'Name & location', desc: 'Name your training run and select the output folder.' },
-  model:      { title: 'Select base model', desc: 'Choose the foundation model to fine-tune.' },
-  data:       { title: 'Select training data', desc: 'Choose datasets, knowledge, or twin graph data to train on.' },
-  purpose:    { title: 'Define purpose', desc: 'Select and customize what your fine-tuned model will do.' },
-  review:     { title: 'Review & create', desc: 'Confirm your configuration and start the training run.' },
-  generating: { title: 'Generating pairs', desc: 'Creating training data from your sources and purposes.' },
-};
+function getStepLabels(mt: ModelType): Record<WizardStep, string> {
+  const isML = mt === 'classical';
+  return {
+    name: 'Name & Location',
+    model: isML ? 'Algorithm' : 'Base Model',
+    data: 'Training Data',
+    purpose: isML ? 'ML Configuration' : 'Purpose',
+    review: 'Review',
+    generating: isML ? 'Training' : 'Generating',
+  };
+}
+
+function getStepTitles(mt: ModelType): Record<WizardStep, { title: string; desc: string }> {
+  const isML = mt === 'classical';
+  return {
+    name:       { title: 'Name & location', desc: 'Name your training run and select the output folder.' },
+    model:      isML
+      ? { title: 'Select algorithm', desc: 'Choose the ML algorithm for your tabular data.' }
+      : { title: 'Select base model', desc: 'Choose the foundation model for your training.' },
+    data:       { title: 'Select training data', desc: isML ? 'Choose the dataset containing your tabular data.' : 'Choose datasets, knowledge, or twin graph data to train on.' },
+    purpose:    isML
+      ? { title: 'Configure task', desc: 'Define what the model should predict and how to evaluate it.' }
+      : { title: 'Define purpose', desc: 'Select and customize what your model will do.' },
+    review:     { title: 'Review & create', desc: 'Confirm your configuration and start the training run.' },
+    generating: isML
+      ? { title: 'Training model', desc: 'Training your ML model on the selected data.' }
+      : { title: 'Generating pairs', desc: 'Creating training data from your sources and purposes.' },
+  };
+}
 
 function providerLabel(p: string) {
   return ({ openai: 'OpenAI', google: 'Google Vertex AI', together: 'Together AI', local: 'Local' } as Record<string, string>)[p] || p;
@@ -109,6 +138,7 @@ function typeLabel(t: ModelType) {
 // ============================================================================
 
 export default function TrainingWizard({ userId, onCreated, onClose }: TrainingWizardProps) {
+  const { darkMode } = useDarkMode();
   const [step, setStep] = useState<WizardStep>('name');
 
   // ── Step 1 ──
@@ -116,7 +146,6 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
   const [desc, setDesc] = useState('');
   const [modelType, setModelType] = useState<ModelType>('llm-finetune');
   const [outputFolder, setOutputFolder] = useState<LocationSelection | null>(null);
-  const [folderName, setFolderName] = useState('');
   const [showPicker, setShowPicker] = useState(false);
 
   // ── Step 2: Model selection ──
@@ -136,12 +165,19 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
   const [digest, setDigest] = useState<string | null>(null);
   const [isLoadingDigest, setIsLoadingDigest] = useState(false);
 
+  // ── ML Configuration (classical only) ──
+  const [mlConfig, setMlConfig] = useState<MLConfig>(createDefaultMLConfig);
+  const [availableColumns, setAvailableColumns] = useState<string[]>([]);
+  const [isLoadingColumns, setIsLoadingColumns] = useState(false);
+
   // ── Creation ──
   const [isCreating, setIsCreating] = useState(false);
   const [pairJobId, setPairJobId] = useState<string | null>(null);
   const [createdRunId, setCreatedRunId] = useState<string | null>(null);
 
-  const stepIndex = STEPS.indexOf(step);
+  const steps = getSteps(modelType);
+  const sidebarSteps = getSidebarSteps(modelType);
+  const stepIndex = steps.indexOf(step);
 
   // ── Derived: is a model selected? ──
   const hasModel = modelType === 'classical' ? !!classicalModelId : !!selectedModel;
@@ -178,14 +214,43 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
     } catch { setDigest('Data sources: ' + selectedData.map(s => `${s.name} (${s.sourceType})`).join(', ')); setIsLoadingDigest(false); }
   }, [userId, selectedData, digest, isLoadingDigest]);
 
-  useEffect(() => { if (step === 'purpose' && !digest && !isLoadingDigest) fetchDigest(); }, [step, digest, isLoadingDigest, fetchDigest]);
+  useEffect(() => { if (step === 'purpose' && modelType !== 'classical' && !digest && !isLoadingDigest) fetchDigest(); }, [step, modelType, digest, isLoadingDigest, fetchDigest]);
+
+  // ── Fetch columns when entering ML config step ──
+  const fetchColumns = useCallback(async () => {
+    if (selectedData.length === 0 || isLoadingColumns) return;
+    setIsLoadingColumns(true);
+    try {
+      const source = selectedData[0];
+      const resp = await fetch(`/api/datasets?userId=${userId}&limit=200`);
+      if (resp.ok) {
+        const data = await resp.json();
+        const ds = (data.datasets || []).find((d: any) => d.id === source.id);
+        if (ds?.schema && Array.isArray(ds.schema)) {
+          setAvailableColumns(ds.schema.map((col: any) => col.name || col.column_name || col).filter(Boolean));
+        }
+      }
+    } catch { /* columns will be empty — user can type manually */ }
+    finally { setIsLoadingColumns(false); }
+  }, [selectedData, userId, isLoadingColumns]);
+
+  // Fetch columns when classical user enters the data step and has selected a dataset
+  useEffect(() => {
+    if (step === 'data' && modelType === 'classical' && selectedData.length > 0 && availableColumns.length === 0) fetchColumns();
+  }, [step, modelType, selectedData.length, availableColumns.length, fetchColumns]);
 
   // ── Validation ──
   const canAdvance = () => {
     switch (step) {
       case 'name': return !!name.trim() && !!outputFolder;
       case 'model': return hasModel;
-      case 'data': return true;
+      case 'data':
+        if (modelType === 'classical') {
+          const task = ML_TASKS.find(t => t.id === mlConfig.taskType);
+          if (task?.needsTarget && !mlConfig.targetColumn) return false;
+          if (mlConfig.taskType === 'forecasting' && !mlConfig.timeColumn) return false;
+        }
+        return true;
       case 'purpose': return selectedPurposes.length > 0;
       case 'review': return true;
     }
@@ -193,7 +258,7 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
 
   // ── Navigate ──
   const goToStep = (target: WizardStep) => {
-    const targetIdx = STEPS.indexOf(target);
+    const targetIdx = steps.indexOf(target);
     if (targetIdx < stepIndex) setStep(target);
   };
 
@@ -202,24 +267,10 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
     if (!name.trim() || !hasModel || !outputFolder) return;
     setIsCreating(true);
     const trimmedName = name.trim();
-    const actualFolderName = folderName.trim() || trimmedName;
 
     try {
-      const fResp = await fetch('/api/projects', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId, projectId: outputFolder.projectId, parentId: outputFolder.folderId,
-          name: actualFolderName, fileType: 'folder',
-          metadata: { is_training_folder: true, model_type: modelType },
-        }),
-      });
-      if (!fResp.ok) throw new Error((await fResp.json().catch(() => ({}))).error || 'Failed to create folder');
-      const fId = (await fResp.json()).file?.id;
-      if (!fId) throw new Error('No folder ID');
-
       // Build metadata with full model info
       const metadata: TrainingRunMetadata = {
-        // Model identification — full detail from SelectedModel
         base_model: modelType === 'classical' ? (classicalModelId || '') : (selectedModel?.id || ''),
         base_model_name: modelDisplayName,
         provider: modelType === 'classical' ? 'local' : (selectedModel?.provider || 'unknown'),
@@ -242,21 +293,34 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
           confidence: p.confidence ?? 0.5,
           tags: p.tags || [], source: p.source || 'auto',
         })),
-        config: {
-          epochs: modelType === 'classical' ? 100 : 5,
-          learning_rate: modelType === 'classical' ? '0.1' : '2e-5',
-          batch_size: modelType === 'classical' ? 32 : 16,
+        config: modelType === 'classical' ? {
+          epochs: 100,
+          learning_rate: '0.1',
+          batch_size: 32,
+          ml_task: mlConfig.taskType,
+          target_column: mlConfig.targetColumn,
+          feature_columns: mlConfig.featureColumns,
+          ...(mlConfig.taskType === 'forecasting' ? {
+            time_column: mlConfig.timeColumn,
+            forecast_horizon: mlConfig.forecastHorizon,
+            forecast_frequency: mlConfig.forecastFrequency,
+          } : {}),
+        } : {
+          epochs: 5,
+          learning_rate: '2e-5',
+          batch_size: 16,
         },
         metrics: {},
         description: desc.trim(),
         started_at: null,
         completed_at: null,
-        output_folder: { ...outputFolder, folderId: fId, folderPath: `${outputFolder.folderPath}/${actualFolderName}` },
+        output_folder: outputFolder,
       };
 
+      // Create training_run directly in the selected output folder (no intermediate folder)
       const rResp = await fetch('/api/projects', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, projectId: outputFolder.projectId, parentId: fId, name: trimmedName, fileType: 'training_run', metadata }),
+        body: JSON.stringify({ userId, projectId: outputFolder.projectId, parentId: outputFolder.folderId, name: trimmedName, fileType: 'training_run', metadata }),
       });
       if (!rResp.ok) throw new Error((await rResp.json().catch(() => ({}))).error || 'Failed');
       const runData = await rResp.json();
@@ -275,8 +339,8 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
         } catch (e) { console.warn('[TrainingWizard] Purpose persist failed:', e); }
       }
 
-      // ── Trigger pair generation if we have data + purposes ──
-      if (runId && selectedData.length > 0 && selectedPurposes.length > 0) {
+      // ── Trigger pair generation (LLM only — classical ML doesn't generate pairs) ──
+      if (runId && modelType !== 'classical' && selectedData.length > 0 && selectedPurposes.length > 0) {
         try {
           const pairResp = await fetch('/api/studio/pairs', {
             method: 'POST',
@@ -314,9 +378,11 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
       onCreated(runData.file);
     } catch (err: any) { toast.error(err.message || 'Failed'); }
     finally { setIsCreating(false); }
-  }, [userId, name, desc, folderName, modelType, selectedModel, classicalModelId, hasModel, modelDisplayName, modelProviderDisplay, outputFolder, selectedData, selectedPurposes, onCreated]);
+  }, [userId, name, desc, modelType, selectedModel, classicalModelId, hasModel, modelDisplayName, modelProviderDisplay, outputFolder, selectedData, selectedPurposes, onCreated, mlConfig]);
 
-  const titleMeta = STEP_TITLES[step];
+  const stepLabels = getStepLabels(modelType);
+  const stepTitles = getStepTitles(modelType);
+  const titleMeta = stepTitles[step];
 
   // ══════════════════════════════════════════════════════════════
   // RENDER
@@ -324,8 +390,9 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
 
   return (
     <>
+      <style>{`.mlc-select { padding: 9px 12px; font-size: 13px; font-family: inherit; color: var(--ws-text, #1f2937); background: var(--ws-input-bg, #f9fafb); border: 1px solid var(--ws-border, #e5e7eb); border-radius: 6px; outline: none; cursor: pointer; width: 100%; box-sizing: border-box; } .mlc-select:focus { border-color: #8B5CF6; } .mlc-select option { background: var(--ws-bg-elevated, #f3f4f6); color: var(--ws-text, #1f2937); }`}</style>
       <div className={wizStyles.wizOverlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-        <div className={wizStyles.wizModal} style={{ width: 920, height: 640 }}>
+        <div className={wizStyles.wizModal} style={{ width: 1020, height: 720 }}>
 
           {/* Header */}
           <div className={wizStyles.wizHeader}>
@@ -345,7 +412,7 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
 
             {/* Steps sidebar */}
             <div className={wizStyles.wizSteps}>
-              {SIDEBAR_STEPS.map((s, i) => {
+              {sidebarSteps.map((s, i) => {
                 const isGenerating = step === 'generating';
                 const isActive = isGenerating ? s === 'generating' : i === stepIndex;
                 const isDone = isGenerating ? s !== 'generating' : i < stepIndex;
@@ -354,7 +421,7 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                   <div key={s} className={[wizStyles.wizStepItem, isActive ? wizStyles.wizStepItemActive : '', isDone ? wizStyles.wizStepItemDone : ''].filter(Boolean).join(' ')}
                     onClick={() => canClick && goToStep(s)}>
                     <span className={wizStyles.wizStepNumber}>{isDone ? '✓' : i + 1}</span>
-                    {STEP_LABELS[s]}
+                    {stepLabels[s]}
                   </div>
                 );
               })}
@@ -378,7 +445,7 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                     <div className={wizStyles.defFormGroup}>
                       <label className={wizStyles.defFormLabel}>Training name</label>
                       <input className={wizStyles.defInput} placeholder="e.g. Customer Intent Classifier" value={name}
-                        onChange={e => { setName(e.target.value); if (!folderName || folderName === name) setFolderName(e.target.value); }} autoFocus />
+                        onChange={e => setName(e.target.value)} autoFocus />
                     </div>
                     <div className={wizStyles.defFormGroup}>
                       <label className={wizStyles.defFormLabel}>Description <span style={{ fontWeight: 400, color: 'var(--ws-text-quaternary)' }}>(optional)</span></label>
@@ -406,13 +473,6 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                         </button>
                       </div>
                     </div>
-                    {outputFolder && (
-                      <div className={wizStyles.defFormGroup}>
-                        <label className={wizStyles.defFormLabel}>Folder name</label>
-                        <input className={wizStyles.defInput} placeholder="e.g. customer-intent-v1" value={folderName} onChange={e => setFolderName(e.target.value)} />
-                        <span className={wizStyles.adFieldHint}>{outputFolder.folderPath}/{folderName.trim() || name.trim() || '…'}</span>
-                      </div>
-                    )}
                     <div className={wizStyles.defFormGroup}>
                       <label className={wizStyles.defFormLabel}>Model type</label>
                       <div className={styles.typeGrid}>
@@ -429,6 +489,25 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                         ))}
                       </div>
                     </div>
+
+                    {/* ── ML task type (only when classical) ── */}
+                    {modelType === 'classical' && (
+                      <div className={wizStyles.defFormGroup}>
+                        <label className={wizStyles.defFormLabel}>ML task</label>
+                        <div className={styles.typeGrid}>
+                          {ML_TASKS.map(task => (
+                            <div
+                              key={task.id}
+                              className={`${styles.typeCard} ${mlConfig.taskType === task.id ? styles.typeCardActive : ''}`}
+                              onClick={() => setMlConfig(c => ({ ...c, taskType: task.id }))}
+                            >
+                              <span className={styles.typeCardTitle}>{task.label}</span>
+                              <span className={styles.typeCardDesc}>{task.desc}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </>
                 )}
 
@@ -464,16 +543,90 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                 )}
 
                 {/* ═══ STEP 3: Training Data ═══ */}
-                {step === 'data' && <DataSourceSelector userId={userId} selected={selectedData} onSelectionChange={setSelectedData} />}
+                {step === 'data' && (
+                  <>
+                    <DataSourceSelector userId={userId} selected={selectedData} singleSelect={modelType === 'classical'} onSelectionChange={(sources) => {
+                      setSelectedData(sources);
+                      // Reset columns when dataset changes
+                      if (modelType === 'classical') setAvailableColumns([]);
+                    }} />
 
-                {/* ═══ STEP 4: Purpose (lifted state) ═══ */}
-                {step === 'purpose' && (
+                    {/* ── ML: Target column picker (after dataset selected) ── */}
+                    {modelType === 'classical' && selectedData.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 16 }}>
+                        {ML_TASKS.find(t => t.id === mlConfig.taskType)?.needsTarget && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary, #6b7280)' }}>
+                              Target column
+                            </label>
+                            <span style={{ fontSize: 11, color: 'var(--ws-text-quaternary, #9ca3af)' }}>
+                              The column the model will predict.
+                            </span>
+                            {isLoadingColumns ? (
+                              <span style={{ fontSize: 12, color: 'var(--ws-text-tertiary, #9ca3af)', padding: '6px 0' }}>Loading columns…</span>
+                            ) : availableColumns.length > 0 ? (
+                              <select
+                                className="mlc-select"
+                                value={mlConfig.targetColumn}
+                                onChange={e => setMlConfig(c => ({ ...c, targetColumn: e.target.value }))}
+                              >
+                                <option value="">Select target column</option>
+                                {availableColumns.map(col => <option key={col} value={col}>{col}</option>)}
+                              </select>
+                            ) : (
+                              <input className={wizStyles.defInput} placeholder="e.g. churn, price, category"
+                                value={mlConfig.targetColumn} onChange={e => setMlConfig(c => ({ ...c, targetColumn: e.target.value }))} />
+                            )}
+                          </div>
+                        )}
+                        {mlConfig.taskType === 'forecasting' && (
+                          <>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary, #6b7280)' }}>Time column</label>
+                              {availableColumns.length > 0 ? (
+                                <select className="mlc-select" value={mlConfig.timeColumn}
+                                  onChange={e => setMlConfig(c => ({ ...c, timeColumn: e.target.value }))}>
+                                  <option value="">Select time column</option>
+                                  {availableColumns.map(col => <option key={col} value={col}>{col}</option>)}
+                                </select>
+                              ) : (
+                                <input className={wizStyles.defInput} placeholder="e.g. date, timestamp"
+                                  value={mlConfig.timeColumn} onChange={e => setMlConfig(c => ({ ...c, timeColumn: e.target.value }))} />
+                              )}
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary, #6b7280)' }}>Frequency</label>
+                                <select className="mlc-select" value={mlConfig.forecastFrequency}
+                                  onChange={e => setMlConfig(c => ({ ...c, forecastFrequency: e.target.value as any }))}>
+                                  <option value="daily">Daily</option>
+                                  <option value="weekly">Weekly</option>
+                                  <option value="monthly">Monthly</option>
+                                  <option value="yearly">Yearly</option>
+                                </select>
+                              </div>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary, #6b7280)' }}>Horizon</label>
+                                <input className={wizStyles.defInput} type="number" min={1} max={365}
+                                  value={mlConfig.forecastHorizon}
+                                  onChange={e => setMlConfig(c => ({ ...c, forecastHorizon: Math.max(1, parseInt(e.target.value) || 1) }))} />
+                              </div>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* ═══ STEP 4: Purpose (LLM/Extraction only — classical skips to review) ═══ */}
+                {step === 'purpose' && modelType !== 'classical' && (
                   <PurposeConfigurator
                     userId={userId}
                     digest={digest || ''}
                     baseModel={modelDisplayName}
                     modelType={modelType}
-                    provider={modelType === 'classical' ? 'local' : (selectedModel?.provider || '')}
+                    provider={selectedModel?.provider || ''}
                     selected={selectedPurposes}
                     onSelectionChange={setSelectedPurposes}
                     suggestions={purposeSuggestions}
@@ -482,6 +635,7 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                     onManualPurposesChange={setManualPurposes}
                   />
                 )}
+
 
                 {/* ═══ STEP 5: Review ═══ */}
                 {step === 'review' && (
@@ -496,7 +650,16 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                     </div>
                     <div className={styles.reviewRow}>
                       <span className={styles.reviewLabel}>Base model</span>
-                      <span className={styles.reviewValue}>
+                      <span className={styles.reviewValue} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {(() => {
+                          const iconSrc = getModelIconPath(
+                            selectedModel?.family,
+                            selectedModel?.provider || (modelType === 'classical' ? 'local' : undefined),
+                            selectedModel?.id || classicalModelId || undefined,
+                            darkMode,
+                          );
+                          return iconSrc ? <Image src={iconSrc} alt="" width={16} height={16} style={{ borderRadius: 2, flexShrink: 0 }} /> : null;
+                        })()}
                         {modelDisplayName} · {modelProviderDisplay}
                       </span>
                     </div>
@@ -522,39 +685,64 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                     )}
                     <div className={styles.reviewRow}>
                       <span className={styles.reviewLabel}>Output</span>
-                      <span className={styles.reviewValue}>{outputFolder?.folderPath || '—'}/{folderName.trim() || name.trim()}</span>
+                      <span className={styles.reviewValue}>{outputFolder?.folderPath || '—'}</span>
                     </div>
                     <div className={styles.reviewRow}>
                       <span className={styles.reviewLabel}>Data</span>
                       <span className={styles.reviewValue}>
                         {selectedData.length > 0
-                          ? [
-                              selectedData.filter(s => s.sourceType === 'dataset').length > 0 && `${selectedData.filter(s => s.sourceType === 'dataset').length} datasets`,
-                              selectedData.filter(s => s.sourceType === 'knowledge').length > 0 && `${selectedData.filter(s => s.sourceType === 'knowledge').length} knowledge`,
-                              selectedData.filter(s => s.sourceType === 'twin').length > 0 && `${selectedData.filter(s => s.sourceType === 'twin').length} twin types`,
-                            ].filter(Boolean).join(' · ')
+                          ? `${selectedData.length} dataset${selectedData.length > 1 ? 's' : ''} · ${selectedData.reduce((s, d) => s + d.count, 0).toLocaleString()} rows`
                           : 'None'}
                       </span>
                     </div>
-                    <div className={styles.reviewRow}>
-                      <span className={styles.reviewLabel}>Purpose</span>
-                      <span className={styles.reviewValue}>
-                        {selectedPurposes.length > 0 ? selectedPurposes.map(p => p.title).join(', ') : 'None'}
-                        {selectedPurposes.length > 0 && (
-                          <span style={{ opacity: 0.5, marginLeft: 6, fontSize: 11 }}>
-                            ({[
-                              selectedPurposes.filter(p => p.source === 'auto').length > 0 && `${selectedPurposes.filter(p => p.source === 'auto').length} AI`,
-                              selectedPurposes.filter(p => p.source === 'manual').length > 0 && `${selectedPurposes.filter(p => p.source === 'manual').length} custom`,
-                            ].filter(Boolean).join(' + ')})
-                          </span>
+                    {modelType === 'classical' ? (
+                      <>
+                        <div className={styles.reviewRow}>
+                          <span className={styles.reviewLabel}>Task</span>
+                          <span className={styles.reviewValue}>{ML_TASKS.find(t => t.id === mlConfig.taskType)?.label || mlConfig.taskType}</span>
+                        </div>
+                        {mlConfig.targetColumn && (
+                          <div className={styles.reviewRow}>
+                            <span className={styles.reviewLabel}>Target</span>
+                            <span className={styles.reviewValue}>{mlConfig.targetColumn}</span>
+                          </div>
                         )}
-                      </span>
-                    </div>
-                    {selectedPurposes.length > 0 && (
-                      <div className={styles.reviewRow}>
-                        <span className={styles.reviewLabel}>Task</span>
-                        <span className={styles.reviewValue}>{selectedPurposes.map(p => p.taskType).join(', ')}</span>
-                      </div>
+                        {mlConfig.taskType === 'forecasting' && (
+                          <>
+                            <div className={styles.reviewRow}>
+                              <span className={styles.reviewLabel}>Time column</span>
+                              <span className={styles.reviewValue}>{mlConfig.timeColumn || '—'}</span>
+                            </div>
+                            <div className={styles.reviewRow}>
+                              <span className={styles.reviewLabel}>Horizon</span>
+                              <span className={styles.reviewValue}>{mlConfig.forecastHorizon} {mlConfig.forecastFrequency}</span>
+                            </div>
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className={styles.reviewRow}>
+                          <span className={styles.reviewLabel}>Purpose</span>
+                          <span className={styles.reviewValue}>
+                            {selectedPurposes.length > 0 ? selectedPurposes.map(p => p.title).join(', ') : 'None'}
+                            {selectedPurposes.length > 0 && (
+                              <span style={{ opacity: 0.5, marginLeft: 6, fontSize: 11 }}>
+                                ({[
+                                  selectedPurposes.filter(p => p.source === 'auto').length > 0 && `${selectedPurposes.filter(p => p.source === 'auto').length} AI`,
+                                  selectedPurposes.filter(p => p.source === 'manual').length > 0 && `${selectedPurposes.filter(p => p.source === 'manual').length} custom`,
+                                ].filter(Boolean).join(' + ')})
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        {selectedPurposes.length > 0 && (
+                          <div className={styles.reviewRow}>
+                            <span className={styles.reviewLabel}>Task</span>
+                            <span className={styles.reviewValue}>{selectedPurposes.map(p => p.taskType).join(', ')}</span>
+                          </div>
+                        )}
+                      </>
                     )}
                     {desc && (
                       <div className={styles.reviewRow}>
@@ -586,12 +774,12 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
               <div className={wizStyles.wizFooter}>
                 {step === 'generating' ? (
                   <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary)' }}>
-                    Generating training pairs — this may take a minute…
+                    {modelType === 'classical' ? 'Training model — this may take a moment…' : 'Generating training pairs — this may take a minute…'}
                   </div>
                 ) : (
                   <>
                     {stepIndex > 0 && (
-                      <button className={wizStyles.wizFooterBtn} onClick={() => setStep(STEPS[stepIndex - 1])} style={{ marginRight: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <button className={wizStyles.wizFooterBtn} onClick={() => setStep(steps[stepIndex - 1])} style={{ marginRight: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
                         Back
                       </button>
@@ -603,7 +791,7 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                         )}
                       </button>
                     ) : (
-                      <button className={wizStyles.wizFooterBtnPrimary} onClick={() => setStep(STEPS[stepIndex + 1])} disabled={!canAdvance()} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <button className={wizStyles.wizFooterBtnPrimary} onClick={() => setStep(steps[stepIndex + 1])} disabled={!canAdvance()} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                         Next <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
                       </button>
                     )}

@@ -1,0 +1,733 @@
+// ═══════════════════════════════════════════════════════════════════
+// components/workspace/tabs/node/graph/LineageSidebar.tsx
+//
+// Right-side panel listing lineage-capable item categories.
+// Opened from the Data Lineage button in GraphToolbar.
+// ═══════════════════════════════════════════════════════════════════
+'use client';
+
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import styles from './graph.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { SERVICE_ICON_MAP } from '@/lib/nodes/service-utils';
+
+// ─────────────────────────────────────────────────────────────────
+// TYPES
+// ─────────────────────────────────────────────────────────────────
+
+interface LineageCategory {
+  id: string;
+  label: string;
+  icon: string;
+  iconColor: string;
+  description: string;
+}
+
+interface DatasetRecord {
+  id: string;
+  name: string;
+  display_name: string | null;
+  service: string;
+  row_count: number | null;
+  column_count: number | null;
+  created_at: string | null;
+  credential_id: string | null;
+}
+
+interface ObjectTypeRecord {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  objectCount: number;
+}
+
+interface CredentialRecord {
+  id: string;
+  service_type: string;
+  credential_type: string;
+  created_at: string;
+}
+
+interface ProjectRecord {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
+interface ProjectFileRecord {
+  id: string;
+  project_id: string;
+  parent_id: string | null;
+  name: string;
+  type: string;
+  source_id: string;
+  created_at: string;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// CONSTANTS
+// ─────────────────────────────────────────────────────────────────
+
+const CATEGORIES: LineageCategory[] = [
+  { id: 'object_types', label: 'Object Types',    icon: 'cube',            iconColor: '#E07B39', description: 'Trace lineage for semantic model entities' },
+  { id: 'data_sources', label: 'Data Sources',     icon: 'data-connection', iconColor: '#8b5cf6', description: 'Credentials and connected services' },
+  { id: 'datasets',     label: 'Datasets',         icon: 'th',              iconColor: '#2D8659', description: 'Ingested tables, files, and syncs' },
+  { id: 'projects',     label: 'Projects & Files', icon: 'folder-open',     iconColor: '#E8A838', description: 'Saved graphs, reports, and assets' },
+];
+
+const DS_COLOR = '#2D8659';
+
+/** File types that have a meaningful data lineage and can be pushed to canvas */
+const PUSHABLE_FILE_TYPES = new Set([
+  'dataset', 'object_type', 'object', 'link_type',
+  'training_run', 'trained_model', 'notebook',
+]);
+const SRC_COLOR = '#8b5cf6';
+
+const SOURCE_LABELS: Record<string, string> = {
+  postgres: 'PostgreSQL', mysql: 'MySQL', oracle: 'Oracle DB',
+  sqlserver: 'SQL Server', supabase: 'Supabase', dynamodb: 'DynamoDB',
+  shopify: 'Shopify', hubspot: 'HubSpot', excel: 'Excel',
+  azure: 'Azure', outlook: 'Outlook', calendar: 'Calendar',
+  slack: 'Slack', discord: 'Discord', jira: 'Jira',
+  gmail: 'Gmail', stripe: 'Stripe', notion: 'Notion',
+};
+
+function getSourceLabel(serviceType: string): string {
+  return SOURCE_LABELS[serviceType] || serviceType.charAt(0).toUpperCase() + serviceType.slice(1);
+}
+
+const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
+  folder: { bp: 'folder-open', color: '#E8A838' },
+  dataset: { bp: 'th', color: '#2D8659' },
+  page: { bp: 'document', color: '#FBBF24' },
+  file: { bp: 'document', color: '#78909C' },
+  link: { bp: 'link', color: '#6366f1' },
+  object_type: { bp: 'cube', color: '#E07B39' },
+  object: { bp: 'symbol-circle', color: '#06B6D4' },
+  graph: { bp: 'layout', color: '#CF3F38' },
+  workflow: { bp: 'flow-branch', color: '#F59E0B' },
+  dashboard: { bp: 'page-layout', color: '#2d72d2' },
+  notebook: { bp: 'manual', color: '#845EF7' },
+  link_type: { bp: 'link', color: '#2d72d2' },
+  training_run: { bp: 'learning', color: '#8B5CF6' },
+  trained_model: { bp: 'model', color: '#8B5CF6' },
+};
+
+function FileIcon({ type, size = 16 }: { type: string; size?: number }) {
+  const cfg = FILE_TYPE_ICONS[type] || { bp: 'document', color: '#78909C' };
+  return <>{renderIconByName(cfg.bp, size, cfg.color)}</>;
+}
+
+function SourceIcon({ serviceType, size = 16 }: { serviceType: string; size?: number }) {
+  const src = SERVICE_ICON_MAP[serviceType];
+  if (src) {
+    return <img src={src} alt="" width={size} height={size} style={{ objectFit: 'contain', borderRadius: 2 }} />;
+  }
+  return <>{renderIconByName('data-connection', size, SRC_COLOR)}</>;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// PROPS
+// ─────────────────────────────────────────────────────────────────
+
+export interface LineageItemSelection {
+  type: 'object_type' | 'dataset' | 'data_source' | 'file';
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  meta?: Record<string, any>;
+}
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  userId: string;
+  onSelectItem?: (item: LineageItemSelection) => void;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// COMPONENT
+// ─────────────────────────────────────────────────────────────────
+
+export default function LineageSidebar({ open, onClose, userId, onSelectItem }: Props) {
+  const [activeCategory, setActiveCategory] = useState<string | null>(null);
+
+  // ── Dataset state ──
+  const [datasets, setDatasets] = useState<DatasetRecord[]>([]);
+  const [loadingDatasets, setLoadingDatasets] = useState(false);
+  const [dsSearch, setDsSearch] = useState('');
+
+  // ── Object type state ──
+  const [objectTypes, setObjectTypes] = useState<ObjectTypeRecord[]>([]);
+  const [loadingOT, setLoadingOT] = useState(false);
+  const [otSearch, setOtSearch] = useState('');
+
+  // ── Data source (credentials) state ──
+  const [credentials, setCredentials] = useState<CredentialRecord[]>([]);
+  const [loadingCreds, setLoadingCreds] = useState(false);
+  const [srcSearch, setSrcSearch] = useState('');
+
+  // ── Projects & files state ──
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState(false);
+  const [projSearch, setProjSearch] = useState('');
+  // Navigation: null = project list, otherwise viewing inside a project
+  const [projNav, setProjNav] = useState<{ projectId: string; projectName: string; folderStack: Array<{ id: string; name: string }> } | null>(null);
+  const [projFiles, setProjFiles] = useState<ProjectFileRecord[]>([]);
+  const [loadingProjFiles, setLoadingProjFiles] = useState(false);
+
+  // ── Fetch datasets ──
+  const fetchDatasets = useCallback(async () => {
+    if (!userId) return;
+    setLoadingDatasets(true);
+    try {
+      const res = await fetch(`/api/datasets?userId=${encodeURIComponent(userId)}&limit=500`);
+      if (res.ok) {
+        const json = await res.json();
+        setDatasets(json.datasets || []);
+      }
+    } catch (err) {
+      console.error('[LineageSidebar] fetch datasets:', err);
+    } finally {
+      setLoadingDatasets(false);
+    }
+  }, [userId]);
+
+  // ── Fetch object types ──
+  const fetchObjectTypes = useCallback(async () => {
+    if (!userId) return;
+    setLoadingOT(true);
+    try {
+      const res = await fetch(`/api/model?userId=${encodeURIComponent(userId)}`);
+      if (!res.ok) return;
+      const text = await res.text();
+      if (text.startsWith('<!') || text.startsWith('<html')) return;
+      const data = JSON.parse(text);
+      if (data.objectTypes) {
+        setObjectTypes(data.objectTypes.map((ot: any) => ({
+          id: ot.id,
+          name: ot.name,
+          icon: ot.icon || 'cube',
+          color: ot.color || '#2d72d2',
+          objectCount: ot.object_count ?? ot.objectCount ?? 0,
+        })));
+      }
+    } catch (err) {
+      console.error('[LineageSidebar] fetch object types:', err);
+    } finally {
+      setLoadingOT(false);
+    }
+  }, [userId]);
+
+  // ── Fetch credentials ──
+  const fetchCredentials = useCallback(async () => {
+    if (!userId) return;
+    setLoadingCreds(true);
+    try {
+      const res = await fetch('/api/credentials', { headers: { 'X-User-Id': userId } });
+      if (res.ok) {
+        const json = await res.json();
+        setCredentials(json.data || []);
+      }
+    } catch (err) {
+      console.error('[LineageSidebar] fetch credentials:', err);
+    } finally {
+      setLoadingCreds(false);
+    }
+  }, [userId]);
+
+  // ── Fetch projects ──
+  const fetchProjects = useCallback(async () => {
+    if (!userId) return;
+    setLoadingProjects(true);
+    try {
+      const res = await fetch(`/api/projects?userId=${encodeURIComponent(userId)}`);
+      if (res.ok) {
+        const json = await res.json();
+        setProjects(json.projects || []);
+      }
+    } catch (err) {
+      console.error('[LineageSidebar] fetch projects:', err);
+    } finally {
+      setLoadingProjects(false);
+    }
+  }, [userId]);
+
+  // ── Fetch files at current level ──
+  const fetchProjFiles = useCallback(async (projectId: string, parentId?: string | null) => {
+    if (!userId) return;
+    setLoadingProjFiles(true);
+    try {
+      let url = `/api/projects?userId=${encodeURIComponent(userId)}&projectId=${projectId}`;
+      if (parentId) url += `&parentId=${parentId}`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const json = await res.json();
+        setProjFiles((json.files || []).filter((f: any) => f.trash_status !== 'trashed'));
+      }
+    } catch (err) {
+      console.error('[LineageSidebar] fetch project files:', err);
+    } finally {
+      setLoadingProjFiles(false);
+    }
+  }, [userId]);
+
+  const openProject = useCallback((proj: ProjectRecord) => {
+    setProjNav({ projectId: proj.id, projectName: proj.name, folderStack: [] });
+    setProjSearch('');
+    fetchProjFiles(proj.id);
+  }, [fetchProjFiles]);
+
+  const openFolder = useCallback((folder: ProjectFileRecord) => {
+    setProjNav(prev => {
+      if (!prev) return prev;
+      return { ...prev, folderStack: [...prev.folderStack, { id: folder.id, name: folder.name }] };
+    });
+    setProjSearch('');
+    fetchProjFiles(folder.project_id, folder.id);
+  }, [fetchProjFiles]);
+
+  const projBreadcrumbClick = useCallback((index: number) => {
+    // index -1 = project root, 0+ = folder at that depth
+    setProjNav(prev => {
+      if (!prev) return prev;
+      const newStack = index < 0 ? [] : prev.folderStack.slice(0, index + 1);
+      const parentId = newStack.length > 0 ? newStack[newStack.length - 1].id : null;
+      fetchProjFiles(prev.projectId, parentId);
+      return { ...prev, folderStack: newStack };
+    });
+    setProjSearch('');
+  }, [fetchProjFiles]);
+
+  const projGoBack = useCallback(() => {
+    setProjNav(prev => {
+      if (!prev) return null;
+      if (prev.folderStack.length === 0) { setProjFiles([]); return null; }
+      const newStack = prev.folderStack.slice(0, -1);
+      const parentId = newStack.length > 0 ? newStack[newStack.length - 1].id : null;
+      fetchProjFiles(prev.projectId, parentId);
+      return { ...prev, folderStack: newStack };
+    });
+    setProjSearch('');
+  }, [fetchProjFiles]);
+
+  useEffect(() => {
+    if (activeCategory === 'datasets' && datasets.length === 0) fetchDatasets();
+    if (activeCategory === 'object_types' && objectTypes.length === 0) fetchObjectTypes();
+    if (activeCategory === 'data_sources' && credentials.length === 0) fetchCredentials();
+    if (activeCategory === 'projects' && projects.length === 0) fetchProjects();
+  }, [activeCategory, datasets.length, fetchDatasets, objectTypes.length, fetchObjectTypes, credentials.length, fetchCredentials, projects.length, fetchProjects]);
+
+  // Reset when closed
+  useEffect(() => {
+    if (!open) { setActiveCategory(null); setDsSearch(''); setOtSearch(''); setSrcSearch(''); setProjSearch(''); }
+  }, [open]);
+
+  const filteredDatasets = useMemo(() => {
+    if (!dsSearch) return datasets;
+    const q = dsSearch.toLowerCase();
+    return datasets.filter(d =>
+      (d.display_name || d.name).toLowerCase().includes(q) ||
+      d.service.toLowerCase().includes(q),
+    );
+  }, [datasets, dsSearch]);
+
+  const filteredObjectTypes = useMemo(() => {
+    if (!otSearch) return objectTypes;
+    const q = otSearch.toLowerCase();
+    return objectTypes.filter(ot => ot.name.toLowerCase().includes(q));
+  }, [objectTypes, otSearch]);
+
+  const filteredProjects = useMemo(() => {
+    if (!projSearch) return projects;
+    const q = projSearch.toLowerCase();
+    return projects.filter(p => p.name.toLowerCase().includes(q));
+  }, [projects, projSearch]);
+
+  const filteredCredentials = useMemo(() => {
+    if (!srcSearch) return credentials;
+    const q = srcSearch.toLowerCase();
+    return credentials.filter(c =>
+      getSourceLabel(c.service_type).toLowerCase().includes(q) || c.service_type.toLowerCase().includes(q),
+    );
+  }, [credentials, srcSearch]);
+
+  if (!open) return null;
+
+  // ── Back to categories ──
+  const handleBack = () => { setActiveCategory(null); setDsSearch(''); setOtSearch(''); setSrcSearch(''); setProjSearch(''); setProjNav(null); setProjFiles([]); };
+
+  // ── Category click ──
+  const handleCategoryClick = (id: string) => { setActiveCategory(id); };
+
+  // ═══ PROJECTS & FILES VIEW ═══
+  if (activeCategory === 'projects') {
+    const PROJ_COLOR = '#E8A838';
+
+    // ── Inside a project: show files at current level ──
+    if (projNav) {
+      const folders = projFiles.filter(f => f.type === 'folder');
+      const items = projFiles.filter(f => f.type !== 'folder');
+      const searchQ = projSearch.toLowerCase();
+      const filteredFolders = projSearch ? folders.filter(f => f.name.toLowerCase().includes(searchQ)) : folders;
+      const filteredItems = projSearch ? items.filter(f => f.name.toLowerCase().includes(searchQ)) : items;
+
+      return (
+        <div className={styles.lineageSidebar}>
+          <div className={styles.lineageSidebarHeader}>
+            <div className={styles.lineageSidebarTitle}>
+              <button className={styles.lineageSidebarBack} onClick={projGoBack}>
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+              </button>
+              {renderIconByName('folder-open', 16, PROJ_COLOR)}
+              <span>Projects & Files</span>
+            </div>
+            <button className={styles.lineageSidebarClose} onClick={onClose}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+            </button>
+          </div>
+
+          {/* Breadcrumb */}
+          <div className={styles.lineageBreadcrumb}>
+            <span className={styles.lineageBreadcrumbLink} onClick={() => { setProjNav(null); setProjFiles([]); setProjSearch(''); }}>Projects</span>
+            <span className={styles.lineageBreadcrumbSep}>›</span>
+            {projNav.folderStack.length === 0 ? (
+              <span className={styles.lineageBreadcrumbCurrent}>{projNav.projectName}</span>
+            ) : (
+              <>
+                <span className={styles.lineageBreadcrumbLink} onClick={() => projBreadcrumbClick(-1)}>{projNav.projectName}</span>
+                {projNav.folderStack.map((f, i) => (
+                  <React.Fragment key={f.id}>
+                    <span className={styles.lineageBreadcrumbSep}>›</span>
+                    {i === projNav.folderStack.length - 1
+                      ? <span className={styles.lineageBreadcrumbCurrent}>{f.name}</span>
+                      : <span className={styles.lineageBreadcrumbLink} onClick={() => projBreadcrumbClick(i)}>{f.name}</span>
+                    }
+                  </React.Fragment>
+                ))}
+              </>
+            )}
+          </div>
+
+          {/* Search */}
+          <div className={styles.lineageSidebarSearch}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.5"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
+            <input className={styles.lineageSidebarSearchInput} placeholder="Filter files..." value={projSearch} onChange={e => setProjSearch(e.target.value)} />
+          </div>
+
+          <div className={styles.lineageSidebarBody}>
+            {loadingProjFiles ? (
+              <div className={styles.lineageSidebarEmpty}>
+                <div className={styles.spinner} style={{ width: 18, height: 18, borderWidth: 2 }} />
+                <span>Loading...</span>
+              </div>
+            ) : filteredFolders.length === 0 && filteredItems.length === 0 ? (
+              <div className={styles.lineageSidebarEmpty}>
+                {renderIconByName('folder-open', 28, 'var(--ws-text-quaternary, #c9d1d9)')}
+                <span>{projSearch ? 'No items match your filter' : 'Empty folder'}</span>
+              </div>
+            ) : (
+              <>
+                {filteredFolders.map(f => (
+                  <button key={f.id} className={styles.lineageItemRow} onClick={() => openFolder(f)}>
+                    <div className={styles.lineageItemIcon} style={{ background: `${PROJ_COLOR}14` }}>
+                      {renderIconByName('folder-open', 16, PROJ_COLOR)}
+                    </div>
+                    <div className={styles.lineageItemInfo}>
+                      <div className={styles.lineageItemName}>{f.name}</div>
+                    </div>
+                    <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg>
+                  </button>
+                ))}
+                {filteredItems.map(f => {
+                  const cfg = FILE_TYPE_ICONS[f.type] || { bp: 'document', color: '#78909C' };
+                  const pushable = PUSHABLE_FILE_TYPES.has(f.type);
+                  return (
+                    <button key={f.id} className={styles.lineageItemRow}
+                      onClick={pushable ? () => onSelectItem?.({ type: 'file', id: f.id, name: f.name, icon: cfg.bp, color: cfg.color, meta: { file_type: f.type, project_id: f.project_id, source_id: f.source_id } }) : undefined}
+                      style={pushable ? undefined : { opacity: 0.4, cursor: 'default' }}
+                    >
+                      <div className={styles.lineageItemIcon} style={{ background: `${cfg.color}14` }}>
+                        <FileIcon type={f.type} size={16} />
+                      </div>
+                      <div className={styles.lineageItemInfo}>
+                        <div className={styles.lineageItemName}>{f.name}</div>
+                        <div className={styles.lineageItemMeta}>{f.type.replace(/_/g, ' ')}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ── Project list (root level) ──
+    return (
+      <div className={styles.lineageSidebar}>
+        <div className={styles.lineageSidebarHeader}>
+          <div className={styles.lineageSidebarTitle}>
+            <button className={styles.lineageSidebarBack} onClick={handleBack}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+            </button>
+            {renderIconByName('folder-open', 16, PROJ_COLOR)}
+            <span>Projects & Files</span>
+          </div>
+          <button className={styles.lineageSidebarClose} onClick={onClose}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
+
+        <div className={styles.lineageSidebarSearch}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.5"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
+          <input className={styles.lineageSidebarSearchInput} placeholder="Search projects..." value={projSearch} onChange={e => setProjSearch(e.target.value)} autoFocus />
+        </div>
+
+        <div className={styles.lineageSidebarBody}>
+          {loadingProjects ? (
+            <div className={styles.lineageSidebarEmpty}>
+              <div className={styles.spinner} style={{ width: 18, height: 18, borderWidth: 2 }} />
+              <span>Loading projects...</span>
+            </div>
+          ) : filteredProjects.length === 0 ? (
+            <div className={styles.lineageSidebarEmpty}>
+              {renderIconByName('folder-open', 28, 'var(--ws-text-quaternary, #c9d1d9)')}
+              <span>{projSearch ? 'No projects match your search' : 'No projects found'}</span>
+            </div>
+          ) : (
+            filteredProjects.map(proj => (
+              <button key={proj.id} className={styles.lineageItemRow} onClick={() => openProject(proj)}>
+                <div className={styles.lineageItemIcon} style={{ background: `${PROJ_COLOR}14` }}>
+                  {renderIconByName('projects', 16, PROJ_COLOR)}
+                </div>
+                <div className={styles.lineageItemInfo}>
+                  <div className={styles.lineageItemName}>{proj.name}</div>
+                </div>
+                <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ═══ DATA SOURCES LIST VIEW ═══
+  if (activeCategory === 'data_sources') {
+    return (
+      <div className={styles.lineageSidebar}>
+        <div className={styles.lineageSidebarHeader}>
+          <div className={styles.lineageSidebarTitle}>
+            <button className={styles.lineageSidebarBack} onClick={handleBack}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+            </button>
+            {renderIconByName('data-connection', 16, SRC_COLOR)}
+            <span>Data Sources</span>
+          </div>
+          <button className={styles.lineageSidebarClose} onClick={onClose}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
+
+        <div className={styles.lineageSidebarSearch}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.5"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
+          <input
+            className={styles.lineageSidebarSearchInput}
+            placeholder="Search data sources..."
+            value={srcSearch}
+            onChange={e => setSrcSearch(e.target.value)}
+            autoFocus
+          />
+        </div>
+
+        <div className={styles.lineageSidebarBody}>
+          {loadingCreds ? (
+            <div className={styles.lineageSidebarEmpty}>
+              <div className={styles.spinner} style={{ width: 18, height: 18, borderWidth: 2 }} />
+              <span>Loading data sources...</span>
+            </div>
+          ) : filteredCredentials.length === 0 ? (
+            <div className={styles.lineageSidebarEmpty}>
+              {renderIconByName('data-connection', 28, 'var(--ws-text-quaternary, #c9d1d9)')}
+              <span>{srcSearch ? 'No data sources match your search' : 'No data sources connected'}</span>
+            </div>
+          ) : (
+            filteredCredentials.map(cred => (
+              <button key={cred.id} className={styles.lineageItemRow} onClick={() => onSelectItem?.({ type: 'data_source', id: cred.id, name: getSourceLabel(cred.service_type), icon: 'data-connection', color: SRC_COLOR, meta: { service_type: cred.service_type, dataset_count: datasets.filter(d => d.credential_id === cred.id).length } })}>
+                <div className={styles.lineageItemIcon} style={{ background: `${SRC_COLOR}14` }}>
+                  <SourceIcon serviceType={cred.service_type} size={18} />
+                </div>
+                <div className={styles.lineageItemInfo}>
+                  <div className={styles.lineageItemName}>{getSourceLabel(cred.service_type)}</div>
+                  <div className={styles.lineageItemMeta}>{cred.service_type}</div>
+                </div>
+                <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ═══ OBJECT TYPES LIST VIEW ═══
+  if (activeCategory === 'object_types') {
+    const OT_COLOR = '#E07B39';
+    return (
+      <div className={styles.lineageSidebar}>
+        <div className={styles.lineageSidebarHeader}>
+          <div className={styles.lineageSidebarTitle}>
+            <button className={styles.lineageSidebarBack} onClick={handleBack}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+            </button>
+            {renderIconByName('cube', 16, OT_COLOR)}
+            <span>Object Types</span>
+          </div>
+          <button className={styles.lineageSidebarClose} onClick={onClose}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
+
+        <div className={styles.lineageSidebarSearch}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.5"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
+          <input
+            className={styles.lineageSidebarSearchInput}
+            placeholder="Search object types..."
+            value={otSearch}
+            onChange={e => setOtSearch(e.target.value)}
+            autoFocus
+          />
+        </div>
+
+        <div className={styles.lineageSidebarBody}>
+          {loadingOT ? (
+            <div className={styles.lineageSidebarEmpty}>
+              <div className={styles.spinner} style={{ width: 18, height: 18, borderWidth: 2 }} />
+              <span>Loading object types...</span>
+            </div>
+          ) : filteredObjectTypes.length === 0 ? (
+            <div className={styles.lineageSidebarEmpty}>
+              {renderIconByName('cube', 28, 'var(--ws-text-quaternary, #c9d1d9)')}
+              <span>{otSearch ? 'No object types match your search' : 'No object types found'}</span>
+            </div>
+          ) : (
+            filteredObjectTypes.map(ot => (
+              <button key={ot.id} className={styles.lineageItemRow} onClick={() => onSelectItem?.({ type: 'object_type', id: ot.id, name: ot.name, icon: ot.icon || 'cube', color: ot.color, meta: { objectCount: ot.objectCount } })}>
+                <div className={styles.lineageItemIcon} style={{ background: `${resolveColor(ot.color)}14` }}>
+                  {renderIconByName(ot.icon || 'cube', 16, ot.color)}
+                </div>
+                <div className={styles.lineageItemInfo}>
+                  <div className={styles.lineageItemName}>{ot.name}</div>
+                  <div className={styles.lineageItemMeta}>
+                    {ot.objectCount} {ot.objectCount === 1 ? 'object' : 'objects'}
+                  </div>
+                </div>
+                <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ═══ DATASET LIST VIEW ═══
+  if (activeCategory === 'datasets') {
+    return (
+      <div className={styles.lineageSidebar}>
+        <div className={styles.lineageSidebarHeader}>
+          <div className={styles.lineageSidebarTitle}>
+            <button className={styles.lineageSidebarBack} onClick={handleBack}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+            </button>
+            {renderIconByName('th', 16, DS_COLOR)}
+            <span>Datasets</span>
+          </div>
+          <button className={styles.lineageSidebarClose} onClick={onClose}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
+
+        {/* Search */}
+        <div className={styles.lineageSidebarSearch}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.5"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
+          <input
+            className={styles.lineageSidebarSearchInput}
+            placeholder="Search datasets..."
+            value={dsSearch}
+            onChange={e => setDsSearch(e.target.value)}
+            autoFocus
+          />
+        </div>
+
+        {/* List */}
+        <div className={styles.lineageSidebarBody}>
+          {loadingDatasets ? (
+            <div className={styles.lineageSidebarEmpty}>
+              <div className={styles.spinner} style={{ width: 18, height: 18, borderWidth: 2 }} />
+              <span>Loading datasets...</span>
+            </div>
+          ) : filteredDatasets.length === 0 ? (
+            <div className={styles.lineageSidebarEmpty}>
+              {renderIconByName('th', 28, 'var(--ws-text-quaternary, #c9d1d9)')}
+              <span>{dsSearch ? 'No datasets match your search' : 'No datasets found'}</span>
+            </div>
+          ) : (
+            filteredDatasets.map(ds => (
+              <button key={ds.id} className={styles.lineageItemRow} onClick={() => onSelectItem?.({ type: 'dataset', id: ds.id, name: ds.display_name || ds.name, icon: 'th', color: DS_COLOR, meta: { service: ds.service, row_count: ds.row_count, column_count: ds.column_count, credential_id: ds.credential_id } })}>
+                <div className={styles.lineageItemIcon} style={{ background: `${DS_COLOR}14` }}>
+                  {renderIconByName('th', 16, DS_COLOR)}
+                </div>
+                <div className={styles.lineageItemInfo}>
+                  <div className={styles.lineageItemName}>{ds.display_name || ds.name}</div>
+                  <div className={styles.lineageItemMeta}>
+                    {ds.service !== 'manual' ? ds.service : 'Uploaded'}
+                    {ds.row_count != null && ` · ${ds.row_count.toLocaleString()} rows`}
+                    {ds.column_count != null && ` · ${ds.column_count} cols`}
+                  </div>
+                </div>
+                <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ═══ CATEGORIES VIEW (default) ═══
+  return (
+    <div className={styles.lineageSidebar}>
+      <div className={styles.lineageSidebarHeader}>
+        <div className={styles.lineageSidebarTitle}>
+          {renderIconByName('data-lineage', 16, '#2d72d2')}
+          <span>Data Lineage</span>
+        </div>
+        <button className={styles.lineageSidebarClose} onClick={onClose}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+        </button>
+      </div>
+
+      <div className={styles.lineageSidebarBody}>
+        {CATEGORIES.map(cat => (
+          <button key={cat.id} className={styles.lineageCategoryCard} onClick={() => handleCategoryClick(cat.id)}>
+            <div className={styles.lineageCategoryIcon} style={{ background: `${cat.iconColor}14` }}>
+              {renderIconByName(cat.icon, 20, cat.iconColor)}
+            </div>
+            <div className={styles.lineageCategoryInfo}>
+              <div className={styles.lineageCategoryLabel}>{cat.label}</div>
+              <div className={styles.lineageCategoryDesc}>{cat.description}</div>
+            </div>
+            <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

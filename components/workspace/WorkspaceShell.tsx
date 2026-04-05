@@ -999,7 +999,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'model'        && <ModelTab />}
             {currentView.type === 'graph'        && <NodeTab />}
             {currentView.type === 'twin'         && <TwinTab />}
-            {currentView.type === 'studio'       && <StudioTab />}
+            {currentView.type === 'studio'       && <StudioTab deepState={currentView.deepState} />}
             {currentView.type === 'dashboards'   && <DashboardTab />}
             {currentView.type === 'sql-editor'   && <SqlEditorTab />}
             {currentView.type === 'pages'        && <PageTab />}

@@ -167,7 +167,7 @@
 .familyHeader {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 10px 4px 4px;
 }
 
@@ -235,7 +235,7 @@
 .cardHeader {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   min-height: 22px;
 }
 

@@ -428,6 +428,12 @@
   color: #2d72d2;
 }
 
+.toolbarBtnSquareActive {
+  border-color: #2d72d2;
+  background: rgba(45, 114, 210, 0.08);
+  color: #2d72d2;
+}
+
 /* ── Right sidebar tabs (vertical) ── */
 .rightTabs {
   position: absolute;
@@ -996,7 +1002,7 @@
   right: 50px;
   z-index: 16;
   min-width: 200px;
-  max-width: 320px;
+  max-width: 380px;
   background: var(--ws-bg-elevated, #fff);
   border: 1px solid var(--ws-border, #e5e7eb);
   border-radius: 10px;
@@ -1272,4 +1278,350 @@
 .colorGroupPaintCancel:hover {
   border-color: #ef4444;
   color: #ef4444;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   FOUNDRY-STYLE GRAPH ANIMATIONS
+   ═══════════════════════════════════════════════════════════════════
+   Three-layer animation system:
+     1. Position interpolation — spring physics via useGraphAnimation.ts
+     2. Node reveal/dismiss — CSS scale+opacity on individual nodes
+     3. Edge draw-in — stroke-dashoffset trace + arrowhead pop
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* ── Animated node wrapper: smooth position via CSS translate ──
+   The spring engine writes x,y into inline style transform.
+   This class ensures GPU compositing + will-change hints. */
+.nodeAnimated {
+  will-change: transform, opacity;
+}
+
+/* ── Node reveal: simple fade for sidebar placement (camera pan → reveal) ── */
+.nodeReveal {
+  animation: nodeFadeIn 0.3s ease both;
+}
+
+@keyframes nodeFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* ── Loading graph indicator (shown during relayout) ── */
+.graphLoading {
+  position: absolute;
+  bottom: 46px;
+  right: 50px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: var(--ws-bg-elevated, #fff);
+  border: 1px solid var(--ws-border, #e5e7eb);
+  box-shadow: 0 2px 12px var(--ws-shadow, rgba(0, 0, 0, 0.08));
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text-secondary, #57606a);
+  z-index: 16;
+  animation: graphLoadingIn 0.2s ease-out both;
+}
+
+.graphLoadingSpinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--ws-border, #e5e7eb);
+  border-top-color: #2d72d2;
+  border-radius: 50%;
+  animation: graphLoadingSpin 0.7s linear infinite;
+}
+
+@keyframes graphLoadingIn {
+  0%   { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes graphLoadingSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Smooth position transitions for nodes driven by spring engine ──
+   When the spring engine is NOT active (e.g., simple drag),
+   nodes still get a subtle CSS transition as fallback. */
+.nodePositionTransition {
+  transition: transform 0.4s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+/* ── Suppress transitions during active drag ── */
+.nodeDragging {
+  transition: none !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   LINEAGE SIDEBAR — right-side panel
+   ═══════════════════════════════════════════════════════════════════ */
+
+.lineageSidebar {
+  width: 380px;
+  background: var(--ws-bg-elevated, #fff);
+  border-left: 1px solid var(--ws-border, #e5e7eb);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  z-index: 10;
+  animation: lineageSidebarIn 0.2s ease-out;
+}
+
+@keyframes lineageSidebarIn {
+  from { width: 0; opacity: 0; }
+  to   { width: 380px; opacity: 1; }
+}
+
+.lineageSidebarHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--ws-border, #e5e7eb);
+  flex-shrink: 0;
+}
+
+.lineageSidebarTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text, #1d1d1f);
+}
+
+.lineageSidebarClose {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--ws-border, #e5e7eb);
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ws-text-tertiary, #8b949e);
+  transition: border-color 0.12s, color 0.12s;
+}
+
+.lineageSidebarClose:hover {
+  border-color: #ef4444;
+  color: #ef4444;
+}
+
+.lineageSidebarBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lineageCategoryCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ws-border, #e5e7eb);
+  background: var(--ws-bg-elevated, #fff);
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.lineageCategoryCard:hover {
+  border-color: #2d72d2;
+  box-shadow: 0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06));
+}
+
+.lineageCategoryIcon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.lineageCategoryInfo {
+  flex: 1;
+  min-width: 0;
+}
+
+.lineageCategoryLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text, #1d1d1f);
+  line-height: 1.3;
+}
+
+.lineageCategoryDesc {
+  font-size: 11px;
+  color: var(--ws-text-tertiary, #8b949e);
+  line-height: 1.4;
+  margin-top: 2px;
+}
+
+.lineageCategoryChevron {
+  flex-shrink: 0;
+  opacity: 0.3;
+  transition: opacity 0.12s;
+}
+
+.lineageCategoryCard:hover .lineageCategoryChevron {
+  opacity: 0.7;
+}
+
+/* ── Back button ── */
+.lineageSidebarBack {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--ws-border, #e5e7eb);
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ws-text-tertiary, #8b949e);
+  flex-shrink: 0;
+  transition: border-color 0.12s, color 0.12s;
+}
+
+.lineageSidebarBack:hover {
+  border-color: #2d72d2;
+  color: #2d72d2;
+}
+
+/* ── Search bar ── */
+/* ── Breadcrumb ── */
+.lineageBreadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--ws-border, #e5e7eb);
+  flex-shrink: 0;
+  font-size: 11.5px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.lineageBreadcrumbLink {
+  color: var(--ws-text-tertiary, #8b949e);
+  cursor: pointer;
+  transition: color 0.1s;
+  flex-shrink: 0;
+}
+
+.lineageBreadcrumbLink:hover {
+  color: #2d72d2;
+}
+
+.lineageBreadcrumbSep {
+  color: var(--ws-text-quaternary, #c9d1d9);
+  flex-shrink: 0;
+}
+
+.lineageBreadcrumbCurrent {
+  color: var(--ws-text, #1d1d1f);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.lineageSidebarSearch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--ws-border, #e5e7eb);
+  flex-shrink: 0;
+}
+
+.lineageSidebarSearchInput {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: var(--ws-text, #1d1d1f);
+}
+
+.lineageSidebarSearchInput::placeholder {
+  color: var(--ws-text-quaternary, #c9d1d9);
+}
+
+/* ── Empty state ── */
+.lineageSidebarEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 48px 20px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary, #8b949e);
+  text-align: center;
+}
+
+/* ── Item rows (dataset list, etc.) ── */
+.lineageItemRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  width: 100%;
+  transition: background 0.1s;
+}
+
+.lineageItemRow:hover {
+  background: var(--ws-bg-hover, #f3f4f6);
+}
+
+.lineageItemIcon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.lineageItemInfo {
+  flex: 1;
+  min-width: 0;
+}
+
+.lineageItemName {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ws-text, #1d1d1f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lineageItemMeta {
+  font-size: 11px;
+  color: var(--ws-text-tertiary, #8b949e);
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

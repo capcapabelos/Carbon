@@ -24,7 +24,10 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useWorkspace } from '../../WorkspaceShell';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import Image from 'next/image';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { getModelIconPath } from '@/components/workspace/tabs/studio/modelIcons';
+import { useDarkMode } from '@/context/DarkModeContext';
 import styles from './projects.module.css';
 import NewDropdown from './NewDropdown';
 import FileContextMenu from './FileContextMenu';
@@ -110,12 +113,19 @@ const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   dashboard: { bp: 'page-layout', color: '#2d72d2' },
   notebook: { bp: 'manual', color: '#845EF7' },
   link_type: { bp: 'link', color: '#2d72d2' },
+  training_run: { bp: 'learning', color: '#8B5CF6' },
+  trained_model: { bp: 'model', color: '#8B5CF6' },
 };
 
-function FileTypeIcon({ type, metadata }: { type: string; metadata?: Record<string, any> | null }) {
+function FileTypeIcon({ type, metadata, darkMode }: { type: string; metadata?: Record<string, any> | null; darkMode?: boolean }) {
   // Object types and objects use their real BP icon + color from metadata
   if ((type === 'object_type' || type === 'object') && metadata?.icon) {
     return <>{renderIconByName(metadata.icon, 18, metadata.color || '#E07B39')}</>;
+  }
+  // Training runs and trained models use the brand SVG icon of the base model
+  if ((type === 'training_run' || type === 'trained_model') && metadata) {
+    const iconSrc = getModelIconPath(metadata.model_family, metadata.provider, metadata.base_model, darkMode);
+    if (iconSrc) return <Image src={iconSrc} alt="" width={18} height={18} style={{ borderRadius: 2 }} />;
   }
   const cfg = FILE_TYPE_ICONS[type] || { bp: 'document', color: '#78909C' };
   return <>{renderIconByName(cfg.bp, 18, cfg.color)}</>;
@@ -137,7 +147,7 @@ function SidebarIcon({ type }: { type: string }) {
 
 /** Determine if a file type is clickable (navigable) */
 function isClickableType(type: string): boolean {
-  return ['folder', 'graph', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page', 'link_type'].includes(type);
+  return ['folder', 'graph', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page', 'link_type', 'training_run', 'trained_model'].includes(type);
 }
 
 /** Check if a file extension is a parseable data file */
@@ -155,6 +165,7 @@ export default function ProjectDetailView({
 }: ProjectDetailViewProps) {
   const ws = useWorkspace();
   const { trackRecent } = ws;
+  const { darkMode } = useDarkMode();
   const [sidebarSection, setSidebarSection] = useState<SidebarSection>('files');
   const [files, setFiles] = useState<ProjectFile[]>([]);
   const [pinnedFiles, setPinnedFiles] = useState<ProjectFile[]>([]);
@@ -564,6 +575,14 @@ export default function ProjectDetailView({
       const ds = { pageFileId: file.id, pageName: file.name, projectId: file.project_id, projectName: project.name };
       ws.navigateTo({ type: 'pages', label: 'Pages', deepState: ds });
       track('page', 'pages', ds);
+      return;
+    }
+
+    // ── Training run / trained model → open Studio tab with this run selected ──
+    if (file.type === 'training_run' || file.type === 'trained_model') {
+      const ds = { runId: file.id };
+      ws.navigateTo({ type: 'studio', label: 'Training Studio', deepState: ds });
+      track('studio', 'studio', ds, undefined, '#8B5CF6');
       return;
     }
 
@@ -1003,7 +1022,7 @@ export default function ProjectDetailView({
                         >
                           <td>
                             <div className={styles.pdFileName}>
-                              <FileTypeIcon type={file.type} metadata={file.metadata} />
+                              <FileTypeIcon type={file.type} metadata={file.metadata} darkMode={darkMode} />
                               {renamingFileId === file.id ? (
                                 <input
                                   ref={renameInputRef}
@@ -1063,7 +1082,7 @@ export default function ProjectDetailView({
                     <thead><tr><th>Name</th><th>Last updated</th><th>Type</th></tr></thead>
                     <tbody>
                       {sectionFiles.map(f => (
-                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td>{f.type}</td></tr>
+                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} darkMode={darkMode} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td>{f.type}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -1112,7 +1131,7 @@ export default function ProjectDetailView({
                     <thead><tr><th>Name</th><th>Last updated</th><th>Source</th></tr></thead>
                     <tbody>
                       {sectionFiles.map(f => (
-                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td style={{ color: 'var(--ws-text-tertiary)' }}>{f.source_id || '—'}</td></tr>
+                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} darkMode={darkMode} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td style={{ color: 'var(--ws-text-tertiary)' }}>{f.source_id || '—'}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -1167,7 +1186,7 @@ export default function ProjectDetailView({
                     <tbody>
                       {sectionFiles.map(f => (
                         <tr key={f.id}>
-                          <td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} />{f.name}</div></td>
+                          <td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} darkMode={darkMode} />{f.name}</div></td>
                           <td>{f.type}</td>
                           <td>{f.trashed_at ? formatDateShort(f.trashed_at) : '—'}</td>
                           <td onClick={e => e.stopPropagation()}>

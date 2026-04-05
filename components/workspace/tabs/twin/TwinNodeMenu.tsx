@@ -111,13 +111,13 @@ export default function TwinNodeMenu({
       {isExpandable && !isExpanded && (
         <button className={styles.contextMenuItem} onClick={() => { onExpand(nodeId); onClose(); }}>
           {renderIconByName('object-view', 14, 'currentColor')}
-          Expand ({neighborCount} neighbors)
+          Expand
         </button>
       )}
       {(isExpanded || isCollapsible) && (
         <button className={styles.contextMenuItem} onClick={() => { onCollapse(nodeId); onClose(); }}>
           {renderIconByName('object-view', 14, 'currentColor')}
-          Collapse ({neighborCount})
+          Collapse
         </button>
       )}
 

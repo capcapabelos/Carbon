@@ -417,6 +417,13 @@ export function isCamoColor(color: string): boolean {
   return color?.startsWith('camo:') || false;
 }
 
+/** Get the 4 camo colors + base for a camo value, or null for non-camo */
+export function getCamoColors(color: string): { name: string; colors: [string, string, string, string]; base: string } | null {
+  if (!color?.startsWith('camo:')) return null;
+  const def = CAMO_MAP.get(color);
+  return def ? { name: def.name, colors: def.colors, base: def.base } : null;
+}
+
 /** Get the NVL overlay SVG (256×256 circular) for a camo color value */
 // Raw SVG string for a camo pattern
 function buildCamoSvg(c1: string, c2: string, c3: string, c4: string): string {
@@ -440,6 +447,40 @@ function buildCamoSvg(c1: string, c2: string, c3: string, c4: string): string {
 <path d="M220 110c8 6 10 20 4 30s4 16 14 18-2 14-12 14-14-4-18-14-2-16 2-24 2-16 10-24z" fill="${c3}"/>
 <path d="M96 8c10-2 22 6 24 18s14 10 24 6 18 8 14 20-10 16-22 14-16-6-24-14-6 8-16 14-16-4-14-16 4-14 14-42z" fill="${c1}"/>
 </g></svg>`;
+}
+
+/** Build a square 256×256 camo SVG without clip-path (for use as pattern fill) */
+function buildCamoSquareSvg(c1: string, c2: string, c3: string, c4: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" shape-rendering="geometricPrecision">
+<rect width="256" height="256" fill="${c2}"/>
+<path d="M32 20c24-12 48 8 64 32s40 16 64 0 56 12 64 40-8 56-32 64-48-4-72-24-32 12-56 32-56-4-56-40 0-48 24-64z" fill="${c1}"/>
+<path d="M160 8c20 8 32 32 24 56s8 40 32 48 16 40-8 56-40 8-56-8-8-40-24-56 8-32 0-56 12-48 32-40z" fill="${c3}"/>
+<path d="M20 120c16-20 48-16 64 0s40 8 48-16 32-8 40 16 0 48-16 64-40 16-64 8-32-24-48-40 16-48 32-56z" fill="${c1}"/>
+<path d="M80 72c12-8 32 0 40 16s24 12 40 4 32 16 24 32-16 24-32 20-24-16-40-24-16 8-32 16-24-12-16-32 4-24 16-32z" fill="${c4}"/>
+<path d="M180 140c16 8 20 32 8 48s4 32 20 40-4 24-20 20-24-16-32-32-4-32 8-48 0-36 16-28z" fill="${c3}"/>
+<path d="M8 192c20-8 40 4 48 24s32 16 48 8 32 12 24 32-24 24-48 16-32-16-48-32-16-24-24-48z" fill="${c4}"/>
+<path d="M112 168c12-12 32-4 40 12s24 8 32-8 24 4 20 20-12 28-28 28-24-8-32-20-8-20 0-32z" fill="${c1}"/>
+<path d="M200 48c12 4 20 20 12 32s0 24 12 28 8 20-4 24-20 0-24-12-4-24 0-36 0-20 4-36z" fill="${c2}"/>
+<path d="M48 40c8-4 20 4 24 16s16 8 24-2 20 6 16 18-8 20-20 18-16-6-24-16-8 6-18 12-16-6-10-20 2-18 8-26z" fill="${c3}"/>
+<path d="M140 100c10-6 24 2 28 14s18 10 28 2 22 10 16 24-12 18-24 14-18-10-28-18-10 8-22 14-18-8-12-22 4-18 14-28z" fill="${c4}"/>
+<path d="M60 140c14-6 28 6 32 22s20 14 34 6 26 10 20 28-16 22-32 18-22-10-32-24-10 10-24 18-22-8-16-26 6-24 18-42z" fill="${c2}"/>
+<path d="M170 200c10 4 14 18 8 28s2 18 12 22-2 14-12 12-14-8-18-18-2-18 4-28 0-20 6-16z" fill="${c1}"/>
+<path d="M4 80c10-8 26-4 32 8s18 10 28 4 22 6 18 18-6 20-18 20-18-2-26-12-8 8-18 14-18-4-18-16 0-20 2-36z" fill="${c4}"/>
+<path d="M220 110c8 6 10 20 4 30s4 16 14 18-2 14-12 14-14-4-18-14-2-16 2-24 2-16 10-24z" fill="${c3}"/>
+<path d="M96 8c10-2 22 6 24 18s14 10 24 6 18 8 14 20-10 16-22 14-16-6-24-14-6 8-16 14-16-4-14-16 4-14 14-42z" fill="${c1}"/>
+</svg>`;
+}
+
+/** Get a square camo SVG as data URI (for graph node pattern fills).
+ *  The w/h params are accepted for API compat but ignored — the SVG
+ *  is always 256×256; cropping is handled by the SVG pattern's
+ *  preserveAspectRatio="xMidYMid slice". */
+export function getCamoRectSvg(color: string, _w?: number, _h?: number): string | undefined {
+  const def = CAMO_MAP.get(color);
+  if (!def) return undefined;
+  const [c1, c2, c3, c4] = def.colors;
+  const svg = buildCamoSquareSvg(c1, c2, c3, c4);
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
 /** Get camo overlay as data URI SVG (used by overlayIcon for NVL) */

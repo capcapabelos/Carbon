@@ -17,25 +17,6 @@
   100% { background-position: 200% 0; }
 }
 
-@keyframes glowBreathe {
-  0%, 100% { opacity: 0.5; }
-  50%      { opacity: 0.85; }
-}
-
-@keyframes floatSlow {
-  0%, 100% { transform: translateY(0); }
-  50%      { transform: translateY(-6px); }
-}
-
-@keyframes floatMed {
-  0%, 100% { transform: translateY(0); }
-  50%      { transform: translateY(-10px); }
-}
-
-@keyframes floatFast {
-  0%, 100% { transform: translateY(0); }
-  50%      { transform: translateY(-4px); }
-}
 
 /* ────────────────────────────── ROOT ────────────────────────── */
 
@@ -47,90 +28,27 @@
 }
 
 /* ════════════════════════════════════════════════════════════════════
-   HERO — Isometric Infrastructure
+   HERO — World Globe Cartography
    ════════════════════════════════════════════════════════════════════ */
 
 .hero {
   position: relative;
   width: 100%;
-  min-height: 340px;
-  padding: 56px 24px 52px;
+  height: 380px;
   text-align: center;
   overflow: hidden;
   animation: fadeSlideUp 0.5s cubic-bezier(0.25, 0.1, 0.25, 1) both;
 }
 
-.hero::before {
-  content: '';
+.heroMap {
   position: absolute;
-  inset: 0;
+  inset: -25% -10%;
   z-index: 0;
 }
 
-/* ──── FIX: dark gradient now starts/ends at #28282a (body bg) ──── */
-.hero.dark::before {
-  background: linear-gradient(175deg, #28282a 0%, #1c2436 18%, #142240 45%, #1c2436 72%, #28282a 100%);
-}
-
-.hero.light::before {
-  background: linear-gradient(175deg, #eaeff5 0%, #d8e4f2 25%, #cddaee 50%, #d8e4f2 75%, #f3f3f5 100%);
-}
-
-.heroGrid {
-  position: absolute;
-  inset: -30%;
-  z-index: 1;
-  pointer-events: none;
-  background-image:
-    repeating-linear-gradient(60deg, var(--grid-line) 0px, var(--grid-line) 1px, transparent 1px, transparent 52px),
-    repeating-linear-gradient(-60deg, var(--grid-line) 0px, var(--grid-line) 1px, transparent 1px, transparent 52px),
-    repeating-linear-gradient(0deg, var(--grid-h) 0px, var(--grid-h) 1px, transparent 1px, transparent 45px);
-  mask-image: radial-gradient(ellipse 75% 80% at 50% 50%, black 0%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.15) 60%, transparent 80%);
-  -webkit-mask-image: radial-gradient(ellipse 75% 80% at 50% 50%, black 0%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.15) 60%, transparent 80%);
-}
-
-.hero.dark .heroGrid { --grid-line: rgba(80, 140, 220, 0.06); --grid-h: rgba(80, 140, 220, 0.035); }
-.hero.light .heroGrid { --grid-line: rgba(60, 110, 180, 0.09); --grid-h: rgba(60, 110, 180, 0.05); }
-
-.heroIsometry {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.heroSvg { width: 100%; max-width: 1400px; height: 100%; }
-
-.floatSlow { animation: floatSlow 8s ease-in-out infinite; }
-.floatMed  { animation: floatMed 6s ease-in-out infinite; }
-.floatFast { animation: floatFast 5s ease-in-out infinite; }
-.floatD1 { animation-delay: 0s; }
-.floatD2 { animation-delay: 1.5s; }
-.floatD3 { animation-delay: 3s; }
-.floatD4 { animation-delay: 0.8s; }
-.floatD5 { animation-delay: 2.2s; }
-
-.heroGlow {
-  position: absolute;
-  top: -30%;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 1000px;
-  height: 500px;
-  z-index: 3;
-  pointer-events: none;
-  animation: glowBreathe 7s ease-in-out infinite;
-}
-
-.hero.dark .heroGlow {
-  background: radial-gradient(ellipse at center, rgba(50,120,220,0.12) 0%, rgba(80,160,255,0.05) 35%, rgba(99,102,241,0.03) 55%, transparent 75%);
-}
-
-.hero.light .heroGlow {
-  background: radial-gradient(ellipse at center, rgba(255,255,255,0.65) 0%, rgba(210,225,250,0.3) 35%, transparent 70%);
+/* Hide maplibre UI chrome inside hero */
+.heroMap :global(.maplibregl-canvas) {
+  outline: none;
 }
 
 .heroFade {
@@ -138,18 +56,18 @@
   bottom: 0;
   left: 0;
   right: 0;
-  height: 100px;
+  height: 120px;
   z-index: 4;
   pointer-events: none;
 }
 
-/* ──── FIX: fade targets must match the actual body/content bg ──── */
 .heroFade.dark { background: linear-gradient(transparent, #28282a); }
 .heroFade.light { background: linear-gradient(transparent, #f3f3f5); }
 
 .heroContent {
   position: relative;
   z-index: 5;
+  padding: 56px 24px 0;
 }
 
 .heroTitle {
@@ -159,8 +77,8 @@
   margin: 0;
 }
 
-.hero.dark .heroTitle { color: #f5f5f7; text-shadow: 0 2px 20px rgba(0,0,0,0.5); }
-.hero.light .heroTitle { color: #1a2a44; }
+.hero.dark .heroTitle { color: #f5f5f7; text-shadow: 0 2px 20px rgba(0,0,0,0.7); }
+.hero.light .heroTitle { color: #1a2a44; text-shadow: 0 1px 8px rgba(255,255,255,0.6); }
 
 .heroSub {
   font-size: 14.5px;
@@ -168,8 +86,8 @@
   margin: 8px 0 32px;
 }
 
-.hero.dark .heroSub { color: rgba(255,255,255,0.4); }
-.hero.light .heroSub { color: rgba(30,50,80,0.45); }
+.hero.dark .heroSub { color: rgba(255,255,255,0.5); text-shadow: 0 1px 10px rgba(0,0,0,0.5); }
+.hero.light .heroSub { color: rgba(30,50,80,0.55); text-shadow: 0 1px 6px rgba(255,255,255,0.5); }
 
 /* ════════════════════════════════════════════════════════════════════
    OMNI SEARCH
@@ -640,9 +558,9 @@
    ════════════════════════════════════════════════════════════════════ */
 
 @media (max-width: 768px) {
-  .hero { padding: 40px 16px 36px; min-height: 280px; }
+  .hero { height: 300px; }
+  .heroContent { padding: 32px 16px 0; }
   .heroTitle { font-size: 26px; }
-  .heroSvg { transform: scale(1.2); transform-origin: center; }
   .root { padding: 0 16px 60px; }
   .bottomGrid.twoCol { grid-template-columns: 1fr; }
   .modulesGrid { grid-template-columns: 1fr; }

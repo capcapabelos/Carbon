@@ -102,6 +102,79 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // ── v12.1: check-knowledge — fast fingerprint check + auto-scaffold ──
+  // Returns instantly. If data changed since last scaffold, triggers scaffold
+  // in the background and returns stale:true so the frontend can show cached
+  // content and refetch when done.
+  if (getAction === 'check-knowledge') {
+    try {
+      const projectId = await getTwinProjectId(userId);
+      if (!projectId) return NextResponse.json({ stale: false, exists: false });
+
+      // Build fingerprint: max(updated_at) from object_types + link_types + total object count
+      const [otResult, ltResult, objCountResult, lastScaffoldResult] = await Promise.all([
+        supabaseAdmin.from('object_types').select('updated_at').eq('user_id', userId).neq('status', 'archived').order('updated_at', { ascending: false }).limit(1).single(),
+        supabaseAdmin.from('link_types').select('updated_at').eq('user_id', userId).eq('status', 'active').order('updated_at', { ascending: false }).limit(1).single(),
+        supabaseAdmin.from('objects').select('id', { count: 'exact', head: true }).eq('user_id', userId).neq('status', 'archived'),
+        supabaseAdmin.from('project_files').select('updated_at').eq('project_id', projectId).eq('user_id', userId).eq('auto_managed', true).eq('trash_status', 'active').order('updated_at', { ascending: false }).limit(1).single(),
+      ]);
+
+      const dataFingerprint = `${otResult.data?.updated_at || ''}|${ltResult.data?.updated_at || ''}|${objCountResult.count || 0}`;
+      const lastScaffoldAt = lastScaffoldResult.data?.updated_at || null;
+
+      // Check if any knowledge exists at all
+      const { count: knowledgeCount } = await supabaseAdmin.from('project_files').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('user_id', userId).eq('auto_managed', true).eq('trash_status', 'active');
+      const exists = (knowledgeCount || 0) > 0;
+
+      // Count actual object_types
+      const { count: otCount } = await supabaseAdmin.from('object_types').select('id', { count: 'exact', head: true }).eq('user_id', userId).neq('status', 'archived');
+
+      // Check ALL Overview snippets for content staleness
+      const { data: overviewSnippets } = await supabaseAdmin.from('project_files')
+        .select('id, metadata')
+        .eq('project_id', projectId).eq('user_id', userId)
+        .eq('auto_managed', true).eq('trash_status', 'active')
+        .eq('name', 'Twin Overview').eq('type', 'knowledge');
+      // Any overview snippet whose body doesn't match current type count → stale
+      let contentStale = false;
+      for (const snippet of (overviewSnippets || [])) {
+        const bodyText = ((snippet.metadata?.content || []) as any[]).map((s: any) => s.body || '').join(' ');
+        const m = bodyText.match(/(\d+)\s+entity\s+type/);
+        if (m && parseInt(m[1], 10) !== (otCount || 0)) { contentStale = true; break; }
+      }
+
+      // Stale if: no knowledge exists, OR data changed after last scaffold,
+      // OR the overview content doesn't match current type count
+      const latestDataChange = new Date(Math.max(
+        new Date(otResult.data?.updated_at || 0).getTime(),
+        new Date(ltResult.data?.updated_at || 0).getTime(),
+      ));
+      const scaffoldTime = lastScaffoldAt ? new Date(lastScaffoldAt).getTime() : 0;
+      const stale = !exists || latestDataChange.getTime() > scaffoldTime || contentStale;
+
+      if (stale) {
+        console.log(`[check-knowledge] Stale knowledge detected for ${userId.slice(0, 12)}… — triggering background scaffold (exists=${exists}, dataAt=${latestDataChange.toISOString()}, scaffoldAt=${lastScaffoldAt || 'never'})`);
+        // Fire scaffold in background — don't await
+        (async () => {
+          try {
+            const { scaffoldTwinKnowledge } = await import('@/lib/ai/twin-scaffolder');
+            const result = await scaffoldTwinKnowledge(userId, projectId, true);
+            console.log(`[check-knowledge] Background scaffold complete:`, result);
+            const { notifyPipelineScaffoldComplete } = await import('@/lib/ai/knowledge-sync-reactor');
+            await notifyPipelineScaffoldComplete(userId);
+          } catch (err) {
+            console.error('[check-knowledge] Background scaffold failed:', err);
+          }
+        })();
+      }
+
+      console.log(`[check-knowledge] stale=${stale} otCount=${otCount} contentStale=${contentStale} overviewCount=${(overviewSnippets || []).length}`);
+      return NextResponse.json({ stale, exists, fingerprint: dataFingerprint, projectId });
+    } catch {
+      return NextResponse.json({ stale: false, exists: false });
+    }
+  }
+
   try {
     // Fetch object types with counts
     const { data: objectTypes } = await supabaseAdmin

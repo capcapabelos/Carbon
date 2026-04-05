@@ -3,6 +3,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import styles from './twin.module.css';
 
 export type TwinLayoutType = 'force' | 'hierarchy' | 'grid' | 'horizontal' | 'vertical';
@@ -175,10 +176,7 @@ export default function TwinFloatingToolbar({
           Query
         </button>
         <button className={styles.floatingToolbarBtn} onClick={onToggleKnowledge}>
-          <svg className={styles.floatingToolbarBtnIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <path d="M3 4h6l1.5 1.5H16v11H3z" />
-            <path d="M6 9.5h6M6 12h4" />
-          </svg>
+          {renderIconByName('folder-open', 16, 'currentColor')}
           Knowledge
         </button>
       </div>

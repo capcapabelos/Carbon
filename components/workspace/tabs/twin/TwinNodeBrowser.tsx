@@ -7,7 +7,7 @@ import { InteractiveNvlWrapper } from '@neo4j-nvl/react';
 import type { default as NVLClass } from '@neo4j-nvl/base';
 import type { Node as NvlNode, Relationship as NvlRelationship, HitTargets } from '@neo4j-nvl/base';
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
-import { renderIconByName, BP, resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { renderIconByName, BP, resolveColor, createCamoHtmlOverlay } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { getDefaultLabelColor, getRelColor, type TwinGraphNode } from './hooks/useTwinGraph';
 
 /** Convert a BP icon name to an NVL-compatible SVG data URI. */
@@ -142,19 +142,25 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
 
-        const nodes: NvlNode[] = (d.nodes || []).map((n: any) => ({
-          id: n.nodeId,
-          caption: n.displayName || n.label,
-          color: resolveColor(n.properties?.color) || getDefaultLabelColor(n.label),
-          size: 30,
-          pinned: false,
-        }));
+        const nodes: NvlNode[] = (d.nodes || []).map((n: any) => {
+          const camoKey = n.properties?.colorPattern;
+          const camoHtml = camoKey ? createCamoHtmlOverlay(camoKey, n.displayName || n.label) : undefined;
+          return {
+            id: n.nodeId,
+            caption: n.displayName || n.label,
+            color: resolveColor(n.properties?.color) || getDefaultLabelColor(n.label),
+            size: 30,
+            pinned: false,
+            ...(camoHtml ? { html: camoHtml } : {}),
+          };
+        });
 
         const rels: NvlRelationship[] = (d.edges || []).map((e: any) => ({
           id: e.edgeId,
           from: e.sourceId,
           to: e.targetId,
-          color: getRelColor(e.relType),
+          caption: e.properties?.displayName || e.properties?.linkTypeName || e.properties?.name || e.relType,
+          color: 'rgba(160, 170, 185, 0.45)',
           width: 1,
         }));
 
@@ -260,11 +266,9 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
   const displayNodes = useMemo(() =>
     nvlNodes.map(n => {
       const isHighlighted = highlightedNodes.has(n.id);
-      if (!anySelected) return n;
-      // Selected nodes: keep original color/size, just add a subtle outline via activated state
+      if (!anySelected) return { ...n, activated: false };
       if (isHighlighted) return { ...n, activated: true };
-      // Non-selected: dim opacity slightly but keep size
-      return { ...n, color: '#3a3a42' };
+      return { ...n, color: '#3a3a42', activated: false };
     }),
   [nvlNodes, highlightedNodes, anySelected]);
 
@@ -306,12 +310,18 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
 
     if (objRecords.length === 0) return;
 
-    const color = resolveColor(node.properties?.color || getDefaultLabelColor('Object'));
-    const newNodes: NvlNode[] = objRecords.map((r: any) => ({
-      id: `obj:${r.id}`, caption: r.name || r.id, color, size: 18, pinned: false,
-    }));
+    const rawColor = node.properties?.color || getDefaultLabelColor('Object');
+    const color = resolveColor(rawColor);
+    const camoKey = node.properties?.colorPattern;
+    const newNodes: NvlNode[] = objRecords.map((r: any) => {
+      const camoHtml = camoKey ? createCamoHtmlOverlay(camoKey, r.name || r.id) : undefined;
+      return {
+        id: `obj:${r.id}`, caption: r.name || r.id, color, size: 30, pinned: false,
+        ...(camoHtml ? { html: camoHtml } : {}),
+      };
+    });
     const newRels: NvlRelationship[] = objRecords.map((r: any) => ({
-      id: `e:obj:${r.id}:INSTANCE_OF:${otId}`, from: `obj:${r.id}`, to: otId, color: getRelColor('INSTANCE_OF'), width: 0.5,
+      id: `e:obj:${r.id}:INSTANCE_OF:${otId}`, from: `obj:${r.id}`, to: otId, caption: 'instance of', color: 'rgba(160, 170, 185, 0.45)', width: 0.5,
     }));
 
     // Update dataMap with the same IDs used in NVL nodes
