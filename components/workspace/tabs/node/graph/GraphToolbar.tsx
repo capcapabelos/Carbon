@@ -22,6 +22,8 @@ interface Props {
   shifted?: boolean;
   onLineage?: () => void;
   lineageActive?: boolean;
+  onAnnotate?: () => void;
+  annotateActive?: boolean;
 }
 
 const LAYOUTS: { id: LayoutType; label: string; shortcut: string; icon: React.ReactNode }[] = [
@@ -59,7 +61,7 @@ const LAYOUTS: { id: LayoutType; label: string; shortcut: string; icon: React.Re
   },
 ];
 
-export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, hasSelection, onLayout, shifted, onLineage, lineageActive }: Props) {
+export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, hasSelection, onLayout, shifted, onLineage, lineageActive, onAnnotate, annotateActive }: Props) {
   const [showLayoutMenu, setShowLayoutMenu] = useState(false);
   const layoutRef = useRef<HTMLDivElement>(null);
 
@@ -183,12 +185,11 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
 
       {/* Annotate + Remove + Toggle Links */}
       <div className={styles.toolbarGroup}>
-        <button className={styles.toolbarBtn}>
-          <svg className={styles.toolbarBtnIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <button className={`${styles.toolbarBtn} ${annotateActive ? styles.toolbarBtnActive : ''}`} onClick={onAnnotate}>
+          <svg className={styles.toolbarBtnIcon} viewBox="0 0 18 18" fill="none" stroke={annotateActive ? '#2d72d2' : 'currentColor'} strokeWidth="1.5">
             <path d="M4 14l2-6L14 4l-4 8-6 2z" />
           </svg>
           Annotate
-          <svg className={styles.toolbarDropdownArrow} viewBox="0 0 10 10" fill="currentColor"><path d="M2 3.5l3 3 3-3" /></svg>
         </button>
         <button className={styles.toolbarBtn} onClick={onRemove} style={{ opacity: hasSelection ? 1 : 0.4 }}>
           <svg className={styles.toolbarBtnIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
