@@ -50,15 +50,68 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    // ── Full relation index: all dataset↔credential and dataset↔OT links for this user ──
+    // ── Global relation index: ALL relationships between ALL artifact types for this user ──
     if (scope === 'relation_index') {
-      const [dsRes, otdRes] = await Promise.all([
+      const [dsRes, otdRes, ltRes, pfRes] = await Promise.all([
+        // credential ↔ dataset
         supabaseAdmin.from('datasets').select('id, credential_id').eq('user_id', userId),
+        // dataset ↔ object_type
         supabaseAdmin.from('object_type_datasets').select('dataset_id, object_type_id'),
+        // object_type ↔ link_type
+        supabaseAdmin.from('link_types').select('id, source_type_id, target_type_id').eq('user_id', userId).neq('status', 'archived'),
+        // project_files: dataset/OT/link_type/training_run/trained_model/notebook references
+        supabaseAdmin.from('project_files').select('id, type, source_id, metadata, project_id')
+          .eq('user_id', userId)
+          .in('type', ['dataset', 'object_type', 'object', 'link_type', 'training_run', 'trained_model', 'notebook']),
       ]);
+
+      // Build universal edge list: [{ from: id, fromType, to: id, toType, relation }]
+      const edges: { from: string; fromType: string; to: string; toType: string; rel: string }[] = [];
+
+      // credential → dataset
+      for (const d of (dsRes.data || [])) {
+        if (d.credential_id) edges.push({ from: d.credential_id, fromType: 'credential', to: d.id, toType: 'dataset', rel: 'sources' });
+      }
+      // dataset → object_type
+      for (const l of (otdRes.data || [])) {
+        edges.push({ from: l.dataset_id, fromType: 'dataset', to: l.object_type_id, toType: 'object_type', rel: 'backs' });
+      }
+      // object_type → link_type (both source and target sides)
+      for (const lt of (ltRes.data || [])) {
+        if (lt.source_type_id) edges.push({ from: lt.source_type_id, fromType: 'object_type', to: lt.id, toType: 'link_type', rel: 'links_to' });
+        if (lt.target_type_id) edges.push({ from: lt.target_type_id, fromType: 'object_type', to: lt.id, toType: 'link_type', rel: 'links_to' });
+      }
+      // project_files: connect source_id to the file record
+      for (const pf of (pfRes.data || [])) {
+        if (!pf.source_id) continue;
+        if (pf.type === 'dataset') edges.push({ from: pf.source_id, fromType: 'dataset', to: pf.id, toType: 'file', rel: 'filed_as' });
+        else if (pf.type === 'object_type') edges.push({ from: pf.source_id, fromType: 'object_type', to: pf.id, toType: 'file', rel: 'filed_as' });
+        else if (pf.type === 'link_type') edges.push({ from: pf.source_id, fromType: 'link_type', to: pf.id, toType: 'file', rel: 'filed_as' });
+      }
+      // training_runs & trained_models in same project → connect to datasets in that project
+      const projectDatasets = new Map<string, string[]>(); // projectId → datasetFileIds
+      for (const pf of (pfRes.data || [])) {
+        if (pf.type === 'dataset' && pf.source_id && pf.project_id) {
+          if (!projectDatasets.has(pf.project_id)) projectDatasets.set(pf.project_id, []);
+          projectDatasets.get(pf.project_id)!.push(pf.source_id);
+        }
+      }
+      for (const pf of (pfRes.data || [])) {
+        if (pf.type === 'training_run' && pf.project_id) {
+          for (const dsId of (projectDatasets.get(pf.project_id) || [])) {
+            edges.push({ from: dsId, fromType: 'dataset', to: pf.id, toType: 'training_run', rel: 'feeds' });
+          }
+        }
+        if (pf.type === 'trained_model' && pf.metadata?.training_run_id) {
+          edges.push({ from: pf.metadata.training_run_id, fromType: 'training_run', to: pf.id, toType: 'trained_model', rel: 'produces' });
+        }
+      }
+
+      // Return as backward-compatible + new universal format
       return NextResponse.json({
         datasetCredentials: (dsRes.data || []).filter(d => d.credential_id).map(d => ({ datasetId: d.id, credentialId: d.credential_id })),
         datasetObjectTypes: (otdRes.data || []).map(l => ({ datasetId: l.dataset_id, objectTypeId: l.object_type_id })),
+        edges,
       });
     }
 

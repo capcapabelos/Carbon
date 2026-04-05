@@ -194,7 +194,8 @@
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail",
-      "c:\\storelyAI"
+      "c:\\storelyAI",
+      "\\tmp"
     ]
   }
 }

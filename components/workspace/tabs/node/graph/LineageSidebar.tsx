@@ -64,6 +64,7 @@ interface ProjectFileRecord {
   type: string;
   source_id: string;
   created_at: string;
+  metadata?: Record<string, any>;
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -115,6 +116,28 @@ const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   training_run: { bp: 'learning', color: '#8B5CF6' },
   trained_model: { bp: 'model', color: '#8B5CF6' },
 };
+
+/** Resolve provider/model name to a local SVG icon path. */
+function resolveModelIcon(provider?: string, baseModel?: string): string | null {
+  const p = (provider || '').toLowerCase();
+  const m = (baseModel || '').toLowerCase();
+  // Check model name first (more specific)
+  if (m.includes('llama') || m.includes('meta-llama')) return '/icons/llama.svg';
+  if (m.includes('mistral')) return '/icons/mistral.svg';
+  if (m.includes('deepseek')) return '/icons/deepseek.svg';
+  if (m.includes('qwen')) return '/icons/qwen.svg';
+  if (m.includes('gemma')) return '/icons/gemma.svg';
+  if (m.includes('gemini')) return '/icons/gemini.svg';
+  if (m.includes('gpt') || m.includes('openai')) return '/icons/openaidark.svg';
+  // Fall back to provider
+  if (p === 'openai') return '/icons/openaidark.svg';
+  if (p === 'google') return '/icons/gemini.svg';
+  if (p === 'meta') return '/icons/llama.svg';
+  if (p === 'mistral') return '/icons/mistral.svg';
+  if (p === 'deepseek') return '/icons/deepseek.svg';
+  if (p === 'together') return null; // generic — Together hosts many models, icon comes from base_model
+  return null;
+}
 
 function FileIcon({ type, size = 16 }: { type: string; size?: number }) {
   const cfg = FILE_TYPE_ICONS[type] || { bp: 'document', color: '#78909C' };
@@ -446,13 +469,19 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
                 {filteredItems.map(f => {
                   const cfg = FILE_TYPE_ICONS[f.type] || { bp: 'document', color: '#78909C' };
                   const pushable = PUSHABLE_FILE_TYPES.has(f.type);
+                  // Training runs / trained models with a provider use the model's icon
+                  const modelIcon = (f.type === 'training_run' || f.type === 'trained_model')
+                    ? resolveModelIcon(f.metadata?.provider, f.metadata?.base_model) : null;
                   return (
                     <button key={f.id} className={styles.lineageItemRow}
-                      onClick={pushable ? () => onSelectItem?.({ type: 'file', id: f.id, name: f.name, icon: cfg.bp, color: cfg.color, meta: { file_type: f.type, project_id: f.project_id, source_id: f.source_id } }) : undefined}
+                      onClick={pushable ? () => onSelectItem?.({ type: 'file', id: f.id, name: f.name, icon: modelIcon || cfg.bp, color: cfg.color, meta: { file_type: f.type, project_id: f.project_id, source_id: f.source_id, provider: f.metadata?.provider, base_model: f.metadata?.base_model, modelIcon } }) : undefined}
                       style={pushable ? undefined : { opacity: 0.4, cursor: 'default' }}
                     >
                       <div className={styles.lineageItemIcon} style={{ background: `${cfg.color}14` }}>
-                        <FileIcon type={f.type} size={16} />
+                        {modelIcon
+                          ? <img src={modelIcon} alt={f.metadata?.provider || 'model'} width={16} height={16} style={{ borderRadius: 3 }} />
+                          : <FileIcon type={f.type} size={16} />
+                        }
                       </div>
                       <div className={styles.lineageItemInfo}>
                         <div className={styles.lineageItemName}>{f.name}</div>
