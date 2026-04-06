@@ -7,6 +7,7 @@
 import React from 'react';
 import Image from 'next/image';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 interface OverviewStepProps {
   serviceName: string;
@@ -69,10 +70,7 @@ export default function OverviewStep({ serviceName, serviceLogo }: OverviewStepP
             <div className={styles.wizPipelineGroupItems}>
               <div className={styles.wizPipelineItem}>
                 <div className={styles.wizPipelineItemIcon}>
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                    <ellipse cx="12" cy="5" rx="9" ry="3" />
-                    <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-                  </svg>
+                  {renderIconByName('database', 24, 'currentColor')}
                 </div>
                 <span className={styles.wizPipelineItemLabel}>SOURCE</span>
               </div>
@@ -84,12 +82,7 @@ export default function OverviewStep({ serviceName, serviceLogo }: OverviewStepP
           {/* SYNC */}
           <div className={styles.wizPipelineItem}>
             <div className={styles.wizPipelineItemIcon}>
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M21.5 2v6h-6" />
-                <path d="M2.5 22v-6h6" />
-                <path d="M2.5 11.5a10 10 0 0 1 18.8-4.3" />
-                <path d="M21.5 12.5a10 10 0 0 1-18.8 4.3" />
-              </svg>
+              {renderIconByName('data-sync', 24, 'currentColor')}
             </div>
             <span className={styles.wizPipelineItemLabel}>SYNC</span>
           </div>

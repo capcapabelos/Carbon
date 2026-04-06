@@ -83,6 +83,58 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'userId required' }, { status: 400 });
   }
 
+  // ── Scope: file_path — build the breadcrumb /space/project/folder/.../file.name ──
+  // Walks project_files.parent_id from a fileId up to the root, then prepends
+  // the project name + space. Used by the dataset selection panel in the graph
+  // editor sidebar (and reusable for any other "show me where this lives" UI).
+  if (scope === 'file_path') {
+    const fileId = sp.get('fileId');
+    if (!fileId) return NextResponse.json({ error: 'fileId required' }, { status: 400 });
+
+    // Walk up parent_id, collecting names. Cap at 16 levels for safety.
+    // Also captures the leaf file's parent_id — used by deep-link navigation
+    // to open the folder containing the file in Project & Files.
+    const segments: string[] = [];
+    let currentId: string | null = fileId;
+    let projectId: string | null = null;
+    let parentFolderId: string | null = null;
+    let isFirstHop = true;
+    for (let depth = 0; depth < 16 && currentId; depth++) {
+      const result: { data: { id: string; name: string; parent_id: string | null; project_id: string | null } | null; error: any } = await supabaseAdmin
+        .from('project_files')
+        .select('id, name, parent_id, project_id')
+        .eq('id', currentId)
+        .eq('user_id', userId)
+        .single();
+      if (result.error || !result.data) break;
+      segments.unshift(result.data.name);
+      projectId = result.data.project_id || projectId;
+      if (isFirstHop) {
+        parentFolderId = result.data.parent_id || null;
+        isFirstHop = false;
+      }
+      currentId = result.data.parent_id || null;
+    }
+
+    let projectName: string | null = null;
+    let space: string | null = null;
+    if (projectId) {
+      const { data: proj } = await supabaseAdmin
+        .from('user_projects')
+        .select('name, space')
+        .eq('id', projectId)
+        .eq('user_id', userId)
+        .single();
+      projectName = proj?.name || null;
+      space = proj?.space || null;
+    }
+
+    const pathParts = [space, projectName, ...segments].filter((s): s is string => Boolean(s));
+    const path = pathParts.length > 0 ? `/${pathParts.join('/')}` : null;
+
+    return NextResponse.json({ path, space, projectName, segments, projectId, parentFolderId });
+  }
+
   // ── Scope: training_runs — all training runs across projects ──
   if (scope === 'training_runs') {
     const statusFilter = sp.get('status'); // queued | training | ready | failed
@@ -351,12 +403,17 @@ export async function GET(request: NextRequest) {
       break;
 
     default:
-      // Normal files view — filter by parent
+      // Normal files view — filter by parent.
+      // ?allFiles=true bypasses the parent filter and returns every active file
+      // in the project — used by deep-link breadcrumb resolution to walk the
+      // parent_id chain client-side without N round trips.
       filesQuery = filesQuery.eq('trash_status', 'active');
-      if (parentId) {
-        filesQuery = filesQuery.eq('parent_id', parentId);
-      } else {
-        filesQuery = filesQuery.is('parent_id', null);
+      if (sp.get('allFiles') !== 'true') {
+        if (parentId) {
+          filesQuery = filesQuery.eq('parent_id', parentId);
+        } else {
+          filesQuery = filesQuery.is('parent_id', null);
+        }
       }
       filesQuery = filesQuery
         .order('type', { ascending: true })  // folders first

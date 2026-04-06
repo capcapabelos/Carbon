@@ -32,6 +32,17 @@ function restoreIntNav(): IntNavState | null {
   return null;
 }
 
+/** Public deep-link helper: writes the IntegrationsTab session state so that
+ *  the next time the tab mounts it lands directly on the requested view.
+ *  Callers should call this BEFORE navigating to type:'integrations'. */
+export function prepareIntegrationsDeepLink(state: { activeView: string; integrationId?: string | null; credentialId?: string | null }) {
+  saveIntNav({
+    activeView: state.activeView,
+    integrationId: state.integrationId ?? null,
+    credentialId: state.credentialId ?? null,
+  });
+}
+
 export default function IntegrationsTab() {
   const saved = useRef(restoreIntNav());
 

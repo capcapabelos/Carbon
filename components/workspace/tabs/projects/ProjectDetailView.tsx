@@ -279,8 +279,9 @@ export default function ProjectDetailView({
         const visited = new Set<string>();
         let currentId: string | null = initialFolderId;
 
-        // Fetch all files in the project to build the lookup map in one call
-        const resp = await fetch(`/api/projects?userId=${userId}&projectId=${project.id}`);
+        // Fetch all files in the project (allFiles=true bypasses the parent_id
+        // filter so the lookup map covers nested folders, not just the root).
+        const resp = await fetch(`/api/projects?userId=${userId}&projectId=${project.id}&allFiles=true`);
         if (!resp.ok) { setFolderStack([{ id: initialFolderId, name: 'Folder' }]); return; }
         const data = await resp.json();
         const allFiles: Record<string, { id: string; name: string; parent_id: string | null }> = {};

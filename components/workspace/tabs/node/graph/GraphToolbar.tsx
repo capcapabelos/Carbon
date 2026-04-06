@@ -33,6 +33,9 @@ interface Props {
   annotateActive?: boolean;
   onFlow?: () => void;
   flowActive?: boolean;
+  /** Sidebar collapsed state — controls toggle icon direction */
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
 }
 
 const LAYOUTS: { id: LayoutType; label: string; shortcut: string; icon: string }[] = [
@@ -43,7 +46,7 @@ const LAYOUTS: { id: LayoutType; label: string; shortcut: string; icon: string }
   { id: 'horizontal',         label: 'Horizontal',         shortcut: 'H', icon: 'flow-linear' },
 ];
 
-export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, hasSelection, selectedCount = 0, onLayout, shifted, onLineage, lineageActive, onAnnotate, annotateActive, onFlow, flowActive }: Props) {
+export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, hasSelection, selectedCount = 0, onLayout, shifted, onLineage, lineageActive, onAnnotate, annotateActive, onFlow, flowActive, sidebarCollapsed, onToggleSidebar }: Props) {
   const [showLayoutMenu, setShowLayoutMenu] = useState(false);
   const layoutRef = useRef<HTMLDivElement>(null);
   const layoutEnabled = selectedCount >= LAYOUT_MIN_SELECTION;
@@ -58,7 +61,22 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
     return () => document.removeEventListener('mousedown', h);
   }, [showLayoutMenu]);
 
-  return (
+  return (<>
+    {/* Sidebar toggle — floats on the left, separate from the main toolbar */}
+    {onToggleSidebar && (
+      <div className={styles.toolbarSidebarToggle}>
+        <button
+          className={styles.toolbarBtn}
+          onClick={onToggleSidebar}
+          title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          <span className={styles.toolbarBtnChip}>
+            {renderIconByName(sidebarCollapsed ? 'double-chevron-right' : 'double-chevron-left', 17, 'currentColor')}
+          </span>
+        </button>
+      </div>
+    )}
+
     <div className={`${styles.toolbar} ${shifted ? styles.toolbarShifted : ''}`}>
       {/* Add objects */}
       <div className={styles.toolbarGroup}>
@@ -164,11 +182,11 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
 
       {/* Annotate + Remove + Toggle Links */}
       <div className={styles.toolbarGroup}>
-        <button className={`${styles.toolbarBtn} ${annotateActive ? styles.toolbarBtnActive : ''}`} onClick={onAnnotate} title="Annotate">
+        <button className={`${styles.toolbarBtn} ${annotateActive ? styles.toolbarBtnActive : ''}`} onClick={onAnnotate} title="Compose">
           <span className={styles.toolbarBtnChip}>
             {renderIconByName('annotation', 17, annotateActive ? '#2d72d2' : 'currentColor')}
           </span>
-          <span className={styles.toolbarBtnLabel}>Annotate</span>
+          <span className={styles.toolbarBtnLabel}>Compose</span>
         </button>
         <button className={styles.toolbarBtn} onClick={onRemove} style={{ opacity: hasSelection ? 1 : 0.4 }} title="Remove">
           <span className={styles.toolbarBtnChip}>
@@ -214,5 +232,5 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
         <span className={styles.toolbarBtnLabel}>Lineage</span>
       </button>
     </div>
-  );
+  </>);
 }

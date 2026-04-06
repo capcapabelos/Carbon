@@ -67,6 +67,8 @@ import ColorGroupEditor from './ColorGroupEditor';
 import type { ColorGroup } from './ColorGroupEditor';
 import LineageSidebar from './LineageSidebar';
 import type { LineageItemSelection } from './LineageSidebar';
+import GraphSidebar from './GraphSidebar';
+import type { SidebarTab } from './GraphSidebar';
 
 // ─────────────────────────────────────────────────────────────────
 // TYPES
@@ -104,7 +106,7 @@ export interface GraphEdge {
 }
 
 // Lineage types
-interface LineageNode {
+export interface LineageNode {
   id: string;
   type: 'credential' | 'dataset' | 'sync' | 'mapping' | 'object_type' | 'link_type'
     | 'file' | 'graph' | 'page' | 'workflow' | 'dashboard' | 'notebook'
@@ -116,7 +118,7 @@ interface LineageNode {
   y?: number;
 }
 
-interface LineageEdge {
+export interface LineageEdge {
   id: string;
   sourceId: string;  // upstream (parent)
   targetId: string;  // downstream (child)
@@ -183,19 +185,11 @@ interface Props {
   fileId?: string | null;
 }
 
-type SidebarTab = 'layers' | 'selection' | 'search' | 'histogram' | 'info';
 type RightTab = 'model_config' | 'simulation' | 'search_around';
-type SelectionDetailTab = 'properties' | 'series' | 'events';
 
 interface ContextMenu { x: number; y: number; nodeId: string; }
 interface DragState { nodeId: string; startX: number; startY: number; nodeStartX: number; nodeStartY: number; }
 interface PanState { startX: number; startY: number; offsetStartX: number; offsetStartY: number; }
-
-const HIDDEN_KEYS = new Set([
-  'id', 'object_type_id', 'user_id', 'status', 'confidence',
-  'created_at', 'updated_at', 'extraction_id', 'primary_key',
-  'source_dataset_ids', 'created_by',
-]);
 
 function deduplicateEdges(edges: GraphEdge[]): GraphEdge[] {
   const seen = new Set<string>();
@@ -489,7 +483,7 @@ function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart, o
 // ─────────────────────────────────────────────────────────────────
 
 // Artifact type label colors (used for the small type pill only)
-const LINEAGE_TYPE_ACCENT: Record<string, string> = {
+export const LINEAGE_TYPE_ACCENT: Record<string, string> = {
   credential: '#8b5cf6', sync: '#ec4899', dataset: '#2D8659',
   mapping: '#c2410c', link_type: '#64748b', object_type: '#2d72d2',
   file: '#78909C', graph: '#CF3F38', page: '#FBBF24', workflow: '#F59E0B',
@@ -497,7 +491,7 @@ const LINEAGE_TYPE_ACCENT: Record<string, string> = {
 };
 
 // Default appearance: white/neutral cards waiting to be painted
-const LINEAGE_COLORS: Record<string, { bg: string; border: string; text: string; icon: string }> = {
+export const LINEAGE_COLORS: Record<string, { bg: string; border: string; text: string; icon: string }> = {
   credential: { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8b5cf6', icon: 'database' },
   sync:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#ec4899', icon: 'refresh' },
   dataset:    { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2D8659', icon: 'th' },
@@ -797,80 +791,7 @@ function LineageEdgeElement({ edge, sourceNode, targetNode, isGraphNode, dimmed,
 
 
 // NodeContextMenu — extracted to ./NodeContextMenu.tsx
-
-// ─────────────────────────────────────────────────────────────────
-// SELECTION PANEL
-// ─────────────────────────────────────────────────────────────────
-
-function SelectionPanel({ node, onDismiss, onMaterialize }: { node: GraphNode; onDismiss?: () => void; onMaterialize?: () => void }) {
-  const [detailTab, setDetailTab] = useState<SelectionDetailTab>('properties');
-  const [filter, setFilter] = useState('');
-
-  if (node.isPending) {
-    return (<>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 12px 8px' }}>
-        <div style={{ width: 36, height: 36, borderRadius: 8, background: '#fef3c7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, border: '1.5px dashed #d97706' }}><span style={{ fontSize: 18, color: '#d97706', fontWeight: 700 }}>?</span></div>
-        <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600, color: '#92400e', fontStyle: 'italic' }}>{node.label}</div><div style={{ fontSize: 10.5, color: '#d97706' }}>Pending · {node.objectTypeName || 'Unknown type'}</div></div>
-      </div>
-      <div style={{ padding: '8px 12px', margin: '4px 12px', borderRadius: 8, background: '#fffbeb', border: '1px solid #fde68a' }}><div style={{ fontSize: 11, fontWeight: 600, color: '#92400e', marginBottom: 4 }}>⏳ Pending Link Target</div><div style={{ fontSize: 11, color: '#a16207', lineHeight: 1.5 }}>This entity was detected by AI during extraction but hasn&apos;t been materialized as a real object yet.</div></div>
-      <div style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-        <button onClick={onDismiss} style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid #fca5a5', background: '#fef2f2', color: '#dc2626', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>Dismiss pending link</button>
-        <button onClick={onMaterialize} style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid #2d72d2', background: 'rgba(45,114,210,0.06)', color: '#2d72d2', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="8" cy="8" r="6" /><path d="M8 5.5v5M5.5 8h5" /></svg>Materialize as object</button>
-      </div>
-    </>);
-  }
-
-  const [clusterTip, setClusterTip] = useState(false);
-  const clusterIconRef = useRef<HTMLSpanElement>(null);
-
-  if (node.isCluster) {
-    const objs = node.clusterObjects || [];
-    return (<>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 12px 8px' }}>
-        <div style={{ width: 36, height: 36, borderRadius: 8, background: `${resolveColor(node.color)}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName(node.icon || 'cube', 20, node.color)}</div>
-        <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)' }}>{node.objectTypeName}</div><div style={{ fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>{node.objectCount ?? objs.length} objects</div></div>
-        <span ref={clusterIconRef} style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }} onMouseEnter={() => setClusterTip(true)} onMouseLeave={() => setClusterTip(false)}>
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="9.5" fill="#4b83f0" /><text x="10" y="14.5" textAnchor="middle" fontSize="13" fontWeight="700" fontFamily="serif" fill="#ffffff">i</text></svg>
-        </span>
-        {clusterTip && clusterIconRef.current && createPortal(
-          (() => { const r = clusterIconRef.current!.getBoundingClientRect(); return (
-            <div style={{ position: 'fixed', left: r.left + r.width / 2, top: r.bottom + 8, transform: 'translateX(-50%)', width: 280, padding: '7px 14px', borderRadius: 6, background: '#1b1f23', color: '#e6edf3', fontSize: 11.5, fontWeight: 500, lineHeight: 1.5, pointerEvents: 'none', zIndex: 10001, boxShadow: '0 4px 16px rgba(0,0,0,0.3)', whiteSpace: 'normal' }}>
-              Object Type Cluster — represents all &quot;{node.objectTypeName}&quot; objects. Expand to see them individually.
-              <div style={{ position: 'absolute', top: -5, left: '50%', transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '5px solid transparent', borderRight: '5px solid transparent', borderBottom: '5px solid #1b1f23' }} />
-            </div>
-          ); })(),
-          document.body
-        )}
-      </div>
-      <div style={{ flex: 1, overflowY: 'auto', padding: '8px 12px' }}>
-        <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ws-text-tertiary, #8b949e)', marginBottom: 6 }}>Objects ({objs.length})</div>
-        {objs.slice(0, 50).map(o => (
-          <div key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
-            <div style={{ width: 6, height: 6, borderRadius: 2, background: resolveColor(node.color), flexShrink: 0 }} />
-            <span style={{ color: 'var(--ws-text, #1d1d1f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{o.name || o.primary_key}</span>
-          </div>
-        ))}
-      </div>
-    </>);
-  }
-
-  const props = Object.entries(node.properties || {}).filter(([k]) => !HIDDEN_KEYS.has(k.toLowerCase().replace(/ /g, '_'))).sort(([a], [b]) => a.localeCompare(b));
-  const filtered = filter ? props.filter(([k, v]) => k.toLowerCase().includes(filter.toLowerCase()) || String(v).toLowerCase().includes(filter.toLowerCase())) : props;
-
-  return (<>
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 12px 8px' }}>
-      <div style={{ width: 36, height: 36, borderRadius: 8, background: `${resolveColor(node.color)}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName(node.icon || 'cube', 20, node.color)}</div>
-      <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)' }}>{node.label}</div><div style={{ fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>&quot;{node.objectTypeName}&quot;</div></div>
-    </div>
-    <div style={{ display: 'flex', gap: 0, padding: '0 12px', borderBottom: '1px solid var(--ws-border, #e5e7eb)' }}>
-      {(['properties', 'series', 'events'] as SelectionDetailTab[]).map(tab => (<button key={tab} onClick={() => setDetailTab(tab)} style={{ padding: '6px 10px', fontSize: 12, fontWeight: detailTab === tab ? 600 : 400, color: detailTab === tab ? '#2d72d2' : 'var(--ws-text-tertiary, #8b949e)', borderTop: 'none', borderLeft: 'none', borderRight: 'none', borderBottomWidth: 2, borderBottomStyle: 'solid', borderBottomColor: detailTab === tab ? '#2d72d2' : 'transparent', background: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>{tab.charAt(0).toUpperCase() + tab.slice(1)}{tab === 'events' && <span style={{ fontSize: 10, marginLeft: 4, color: 'var(--ws-text-tertiary, #8b949e)' }}>0</span>}</button>))}
-    </div>
-    <div style={{ padding: '8px 12px' }}><input placeholder="Filter…" value={filter} onChange={e => setFilter(e.target.value)} style={{ width: '100%', padding: '6px 10px', borderRadius: 6, border: '1px solid var(--ws-border, #e5e7eb)', fontSize: 12, fontFamily: 'inherit', outline: 'none', background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text, #1d1d1f)', boxSizing: 'border-box' }} /></div>
-    {detailTab === 'properties' && (<div style={{ flex: 1, overflowY: 'auto', padding: '0 12px' }}>{filtered.map(([key, val]) => (<div key={key} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}><span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, maxWidth: '45%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}</span><span style={{ color: val != null && val !== '' ? 'var(--ws-text-secondary, #57606a)' : 'var(--ws-text-quaternary, #c9d1d9)', fontStyle: val != null && val !== '' ? 'normal' : 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'right' }}>{val != null && val !== '' ? String(val) : 'No value'}</span></div>))}</div>)}
-    {detailTab === 'series' && <div style={{ padding: '30px 12px', textAlign: 'center', fontSize: 12, color: 'var(--ws-text-quaternary, #c9d1d9)' }}>No series data</div>}
-    {detailTab === 'events' && <div style={{ padding: '30px 12px', textAlign: 'center', fontSize: 12, color: 'var(--ws-text-quaternary, #c9d1d9)' }}>No events</div>}
-  </>);
-}
+// SelectionPanel + sidebar — extracted to ./GraphSidebar.tsx
 
 // ─────────────────────────────────────────────────────────────────
 // GRAPH EDITOR — Main (v8)
@@ -879,7 +800,7 @@ function SelectionPanel({ node, onDismiss, onMaterialize }: { node: GraphNode; o
 export default function GraphEditor({ graph, userId, onBack, onSave, onMaterialize, linkBuilderMode, linkBuilderSourceNode }: Props) {
   const [graphName, setGraphName] = useState(graph.name);
   const [isEditingName, setIsEditingName] = useState(false);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('layers');
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [lineageSidebarOpen, setLineageSidebarOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab | null>(null);
@@ -2284,6 +2205,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   const realEdges = linksVisible ? edges.filter(e => !e.isPending) : [];
   const pendingEdges = linksVisible ? edges.filter(e => e.isPending) : [];
   const getPendingEdgeForNode = (nodeId: string) => pendingEdges.find(e => e.sourceNodeId === nodeId || e.targetNodeId === nodeId);
+  const selectedLineageNode = selectedLineageId ? lineageNodes.find(n => n.id === selectedLineageId) || null : null;
 
   return (
     <div className={styles.container}>
@@ -2309,28 +2231,34 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
       </div>
 
       <div className={styles.body}>
-        <div className={`${styles.sidebar} ${sidebarCollapsed ? styles.sidebarCollapsed : ''}`}>
-          <div className={styles.sidebarTabs}>
-            {(['layers', 'selection', 'search', 'histogram', 'info'] as SidebarTab[]).map(tab => (<button key={tab} className={`${styles.sidebarTab} ${sidebarTab === tab ? styles.sidebarTabActive : ''}`} onClick={() => setSidebarTab(tab)}>{tab.charAt(0).toUpperCase() + tab.slice(1)}</button>))}
-            <button className={styles.sidebarCollapseBtn} onClick={() => setSidebarCollapsed(true)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M10 4l-4 4 4 4" /></svg></button>
-          </div>
-          <div className={styles.sidebarBody}>
-            {sidebarTab === 'selection' && selectedNode ? (<SelectionPanel node={selectedNode} onDismiss={selectedNode.isPending ? () => { const pe = getPendingEdgeForNode(selectedNode.id); if (pe?.pendingLinkId) dismissPendingLink(pe.pendingLinkId, selectedNode.id); } : undefined} onMaterialize={selectedNode.isPending ? () => doMaterialize(selectedNode) : undefined} />
-            ) : sidebarTab === 'selection' ? (<div style={{ padding: '16px 4px', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)', lineHeight: 1.5 }}>To see object details or styling controls, select objects on the graph</div>) : (<>
-              <button className={styles.sidebarAddBtn} onClick={() => setShowAddModal(true)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="6" /><path d="M8 5.5v5M5.5 8h5" /></svg>Add object</button>
-              {primaryNodes.length > 0 && (<div className={styles.sidebarSection}><div className={styles.sidebarSectionTitle}>Nodes ({primaryNodes.length})</div>{primaryNodes.slice(0, 30).map(n => (<div key={n.id} onClick={() => { setSelectedNodeId(n.id); setSidebarTab('selection'); }} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 2px', cursor: 'pointer', borderRadius: 4, fontSize: 11.5, background: selectedNodeId === n.id ? 'var(--ws-bg-active, #f0f7ff)' : 'transparent' }} onMouseEnter={e => { if (selectedNodeId !== n.id) e.currentTarget.style.background = 'var(--ws-bg-hover, #f8f9fa)'; }} onMouseLeave={e => { if (selectedNodeId !== n.id) e.currentTarget.style.background = 'transparent'; }}><div style={{ width: 16, height: 16, borderRadius: 3, background: `${n.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName(n.icon || 'cube', 10, n.color)}</div><span style={{ color: 'var(--ws-text, #1d1d1f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.label}</span></div>))}</div>)}
-              {realEdges.length > 0 && (<div className={styles.sidebarSection}><div className={styles.sidebarSectionTitle}>Links ({realEdges.length})</div>{realEdges.slice(0, 10).map(e => { const src = nodeMap.get(e.sourceNodeId); const tgt = nodeMap.get(e.targetNodeId); return (<div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 2px', fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)' }}><span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500 }}>{(src?.label || '?').substring(0, 8)}</span><span>→</span><span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500 }}>{(tgt?.label || '?').substring(0, 8)}</span>{e.linkTypeName && <span style={{ fontSize: 9, background: 'var(--ws-bg-hover, #f3f4f6)', padding: '1px 4px', borderRadius: 3 }}>{e.linkTypeName}</span>}</div>); })}</div>)}
-              {pendingEdges.length > 0 && (<div className={styles.sidebarSection}><div className={styles.sidebarSectionTitle} style={{ color: '#d97706' }}>⏳ Pending ({pendingEdges.length})</div>{pendingEdges.slice(0, 15).map(pe => { const src = nodeMap.get(pe.sourceNodeId); const tgt = nodeMap.get(pe.targetNodeId); const ghostNode = src?.isPending ? src : tgt?.isPending ? tgt : null; return (<div key={pe.id} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 2px', fontSize: 10.5 }}><span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500 }}>{(src?.label || '?').substring(0, 6)}</span><span style={{ color: '#d97706' }}>⇢</span><span style={{ color: '#92400e', fontStyle: 'italic', fontWeight: 500 }}>{(tgt?.label || '?').substring(0, 6)}</span><button onClick={() => { if (pe.pendingLinkId && ghostNode) dismissPendingLink(pe.pendingLinkId, ghostNode.id); }} style={{ marginLeft: 'auto', width: 16, height: 16, borderRadius: 3, border: '1px solid #fca5a5', background: '#fef2f2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0, flexShrink: 0 }} title="Dismiss"><svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="#dc2626" strokeWidth="1.5"><path d="M1 1l6 6M7 1l-6 6" /></svg></button></div>); })}</div>)}
-              <div className={styles.sidebarSection}><div className={styles.sidebarSectionTitle}>Saved styles</div><select className={styles.sidebarStyleSelect}><option>Default styling</option></select></div>
-            </>)}
-          </div>
-        </div>
+        <GraphSidebar
+          collapsed={sidebarCollapsed}
+          tab={sidebarTab}
+          onTabChange={setSidebarTab}
+          selectedNode={selectedNode}
+          selectedNodeId={selectedNodeId}
+          onSelectNode={(id) => { setSelectedNodeId(id); setSidebarTab('selection'); }}
+          primaryNodes={primaryNodes}
+          realEdges={realEdges}
+          pendingEdges={pendingEdges}
+          nodeMap={nodeMap}
+          onAddObject={() => setShowAddModal(true)}
+          getPendingEdgeForNode={getPendingEdgeForNode}
+          dismissPendingLink={dismissPendingLink}
+          doMaterialize={doMaterialize}
+          userId={userId}
+          lineageNodes={lineageNodes}
+          lineageEdges={lineageEdges}
+          selectedLineageId={selectedLineageId}
+          selectedLineageNode={selectedLineageNode}
+          onSelectArtifact={(id) => { setSelectedLineageId(id); setSidebarTab('selection'); }}
+        />
 
         {sidebarCollapsed && (<button onClick={() => setSidebarCollapsed(false)} style={{ position: 'absolute', left: 4, top: '50%', transform: 'translateY(-50%)', zIndex: 12, width: 20, height: 40, borderRadius: '0 6px 6px 0', border: '1px solid var(--ws-border, #e5e7eb)', borderLeft: 'none', background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg></button>)}
 
         <div ref={canvasRef} className={styles.canvas} onContextMenu={ann.canvasHandlers.onContextMenu || (e => { if (!(e.target as HTMLElement).closest('g')) { e.preventDefault(); setContextMenu(null); setArtifactContextMenu(null); } })} onMouseMove={pendingPlacement ? handlePlacementMouseMove : ann.canvasHandlers.onMouseMove} onMouseDown={ann.canvasHandlers.onMouseDown} onClick={pendingPlacement ? handlePlacementClick : ann.canvasHandlers.onClick} style={(pendingPlacement || ann.active) ? { cursor: ann.canvasHandlers.cursor || 'crosshair' } : undefined}>
           {/* Selection bridge: prefer the auto-selection set from artifact expansion (multi); fall back to single-select. */}
-          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} selectedCount={expandSelectionIds?.size ?? (selectedNodeId ? 1 : 0)} onLayout={handleLayout} shifted={isAnyLineageActive} onLineage={() => setLineageSidebarOpen(p => !p)} lineageActive={lineageSidebarOpen} onAnnotate={ann.toggle} annotateActive={ann.pickerOpen || ann.active} onFlow={toggleFlow} flowActive={flowActive} />
+          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} selectedCount={expandSelectionIds?.size ?? (selectedNodeId ? 1 : 0)} onLayout={handleLayout} shifted={isAnyLineageActive} onLineage={() => setLineageSidebarOpen(p => !p)} lineageActive={lineageSidebarOpen} onAnnotate={ann.toggle} annotateActive={ann.pickerOpen || ann.active} onFlow={toggleFlow} flowActive={flowActive} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={() => setSidebarCollapsed(p => !p)} />
           {isLoadingLinks && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Discovering links…</div>)}
           {loadingLineage && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Loading data lineage…</div>)}
           {isEmpty && !pendingPlacement && !ann.active ? (<div className={styles.canvasEmpty}>This graph is empty,<button className={styles.canvasEmptyLink} onClick={() => setShowAddModal(true)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><circle cx="8" cy="8" r="6" /><path d="M8 5.5v5M5.5 8h5" /></svg>add objects</button>to get started.</div>) : (

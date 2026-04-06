@@ -358,6 +358,14 @@
   transform: translateX(calc(-50% - 80px));
 }
 
+/* Floating sidebar toggle — sits at the left edge, separate from the centered toolbar */
+.toolbarSidebarToggle {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 15;
+}
+
 .toolbarGroup {
   display: flex;
   align-items: flex-start;

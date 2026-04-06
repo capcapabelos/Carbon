@@ -475,7 +475,9 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
                   return (
                     <button key={f.id} className={styles.lineageItemRow}
                       onClick={pushable ? () => onSelectItem?.({ type: 'file', id: f.id, name: f.name, icon: modelIcon || cfg.bp, color: cfg.color, meta: { file_type: f.type, project_id: f.project_id, source_id: f.source_id, provider: f.metadata?.provider, base_model: f.metadata?.base_model, modelIcon } }) : undefined}
-                      style={pushable ? undefined : { opacity: 0.4, cursor: 'default' }}
+                      style={pushable ? undefined : { opacity: 0.55, cursor: 'not-allowed' }}
+                      title={pushable ? undefined : 'Not yet supported as a lineage artifact'}
+                      aria-disabled={!pushable}
                     >
                       <div className={styles.lineageItemIcon} style={{ background: `${cfg.color}14` }}>
                         {modelIcon
@@ -487,6 +489,11 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
                         <div className={styles.lineageItemName}>{f.name}</div>
                         <div className={styles.lineageItemMeta}>{f.type.replace(/_/g, ' ')}</div>
                       </div>
+                      {!pushable && (
+                        <span style={{ flexShrink: 0, fontSize: 9, fontWeight: 700, padding: '2px 6px', borderRadius: 3, background: 'var(--ws-bg-hover, #f3f4f6)', color: 'var(--ws-text-tertiary, #8b949e)', letterSpacing: 0.4, textTransform: 'uppercase' }}>
+                          Soon
+                        </span>
+                      )}
                     </button>
                   );
                 })}
