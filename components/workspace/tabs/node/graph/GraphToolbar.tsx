@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/node/graph/GraphToolbar.tsx — v2.1
-// Floating toolbar with Layout dropdown + Hide/Show links toggle
+// Floating toolbar with Layout dropdown + Hide/Show links toggle.
 // Dark mode: all inline styles use var(--ws-*) tokens
 // ═══════════════════════════════════════════════════════════════════
 'use client';
