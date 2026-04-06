@@ -342,13 +342,13 @@
   left: 50%;
   transform: translateX(-50%);
   display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 4px 6px;
-  border-radius: 10px;
-  background: var(--ws-bg-elevated, #fff);
-  border: 1px solid var(--ws-border, #e5e7eb);
-  box-shadow: 0 2px 12px var(--ws-shadow, rgba(0, 0, 0, 0.06));
+  align-items: flex-start;
+  gap: 6px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
   z-index: 15;
   transition: transform 0.25s ease;
 }
@@ -360,78 +360,130 @@
 
 .toolbarGroup {
   display: flex;
-  align-items: center;
-  gap: 1px;
+  align-items: flex-start;
+  gap: 6px;
 }
 
 .toolbarDivider {
-  width: 1px;
-  height: 24px;
-  background: var(--ws-border, #e5e7eb);
-  margin: 0 6px;
+  display: none;
 }
 
 .toolbarBtn {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 5px;
-  padding: 6px 10px;
-  border-radius: 6px;
+  justify-content: flex-start;
+  gap: 4px;
+  width: 46px;
+  padding: 0;
+  border-radius: 0;
   border: none;
   background: transparent;
+  box-shadow: none;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 9.5px;
   font-weight: 500;
   color: var(--ws-text-secondary, #57606a);
   font-family: inherit;
   white-space: nowrap;
-  transition: background 0.1s, color 0.1s;
+  transition: color 0.12s;
 }
 
 .toolbarBtn:hover {
-  background: var(--ws-bg-hover, #f3f4f6);
   color: var(--ws-text, #1d1d1f);
 }
 
+.toolbarBtn:hover .toolbarBtnChip {
+  background: var(--ws-bg-hover, #dbe2ec);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.toolbarBtn:active .toolbarBtnChip {
+  transform: scale(0.94);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.1);
+}
+
+.toolbarBtnChip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--ws-border, #d4dbe5);
+  background: var(--ws-bg-subtle, #e6ebf2);
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  transition: background 0.12s, transform 0.08s, box-shadow 0.12s, border-color 0.12s;
+}
+
+.toolbarBtnActive .toolbarBtnChip {
+  background: var(--ws-bg-active, #e1ebfb);
+  border-color: rgba(45, 114, 210, 0.35);
+}
+
 .toolbarBtnActive {
-  background: var(--ws-bg-active, #e8f0fe);
   color: #2d72d2;
 }
 
 .toolbarBtnIcon {
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
   flex-shrink: 0;
 }
 
-.toolbarDropdownArrow {
-  width: 10px;
-  height: 10px;
-  color: var(--ws-text-tertiary, #8b949e);
+.toolbarBtnLabel {
+  font-size: 9.5px;
+  line-height: 1;
+  letter-spacing: 0.1px;
 }
 
+/* Dropdown arrow no longer rendered visually in icon-only style */
+.toolbarDropdownArrow {
+  display: none;
+}
+
+/* Legacy square button — Lineage. Now uses same chip + label-below structure */
 .toolbarBtnSquare {
-  width: 34px;
-  height: 34px;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  border: 1px solid var(--ws-border, #e5e7eb);
-  background: var(--ws-bg-elevated, #fff);
+  justify-content: flex-start;
+  gap: 4px;
+  width: 46px;
+  padding: 0;
+  border-radius: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
   cursor: pointer;
   color: var(--ws-text-secondary, #57606a);
+  font-size: 9.5px;
+  font-weight: 500;
+  font-family: inherit;
+  transition: color 0.12s;
 }
 
 .toolbarBtnSquare:hover {
-  border-color: #2d72d2;
-  color: #2d72d2;
+  color: var(--ws-text, #1d1d1f);
+}
+
+.toolbarBtnSquare:hover .toolbarBtnChip {
+  background: var(--ws-bg-hover, #dbe2ec);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.toolbarBtnSquare:active .toolbarBtnChip {
+  transform: scale(0.94);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.1);
 }
 
 .toolbarBtnSquareActive {
-  border-color: #2d72d2;
-  background: rgba(45, 114, 210, 0.08);
   color: #2d72d2;
+}
+
+.toolbarBtnSquareActive .toolbarBtnChip {
+  background: var(--ws-bg-active, #e1ebfb);
+  border-color: rgba(45, 114, 210, 0.35);
 }
 
 /* ── Right sidebar tabs (vertical) ── */

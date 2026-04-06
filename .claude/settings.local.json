@@ -192,7 +192,12 @@
       "Bash(ffmpeg -i \"C:/Users/PC/Videos/video.mkv\" -vf \"fps=1,scale=1280:-1\" -frames:v 8 \"C:/Users/PC/Videos/frame_%02d.png\" -y)",
       "Bash(ffmpeg -i \"C:/Users/PC/Videos/video2.mkv\" -vf \"fps=2,scale=1280:-1\" -frames:v 12 \"C:/Users/PC/Videos/v2_frame_%02d.png\" -y)",
       "Bash(node -e \"const dagre = require\\('@dagrejs/dagre'\\); const g = new dagre.graphlib.Graph\\(\\); g.setGraph\\({}\\); g.setNode\\('a', {width:50, height:50}\\); g.setNode\\('b', {width:50, height:50}\\); g.setEdge\\('a','b'\\); dagre.layout\\(g\\); console.log\\(g.node\\('a'\\), g.node\\('b'\\)\\);\")",
-      "Bash(node -e \"const dagre = require\\('@dagrejs/dagre'\\); const g = new dagre.graphlib.Graph\\(\\); g.setGraph\\({}\\); g.setDefaultEdgeLabel\\(\\(\\) => \\({}\\)\\); g.setNode\\('a', {width:50, height:50}\\); g.setNode\\('b', {width:50, height:50}\\); g.setEdge\\('a','b'\\); dagre.layout\\(g\\); console.log\\(g.node\\('a'\\), g.node\\('b'\\)\\);\")"
+      "Bash(node -e \"const dagre = require\\('@dagrejs/dagre'\\); const g = new dagre.graphlib.Graph\\(\\); g.setGraph\\({}\\); g.setDefaultEdgeLabel\\(\\(\\) => \\({}\\)\\); g.setNode\\('a', {width:50, height:50}\\); g.setNode\\('b', {width:50, height:50}\\); g.setEdge\\('a','b'\\); dagre.layout\\(g\\); console.log\\(g.node\\('a'\\), g.node\\('b'\\)\\);\")",
+      "Bash(ffmpeg -version)",
+      "Bash(ffprobe -v error -show_entries format=duration \"C:/Users/PC/Videos/video 3.mkv\")",
+      "Bash(ffmpeg -y -i \"C:/Users/PC/Videos/video 3.mkv\" -vf \"fps=1/2,scale=900:-1\" -q:v 4 \"C:/storelyAI/.tmp/v3frames/f%02d.jpg\")",
+      "Bash(ffprobe -v error -show_entries format=duration \"C:/Users/PC/Videos/video 4.mkv\")",
+      "Bash(ffmpeg -y -i \"C:/Users/PC/Videos/video 4.mkv\" -vf \"fps=1,scale=900:-1\" -q:v 4 \"C:/storelyAI/.tmp/v4frames/f%02d.jpg\")"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail",

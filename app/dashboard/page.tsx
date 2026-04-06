@@ -13,7 +13,7 @@
 
 'use client';
 
-import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { useUser } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
@@ -23,7 +23,6 @@ import {
   Target, Cpu, Box, Bell, Link2,
   RefreshCw, Command, Lightbulb, FolderOpen, Cuboid,
 } from 'lucide-react';
-import 'maplibre-gl/dist/maplibre-gl.css';
 import s from './page.module.css';
 
 // ============================================================================
@@ -160,243 +159,6 @@ function useHomeData(userId: string | undefined) {
   return { health, types, events, loading, refetch: load };
 }
 
-// ============================================================================
-// HERO GLOBE — MapLibre world cartography
-// ============================================================================
-
-const BASEMAP_DARK = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
-const BASEMAP_LIGHT = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
-
-// Blueprint SVG paths
-const BP_TAG_PATH = 'M1 3a2 2 0 012-2h4.584a2 2 0 011.414.586l5.413 5.412a2 2 0 010 2.829L9.827 14.41a2 2 0 01-2.829 0L1.586 8.998A2 2 0 011 7.584zm3.487-.007a1.494 1.494 0 100 2.988 1.494 1.494 0 000-2.988';
-const BP_PERSON_PATH = 'M15.68 14.32c-.46-1.05-2.68-1.75-4.16-2.4s-1.28-1.05-1.33-1.59c-.01-.07-.01-.15-.01-.23.51-.45.92-1.07 1.19-1.78 0 0 .01-.04.02-.05.06-.15.11-.32.15-.48.34-.07.54-.44.61-.78.08-.14.23-.48.2-.87-.05-.5-.25-.73-.47-.82v-.09c0-.63-.06-1.55-.17-2.15A3.67 3.67 0 0010.32.72C9.68.25 8.79-.01 8-.01S6.32.24 5.69.72c-.61.47-1.06 1.13-1.28 1.86-.05.17-.09.33-.11.5-.12.6-.17 1.51-.17 2.15v.08c-.24.09-.45.32-.5.83-.03.38.13.72.2.86.08.35.28.72.63.78.04.17.09.33.15.49 0 .01.01.02.01.03l.01.01c.27.72.7 1.35 1.22 1.8 0 .07-.01.14-.01.21-.05.54.1.94-1.37 1.59-1.48.65-3.7 1.35-4.16 2.4s-.27 1.67-.27 1.67h15.92c-.01.01.18-.61-.28-1.66';
-
-// Dot markers (no label)
-const HERO_DOTS: [number, number][] = [
-  [-73.94, 40.67],   // New York
-  [2.35, 48.86],     // Paris
-  [13.40, 52.52],    // Berlin
-  [37.62, 55.75],    // Moscow
-  [28.98, 41.01],    // Istanbul
-  [31.24, 30.04],    // Cairo
-  [55.27, 25.20],    // Dubai
-  [72.88, 19.08],    // Mumbai
-  [77.21, 28.61],    // New Delhi
-  [100.50, 13.75],   // Bangkok
-  [103.85, 1.29],    // Singapore
-  [139.69, 35.69],   // Tokyo
-  [151.21, -33.87],  // Sydney
-  [-46.63, -23.55],  // São Paulo
-  [-99.13, 19.43],   // Mexico City
-  [36.82, -1.29],    // Nairobi
-  [18.42, -33.92],   // Cape Town
-  [-118.24, 34.05],  // Los Angeles
-];
-
-// Tag label markers at specific strategic positions
-const HERO_TAGS: { lng: number; lat: number; text: string }[] = [
-  { lng: 117.20, lat: 39.90, text: '' },
-];
-
-/** Render BP tag rotated so tip points down */
-function createTagImage(size: number, fill: string, stroke: string, personFill: string): ImageData {
-  const pad = Math.ceil(size * 0.25);
-  const canvasSize = size + pad * 2;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvasSize;
-  canvas.height = canvasSize;
-  const ctx = canvas.getContext('2d')!;
-  const cx = canvasSize / 2;
-  const cy = canvasSize / 2;
-
-  // --- Tag (rotated 225° so tip points down) ---
-  const tagScale = size / 18;
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate((225 * Math.PI) / 180);
-  ctx.scale(tagScale, tagScale);
-  ctx.translate(-8, -8);
-  const tag = new Path2D(BP_TAG_PATH);
-  ctx.fillStyle = fill;
-  ctx.fill(tag, 'evenodd');
-  ctx.strokeStyle = stroke;
-  ctx.lineWidth = 0.8;
-  ctx.stroke(tag);
-  ctx.restore();
-
-  // --- Person icon — dead center of the tag ---
-  const personScale = size / 48;
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(personScale, personScale);
-  ctx.translate(-8, -8);
-  const person = new Path2D(BP_PERSON_PATH);
-  ctx.translate(0.8, -1.5);
-  ctx.fillStyle = personFill;
-  ctx.fill(person, 'evenodd');
-  ctx.restore();
-
-  return ctx.getImageData(0, 0, canvasSize, canvasSize);
-}
-
-function addMarkerLayers(map: any, dark: boolean) {
-  const dotGeo = {
-    type: 'FeatureCollection' as const,
-    features: HERO_DOTS.map(([lng, lat]) => ({
-      type: 'Feature' as const,
-      geometry: { type: 'Point' as const, coordinates: [lng, lat] },
-      properties: {},
-    })),
-  };
-
-  const tagGeo = {
-    type: 'FeatureCollection' as const,
-    features: HERO_TAGS.map(t => ({
-      type: 'Feature' as const,
-      geometry: { type: 'Point' as const, coordinates: [t.lng, t.lat] },
-      properties: { text: t.text },
-    })),
-  };
-
-  // Clean up
-  ['hero-tags', 'hero-markers-dot', 'hero-markers-pulse'].forEach(id => {
-    if (map.getLayer(id)) map.removeLayer(id);
-  });
-  ['hero-dots', 'hero-tags'].forEach(id => {
-    if (map.getSource(id)) map.removeSource(id);
-  });
-
-  // Register tag icon image
-  const tagFill = dark ? 'rgba(140, 140, 150, 0.35)' : 'rgba(160, 160, 170, 0.35)';
-  const tagStroke = dark ? 'rgba(160, 160, 170, 0.5)' : 'rgba(130, 130, 140, 0.5)';
-  const personColor = dark ? '#238551' : '#238551';
-  if (map.hasImage('bp-tag')) map.removeImage('bp-tag');
-  map.addImage('bp-tag', createTagImage(96, tagFill, tagStroke, personColor), { pixelRatio: 2 });
-
-  map.addSource('hero-dots', { type: 'geojson', data: dotGeo });
-  map.addSource('hero-tags', { type: 'geojson', data: tagGeo });
-
-  // Dot markers — outer ring
-  map.addLayer({
-    id: 'hero-markers-pulse',
-    type: 'circle',
-    source: 'hero-dots',
-    paint: {
-      'circle-radius': 8,
-      'circle-color': dark ? 'rgba(99, 102, 241, 0.15)' : 'rgba(99, 102, 241, 0.12)',
-      'circle-stroke-width': 1,
-      'circle-stroke-color': dark ? 'rgba(99, 102, 241, 0.3)' : 'rgba(99, 102, 241, 0.25)',
-    },
-  });
-
-  // Dot markers — inner dot
-  map.addLayer({
-    id: 'hero-markers-dot',
-    type: 'circle',
-    source: 'hero-dots',
-    paint: {
-      'circle-radius': 3,
-      'circle-color': dark ? '#818cf8' : '#6366f1',
-      'circle-stroke-width': 1,
-      'circle-stroke-color': dark ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.7)',
-    },
-  });
-
-  // Tag icon + text labels
-  map.addLayer({
-    id: 'hero-tags',
-    type: 'symbol',
-    source: 'hero-tags',
-    layout: {
-      'icon-image': 'bp-tag',
-      'icon-size': 0.65,
-      'icon-anchor': 'bottom',
-      'icon-offset': [0, 4],
-      'text-field': ['get', 'text'],
-      'text-font': ['Open Sans Semibold', 'Arial Unicode MS Bold'],
-      'text-size': 11,
-      'text-offset': [0, -2.8],
-      'text-anchor': 'bottom',
-      'text-allow-overlap': true,
-      'icon-allow-overlap': true,
-    },
-    paint: {
-      'text-color': dark ? 'rgba(200, 205, 255, 0.75)' : 'rgba(50, 60, 100, 0.7)',
-      'text-halo-color': dark ? 'rgba(20, 20, 30, 0.85)' : 'rgba(255, 255, 255, 0.85)',
-      'text-halo-width': 1.5,
-    },
-  });
-}
-
-function HeroMap({ darkMode }: { darkMode: boolean }) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const mapInstanceRef = useRef<any>(null);
-  const styleUrl = darkMode ? BASEMAP_DARK : BASEMAP_LIGHT;
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container || mapInstanceRef.current) return;
-
-    import('maplibre-gl').then(({ Map }) => {
-      const map = new Map({
-        container,
-        style: styleUrl,
-        center: [20, 30],
-        zoom: 2.5,
-        interactive: false,
-        attributionControl: false,
-        renderWorldCopies: true,
-      });
-
-      mapInstanceRef.current = map;
-
-      map.on('load', () => {
-        // Hide all text labels & add markers
-        map.getStyle().layers?.forEach((layer: any) => {
-          if (layer.type === 'symbol') {
-            map.setLayoutProperty(layer.id, 'visibility', 'none');
-          }
-        });
-        addMarkerLayers(map, darkMode);
-
-        const spin = () => {
-          const center = map.getCenter();
-          map.easeTo({
-            center: [center.lng + 20, center.lat],
-            duration: 20000,
-            easing: (t: number) => t,
-          });
-        };
-        map.on('moveend', spin);
-        spin();
-      });
-    });
-
-    return () => {
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    const map = mapInstanceRef.current;
-    if (!map) return;
-    map.setStyle(styleUrl);
-    map.once('style.load', () => {
-      map.getStyle().layers?.forEach((layer: any) => {
-        if (layer.type === 'symbol') {
-          map.setLayoutProperty(layer.id, 'visibility', 'none');
-        }
-      });
-      addMarkerLayers(map, darkMode);
-    });
-  }, [darkMode, styleUrl]);
-
-  return <div ref={containerRef} style={{ width: '100%', height: '100%' }} />;
-}
 
 // ============================================================================
 // SEARCH TRIGGER — Opens the global search modal (Ctrl+K)
@@ -575,8 +337,6 @@ export default function WorkspaceHome() {
     <div>
       {/* ═══════════════════ HERO ═══════════════════ */}
       <section className={`${s.hero} ${dm(darkMode)}`}>
-        <div className={s.heroMap}><HeroMap darkMode={darkMode} /></div>
-        <div className={`${s.heroFade} ${dm(darkMode)}`} />
         <div className={s.heroContent}>
           <h1 className={s.heroTitle}>{greeting}, {firstName}</h1>
           <p className={s.heroSub}>

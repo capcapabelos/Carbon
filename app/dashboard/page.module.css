@@ -28,46 +28,23 @@
 }
 
 /* ════════════════════════════════════════════════════════════════════
-   HERO — World Globe Cartography
+   HERO
    ════════════════════════════════════════════════════════════════════ */
 
 .hero {
   position: relative;
   width: 100%;
-  height: 380px;
   text-align: center;
   overflow: hidden;
   animation: fadeSlideUp 0.5s cubic-bezier(0.25, 0.1, 0.25, 1) both;
 }
 
-.heroMap {
-  position: absolute;
-  inset: -25% -10%;
-  z-index: 0;
-}
-
-/* Hide maplibre UI chrome inside hero */
-.heroMap :global(.maplibregl-canvas) {
-  outline: none;
-}
-
-.heroFade {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 120px;
-  z-index: 4;
-  pointer-events: none;
-}
-
-.heroFade.dark { background: linear-gradient(transparent, #28282a); }
-.heroFade.light { background: linear-gradient(transparent, #f3f3f5); }
+.hero.dark { background: #28282a; }
+.hero.light { background: #f3f3f5; }
 
 .heroContent {
   position: relative;
-  z-index: 5;
-  padding: 56px 24px 0;
+  padding: 56px 24px 40px;
 }
 
 .heroTitle {
@@ -77,8 +54,8 @@
   margin: 0;
 }
 
-.hero.dark .heroTitle { color: #f5f5f7; text-shadow: 0 2px 20px rgba(0,0,0,0.7); }
-.hero.light .heroTitle { color: #1a2a44; text-shadow: 0 1px 8px rgba(255,255,255,0.6); }
+.hero.dark .heroTitle { color: #f5f5f7; }
+.hero.light .heroTitle { color: #1a2a44; }
 
 .heroSub {
   font-size: 14.5px;
@@ -86,8 +63,8 @@
   margin: 8px 0 32px;
 }
 
-.hero.dark .heroSub { color: rgba(255,255,255,0.5); text-shadow: 0 1px 10px rgba(0,0,0,0.5); }
-.hero.light .heroSub { color: rgba(30,50,80,0.55); text-shadow: 0 1px 6px rgba(255,255,255,0.5); }
+.hero.dark .heroSub { color: rgba(255,255,255,0.5); }
+.hero.light .heroSub { color: rgba(30,50,80,0.55); }
 
 /* ════════════════════════════════════════════════════════════════════
    OMNI SEARCH
@@ -558,8 +535,7 @@
    ════════════════════════════════════════════════════════════════════ */
 
 @media (max-width: 768px) {
-  .hero { height: 300px; }
-  .heroContent { padding: 32px 16px 0; }
+  .heroContent { padding: 32px 16px 28px; }
   .heroTitle { font-size: 26px; }
   .root { padding: 0 16px 60px; }
   .bottomGrid.twoCol { grid-template-columns: 1fr; }

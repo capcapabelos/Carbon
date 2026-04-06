@@ -279,9 +279,9 @@ export default function NewHero() {
             margin: '0 0 1.5rem 0',
           } as React.CSSProperties}
         >
-          Iterate over your data <br />
+          Autonomous Governance <br />
           <span style={{ display: 'block', fontWeight: 400, color: 'rgba(255,255,255,0.95)' }}>
-            smarter than{' '}
+            for{' '}
             <span
               style={{
                 fontWeight: 600,
@@ -295,7 +295,7 @@ export default function NewHero() {
                 filter: 'drop-shadow(0 0 25px rgba(255,215,0,0.2))',
               } as React.CSSProperties}
             >
-              ever.
+              enterprise data.
             </span>
           </span>
         </h1>

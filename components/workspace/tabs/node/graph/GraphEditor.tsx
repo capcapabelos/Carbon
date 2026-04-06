@@ -11,12 +11,14 @@
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import styles from './graph.module.css';
-import GraphToolbar from './GraphToolbar';
+import { timer, type Timer } from 'd3-timer';
+import GraphToolbar, { LAYOUT_MIN_SELECTION } from './GraphToolbar';
 import type { LayoutType } from './GraphToolbar';
+import FlowParticleLayer, { type FlowEdge } from './FlowParticleLayer';
 import AddObjectsModal from './AddObjectsModal';
 import type { AddObjectsResult } from './AddObjectsModal';
 import CreateLinkModal from './links/CreateLinkModal';
@@ -208,6 +210,12 @@ function deduplicateEdges(edges: GraphEdge[]): GraphEdge[] {
 // LAYOUT ALGORITHMS
 // ─────────────────────────────────────────────────────────────────
 
+// Cubic in-out easing — same curve Foundry / d3-ease use for graph tweens.
+// Smooth start, smooth end, no overshoot. Keeps long travels feeling weighted.
+function easeCubicInOut(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
 function applyLayout(type: LayoutType | 'force_initial', nodes: GraphNode[], edges: GraphEdge[], cx: number, cy: number): GraphNode[] {
   if (nodes.length === 0) return nodes;
   if (nodes.length === 1) return [{ ...nodes[0], x: cx, y: cy }];
@@ -223,8 +231,14 @@ function applyLayout(type: LayoutType | 'force_initial', nodes: GraphNode[], edg
       return nodes.map((n, i) => ({ ...n, x: cx - totalW / 2 + (i % cols) * GAP_X, y: cy - totalH / 2 + Math.floor(i / cols) * GAP_Y }));
     }
     case 'horizontal': {
-      const totalW = (N - 1) * GAP_X;
-      return nodes.map((n, i) => ({ ...n, x: cx - totalW / 2 + i * GAP_X, y: cy }));
+      // Lineage cards are ~200px wide. 208 center-to-center gives a tight ~8px
+      // breathing gap that matches the Foundry reference. Sorting by current x
+      // preserves the user's left-to-right reading order across the cluster
+      // (otherwise insertion order would shuffle visually identical layouts).
+      const SPACING = 208;
+      const totalW = (N - 1) * SPACING;
+      const ordered = [...nodes].sort((a, b) => a.x - b.x);
+      return ordered.map((n, i) => ({ ...n, x: cx - totalW / 2 + i * SPACING, y: cy }));
     }
     case 'vertical': {
       const gap = 130; const totalH = (N - 1) * gap;
@@ -561,14 +575,14 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
   const dimPainted = dim && painted; // painted + dimmed = keep color, just lower opacity
   const dimUnpainted = dim && !painted; // unpainted + dimmed = gray
   const cardBg = dimUnpainted ? 'var(--ws-bg-elevated, #f3f4f6)' : (painted ? (paintedFill || colorOverride!) : scheme.bg);
-  const cardStroke = dimUnpainted ? 'var(--ws-border, #d1d5db)' : (painted ? (paintedSolid || colorOverride!) : (isSelected ? typeAccent : scheme.border));
+  const cardStroke = dimUnpainted ? 'var(--ws-border, #d1d5db)' : (painted ? (paintedSolid || colorOverride!) : (isSelected ? '#8b5cf6' : scheme.border));
   const pillBg = dimUnpainted ? '#9ca3af' : (painted ? (paintedFill || colorOverride!) : typeAccent);
   const pillText = '#fff';
   const iconColor = dimUnpainted ? '#9ca3af' : (painted ? 'white' : typeAccent);
   const nameColor = dimUnpainted ? '#9ca3af' : (painted ? 'white' : 'var(--ws-text, #1d1d1f)');
   const subtitleColor = dimUnpainted ? '#b0b7c3' : (painted ? 'rgba(255,255,255,0.7)' : 'var(--ws-text-tertiary, #8b949e)');
-  // Painted artifacts just get lower opacity when dimmed
-  const groupOpacity = dimPainted ? 0.45 : 1;
+  // Dimmed artifacts get lower opacity
+  const groupOpacity = dim ? 0.35 : 1;
 
   // Chevron area width
   const chevW = 20;
@@ -590,10 +604,10 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
       <g style={{ transform: `translate(${x}px, ${y}px)`, opacity: groupOpacity }}
         onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
       >
-        {/* Selection ring */}
+        {/* Selection ring — purple */}
         {isSelected && (
           <rect x={-LW / 2 - 4} y={-LH / 2 - 4} width={LW + 8} height={LH + 8} rx={12}
-            fill="none" stroke={lmSolid} strokeWidth={3} />
+            fill="none" stroke="#8b5cf6" strokeWidth={3} />
         )}
 
         <g onClick={e => { e.stopPropagation(); onSelect(node.id); }}
@@ -664,7 +678,7 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
       >
         {isSelected && (
           <rect x={-W / 2 - 3} y={-H / 2 - 3} width={W + 6} height={H + 6} rx={10}
-            fill="none" stroke={painted ? (paintedSolid || colorOverride) : typeAccent} strokeWidth={2} strokeDasharray="4 2" opacity={0.6}
+            fill="none" stroke="#8b5cf6" strokeWidth={2.5}
           />
         )}
         <rect x={-W / 2 + 1} y={-H / 2 + 2} width={W} height={H} rx={8}
@@ -744,7 +758,7 @@ function rectEdgePoint(cx: number, cy: number, hw: number, hh: number, tx: numbe
   return [cx + dx * s, cy + dy * s];
 }
 
-function LineageEdgeElement({ edge, sourceNode, targetNode, isGraphNode, dimmed }: { edge: LineageEdge; sourceNode: LineageNode; targetNode: LineageNode; isGraphNode?: 'source' | 'target' | null; dimmed?: boolean }) {
+function LineageEdgeElement({ edge, sourceNode, targetNode, isGraphNode, dimmed, highlighted }: { edge: LineageEdge; sourceNode: LineageNode; targetNode: LineageNode; isGraphNode?: 'source' | 'target' | null; dimmed?: boolean; highlighted?: boolean }) {
   // Dimensions per node type:
   // Graph node (isGraphNode): 80×60, centered at (x, y) — y already includes +30 offset from caller
   // Artifact card: 180×44, centered at (x, y)
@@ -763,7 +777,7 @@ function LineageEdgeElement({ edge, sourceNode, targetNode, isGraphNode, dimmed 
   const [sx, sy] = rectEdgePoint(srcCx, srcCy, srcHW + GAP, srcHH + GAP, tgtCx, tgtCy);
   const [tx, ty] = rectEdgePoint(tgtCx, tgtCy, tgtHW + GAP, tgtHH + GAP, srcCx, srcCy);
 
-  const edgeColor = dimmed ? 'rgba(180,180,190,0.2)' : LINEAGE_EDGE_COLOR;
+  const edgeColor = highlighted ? '#8b5cf6' : dimmed ? 'rgba(180,180,190,0.2)' : LINEAGE_EDGE_COLOR;
 
   // Arrowhead
   const angle = Math.atan2(ty - sy, tx - sx);
@@ -860,7 +874,7 @@ function SelectionPanel({ node, onDismiss, onMaterialize }: { node: GraphNode; o
 
 // ─────────────────────────────────────────────────────────────────
 // GRAPH EDITOR — Main (v8)
-// ─────────────────────────────────────────────────────────────────
+// ───────────────────────────────────────────────���─────────────────
 
 export default function GraphEditor({ graph, userId, onBack, onSave, onMaterialize, linkBuilderMode, linkBuilderSourceNode }: Props) {
   const [graphName, setGraphName] = useState(graph.name);
@@ -875,6 +889,17 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   const [edges, setEdges] = useState<GraphEdge[]>(graph.graph_data?.edges || []);
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  // Multi-selection set produced by artifact expansion (children auto-selected).
+  // Hoisted up here so handleLayout / flowEdges memo (defined further down)
+  // can read it from the closure without TDZ errors.
+  const [expandSelectionIds, setExpandSelectionIds] = useState<Set<string> | null>(null);
+  // Single-click lineage selection. Hoisted for the same TDZ reason —
+  // flowEdges memo needs it to mirror the renderer's purple-edge rule.
+  const [selectedLineageId, setSelectedLineageId] = useState<string | null>(null);
+  // Flow visualization toggle (animated particles flowing along lineage edges).
+  // Pure visual layer — no business logic touched.
+  const [flowActive, setFlowActive] = useState(false);
+  const toggleFlow = useCallback(() => setFlowActive(p => !p), []);
   const [contextMenu, setContextMenu] = useState<ContextMenu | null>(null);
   const [viewOffset, setViewOffset] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
@@ -918,10 +943,67 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   const didPanRef = useRef(false);
   const svgRef = useRef<SVGSVGElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  // Layout animation timer (d3-timer). Stored in a ref so a new layout
+  // request cleanly cancels any in-flight tween.
+  const layoutAnimRef = useRef<Timer | null>(null);
+  useEffect(() => () => { layoutAnimRef.current?.stop(); }, []);
 
   // Annotation layer (text, shapes, arrows, freehand)
   const ann = useAnnotationLayer({ viewOffset, zoom, canvasRef, initial: graph.graph_data?.annotations });
   const initialLayoutApplied = useRef(false);
+
+  // ── Flow visualization: derived endpoints for the lineage edges ──
+  // Computes the *visible* sx/sy/tx/ty of every lineage edge using the same
+  // rectEdgePoint geometry as LineageEdgeElement, so the particle stream
+  // sits exactly on top of the line. Returns [] when Flow is off, so the
+  // host pays nothing while the layer is disabled.
+  //
+  // Selection gating mirrors the renderer's "purple edge" rule (same source
+  // of truth as line ~2340 below): when nothing is selected → flow on every
+  // edge; when an artifact is selected (single click → selectedLineageId,
+  // or expansion → expandSelectionIds), flow only over the edges that touch
+  // the selection — i.e., the exact set the renderer paints in purple.
+  const flowEdges = useMemo<FlowEdge[]>(() => {
+    if (!flowActive) return [];
+    if (lineageEdges.length === 0) return [];
+    const activeSelection = expandSelectionIds || (selectedLineageId ? new Set([selectedLineageId]) : null);
+    const selectionGated = !!(activeSelection && activeSelection.size > 0);
+    const lineageNodeMap = new Map(lineageNodes.map(n => [n.id, n]));
+    const nodeMapForAnchor = new Map<string, GraphNode>();
+    nodes.forEach(n => nodeMapForAnchor.set(n.id, n));
+    const anchor = lineageForNodeId ? nodeMapForAnchor.get(lineageForNodeId) : null;
+    const seen = new Set<string>();
+    const out: FlowEdge[] = [];
+    for (const e of lineageEdges) {
+      if (seen.has(e.id)) continue;
+      seen.add(e.id);
+      // Selection-gated mode: only edges touching the active selection flow.
+      if (selectionGated && !(activeSelection!.has(e.sourceId) || activeSelection!.has(e.targetId))) continue;
+      let src = lineageNodeMap.get(e.sourceId);
+      let tgt = lineageNodeMap.get(e.targetId);
+      let srcIsGraph = false, tgtIsGraph = false;
+      if (!tgt && e.targetId === lineageForNodeId && anchor) {
+        tgt = { id: e.targetId, type: 'object_type', name: '', metadata: {}, depth: 0, x: anchor.x, y: anchor.y + 30 };
+        tgtIsGraph = true;
+      }
+      if (!src && e.sourceId === lineageForNodeId && anchor) {
+        src = { id: e.sourceId, type: 'object_type', name: '', metadata: {}, depth: 0, x: anchor.x, y: anchor.y + 30 };
+        srcIsGraph = true;
+      }
+      if (!src || !tgt) continue;
+      const srcCx = src.x ?? 0, srcCy = src.y ?? 0;
+      const tgtCx = tgt.x ?? 0, tgtCy = tgt.y ?? 0;
+      const srcHW = srcIsGraph ? 100 : 90;
+      const srcHH = srcIsGraph ? 30 : 22;
+      const tgtHW = tgtIsGraph ? 100 : 90;
+      const tgtHH = tgtIsGraph ? 30 : 22;
+      const GAP = 4;
+      const [sx, sy] = rectEdgePoint(srcCx, srcCy, srcHW + GAP, srcHH + GAP, tgtCx, tgtCy);
+      const [tx, ty] = rectEdgePoint(tgtCx, tgtCy, tgtHW + GAP, tgtHH + GAP, srcCx, srcCy);
+      out.push({ id: e.id, sx, sy, tx, ty });
+    }
+    return out;
+  }, [flowActive, lineageEdges, lineageNodes, lineageForNodeId, nodes, expandSelectionIds, selectedLineageId]);
 
   const selectedNode = nodes.find(n => n.id === selectedNodeId) || null;
 
@@ -1105,8 +1187,78 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
 
 
   const handleLayout = useCallback((type: LayoutType) => {
-    if (nodes.length === 0) return; const cx = 400, cy = 300; const laid = applyLayout(type, nodes, edges, cx, cy); setNodes(laid); toast.success(`Applied ${type.replace(/_/g, ' ')} layout`);
-  }, [nodes, edges]);
+    // Subset mode kicks in when the user has 3+ artifacts auto-selected via
+    // lineage expansion. Those nodes live in `lineageNodes`, NOT `nodes`, so
+    // the subset path must read/write the lineage state.
+    const subsetIds = (expandSelectionIds && expandSelectionIds.size >= LAYOUT_MIN_SELECTION)
+      ? expandSelectionIds
+      : null;
+
+    if (!subsetIds) {
+      // Legacy full-graph path: instant snap on the canvas nodes.
+      if (nodes.length === 0) return;
+      const cx = 400, cy = 300;
+      const laid = applyLayout(type, nodes, edges, cx, cy);
+      setNodes(laid);
+      return;
+    }
+
+    // ── Subset path on lineageNodes: animate only the selected ones ──
+    const subsetLineage = lineageNodes.filter(n => subsetIds.has(n.id));
+    // eslint-disable-next-line no-console
+    console.log('[handleLayout]', { type, requested: subsetIds.size, found: subsetLineage.length, totalLineage: lineageNodes.length });
+    if (subsetLineage.length === 0) {
+      toast.error('Layout: selected artifacts not found in lineage state');
+      return;
+    }
+
+    // Centroid keeps the cluster anchored in place — no scroll jump.
+    const cx = subsetLineage.reduce((s, n) => s + (n.x ?? 0), 0) / subsetLineage.length;
+    const cy = subsetLineage.reduce((s, n) => s + (n.y ?? 0), 0) / subsetLineage.length;
+
+    // Adapt LineageNode/LineageEdge → GraphNode/GraphEdge shape so the existing
+    // applyLayout engine (which expects GraphNode/GraphEdge) can be reused
+    // without duplicating the layout math. We only need x/y/id for the maths.
+    const adaptedNodes = subsetLineage.map(n => ({
+      ...n,
+      x: n.x ?? cx,
+      y: n.y ?? cy,
+    })) as unknown as GraphNode[];
+    const adaptedEdges = lineageEdges
+      .filter(e => subsetIds.has(e.sourceId) && subsetIds.has(e.targetId))
+      .map(e => ({
+        id: e.id,
+        sourceNodeId: e.sourceId,
+        targetNodeId: e.targetId,
+      })) as unknown as GraphEdge[];
+
+    const laidSubset = applyLayout(type, adaptedNodes, adaptedEdges, cx, cy);
+    const targets = new Map<string, { x: number; y: number }>(
+      laidSubset.map(n => [n.id, { x: n.x, y: n.y }])
+    );
+    const starts = new Map<string, { x: number; y: number }>(
+      subsetLineage.map(n => [n.id, { x: n.x ?? cx, y: n.y ?? cy }])
+    );
+
+    // Tween with d3-timer + cubic-in-out. Cancels any in-flight layout tween.
+    layoutAnimRef.current?.stop();
+    const DURATION = 520;
+    layoutAnimRef.current = timer((elapsed) => {
+      const t = Math.min(1, elapsed / DURATION);
+      const e = easeCubicInOut(t);
+      setLineageNodes(prev => prev.map(n => {
+        const s = starts.get(n.id);
+        const tg = targets.get(n.id);
+        if (!s || !tg) return n;
+        return { ...n, x: s.x + (tg.x - s.x) * e, y: s.y + (tg.y - s.y) * e };
+      }));
+      if (t >= 1) {
+        layoutAnimRef.current?.stop();
+        layoutAnimRef.current = null;
+      }
+    });
+    return;
+  }, [nodes, edges, lineageNodes, lineageEdges, expandSelectionIds]);
 
   const dismissPendingLink = useCallback(async (pendingLinkId: string, ghostNodeId: string) => {
     try { const res = await fetch('/api/model/objects/links', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pendingLinkId, action: 'reject', userId }) });
@@ -1579,13 +1731,16 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         requestAnimationFrame(step);
       }
 
-      // 7. Mark as expanded + probe children for chevrons
+      // 7. Mark as expanded + auto-select + probe children for chevrons
       setArtifactExpanded(prev => {
         const m = new Map(prev);
         const cur = m.get(artifactId) || { left: false, right: false };
         m.set(artifactId, { ...cur, [direction]: true });
         return m;
       });
+      // Auto-select expanded children (not the parent)
+      setSelectedLineageId(null);
+      setExpandSelectionIds(new Set(newNodes.map(nn => nn.id)));
       for (const nn of newNodes) {
         const nnSrcId = nn.metadata?._sourceItemId || nn.id.replace('la-', '');
         probeDirections(nn.id, nn.type, nnSrcId);
@@ -1852,7 +2007,6 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   // Lineage artifact drag
   const lineageDragRef = useRef<DragState | null>(null);
   const [draggingLineageId, setDraggingLineageId] = useState<string | null>(null);
-  const [selectedLineageId, setSelectedLineageId] = useState<string | null>(null);
   // Artifact context menu
   const [artifactContextMenu, setArtifactContextMenu] = useState<{ x: number; y: number; nodeId: string } | null>(null);
 
@@ -2175,14 +2329,15 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         {sidebarCollapsed && (<button onClick={() => setSidebarCollapsed(false)} style={{ position: 'absolute', left: 4, top: '50%', transform: 'translateY(-50%)', zIndex: 12, width: 20, height: 40, borderRadius: '0 6px 6px 0', border: '1px solid var(--ws-border, #e5e7eb)', borderLeft: 'none', background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg></button>)}
 
         <div ref={canvasRef} className={styles.canvas} onContextMenu={ann.canvasHandlers.onContextMenu || (e => { if (!(e.target as HTMLElement).closest('g')) { e.preventDefault(); setContextMenu(null); setArtifactContextMenu(null); } })} onMouseMove={pendingPlacement ? handlePlacementMouseMove : ann.canvasHandlers.onMouseMove} onMouseDown={ann.canvasHandlers.onMouseDown} onClick={pendingPlacement ? handlePlacementClick : ann.canvasHandlers.onClick} style={(pendingPlacement || ann.active) ? { cursor: ann.canvasHandlers.cursor || 'crosshair' } : undefined}>
-          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} onLayout={handleLayout} shifted={isAnyLineageActive} onLineage={() => setLineageSidebarOpen(p => !p)} lineageActive={lineageSidebarOpen} onAnnotate={ann.toggle} annotateActive={ann.pickerOpen || ann.active} />
+          {/* Selection bridge: prefer the auto-selection set from artifact expansion (multi); fall back to single-select. */}
+          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} selectedCount={expandSelectionIds?.size ?? (selectedNodeId ? 1 : 0)} onLayout={handleLayout} shifted={isAnyLineageActive} onLineage={() => setLineageSidebarOpen(p => !p)} lineageActive={lineageSidebarOpen} onAnnotate={ann.toggle} annotateActive={ann.pickerOpen || ann.active} onFlow={toggleFlow} flowActive={flowActive} />
           {isLoadingLinks && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Discovering links…</div>)}
           {loadingLineage && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Loading data lineage…</div>)}
           {isEmpty && !pendingPlacement && !ann.active ? (<div className={styles.canvasEmpty}>This graph is empty,<button className={styles.canvasEmptyLink} onClick={() => setShowAddModal(true)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><circle cx="8" cy="8" r="6" /><path d="M8 5.5v5M5.5 8h5" /></svg>add objects</button>to get started.</div>) : (
-            <svg ref={svgRef} width="100%" height="100%" style={{ position: 'absolute', top: 0, left: 0, cursor: (pendingPlacement || ann.active) ? (ann.canvasHandlers.cursor || 'crosshair') : isPanning ? 'grabbing' : 'grab', userSelect: 'none', WebkitUserSelect: 'none', pointerEvents: (pendingPlacement || ann.active) ? 'none' : 'auto' }} onMouseDown={pendingPlacement ? undefined : handleCanvasPanStart} onClick={pendingPlacement ? undefined : () => { if (didPanRef.current) { didPanRef.current = false; return; } setSelectedNodeId(null); setSelectedLineageId(null); setContextMenu(null); setArtifactContextMenu(null); setHighlightedGroupId(null); ann.deselect(); }}>
+            <svg ref={svgRef} width="100%" height="100%" style={{ position: 'absolute', top: 0, left: 0, cursor: (pendingPlacement || ann.active) ? (ann.canvasHandlers.cursor || 'crosshair') : isPanning ? 'grabbing' : 'grab', userSelect: 'none', WebkitUserSelect: 'none', pointerEvents: (pendingPlacement || ann.active) ? 'none' : 'auto' }} onMouseDown={pendingPlacement ? undefined : handleCanvasPanStart} onClick={pendingPlacement ? undefined : () => { if (didPanRef.current) { didPanRef.current = false; return; } setSelectedNodeId(null); setSelectedLineageId(null); setExpandSelectionIds(null); setContextMenu(null); setArtifactContextMenu(null); setHighlightedGroupId(null); ann.deselect(); }}>
               <CamoPatternDefs />
               <g transform={`translate(${viewOffset.x}, ${viewOffset.y}) scale(${zoom})`} style={cameraAnimating ? { transition: 'transform 0.4s cubic-bezier(0.4, 0, 0.2, 1)' } : undefined}>
-                <g opacity={(selectedLineageId || highlightedGroupId) ? 0.15 : 1}>
+                <g opacity={(selectedLineageId || expandSelectionIds || highlightedGroupId) ? 0.15 : 1}>
                 {linksVisible && realEdges.map(e => { const src = nodeMap.get(e.sourceNodeId), tgt = nodeMap.get(e.targetNodeId); if (!src || !tgt) return null; return <EdgeElement key={e.id} edge={e} sourceNode={src} targetNode={tgt} />; })}
                 {linksVisible && pendingEdges.map(e => { const src = nodeMap.get(e.sourceNodeId), tgt = nodeMap.get(e.targetNodeId); if (!src || !tgt) return null; return <EdgeElement key={e.id} edge={e} sourceNode={src} targetNode={tgt} />; })}
                 </g>
@@ -2191,16 +2346,18 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
                   const lineageNodeMap = new Map(lineageNodes.map(n => [n.id, n]));
                   const anchorGraphNode = lineageForNodeId ? nodeMap.get(lineageForNodeId) : null;
 
-                  // ── Highlight set: selected artifact + all connected by edges ──
-                  let highlightedIds: Set<string> | null = null;
-                  if (selectedLineageId) {
-                    highlightedIds = new Set<string>([selectedLineageId]);
+                  // ── Selection highlight: selected node(s) at full opacity + purple edges ──
+                  let selHighlight: Set<string> | null = null;
+                  let selEdgeIds: Set<string> | null = null;
+                  const activeSelection = expandSelectionIds || (selectedLineageId ? new Set([selectedLineageId]) : null);
+                  if (activeSelection && activeSelection.size > 0) {
+                    selHighlight = new Set<string>(activeSelection);
+                    selEdgeIds = new Set<string>();
                     for (const e of lineageEdges) {
-                      if (e.sourceId === selectedLineageId) highlightedIds.add(e.targetId);
-                      if (e.targetId === selectedLineageId) highlightedIds.add(e.sourceId);
+                      if (activeSelection.has(e.sourceId) || activeSelection.has(e.targetId)) {
+                        selEdgeIds.add(e.id);
+                      }
                     }
-                    // Also include the anchor graph node if connected
-                    if (lineageForNodeId) highlightedIds.add(lineageForNodeId);
                   }
 
                   // Dedup by id to prevent React duplicate-key warnings (can happen when saved state contains legacy collisions)
@@ -2224,10 +2381,13 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
                           isGraphNode = 'source';
                         }
                         if (!src || !tgt) return null;
-                        const edgeDimmedBySelection = highlightedIds ? !(highlightedIds.has(e.sourceId) && highlightedIds.has(e.targetId)) : false;
+                        const edgeHighlighted = selEdgeIds ? selEdgeIds.has(e.id) : false;
+                        const edgeDimmedBySel = selHighlight ? !edgeHighlighted : false;
                         const edgeDimmedByGroup = highlightedNodeIds ? !(highlightedNodeIds.has(`lineage-${e.sourceId}`) || highlightedNodeIds.has(`lineage-${e.targetId}`) || e.sourceId === lineageForNodeId || e.targetId === lineageForNodeId) : false;
-                        return <LineageEdgeElement key={e.id} edge={e} sourceNode={src} targetNode={tgt} isGraphNode={isGraphNode} dimmed={edgeDimmedBySelection || edgeDimmedByGroup} />;
+                        return <LineageEdgeElement key={e.id} edge={e} sourceNode={src} targetNode={tgt} isGraphNode={isGraphNode} dimmed={edgeDimmedBySel || edgeDimmedByGroup} highlighted={edgeHighlighted} />;
                       })}
+                      {/* Flow visualization overlay — sits above edges, below nodes. */}
+                      <FlowParticleLayer enabled={flowActive} edges={flowEdges} />
                       {dedupedNodes.map(n => {
                         const isSidebarArtifact = n.id.startsWith('la-');
                         const artState = artifactExpanded.get(n.id);
@@ -2246,10 +2406,11 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
                         return (
                           <g key={n.id} opacity={isArtHidden ? 0 : undefined}>
                           <LineageArtifactElement node={n}
-                            isSelected={selectedLineageId === n.id}
+                            isSelected={selectedLineageId === n.id || (expandSelectionIds?.has(n.id) || false)}
                             onSelect={id => {
                               if (activeColorGroupId) { handlePaintLineageNode(id); return; }
                               setSelectedLineageId(id);
+                              setExpandSelectionIds(null);
                             }}
                             onContextMenu={handleArtifactContextMenu}
                             onDragStart={handleLineageDragStart}
@@ -2261,7 +2422,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
                             rightExpanded={artExp?.right || false}
                             onExpandLeft={hasLeftData ? () => (isSidebarArtifact ? expandArtifact(n.id, 'left') : handleArtifactExpandLeft(n.id)) : undefined}
                             onExpandRight={hasRightData ? () => (isSidebarArtifact ? expandArtifact(n.id, 'right') : handleArtifactExpandRight(n.id)) : undefined}
-                            dimmed={(highlightedIds ? !highlightedIds.has(n.id) : false) || isArtifactDimmedByGroup(n.id)}
+                            dimmed={(selHighlight ? !selHighlight.has(n.id) : false) || isArtifactDimmedByGroup(n.id)}
                             isDragging={draggingLineageId === n.id}
                           />
                           </g>
@@ -2277,7 +2438,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
                   const pExpanded = isLineage && lineageNodes.some(ln => ln.depth > 0);
                   const cExpanded = isLineage && lineageNodes.some(ln => ln.depth === 0);
                   const nodeDimmedByGroup = isNodeDimmedByGroup(n.id);
-                  const nodeDimmedBySelection = !!selectedLineageId;
+                  const nodeDimmedBySelection = !!(selectedLineageId || expandSelectionIds);
                   const nodeOpacity = (nodeDimmedByGroup || nodeDimmedBySelection) ? 0.3 : 1;
                   const isRevealing = revealNodeId === n.id;
                   const isAwaitingReveal = cameraAnimating && n.id === selectedNodeId && !revealNodeId;
@@ -2301,7 +2462,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
                 })}
                 {/* ── Annotations (rendered before nodes so they don't block lineage/node events) ── */}
                 <AnnotationSVGLayer {...ann.svgProps} />
-                {ghostNodes.map(n => (<g key={n.id} opacity={(isNodeDimmedByGroup(n.id) || !!selectedLineageId) ? 0.3 : 1}><NodeElement node={n} isSelected={selectedNodeId === n.id} onSelect={id => { if (activeColorGroupId) { handlePaintNode(id); return; } setSelectedNodeId(id); }} onContextMenu={handleContextMenu} onDragStart={handleNodeDragStart} colorOverride={getColorOverride(n.id)} isPaintMode={!!activeColorGroupId} /></g>))}
+                {ghostNodes.map(n => (<g key={n.id} opacity={(isNodeDimmedByGroup(n.id) || !!selectedLineageId || !!expandSelectionIds) ? 0.3 : 1}><NodeElement node={n} isSelected={selectedNodeId === n.id} onSelect={id => { if (activeColorGroupId) { handlePaintNode(id); return; } setSelectedNodeId(id); }} onContextMenu={handleContextMenu} onDragStart={handleNodeDragStart} colorOverride={getColorOverride(n.id)} isPaintMode={!!activeColorGroupId} /></g>))}
               </g>
             </svg>
           )}
