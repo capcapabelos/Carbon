@@ -2,7 +2,8 @@
 /**
  * Project Location Picker — browse real projects & folders
  *
- * Shared modal used by NameLocationStep and OutputFolderStep.
+ * Shared modal used by NameLocationStep, SyncPanel, and any UI that needs
+ * to let the user pick a project + folder location.
  * Fetches from /api/projects to show real project hierarchy.
  *
  * Usage:

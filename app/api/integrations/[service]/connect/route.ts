@@ -509,18 +509,29 @@ export async function POST(
     }
 
     const body = await request.json();
-    const { userId, credentials } = body;
+    const {
+      userId,
+      credentials,
+      sourceName,
+      projectId,
+      parentFolderId,
+      // Optional but recommended: lets us cache the human-readable folder
+      // path on the source file metadata so the SyncPanel can show it without
+      // an extra path-resolution hop.
+      folderPath,
+      projectName,
+    } = body;
 
     if (!userId) {
       return NextResponse.json(
-        { success: false, error: 'User ID is required' }, 
+        { success: false, error: 'User ID is required' },
         { status: 400 }
       );
     }
 
     if (!credentials || typeof credentials !== 'object') {
       return NextResponse.json(
-        { success: false, error: 'Credentials are required' }, 
+        { success: false, error: 'Credentials are required' },
         { status: 400 }
       );
     }
@@ -557,6 +568,57 @@ export async function POST(
 
     if (dbError) throw dbError;
 
+    // ─── CREATE source FILE in project_files ─────────────────────────
+    // The source file is the navigable representation of this credential
+    // inside Project & Files. Its parent_id determines the default location
+    // where new syncs/datasets created from this source will live.
+    //
+    // This insert is best-effort: if the project_files schema isn't ready
+    // (e.g. constraint not yet applied), we log and continue — the connect
+    // itself succeeds and the user can still use the source. The wizard
+    // and project & files frontend gracefully handle missing source files.
+    let sourceFileId: string | null = null;
+    if (sourceName && projectId) {
+      try {
+        const { data: srcFile, error: srcErr } = await supabaseAdmin
+          .from('project_files')
+          .insert({
+            project_id: projectId,
+            user_id: userId,
+            parent_id: parentFolderId || null,
+            name: String(sourceName).trim(),
+            type: 'source',
+            source_id: credential.id,
+            metadata: {
+              service,
+              credentialId: credential.id,
+              connectedAt: new Date().toISOString(),
+              // Cached location of this source file in project & files.
+              // This is the default `outputFolder` for any sync created from
+              // this source — readers should treat the source's parent as the
+              // canonical location, but this cache avoids repeated lookups.
+              location: {
+                projectId,
+                folderId: parentFolderId || null,
+                folderPath: folderPath || null,
+                projectName: projectName || null,
+              },
+            },
+          })
+          .select('id')
+          .single();
+
+        if (srcErr) {
+          console.warn(`[API] ${service} connect — source file insert failed (non-fatal):`, srcErr.message);
+        } else {
+          sourceFileId = srcFile.id;
+          console.log(`[API] ${service} connect — created source file ${sourceFileId} for credential ${credential.id}`);
+        }
+      } catch (fileErr: any) {
+        console.warn(`[API] ${service} connect — source file insert exception (non-fatal):`, fileErr.message);
+      }
+    }
+
     // ─── DISPATCH DISCOVERY JOB for API services ─────────────────────
     const discoveryQueue = AUTO_DISCOVERY_SERVICES[service];
     let discoveryDispatched = false;
@@ -584,9 +646,10 @@ export async function POST(
       }
     }
 
-    return NextResponse.json({ 
-      success: true, 
+    return NextResponse.json({
+      success: true,
       credentialId: credential.id,
+      sourceFileId,
       message: `${config.name} connected successfully`,
       ...(discoveryDispatched ? { discovery: 'dispatched' } : {}),
     });

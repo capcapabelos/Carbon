@@ -22,6 +22,7 @@
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
+import { useRouter } from 'next/navigation';
 import { useWorkspace } from '../../WorkspaceShell';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import Image from 'next/image';
@@ -60,7 +61,7 @@ export interface ProjectFile {
   user_id: string;
   parent_id: string | null;
   name: string;
-  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'link_type' | 'notebook' | 'object_type' | 'object' | 'graph' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard';
+  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'link_type' | 'notebook' | 'object_type' | 'object' | 'graph' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard' | 'source' | 'sync';
   size_bytes: number;
   tags: string[];
   url: string;
@@ -115,6 +116,8 @@ const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   link_type: { bp: 'link', color: '#2d72d2' },
   training_run: { bp: 'learning', color: '#8B5CF6' },
   trained_model: { bp: 'model', color: '#8B5CF6' },
+  source: { bp: 'database', color: '#2d72d2' },
+  sync: { bp: 'data-sync', color: '#15B371' },
 };
 
 function FileTypeIcon({ type, metadata, darkMode }: { type: string; metadata?: Record<string, any> | null; darkMode?: boolean }) {
@@ -147,7 +150,7 @@ function SidebarIcon({ type }: { type: string }) {
 
 /** Determine if a file type is clickable (navigable) */
 function isClickableType(type: string): boolean {
-  return ['folder', 'graph', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page', 'link_type', 'training_run', 'trained_model'].includes(type);
+  return ['folder', 'graph', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page', 'link_type', 'training_run', 'trained_model', 'source', 'sync'].includes(type);
 }
 
 /** Check if a file extension is a parseable data file */
@@ -165,6 +168,7 @@ export default function ProjectDetailView({
 }: ProjectDetailViewProps) {
   const ws = useWorkspace();
   const { trackRecent } = ws;
+  const router = useRouter();
   const { darkMode } = useDarkMode();
   const [sidebarSection, setSidebarSection] = useState<SidebarSection>('files');
   const [files, setFiles] = useState<ProjectFile[]>([]);
@@ -485,6 +489,55 @@ export default function ProjectDetailView({
         nav: { viewType: navType as any, viewLabel: file.name, deepState },
       });
     };
+
+    // ── Source → /dashboard/integraciones with deep restore ──
+    // The source file represents a credential. Clicking it opens the
+    // integrations dashboard already deep-linked into that credential's
+    // detail view (where the user can configure syncs, view existing ones,
+    // etc.). Navigation is a hard route change since integrations live
+    // outside the workspace shell.
+    if (file.type === 'source') {
+      const credentialId = file.source_id || file.metadata?.credentialId;
+      const service = file.metadata?.service;
+      if (!credentialId || !service) {
+        toast.error('Source incompleto', {
+          description: 'Falta credentialId o service en el metadata del file.',
+        });
+        return;
+      }
+      const params = new URLSearchParams({
+        view: 'source-detail',
+        integrationId: String(service),
+        credentialId: String(credentialId),
+      });
+      track('source', 'integrations');
+      router.push(`/dashboard/integraciones?${params.toString()}`);
+      return;
+    }
+
+    // ── Sync → /dashboard/integraciones with sync deep state ──
+    // The sync file represents one specific sync of a source. Clicking it
+    // opens the source's detail view and (when SourceDetailView supports it
+    // in Phase 6) auto-selects this specific sync.
+    if (file.type === 'sync') {
+      const credentialId = file.metadata?.credentialId || file.source_id;
+      const service = file.metadata?.service;
+      if (!credentialId || !service) {
+        toast.error('Sync incompleto', {
+          description: 'Falta credentialId o service en el metadata del file.',
+        });
+        return;
+      }
+      const params = new URLSearchParams({
+        view: 'source-detail',
+        integrationId: String(service),
+        credentialId: String(credentialId),
+        syncFileId: file.id,
+      });
+      track('sync', 'integrations');
+      router.push(`/dashboard/integraciones?${params.toString()}`);
+      return;
+    }
 
     // ── Graph → Node tab editor ──
     if (file.type === 'graph') {

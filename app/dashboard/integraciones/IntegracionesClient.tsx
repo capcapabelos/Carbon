@@ -82,7 +82,7 @@ export default function IntegracionesClient({
     if (canRestoreDeep && initialIntegrationId) {
       const integration = IntegrationRegistry.getAll().find(i => i.id === initialIntegrationId);
       if (integration) {
-        return { integrationId: initialIntegrationId, sourceName: `Data Connection — ${integration.name}`, credentials: {}, outputFolder: null };
+        return { integrationId: initialIntegrationId, sourceName: `Data Connection — ${integration.name}`, credentials: {} };
       }
     }
     return null;
@@ -253,7 +253,7 @@ export default function IntegracionesClient({
   const handleSelectExistingSource = useCallback((source: ConnectedSource) => {
     const integration = IntegrationRegistry.getAll().find(i => i.id === source.integrationId);
     if (!integration) { toast.error('Integration not found', { description: source.integrationId }); return; }
-    const config: SourceConfig = { integrationId: source.integrationId, sourceName: source.name, credentials: {}, outputFolder: null };
+    const config: SourceConfig = { integrationId: source.integrationId, sourceName: source.name, credentials: {} };
     previousViewRef.current = activeView;
     setSelectedIntegration(integration); setSourceConfig(config);
     setExistingCredentialId(source.credentialId || null);

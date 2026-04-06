@@ -256,6 +256,81 @@ async function updateCredentialMetadata(
 }
 
 // ============================================================================
+// SYNC FILE HELPERS
+//
+// In Camino Z, a "sync" is a row in `project_files` with type='sync'. Its
+// `metadata` jsonb holds the entire sync configuration:
+//   {
+//     credentialId, sourceFileId, service,
+//     selectedTables: [...],
+//     syncConfig: { tableName: { rowLimit, ... } },
+//     outputFolder: { projectId, folderId, folderPath, projectName },
+//     scheduleStatus, lastFullSync, lastIncrementalSync,
+//     adaptiveIntervalMinutes, syncStreak, lastSyncStats, ...
+//   }
+//
+// The polling worker reads `selectedTables`, `syncConfig`, and `outputFolder`
+// from here (instead of from credential metadata) and writes back per-sync
+// state (lastFullSync, etc.) here as well. The credential is only consulted
+// for `tables` discovery cache and the encrypted credentials themselves.
+// ============================================================================
+
+interface SyncFileRow {
+  id: string;
+  user_id: string;
+  project_id: string;
+  parent_id: string | null;
+  source_id: string;
+  metadata: Record<string, any>;
+}
+
+async function getSyncFile(syncFileId: string): Promise<SyncFileRow | null> {
+  const { rows } = await query<SyncFileRow>(
+    `SELECT id, user_id, project_id, parent_id, source_id, metadata
+     FROM project_files
+     WHERE id = $1
+       AND type = 'sync'
+       AND trash_status = 'active'`,
+    [syncFileId],
+  );
+  return rows[0] || null;
+}
+
+/**
+ * Find all active sync files for a credential.
+ * Used by the scheduler to enqueue one job per sync when a credential is due.
+ */
+async function getSyncFilesByCredential(credentialId: string): Promise<SyncFileRow[]> {
+  const { rows } = await query<SyncFileRow>(
+    `SELECT id, user_id, project_id, parent_id, source_id, metadata
+     FROM project_files
+     WHERE source_id = $1
+       AND type = 'sync'
+       AND trash_status = 'active'
+     ORDER BY created_at ASC`,
+    [credentialId],
+  );
+  return rows;
+}
+
+/**
+ * Merge updates into a sync file's metadata jsonb.
+ * Uses jsonb concat (||) so callers don't need to fetch-modify-write.
+ */
+async function updateSyncFileMetadata(
+  syncFileId: string, updates: Record<string, any>,
+): Promise<void> {
+  await query(
+    `UPDATE project_files
+     SET metadata = COALESCE(metadata, '{}'::jsonb) || $1::jsonb,
+         updated_at = NOW()
+     WHERE id = $2
+       AND type = 'sync'`,
+    [JSON.stringify(updates), syncFileId],
+  );
+}
+
+// ============================================================================
 // SCHEDULING HELPERS (unchanged)
 // ============================================================================
 
@@ -462,6 +537,11 @@ export const workerDb = {
   getCredentialMetadata,
   updateCredentialMetadata,
 
+  // Sync files (project_files type='sync') — Camino Z
+  getSyncFile,
+  getSyncFilesByCredential,
+  updateSyncFileMetadata,
+
   // Scheduling
   setNextSyncAt,
   getDueCredentials,
@@ -480,5 +560,7 @@ export const workerDb = {
   getPoolStats,
   shutdown,
 };
+
+export type { SyncFileRow };
 
 export default workerDb;

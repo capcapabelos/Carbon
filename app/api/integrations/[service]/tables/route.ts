@@ -671,25 +671,61 @@ export async function GET(
 //   - Response contract unchanged — frontend needs zero changes
 // ============================================================================
 
+/**
+ * PUT /api/integrations/[service]/tables
+ *
+ * Camino Z: creates or updates a `sync` row in `project_files`. Each call
+ * either creates a brand-new sync (no syncFileId in body) or updates an
+ * existing one (syncFileId provided). The sync file's metadata is the single
+ * source of truth for selectedTables, syncConfig, and outputFolder. The
+ * polling worker reads from this file via job.data.syncFileId.
+ *
+ * Body:
+ *   userId           — required
+ *   credentialId     — required
+ *   selectedTables   — required, array of table names
+ *   syncConfig?      — optional per-table overrides
+ *   outputFolder?    — { projectId, folderId, folderPath, projectName }
+ *                       Required for create. If omitted on create, the source
+ *                       file's location is used as default.
+ *   syncFileId?      — if provided → UPDATE that sync file. Otherwise → CREATE.
+ *   syncName?        — optional name for new syncs (default: "Sync N").
+ */
 export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ service: string }> }
 ) {
   const { service } = await params;
   const body = await request.json();
-  const { userId, credentialId, selectedTables, syncConfig, outputFolder } = body;
+  const {
+    userId,
+    credentialId,
+    selectedTables,
+    syncConfig,
+    outputFolder,
+    syncFileId,
+    syncName,
+  } = body;
 
   if (!userId) return NextResponse.json({ error: 'userId required' }, { status: 400 });
   if (!credentialId || !Array.isArray(selectedTables)) {
     return NextResponse.json({ error: 'credentialId and selectedTables[] required' }, { status: 400 });
   }
 
-  // Safety limit — not a business limit
   if (selectedTables.length > TABLES_SAFETY_LIMIT) {
     return NextResponse.json({
       error: `Safety limit: maximum ${TABLES_SAFETY_LIMIT} tables per connection. You selected ${selectedTables.length}.`,
     }, { status: 400 });
   }
+
+  // Verify credential exists & belongs to user
+  const { data: credential } = await supabaseAdmin
+    .from('user_credentials')
+    .select('id, user_id, service_type')
+    .eq('id', credentialId)
+    .eq('user_id', userId)
+    .single();
+  if (!credential) return NextResponse.json({ error: 'Credential not found' }, { status: 404 });
 
   // Build sync config — each table gets its own row limit
   const finalSyncConfig: Record<string, any> = {};
@@ -703,46 +739,194 @@ export async function PUT(
     };
   }
 
-  const { data: current } = await supabaseAdmin
-    .from('user_credentials')
-    .select('metadata')
-    .eq('id', credentialId)
+  // ── Resolve outputFolder: explicit > existing sync's folder > source file's location ──
+  let resolvedOutputFolder = outputFolder
+    ? {
+        projectId: outputFolder.projectId,
+        folderId: outputFolder.folderId || null,
+        folderPath: outputFolder.folderPath || null,
+        projectName: outputFolder.projectName || null,
+      }
+    : null;
+
+  // ── Look up the source file (it carries the canonical location for this credential) ──
+  const { data: sourceFile } = await supabaseAdmin
+    .from('project_files')
+    .select('id, project_id, parent_id, metadata')
     .eq('user_id', userId)
-    .single();
+    .eq('type', 'source')
+    .eq('source_id', credentialId)
+    .eq('trash_status', 'active')
+    .order('created_at', { ascending: true })
+    .limit(1)
+    .maybeSingle();
 
-  if (!current) return NextResponse.json({ error: 'Credential not found' }, { status: 404 });
+  let resultSyncFileId: string | null = null;
 
-  const updatedMetadata = {
-    ...(current.metadata as Record<string, any> || {}),
-    selected_tables: selectedTables,
-    sync_config: finalSyncConfig,
-    tables_selected_at: new Date().toISOString(),
-    ...(outputFolder ? { output_folder: {
-      projectId: outputFolder.projectId,
-      folderId: outputFolder.folderId,
-      folderPath: outputFolder.folderPath,
-    }} : {}),
-  };
+  if (syncFileId) {
+    // ═══════════════════════════════════════════════════════════
+    // UPDATE existing sync file
+    // ═══════════════════════════════════════════════════════════
+    const { data: existing } = await supabaseAdmin
+      .from('project_files')
+      .select('id, user_id, source_id, metadata, project_id, parent_id')
+      .eq('id', syncFileId)
+      .eq('type', 'sync')
+      .eq('trash_status', 'active')
+      .maybeSingle();
 
-  await supabaseAdmin
-    .from('user_credentials')
-    .update({ metadata: updatedMetadata, updated_at: new Date().toISOString() })
-    .eq('id', credentialId);
+    if (!existing) {
+      return NextResponse.json({ error: 'Sync file not found or trashed' }, { status: 404 });
+    }
+    if (existing.user_id !== userId) {
+      return NextResponse.json({ error: 'Sync file does not belong to user' }, { status: 403 });
+    }
+    if (existing.source_id !== credentialId) {
+      return NextResponse.json({
+        error: 'Sync file does not belong to this credential',
+      }, { status: 400 });
+    }
 
-  // Trigger selective sync
+    // If outputFolder wasn't supplied, keep the existing one
+    if (!resolvedOutputFolder) {
+      const existingOutput = (existing.metadata as any)?.outputFolder;
+      if (existingOutput) {
+        resolvedOutputFolder = existingOutput;
+      }
+    }
+
+    const updatedMetadata = {
+      ...(existing.metadata as Record<string, any> || {}),
+      selectedTables,
+      syncConfig: finalSyncConfig,
+      ...(resolvedOutputFolder ? { outputFolder: resolvedOutputFolder } : {}),
+      tablesSelectedAt: new Date().toISOString(),
+    };
+
+    // Move the file in project_files if outputFolder changed
+    const updates: Record<string, any> = {
+      metadata: updatedMetadata,
+      updated_at: new Date().toISOString(),
+    };
+    if (resolvedOutputFolder?.projectId && resolvedOutputFolder.projectId !== existing.project_id) {
+      updates.project_id = resolvedOutputFolder.projectId;
+    }
+    if (
+      resolvedOutputFolder &&
+      (resolvedOutputFolder.folderId ?? null) !== (existing.parent_id ?? null)
+    ) {
+      updates.parent_id = resolvedOutputFolder.folderId || null;
+    }
+
+    const { error: updErr } = await supabaseAdmin
+      .from('project_files')
+      .update(updates)
+      .eq('id', syncFileId);
+
+    if (updErr) {
+      console.error('[Tables API] Sync file update failed:', updErr);
+      return NextResponse.json({ error: updErr.message }, { status: 500 });
+    }
+
+    resultSyncFileId = syncFileId;
+  } else {
+    // ═══════════════════════════════════════════════════════════
+    // CREATE new sync file
+    // ═══════════════════════════════════════════════════════════
+
+    // Default outputFolder to source file's location if not provided
+    if (!resolvedOutputFolder && sourceFile) {
+      const sourceLocation = (sourceFile.metadata as any)?.location;
+      resolvedOutputFolder = {
+        projectId: sourceFile.project_id,
+        folderId: sourceFile.parent_id || null,
+        folderPath: sourceLocation?.folderPath || null,
+        projectName: sourceLocation?.projectName || null,
+      };
+    }
+
+    if (!resolvedOutputFolder?.projectId) {
+      return NextResponse.json({
+        error: 'outputFolder required (no source file found to derive default location)',
+      }, { status: 400 });
+    }
+
+    // Auto-generate sync name if not provided
+    let resolvedSyncName = syncName;
+    if (!resolvedSyncName) {
+      const { count } = await supabaseAdmin
+        .from('project_files')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .eq('type', 'sync')
+        .eq('source_id', credentialId)
+        .eq('trash_status', 'active');
+      resolvedSyncName = `Sync ${(count || 0) + 1}`;
+    }
+
+    const { data: newSync, error: insertErr } = await supabaseAdmin
+      .from('project_files')
+      .insert({
+        project_id: resolvedOutputFolder.projectId,
+        user_id: userId,
+        parent_id: resolvedOutputFolder.folderId || null,
+        name: String(resolvedSyncName).trim(),
+        type: 'sync',
+        source_id: credentialId,
+        metadata: {
+          credentialId,
+          sourceFileId: sourceFile?.id || null,
+          service,
+          selectedTables,
+          syncConfig: finalSyncConfig,
+          outputFolder: resolvedOutputFolder,
+          scheduleStatus: 'manual',
+          createdAt: new Date().toISOString(),
+          tablesSelectedAt: new Date().toISOString(),
+        },
+      })
+      .select('id')
+      .single();
+
+    if (insertErr) {
+      console.error('[Tables API] Sync file create failed:', insertErr);
+      return NextResponse.json({ error: insertErr.message }, { status: 500 });
+    }
+    resultSyncFileId = newSync.id;
+  }
+
+  // ── Enqueue full_sync job for this specific sync file ──
+  let dispatched = false;
   try {
     const queueName = `${service}-polling`;
     const queue = new Queue(queueName, { connection: getRedisConnection() });
-    await queue.add(`${service}-selective-sync-${credentialId}`, {
-      credentialId, userId, serviceType: service,
-      jobType: 'full_sync', triggeredAt: new Date().toISOString(),
-    }, { priority: 1 });
+    await queue.add(
+      `${service}-full-sync-${resultSyncFileId}`,
+      {
+        userId,
+        credentialId,
+        syncFileId: resultSyncFileId,
+        serviceType: service,
+        jobType: 'full_sync',
+        triggeredAt: new Date().toISOString(),
+      },
+      {
+        jobId: `full-sync-${resultSyncFileId}-${Date.now()}`,
+        priority: 1,
+      }
+    );
+    dispatched = true;
   } catch (e) {
     console.warn('[Tables API] Queue not available:', e);
   }
 
   return NextResponse.json({
-    success: true, selectedTables, syncConfig: finalSyncConfig,
-    message: `${selectedTables.length} ${service === 'excel' ? 'sheets' : service === 'azure' ? 'containers' : 'tables'} selected. Sync starting...`,
+    success: true,
+    syncFileId: resultSyncFileId,
+    selectedTables,
+    syncConfig: finalSyncConfig,
+    outputFolder: resolvedOutputFolder,
+    dispatched,
+    message: `${selectedTables.length} ${service === 'excel' ? 'sheets' : service === 'azure' ? 'containers' : 'tables'} selected. ${dispatched ? 'Sync starting…' : 'Sync queued (worker offline).'}`,
   });
 }

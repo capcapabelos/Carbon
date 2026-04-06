@@ -80,6 +80,8 @@ const SEARCH_ICONS: Record<string, { bp: string; color: string }> = {
   graph: { bp: 'layout', color: '#CF3F38' },
   workflow: { bp: 'flow-branch', color: '#F59E0B' },
   dashboard: { bp: 'page-layout', color: '#2d72d2' },
+  source: { bp: 'database', color: '#2d72d2' },
+  sync: { bp: 'data-sync', color: '#15B371' },
 };
 
 function SearchTypeIcon({ type, metadata }: { type: string; metadata?: Record<string, any> | null }) {

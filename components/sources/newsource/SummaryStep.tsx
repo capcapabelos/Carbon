@@ -1,5 +1,9 @@
 // components/sources/newsource/SummaryStep.tsx
-// Step 5: Summary — review configuration and CTA to explore/import data
+// Step 4: Summary — review configuration and CTA to explore/import data
+//
+// v3: Replaced "Carpeta de salida" row with "Ubicación" row pointing to the
+//     project_files location chosen in Step 2 (which is the source's home AND
+//     the default location for syncs/datasets).
 // v2: Accepts isConnecting prop to show loading state on Explore button
 
 'use client';
@@ -7,21 +11,22 @@
 import React from 'react';
 import Image from 'next/image';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 
 interface SummaryStepProps {
   serviceName: string;
   serviceLogo: string;
   sourceName: string;
-  outputFolder: string | null;
+  projectLocation: LocationSelection | null;
   onExplore: () => void;
-  isConnecting?: boolean; // 🆕 v2
+  isConnecting?: boolean;
 }
 
 export default function SummaryStep({
   serviceName,
   serviceLogo,
   sourceName,
-  outputFolder,
+  projectLocation,
   onExplore,
   isConnecting = false,
 }: SummaryStepProps) {
@@ -52,9 +57,10 @@ export default function SummaryStep({
           </div>
 
           <div className={styles.wizSummaryRow}>
-            <span className={styles.wizSummaryLabel}>Carpeta de salida</span>
+            <span className={styles.wizSummaryLabel}>Ubicación</span>
             <span className={styles.wizSummaryValue}>
-              {outputFolder || <em className={styles.wizSummaryEmpty}>No configurada</em>}
+              {projectLocation?.folderPath || projectLocation?.projectName ||
+                <em className={styles.wizSummaryEmpty}>No seleccionada</em>}
             </span>
           </div>
 

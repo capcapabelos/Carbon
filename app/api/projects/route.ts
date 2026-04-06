@@ -135,6 +135,57 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ path, space, projectName, segments, projectId, parentFolderId });
   }
 
+  // ── Scope: source_by_credential — find the single `source` file for a credential ──
+  // Used by SyncPanel/SourceDetailView to determine the default output folder
+  // (the source's own location in project & files) when creating new syncs.
+  // Returns { source: ProjectFile | null }. One credential = at most one source file.
+  if (scope === 'source_by_credential') {
+    const credentialId = sp.get('credentialId');
+    if (!credentialId) {
+      return NextResponse.json({ error: 'credentialId required' }, { status: 400 });
+    }
+    const { data, error } = await supabaseAdmin
+      .from('project_files')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('type', 'source')
+      .eq('source_id', credentialId)
+      .eq('trash_status', 'active')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+
+    if (error) {
+      console.error('[Projects API] source_by_credential error:', error);
+      return NextResponse.json({ source: null });
+    }
+    return NextResponse.json({ source: data || null });
+  }
+
+  // ── Scope: syncs_by_credential — list all `sync` files for a credential ──
+  // Used by SourceDetailView to render the list of existing syncs of a source.
+  // Returns { syncs: ProjectFile[] }. N syncs per credential.
+  if (scope === 'syncs_by_credential') {
+    const credentialId = sp.get('credentialId');
+    if (!credentialId) {
+      return NextResponse.json({ error: 'credentialId required' }, { status: 400 });
+    }
+    const { data, error } = await supabaseAdmin
+      .from('project_files')
+      .select('*, user_projects!inner(name, space)')
+      .eq('user_id', userId)
+      .eq('type', 'sync')
+      .eq('source_id', credentialId)
+      .eq('trash_status', 'active')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.error('[Projects API] syncs_by_credential error:', error);
+      return NextResponse.json({ syncs: [] });
+    }
+    return NextResponse.json({ syncs: data || [] });
+  }
+
   // ── Scope: training_runs — all training runs across projects ──
   if (scope === 'training_runs') {
     const statusFilter = sp.get('status'); // queued | training | ready | failed
@@ -525,7 +576,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'projectId, name, fileType required' }, { status: 400 });
   }
 
-const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type', 'knowledge'];
+const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type', 'knowledge', 'source', 'sync'];
   if (!validTypes.includes(fileType)) {
     return NextResponse.json({ error: `Invalid fileType. Must be: ${validTypes.join(', ')}` }, { status: 400 });
   }
@@ -582,6 +633,83 @@ export async function PUT(request: NextRequest) {
 
   if (Object.keys(safeFields).length === 0) {
     return NextResponse.json({ error: 'No valid fields to update' }, { status: 400 });
+  }
+
+  // ── Camino Z: when a `sync` file is moved (parent_id change), propagate
+  //    the new location to its metadata.outputFolder so the polling worker
+  //    starts writing datasets at the new path on the next run.
+  if (
+    type === 'file'
+    && safeFields.parent_id !== undefined
+  ) {
+    const { data: existing } = await supabaseAdmin
+      .from('project_files')
+      .select('type, project_id, metadata')
+      .eq('id', id)
+      .eq('user_id', userId)
+      .single();
+
+    if (existing?.type === 'sync') {
+      // Resolve the human-readable folder path of the new parent.
+      // Walk parent_id chain up from the new parent_id, collecting names.
+      const newParentId: string | null = safeFields.parent_id || null;
+      let folderPath = '';
+      let projectName: string | null = null;
+
+      if (newParentId) {
+        const segments: string[] = [];
+        let cursor: string | null = newParentId;
+        for (let depth = 0; depth < 16 && cursor; depth++) {
+          const result: { data: { name: string; parent_id: string | null } | null } = await supabaseAdmin
+            .from('project_files')
+            .select('name, parent_id')
+            .eq('id', cursor)
+            .eq('user_id', userId)
+            .single();
+          if (!result.data) break;
+          segments.unshift(result.data.name);
+          cursor = result.data.parent_id || null;
+        }
+        const { data: proj } = await supabaseAdmin
+          .from('user_projects')
+          .select('name')
+          .eq('id', existing.project_id)
+          .single();
+        projectName = proj?.name || null;
+        folderPath = projectName
+          ? `/${projectName}/${segments.join('/')}`
+          : `/${segments.join('/')}`;
+      } else {
+        // Moved to project root
+        const { data: proj } = await supabaseAdmin
+          .from('user_projects')
+          .select('name')
+          .eq('id', existing.project_id)
+          .single();
+        projectName = proj?.name || null;
+        folderPath = projectName ? `/${projectName}` : '';
+      }
+
+      // Merge into metadata.outputFolder. Don't clobber unrelated fields.
+      const currentMeta = (existing.metadata as Record<string, any>) || {};
+      const mergedMetadata = {
+        ...currentMeta,
+        outputFolder: {
+          ...(currentMeta.outputFolder || {}),
+          projectId: existing.project_id,
+          folderId: newParentId,
+          folderPath,
+          projectName: projectName || currentMeta.outputFolder?.projectName,
+        },
+      };
+      // If caller also passed a metadata update, prefer their fields on top
+      // (but our outputFolder still wins because we set it last)
+      safeFields.metadata = {
+        ...mergedMetadata,
+        ...(safeFields.metadata || {}),
+        outputFolder: mergedMetadata.outputFolder,
+      };
+    }
   }
 
   const { data, error } = await supabaseAdmin

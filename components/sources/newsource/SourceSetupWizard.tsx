@@ -1,10 +1,12 @@
 // components/sources/newsource/SourceSetupWizard.tsx
 // Multi-step wizard for creating a new source — Palantir Foundry style
-// v3: Auto-connect credential services on "Explorar" click
-//     - For non-OAuth services: POSTs to /api/integrations/[service]/connect before completing
-//     - Step 3 validation respects displayOptions.show (conditional fields)
-//     - Shows connecting state on Explore button
 //
+// v4: Step 4 (OutputFolderStep) removed.
+//     The location chosen in Step 2 is now the source's home in Project & Files
+//     AND the default output folder for new syncs/datasets created from it.
+//     The connect endpoint creates a `source` file at that location.
+//
+// v3: Auto-connect credential services on "Explorar" click
 // v2: Step validation — Continue button disabled when step is incomplete
 
 'use client';
@@ -18,12 +20,10 @@ import { ArrowLeftIcon } from '@/components/sources/Icons';
 import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
 import type { IntegrationDefinition } from '@/app/dashboard/integraciones/lib/registry';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
-import type { OutputFolderInfo } from './OutputFolderStep';
 
 import OverviewStep from './OverviewStep';
 import NameLocationStep from './NameLocationStep';
 import ConnectionDetailsStep from './ConnectionDetailsStep';
-import OutputFolderStep from './OutputFolderStep';
 import SummaryStep from './SummaryStep';
 
 // ============================================================================
@@ -44,10 +44,16 @@ export interface SourceConfig {
   integrationId: string;
   sourceName: string;
   credentials: Record<string, any>;
-  outputFolder: string | null;
+  /**
+   * Where the source lives in Project & Files. This is also the default
+   * location for any sync/dataset created later from this source.
+   * Picked in Step 2 of the wizard.
+   */
   projectLocation?: LocationSelection | null;
-  outputFolderInfo?: OutputFolderInfo | null;
-  credentialId?: string | null; // 🆕 v3: returned from connect endpoint
+  /** Returned from connect endpoint — the credential row id. */
+  credentialId?: string | null;
+  /** Returned from connect endpoint — the project_files row id of type='source'. */
+  sourceFileId?: string | null;
 }
 
 // ============================================================================
@@ -58,8 +64,7 @@ const STEPS = [
   { id: 'overview', label: 'Overview', number: 1 },
   { id: 'name', label: 'Nombre y ubicación', number: 2 },
   { id: 'connection', label: 'Connection details', number: 3 },
-  { id: 'output', label: 'Output folder', number: 4 },
-  { id: 'summary', label: 'Summary', number: 5 },
+  { id: 'summary', label: 'Summary', number: 4 },
 ] as const;
 
 type StepId = typeof STEPS[number]['id'];
@@ -132,12 +137,9 @@ export default function SourceSetupWizard({
   const [credentials, setCredentials] = useState<Record<string, any>>({});
 
   const [projectLocation, setProjectLocation] = useState<LocationSelection | null>(null);
-  const [outputFolderInfo, setOutputFolderInfo] = useState<OutputFolderInfo | null>(null);
 
   // 🆕 v3: connecting state for the Explore button
   const [isConnecting, setIsConnecting] = useState(false);
-
-  const outputFolder = outputFolderInfo?.folderPath || null;
 
   // Restore state from sessionStorage if returning from OAuth
   React.useEffect(() => {
@@ -150,7 +152,6 @@ export default function SourceSetupWizard({
             if (state.sourceName) setSourceName(state.sourceName);
             if (state.credentials) setCredentials(state.credentials);
             if (state.projectLocation) setProjectLocation(state.projectLocation);
-            if (state.outputFolderInfo) setOutputFolderInfo(state.outputFolderInfo);
           }
           sessionStorage.removeItem('sourceWizardState');
         }
@@ -165,10 +166,9 @@ export default function SourceSetupWizard({
         sourceName,
         credentials,
         projectLocation,
-        outputFolderInfo,
       }));
     } catch {}
-  }, [integration.id, sourceName, credentials, projectLocation, outputFolderInfo]);
+  }, [integration.id, sourceName, credentials, projectLocation]);
 
   const currentIndex = STEPS.findIndex(s => s.id === currentStep);
   const isFirst = currentIndex === 0;
@@ -207,18 +207,13 @@ export default function SourceSetupWizard({
       }
     }
 
-    // Step 4: Output folder
-    const step4Valid = !!outputFolderInfo;
-    const step4Reason = !outputFolderInfo ? 'Configura una carpeta de salida' : '';
-
     return {
       overview: { valid: true, reason: '' },
       name: { valid: step2Valid, reason: step2Reason },
       connection: { valid: step3Valid, reason: step3Reason },
-      output: { valid: step4Valid, reason: step4Reason },
       summary: { valid: true, reason: '' },
     };
-  }, [sourceName, projectLocation, oauthConnected, isOAuth, integration.id, integration.name, credentials, outputFolderInfo]);
+  }, [sourceName, projectLocation, oauthConnected, isOAuth, integration.id, integration.name, credentials]);
 
   const currentStepValid = stepValidation[currentStep]?.valid ?? true;
   const currentStepReason = stepValidation[currentStep]?.reason ?? '';
@@ -250,20 +245,22 @@ export default function SourceSetupWizard({
   // ════════════════════════════════════════════════════
 
   const handleExplore = useCallback(async () => {
-    // For OAuth services, credentials are already saved via the redirect flow
+    // For OAuth services, credentials are already saved via the redirect flow.
+    // The source file for OAuth services is created elsewhere (in the OAuth
+    // callback handler), so we just hand off the wizard state.
     if (isOAuth) {
       onComplete({
         integrationId: integration.id,
         sourceName,
         credentials,
-        outputFolder,
         projectLocation,
-        outputFolderInfo,
       });
       return;
     }
 
-    // For credential services: POST to connect endpoint to test + encrypt + save
+    // For credential services: POST to connect endpoint to test + encrypt + save.
+    // The endpoint also creates the `source` file in project_files at the
+    // location chosen in Step 2 (passed via projectId + parentFolderId).
     setIsConnecting(true);
     try {
       const connectPath = integration.connectPath || `/api/integrations/${integration.id}/connect`;
@@ -271,7 +268,15 @@ export default function SourceSetupWizard({
       const response = await fetch(connectPath, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, credentials }),
+        body: JSON.stringify({
+          userId,
+          credentials,
+          sourceName,
+          projectId: projectLocation?.projectId || null,
+          parentFolderId: projectLocation?.folderId || null,
+          folderPath: projectLocation?.folderPath || null,
+          projectName: projectLocation?.projectName || null,
+        }),
       });
 
       const data = await response.json();
@@ -280,7 +285,6 @@ export default function SourceSetupWizard({
         throw new Error(data.error || 'Failed to connect');
       }
 
-      // Success — pass credentialId to parent
       toast.success(`${integration.name} conectado`, {
         description: data.discovery === 'dispatched'
           ? 'Discovery job iniciado. Los datos se importarán automáticamente.'
@@ -292,10 +296,9 @@ export default function SourceSetupWizard({
         integrationId: integration.id,
         sourceName,
         credentials,
-        outputFolder,
         projectLocation,
-        outputFolderInfo,
         credentialId: data.credentialId || null,
+        sourceFileId: data.sourceFileId || null,
       });
     } catch (err: any) {
       console.error('[SourceSetupWizard] Connect error:', err);
@@ -306,13 +309,12 @@ export default function SourceSetupWizard({
     } finally {
       setIsConnecting(false);
     }
-  }, [isOAuth, integration, sourceName, credentials, outputFolder, projectLocation, outputFolderInfo, userId, onComplete]);
+  }, [isOAuth, integration, sourceName, credentials, projectLocation, userId, onComplete]);
 
   const getContinueLabel = () => {
     switch (currentStep) {
       case 'name': return 'Save and continue →';
       case 'connection': return 'Save and continue →';
-      case 'output': return 'Save and continue →';
       default: return 'Continue →';
     }
   };
@@ -411,17 +413,11 @@ export default function SourceSetupWizard({
                 oauthConnected={oauthConnected}
               />
             )}
-            {currentStep === 'output' && (
-              <OutputFolderStep
-                serviceName={integration.name} sourceName={sourceName}
-                userId={userId} projectLocation={projectLocation}
-                outputFolder={outputFolderInfo} onOutputFolderChange={setOutputFolderInfo}
-              />
-            )}
             {currentStep === 'summary' && (
               <SummaryStep
                 serviceName={integration.name} serviceLogo={integration.logo}
-                sourceName={sourceName} outputFolder={outputFolder}
+                sourceName={sourceName}
+                projectLocation={projectLocation}
                 onExplore={handleExplore}
                 isConnecting={isConnecting}
               />

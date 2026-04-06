@@ -142,7 +142,16 @@ async function fetchDueCredentials(): Promise<DueItem[]> {
 }
 
 // ============================================================================
-// ENQUEUE + UPDATE next_sync_at (v4.1: workerDb)
+// ENQUEUE + UPDATE next_sync_at
+//
+// Camino Z: when a credential is due, fan out one job per active sync file.
+// Each job carries its own syncFileId so the worker reads per-sync config
+// (selectedTables, syncConfig, outputFolder) from project_files.
+//
+// next_sync_at still lives on user_credentials.next_sync_at — when a credential
+// is due, ALL its sync files run together. Per-sync schedules are a future
+// iteration; the architecture supports it (each sync's adaptiveIntervalMinutes
+// already lives on its own metadata).
 // ============================================================================
 
 async function enqueueAndScheduleNext(item: DueItem): Promise<boolean> {
@@ -151,30 +160,86 @@ async function enqueueAndScheduleNext(item: DueItem): Promise<boolean> {
 
   const queue = getQueue(queueName);
   const itemKey = item.source === 'credential' ? item.id! : `${item.userId}-${item.serviceType}`;
-  const jobId = `incremental-${itemKey}-${Math.floor(Date.now() / 60000)}`;
 
   try {
-    const jobData: Record<string, any> = {
-      userId: item.userId, serviceType: item.serviceType,
-      jobType: 'incremental_sync', triggeredAt: new Date().toISOString(),
-    };
-    if (item.source === 'credential') jobData.credentialId = item.id;
+    // ── Camino Z: credential-based services fan out per sync file ──
+    if (item.source === 'credential' && item.id) {
+      const syncFiles = await workerDb.getSyncFilesByCredential(item.id);
 
-    await queue.add(`${item.serviceType}-sync-${itemKey}`, jobData, {
-      jobId, priority: 3, removeOnComplete: true,
-    });
+      if (syncFiles.length === 0) {
+        // No active syncs for this credential — nothing to do, but still
+        // reschedule to avoid hot-looping the scheduler on this credential.
+        const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
+        await workerDb.setNextSyncAt('user_credentials', item.id, nextSyncAt);
+        workerLogger.debug(
+          { credentialId: item.id, service: item.serviceType },
+          '⏭️ [SCHEDULER] Credential has no active sync files'
+        );
+        return false;
+      }
+
+      const tickBucket = Math.floor(Date.now() / 60000);
+      let enqueued = 0;
+      for (const sf of syncFiles) {
+        const jobId = `incremental-sync-${sf.id}-${tickBucket}`;
+        try {
+          await queue.add(
+            `${item.serviceType}-sync-${sf.id}`,
+            {
+              userId: item.userId,
+              credentialId: item.id,
+              syncFileId: sf.id,
+              serviceType: item.serviceType,
+              jobType: 'incremental_sync',
+              triggeredAt: new Date().toISOString(),
+            },
+            { jobId, priority: 3, removeOnComplete: true }
+          );
+          enqueued++;
+        } catch (err: any) {
+          // Dedupe on jobId is fine — another instance of the scheduler may
+          // already have enqueued this same sync within this 1-minute bucket.
+          if (!err.message?.includes('already exists')) {
+            workerLogger.error(
+              { error: err.message, syncFileId: sf.id },
+              '❌ [SCHEDULER] Per-sync enqueue failed'
+            );
+          }
+        }
+      }
+
+      const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
+      await workerDb.setNextSyncAt('user_credentials', item.id, nextSyncAt);
+
+      workerLogger.info(
+        {
+          credentialId: item.id, service: item.serviceType,
+          syncCount: syncFiles.length, enqueued,
+          interval: item.intervalMinutes, nextSync: nextSyncAt.toISOString(),
+        },
+        `📤 [SCHEDULER] Enqueued ${enqueued}/${syncFiles.length} sync(s) → next in ${item.intervalMinutes}min`
+      );
+      return enqueued > 0;
+    }
+
+    // ── Legacy path (api_connections / OAuth services — Hubspot, etc.) ──
+    const jobId = `incremental-${itemKey}-${Math.floor(Date.now() / 60000)}`;
+    await queue.add(
+      `${item.serviceType}-sync-${itemKey}`,
+      {
+        userId: item.userId, serviceType: item.serviceType,
+        jobType: 'incremental_sync', triggeredAt: new Date().toISOString(),
+      },
+      { jobId, priority: 3, removeOnComplete: true }
+    );
 
     const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
-    if (item.source === 'credential') {
-      await workerDb.setNextSyncAt('user_credentials', item.id!, nextSyncAt);
-    } else {
-      await workerDb.setNextSyncAt('api_connections', item.userId, nextSyncAt, item.serviceType);
-    }
+    await workerDb.setNextSyncAt('api_connections', item.userId, nextSyncAt, item.serviceType);
 
     workerLogger.info({
       key: itemKey, service: item.serviceType, interval: item.intervalMinutes,
-      nextSync: nextSyncAt.toISOString(), source: item.source,
-    }, `📤 [SCHEDULER] Enqueued → next in ${item.intervalMinutes}min`);
+      nextSync: nextSyncAt.toISOString(),
+    }, `📤 [SCHEDULER] Enqueued (legacy) → next in ${item.intervalMinutes}min`);
 
     return true;
   } catch (err: any) {
@@ -350,17 +415,53 @@ export async function triggerDiscovery(userId: string, credentialId: string): Pr
   return job.id || 'unknown';
 }
 
-export async function triggerFullSync(userId: string, credentialId: string): Promise<string> {
-  const { data: cred } = await supabaseAdmin.from('user_credentials').select('service_type')
-    .eq('id', credentialId).eq('user_id', userId).single();
+/**
+ * Trigger an immediate full_sync job for a specific sync file (Camino Z).
+ * The sync file's metadata (selectedTables, syncConfig, outputFolder) is the
+ * sole source of truth for what gets processed.
+ */
+export async function triggerFullSync(userId: string, syncFileId: string): Promise<string> {
+  // Resolve the sync file → credential → service_type
+  const { data: syncFile } = await supabaseAdmin
+    .from('project_files')
+    .select('source_id, metadata, type, user_id, trash_status')
+    .eq('id', syncFileId)
+    .single();
+
+  if (!syncFile || syncFile.type !== 'sync' || syncFile.trash_status !== 'active') {
+    throw new Error('Sync file not found or not active');
+  }
+  if (syncFile.user_id !== userId) {
+    throw new Error('Sync file does not belong to user');
+  }
+
+  const credentialId = syncFile.source_id || (syncFile.metadata as any)?.credentialId;
+  if (!credentialId) throw new Error('Sync file has no credentialId');
+
+  const { data: cred } = await supabaseAdmin
+    .from('user_credentials')
+    .select('service_type')
+    .eq('id', credentialId)
+    .eq('user_id', userId)
+    .single();
   if (!cred) throw new Error('Credential not found');
+
   const queueName = SERVICE_QUEUE_MAP[cred.service_type];
   if (!queueName) throw new Error(`No queue for: ${cred.service_type}`);
+
   const queue = getQueue(queueName);
-  const job = await queue.add(`full-sync-${credentialId}`, {
-    credentialId, userId, serviceType: cred.service_type, jobType: 'full_sync',
-    triggeredAt: new Date().toISOString(),
-  }, { jobId: `full-sync-${credentialId}-${Date.now()}`, priority: 2 });
+  const job = await queue.add(
+    `full-sync-${syncFileId}`,
+    {
+      userId,
+      credentialId,
+      syncFileId,
+      serviceType: cred.service_type,
+      jobType: 'full_sync',
+      triggeredAt: new Date().toISOString(),
+    },
+    { jobId: `full-sync-${syncFileId}-${Date.now()}`, priority: 2 }
+  );
   return job.id || 'unknown';
 }
 

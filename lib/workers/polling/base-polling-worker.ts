@@ -107,6 +107,14 @@ export interface PollingJobData {
   userId: string;
   connectionId?: string;
   credentialId?: string;
+  /**
+   * Camino Z: identifies the specific `project_files` row of type='sync'
+   * that this job should process. The worker reads selectedTables, syncConfig,
+   * and outputFolder from the sync file's metadata. When omitted, the job is
+   * legacy and the worker logs a warn + skip (we no longer fall back to
+   * credential metadata for sync config).
+   */
+  syncFileId?: string;
   jobType: 'discovery' | 'full_sync' | 'incremental_sync' | 'initial_load' | 'incremental_poll' | 'test_connection' | 'cleanup';
   serviceType?: string;
   triggeredAt?: string;
@@ -425,6 +433,66 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
+  // SYNC CONTEXT — Camino Z
+  //
+  // Loads the per-sync configuration from a project_files row of type='sync'.
+  // Every job that processes data (full_sync, incremental_sync, initial_load,
+  // incremental_poll) requires a syncFileId in its payload — that file is the
+  // single source of truth for what tables to sync, with what config, into
+  // what output folder. Returns null when the syncFileId is missing or the
+  // file is gone (trashed/deleted), and the caller should skip the job.
+  // ============================================================================
+
+  protected async loadSyncContext(
+    job: Job<PollingJobData>
+  ): Promise<{
+    syncFileId: string;
+    selectedTables: string[];
+    syncConfig: Record<string, any>;
+    outputFolder: { projectId: string; folderId: string | null; folderPath?: string; projectName?: string } | null;
+    syncMetadata: Record<string, any>;
+  } | null> {
+    const syncFileId = job.data.syncFileId;
+    if (!syncFileId) {
+      workerLogger.warn(
+        { jobId: job.id, jobType: job.data.jobType, service: this.serviceType },
+        `[${this.serviceType}] Job missing syncFileId — skipping (Camino Z requires per-sync identification)`
+      );
+      return null;
+    }
+    const syncFile = await workerDb.getSyncFile(syncFileId);
+    if (!syncFile) {
+      workerLogger.warn(
+        { syncFileId, service: this.serviceType },
+        `[${this.serviceType}] Sync file not found or trashed — skipping`
+      );
+      return null;
+    }
+    const meta = (syncFile.metadata || {}) as Record<string, any>;
+    const rawOutput = meta.outputFolder || null;
+    return {
+      syncFileId,
+      selectedTables: Array.isArray(meta.selectedTables) ? meta.selectedTables : [],
+      syncConfig: (meta.syncConfig as Record<string, any>) || {},
+      outputFolder: rawOutput
+        ? {
+            projectId: rawOutput.projectId,
+            folderId: rawOutput.folderId || null,
+            folderPath: rawOutput.folderPath,
+            projectName: rawOutput.projectName,
+          }
+        : null,
+      syncMetadata: meta,
+    };
+  }
+
+  protected async updateSyncFileMetadata(
+    syncFileId: string, updates: Record<string, any>
+  ): Promise<void> {
+    await workerDb.updateSyncFileMetadata(syncFileId, updates);
+  }
+
+  // ============================================================================
   // SCHEMA HELPER (unchanged)
   // ============================================================================
 
@@ -547,7 +615,7 @@ export abstract class BasePollingWorker {
           break;
         case 'incremental_poll':
           if (!tableConfig) throw new Error('tableConfig required for incremental_poll');
-          await this.handleIncrementalPoll(userId, connectionId, tableConfig);
+          await this.handleIncrementalPoll(userId, connectionId, tableConfig, job);
           break;
         default:
           workerLogger.warn({ jobType }, `[${this.serviceType}] Unknown job type`);
@@ -599,31 +667,49 @@ export abstract class BasePollingWorker {
   protected async handleFullSync(
     userId: string, connectionId: string, job: Job<PollingJobData>
   ): Promise<void> {
-    const metadata = await this.getCredentialMetadata(connectionId);
-    const allTables: TableMetadata[] = metadata?.tables || [];
-    const selectedTables: string[] = metadata?.selected_tables || [];
-    const syncConfig: Record<string, any> = metadata?.sync_config || {};
+    // Camino Z: per-sync config comes from project_files row of type='sync'
+    const ctx = await this.loadSyncContext(job);
+    if (!ctx) return;
+
+    const { syncFileId, selectedTables, syncConfig, outputFolder, syncMetadata } = ctx;
 
     if (selectedTables.length === 0) {
-      workerLogger.info({ userId }, `⏸️ [${this.serviceType}] No tables selected. Skipping.`);
-      return;
-    }
-
-    const tablesToSync = allTables.filter(t => selectedTables.includes(t.name));
-    if (tablesToSync.length === 0) {
-      workerLogger.info({ userId }, `⏸️ [${this.serviceType}] Selected tables not found. Skipping.`);
+      workerLogger.info({ userId, syncFileId }, `⏸️ [${this.serviceType}] Sync has no tables selected. Skipping.`);
       return;
     }
 
     const writer = new DatasetWriter(userId, connectionId, this.serviceType);
-    await writer.init(metadata);
-
-    if (!writer.hasOutputFolder) {
-      workerLogger.warn({ userId },
-        `⚠️ [${this.serviceType}] No output folder configured. Data won't be persisted.`);
+    if (outputFolder?.projectId) {
+      await writer.initDirect(outputFolder.projectId, outputFolder.folderId || null);
+    } else {
+      workerLogger.warn({ userId, syncFileId },
+        `⚠️ [${this.serviceType}] Sync has no outputFolder — datasets won't be persisted.`);
     }
 
-    workerLogger.info({ userId, tablesCount: tablesToSync.length, selected: selectedTables },
+    // ── Live discovery is the source of truth ──
+    // We don't depend on credential.metadata.tables cache for the filter, because:
+    //   1. The cache might be stale or never written for fresh credentials
+    //   2. We need the live column info anyway for streaming fetch + schema inference
+    // The cache becomes a side-effect of this sync (we refresh it below).
+    const fullTables = await this.adapter.discoverTables();
+    const tableMap = new Map(fullTables.map(t => [t.tableName, t]));
+    const tablesToSync = selectedTables
+      .map(name => tableMap.get(name))
+      .filter((t): t is NonNullable<typeof t> => !!t);
+
+    if (tablesToSync.length === 0) {
+      workerLogger.warn(
+        { userId, syncFileId, selectedTables, discoveredCount: fullTables.length },
+        `⚠️ [${this.serviceType}] None of the selected tables exist in the live source. Skipping.`
+      );
+      // Still bump the credential heartbeat so the UI poll completes
+      await this.updateCredentialMetadata(connectionId, {
+        last_full_sync: new Date().toISOString(),
+      });
+      return;
+    }
+
+    workerLogger.info({ userId, syncFileId, tablesCount: tablesToSync.length, selected: selectedTables },
       `📦 [${this.serviceType}] Full sync — ${tablesToSync.length} tables...`);
 
     const freshnessDate = new Date();
@@ -634,19 +720,12 @@ export abstract class BasePollingWorker {
     let tablesFailed = 0;
     let totalRowsIngested = 0;
 
-    // Refresh full table info (columns, etc.)
-    const fullTables = await this.adapter.discoverTables();
-    const tableMap = new Map(fullTables.map(t => [t.tableName, t]));
-
-    for (const tableMeta of tablesToSync) {
-      const tableInfo = tableMap.get(tableMeta.name);
-      if (!tableInfo) continue;
-
-      const rowLimit = this.getTableRowLimit(tableMeta.name, syncConfig);
+    for (const tableInfo of tablesToSync) {
+      const rowLimit = this.getTableRowLimit(tableInfo.tableName, syncConfig);
 
       try {
-        workerLogger.info({ tableName: tableMeta.name, rowLimit },
-          `📊 [${this.serviceType}] Syncing ${tableMeta.name} (limit: ${rowLimit})...`);
+        workerLogger.info({ tableName: tableInfo.tableName, rowLimit },
+          `📊 [${this.serviceType}] Syncing ${tableInfo.tableName} (limit: ${rowLimit})...`);
 
         const schema = this.columnsToSchema(tableInfo.columns);
 
@@ -661,7 +740,7 @@ export abstract class BasePollingWorker {
           batchSize: LIMITS.FETCH_BATCH_SIZE,
         });
 
-        const result = await writer.writeDatasetStreaming(
+        await writer.writeDatasetStreaming(
           tableInfo.tableName,
           schema,
           fetcher.batches,
@@ -678,10 +757,10 @@ export abstract class BasePollingWorker {
         tablesProcessed++;
 
         workerLogger.info({
-          tableName: tableMeta.name,
+          tableName: tableInfo.tableName,
           rowsFetched: fetcher.stats.totalRows,
           batches: fetcher.stats.batchCount,
-        }, `📊 [${this.serviceType}] ${tableMeta.name}: ${fetcher.stats.totalRows} rows in ${fetcher.stats.batchCount} batches`);
+        }, `📊 [${this.serviceType}] ${tableInfo.tableName}: ${fetcher.stats.totalRows} rows in ${fetcher.stats.batchCount} batches`);
 
         await job.updateProgress(Math.floor((tablesProcessed / tablesToSync.length) * 100));
 
@@ -694,25 +773,39 @@ export abstract class BasePollingWorker {
       }
     }
 
-    // Update credential metadata
-    const currentInterval = metadata?.adaptive_interval_minutes || ADAPTIVE.DEFAULT_INTERVAL_MINUTES;
-    await this.updateCredentialMetadata(connectionId, {
-      last_full_sync: new Date().toISOString(),
-      tables: this.tablesToMetadata(fullTables),
-      last_sync_stats: {
+    // Per-sync stats live on the sync file's metadata
+    const completedAt = new Date().toISOString();
+    const currentInterval = (syncMetadata?.adaptiveIntervalMinutes as number) || ADAPTIVE.DEFAULT_INTERVAL_MINUTES;
+    await this.updateSyncFileMetadata(syncFileId, {
+      lastFullSync: completedAt,
+      lastSyncStats: {
         strategy: 'streaming_v7',
-        tables_processed: tablesProcessed,
-        tables_failed: tablesFailed,
-        rows_ingested: totalRowsIngested,
-        freshness_window_days: LIMITS.DATA_FRESHNESS_DAYS,
+        tablesProcessed,
+        tablesFailed,
+        rowsIngested: totalRowsIngested,
+        freshnessWindowDays: LIMITS.DATA_FRESHNESS_DAYS,
       },
-      adaptive_interval_minutes: currentInterval,
-      sync_streak: { type: 'none', count: 0 } as SyncStreak,
+      adaptiveIntervalMinutes: currentInterval,
+      syncStreak: { type: 'none', count: 0 } as SyncStreak,
     });
 
+    // Credential metadata gets:
+    //   - Refreshed discovery cache (`tables`) for incremental syncs
+    //   - A `last_full_sync` heartbeat so the SourceDetailView's polling
+    //     completion check (which still queries credential metadata) can
+    //     detect "any sync of this credential just completed". This is the
+    //     cheapest bridge between the per-sync write surface and the
+    //     legacy per-credential read surface used by the UI.
+    await this.updateCredentialMetadata(connectionId, {
+      tables: this.tablesToMetadata(fullTables),
+      last_full_sync: completedAt,
+    });
+
+    // Reschedule the credential — when its next_sync_at fires, the scheduler
+    // will fan out one job per active sync file of this credential.
     await scheduleNextSync('credential', connectionId, currentInterval);
 
-    workerLogger.info({ userId, tablesProcessed, tablesFailed, totalRowsIngested },
+    workerLogger.info({ userId, syncFileId, tablesProcessed, tablesFailed, totalRowsIngested },
       `✅ [${this.serviceType}] Full sync complete`);
   }
 
@@ -730,11 +823,16 @@ export abstract class BasePollingWorker {
   protected async handleIncrementalSync(
     userId: string, connectionId: string, job: Job<PollingJobData>
   ): Promise<void> {
-    const metadata = await this.getCredentialMetadata(connectionId);
-    const tables: TableMetadata[] = metadata?.tables || [];
-    const selectedTables: string[] = metadata?.selected_tables || [];
-    const syncConfig: Record<string, any> = metadata?.sync_config || {};
-    const lastSync = metadata?.last_incremental_sync || metadata?.last_full_sync;
+    const ctx = await this.loadSyncContext(job);
+    if (!ctx) return;
+
+    const { syncFileId, selectedTables, syncConfig, outputFolder, syncMetadata } = ctx;
+
+    // Discovery cache (table list with columns) is shared across all syncs of
+    // a credential.
+    const credMetadata = await this.getCredentialMetadata(connectionId);
+    const tables: TableMetadata[] = credMetadata?.tables || [];
+    const lastSync = (syncMetadata?.lastIncrementalSync as string) || (syncMetadata?.lastFullSync as string);
 
     if (!lastSync) {
       return this.handleFullSync(userId, connectionId, job);
@@ -750,15 +848,20 @@ export abstract class BasePollingWorker {
 
     const hasColumnInfo = tablesWithTimestamp.some(t => t.columns && t.columns.length > 0);
     if (!hasColumnInfo) {
-      workerLogger.info({ userId },
+      workerLogger.info({ userId, syncFileId },
         `🔄 [${this.serviceType}] No column info. Running full sync to populate.`);
       return this.handleFullSync(userId, connectionId, job);
     }
 
     const writer = new DatasetWriter(userId, connectionId, this.serviceType);
-    await writer.init(metadata);
+    if (outputFolder?.projectId) {
+      await writer.initDirect(outputFolder.projectId, outputFolder.folderId || null);
+    } else {
+      workerLogger.warn({ userId, syncFileId },
+        `⚠️ [${this.serviceType}] Sync has no outputFolder — datasets won't be persisted.`);
+    }
 
-    workerLogger.info({ userId, tablesCount: tablesWithTimestamp.length, since: lastSync },
+    workerLogger.info({ userId, syncFileId, tablesCount: tablesWithTimestamp.length, since: lastSync },
       `🔄 [${this.serviceType}] Incremental sync — ${tablesWithTimestamp.length} tables...`);
 
     let totalChanges = 0;
@@ -817,9 +920,9 @@ export abstract class BasePollingWorker {
       }
     }
 
-    // Adaptive backoff
-    const currentInterval = metadata?.adaptive_interval_minutes || ADAPTIVE.DEFAULT_INTERVAL_MINUTES;
-    const currentStreak: SyncStreak = metadata?.sync_streak || { type: 'none', count: 0 };
+    // Adaptive backoff — per-sync state lives on the sync file
+    const currentInterval = (syncMetadata?.adaptiveIntervalMinutes as number) || ADAPTIVE.DEFAULT_INTERVAL_MINUTES;
+    const currentStreak: SyncStreak = (syncMetadata?.syncStreak as SyncStreak) || { type: 'none', count: 0 };
     const hadChanges = totalChanges > 0;
     const { intervalMinutes: newInterval, streak: newStreak } = computeAdaptiveInterval(
       currentInterval, hadChanges, currentStreak
@@ -827,22 +930,29 @@ export abstract class BasePollingWorker {
 
     if (newInterval !== currentInterval) {
       workerLogger.info({
-        previousInterval: currentInterval, newInterval, streak: newStreak,
+        syncFileId, previousInterval: currentInterval, newInterval, streak: newStreak,
         reason: hadChanges ? 'speedup' : 'backoff',
       }, `📊 [${this.serviceType}] Adaptive: ${currentInterval}min → ${newInterval}min`);
     }
 
+    const completedAt = new Date().toISOString();
+    await this.updateSyncFileMetadata(syncFileId, {
+      lastIncrementalSync: completedAt,
+      lastIncrementalChanges: totalChanges,
+      adaptiveIntervalMinutes: newInterval,
+      syncStreak: newStreak,
+    });
+
+    // Heartbeat on the credential so legacy polling endpoints can detect
+    // "this credential just had a sync run" without querying every sync file.
     await this.updateCredentialMetadata(connectionId, {
-      last_incremental_sync: new Date().toISOString(),
-      last_incremental_changes: totalChanges,
-      adaptive_interval_minutes: newInterval,
-      sync_streak: newStreak,
+      last_incremental_sync: completedAt,
     });
 
     await scheduleNextSync('credential', connectionId, newInterval);
 
     workerLogger.info({
-      userId, totalChanges, tablesChecked, tablesSkipped, nextIntervalMin: newInterval,
+      userId, syncFileId, totalChanges, tablesChecked, tablesSkipped, nextIntervalMin: newInterval,
     }, `✅ [${this.serviceType}] Incremental sync: ${totalChanges} changes, next in ${newInterval}min`);
   }
 
@@ -866,10 +976,20 @@ export abstract class BasePollingWorker {
     workerLogger.info({ userId, connectionId, tableName },
       `📥 [${this.serviceType}] Starting initial load...`);
 
-    const metadata = await this.getCredentialMetadata(connectionId);
-    const syncConfig: Record<string, any> = metadata?.sync_config || {};
+    const ctx = await this.loadSyncContext(job);
+    if (!ctx) return;
+    const { syncConfig, outputFolder } = ctx;
+
+    // Discovery cache for column inference fallback
+    const credMetadata = await this.getCredentialMetadata(connectionId);
+
     const writer = new DatasetWriter(userId, connectionId, this.serviceType);
-    await writer.init(metadata);
+    if (outputFolder?.projectId) {
+      await writer.initDirect(outputFolder.projectId, outputFolder.folderId || null);
+    } else {
+      workerLogger.warn({ userId, syncFileId: ctx.syncFileId },
+        `⚠️ [${this.serviceType}] Sync has no outputFolder — datasets won't be persisted.`);
+    }
 
     const rowLimit = this.getTableRowLimit(tableName, syncConfig);
 
@@ -904,8 +1024,8 @@ export abstract class BasePollingWorker {
     // in findOrCreateDataset, and it will be updated with real columns after iteration
     let schema: ColumnSchema[] = [];
 
-    // Try to get schema from discovery metadata
-    const allTables: TableMetadata[] = metadata?.tables || [];
+    // Try to get schema from discovery cache (lives on credential metadata)
+    const allTables: TableMetadata[] = credMetadata?.tables || [];
     const tableMetaEntry = allTables.find(t => t.name === tableName);
     if (tableMetaEntry?.columns && tableMetaEntry.columns.length > 0) {
       schema = this.columnsToSchema(tableMetaEntry.columns);
@@ -972,14 +1092,16 @@ export abstract class BasePollingWorker {
 
   protected async handleIncrementalPoll(
     userId: string, connectionId: string,
-    tableConfig: NonNullable<PollingJobData['tableConfig']>
+    tableConfig: NonNullable<PollingJobData['tableConfig']>,
+    job: Job<PollingJobData>
   ): Promise<void> {
     const { tableName, strategy, timestampColumn, sequenceColumn, customQuery } = tableConfig;
     const previousState = await this.getPollingState(connectionId, tableName);
     const lastValue = previousState?.last_value || null;
 
-    const metadata = await this.getCredentialMetadata(connectionId);
-    const syncConfig: Record<string, any> = metadata?.sync_config || {};
+    const ctx = await this.loadSyncContext(job);
+    if (!ctx) return;
+    const { syncConfig, outputFolder } = ctx;
     const rowLimit = this.getTableRowLimit(tableName, syncConfig);
 
     // ── v7.0: Streaming fetch ──
@@ -1010,7 +1132,12 @@ export abstract class BasePollingWorker {
 
     // Write via DatasetWriter — UPSERT mode
     const writer = new DatasetWriter(userId, connectionId, this.serviceType);
-    await writer.init(metadata);
+    if (outputFolder?.projectId) {
+      await writer.initDirect(outputFolder.projectId, outputFolder.folderId || null);
+    } else {
+      workerLogger.warn({ userId, syncFileId: ctx.syncFileId, tableName },
+        `⚠️ [${this.serviceType}] Sync has no outputFolder — incremental_poll won't persist data.`);
+    }
 
     await writer.writeDatasetStreaming(
       tableName,

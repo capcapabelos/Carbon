@@ -110,15 +110,42 @@ export default function SourceDetailView({
   // credentialId — from existing prop or from POST /connect
   const credentialIdRef = useRef<string | null>(existingCredentialId || null);
 
+  // Reactive mirror of credentialIdRef — used to trigger downstream effects
+  // (fetching the source file, listing existing syncs) once credentialId
+  // becomes known. Refs alone don't re-render.
+  const [credentialIdState, setCredentialIdState] = useState<string | null>(existingCredentialId || null);
+
   // Connection settings sidebar section
   const [connSection, setConnSection] = useState<ConnSection>('name-location');
 
   // Credential metadata (fetched for existing sources)
   const [credentialMeta, setCredentialMeta] = useState<Record<string, any> | null>(null);
 
+  // ── Camino Z: source file + sync files for this credential ──
+  // sourceFileMetadata.location is the canonical default outputFolder for new
+  // syncs of this source. existingSyncFiles is the list of project_files rows
+  // of type='sync' that belong to this credential — each is one independent
+  // sync the user has created.
+  const [sourceFileMetadata, setSourceFileMetadata] = useState<Record<string, any> | null>(null);
+  const [existingSyncFiles, setExistingSyncFiles] = useState<Array<{
+    id: string;
+    name: string;
+    project_id: string;
+    parent_id: string | null;
+    metadata: Record<string, any>;
+    created_at: string;
+    updated_at: string;
+  }>>([]);
 
-  // Resolved output folder info (from sourceConfig or credential metadata)
-  const [resolvedOutputFolder, setResolvedOutputFolder] = useState(sourceConfig.outputFolderInfo || null);
+  // Resolved output folder info — populated by the Camino Z effect that fetches
+  // the source file via /api/projects?scope=source_by_credential.
+  const [resolvedOutputFolder, setResolvedOutputFolder] = useState<{
+    projectId: string;
+    folderId: string;
+    folderPath: string;
+    folderName?: string;
+    projectName?: string;
+  } | null>(null);
 
   // Update output folder — persist to credential metadata or api_connections
   const handleOutputFolderChange = useCallback(async (folder: { projectId: string; folderId: string; folderPath: string; folderName?: string; projectName?: string }) => {
@@ -173,13 +200,13 @@ export default function SourceDetailView({
       name: datasetName,
       datasetId,
       service: integration.id,
-      outputFolder: sourceConfig.outputFolder || `/Sources/${integration.name}/raw`,
+      outputFolder: resolvedOutputFolder?.folderPath || `/Sources/${integration.name}/raw`,
       credentialId: credentialIdRef.current || undefined,
       status: 'succeeded',
     };
     setOpenedDataset(info);
     onSubViewChange?.({ label: datasetName });
-  }, [integration, sourceConfig, onSubViewChange]);
+  }, [integration, resolvedOutputFolder, onSubViewChange]);
 
   // ============================================================================
   // v4.0: handleRunSync — triggers sync from EditSyncsTab
@@ -190,13 +217,16 @@ export default function SourceDetailView({
     const serviceId = integration.id;
 
     if (integration.category === 'database') {
-      const tableNames = syncIds.map(id => {
-        const sync = syncs.find(s => s.id === id);
-        const match = sync?.name?.match(/"([^"]+)"$/);
-        return match ? match[1] : sync?.name || id;
-      }).filter(Boolean);
-
-      if (tableNames.length === 0) return;
+      // Camino Z: each syncId IS a sync file id (project_files.id) — looked up
+      // in existingSyncFiles for its config (selectedTables, outputFolder).
+      // We trigger a re-run by calling PUT /tables with the syncFileId, which
+      // updates the sync file (idempotent for same selectedTables) and
+      // enqueues a fresh full_sync job.
+      const targetSyncs = existingSyncFiles.filter(sf => syncIds.includes(sf.id));
+      if (targetSyncs.length === 0) {
+        console.warn('[SourceDetail] handleRunSync: no matching sync files for ids', syncIds);
+        return;
+      }
 
       setIsSyncing(true);
       const now = new Date();
@@ -222,22 +252,25 @@ export default function SourceDetailView({
       });
 
       try {
-        const resp = await fetch(`/api/integrations/${serviceId}/tables`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId,
-            credentialId: credentialIdRef.current,
-            selectedTables: tableNames,
-            outputFolder: resolvedOutputFolder || sourceConfig.outputFolderInfo || undefined,
-            syncConfig: Object.fromEntries(tableNames.map(t => [t, {
-              enabled: true, rowLimit: 500,
-              includeAggregations: true, includeSampleRows: true,
-            }])),
-          }),
-        });
-
-        if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'Sync failed');
+        // Issue one PUT per sync file (each is independent — different
+        // tables, different output folders potentially)
+        for (const sf of targetSyncs) {
+          const meta = sf.metadata || {};
+          const tables: string[] = Array.isArray(meta.selectedTables) ? meta.selectedTables : [];
+          const cfg = meta.syncConfig || {};
+          const resp = await fetch(`/api/integrations/${serviceId}/tables`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userId,
+              credentialId: credentialIdRef.current,
+              syncFileId: sf.id,
+              selectedTables: tables,
+              syncConfig: cfg,
+            }),
+          });
+          if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'Sync failed');
+        }
         await pollForCompletion(serviceId, credentialIdRef.current!, now, runningSyncs);
       } catch (err: any) {
         const failed = runningSyncs.map(s => ({ ...s, status: 'failed' as const }));
@@ -251,7 +284,8 @@ export default function SourceDetailView({
     } else {
       handleCreateSync(syncIds);
     }
-  }, [integration, syncs, userId, sourceConfig, resolvedOutputFolder]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [integration, syncs, userId, existingSyncFiles]);
 
   // ============================================================================
   // v6.0: handleSaveSchedule — per-dataset schedule via /api/datasets/schedule
@@ -299,17 +333,16 @@ export default function SourceDetailView({
   // ============================================================================
 
   const handleNavigateToSourceFolder = useCallback(() => {
-    const folder = resolvedOutputFolder || sourceConfig.outputFolderInfo;
-    if (folder?.projectId) {
+    if (resolvedOutputFolder?.projectId) {
       // Navigate to the project + folder in Projects & Files
-      const params = new URLSearchParams({ tab: 'projects', projectId: folder.projectId });
-      if (folder.folderId) params.set('folderId', folder.folderId);
+      const params = new URLSearchParams({ tab: 'projects', projectId: resolvedOutputFolder.projectId });
+      if (resolvedOutputFolder.folderId) params.set('folderId', resolvedOutputFolder.folderId);
       router.push(`/dashboard?${params.toString()}`);
-    } else if (sourceConfig.outputFolder) {
-      // Fallback: just go to dashboard projects tab
+    } else {
+      // No resolved location yet — fall back to project files root
       router.push('/dashboard?tab=projects');
     }
-  }, [resolvedOutputFolder, sourceConfig, router]);
+  }, [resolvedOutputFolder, router]);
 
   // ============================================================================
   // INITIATE CONNECTION + FETCH RESOURCES
@@ -344,25 +377,14 @@ export default function SourceDetailView({
             const connectData = await connectResp.json();
             credentialId = connectData.credentialId;
             credentialIdRef.current = credentialId;
-            if (credentialId) onCredentialIdChange?.(credentialId);
-
-            // Persist output_folder for new sources
-            if (sourceConfig.outputFolderInfo && credentialId) {
-              await fetch('/api/integrations/credential-metadata', {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  userId, credentialId,
-                  metadataUpdate: {
-                    output_folder: {
-                      projectId: sourceConfig.outputFolderInfo.projectId,
-                      folderId: sourceConfig.outputFolderInfo.folderId,
-                      folderPath: sourceConfig.outputFolderInfo.folderPath,
-                    },
-                  },
-                }),
-              }).catch(err => console.warn('[SourceDetail] output_folder persist failed:', err));
+            if (credentialId) {
+              setCredentialIdState(credentialId);
+              onCredentialIdChange?.(credentialId);
             }
+            // Camino Z: the connect endpoint already created the source file
+            // (with metadata.location). The Camino Z effect picks it up via
+            // /api/projects?scope=source_by_credential and populates
+            // resolvedOutputFolder from there. No legacy persist needed.
           }
 
           // ── Fetch tables (always live from source, not cache) ──
@@ -403,7 +425,7 @@ export default function SourceDetailView({
                         return {
                           id: d.id || d.name,
                           name: `"public"."${d.name}"`,
-                          path: sourceConfig.outputFolder || `/Sources/${integration.name}/raw`,
+                          path: '',
                           status: d.status === 'error' ? 'failed' as const
                             : d.row_count > 0 ? 'succeeded' as const
                             : 'pending' as const,
@@ -440,46 +462,12 @@ export default function SourceDetailView({
 
         setResources(fetched);
 
-        // ── Read output_folder from credential/connection metadata for existing sources ──
-        if (isExisting && !sourceConfig.outputFolderInfo) {
-          try {
-            if (isDatabase) {
-              const cid = credentialIdRef.current;
-              if (cid) {
-                const metaResp = await fetch(`/api/integrations/sync-config?credentialId=${cid}&userId=${userId}`);
-                if (metaResp.ok) {
-                  const meta = await metaResp.json();
-                  if (meta.output_folder?.projectId) {
-                    setResolvedOutputFolder(meta.output_folder);
-                  }
-                }
-              }
-            } else {
-              const connResp = await fetch(`/api/integrations/sync-config?userId=${userId}&serviceType=${serviceId}`);
-              if (connResp.ok) {
-                const connData = await connResp.json();
-                const of = connData.output_folder || connData.connectionData?.output_folder;
-                if (of?.projectId) {
-                  setResolvedOutputFolder(of);
-                }
-              }
-            }
-          } catch (err) {
-            console.warn('[SourceDetail] Failed to read output_folder:', err);
-          }
-        }
-
-        // Persist output_folder for OAuth (new sources only)
-        if (!isExisting && !isDatabase && sourceConfig.outputFolderInfo && OAUTH_SERVICES.has(serviceId)) {
-          fetch('/api/integrations/sync-config', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              userId, serviceType: serviceId,
-              dataUpdate: { output_folder: sourceConfig.outputFolderInfo },
-            }),
-          }).catch(err => console.warn('[SourceDetail] output_folder persist failed:', err));
-        }
+        // Camino Z: for database sources, the resolvedOutputFolder is populated
+        // by the dedicated effect that reads the source file via
+        // /api/projects?scope=source_by_credential. Legacy reads from
+        // user_credentials.metadata.output_folder are no longer needed.
+        // OAuth services still rely on /api/integrations/sync-config until
+        // they're brought into Camino Z in a future iteration.
 
         // ── For existing OAuth sources: populate syncs from datasets table ──
         if (isExisting && !isDatabase && OAUTH_SERVICES.has(serviceId)) {
@@ -504,7 +492,7 @@ export default function SourceDetailView({
                   return {
                     id: d.id,
                     name: d.display_name || d.name,
-                    path: sourceConfig.outputFolder || `/Sources/${integration.name}/raw`,
+                    path: '',
                     status: d.status === 'error' ? 'failed' as const
                       : d.row_count > 0 ? 'succeeded' as const
                       : 'pending' as const,
@@ -530,6 +518,103 @@ export default function SourceDetailView({
     fetchResources();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [integration, sourceConfig, userId, isExisting]);
+
+  // ============================================================================
+  // CAMINO Z — Fetch source file + existing sync files when credential is known
+  //
+  // The source file's metadata.location is the default outputFolder for any
+  // new sync of this credential. The list of existing sync files becomes the
+  // canonical "what syncs do I have" list (replacing the legacy view derived
+  // from datasets in user_credentials.metadata.selected_tables).
+  // ============================================================================
+
+  useEffect(() => {
+    if (!credentialIdState || !userId) return;
+    let cancelled = false;
+
+    const fetchSourceAndSyncs = async () => {
+      try {
+        // Source file
+        const srcResp = await fetch(
+          `/api/projects?scope=source_by_credential&userId=${userId}&credentialId=${credentialIdState}`
+        );
+        if (srcResp.ok && !cancelled) {
+          const data = await srcResp.json();
+          if (data.source) {
+            const meta = data.source.metadata || {};
+            setSourceFileMetadata(meta);
+
+            // If we don't already have a resolved output folder, derive it
+            // from the source file's location. This is the elegant default:
+            // a fresh sync goes wherever the source itself lives.
+            const loc = meta.location;
+            if (loc?.projectId) {
+              setResolvedOutputFolder(prev => prev || {
+                projectId: loc.projectId,
+                folderId: loc.folderId || '',
+                folderPath: loc.folderPath || '',
+                projectName: loc.projectName || undefined,
+              });
+            }
+          }
+        }
+
+        // Sync files for this credential
+        const syncsResp = await fetch(
+          `/api/projects?scope=syncs_by_credential&userId=${userId}&credentialId=${credentialIdState}`
+        );
+        if (syncsResp.ok && !cancelled) {
+          const data = await syncsResp.json();
+          setExistingSyncFiles(data.syncs || []);
+        }
+      } catch (err) {
+        console.warn('[SourceDetail] failed to fetch source/syncs:', err);
+      }
+    };
+
+    fetchSourceAndSyncs();
+    return () => { cancelled = true; };
+  }, [credentialIdState, userId]);
+
+  // ── Camino Z: derive the EditSyncsTab syncs[] from existingSyncFiles ──
+  // Each project_files row of type='sync' becomes one SyncItem. The id is the
+  // syncFileId so handleRunSync can target the correct sync via PUT /tables.
+  useEffect(() => {
+    if (existingSyncFiles.length === 0) return;
+    const mapped: SyncItem[] = existingSyncFiles.map(sf => {
+      const meta = sf.metadata || {};
+      const stats = meta.lastSyncStats as Record<string, any> | undefined;
+      const hadFailures = stats && (stats.tablesFailed ?? 0) > 0 && (stats.tablesProcessed ?? 0) === 0;
+      return {
+        id: sf.id,
+        name: sf.name,
+        path: meta.outputFolder?.folderPath || '',
+        status: stats
+          ? (hadFailures ? 'failed' : 'succeeded')
+          : 'pending',
+        row_count: stats?.rowsIngested ?? null,
+        last_sync_at: meta.lastFullSync ?? meta.lastIncrementalSync ?? null,
+        created_at: meta.createdAt ?? sf.created_at ?? null,
+      };
+    });
+    setSyncs(mapped);
+  }, [existingSyncFiles]);
+
+  // Helper to refresh sync files after a create/update
+  const refreshSyncFiles = useCallback(async () => {
+    if (!credentialIdState || !userId) return;
+    try {
+      const resp = await fetch(
+        `/api/projects?scope=syncs_by_credential&userId=${userId}&credentialId=${credentialIdState}`
+      );
+      if (resp.ok) {
+        const data = await resp.json();
+        setExistingSyncFiles(data.syncs || []);
+      }
+    } catch (err) {
+      console.warn('[SourceDetail] failed to refresh syncs:', err);
+    }
+  }, [credentialIdState, userId]);
 
   // ============================================================================
   // REFRESH RESOURCES
@@ -656,9 +741,14 @@ export default function SourceDetailView({
     setIsSyncing(true);
     const selectedResources = resources.filter(r => resourceIds.includes(r.id));
     const serviceId = integration.id;
+
+    // Optimistic placeholder syncs while we wait for the real sync file id
+    const optimisticPath = resolvedOutputFolder?.folderPath
+      || sourceFileMetadata?.location?.folderPath
+      || `/Sources/${integration.name}/raw`;
     const newSyncs: SyncItem[] = selectedResources.map(r => ({
       id: r.id, name: r.name,
-      path: sourceConfig.outputFolder || `/Sources/${integration.name}/raw`,
+      path: optimisticPath,
       status: 'running' as const,
     }));
 
@@ -679,15 +769,33 @@ export default function SourceDetailView({
         const credentialId = credentialIdRef.current;
         if (!credentialId) throw new Error('Missing credentialId');
         const tableNames = selectedResources.map(r => r.name);
+
+        // Camino Z: PUT /tables creates a new project_files row of type='sync'
+        // (no syncFileId in body → create). The server will derive outputFolder
+        // from the source file's location if we don't pass one explicitly.
         const resp = await fetch(`/api/integrations/${serviceId}/tables`, {
           method: 'PUT', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            userId, credentialId, selectedTables: tableNames,
-            outputFolder: resolvedOutputFolder || sourceConfig.outputFolderInfo || undefined,
-            syncConfig: Object.fromEntries(tableNames.map(t => [t, { enabled: true, rowLimit: 500, includeAggregations: true, includeSampleRows: true }])),
+            userId,
+            credentialId,
+            selectedTables: tableNames,
+            // Pass current outputFolder if user has overridden via the picker;
+            // otherwise the server uses the source file's location as default.
+            ...(resolvedOutputFolder ? { outputFolder: resolvedOutputFolder } : {}),
+            syncConfig: Object.fromEntries(tableNames.map(t => [t, {
+              enabled: true, rowLimit: 500, includeAggregations: true, includeSampleRows: true,
+            }])),
           }),
         });
         if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `Sync failed`);
+
+        const data = await resp.json();
+        if (data.syncFileId) {
+          console.log('[SourceDetail] Sync file created:', data.syncFileId);
+          // Refresh sync files list so the new sync appears in the UI
+          refreshSyncFiles();
+        }
+
         await pollForCompletion(serviceId, credentialId, now, newSyncs, true);
         return;
       }
@@ -701,7 +809,8 @@ export default function SourceDetailView({
       setBuild(prev => prev ? { ...prev, status: 'failed', datasets: failed } : null);
       setIsSyncing(false);
     }
-  }, [resources, integration, sourceConfig, userId, onSyncComplete]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resources, integration, userId, resolvedOutputFolder, sourceFileMetadata, refreshSyncFiles]);
 
   // ============================================================================
   // HELPERS
@@ -767,19 +876,19 @@ export default function SourceDetailView({
     return {};
   }, [sourceConfig.credentials, credentialMeta]);
 
-  // v4.0: Resolve the real source path for display
+  // Resolve the real source path for display (Camino Z: source file location)
   const resolvedSourcePath = useMemo(() => {
-    const folder = resolvedOutputFolder || sourceConfig.outputFolderInfo;
-    if (folder?.folderPath) return folder.folderPath;
-    return sourceConfig.outputFolder || `/Sources/${integration.name}/raw`;
-  }, [resolvedOutputFolder, sourceConfig, integration.name]);
+    if (resolvedOutputFolder?.folderPath) return resolvedOutputFolder.folderPath;
+    return `/Sources/${integration.name}/raw`;
+  }, [resolvedOutputFolder, integration.name]);
 
   const resolvedFolderName = useMemo(() => {
-    const folder = resolvedOutputFolder || sourceConfig.outputFolderInfo;
-    if (folder?.folderName) return folder.folderName;
-    if (folder?.folderPath) return folder.folderPath.split('/').filter(Boolean).pop() || 'Source';
-    return sourceConfig.outputFolder ? sourceConfig.outputFolder.split('/').filter(Boolean).pop() : 'Project';
-  }, [resolvedOutputFolder, sourceConfig]);
+    if (resolvedOutputFolder?.folderName) return resolvedOutputFolder.folderName;
+    if (resolvedOutputFolder?.folderPath) {
+      return resolvedOutputFolder.folderPath.split('/').filter(Boolean).pop() || 'Source';
+    }
+    return 'Project';
+  }, [resolvedOutputFolder]);
 
   // ============================================================================
   // RENDER
@@ -1172,8 +1281,8 @@ export default function SourceDetailView({
             serviceId={integration.id}
             resources={resources}
             isLoading={isLoading}
-            outputFolder={resolvedOutputFolder?.folderPath || sourceConfig.outputFolder}
-            outputFolderInfo={resolvedOutputFolder || sourceConfig.outputFolderInfo || null}
+            outputFolder={resolvedOutputFolder?.folderPath || null}
+            outputFolderInfo={resolvedOutputFolder || null}
             onOutputFolderChange={handleOutputFolderChange}
             onCreateSync={handleCreateSync}
             onRefresh={refreshResources}
