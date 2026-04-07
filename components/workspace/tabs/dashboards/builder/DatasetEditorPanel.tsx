@@ -42,6 +42,7 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import styles from '../dashboards.module.css';
 import type { DashboardDataset, DatasetColumn, PlanNode, QueryHistoryEntry } from './types';
 import { inferRole, uid } from './types';
+import PaginationFooter from '@/components/workspace/shared/PaginationFooter';
 
 // ============================================================================
 // PROPS
@@ -62,6 +63,21 @@ interface Props {
   previewColumns?: { name: string; type: string }[];
   previewTotalRows?: number;
   previewLoading?: boolean;
+  /**
+   * Optional pagination metadata for the preview rows. When supplied, the
+   * preview header shows the precise range and an elegant Prev/Next footer is
+   * rendered below the table. Owned by the parent (DashboardBuilder) so the
+   * fetch state stays in one place.
+   */
+  previewPagination?: {
+    page: number;
+    pageSize: number;
+    totalRows: number;
+    hasMore: boolean;
+    loading: boolean;
+    onPrev: () => void;
+    onNext: () => void;
+  };
   /** Auto-run: when true, execute the query on mount (for dataset clicks) */
   autoRun?: boolean;
 }
@@ -233,6 +249,7 @@ export default function DatasetEditorPanel({
   dataset, isCreating, userId,
   onSaveDataset, onCancelCreate,
   previewRows, previewColumns, previewTotalRows, previewLoading,
+  previewPagination,
   autoRun,
 }: Props) {
   const { darkMode } = useDarkMode();
@@ -1001,9 +1018,16 @@ export default function DatasetEditorPanel({
                 </tr>
               </thead>
               <tbody>
-                {resultRows.slice(0, 500).map((row, i) => (
+                {resultRows.slice(0, 500).map((row, i) => {
+                  // Camino Z: when paginating, show GLOBAL row number across pages
+                  // (1-100 page 1, 101-200 page 2, …) so the user always knows
+                  // where they are in the dataset.
+                  const globalRowNum = previewPagination
+                    ? previewPagination.page * previewPagination.pageSize + i + 1
+                    : i + 1;
+                  return (
                   <tr key={i} className={styles.previewTr}>
-                    <td className={styles.previewTd} style={{ color: 'var(--ws-text-quaternary)', textAlign: 'center', width: 40 }}>{i + 1}</td>
+                    <td className={styles.previewTd} style={{ color: 'var(--ws-text-quaternary)', textAlign: 'center', width: 40 }}>{globalRowNum}</td>
                     {resultColumns.map(col => {
                       const val = row[col];
                       const display = val == null ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val);
@@ -1014,7 +1038,8 @@ export default function DatasetEditorPanel({
                       );
                     })}
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           ) : isRunning ? (
@@ -1043,8 +1068,18 @@ export default function DatasetEditorPanel({
           )}
         </div>
 
-        {/* Rows count footer */}
-        {resultRows.length > 0 && (
+        {/* ─── Rows footer ─── */}
+        {/*
+          Two flavors:
+          • Paginated (Camino Z) — when previewPagination is provided by the
+            parent (DashboardBuilder), render the shared PaginationFooter so
+            this surface matches every other dataset preview in the workspace.
+          • Legacy — query results executed locally still use the simple
+            "Showing X of Y rows · Tms" line because they're not server-paged.
+        */}
+        {previewPagination && resultRows.length > 0 ? (
+          <PaginationFooter {...previewPagination} />
+        ) : resultRows.length > 0 && (
           <div style={{
             display: 'flex', alignItems: 'center', justifyContent: 'space-between',
             padding: '5px 14px', fontSize: 11, color: 'var(--ws-text-quaternary)',

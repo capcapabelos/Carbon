@@ -5,6 +5,7 @@
 
 import React, { useState, useMemo } from 'react';
 import styles from './actions.module.css';
+import PaginationFooter, { formatPaginationRange } from '@/components/workspace/shared/PaginationFooter';
 
 // ============================================================================
 // TYPES
@@ -23,6 +24,21 @@ interface SchemaTableViewProps {
   /** If provided, used instead of parsing rawContent */
   columns?: Column[];
   rows?: Record<string, any>[];
+  /**
+   * Optional pagination metadata. When supplied, the header shows the precise
+   * range ("Showing 1–100 of 23,456 rows") and a footer renders elegant
+   * Prev / Next controls. When omitted, the legacy "Showing N rows" header is
+   * preserved and no footer is rendered — backwards compatible.
+   */
+  pagination?: {
+    page: number;          // 0-indexed
+    pageSize: number;
+    totalRows: number;
+    hasMore: boolean;
+    loading: boolean;
+    onPrev: () => void;
+    onNext: () => void;
+  };
 }
 
 // ============================================================================
@@ -220,6 +236,7 @@ export default function SchemaTableView({
   rawContent,
   columns: propColumns,
   rows: propRows,
+  pagination,
 }: SchemaTableViewProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
@@ -250,7 +267,11 @@ export default function SchemaTableView({
         <span className={styles.stHeaderName}>{fileName}</span>
 
         <div className={styles.stHeaderMeta}>
-          <span>Showing {rows.length} rows</span>
+          {pagination ? (
+            <span>{formatPaginationRange(pagination.page, pagination.pageSize, pagination.totalRows, rows.length)}</span>
+          ) : (
+            <span>Showing {rows.length} rows</span>
+          )}
           <span>{columns.length} columns</span>
 
           <div className={styles.stHeaderSearch}>
@@ -299,13 +320,19 @@ export default function SchemaTableView({
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, rowIdx) => (
+              {rows.map((row, rowIdx) => {
+                // When paginating, show the GLOBAL row index (e.g. 101–200 on page 2)
+                // so the user always knows where they are in the dataset.
+                const globalRowNum = pagination
+                  ? pagination.page * pagination.pageSize + rowIdx + 1
+                  : rowIdx + 1;
+                return (
                 <tr
                   key={rowIdx}
                   className={`${styles.stRow} ${selectedRow === rowIdx ? styles.stRowSelected : ''}`}
                   onClick={() => setSelectedRow(rowIdx === selectedRow ? null : rowIdx)}
                 >
-                  <td className={styles.stRowNumCell}>{rowIdx + 1}</td>
+                  <td className={styles.stRowNumCell}>{globalRowNum}</td>
                   {visibleColumns.map(col => {
                     const val = row[col.name];
                     const display = val == null || val === '' || val === 'null'
@@ -322,11 +349,14 @@ export default function SchemaTableView({
                     );
                   })}
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}
       </div>
+
+      {pagination && <PaginationFooter {...pagination} />}
     </div>
   );
 }

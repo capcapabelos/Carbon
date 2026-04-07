@@ -99,15 +99,27 @@ export default function ExploreSource({
     [resources, selectedIds]
   );
 
-  // Check existing datasets on load and after sync completes
+  // Check existing datasets on load and after sync completes.
+  //
+  // Camino Z: source of truth is `project_files` (what the user actually sees
+  // in their folders), NOT the legacy `datasets` table — that table can hold
+  // orphan rows from old runs whose project_files row was trashed/deleted,
+  // which would cause false positives ("existing dataset detected" when in
+  // reality only a sync file is visible). The new check queries dataset files
+  // directly via the dedicated scope, so the warning fires if and only if
+  // there is an actual visible dataset file for this credential.
   useEffect(() => {
     if (!userId || !credentialId || resources.length === 0) return;
     const checkExisting = async () => {
       try {
-        const resp = await fetch(`/api/datasets?userId=${userId}&credentialId=${credentialId}`);
+        const resp = await fetch(
+          `/api/projects?scope=datasets_by_credential&userId=${userId}&credentialId=${credentialId}`
+        );
         if (resp.ok) {
           const data = await resp.json();
-          const names = new Set<string>((data.datasets || []).map((d: any) => d.name));
+          const names = new Set<string>(
+            (data.datasets || []).map((f: any) => f.name)
+          );
           setExistingDatasets(names);
         }
       } catch { /* ignore */ }

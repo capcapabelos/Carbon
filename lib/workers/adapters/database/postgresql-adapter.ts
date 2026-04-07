@@ -94,8 +94,10 @@ export class PostgreSQLAdapter implements DatabaseAdapter {
     const targetSchema = schema || this.targetSchema;
     const tables: TableInfo[] = [];
 
+    // Capa 1: discovery limit elevado de 50 a 500 — aligned with the polling
+    // worker variant. Users with large databases ahora ven todas sus tablas.
     const tablesResult = await this.pool.query(`
-      SELECT 
+      SELECT
         t.table_name,
         t.table_schema,
         COALESCE(
@@ -108,7 +110,7 @@ export class PostgreSQLAdapter implements DatabaseAdapter {
       WHERE t.table_schema = $1
         AND t.table_type = 'BASE TABLE'
       ORDER BY estimated_rows DESC NULLS LAST
-      LIMIT 50
+      LIMIT 500
     `, [targetSchema]);
 
     for (const row of tablesResult.rows) {

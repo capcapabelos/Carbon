@@ -82,7 +82,10 @@ this.mssql = mssqlModule.default || mssqlModule;
         requestTimeout: 30000,
       },
       pool: {
-        max: 5,
+        // Capa 2: subido de 5 a 10 — prepara el terreno para Capa 3 (paralelismo
+        // de tablas N=5 dentro del mismo sync). 10 conexiones dejan headroom
+        // para queries auxiliares (count, recent rows) sin saturar.
+        max: 10,
         min: 0,
         idleTimeoutMillis: 30000,
       },
@@ -283,8 +286,60 @@ this.mssql = mssqlModule.default || mssqlModule;
           break;
 
         default:
-          query = `SELECT TOP (@limit) * FROM ${qualifiedTable}`;
-          request.input('limit', limit);
+          // ─────────────────────────────────────────────────────────────
+          // Capa 2 — full_scan with stable cursor via PK auto-discovery
+          //
+          // BUG fixed here: the previous version was `SELECT TOP N * FROM table`
+          // ignoring lastValue, which made the streaming fetcher refetch the
+          // same rows N times.
+          //
+          // SQL Server doesn't have a portable physical row cursor (no ctid).
+          // We discover the PK on the fly via INFORMATION_SCHEMA and use it
+          // as the implicit cursor column. Almost every real SQL Server table
+          // has a PK; if not, we fall back to single-batch with a warning.
+          // ─────────────────────────────────────────────────────────────
+          {
+            const pkRequest = this.pool.request();
+            pkRequest.input('tableName', config.tableName);
+            pkRequest.input('schemaName', schema);
+            const pkResult = await pkRequest.query(`
+              SELECT TOP (1) ku.COLUMN_NAME
+              FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+              JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE ku
+                ON tc.CONSTRAINT_NAME = ku.CONSTRAINT_NAME
+                AND tc.TABLE_SCHEMA = ku.TABLE_SCHEMA
+              WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
+                AND tc.TABLE_NAME = @tableName
+                AND tc.TABLE_SCHEMA = @schemaName
+              ORDER BY ku.ORDINAL_POSITION
+            `);
+            const pkCol = pkResult.recordset?.[0]?.COLUMN_NAME as string | undefined;
+
+            if (pkCol) {
+              if (config.lastValue) {
+                query = `
+                  SELECT TOP (@limit) *, [${pkCol}] AS __cursor_value
+                  FROM ${qualifiedTable}
+                  WHERE [${pkCol}] > @lastValue
+                  ORDER BY [${pkCol}] ASC
+                `;
+                request.input('lastValue', config.lastValue);
+              } else {
+                query = `
+                  SELECT TOP (@limit) *, [${pkCol}] AS __cursor_value
+                  FROM ${qualifiedTable}
+                  ORDER BY [${pkCol}] ASC
+                `;
+              }
+            } else {
+              workerLogger.warn(
+                { tableName: config.tableName },
+                `⚠️ [SQLServer] Table has no PK; full_scan will return at most one batch`
+              );
+              query = `SELECT TOP (@limit) * FROM ${qualifiedTable}`;
+            }
+            request.input('limit', limit);
+          }
       }
     }
 
@@ -300,6 +355,9 @@ this.mssql = mssqlModule.default || mssqlModule;
         lastValue = ts instanceof Date ? ts.toISOString() : String(ts);
       } else if (config.strategy === 'sequence' && config.sequenceColumn) {
         lastValue = lastRow[config.sequenceColumn];
+      } else if (config.strategy === 'full_scan' && lastRow.__cursor_value !== undefined) {
+        // Capa 2: PK cursor for full_scan streaming
+        lastValue = lastRow.__cursor_value;
       }
     }
 
@@ -475,17 +533,22 @@ this.mssql = mssqlModule.default || mssqlModule;
   }
 
   /**
-   * Limpia valores de una fila para serialización segura
+   * Capa 2 — sanitiza valores de una fila para serialización segura.
+   * Cambios respecto al legacy:
+   *   • Buffer ya no se trunca a 100 chars + "..."
+   *   • __cursor_value se elimina (cursor interno del full_scan streaming)
    */
   private safeRow(row: Record<string, any>): Record<string, any> {
     const safe: Record<string, any> = {};
     for (const [key, value] of Object.entries(row)) {
+      if (key === '__cursor_value') continue;
+
       if (value === null || value === undefined) {
         safe[key] = null;
       } else if (value instanceof Date) {
         safe[key] = value.toISOString();
       } else if (Buffer.isBuffer(value)) {
-        safe[key] = value.toString('base64').substring(0, 100) + '...';
+        safe[key] = value.toString('base64');
       } else if (typeof value === 'bigint') {
         safe[key] = value.toString();
       } else {

@@ -757,6 +757,70 @@ export class DatasetWriter {
   }
 
   // ============================================================================
+  // PRE-WARM CACHE — Sub-fase C (Race hardening)
+  //
+  // Call this BEFORE running parallel writes (processWithConcurrency) to:
+  //   1. Make the "no race" invariant explicit instead of an emergent property
+  //      of the caller's table list. Today every parallel callback owns a
+  //      distinct datasetName, so findOrCreateDataset is implicitly safe — but
+  //      that safety relies on the caller never deduplicating the list. Pre-
+  //      warming the cache serially removes that dependency entirely.
+  //   2. Guarantee that markError() can locate the dataset, even when a
+  //      parallel callback fails BEFORE it would have reached
+  //      writeDatasetStreaming → findOrCreateDataset. Without pre-warming,
+  //      such early failures would silently skip the error mark on the row.
+  //   3. Reduce time-to-first-write inside the parallel block (cache hot from
+  //      the very first batch).
+  //
+  // Failures during pre-warm are logged as warnings, NOT thrown. If the
+  // dataset truly can't be created, the parallel write will surface the same
+  // error in a clearer context (with the actual write payload), so propagating
+  // here would just produce redundant noise.
+  // ============================================================================
+
+  async prewarmDatasets(
+    entries: Array<{
+      datasetName: string;
+      columns: ColumnSchema[];
+      displayName?: string;
+      contentType?: 'table' | 'page' | 'file';
+    }>,
+  ): Promise<void> {
+    if (!this.hasOutputFolder || entries.length === 0) return;
+
+    let warmed = 0;
+    let cached = 0;
+    let failed = 0;
+
+    for (const entry of entries) {
+      if (this.datasetCache.has(entry.datasetName)) {
+        cached++;
+        continue;
+      }
+      try {
+        await this.findOrCreateDataset(
+          entry.datasetName,
+          entry.columns,
+          entry.displayName,
+          entry.contentType || 'table',
+        );
+        warmed++;
+      } catch (err: any) {
+        failed++;
+        workerLogger.warn(
+          { datasetName: entry.datasetName, error: err.message },
+          `⚠️ [DatasetWriter] Pre-warm failed for ${entry.datasetName} — parallel write will surface the error`
+        );
+      }
+    }
+
+    workerLogger.info(
+      { service: this.serviceType, total: entries.length, warmed, cached, failed },
+      `🔥 [DatasetWriter] Pre-warmed dataset cache (${warmed} new, ${cached} cached, ${failed} failed)`
+    );
+  }
+
+  // ============================================================================
   // CLEANUP HELPERS
   // ============================================================================
 

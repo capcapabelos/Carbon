@@ -235,8 +235,57 @@ class MySQLAdapter extends BaseDatabaseAdapter {
           break;
 
         default:
-          query = `SELECT * FROM \`${config.tableName}\` LIMIT ${limit}`;
-          params = [];
+          // ─────────────────────────────────────────────────────────────
+          // Capa 2 — full_scan with stable cursor via PRIMARY KEY auto-discovery
+          //
+          // BUG fixed here: the previous version was `LIMIT N` ignoring
+          // lastValue, causing the streaming fetcher to refetch the same
+          // rows over and over.
+          //
+          // MySQL doesn't have a portable physical row cursor like postgres
+          // ctid. The robust approach is to use the table's PRIMARY KEY as
+          // an implicit cursor — InnoDB tables ALWAYS have a PK (real or
+          // auto-generated _rowid). We discover it on the fly and use it
+          // for the WHERE / ORDER BY.
+          //
+          // If the table truly has no usable PK (extremely rare), we fall
+          // back to LIMIT-only and accept that streaming for tables without
+          // a stable cursor will only return up to one batch.
+          // ─────────────────────────────────────────────────────────────
+          {
+            const [pkRows] = await this.connection.query(
+              `SHOW KEYS FROM \`${config.tableName}\` WHERE Key_name = 'PRIMARY' ORDER BY Seq_in_index LIMIT 1`
+            );
+            const pkCol = (pkRows as any[])[0]?.Column_name as string | undefined;
+            if (pkCol) {
+              if (config.lastValue) {
+                query = `
+                  SELECT *, \`${pkCol}\` AS __cursor_value
+                  FROM \`${config.tableName}\`
+                  WHERE \`${pkCol}\` > ?
+                  ORDER BY \`${pkCol}\` ASC
+                  LIMIT ${limit}
+                `;
+                params = [config.lastValue];
+              } else {
+                query = `
+                  SELECT *, \`${pkCol}\` AS __cursor_value
+                  FROM \`${config.tableName}\`
+                  ORDER BY \`${pkCol}\` ASC
+                  LIMIT ${limit}
+                `;
+                params = [];
+              }
+            } else {
+              // No usable PK — single batch only, log a warning
+              workerLogger.warn(
+                { tableName: config.tableName },
+                `⚠️ [MySQL] Table has no PK; full_scan will return at most one batch`
+              );
+              query = `SELECT * FROM \`${config.tableName}\` LIMIT ${limit}`;
+              params = [];
+            }
+          }
       }
     }
 
@@ -252,11 +301,14 @@ class MySQLAdapter extends BaseDatabaseAdapter {
         lastValue = ts instanceof Date ? ts.toISOString() : String(ts);
       } else if (config.strategy === 'sequence' && config.sequenceColumn) {
         lastValue = lastRow[config.sequenceColumn];
+      } else if (config.strategy === 'full_scan' && lastRow.__cursor_value !== undefined) {
+        // Capa 2: PK cursor for full_scan streaming
+        lastValue = lastRow.__cursor_value;
       }
     }
 
     return {
-      rows,
+      rows: (rows as any[]).map(r => this.safeRow(r)),
       lastValue,
       hasMore: rows.length >= limit,
     };
@@ -426,17 +478,23 @@ class MySQLAdapter extends BaseDatabaseAdapter {
   }
 
   /**
-   * Limpia valores de una fila para serialización segura
+   * Capa 2 — sanitiza valores de una fila para serialización segura.
+   * Ver doc en postgresql-polling-worker.ts:safeRow para el rationale completo.
+   * Cambios respecto al legacy:
+   *   • Buffer ya no se trunca a 100 chars + "..."
+   *   • __cursor_value se elimina (es el cursor interno del full_scan streaming)
    */
   private safeRow(row: Record<string, any>): Record<string, any> {
     const safe: Record<string, any> = {};
     for (const [key, value] of Object.entries(row)) {
+      if (key === '__cursor_value') continue;
+
       if (value === null || value === undefined) {
         safe[key] = null;
       } else if (value instanceof Date) {
         safe[key] = value.toISOString();
       } else if (Buffer.isBuffer(value)) {
-        safe[key] = value.toString('base64').substring(0, 100) + '...';
+        safe[key] = value.toString('base64');
       } else if (typeof value === 'bigint') {
         safe[key] = value.toString();
       } else {
@@ -471,6 +529,18 @@ export class MySQLPollingWorker extends BasePollingWorker {
 
   get serviceType(): string {
     return 'mysql';
+  }
+
+  /**
+   * Capa 3 — MUST stay at 1.
+   *
+   * MySQLAdapter holds a single `mysql2/promise` Connection (not a Pool).
+   * Concurrent `connection.query()` calls on the same connection corrupt
+   * the wire protocol — mysql2 explicitly forbids it. Migrating to a pool
+   * would be a Capa 4 conversation; for now we run tables sequentially.
+   */
+  get tableConcurrency(): number {
+    return 1;
   }
 
   createAdapter(): BaseDatabaseAdapter {

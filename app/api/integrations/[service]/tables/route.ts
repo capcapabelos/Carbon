@@ -61,16 +61,19 @@ const TABLES_SAFETY_LIMIT = parseInt(process.env.TABLES_SAFETY_LIMIT || '500', 1
 
 /**
  * Default row limit per table when the user doesn't configure one.
- * Aligned with base-polling-worker v7.0 LIMITS.DEFAULT_ROWS_PER_TABLE.
- * The worker's MAX_ROWS_PER_TABLE (50,000) acts as the absolute ceiling.
+ * Aligned with base-polling-worker v8.0 LIMITS.DEFAULT_ROWS_PER_TABLE (Capa 1).
+ * The worker's MAX_ROWS_PER_TABLE acts as the absolute ceiling.
  */
-const DEFAULT_ROWS_PER_TABLE = 1_000;
+const DEFAULT_ROWS_PER_TABLE = 10_000;
 
 /**
  * Maximum row limit a user can configure per table via the API.
- * Aligned with base-polling-worker v7.0 LIMITS.MAX_ROWS_PER_TABLE.
+ * Aligned with base-polling-worker v8.0 LIMITS.MAX_ROWS_PER_TABLE (Capa 1).
+ * Postgres + jsonb scales comfortably to ~10M rows per dataset with our
+ * unique composite index. Beyond that, users should rely on incremental
+ * sync runs that pick up where the previous one left off.
  */
-const MAX_ROWS_PER_TABLE = 50_000;
+const MAX_ROWS_PER_TABLE = 10_000_000;
 
 // ============================================================================
 // DECRYPTION (unchanged)
@@ -851,17 +854,29 @@ export async function PUT(
       }, { status: 400 });
     }
 
-    // Auto-generate sync name if not provided
+    // Auto-generate sync name if not provided.
+    //
+    // Format: `Batch sync · {content} · {date}`
+    //   - 1 table  → content is the table name        e.g. "caretakers"
+    //   - 2+ tables → content is "{N} datasets"        e.g. "10 datasets"
+    //
+    // Bounded at ~45 chars regardless of how many tables are in the sync.
+    // The timestamp acts as the unique discriminator — no need for a running
+    // counter (and no extra count(*) query).
     let resolvedSyncName = syncName;
     if (!resolvedSyncName) {
-      const { count } = await supabaseAdmin
-        .from('project_files')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', userId)
-        .eq('type', 'sync')
-        .eq('source_id', credentialId)
-        .eq('trash_status', 'active');
-      resolvedSyncName = `Sync ${(count || 0) + 1}`;
+      const contentLabel = selectedTables.length === 1
+        ? selectedTables[0]
+        : `${selectedTables.length} datasets`;
+
+      const now = new Date();
+      const day = now.getDate();
+      const monthAbbr = now.toLocaleString('es-ES', { month: 'short' }).replace('.', '');
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const dateLabel = `${day} ${monthAbbr} ${hh}:${mm}`;
+
+      resolvedSyncName = `Batch sync · ${contentLabel} · ${dateLabel}`;
     }
 
     const { data: newSync, error: insertErr } = await supabaseAdmin

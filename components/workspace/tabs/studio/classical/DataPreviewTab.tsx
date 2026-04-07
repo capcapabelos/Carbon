@@ -2,11 +2,18 @@
 /**
  * Data Preview tab for Classical ML runs.
  * Shows the actual dataset in a scrollable table with column stats.
+ *
+ * Camino Z: paginated server-side via /api/datasets?page=N&pageSize=N. Each
+ * page navigation refetches just the rows for the requested page — datasets
+ * with millions of rows stay snappy.
  */
 
 'use client';
 
 import React, { useState, useEffect, useCallback, CSSProperties } from 'react';
+import PaginationFooter, { formatPaginationRange } from '@/components/workspace/shared/PaginationFooter';
+
+const PREVIEW_PAGE_SIZE = 100;
 
 interface DataPreviewTabProps {
   userId: string;
@@ -89,19 +96,33 @@ export default function DataPreviewTab({ userId, metadata }: DataPreviewTabProps
   const [columns, setColumns] = useState<string[]>([]);
   const [totalRows, setTotalRows] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadingPage, setLoadingPage] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // ── Pagination state ──
+  // `page` resets to 0 whenever the data source changes (effect below).
+  // `loadingPage` is the inline indicator used while navigating between pages
+  // — distinct from `isLoading` which is the initial big spinner.
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
 
   const dataSource = (metadata.data_sources || [])[0];
   const config = metadata.config || {};
   const targetCol = config.target_column || '';
   const timeCol = config.time_column || '';
 
-  const fetchPreview = useCallback(async () => {
-    if (!dataSource?.id || isLoading) return;
-    setIsLoading(true);
+  // Reset paging when the data source changes
+  useEffect(() => { setPage(0); }, [dataSource?.id]);
+
+  const fetchPreview = useCallback(async (pageToLoad: number, isInitial: boolean) => {
+    if (!dataSource?.id) return;
+    if (isInitial) setIsLoading(true);
+    else setLoadingPage(true);
     setError(null);
     try {
-      const res = await fetch(`/api/datasets?datasetId=${dataSource.id}&userId=${userId}&rows=true&pageSize=100`);
+      const res = await fetch(
+        `/api/datasets?datasetId=${dataSource.id}&userId=${userId}&rows=true&page=${pageToLoad}&pageSize=${PREVIEW_PAGE_SIZE}`
+      );
       if (!res.ok) throw new Error('Failed to load data');
       const data = await res.json();
       const dataset = data.dataset;
@@ -111,7 +132,8 @@ export default function DataPreviewTab({ userId, metadata }: DataPreviewTabProps
       const rawRows = data.rows || [];
       const flatRows = rawRows.map((r: any) => r.data || r);
       setRows(flatRows);
-      setTotalRows(dataset.row_count || flatRows.length);
+      setTotalRows(data.totalRows ?? dataset.row_count ?? flatRows.length);
+      setHasMore(!!data.hasMore);
 
       // Extract columns from schema or first row
       if (dataset.schema && Array.isArray(dataset.schema) && dataset.schema.length > 0) {
@@ -123,10 +145,20 @@ export default function DataPreviewTab({ userId, metadata }: DataPreviewTabProps
       setError(err.message || 'Failed to load');
     } finally {
       setIsLoading(false);
+      setLoadingPage(false);
     }
-  }, [dataSource?.id, userId, isLoading]);
+  }, [dataSource?.id, userId]);
 
-  useEffect(() => { fetchPreview(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    // First load (or after data source change) → big spinner. Page navigations
+    // keep the previous rows visible and only show the inline indicator.
+    const isInitial = page === 0 && rows.length === 0;
+    fetchPreview(page, isInitial);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataSource?.id, page]);
+
+  const handlePrev = useCallback(() => setPage(p => Math.max(0, p - 1)), []);
+  const handleNext = useCallback(() => { if (hasMore) setPage(p => p + 1); }, [hasMore]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 24px 0' }}>
@@ -139,7 +171,11 @@ export default function DataPreviewTab({ userId, metadata }: DataPreviewTabProps
         {targetCol && <span>Target: <strong>{targetCol}</strong></span>}
         {timeCol && <span>Time: <strong>{timeCol}</strong></span>}
         <span style={{ flex: 1 }} />
-        <span style={{ fontSize: 11, opacity: 0.5 }}>Showing first {rows.length} rows</span>
+        <span style={{ fontSize: 11, opacity: 0.5 }}>
+          {totalRows > 0
+            ? formatPaginationRange(page, PREVIEW_PAGE_SIZE, totalRows, rows.length)
+            : 'No data'}
+        </span>
       </div>
 
       {/* Data Profile (if available from training) */}
@@ -171,20 +207,37 @@ export default function DataPreviewTab({ userId, metadata }: DataPreviewTabProps
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row, i) => (
+                {rows.map((row, i) => {
+                  // Global row number across pages — 1-100 on page 1, 101-200 on page 2, …
+                  const globalRowNum = page * PREVIEW_PAGE_SIZE + i + 1;
+                  return (
                   <tr key={i} style={{ background: i % 2 === 0 ? 'transparent' : 'var(--ws-bg-subtle, rgba(0,0,0,0.015))' }}>
-                    <td style={{ ...td, textAlign: 'center' as const, color: 'var(--ws-text-quaternary, #d1d5db)', fontSize: 11, position: 'sticky', left: 0, background: i % 2 === 0 ? 'var(--ws-bg-elevated, #f9fafb)' : 'var(--ws-bg-subtle, #f3f4f6)' }}>{i + 1}</td>
+                    <td style={{ ...td, textAlign: 'center' as const, color: 'var(--ws-text-quaternary, #d1d5db)', fontSize: 11, position: 'sticky', left: 0, background: i % 2 === 0 ? 'var(--ws-bg-elevated, #f9fafb)' : 'var(--ws-bg-subtle, #f3f4f6)' }}>{globalRowNum}</td>
                     {columns.map(col => (
                       <td key={col} style={{ ...td, ...(col === targetCol ? { fontWeight: 600, color: '#8B5CF6' } : {}) }}>
                         {row[col] === null || row[col] === undefined ? <span style={{ opacity: 0.25 }}>null</span> : String(row[col])}
                       </td>
                     ))}
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
+      )}
+
+      {/* Camino Z: pagination footer (only when we have data) */}
+      {!isLoading && !error && totalRows > 0 && (
+        <PaginationFooter
+          page={page}
+          pageSize={PREVIEW_PAGE_SIZE}
+          totalRows={totalRows}
+          hasMore={hasMore}
+          loading={loadingPage}
+          onPrev={handlePrev}
+          onNext={handleNext}
+        />
       )}
     </div>
   );

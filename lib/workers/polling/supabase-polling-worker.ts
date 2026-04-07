@@ -104,7 +104,9 @@ class SupabaseAdapter extends BaseDatabaseAdapter {
 
       workerLogger.info({ count: tableNames.length }, '📊 [Supabase] Tables discovered');
 
-      for (const tableName of tableNames.slice(0, 50)) {
+      // Capa 2: discovery limit elevado de 50 a 500 — alineado con
+      // TABLES_SAFETY_LIMIT y los demás adapters.
+      for (const tableName of tableNames.slice(0, 500)) {
         const definition = definitions[tableName];
         const properties = definition?.properties || {};
         const required = definition?.required || [];
@@ -161,12 +163,26 @@ class SupabaseAdapter extends BaseDatabaseAdapter {
     const limit = config.limit || 1000;
     let query = this.supabase.from(config.tableName).select('*');
 
-    if (config.strategy === 'timestamp' && config.timestampColumn && config.lastValue) {
-      query = query.gt(config.timestampColumn, config.lastValue);
+    // Capa 2: full_scan now uses an explicit cursor instead of returning the
+    // same first N rows on every iteration.
+    //
+    // BUG fixed here: previously the default branch had no ORDER BY and no
+    // cursor logic, so the streaming fetcher refetched the same rows N times
+    // and the UPSERT path silently overwrote them with themselves.
+    //
+    // For Supabase tables we always have an `id` column (PostgREST convention).
+    // We use it as the implicit cursor when neither timestamp nor sequence
+    // are explicitly requested.
+    if (config.strategy === 'timestamp' && config.timestampColumn) {
+      if (config.lastValue) query = query.gt(config.timestampColumn, config.lastValue);
       query = query.order(config.timestampColumn, { ascending: true });
-    } else if (config.strategy === 'sequence' && config.sequenceColumn && config.lastValue) {
-      query = query.gt(config.sequenceColumn, config.lastValue);
+    } else if (config.strategy === 'sequence' && config.sequenceColumn) {
+      if (config.lastValue) query = query.gt(config.sequenceColumn, config.lastValue);
       query = query.order(config.sequenceColumn, { ascending: true });
+    } else {
+      // full_scan with implicit `id` cursor
+      if (config.lastValue) query = query.gt('id', config.lastValue);
+      query = query.order('id', { ascending: true });
     }
 
     query = query.limit(limit);
@@ -183,6 +199,9 @@ class SupabaseAdapter extends BaseDatabaseAdapter {
         lastValue = lastRow[config.timestampColumn];
       } else if (config.strategy === 'sequence' && config.sequenceColumn) {
         lastValue = lastRow[config.sequenceColumn];
+      } else if (lastRow.id !== undefined) {
+        // Capa 2: full_scan cursor
+        lastValue = lastRow.id;
       }
     }
 

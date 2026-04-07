@@ -55,6 +55,14 @@ export async function GET(request: NextRequest) {
   const datasetId = searchParams.get('datasetId');
   const userId = searchParams.get('userId');
   const includeRows = searchParams.get('includeRows') === 'true';
+  // Camino Z: optional pagination params for the rows preview. Bounded so a
+  // misbehaving caller can't accidentally fetch millions of rows in one shot.
+  // When omitted, the legacy 500-row safety cap kicks in (back-compat).
+  const rawPage = parseInt(searchParams.get('page') || '0', 10);
+  const rawPageSize = parseInt(searchParams.get('pageSize') || '0', 10);
+  const isPaginated = Number.isFinite(rawPageSize) && rawPageSize > 0;
+  const page = Number.isFinite(rawPage) && rawPage >= 0 ? rawPage : 0;
+  const pageSize = isPaginated ? Math.min(rawPageSize, 1000) : 0;
 
   if (!datasetId) {
     return NextResponse.json({ error: 'datasetId required' }, { status: 400 });
@@ -238,7 +246,7 @@ export async function GET(request: NextRequest) {
       }, { status: 404 });
     }
 
-    return buildResponse(sampleRows, dataset, resolvedDatasetId, includeRows);
+    return buildResponse(sampleRows, dataset, resolvedDatasetId, includeRows, isPaginated ? { page, pageSize } : null);
 
   } catch (err: any) {
     console.error('[Schema API] Error:', err);
@@ -291,12 +299,18 @@ async function fetchSampleRows(datasetId: string): Promise<{ data: any }[] | nul
 
 /**
  * Build the final JSON response from sample rows.
+ *
+ * `pagination` is optional. When provided, the rows fetch is bounded by
+ * page/pageSize and the response includes `totalRows`/`hasMore`/`page`/
+ * `pageSize` so callers can render an elegant pagination footer. When
+ * omitted, the legacy 500-row safety cap kicks in (back-compat).
  */
 async function buildResponse(
   sampleRows: { data: any }[],
   dataset: DatasetRecord,
   resolvedDatasetId: string,
   includeRows: boolean = false,
+  pagination: { page: number; pageSize: number } | null = null,
 ) {
   // Collect all keys and their values
   const allKeys = new Set<string>();
@@ -351,29 +365,57 @@ async function buildResponse(
 
   if (countRes.count != null) rowCount = countRes.count;
 
-  // If includeRows=true, fetch ALL rows for preview
+  // ── If includeRows=true, fetch the requested rows for preview ──
+  // Two modes:
+  //   • Paginated (page + pageSize provided): exact slice of dataset_rows
+  //     ordered by row_index — used by the new preview surfaces.
+  //   • Legacy (no pagination): up to 500 rows ordered by created_at — kept
+  //     for back-compat with older callers that fetch a single batch.
   let rows: Record<string, any>[] | undefined;
+  let hasMore = false;
   if (includeRows) {
-    const { data: allRows } = await supabaseAdmin
-      .from('dataset_rows')
-      .select('data')
-      .eq('dataset_id', resolvedDatasetId)
-      .order('created_at', { ascending: true })
-      .limit(500); // Safety cap
+    if (pagination) {
+      const { page, pageSize } = pagination;
+      // Fetch pageSize + 1 to detect hasMore without an extra count query
+      const { data: pageRows } = await supabaseAdmin
+        .from('dataset_rows')
+        .select('data')
+        .eq('dataset_id', resolvedDatasetId)
+        .order('row_index', { ascending: true })
+        .range(page * pageSize, (page + 1) * pageSize);
+      const sliced = (pageRows || []).slice(0, pageSize);
+      rows = sliced.map(r => r.data || {});
+      hasMore = (pageRows || []).length > pageSize;
+    } else {
+      const { data: allRows } = await supabaseAdmin
+        .from('dataset_rows')
+        .select('data')
+        .eq('dataset_id', resolvedDatasetId)
+        .order('created_at', { ascending: true })
+        .limit(500); // Safety cap (legacy back-compat)
 
-    if (allRows && allRows.length > 0) {
-      rows = allRows.map(r => r.data || {});
-      rowCount = rows.length; // Use actual count
+      if (allRows && allRows.length > 0) {
+        rows = allRows.map(r => r.data || {});
+        // Don't shadow rowCount here — preserve the real total from countRes
+      }
     }
   }
 
   return NextResponse.json({
     columns,
+    // `rowCount` is the TRUE dataset row count from countRes (used to compute
+    // total pages on the client). When unpaginated, this is preserved as-is.
     rowCount,
     datasetName: dataset.name,
     sourceService: dataset.service,
     source: 'dataset_rows',
     ...(rows ? { rows } : {}),
+    ...(pagination ? {
+      page: pagination.page,
+      pageSize: pagination.pageSize,
+      totalRows: rowCount,
+      hasMore,
+    } : {}),
   });
 }
 

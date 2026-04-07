@@ -25,6 +25,7 @@ import CreateLinkModal from './links/CreateLinkModal';
 import type { LinkSourceNode, CreateLinkResult } from './links/CreateLinkModal';
 import { BP, renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { resolveColor, isCamoColor, getCamoRectSvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
 import { resolveChevrons } from './lineage-relations';
 import { useAnnotationLayer, AnnotationSVGLayer, AnnotationOverlay, type AnnotationItem } from './AnnotationLayer';
 
@@ -126,17 +127,25 @@ export interface LineageEdge {
   metadata?: Record<string, any>;
 }
 
-// 1-hop type filter: restricts expansion to the NEXT level in the lineage chain
+// 1-hop type filter: restricts expansion to the NEXT level in the lineage chain.
+//
+// Camino Z: `sync` is now a first-class hinge between credential and dataset.
+//   credential → sync → dataset   is the modern chain
+//   credential → dataset          remains the legacy fallback (for datasets
+//                                  ingested before sync files existed); the
+//                                  relation_index API only emits this direct
+//                                  edge when no sync file claims the pair.
 const ONE_HOP_DOWN: Record<string, Set<string>> = {
-  credential:   new Set(['dataset']),
-  dataset:      new Set(['mapping', 'object_type', 'training_run', 'file']),
+  credential:   new Set(['sync', 'dataset']),
   sync:         new Set(['dataset']),
+  dataset:      new Set(['mapping', 'object_type', 'training_run', 'file']),
   mapping:      new Set(['object_type']),
   object_type:  new Set(['link_type', 'file']),
   training_run: new Set(['trained_model']),
 };
 const ONE_HOP_UP: Record<string, Set<string>> = {
-  dataset:       new Set(['credential', 'sync']),
+  sync:          new Set(['credential']),
+  dataset:       new Set(['sync', 'credential']),
   mapping:       new Set(['dataset']),
   object_type:   new Set(['mapping', 'dataset']),
   link_type:     new Set(['object_type']),
@@ -484,16 +493,17 @@ function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart, o
 
 // Artifact type label colors (used for the small type pill only)
 export const LINEAGE_TYPE_ACCENT: Record<string, string> = {
-  credential: '#8b5cf6', sync: '#ec4899', dataset: '#2D8659',
+  credential: '#2d72d2', sync: '#E07B39', dataset: '#2D8659',
   mapping: '#c2410c', link_type: '#64748b', object_type: '#2d72d2',
   file: '#78909C', graph: '#CF3F38', page: '#FBBF24', workflow: '#F59E0B',
   dashboard: '#2d72d2', notebook: '#845EF7', training_run: '#8B5CF6', trained_model: '#8B5CF6',
 };
 
 // Default appearance: white/neutral cards waiting to be painted
+// Camino Z paleta — credential/sync match Project & Files (database #2d72d2, data-sync #E07B39)
 export const LINEAGE_COLORS: Record<string, { bg: string; border: string; text: string; icon: string }> = {
-  credential: { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8b5cf6', icon: 'database' },
-  sync:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#ec4899', icon: 'refresh' },
+  credential: { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'database' },
+  sync:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#E07B39', icon: 'data-sync' },
   dataset:    { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2D8659', icon: 'th' },
   mapping:    { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#c2410c', icon: 'property' },
   link_type:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#64748b', icon: 'link' },
@@ -539,6 +549,18 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
   const typeAccent = LINEAGE_TYPE_ACCENT[node.type] || '#64748b';
   const icon = node.metadata?.icon || scheme.icon;
   const modelIcon = node.metadata?.modelIcon as string | undefined; // e.g. '/icons/openaidark.svg'
+  // Camino Z: render the real brand logo for credentials (postgres elephant,
+  // mysql dolphin, etc.) instead of the generic BP database icon. The
+  // service identifier is normalized as `service_type` across both pathways
+  // (Data Sources category + source file in Projects browser).
+  const brandLogo = node.type === 'credential'
+    ? (() => {
+        const svc = (node.metadata?.service_type || node.metadata?.serviceType || node.metadata?.service) as string | undefined;
+        if (!svc) return undefined;
+        return IntegrationRegistry.getById(svc)?.logo;
+      })()
+    : undefined;
+  const renderedImageIcon = modelIcon || brandLogo;
   const x = node.x || 0, y = node.y || 0;
 
   const painted = !!colorOverride;
@@ -690,8 +712,8 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
           fontSize={7} fontWeight={700} fill={pillText} fontFamily="inherit" letterSpacing={0.5}
         >{typeLabel}</text>
         <g transform={`translate(${textX}, -8)`}>
-          {modelIcon ? (
-            <image href={modelIcon} width={16} height={16} />
+          {renderedImageIcon ? (
+            <image href={renderedImageIcon} width={16} height={16} preserveAspectRatio="xMidYMid meet" />
           ) : (
             <svg width={16} height={16} viewBox="0 0 16 16" fill={iconColor}>
               {(BP[icon] || BP['cube']).map((d: string, i: number) => <path key={i} d={d} fillRule="evenodd" />)}
@@ -928,7 +950,27 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
 
   const selectedNode = nodes.find(n => n.id === selectedNodeId) || null;
 
-  useEffect(() => { if (selectedNodeId) setSidebarTab('selection'); }, [selectedNodeId]);
+  // Auto-pop the Selection tab whenever something becomes selected — applies
+  // uniformly to legacy GraphNodes (via selectedNodeId) AND lineage artifacts
+  // (via selectedLineageId). Same elegant invariant for both surfaces.
+  useEffect(() => {
+    if (selectedNodeId || selectedLineageId) setSidebarTab('selection');
+  }, [selectedNodeId, selectedLineageId]);
+
+  // ── Mutual exclusion between the two selection surfaces ──
+  // GraphNode selection (selectedNodeId) and lineage artifact selection
+  // (selectedLineageId) live in two separate states, but they must NEVER both
+  // be set at the same time — otherwise GraphSidebar's render order picks the
+  // node panel and the user clicks an artifact but sees the previous node's
+  // inspector. Two tiny effects enforce the invariant: setting one clears the
+  // other. The `if (truthy)` guards prevent feedback loops because clearing
+  // an already-null state is a React no-op (skips re-render).
+  useEffect(() => {
+    if (selectedNodeId) setSelectedLineageId(null);
+  }, [selectedNodeId]);
+  useEffect(() => {
+    if (selectedLineageId) setSelectedNodeId(null);
+  }, [selectedLineageId]);
 
   // linkBuilderMode: place source node on canvas, then auto-open CreateLinkModal
   const linkBuilderFired = useRef(false);
@@ -1576,11 +1618,35 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
             for (const lt of (j.linkTypes || [])) { if (ids?.has(lt.id)) detailMap.set(lt.id, { name: lt.display_name || lt.name, metadata: { _sourceItemId: lt.id } }); }
           }).catch(() => {}));
         }
-        const fileTypes = ['training_run', 'trained_model', 'notebook'];
+        // Camino Z: `sync` is a project_files row, hydrated via files_by_ids
+        // alongside the other project_files-based artifact types.
+        const fileTypes = ['training_run', 'trained_model', 'notebook', 'sync'];
         const fileIds = fileTypes.flatMap(t => byType.get(t) || []);
         if (fileIds.length > 0) {
           fetches.push(fetch(`/api/projects?userId=${encodeURIComponent(userId)}&scope=files_by_ids&ids=${fileIds.join(',')}`).then(r => r.ok ? r.json() : { files: [] }).then(j => {
-            for (const f of (j.files || [])) { detailMap.set(f.id, { name: f.name, metadata: { file_type: f.type, _sourceItemId: f.id, provider: f.metadata?.provider, base_model: f.metadata?.base_model } }); }
+            for (const f of (j.files || [])) {
+              detailMap.set(f.id, {
+                name: f.name,
+                metadata: {
+                  file_type: f.type,
+                  _sourceItemId: f.id,
+                  // Generic provider/base_model passthroughs (training_run/trained_model)
+                  provider: f.metadata?.provider,
+                  base_model: f.metadata?.base_model,
+                  // Sync-specific passthroughs so the artifact card and inspector
+                  // can render meaningful info without an extra fetch.
+                  ...(f.type === 'sync' ? {
+                    credentialId: f.metadata?.credentialId,
+                    service: f.metadata?.service,
+                    selectedTables: f.metadata?.selectedTables,
+                    syncCount: Array.isArray(f.metadata?.selectedTables) ? f.metadata.selectedTables.length : undefined,
+                    outputFolder: f.metadata?.outputFolder,
+                    lastFullSync: f.metadata?.lastFullSync,
+                    lastSyncStats: f.metadata?.lastSyncStats,
+                  } : {}),
+                },
+              });
+            }
           }).catch(() => {}));
         }
         await Promise.all(fetches);
@@ -1685,8 +1751,28 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     const isArtifact = ARTIFACT_TYPES.has(item.type);
     const targetZoom = 2.2;
 
-    // ── Ecosystem: if the item already exists as a LineageNode, select + pan to it ──
-    const existingLineage = lineageNodes.find(n => n.id === `la-${item.id}`);
+    // ─────────────────────────────────────────────────────────────────
+    // CAMINO Z resolution: collapse alias entities to a single canvas node
+    //
+    //   • A `source` file in project_files IS the credential's representation —
+    //     they share the same conceptual entity. We collapse them to the
+    //     credential id (passed via meta.source_id from LineageSidebar) so the
+    //     same node appears regardless of whether the user pushed it from the
+    //     Data Sources category or from the Projects browser.
+    //   • A `sync` file in project_files is its own entity — its row id IS
+    //     the canvas id. The relation cache indexes it by that id.
+    //   • Everything else uses item.id directly.
+    // ─────────────────────────────────────────────────────────────────
+    const fileType = item.meta?.file_type as string | undefined;
+    const isSourceFile = item.type === 'file' && fileType === 'source';
+    const canonicalEntityId = isSourceFile
+      ? ((item.meta?.source_id as string) || item.id)
+      : item.id;
+
+    // ── Ecosystem: if the entity already exists as a LineageNode, select + pan to it ──
+    // Idempotency works across BOTH pathways (Data Sources category AND Projects browser)
+    // because both resolve to the same canonicalEntityId for source files.
+    const existingLineage = lineageNodes.find(n => n.id === `la-${canonicalEntityId}`);
     if (existingLineage) {
       const wx = existingLineage.x ?? 0;
       const wy = existingLineage.y ?? 0;
@@ -1717,18 +1803,25 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
       wy = atMaxX.reduce((s, p) => s + p.y, 0) / atMaxX.length;
     }
 
-    const nodeId = isArtifact ? `la-${item.id}` : `lineage-${item.type}-${item.id}-${Date.now()}`;
+    const nodeId = isArtifact ? `la-${canonicalEntityId}` : `lineage-${item.type}-${item.id}-${Date.now()}`;
 
     if (isArtifact) {
-      const artifactType = item.type === 'data_source' ? 'credential'
+      // Type resolution mirrors the canonical id resolution above:
+      //   source file → credential   (same entity, different surface)
+      //   sync file   → sync         (its own entity)
+      const artifactType: LineageNode['type'] =
+          item.type === 'data_source' ? 'credential'
         : item.type === 'dataset' ? 'dataset'
         : item.type === 'object_type' ? 'object_type'
-        : (item.meta?.file_type as string) || 'file';
+        : isSourceFile ? 'credential'
+        : fileType === 'sync' ? 'sync'
+        : ((fileType as LineageNode['type']) || 'file');
+
       const newArtifact: LineageNode = {
         id: nodeId,
-        type: artifactType as LineageNode['type'],
+        type: artifactType,
         name: item.name,
-        metadata: { ...item.meta, icon: item.icon, color: item.color, _sourceItemId: item.id },
+        metadata: { ...item.meta, icon: item.icon, color: item.color, _sourceItemId: canonicalEntityId },
         depth: 0,
         x: wx,
         y: wy,
@@ -1736,7 +1829,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
       setLineageNodes(prev => [...prev, newArtifact]);
       setSelectedLineageId(nodeId);
       // Probe directions so chevrons appear — edges only created on explicit expand
-      probeDirections(nodeId, artifactType, item.id);
+      probeDirections(nodeId, artifactType, canonicalEntityId);
     } else {
       const newNode: GraphNode = {
         id: nodeId,

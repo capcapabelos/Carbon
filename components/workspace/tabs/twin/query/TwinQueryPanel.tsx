@@ -36,7 +36,17 @@ import type { CategorizedTemplate, QueryTemplate } from './templates/TemplateLib
 import CrossTypeJoinBuilder from './CrossTypeJoinBuilder';
 import QueryNodeMenu from './QueryNodeMenu';
 import { renderIconByName, resolveColor, createCamoHtmlOverlay } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import PaginationFooter from '@/components/workspace/shared/PaginationFooter';
 import css from './TwinQueryPanel.module.css';
+
+// ── Pagination ──
+// Twin query results are computed in memory (a SQL/Cypher query returns
+// rows directly), so pagination is CLIENT-SIDE: we slice filteredRows into
+// pages of TABLE_PAGE_SIZE. All index-based state (selectedRows, editingCell,
+// savingCells, cellCtx) keeps using indices into filteredRows — i.e. GLOBAL
+// indices. The render computes `i = page * TABLE_PAGE_SIZE + localI` so the
+// existing state machinery keeps working unchanged across page navigations.
+const TABLE_PAGE_SIZE = 100;
 
 // ── Label colors (subset of Twin's PASTEL) ──
 const LABEL_COLORS: Record<string, string> = {
@@ -431,6 +441,9 @@ export default function TwinQueryPanel({
   const [columnFilters, setColumnFilters] = useState<Record<string, ColumnFilter>>({});
   const [filterOpen, setFilterOpen] = useState<string | null>(null);
   const [segmentBy, setSegmentBy] = useState<string | null>(null);
+
+  // Camino Z: client-side pagination of the result table
+  const [tablePage, setTablePage] = useState(0);
 
   // v11: Inline editing & bulk update
   const [editingCell, setEditingCell] = useState<{ rowIdx: number; col: string } | null>(null);
@@ -880,7 +893,27 @@ export default function TwinQueryPanel({
     setEditingCell(null);
     setSelectedRows(new Set());
     setBulkOpen(false);
+    setTablePage(0);
   }, [result]);
+
+  // Camino Z: also reset to page 0 when filters change so the user doesn't
+  // end up stranded on page 5 of a result that now only has 1 page.
+  useEffect(() => {
+    setTablePage(0);
+  }, [columnFilters]);
+
+  // Page slice — view of filteredRows for the current page. The map iterator
+  // index is local to this slice, so the render computes the GLOBAL filteredRows
+  // index `i = tablePage * TABLE_PAGE_SIZE + localI` to keep all the existing
+  // index-based state (selectedRows, editingCell, savingCells, cellCtx) coherent
+  // across page navigations.
+  const pagedRows = useMemo(
+    () => filteredRows.slice(tablePage * TABLE_PAGE_SIZE, (tablePage + 1) * TABLE_PAGE_SIZE),
+    [filteredRows, tablePage]
+  );
+  const tableHasMore = (tablePage + 1) * TABLE_PAGE_SIZE < filteredRows.length;
+  const handleTablePrev = useCallback(() => setTablePage(p => Math.max(0, p - 1)), []);
+  const handleTableNext = useCallback(() => setTablePage(p => p + 1), []);
 
   // v11: Detect if results are editable Object rows
   // Editable when result has "id" column (Object UUID) — the row must contain
@@ -1440,7 +1473,14 @@ export default function TwinQueryPanel({
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredRows.map((row, i) => (
+                        {pagedRows.map((row, localI) => {
+                          // Camino Z: convert page-local index back to GLOBAL filteredRows
+                          // index. All existing state (selectedRows, editingCell, savingCells,
+                          // cellCtx, handleCellSave) was already keyed by filteredRows index,
+                          // so passing the global `i` here keeps everything coherent across
+                          // page navigations without touching the inner logic.
+                          const i = tablePage * TABLE_PAGE_SIZE + localI;
+                          return (
                           <tr key={i} className={selectedRows.has(i) ? css.rowSelected : undefined}>
                             {/* v11: Row checkbox */}
                             {isEditable && (
@@ -1512,9 +1552,21 @@ export default function TwinQueryPanel({
                               );
                             })}
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
+                    {filteredRows.length > 0 && (
+                      <PaginationFooter
+                        page={tablePage}
+                        pageSize={TABLE_PAGE_SIZE}
+                        totalRows={filteredRows.length}
+                        hasMore={tableHasMore}
+                        loading={false}
+                        onPrev={handleTablePrev}
+                        onNext={handleTableNext}
+                      />
+                    )}
                     {Object.keys(columnFilters).length > 0 && filteredRows.length === 0 && (
                       <div className={css.success}>No rows match the current filters.</div>
                     )}

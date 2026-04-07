@@ -84,6 +84,9 @@ const DS_COLOR = '#2D8659';
 const PUSHABLE_FILE_TYPES = new Set([
   'dataset', 'object_type', 'object', 'link_type',
   'training_run', 'trained_model', 'notebook',
+  // Camino Z: source files collapse to credential nodes on canvas; sync files
+  // become first-class sync artifacts that sit between credential and dataset.
+  'source', 'sync',
 ]);
 const SRC_COLOR = '#8b5cf6';
 
@@ -115,6 +118,9 @@ const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   link_type: { bp: 'link', color: '#2d72d2' },
   training_run: { bp: 'learning', color: '#8B5CF6' },
   trained_model: { bp: 'model', color: '#8B5CF6' },
+  // Camino Z: source/sync paleta — synced with components/workspace/tabs/projects
+  source: { bp: 'database', color: '#2d72d2' },
+  sync: { bp: 'data-sync', color: '#E07B39' },
 };
 
 /** Resolve provider/model name to a local SVG icon path. */
@@ -474,7 +480,27 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
                     ? resolveModelIcon(f.metadata?.provider, f.metadata?.base_model) : null;
                   return (
                     <button key={f.id} className={styles.lineageItemRow}
-                      onClick={pushable ? () => onSelectItem?.({ type: 'file', id: f.id, name: f.name, icon: modelIcon || cfg.bp, color: cfg.color, meta: { file_type: f.type, project_id: f.project_id, source_id: f.source_id, provider: f.metadata?.provider, base_model: f.metadata?.base_model, modelIcon } }) : undefined}
+                      onClick={pushable ? () => onSelectItem?.({
+                        type: 'file', id: f.id, name: f.name,
+                        icon: modelIcon || cfg.bp, color: cfg.color,
+                        meta: {
+                          file_type: f.type,
+                          project_id: f.project_id,
+                          source_id: f.source_id,
+                          provider: f.metadata?.provider,
+                          base_model: f.metadata?.base_model,
+                          modelIcon,
+                          // Camino Z: source/sync files carry their integration's
+                          // service identifier in metadata.service. We propagate it
+                          // as `service_type` so the canvas card render can resolve
+                          // the real brand logo via IntegrationRegistry, AND so the
+                          // ArtifactPanel header (which already reads service_type)
+                          // lights up the brand chip without an extra fetch.
+                          ...((f.type === 'source' || f.type === 'sync') && f.metadata?.service
+                            ? { service_type: f.metadata.service }
+                            : {}),
+                        }
+                      }) : undefined}
                       style={pushable ? undefined : { opacity: 0.55, cursor: 'not-allowed' }}
                       title={pushable ? undefined : 'Not yet supported as a lineage artifact'}
                       aria-disabled={!pushable}

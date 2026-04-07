@@ -773,6 +773,10 @@ export default function SourceDetailView({
         // Camino Z: PUT /tables creates a new project_files row of type='sync'
         // (no syncFileId in body → create). The server will derive outputFolder
         // from the source file's location if we don't pass one explicitly.
+        //
+        // Capa 1: NO hardcoded rowLimit. The server applies its DEFAULT_ROWS_PER_TABLE
+        // (10K) when the field is omitted. Users who need different limits configure
+        // them per-sync once the sync file exists.
         const resp = await fetch(`/api/integrations/${serviceId}/tables`, {
           method: 'PUT', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -783,7 +787,7 @@ export default function SourceDetailView({
             // otherwise the server uses the source file's location as default.
             ...(resolvedOutputFolder ? { outputFolder: resolvedOutputFolder } : {}),
             syncConfig: Object.fromEntries(tableNames.map(t => [t, {
-              enabled: true, rowLimit: 500, includeAggregations: true, includeSampleRows: true,
+              enabled: true, includeAggregations: true, includeSampleRows: true,
             }])),
           }),
         });

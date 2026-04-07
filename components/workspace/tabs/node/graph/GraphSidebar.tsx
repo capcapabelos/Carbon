@@ -88,8 +88,9 @@ const HIDDEN_KEYS = new Set([
 // and any historical artifact already saved on a graph.
 type ArtifactGroup = { type: LineageNode['type']; label: string; icon: string; color: string; hidden?: boolean };
 const ARTIFACT_TYPE_GROUPS: ArtifactGroup[] = [
-  { type: 'credential',    label: 'Sources',        icon: 'database',     color: '#8b5cf6' }, // purple
-  { type: 'sync',          label: 'Syncs',          icon: 'refresh',      color: '#ec4899' }, // pink
+  // Camino Z paleta — credential/sync match Project & Files
+  { type: 'credential',    label: 'Sources',        icon: 'database',     color: '#2d72d2' }, // blue
+  { type: 'sync',          label: 'Syncs',          icon: 'data-sync',    color: '#E07B39' }, // amber
   { type: 'dataset',       label: 'Datasets',       icon: 'th',           color: '#2D8659' }, // green
   { type: 'mapping',       label: 'Mappings',       icon: 'property',     color: '#c2410c', hidden: true }, // orange
   { type: 'object_type',   label: 'Object types',   icon: 'cube',         color: '#E07B39' }, // amber — matches WorkspaceShell.tsx C.model (cube in workspace nav)
@@ -130,6 +131,16 @@ function getLineageNodeDisplay(node: LineageNode): { icon: string; color: string
     icon: typeof i === 'string' && i ? i : fallback.icon,
     color: typeof c === 'string' && c ? c : fallback.color,
   };
+}
+
+/** Camino Z: resolve the real brand logo path for a `credential` LineageNode
+ *  using IntegrationRegistry. Returns null when the node is not a credential
+ *  or when the service identifier doesn't resolve to a known integration. */
+function getCredentialLogo(node: LineageNode): string | null {
+  if (node.type !== 'credential' || !node.metadata) return null;
+  const svc = (node.metadata.service_type || node.metadata.serviceType || node.metadata.service) as string | undefined;
+  if (!svc) return null;
+  return IntegrationRegistry.getById(svc)?.logo || null;
 }
 
 interface ObjectTypeObjectRow {
@@ -458,6 +469,75 @@ function useCredentialDetails(credentialId: string | undefined, serviceType: str
   return { credential, loading, error };
 }
 
+/** Camino Z: fetches a sync file (project_files type='sync') by id from
+ *  /api/projects?scope=files_by_ids. Returns the full row including the rich
+ *  metadata (selectedTables, syncConfig, outputFolder, lastFullSync, etc.).
+ *  Same fetchIdRef pattern as the other detail hooks to guard against stale
+ *  responses when the user clicks across artifacts. */
+interface SyncFileRecord {
+  id: string;
+  name: string;
+  type: string;
+  project_id: string | null;
+  parent_id: string | null;
+  source_id: string | null;
+  metadata: Record<string, any> | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+function useSyncFileDetails(syncFileId: string | undefined, userId: string): {
+  syncFile: SyncFileRecord | null;
+  loading: boolean;
+  error: string | null;
+} {
+  const [syncFile, setSyncFile] = useState<SyncFileRecord | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fetchIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!syncFileId || !userId) {
+      setSyncFile(null); setError(null); setLoading(false);
+      return;
+    }
+    const sId = syncFileId;
+    fetchIdRef.current = sId;
+    setLoading(true);
+    setError(null);
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/projects?scope=files_by_ids&userId=${encodeURIComponent(userId)}&ids=${encodeURIComponent(sId)}`
+        );
+        if (fetchIdRef.current !== sId) return;
+        if (!res.ok) { setError('Failed to load sync'); return; }
+        const data = await res.json();
+        if (fetchIdRef.current !== sId) return;
+        const file = (data.files || [])[0];
+        if (!file) { setError('Sync not found'); return; }
+        setSyncFile({
+          id: file.id,
+          name: file.name,
+          type: file.type,
+          project_id: file.project_id ?? null,
+          parent_id: file.parent_id ?? null,
+          source_id: file.source_id ?? null,
+          metadata: file.metadata ?? null,
+          created_at: file.created_at ?? null,
+          updated_at: file.updated_at ?? null,
+        });
+      } catch {
+        if (fetchIdRef.current === sId) setError('Failed to load sync');
+      } finally {
+        if (fetchIdRef.current === sId) setLoading(false);
+      }
+    })();
+  }, [syncFileId, userId]);
+
+  return { syncFile, loading, error };
+}
+
 /** Fetches a link_type by id via /api/model?scope=all_link_types (which already
  *  hydrates source_type + target_type with name/color/icon). The endpoint
  *  returns all link types for the user — we filter locally by id. */
@@ -742,6 +822,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
   const isDataset = node.type === 'dataset';
   const isCredential = node.type === 'credential';
   const isLinkType = node.type === 'link_type';
+  const isSync = node.type === 'sync';
   const objectTypeId = isObjectType ? (node.metadata?.objectTypeId as string | undefined) : undefined;
   // LineageNode ids are prefixed with `la-` (see GraphEditor.expandArtifact:1617).
   // The real source uuid is preserved in metadata._sourceItemId.
@@ -756,6 +837,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
     ? IntegrationRegistry.getById(credServiceType)
     : undefined;
   const linkTypeId = isLinkType ? (node.metadata?._sourceItemId as string | undefined) : undefined;
+  const syncFileId = isSync ? (node.metadata?._sourceItemId as string | undefined) : undefined;
 
   // Section toggles
   const [propertiesExpanded, setPropertiesExpanded] = useState(true);
@@ -764,6 +846,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
   const [connectionsExpanded, setConnectionsExpanded] = useState(true);
   const [aboutExpanded, setAboutExpanded] = useState(true);
   const [columnsExpanded, setColumnsExpanded] = useState(false);
+  const [tablesExpanded, setTablesExpanded] = useState(true);
   const [ridCopied, setRidCopied] = useState(false);
 
   // Reset toggles whenever a different artifact is selected
@@ -774,6 +857,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
     setConnectionsExpanded(true);
     setAboutExpanded(true);
     setColumnsExpanded(false);
+    setTablesExpanded(true);
     setRidCopied(false);
   }, [node.id]);
 
@@ -785,6 +869,8 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
     useCredentialDetails(credentialId, credServiceType, userId);
   const { linkType, loading: linkTypeLoading, error: linkTypeError } =
     useLinkTypeDetails(linkTypeId, userId);
+  const { syncFile, loading: syncLoading, error: syncError } =
+    useSyncFileDetails(syncFileId, userId);
   const { navigateTo } = useWorkspace();
   const openLocation = locationProjectId
     ? () => navigateTo({
@@ -809,6 +895,51 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
         type: 'model',
         label: 'Model Manager',
         deepState: { linkTypeId },
+      })
+    : null;
+
+  // ── Camino Z: sync inspector helpers ──
+  // Resolve everything from the freshly-fetched syncFile (preferred) and fall
+  // back to the live node.metadata if the fetch hasn't returned yet. This way
+  // the panel renders something useful immediately and upgrades when the row
+  // arrives.
+  const syncMeta: Record<string, any> = (syncFile?.metadata || node.metadata || {}) as Record<string, any>;
+  const syncCredentialId = (syncMeta.credentialId || syncFile?.source_id || null) as string | null;
+  const syncServiceType = (syncMeta.service || syncMeta.service_type || null) as string | null;
+  const syncIntegration: IntegrationDefinition | undefined = syncServiceType
+    ? IntegrationRegistry.getById(syncServiceType)
+    : undefined;
+  const syncOutputFolder = (syncMeta.outputFolder || null) as
+    | { projectId?: string; folderId?: string | null; folderPath?: string; projectName?: string }
+    | null;
+  const syncSelectedTables: string[] = Array.isArray(syncMeta.selectedTables) ? syncMeta.selectedTables : [];
+  const syncConfigByTable = (syncMeta.syncConfig || {}) as Record<string, { rowLimit?: number }>;
+  const syncStats = (syncMeta.lastSyncStats || null) as
+    | { strategy?: string; tablesProcessed?: number; tablesFailed?: number; rowsIngested?: number; freshnessWindowDays?: number }
+    | null;
+  const syncRunStatus: string =
+    syncMeta.lastFullSync || syncMeta.lastIncrementalSync
+      ? syncStats && (syncStats.tablesFailed ?? 0) > 0 && (syncStats.tablesProcessed ?? 0) === 0
+        ? 'Failed'
+        : syncStats && (syncStats.tablesFailed ?? 0) > 0
+          ? 'Partial'
+          : 'Succeeded'
+      : 'Pending';
+  const syncScheduleLabel: string =
+    typeof syncMeta.adaptiveIntervalMinutes === 'number' && syncMeta.adaptiveIntervalMinutes > 0
+      ? syncMeta.adaptiveIntervalMinutes >= 60
+        ? `Every ${Math.round((syncMeta.adaptiveIntervalMinutes as number) / 60)} hr`
+        : `Every ${syncMeta.adaptiveIntervalMinutes} min`
+      : 'Manual';
+
+  const openSyncOutputFolder = (isSync && syncOutputFolder?.projectId)
+    ? () => navigateTo({
+        type: 'files',
+        label: 'Files',
+        deepState: {
+          projectId: syncOutputFolder.projectId!,
+          ...(syncOutputFolder.folderId ? { parentId: syncOutputFolder.folderId } : {}),
+        },
       })
     : null;
 
@@ -951,6 +1082,15 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
     )}
     {isCredential && credentialError && (
       <div style={{ padding: '8px 12px', fontSize: 11.5, color: '#dc2626' }}>{credentialError}</div>
+    )}
+    {isSync && syncLoading && (
+      <div style={{ padding: '12px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+        <div className={styles.spinner} style={{ width: 12, height: 12, borderWidth: 1.5 }} />
+        Loading sync…
+      </div>
+    )}
+    {isSync && syncError && (
+      <div style={{ padding: '8px 12px', fontSize: 11.5, color: '#dc2626' }}>{syncError}</div>
     )}
     {isLinkType && linkTypeLoading && (
       <div style={{ padding: '12px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>
@@ -1317,6 +1457,145 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
         </>
       )}
 
+      {/* ═══════════════════════════════════════════════════════════════
+          SYNC INSPECTOR — Camino Z
+          About + Tables + CTA. Renders even while syncFile is still
+          loading by falling back to node.metadata for the fields it has.
+          ═══════════════════════════════════════════════════════════════ */}
+      {isSync && !syncError && (
+        <>
+          <CollapsibleHeader
+            label="About"
+            expanded={aboutExpanded}
+            onToggle={() => setAboutExpanded(p => !p)}
+          />
+          {aboutExpanded && (
+            <div style={{ paddingLeft: 14, paddingTop: 4 }}>
+              {/* Service row — brand chip if integration resolves */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Source</span>
+                {syncIntegration?.logo ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={syncIntegration.logo} alt="" width={14} height={14} style={{ objectFit: 'contain', flexShrink: 0 }} />
+                    <span style={{ color: 'var(--ws-text-secondary, #57606a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {syncIntegration.name}
+                    </span>
+                  </span>
+                ) : (
+                  <span style={{ color: syncServiceType ? 'var(--ws-text-secondary, #57606a)' : 'var(--ws-text-quaternary, #c9d1d9)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {prettifyService(syncServiceType)}
+                  </span>
+                )}
+              </div>
+              {([
+                ['Status',               syncRunStatus],
+                ['Schedule',             syncScheduleLabel],
+                ['Created',              formatDate(syncMeta.createdAt || syncFile?.created_at)],
+                ['Tables selected at',   formatDate(syncMeta.tablesSelectedAt)],
+                ['Last full sync',       formatDate(syncMeta.lastFullSync)],
+                ['Last incremental sync', formatDate(syncMeta.lastIncrementalSync)],
+                ['Tables count',         syncSelectedTables.length > 0 ? String(syncSelectedTables.length) : '—'],
+                ['Rows ingested',        syncStats?.rowsIngested != null ? formatCount(syncStats.rowsIngested) : '—'],
+                ['Tables processed',     syncStats?.tablesProcessed != null ? `${syncStats.tablesProcessed}${syncStats.tablesFailed ? ` (${syncStats.tablesFailed} failed)` : ''}` : '—'],
+                ['Strategy',             syncStats?.strategy || '—'],
+              ] as [string, string][]).map(([key, value]) => (
+                <div key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                  <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>{key}</span>
+                  <span style={{ color: value === '—' ? 'var(--ws-text-quaternary, #c9d1d9)' : 'var(--ws-text-secondary, #57606a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'right', minWidth: 0 }}>
+                    {value}
+                  </span>
+                </div>
+              ))}
+              {/* Output folder — clickable to open in Project & Files */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Output folder</span>
+                {syncOutputFolder?.folderPath && openSyncOutputFolder ? (
+                  <button
+                    onClick={openSyncOutputFolder}
+                    title={`Open in Project & Files\n${syncOutputFolder.folderPath}`}
+                    style={{ display: 'block', minWidth: 0, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 11.5, color: '#2d72d2', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: 'rtl', textAlign: 'left' }}
+                    onMouseEnter={e => { e.currentTarget.style.textDecoration = 'underline'; }}
+                    onMouseLeave={e => { e.currentTarget.style.textDecoration = 'none'; }}
+                  >
+                    {syncOutputFolder.folderPath}
+                  </button>
+                ) : (
+                  <span style={{ color: 'var(--ws-text-quaternary, #c9d1d9)' }}>—</span>
+                )}
+              </div>
+              {/* RID (sync file id) */}
+              {syncFileId && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                  <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>RID</span>
+                  <button
+                    onClick={() => {
+                      navigator.clipboard?.writeText(syncFileId).then(() => {
+                        setRidCopied(true);
+                        setTimeout(() => setRidCopied(false), 1200);
+                      }).catch(() => {});
+                    }}
+                    title={ridCopied ? 'Copied!' : 'Copy RID'}
+                    style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '2px 6px', borderRadius: 4, border: '1px solid var(--ws-border, #e5e7eb)', background: ridCopied ? 'rgba(45,114,210,0.08)' : 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', fontFamily: 'inherit', minWidth: 0, maxWidth: '70%' }}
+                  >
+                    <span style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 10, color: 'var(--ws-text-secondary, #57606a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: 'rtl' }}>
+                      {syncFileId}
+                    </span>
+                    <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke={ridCopied ? '#2d72d2' : 'currentColor'} strokeWidth="1.5" style={{ flexShrink: 0, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                      {ridCopied
+                        ? <path d="M3 8l3.5 3.5L13 5" />
+                        : <><rect x="5" y="5" width="8" height="8" rx="1.5" /><path d="M5 11H4a1 1 0 01-1-1V4a1 1 0 011-1h6a1 1 0 011 1v1" /></>
+                      }
+                    </svg>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tables section — list of selectedTables with their per-table row limits */}
+          <div style={{ marginTop: 10 }}>
+            <CollapsibleHeader
+              label="Tables"
+              count={syncSelectedTables.length}
+              expanded={tablesExpanded}
+              onToggle={() => setTablesExpanded(p => !p)}
+            />
+            {tablesExpanded && (
+              <div style={{ paddingLeft: 14, paddingTop: 4 }}>
+                {syncSelectedTables.length === 0 && (
+                  <div style={{ padding: '4px 0', fontSize: 11.5, color: 'var(--ws-text-quaternary, #c9d1d9)', fontStyle: 'italic' }}>
+                    No tables in this sync
+                  </div>
+                )}
+                {syncSelectedTables.map(t => {
+                  const cfg = syncConfigByTable[t];
+                  const rowLimit = typeof cfg?.rowLimit === 'number' ? cfg.rowLimit : null;
+                  return (
+                    <div key={t} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
+                        <span style={{ width: 14, height: 14, borderRadius: 3, background: 'rgba(45,134,89,0.14)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          {renderIconByName('th', 9, '#2D8659')}
+                        </span>
+                        <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {t}
+                        </span>
+                      </span>
+                      {rowLimit != null && (
+                        <span title="Per-run row limit" style={{ flexShrink: 0, fontSize: 9, fontWeight: 600, padding: '1px 6px', borderRadius: 3, background: 'var(--ws-bg-hover, #f3f4f6)', color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                          {formatCount(rowLimit)}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+        </>
+      )}
+
       {/* ── Connected on canvas (real-time, all artifact types) ──── */}
       <div style={{ marginTop: 10 }}>
         <CollapsibleHeader
@@ -1334,6 +1613,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
             )}
             {connections.map(({ isOutgoing, other }) => {
               const display = getLineageNodeDisplay(other);
+              const brandLogo = getCredentialLogo(other);
               return (
                 <div
                   key={`${isOutgoing ? 'out' : 'in'}-${other.id}`}
@@ -1345,8 +1625,11 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
                   <span title={isOutgoing ? 'Outgoing' : 'Incoming'} style={{ flexShrink: 0, color: 'var(--ws-text-tertiary, #8b949e)', fontSize: 12, fontWeight: 700 }}>
                     {isOutgoing ? '→' : '←'}
                   </span>
-                  <div style={{ width: 16, height: 16, borderRadius: 3, background: `${display.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    {renderIconByName(display.icon, 10, display.color)}
+                  <div style={{ width: 16, height: 16, borderRadius: 3, background: `${display.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
+                    {brandLogo
+                      // eslint-disable-next-line @next/next/no-img-element
+                      ? <img src={brandLogo} alt="" width={12} height={12} style={{ objectFit: 'contain' }} />
+                      : renderIconByName(display.icon, 10, display.color)}
                   </div>
                   <span style={{ flex: 1, minWidth: 0, color: 'var(--ws-text, #1d1d1f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{other.name}</span>
                   <span style={{ flexShrink: 0, fontSize: 9, fontWeight: 600, color: display.color, textTransform: 'capitalize', letterSpacing: 0.2 }}>
@@ -1513,6 +1796,7 @@ export default function GraphSidebar({
                               {items.slice(0, 50).map(a => {
                                 const isSelected = selectedLineageId === a.id;
                                 const display = getLineageNodeDisplay(a);
+                                const brandLogo = getCredentialLogo(a);
                                 return (
                                   <div
                                     key={a.id}
@@ -1521,8 +1805,11 @@ export default function GraphSidebar({
                                     onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = 'var(--ws-bg-hover, #f8f9fa)'; }}
                                     onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
                                   >
-                                    <div style={{ width: 16, height: 16, borderRadius: 3, background: `${display.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                                      {renderIconByName(display.icon, 10, display.color)}
+                                    <div style={{ width: 16, height: 16, borderRadius: 3, background: `${display.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
+                                      {brandLogo
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        ? <img src={brandLogo} alt="" width={12} height={12} style={{ objectFit: 'contain' }} />
+                                        : renderIconByName(display.icon, 10, display.color)}
                                     </div>
                                     <span style={{ flex: 1, minWidth: 0, color: 'var(--ws-text, #1d1d1f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
                                   </div>

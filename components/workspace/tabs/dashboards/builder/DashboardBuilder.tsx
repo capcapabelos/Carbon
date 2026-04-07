@@ -1071,32 +1071,50 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     setIsCreatingDataset(false);
   }, []);
 
-  // Real preview data
+  // ─── Real preview data — Camino Z paginated ───
+  // Datasets can hold millions of rows so we never fetch them all.
+  // PREVIEW_PAGE_SIZE controls how many rows we pull per page from
+  // /api/datasets. `previewPage` resets to 0 whenever the previewSource
+  // changes; `previewLoadingPage` is the inline indicator for navigations
+  // (distinct from `previewLoading` which is the initial big spinner).
+  const PREVIEW_PAGE_SIZE = 100;
   const [previewRows, setPreviewRows] = useState<Record<string, any>[]>([]);
   const [previewColumns, setPreviewColumns] = useState<{ name: string; type: string }[]>([]);
   const [previewTotalRows, setPreviewTotalRows] = useState(0);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewLoadingPage, setPreviewLoadingPage] = useState(false);
+  const [previewPage, setPreviewPage] = useState(0);
+  const [previewHasMore, setPreviewHasMore] = useState(false);
+
+  // Reset paging whenever the preview source changes
+  useEffect(() => { setPreviewPage(0); }, [previewSource?.id, previewSource?.type]);
 
   useEffect(() => {
     if (!previewSource || !userId) {
       setPreviewRows([]); setPreviewColumns([]); setPreviewTotalRows(0);
+      setPreviewHasMore(false);
       return;
     }
     const graphTypes = new Set(['object_type', 'objects', 'link_type', 'twin_graph']);
     if (graphTypes.has(previewSource.type)) {
       setPreviewRows([]); setPreviewColumns([]); setPreviewTotalRows(0);
-      setPreviewLoading(false);
+      setPreviewLoading(false); setPreviewLoadingPage(false); setPreviewHasMore(false);
       return;
     }
 
     let cancelled = false;
-    setPreviewLoading(true);
-    setPreviewRows([]); setPreviewColumns([]); setPreviewTotalRows(0);
+    // First fetch of a source → big spinner. Page navigations keep the old
+    // rows on screen and only flash the inline indicator.
+    const isInitial = previewPage === 0 && previewRows.length === 0;
+    if (isInitial) setPreviewLoading(true);
+    else setPreviewLoadingPage(true);
 
     (async () => {
       try {
         if (previewSource.type === 'dataset') {
-          const resp = await fetch(`/api/datasets?userId=${userId}&datasetId=${previewSource.id}&rows=true&pageSize=100`);
+          const resp = await fetch(
+            `/api/datasets?userId=${userId}&datasetId=${previewSource.id}&rows=true&page=${previewPage}&pageSize=${PREVIEW_PAGE_SIZE}`
+          );
           if (resp.ok) {
             const data = await resp.json();
             const schemaArr = data.dataset?.schema || [];
@@ -1104,7 +1122,8 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
             if (!cancelled) {
               setPreviewColumns(schemaArr.map((col: any) => ({ name: col.name || col.column_name, type: col.type || col.data_type || 'STRING' })));
               setPreviewRows(rows);
-              setPreviewTotalRows(data.totalRows || rows.length);
+              setPreviewTotalRows(data.totalRows ?? rows.length);
+              setPreviewHasMore(!!data.hasMore);
             }
             return;
           }
@@ -1112,12 +1131,19 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
       } catch (err) {
         console.warn('[DashboardBuilder] Preview fetch failed:', err);
       } finally {
-        if (!cancelled) setPreviewLoading(false);
+        if (!cancelled) {
+          setPreviewLoading(false);
+          setPreviewLoadingPage(false);
+        }
       }
     })();
 
     return () => { cancelled = true; };
-  }, [previewSource, userId]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewSource, userId, previewPage]);
+
+  const handlePreviewPrev = useCallback(() => setPreviewPage(p => Math.max(0, p - 1)), []);
+  const handlePreviewNext = useCallback(() => { if (previewHasMore) setPreviewPage(p => p + 1); }, [previewHasMore]);
 
   // ── Widget helpers ──
   const selectedWidget = dash.widgets.find(w => w.id === selectedWidgetId) || null;
@@ -1474,6 +1500,15 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                 previewColumns={previewColumns}
                 previewTotalRows={previewTotalRows}
                 previewLoading={previewLoading}
+                previewPagination={{
+                  page: previewPage,
+                  pageSize: PREVIEW_PAGE_SIZE,
+                  totalRows: previewTotalRows,
+                  hasMore: previewHasMore,
+                  loading: previewLoadingPage,
+                  onPrev: handlePreviewPrev,
+                  onNext: handlePreviewNext,
+                }}
                 autoRun={!!(
                   selectedDataset?.type === 'reference' ||
                   (selectedDataset?.type === 'query' && selectedDataset.queryStatus === 'idle') ||

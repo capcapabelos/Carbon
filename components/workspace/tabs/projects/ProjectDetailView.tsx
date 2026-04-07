@@ -22,12 +22,13 @@
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
-import { useRouter } from 'next/navigation';
 import { useWorkspace } from '../../WorkspaceShell';
+import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/IntegrationsTab';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import Image from 'next/image';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { getModelIconPath } from '@/components/workspace/tabs/studio/modelIcons';
+import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
 import { useDarkMode } from '@/context/DarkModeContext';
 import styles from './projects.module.css';
 import NewDropdown from './NewDropdown';
@@ -117,7 +118,7 @@ const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   training_run: { bp: 'learning', color: '#8B5CF6' },
   trained_model: { bp: 'model', color: '#8B5CF6' },
   source: { bp: 'database', color: '#2d72d2' },
-  sync: { bp: 'data-sync', color: '#15B371' },
+  sync: { bp: 'data-sync', color: '#E07B39' },
 };
 
 function FileTypeIcon({ type, metadata, darkMode }: { type: string; metadata?: Record<string, any> | null; darkMode?: boolean }) {
@@ -129,6 +130,13 @@ function FileTypeIcon({ type, metadata, darkMode }: { type: string; metadata?: R
   if ((type === 'training_run' || type === 'trained_model') && metadata) {
     const iconSrc = getModelIconPath(metadata.model_family, metadata.provider, metadata.base_model, darkMode);
     if (iconSrc) return <Image src={iconSrc} alt="" width={18} height={18} style={{ borderRadius: 2 }} />;
+  }
+  // Sources use the real brand logo of their integration (postgres, mysql, hubspot, etc.)
+  if (type === 'source' && metadata?.service) {
+    const integration = IntegrationRegistry.getAll().find(i => i.id === metadata.service);
+    if (integration?.logo) {
+      return <Image src={integration.logo} alt={integration.name} width={18} height={18} style={{ objectFit: 'contain' }} />;
+    }
   }
   const cfg = FILE_TYPE_ICONS[type] || { bp: 'document', color: '#78909C' };
   return <>{renderIconByName(cfg.bp, 18, cfg.color)}</>;
@@ -168,7 +176,6 @@ export default function ProjectDetailView({
 }: ProjectDetailViewProps) {
   const ws = useWorkspace();
   const { trackRecent } = ws;
-  const router = useRouter();
   const { darkMode } = useDarkMode();
   const [sidebarSection, setSidebarSection] = useState<SidebarSection>('files');
   const [files, setFiles] = useState<ProjectFile[]>([]);
@@ -490,12 +497,13 @@ export default function ProjectDetailView({
       });
     };
 
-    // ── Source → /dashboard/integraciones with deep restore ──
+    // ── Source → IntegrationsTab with deep restore ──
     // The source file represents a credential. Clicking it opens the
-    // integrations dashboard already deep-linked into that credential's
-    // detail view (where the user can configure syncs, view existing ones,
-    // etc.). Navigation is a hard route change since integrations live
-    // outside the workspace shell.
+    // workspace's Data Connection tab already deep-linked into that
+    // credential's detail view. We use the SAME elegant pattern as the
+    // graph editor's GraphSidebar (`prepareIntegrationsDeepLink` +
+    // workspace `navigateTo`) — single source of truth for "how do I
+    // jump into a source from anywhere in the workspace".
     if (file.type === 'source') {
       const credentialId = file.source_id || file.metadata?.credentialId;
       const service = file.metadata?.service;
@@ -505,20 +513,21 @@ export default function ProjectDetailView({
         });
         return;
       }
-      const params = new URLSearchParams({
-        view: 'source-detail',
+      prepareIntegrationsDeepLink({
+        activeView: 'source-detail',
         integrationId: String(service),
         credentialId: String(credentialId),
       });
+      ws.navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' });
       track('source', 'integrations');
-      router.push(`/dashboard/integraciones?${params.toString()}`);
       return;
     }
 
-    // ── Sync → /dashboard/integraciones with sync deep state ──
-    // The sync file represents one specific sync of a source. Clicking it
-    // opens the source's detail view and (when SourceDetailView supports it
-    // in Phase 6) auto-selects this specific sync.
+    // ── Sync → IntegrationsTab opening the parent source's detail view ──
+    // Same pattern as `source` above. The sync detail (per-sync inspector)
+    // is reached by the user clicking through from the source detail view
+    // once they're there. When SourceDetailView learns to auto-focus a
+    // specific sync via syncFileId, we'll wire that here too.
     if (file.type === 'sync') {
       const credentialId = file.metadata?.credentialId || file.source_id;
       const service = file.metadata?.service;
@@ -528,14 +537,13 @@ export default function ProjectDetailView({
         });
         return;
       }
-      const params = new URLSearchParams({
-        view: 'source-detail',
+      prepareIntegrationsDeepLink({
+        activeView: 'source-detail',
         integrationId: String(service),
         credentialId: String(credentialId),
-        syncFileId: file.id,
       });
+      ws.navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' });
       track('sync', 'integrations');
-      router.push(`/dashboard/integraciones?${params.toString()}`);
       return;
     }
 

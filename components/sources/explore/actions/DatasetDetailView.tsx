@@ -15,10 +15,22 @@
 
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import styles from './actions.module.css';
 import RawPreviewModal from './RawPreviewModal';
 import SchemaTableView from './SchemaTableView';
+
+// ============================================================================
+// PAGINATION CONSTANTS
+//
+// Datasets can hold millions of rows — we never want to load all of them at
+// once. PREVIEW_PAGE_SIZE controls how many rows the preview tab pulls per
+// page. The /api/datasets endpoint already supports `page` + `pageSize`
+// (offset-based) and `afterIndex` + `pageSize` (cursor-based) — we use the
+// offset path here for simplicity since the user almost always reads the
+// first few pages.
+// ============================================================================
+const PREVIEW_PAGE_SIZE = 100;
 
 // ============================================================================
 // TYPES
@@ -163,6 +175,17 @@ export default function DatasetDetailView({
   const [totalRows, setTotalRows] = useState(0);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
 
+  // ── Pagination state for the preview rows ──
+  // Resolved datasetId is split out so we don't re-resolve on every page
+  // change. `page` is reset to 0 whenever the dataset prop changes (see
+  // dedicated effect below). `loadingPage` indicates a row refetch in
+  // progress without blanking the table — old rows stay visible until the
+  // new ones arrive (no flicker).
+  const [resolvedDatasetId, setResolvedDatasetId] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingPage, setLoadingPage] = useState(false);
+
   const DB_SERVICES = new Set(['oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb']);
   const isDatabase = DB_SERVICES.has(dataset.service);
   const displayName = dsRecord?.display_name || dataset.name;
@@ -184,52 +207,92 @@ export default function DatasetDetailView({
   }, [rows]);
 
   // ============================================================================
-  // FETCH — v3.0: strip quotes for name matching
+  // FETCH — Camino Z paginated preview (v4.0)
+  //
+  // Two effects:
+  //   • Effect 1 resolves the dataset id from the dataset prop (one-time per
+  //     dataset change) and ALSO resets `page` to 0 so navigating to another
+  //     dataset always starts at the first page.
+  //   • Effect 2 reactively fetches dataset row + metadata for the current
+  //     page whenever `resolvedDatasetId` or `page` changes. The first fetch
+  //     of a new dataset shows the big spinner; subsequent page navigations
+  //     keep the old rows visible and only show a subtle inline indicator.
+  //
+  // Both effects use a `cancelled` flag so racing fetches from rapid prop
+  // changes never overwrite each other (the older one's `if (!cancelled)`
+  // check fails after the cleanup runs).
   // ============================================================================
 
   useEffect(() => {
     let cancelled = false;
 
-    const fetchDataset = async () => {
-      setIsLoading(true);
+    const resolveDatasetId = async () => {
+      // Reset paging whenever the dataset selection changes
+      setPage(0);
+
+      if (dataset.datasetId) {
+        if (!cancelled) setResolvedDatasetId(dataset.datasetId);
+        return;
+      }
+
       try {
-        let datasetId = dataset.datasetId;
-
-        if (!datasetId) {
-          const lookupParams = new URLSearchParams({ userId });
-          if (dataset.credentialId) lookupParams.set('credentialId', dataset.credentialId);
-          lookupParams.set('service', dataset.service);
-          const lookupResp = await fetch(`/api/datasets?${lookupParams}`);
-          if (lookupResp.ok) {
-            const lookupData = await lookupResp.json();
-            const datasets = lookupData.datasets || [];
-
-            // v3.0: Strip quotes — "public"."ventas" → ventas
-            const cleanName = stripQuotedName(dataset.name);
-
-            let match = datasets.find(
-              (d: any) => d.name === cleanName && d.service === dataset.service
-            );
-            if (!match) match = datasets.find((d: any) => d.name === cleanName);
-            if (!match) match = datasets.find(
-              (d: any) => d.display_name === cleanName && d.service === dataset.service
-            );
-            if (!match) match = datasets.find((d: any) => d.display_name === cleanName);
-            // Last fallback: original name as-is
-            if (!match) match = datasets.find(
-              (d: any) => d.name === dataset.name || d.display_name === dataset.name
-            );
-            if (match) datasetId = match.id;
-          }
-        }
-
-        if (!datasetId) {
-          if (!cancelled) setIsLoading(false);
+        const lookupParams = new URLSearchParams({ userId });
+        if (dataset.credentialId) lookupParams.set('credentialId', dataset.credentialId);
+        lookupParams.set('service', dataset.service);
+        const lookupResp = await fetch(`/api/datasets?${lookupParams}`);
+        if (!lookupResp.ok) {
+          if (!cancelled) { setResolvedDatasetId(null); setIsLoading(false); }
           return;
         }
+        const lookupData = await lookupResp.json();
+        const datasets = lookupData.datasets || [];
 
+        // Strip quotes — "public"."ventas" → ventas
+        const cleanName = stripQuotedName(dataset.name);
+
+        let match = datasets.find(
+          (d: any) => d.name === cleanName && d.service === dataset.service
+        );
+        if (!match) match = datasets.find((d: any) => d.name === cleanName);
+        if (!match) match = datasets.find(
+          (d: any) => d.display_name === cleanName && d.service === dataset.service
+        );
+        if (!match) match = datasets.find((d: any) => d.display_name === cleanName);
+        if (!match) match = datasets.find(
+          (d: any) => d.name === dataset.name || d.display_name === dataset.name
+        );
+
+        if (cancelled) return;
+        if (match?.id) {
+          setResolvedDatasetId(match.id);
+        } else {
+          setResolvedDatasetId(null);
+          setIsLoading(false);
+        }
+      } catch (err) {
+        console.error('[DatasetDetail] Resolve error:', err);
+        if (!cancelled) { setResolvedDatasetId(null); setIsLoading(false); }
+      }
+    };
+
+    resolveDatasetId();
+    return () => { cancelled = true; };
+  }, [userId, dataset.datasetId, dataset.name, dataset.service, dataset.credentialId]);
+
+  useEffect(() => {
+    if (!resolvedDatasetId) return;
+    let cancelled = false;
+
+    const fetchPage = async () => {
+      // First load of a new dataset → big spinner. Subsequent page navs keep
+      // existing rows on screen and only flash a small inline indicator.
+      const isInitialLoad = !dsRecord || dsRecord.id !== resolvedDatasetId;
+      if (isInitialLoad) setIsLoading(true);
+      else setLoadingPage(true);
+
+      try {
         const resp = await fetch(
-          `/api/datasets?userId=${userId}&datasetId=${datasetId}&rows=true&pageSize=500`
+          `/api/datasets?userId=${userId}&datasetId=${resolvedDatasetId}&rows=true&page=${page}&pageSize=${PREVIEW_PAGE_SIZE}`
         );
         if (!resp.ok) throw new Error(`API error ${resp.status}`);
         const data = await resp.json();
@@ -239,17 +302,32 @@ export default function DatasetDetailView({
         setDsRecord(data.dataset || null);
         setRows(data.rows || []);
         setTotalRows(data.totalRows || 0);
+        setHasMore(!!data.hasMore);
+        // Transactions don't change between page navigations, but the API
+        // returns them anyway so we stay in sync if they do (cheap).
         setTransactions(data.transactions || []);
       } catch (err) {
-        console.error('[DatasetDetail] Fetch error:', err);
+        console.error('[DatasetDetail] Page fetch error:', err);
       } finally {
-        if (!cancelled) setIsLoading(false);
+        if (!cancelled) {
+          setIsLoading(false);
+          setLoadingPage(false);
+        }
       }
     };
 
-    fetchDataset();
+    fetchPage();
     return () => { cancelled = true; };
-  }, [userId, dataset.datasetId, dataset.name, dataset.service, dataset.credentialId]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, resolvedDatasetId, page]);
+
+  // Pagination handlers — bounded by totalRows / hasMore
+  const handlePrevPage = useCallback(() => {
+    setPage(p => Math.max(0, p - 1));
+  }, []);
+  const handleNextPage = useCallback(() => {
+    if (hasMore) setPage(p => p + 1);
+  }, [hasMore]);
 
   // ============================================================================
   // History metrics
@@ -462,6 +540,15 @@ export default function DatasetDetailView({
                   rawContent=""
                   columns={columns}
                   rows={rowData}
+                  pagination={{
+                    page,
+                    pageSize: PREVIEW_PAGE_SIZE,
+                    totalRows,
+                    hasMore,
+                    loading: loadingPage,
+                    onPrev: handlePrevPage,
+                    onNext: handleNextPage,
+                  }}
                 />
               ) : (
                 <>

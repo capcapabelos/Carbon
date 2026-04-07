@@ -429,6 +429,28 @@ async function getPollingState(
   return rows[0] || null;
 }
 
+/**
+ * Sub-fase B — Clears the checkpoint for one (connection_id, table_name).
+ *
+ * Called by handleFullSync / handleIncrementalSync after a successful sync
+ * to reset the cursor so the NEXT run starts from scratch (full_sync) or
+ * from the new lastSync anchor (incremental_sync). Without this, a clean
+ * sync would still try to "resume" from a stale cursor.
+ *
+ * `connection_id` here is the syncFileId in the new model — see the
+ * checkpoint write call sites in base-polling-worker for the convention.
+ * Coexists with legacy rows where `connection_id = credentialId` (from
+ * handleInitialLoad / handleIncrementalPoll), there's no schema conflict.
+ */
+async function clearPollingState(
+  connectionId: string, tableName: string,
+): Promise<void> {
+  await query(
+    'DELETE FROM polling_states WHERE connection_id = $1 AND table_name = $2',
+    [connectionId, tableName],
+  );
+}
+
 // ============================================================================
 // API CONNECTION HELPERS (unchanged)
 // ============================================================================
@@ -550,6 +572,7 @@ export const workerDb = {
   // Polling state
   upsertPollingState,
   getPollingState,
+  clearPollingState,
 
   // API connections
   getApiConnection,

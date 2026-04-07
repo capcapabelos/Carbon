@@ -186,6 +186,60 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ syncs: data || [] });
   }
 
+  // ── Scope: files_by_ids — bulk lookup of project_files rows by id list ──
+  // Used by GraphEditor.expandArtifact to hydrate metadata for candidate
+  // artifacts during expansion (training_run, trained_model, notebook, sync,
+  // etc.). Idempotent, scoped to the requesting user. Returns { files: [] }.
+  if (scope === 'files_by_ids') {
+    const idsParam = sp.get('ids') || '';
+    const ids = idsParam.split(',').map(s => s.trim()).filter(Boolean);
+    if (ids.length === 0) {
+      return NextResponse.json({ files: [] });
+    }
+    // Hard cap to keep query bounded — callers should batch if they need more.
+    const safeIds = ids.slice(0, 500);
+    const { data, error } = await supabaseAdmin
+      .from('project_files')
+      .select('id, name, type, project_id, parent_id, source_id, metadata, created_at, updated_at')
+      .eq('user_id', userId)
+      .in('id', safeIds)
+      .eq('trash_status', 'active');
+
+    if (error) {
+      console.error('[Projects API] files_by_ids error:', error);
+      return NextResponse.json({ files: [] });
+    }
+    return NextResponse.json({ files: data || [] });
+  }
+
+  // ── Scope: datasets_by_credential — list all `dataset` files for a credential ──
+  // Used by ExploreSource to know which tables already have a visible dataset
+  // file in project_files (so it can show the green tick + "already synced"
+  // warning). This is the canonical Camino Z check: project_files is the
+  // single source of truth for what the user can see, NOT the legacy
+  // `datasets` table which can hold orphan rows from old runs.
+  // Returns { datasets: ProjectFile[] }.
+  if (scope === 'datasets_by_credential') {
+    const credentialId = sp.get('credentialId');
+    if (!credentialId) {
+      return NextResponse.json({ error: 'credentialId required' }, { status: 400 });
+    }
+    const { data, error } = await supabaseAdmin
+      .from('project_files')
+      .select('id, name, project_id, parent_id, source_id, metadata, created_at, updated_at')
+      .eq('user_id', userId)
+      .eq('type', 'dataset')
+      .eq('source_id', credentialId)
+      .eq('trash_status', 'active')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.error('[Projects API] datasets_by_credential error:', error);
+      return NextResponse.json({ datasets: [] });
+    }
+    return NextResponse.json({ datasets: data || [] });
+  }
+
   // ── Scope: training_runs — all training runs across projects ──
   if (scope === 'training_runs') {
     const statusFilter = sp.get('status'); // queued | training | ready | failed

@@ -140,99 +140,51 @@ function tnsToEasyConnect(connectionString: string): string | null {
 }
 
 // ============================================================================
-// SAFE SERIALIZATION (Oracle-specific: LOBs, BLOBs, CLOBs)
+// SAFE ROW SANITIZATION
+//
+// Capa 2 simplification: el helper safeStringify legacy (~60 lines) hacía
+// truncate de strings, objects y arrays. Después de Capa 2 ya no truncamos
+// nada — la integridad de datos está preservada — y safeRow pasa los objetos
+// y arrays tal cual al writer, que los jsonb-encodea correctamente.
+//
+// Dropeado: safeStringify (no callers).
 // ============================================================================
 
-function safeStringify(obj: any, maxDepth: number = 5): string {
-  const seen = new WeakSet();
-
-  function serialize(value: any, depth: number): any {
-    if (value === null || value === undefined) return value;
-    if (typeof value === 'string') return value.length > 2000 ? value.substring(0, 2000) + '...[truncated]' : value;
-    if (typeof value === 'number' || typeof value === 'boolean') return value;
-    if (typeof value === 'bigint') return value.toString();
-    if (typeof value === 'symbol') return value.toString();
-    if (typeof value === 'function') return '[Function]';
-    if (value instanceof Date) return value.toISOString();
-    if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
-      return value.length <= 100
-        ? `[Binary: ${Buffer.from(value).toString('hex')}]`
-        : `[Binary: ${value.length} bytes]`;
-    }
-    if (depth >= maxDepth) return '[Object: max depth]';
-    if (typeof value === 'object') {
-      if (seen.has(value)) return '[Circular]';
-      seen.add(value);
-    }
-    if (Array.isArray(value)) {
-      if (value.length > 50) {
-        return [
-          ...value.slice(0, 50).map(v => serialize(v, depth + 1)),
-          `...[${value.length - 50} more]`,
-        ];
-      }
-      return value.map(v => serialize(v, depth + 1));
-    }
-    // Oracle LOB objects
-    if (
-      value &&
-      typeof value === 'object' &&
-      (typeof value.getData === 'function' || typeof value.read === 'function')
-    ) {
-      return '[LOB Object]';
-    }
-    if (value?.constructor && !['Object', 'Array'].includes(value.constructor.name)) {
-      return `[${value.constructor.name}]`;
-    }
-    const result: Record<string, any> = {};
-    try {
-      const keys = Object.keys(value);
-      for (const key of keys.slice(0, 100)) {
-        try {
-          result[key] = serialize(value[key], depth + 1);
-        } catch {
-          result[key] = '[Unserializable]';
-        }
-      }
-    } catch {
-      return '[Unserializable Object]';
-    }
-    return result;
-  }
-
-  try {
-    return JSON.stringify(serialize(obj, 0));
-  } catch {
-    return JSON.stringify({ error: 'Failed to serialize' });
-  }
-}
-
+/**
+ * Capa 2 — sanitiza valores de una fila Oracle.
+ *
+ * Cambios respecto al legacy:
+ *   • Buffer/Uint8Array → base64 COMPLETO (sin "[Binary: N bytes]" placeholder)
+ *   • Object → preserva el objeto tal cual (no truncate a 500 chars)
+ *   • String → preserva completo (no truncate a 2000 chars)
+ *   • LOB stub se mantiene porque oracledb LOBs requieren `getData()` async
+ *     que no se puede llamar dentro de safeRow sin convertirlo en async
+ *   • __rowid_cursor se elimina (cursor interno del full_scan streaming)
+ */
 function safeRow(row: Record<string, any>): Record<string, any> {
   const safe: Record<string, any> = {};
   for (const [key, value] of Object.entries(row)) {
+    if (key === '__rowid_cursor') continue;
+
     try {
       if (value === null || value === undefined) {
         safe[key] = null;
       } else if (value instanceof Date) {
         safe[key] = value.toISOString();
       } else if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
-        safe[key] = `[Binary: ${value.length} bytes]`;
+        safe[key] = Buffer.from(value).toString('base64');
       } else if (typeof value === 'bigint') {
         safe[key] = value.toString();
       } else if (typeof value === 'object') {
         if (typeof value.getData === 'function') {
+          // Oracle LOB — requires async fetch which is out of scope for safeRow
           safe[key] = '[LOB]';
         } else {
-          try {
-            const str = safeStringify(value, 3);
-            safe[key] = str.length > 500 ? str.substring(0, 500) + '...' : str;
-          } catch {
-            safe[key] = '[Complex Object]';
-          }
+          // Plain object — preserve as-is so the writer can jsonb-encode it
+          safe[key] = value;
         }
       } else {
-        const str = String(value);
-        safe[key] = str.length > 2000 ? str.substring(0, 2000) + '...' : str;
+        safe[key] = value;
       }
     } catch {
       safe[key] = '[Error reading value]';
@@ -769,7 +721,32 @@ class OracleAdapter extends BaseDatabaseAdapter {
         break;
 
       default:
-        sql = `SELECT * FROM ${qt} FETCH FIRST :limit ROWS ONLY`;
+        // ─────────────────────────────────────────────────────────────
+        // Capa 2 — full_scan with stable physical cursor (ROWID)
+        //
+        // BUG fixed here: the previous version was `FETCH FIRST :limit ROWS ONLY`
+        // ignoring lastValue, causing the streaming fetcher to refetch the
+        // same first N rows over and over.
+        //
+        // Oracle's ROWID is the canonical physical-tuple identifier — every
+        // row has a unique ROWID and we can compare them with `>`. It is
+        // stable within a single VACUUM-equivalent cycle (Oracle calls it
+        // segment shrink). For sync use cases that complete in minutes, this
+        // is perfectly safe.
+        // ─────────────────────────────────────────────────────────────
+        if (config.lastValue) {
+          sql = `SELECT t.*, ROWIDTOCHAR(t.ROWID) AS __rowid_cursor
+                 FROM ${qt} t
+                 WHERE t.ROWID > CHARTOROWID(:lastVal)
+                 ORDER BY t.ROWID ASC
+                 FETCH FIRST :limit ROWS ONLY`;
+          binds.lastVal = config.lastValue;
+        } else {
+          sql = `SELECT t.*, ROWIDTOCHAR(t.ROWID) AS __rowid_cursor
+                 FROM ${qt} t
+                 ORDER BY t.ROWID ASC
+                 FETCH FIRST :limit ROWS ONLY`;
+        }
     }
 
     const result = await this.connection.execute(sql, binds);
@@ -783,6 +760,9 @@ class OracleAdapter extends BaseDatabaseAdapter {
         lastValue = ts instanceof Date ? ts.toISOString() : ts ? String(ts) : null;
       } else if (config.strategy === 'sequence' && config.sequenceColumn) {
         lastValue = lastRow[config.sequenceColumn];
+      } else if (config.strategy === 'full_scan' && lastRow.__rowid_cursor) {
+        // Capa 2: ROWID cursor for full_scan streaming
+        lastValue = lastRow.__rowid_cursor;
       }
     }
 
@@ -823,6 +803,19 @@ export class OraclePollingWorker extends BasePollingWorker {
 
   get serviceType(): string {
     return 'oracle';
+  }
+
+  /**
+   * Capa 3 — MUST stay at 1.
+   *
+   * OracleAdapter holds a single `oracledb.getConnection()` connection (not a
+   * pool). The oracledb driver does NOT support multiple statements running
+   * concurrently on the same connection — they get serialized internally,
+   * and bind variable conflicts are possible. Until we migrate Oracle to a
+   * connection pool (oracledb.createPool), we run tables sequentially.
+   */
+  get tableConcurrency(): number {
+    return 1;
   }
 
   createAdapter(): BaseDatabaseAdapter {

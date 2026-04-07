@@ -69,12 +69,14 @@ export class MySQLAdapter implements DatabaseAdapter {
     const dbName = schema || this.databaseName;
     const tables: TableInfo[] = [];
 
+    // Capa 1: discovery limit elevado de 50 a 500 — alineado con
+    // TABLES_SAFETY_LIMIT y los demás adapters.
     const [tableRows] = await this.connection.execute(`
       SELECT TABLE_NAME, TABLE_SCHEMA, TABLE_ROWS
       FROM information_schema.TABLES
       WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'
       ORDER BY TABLE_ROWS DESC
-      LIMIT 50
+      LIMIT 500
     `, [dbName]);
 
     for (const row of tableRows as any[]) {

@@ -17,9 +17,11 @@
 'use client';
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
+import Image from 'next/image';
 import { toast } from 'sonner';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
 import { useUser } from '@clerk/nextjs';
 import { useWorkspace } from '../../WorkspaceShell';
 import styles from './projects.module.css';
@@ -81,12 +83,19 @@ const SEARCH_ICONS: Record<string, { bp: string; color: string }> = {
   workflow: { bp: 'flow-branch', color: '#F59E0B' },
   dashboard: { bp: 'page-layout', color: '#2d72d2' },
   source: { bp: 'database', color: '#2d72d2' },
-  sync: { bp: 'data-sync', color: '#15B371' },
+  sync: { bp: 'data-sync', color: '#E07B39' },
 };
 
 function SearchTypeIcon({ type, metadata }: { type: string; metadata?: Record<string, any> | null }) {
   if ((type === 'object_type' || type === 'object') && metadata?.icon) {
     return <>{renderIconByName(metadata.icon, 20, metadata.color || '#E07B39')}</>;
+  }
+  // Sources use the real brand logo of their integration
+  if (type === 'source' && metadata?.service) {
+    const integration = IntegrationRegistry.getAll().find(i => i.id === metadata.service);
+    if (integration?.logo) {
+      return <Image src={integration.logo} alt={integration.name} width={20} height={20} style={{ objectFit: 'contain' }} />;
+    }
   }
   const cfg = SEARCH_ICONS[type] || { bp: 'document', color: '#78909C' };
   return <>{renderIconByName(cfg.bp, 20, cfg.color)}</>;

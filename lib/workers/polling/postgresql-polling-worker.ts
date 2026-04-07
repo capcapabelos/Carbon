@@ -91,7 +91,10 @@ class PostgreSQLAdapter extends BaseDatabaseAdapter {
         password: credentials.password,
         database: credentials.database,
         ssl: credentials.ssl !== false ? { rejectUnauthorized: false } : undefined,
-        max: 5,
+        // Capa 2: subido de 5 a 10 — prepara el terreno para Capa 3 (paralelismo
+        // de tablas N=5 dentro del mismo sync). 10 conexiones dejan headroom
+        // para las queries auxiliares (count, recent rows) sin saturar el pool.
+        max: 10,
         connectionTimeoutMillis: 15000,
         idleTimeoutMillis: 30000,
       };
@@ -137,8 +140,11 @@ class PostgreSQLAdapter extends BaseDatabaseAdapter {
     const tables: TableSchema[] = [];
 
     // Obtener tablas del schema
+    // Capa 1: subido de 50 a 500 — alineado con TABLES_SAFETY_LIMIT del PUT
+    // /api/integrations/[service]/tables. Users con DBs grandes ahora ven
+    // todas sus tablas sin que el adapter las recorte arbitrariamente.
     const tablesResult = await this.pool.query(`
-      SELECT 
+      SELECT
         t.table_name,
         t.table_schema,
         COALESCE(
@@ -151,7 +157,7 @@ class PostgreSQLAdapter extends BaseDatabaseAdapter {
       WHERE t.table_schema = $1
         AND t.table_type = 'BASE TABLE'
       ORDER BY estimated_rows DESC NULLS LAST
-      LIMIT 50
+      LIMIT 500
     `, [this.targetSchema]);
 
     for (const tableRow of tablesResult.rows) {
@@ -294,8 +300,45 @@ class PostgreSQLAdapter extends BaseDatabaseAdapter {
           break;
 
         default:
-          query = `SELECT * FROM "${schema}"."${config.tableName}" LIMIT $1`;
-          params = [limit];
+          // ─────────────────────────────────────────────────────────────
+          // Capa 2 — full_scan with stable physical cursor (ctid)
+          //
+          // BUG fixed here: the previous version was `LIMIT $1` ignoring
+          // lastValue entirely. The streaming fetcher iterated and refetched
+          // the same first N rows over and over, then UPSERTed them N times.
+          //
+          // Postgres exposes `ctid` (physical tuple ID, format `(page,row)`)
+          // which is monotonic within a single VACUUM cycle and unique per
+          // row. We use it as an implicit cursor for tables that have NO
+          // timestamp column AND NO sequence/PK column to use.
+          //
+          // Caveat: ctid changes after VACUUM FULL or pg_repack. For our
+          // sync use case (each run is independent and lastValue lives only
+          // within one run's StreamingFetcher iteration), this is safe.
+          //
+          // We select ctid::text into a special column so the worker can
+          // pass it back as lastValue for the next batch — and we strip it
+          // from the row data before returning so it doesn't pollute the
+          // dataset.
+          // ─────────────────────────────────────────────────────────────
+          if (config.lastValue) {
+            query = `
+              SELECT *, ctid::text AS __ctid_cursor
+              FROM "${schema}"."${config.tableName}"
+              WHERE ctid > $1::tid
+              ORDER BY ctid ASC
+              LIMIT $2
+            `;
+            params = [config.lastValue, limit];
+          } else {
+            query = `
+              SELECT *, ctid::text AS __ctid_cursor
+              FROM "${schema}"."${config.tableName}"
+              ORDER BY ctid ASC
+              LIMIT $1
+            `;
+            params = [limit];
+          }
       }
     }
 
@@ -311,10 +354,14 @@ class PostgreSQLAdapter extends BaseDatabaseAdapter {
         lastValue = ts instanceof Date ? ts.toISOString() : String(ts);
       } else if (config.strategy === 'sequence' && config.sequenceColumn) {
         lastValue = lastRow[config.sequenceColumn];
+      } else if (config.strategy === 'full_scan' && lastRow.__ctid_cursor) {
+        // Capa 2: ctid cursor for full_scan streaming
+        lastValue = lastRow.__ctid_cursor;
       }
     }
 
     return {
+      // safeRow strips the internal __ctid_cursor field before exposing the row
       rows: rows.map((r: any) => this.safeRow(r)),
       lastValue,
       hasMore: rows.length >= limit,
@@ -491,22 +538,39 @@ class PostgreSQLAdapter extends BaseDatabaseAdapter {
   }
 
   /**
-   * Limpia valores de una fila para serialización segura
+   * Capa 2 — sanitiza valores de una fila para serialización segura.
+   *
+   * Reglas:
+   *   • null/undefined → null
+   *   • Date           → ISO string (postgres devuelve Date para timestamp/date)
+   *   • Buffer         → base64 COMPLETO (sin truncar). Las columnas BYTEA
+   *                       grandes se pasan tal cual; el guard de tamaño está
+   *                       en el writer (RAM-bound, no aquí).
+   *   • bigint         → string (JSON.stringify no soporta bigint nativo)
+   *   • object         → se pasa tal cual. Postgres ya devolvió JSON/JSONB
+   *                       como objeto JS parseado; re-serializarlo en el
+   *                       adapter sería redundante (el writer hace JSON.stringify
+   *                       al meter en jsonb) y truncar pierde data silenciosamente.
+   *   • __ctid_cursor  → strip. Es un campo interno del adapter para el cursor
+   *                       streaming en full_scan, no debe acabar en el dataset.
    */
   private safeRow(row: Record<string, any>): Record<string, any> {
     const safe: Record<string, any> = {};
     for (const [key, value] of Object.entries(row)) {
+      // Strip the internal full_scan cursor column
+      if (key === '__ctid_cursor') continue;
+
       if (value === null || value === undefined) {
         safe[key] = null;
       } else if (value instanceof Date) {
         safe[key] = value.toISOString();
       } else if (Buffer.isBuffer(value)) {
-        safe[key] = value.toString('base64').substring(0, 100) + '...';
+        safe[key] = value.toString('base64');
       } else if (typeof value === 'bigint') {
         safe[key] = value.toString();
       } else if (typeof value === 'object') {
-        // JSON/JSONB columns
-        safe[key] = JSON.stringify(value).substring(0, 500);
+        // JSON/JSONB — pass through; the writer will jsonb-encode it correctly
+        safe[key] = value;
       } else {
         safe[key] = value;
       }

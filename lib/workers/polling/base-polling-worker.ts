@@ -66,21 +66,42 @@ import crypto from 'crypto';
 // ============================================================================
 
 /**
- * v7.0: Limits are DEFAULTS, not hard caps.
+ * v8.0 (Capa 1): Limits are DEFAULTS, not hard caps.
  * Per-table overrides come from sync_config (user-configurable in UI).
  * No global row budget — each table is independent.
+ *
+ * Scaling targets (Capa 1):
+ *   • Postgres + jsonb scales comfortably to ~10M rows per dataset with the
+ *     unique composite index (dataset_id, row_index) we already have.
+ *   • The cap below is a safety valve to prevent runaway syncs, NOT a
+ *     business limit. Users who need bigger one-shot syncs configure
+ *     `metadata.syncConfig[table].rowLimit` explicitly per sync.
  */
 const LIMITS = {
-  /** Default rows per table when sync_config doesn't specify. */
-  DEFAULT_ROWS_PER_TABLE: 1_000,
+  /**
+   * Default rows per table when sync_config doesn't specify.
+   * 10K is the operational sweet spot: enough headroom for most ops tables,
+   * not so large that the first sync blocks the user for minutes.
+   */
+  DEFAULT_ROWS_PER_TABLE: 10_000,
 
-  /** Absolute max rows per table — safety valve, not a business limit. */
-  MAX_ROWS_PER_TABLE: 50_000,
+  /**
+   * Absolute max rows per table per single run — safety valve.
+   * 10M is the practical ceiling for postgres+jsonb without partitioning.
+   * Beyond 10M users should rely on incremental_sync runs that pick up where
+   * the previous left off (lastValue cursor in sync metadata).
+   */
+  MAX_ROWS_PER_TABLE: 10_000_000,
 
-  /** Batch size for streaming fetch → write cycles. */
+  /** Batch size for streaming fetch → write cycles. RAM ≈ 1MB per batch. */
   FETCH_BATCH_SIZE: 500,
 
-  /** How far back to look for "recent" rows (days). */
+  /**
+   * How far back to look for "recent" rows (days). Used as the DEFAULT for
+   * full_sync when the source table has a timestamp column. Per-sync override
+   * via `syncFile.metadata.freshnessWindowDays` (0/null = no filter, fetch
+   * the entire history up to MAX_ROWS_PER_TABLE).
+   */
   DATA_FRESHNESS_DAYS: 90,
 
   /** Sample rows for schema inference when columns are unknown. */
@@ -216,8 +237,122 @@ export function computeAdaptiveInterval(
 }
 
 // ============================================================================
-// ABSTRACT DATABASE ADAPTER (unchanged)
+// CAPA 3 — BOUNDED CONCURRENCY HELPER
+//
+// Runs an async worker function over a list of items with at most `concurrency`
+// items in flight at the same time. When one finishes, the next starts.
+//
+// Design properties:
+//
+//   • Order-preserving results: the returned array matches the input order
+//     even though execution order is not deterministic. Each runner stores
+//     its result at the original input index.
+//
+//   • Per-item error isolation: a failing item is captured into a tagged
+//     `{ ok: false, error }` slot. Other items keep running. The aggregate
+//     operation only throws if a runner itself crashes outside the user's
+//     `worker` function (e.g. internal helper bug) — caller code should
+//     not assume "never throws" but in practice that's the contract.
+//
+//   • Atomic work distribution: each runner reads `nextIndex++` in a single
+//     synchronous statement. JS's single-threaded event loop guarantees no
+//     two runners can claim the same index. No queue, no buffering, no locks.
+//
+//   • Concurrency clamped to items.length: never spawns more runners than
+//     items. A 2-item job with concurrency=10 spawns exactly 2 runners.
+//
+//   • Concurrency clamped to ≥1: a `concurrency: 0` (or negative) call is
+//     treated as 1 instead of spinning forever or skipping all items.
+//
+//   • Optional `label` for observability: when set, the helper logs start
+//     and finish lines with the label so callers can correlate parallel
+//     runs in interleaved logs.
+//
+// Used by Capa 3 to parallelize per-table sync within a single full_sync
+// or incremental_sync job. The concurrency level comes from the per-service
+// `tableConcurrency` property of BasePollingWorker (default 5, overridden
+// to 1 for adapters that hold a single connection like MySQL/Oracle).
 // ============================================================================
+
+export type ConcurrencyResult<R> =
+  | { ok: true; value: R }
+  | { ok: false; error: unknown };
+
+export interface ConcurrencyOptions {
+  /** Tag for start/finish log lines. When omitted, the helper is silent. */
+  label?: string;
+}
+
+export async function processWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+  options: ConcurrencyOptions = {},
+): Promise<Array<ConcurrencyResult<R>>> {
+  const total = items.length;
+  if (total === 0) return [];
+
+  const effectiveConcurrency = Math.max(1, Math.min(concurrency, total));
+  const results: Array<ConcurrencyResult<R>> = new Array(total);
+  let nextIndex = 0;
+  const startedAt = Date.now();
+
+  if (options.label) {
+    workerLogger.debug(
+      { label: options.label, total, concurrency: effectiveConcurrency },
+      `🚀 [concurrency] ${options.label} — spawning ${effectiveConcurrency} runners over ${total} items`
+    );
+  }
+
+  const runner = async (): Promise<void> => {
+    while (true) {
+      const i = nextIndex++;
+      if (i >= total) return;
+      try {
+        const value = await worker(items[i], i);
+        results[i] = { ok: true, value };
+      } catch (error) {
+        results[i] = { ok: false, error };
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: effectiveConcurrency }, runner));
+
+  if (options.label) {
+    const failed = results.filter(r => !r.ok).length;
+    workerLogger.debug(
+      { label: options.label, total, failed, durationMs: Date.now() - startedAt },
+      `✅ [concurrency] ${options.label} — finished (${total - failed}/${total} ok, ${Date.now() - startedAt}ms)`
+    );
+  }
+
+  return results;
+}
+
+// ============================================================================
+// ABSTRACT DATABASE ADAPTER
+// ============================================================================
+
+/**
+ * Result of resolving the streaming strategy for a given table.
+ *
+ * Capa 2: every adapter calls this BEFORE calling fetchRows so the streaming
+ * fetcher always has a stable cursor column. This eliminates the silent loop
+ * bug where strategy='full_scan' refetched the same first 500 rows N times
+ * (because lastValue was ignored on the default branch).
+ *
+ * Resolution priority:
+ *   1. table has timestamp column → strategy 'timestamp' (best for incremental)
+ *   2. table has sequence column (numeric PK) → strategy 'sequence' (cursor by id)
+ *   3. fallback → strategy 'full_scan' (adapters MUST implement this with a
+ *      stable physical cursor like ctid in postgres or rowid in oracle)
+ */
+export interface StreamingStrategyResolution {
+  strategy: PollingStrategy;
+  cursorColumn?: string;
+  reason: 'timestamp' | 'sequence' | 'fallback';
+}
 
 export abstract class BaseDatabaseAdapter {
   protected credentials: ConnectionCredentials | null = null;
@@ -238,6 +373,32 @@ export abstract class BaseDatabaseAdapter {
     customQuery?: string;
   }): Promise<FetchResult>;
   abstract getRowId(row: Record<string, any>, tableName: string): string;
+
+  /**
+   * Resolves the streaming strategy for a single table based on its schema.
+   * Use this in handleFullSync (and any caller of createStreamingFetcher)
+   * to pick a stable cursor column. Returning 'full_scan' as a fallback
+   * means the adapter MUST handle that case correctly with a stable physical
+   * cursor — never with `LIMIT N` alone (that bug is what this helper exists
+   * to prevent).
+   */
+  resolveStreamingStrategy(table: TableSchema): StreamingStrategyResolution {
+    if (table.hasTimestampColumn && table.suggestedTimestampColumn) {
+      return {
+        strategy: 'timestamp',
+        cursorColumn: table.suggestedTimestampColumn,
+        reason: 'timestamp',
+      };
+    }
+    if (table.hasSequenceColumn && table.suggestedSequenceColumn) {
+      return {
+        strategy: 'sequence',
+        cursorColumn: table.suggestedSequenceColumn,
+        reason: 'sequence',
+      };
+    }
+    return { strategy: 'full_scan', reason: 'fallback' };
+  }
 
   async hasChangesSince(
     _tableName: string, _schema?: string, _timestampColumn?: string, _lastSync?: string
@@ -306,6 +467,26 @@ interface StreamingFetchResult {
   inferredSchema: ColumnSchema[] | null;
 }
 
+/**
+ * Sub-fase B — checkpoint hook fired periodically as the streaming fetcher
+ * advances. Lets the caller persist the cursor (lastValue) and the rows
+ * processed so far so a crashed sync can resume from where it left off.
+ *
+ * Called AFTER each yielded batch is awaited by the consumer (when control
+ * returns to the generator), every `checkpointEvery` batches. The hook is
+ * fire-and-forget from the fetcher's perspective — errors are not surfaced
+ * because checkpoint loss is not fatal (worst case: extra work on resume).
+ *
+ * This is the only "side channel" the StreamingFetcher exposes — everything
+ * else stays purely streaming, which is the property that makes 10M-row
+ * syncs feasible in constant RAM.
+ */
+export interface StreamingCheckpoint {
+  lastValue: string | number | null;
+  rowsProcessed: number;
+  batchCount: number;
+}
+
 function createStreamingFetcher(
   adapter: BaseDatabaseAdapter,
   config: {
@@ -318,10 +499,15 @@ function createStreamingFetcher(
     maxRows: number;
     batchSize: number;
     customQuery?: string;
+    /** Sub-fase B: persist a checkpoint every N batches. Omit to disable. */
+    onCheckpoint?: (cp: StreamingCheckpoint) => Promise<void> | void;
+    /** Sub-fase B: how often (in batches) to fire the checkpoint hook. Default 5. */
+    checkpointEvery?: number;
   },
 ): StreamingFetchResult {
   const stats = { totalRows: 0, lastValue: config.lastValue ?? null, batchCount: 0 };
   let inferredSchema: ColumnSchema[] | null = null;
+  const checkpointEvery = Math.max(1, config.checkpointEvery ?? 5);
 
   async function* generate(): AsyncIterable<Record<string, any>[]> {
     let currentLastValue = config.lastValue ?? null;
@@ -360,7 +546,41 @@ function createStreamingFetcher(
 
       yield result.rows;
 
+      // Sub-fase B: fire the checkpoint hook every N batches AFTER the
+      // consumer has finished writing this batch (the yield returned).
+      // We only fire when there's a hook AND we hit the modulo. Failures
+      // in the hook are swallowed — checkpoint loss is non-fatal (worst
+      // case: a future resume reprocesses a few batches).
+      if (config.onCheckpoint && stats.batchCount % checkpointEvery === 0) {
+        try {
+          await config.onCheckpoint({
+            lastValue: stats.lastValue,
+            rowsProcessed: stats.totalRows,
+            batchCount: stats.batchCount,
+          });
+        } catch {
+          // Intentionally silent — checkpoint loss is not a sync failure
+        }
+      }
+
       if (!result.hasMore || result.rows.length < fetchLimit) break;
+    }
+
+    // Sub-fase B: fire one final checkpoint with the FINAL state on
+    // successful completion. The caller's clear() can no-op this away
+    // by inspecting `lastValue === null && rowsProcessed === stats.totalRows`,
+    // but persisting the final cursor is useful if the caller crashes
+    // BETWEEN the streaming end and its own clear() call.
+    if (config.onCheckpoint && stats.batchCount > 0) {
+      try {
+        await config.onCheckpoint({
+          lastValue: stats.lastValue,
+          rowsProcessed: stats.totalRows,
+          batchCount: stats.batchCount,
+        });
+      } catch {
+        // Silent
+      }
     }
   }
 
@@ -382,6 +602,36 @@ export abstract class BasePollingWorker {
   abstract get queueName(): string;
   abstract get serviceType(): string;
   abstract createAdapter(): BaseDatabaseAdapter;
+
+  /**
+   * Capa 3 — number of tables to process in parallel within a single sync.
+   *
+   * Default 5: a sweet spot that delivers ~5× speedup on multi-table syncs
+   * while keeping resource usage predictable. Adapters with a real connection
+   * pool (postgres, sqlserver) handle this comfortably; their pool was raised
+   * to max=10 in Capa 2 to leave headroom for auxiliary queries.
+   *
+   * Adapters that hold a SINGLE connection (mysql, oracle) MUST override this
+   * to return 1 — one shared connection cannot serve multiple concurrent
+   * `query()` calls. They subclass and return `1` from this getter.
+   *
+   * Configurable per service via env var as a final escape hatch:
+   *   POSTGRESQL_TABLE_CONCURRENCY=10
+   *   MYSQL_TABLE_CONCURRENCY=1     (forced default — overriding to N>1
+   *                                  would corrupt the single connection)
+   *
+   * Concurrency is also clamped to ≥1 in `processWithConcurrency`, so a
+   * misconfigured env var of `0` or negative is silently treated as 1.
+   */
+  get tableConcurrency(): number {
+    const envKey = `${this.serviceType.toUpperCase()}_TABLE_CONCURRENCY`;
+    const envValue = process.env[envKey];
+    if (envValue) {
+      const parsed = parseInt(envValue, 10);
+      if (Number.isFinite(parsed) && parsed >= 1) return parsed;
+    }
+    return 5;
+  }
 
   constructor() {
     this.adapter = this.createAdapter();
@@ -712,32 +962,174 @@ export abstract class BasePollingWorker {
     workerLogger.info({ userId, syncFileId, tablesCount: tablesToSync.length, selected: selectedTables },
       `📦 [${this.serviceType}] Full sync — ${tablesToSync.length} tables...`);
 
-    const freshnessDate = new Date();
-    freshnessDate.setDate(freshnessDate.getDate() - LIMITS.DATA_FRESHNESS_DAYS);
-    const freshnessDateStr = freshnessDate.toISOString().split('T')[0];
+    // Capa 1.B — `freshnessWindowDays` is now configurable per sync.
+    // Default behavior unchanged (90 days). Users with historical datasets
+    // set `metadata.freshnessWindowDays = 0` (or null) to fetch the entire
+    // history of timestamped tables, up to MAX_ROWS_PER_TABLE.
+    //
+    // Sub-fase A.3: clamp to ≥ 0. A negative value would compute a future
+    // anchor date and `WHERE timestamp >= future_date` would return zero
+    // rows silently — the user's data would just disappear without any
+    // error. Math.max guards against config typos and external systems
+    // that might emit negative numbers by mistake.
+    const rawFreshness = syncMetadata?.freshnessWindowDays;
+    const freshnessWindowDays = typeof rawFreshness === 'number'
+      ? Math.max(0, rawFreshness)
+      : LIMITS.DATA_FRESHNESS_DAYS;
+    const freshnessDateStr =
+      freshnessWindowDays > 0
+        ? (() => {
+            const d = new Date();
+            d.setDate(d.getDate() - freshnessWindowDays);
+            return d.toISOString().split('T')[0];
+          })()
+        : null;
 
-    let tablesProcessed = 0;
-    let tablesFailed = 0;
-    let totalRowsIngested = 0;
+    // ════════════════════════════════════════════════════════════════════
+    // Capa 3 — Bounded parallelism over tables
+    //
+    // Each callback is a self-contained closure that syncs ONE table and
+    // returns its row count. No shared mutable state between callbacks
+    // (counters are aggregated AFTER processWithConcurrency returns), so
+    // there's zero race-condition surface.
+    //
+    // The DatasetWriter is shared but its operations on different
+    // datasetNames are independent (each table has a unique name in
+    // selectedTables). The supabaseAdmin metadata writes inside the writer
+    // are HTTP-serialized at the network layer.
+    //
+    // Concurrency level comes from `this.tableConcurrency`, which defaults
+    // to 5 but is overridden to 1 for adapters with a single connection
+    // (MySQL, Oracle). The helper clamps to ≥1 and ≤items.length.
+    //
+    // Progress reporting: a counter increments after each callback completes
+    // (atomic in the JS event loop because the increment is synchronous code).
+    // ════════════════════════════════════════════════════════════════════
+    const concurrency = this.tableConcurrency;
+    const syncStartedAt = Date.now();
+    workerLogger.info(
+      { tablesCount: tablesToSync.length, concurrency },
+      `🚀 [${this.serviceType}] Starting parallel sync (${tablesToSync.length} tables, concurrency=${concurrency})`
+    );
 
-    for (const tableInfo of tablesToSync) {
-      const rowLimit = this.getTableRowLimit(tableInfo.tableName, syncConfig);
+    // ════════════════════════════════════════════════════════════════════
+    // Sub-fase C — Race hardening: pre-warm dataset cache
+    //
+    // Pre-create the dataset rows SERIALLY before the parallel block. This:
+    //   • Removes any latent race in DatasetWriter.findOrCreateDataset (today
+    //     each parallel callback owns a distinct datasetName, so the race is
+    //     impossible — pre-warming makes that invariant explicit instead of
+    //     emergent).
+    //   • Guarantees that the failure-aggregation loop's `writer.markError`
+    //     calls can ALWAYS find the dataset, even when a callback throws
+    //     before reaching writeDatasetStreaming.
+    //   • Warms the cache so the parallel block doesn't pay the metadata
+    //     creation cost on the critical path.
+    //
+    // Pre-warm failures are logged but non-fatal — the parallel callback will
+    // surface the same error in a clearer context (with the actual payload).
+    // ════════════════════════════════════════════════════════════════════
+    await writer.prewarmDatasets(
+      tablesToSync.map(t => ({
+        datasetName: t.tableName,
+        columns: this.columnsToSchema(t.columns),
+      }))
+    );
 
-      try {
-        workerLogger.info({ tableName: tableInfo.tableName, rowLimit },
-          `📊 [${this.serviceType}] Syncing ${tableInfo.tableName} (limit: ${rowLimit})...`);
+    // Sub-fase A.2: progressCounter is now scoped inside the callback closure
+    // via a local Atomics-like pattern. We use a single-element shared array
+    // (Int32Array would be ideal but a plain `{ value: 0 }` object is enough
+    // because increments happen in synchronous code at the END of each callback,
+    // after all awaits — no interleaving possible in the JS event loop).
+    const progress = { completed: 0 };
+
+    const tableResults = await processWithConcurrency(
+      tablesToSync,
+      concurrency,
+      async (tableInfo) => {
+        // Sub-fase A.2: per-table duration tracking. Captured at the start
+        // of each callback and reported in the result + log line.
+        const tableStartedAt = Date.now();
+        const rowLimit = this.getTableRowLimit(tableInfo.tableName, syncConfig);
+
+        // Capa 2: usar el helper compartido para resolver la mejor strategy.
+        const resolved = this.adapter.resolveStreamingStrategy(tableInfo);
+
+        // ──────────────────────────────────────────────────────────────────
+        // Sub-fase B.3 — RESUME from checkpoint if one exists
+        //
+        // We use polling_states with `connection_id = syncFileId` so each
+        // sync has its own checkpoint key (coexists with legacy rows where
+        // connection_id = credentialId — see worker-pool.ts:clearPollingState
+        // doc for the convention).
+        //
+        // If a checkpoint exists for this (syncFileId, tableName), we:
+        //   1. Use its `last_value` as the cursor anchor (overrides freshness)
+        //   2. Subtract its `rows_processed` from the rowLimit (we don't
+        //      want to overshoot the cap if a previous run already wrote N)
+        //   3. Log the resume so it's visible in operations
+        //
+        // If no checkpoint, we start from scratch (freshness anchor or null).
+        // ──────────────────────────────────────────────────────────────────
+        const checkpoint = await workerDb.getPollingState(syncFileId, tableInfo.tableName);
+        const resumedFromCheckpoint = checkpoint != null && checkpoint.last_value != null;
+        const previousRowsProcessed = (checkpoint?.rows_processed as number) || 0;
+
+        workerLogger.info(
+          {
+            tableName: tableInfo.tableName,
+            rowLimit,
+            strategy: resolved.strategy,
+            cursorColumn: resolved.cursorColumn,
+            reason: resolved.reason,
+            resumedFromCheckpoint,
+            previousRowsProcessed: resumedFromCheckpoint ? previousRowsProcessed : undefined,
+            resumeCursor: resumedFromCheckpoint ? checkpoint?.last_value : undefined,
+          },
+          resumedFromCheckpoint
+            ? `🔁 [${this.serviceType}] Resuming ${tableInfo.tableName} from cursor (${previousRowsProcessed} rows already processed)`
+            : `📊 [${this.serviceType}] Syncing ${tableInfo.tableName} (limit: ${rowLimit}, strategy: ${resolved.strategy})...`
+        );
 
         const schema = this.columnsToSchema(tableInfo.columns);
 
         // ── v7.0: Streaming fetch → streaming write ──
+        // Camino Z + Capa 2 + Sub-fase B:
+        //   • Resume cursor takes priority over freshness anchor
+        //   • Effective rowLimit is rowLimit - previousRowsProcessed so the
+        //     resumed run respects the original cap (no overshoot)
+        //   • Checkpoint hook persists progress every CHECKPOINT_BATCHES batches
+        const startsWithFreshnessAnchor =
+          resolved.strategy === 'timestamp' && freshnessDateStr !== null && !resumedFromCheckpoint;
+        const initialCursor = resumedFromCheckpoint
+          ? (checkpoint!.last_value as string | number)
+          : (startsWithFreshnessAnchor ? freshnessDateStr : null);
+        const remainingRowLimit = Math.max(1, rowLimit - previousRowsProcessed);
+
         const fetcher = createStreamingFetcher(this.adapter, {
           tableName: tableInfo.tableName,
           schema: tableInfo.schema,
-          strategy: tableInfo.suggestedTimestampColumn ? 'timestamp' : 'full_scan',
-          timestampColumn: tableInfo.suggestedTimestampColumn,
-          lastValue: tableInfo.hasTimestampColumn ? freshnessDateStr : null,
-          maxRows: rowLimit,
+          strategy: resolved.strategy,
+          timestampColumn: resolved.strategy === 'timestamp' ? resolved.cursorColumn : undefined,
+          sequenceColumn: resolved.strategy === 'sequence' ? resolved.cursorColumn : undefined,
+          lastValue: initialCursor,
+          maxRows: remainingRowLimit,
           batchSize: LIMITS.FETCH_BATCH_SIZE,
+          // Sub-fase B: persist cursor every 5 batches (≈ 2500 rows) so a
+          // crashed sync can resume from at most ~2500 rows of duplicate work.
+          // Failures in the hook are silently ignored (non-fatal).
+          checkpointEvery: 5,
+          onCheckpoint: async (cp) => {
+            await workerDb.upsertPollingState({
+              connection_id: syncFileId,
+              table_name: tableInfo.tableName,
+              last_value: cp.lastValue != null ? String(cp.lastValue) : null,
+              strategy: resolved.strategy,
+              // Total rows processed = what we already had + what THIS run added
+              rows_processed: previousRowsProcessed + cp.rowsProcessed,
+              status: 'in_progress',
+            });
+          },
         });
 
         await writer.writeDatasetStreaming(
@@ -747,31 +1139,87 @@ export abstract class BasePollingWorker {
           'REPLACE', // Upsert all + cleanup stale (no delete-all lock)
           {
             job_type: 'full_sync',
-            total_rows: await this.adapter.getRowCount(tableInfo.tableName, tableInfo.schema),
+            // Sub-fase A.1: usar estimatedRows del discovery en vez de
+            // ejecutar SELECT COUNT(*) en cada callback paralelo. A 10M rows
+            // un COUNT(*) puede tardar segundos y multiplicado por N tablas
+            // paralelas saturaba el pool del adapter sin beneficio real
+            // (el valor solo se persiste como metadata informativa).
+            total_rows: tableInfo.estimatedRows,
             recent_rows_ingested: fetcher.stats.totalRows,
-            freshness_window_days: LIMITS.DATA_FRESHNESS_DAYS,
+            freshness_window_days: freshnessWindowDays,
+            resumed_from_checkpoint: resumedFromCheckpoint,
+            previous_rows_processed: previousRowsProcessed,
           }
         );
 
-        totalRowsIngested += fetcher.stats.totalRows;
-        tablesProcessed++;
+        // ──────────────────────────────────────────────────────────────────
+        // Sub-fase B.3 — CLEAR checkpoint on success
+        //
+        // The sync of THIS table completed. Future runs of the same sync
+        // start from scratch (full_sync) or from the new lastSync anchor
+        // (incremental_sync). Without this clear, a follow-up run would
+        // wrongly try to resume from a stale cursor.
+        // ──────────────────────────────────────────────────────────────────
+        await workerDb.clearPollingState(syncFileId, tableInfo.tableName);
+
+        const durationMs = Date.now() - tableStartedAt;
+        const totalRowsForTable = previousRowsProcessed + fetcher.stats.totalRows;
 
         workerLogger.info({
           tableName: tableInfo.tableName,
           rowsFetched: fetcher.stats.totalRows,
+          totalRowsForTable,
           batches: fetcher.stats.batchCount,
-        }, `📊 [${this.serviceType}] ${tableInfo.tableName}: ${fetcher.stats.totalRows} rows in ${fetcher.stats.batchCount} batches`);
+          durationMs,
+          resumedFromCheckpoint,
+        }, `📊 [${this.serviceType}] ${tableInfo.tableName}: ${fetcher.stats.totalRows} rows in ${fetcher.stats.batchCount} batches (${durationMs}ms)`);
 
-        await job.updateProgress(Math.floor((tablesProcessed / tablesToSync.length) * 100));
+        // Sub-fase A.2: progress tick is the LAST synchronous statement before
+        // return. Single statement → atomic in the JS event loop, no race.
+        progress.completed++;
+        await job.updateProgress(Math.floor((progress.completed / tablesToSync.length) * 100));
 
-      } catch (err: any) {
+        return {
+          tableName: tableInfo.tableName,
+          rowsIngested: totalRowsForTable,
+          durationMs,
+        };
+      },
+      { label: `${this.serviceType}.full_sync` }
+    );
+
+    // Aggregate counters from the per-table results. Failures are isolated
+    // to their own slot via processWithConcurrency's ConcurrencyResult tag.
+    let tablesProcessed = 0;
+    let tablesFailed = 0;
+    let totalRowsIngested = 0;
+    // Sub-fase A.2: track slowest tables for diagnostics
+    let slowestTable: { tableName: string; durationMs: number } | null = null;
+
+    for (let i = 0; i < tableResults.length; i++) {
+      const result = tableResults[i];
+      const tableInfo = tablesToSync[i];
+      if (result.ok) {
+        tablesProcessed++;
+        totalRowsIngested += result.value.rowsIngested;
+        if (!slowestTable || result.value.durationMs > slowestTable.durationMs) {
+          slowestTable = {
+            tableName: result.value.tableName,
+            durationMs: result.value.durationMs,
+          };
+        }
+      } else {
         tablesFailed++;
-        await writer.markError(tableInfo.tableName, err.message || 'Unknown error');
-        workerLogger.error({
-          tableName: tableInfo.tableName, error: err.message?.substring(0, 200),
-        }, `❌ [${this.serviceType}] Failed to sync table`);
+        const errMsg = (result.error as any)?.message || String(result.error);
+        await writer.markError(tableInfo.tableName, errMsg);
+        workerLogger.error(
+          { tableName: tableInfo.tableName, error: errMsg.substring(0, 200) },
+          `❌ [${this.serviceType}] Failed to sync table`
+        );
       }
     }
+
+    const totalDurationMs = Date.now() - syncStartedAt;
 
     // Per-sync stats live on the sync file's metadata
     const completedAt = new Date().toISOString();
@@ -783,7 +1231,11 @@ export abstract class BasePollingWorker {
         tablesProcessed,
         tablesFailed,
         rowsIngested: totalRowsIngested,
-        freshnessWindowDays: LIMITS.DATA_FRESHNESS_DAYS,
+        // Sub-fase A.2: durations for diagnostics
+        totalDurationMs,
+        slowestTable,
+        // Persist the actual window used (whether default or per-sync override)
+        freshnessWindowDays,
       },
       adaptiveIntervalMinutes: currentInterval,
       syncStreak: { type: 'none', count: 0 } as SyncStreak,
@@ -805,8 +1257,16 @@ export abstract class BasePollingWorker {
     // will fan out one job per active sync file of this credential.
     await scheduleNextSync('credential', connectionId, currentInterval);
 
-    workerLogger.info({ userId, syncFileId, tablesProcessed, tablesFailed, totalRowsIngested },
-      `✅ [${this.serviceType}] Full sync complete`);
+    workerLogger.info(
+      {
+        userId, syncFileId,
+        tablesProcessed, tablesFailed,
+        totalRowsIngested,
+        totalDurationMs,
+        slowestTable,
+      },
+      `✅ [${this.serviceType}] Full sync complete (${tablesProcessed} tables, ${totalRowsIngested} rows, ${totalDurationMs}ms)`
+    );
   }
 
   // ============================================================================
@@ -861,28 +1321,89 @@ export abstract class BasePollingWorker {
         `⚠️ [${this.serviceType}] Sync has no outputFolder — datasets won't be persisted.`);
     }
 
-    workerLogger.info({ userId, syncFileId, tablesCount: tablesWithTimestamp.length, since: lastSync },
-      `🔄 [${this.serviceType}] Incremental sync — ${tablesWithTimestamp.length} tables...`);
+    // ════════════════════════════════════════════════════════════════════
+    // Capa 3 — Bounded parallelism over tables (incremental variant)
+    //
+    // Same shape as handleFullSync's parallel block: each callback syncs ONE
+    // table and returns its delta. Counters are aggregated AFTER the helper
+    // returns, so there is zero shared mutable state during execution.
+    //
+    // Skipped tables (no changes since last sync) are returned with
+    // changes=0 and skipped=true so the aggregation can distinguish them
+    // from "checked but had 0 rows" if needed.
+    // ════════════════════════════════════════════════════════════════════
+    const concurrency = this.tableConcurrency;
+    workerLogger.info(
+      { userId, syncFileId, tablesCount: tablesWithTimestamp.length, since: lastSync, concurrency },
+      `🔄 [${this.serviceType}] Incremental sync — ${tablesWithTimestamp.length} tables (concurrency=${concurrency})`
+    );
 
-    let totalChanges = 0;
-    let tablesChecked = 0;
-    let tablesSkipped = 0;
+    // ════════════════════════════════════════════════════════════════════
+    // Sub-fase C — Race hardening: pre-warm dataset cache (incremental).
+    // Same rationale as handleFullSync — see comment block there.
+    // For incremental, the schema comes from credMetadata.columns (cached
+    // from the last discovery run); empty arrays are tolerated by
+    // findOrCreateDataset because the existing dataset row already has its
+    // schema persisted from the original full sync.
+    // ════════════════════════════════════════════════════════════════════
+    await writer.prewarmDatasets(
+      tablesWithTimestamp.map(t => ({
+        datasetName: t.name,
+        columns: this.columnsToSchema(t.columns || []),
+      }))
+    );
 
-    for (const tableMeta of tablesWithTimestamp) {
-      try {
+    const incrementalResults = await processWithConcurrency(
+      tablesWithTimestamp,
+      concurrency,
+      async (tableMeta) => {
         const hasChanges = await this.adapter.hasChangesSince(
           tableMeta.name, tableMeta.schema, tableMeta.timestamp_column, lastSync
         );
 
         if (!hasChanges) {
-          tablesSkipped++;
-          continue;
+          return { tableName: tableMeta.name, changes: 0, skipped: true };
         }
 
-        tablesChecked++;
         const rowLimit = this.getTableRowLimit(tableMeta.name, syncConfig);
         const columns = tableMeta.columns || [];
         const schema = this.columnsToSchema(columns);
+
+        // ──────────────────────────────────────────────────────────────────
+        // Sub-fase B.4 — RESUME from checkpoint if one exists
+        //
+        // Same pattern as handleFullSync (sub-fase B.3): if a previous
+        // incremental sync of THIS (syncFileId, tableName) crashed mid-way,
+        // we resume from the persisted cursor instead of restarting from
+        // `lastSync`. The checkpoint key (syncFileId, tableName) is shared
+        // across full/incremental syncs of the same sync file — that's
+        // intentional: only one sync of a given file runs at a time, and
+        // whichever one completes successfully clears the row.
+        //
+        // Resume rules (mirror handleFullSync):
+        //   1. checkpoint cursor overrides the lastSync anchor
+        //   2. remainingRowLimit = rowLimit - previousRowsProcessed
+        //   3. clear the checkpoint after a successful run
+        // ──────────────────────────────────────────────────────────────────
+        const checkpoint = await workerDb.getPollingState(syncFileId, tableMeta.name);
+        const resumedFromCheckpoint = checkpoint != null && checkpoint.last_value != null;
+        const previousRowsProcessed = (checkpoint?.rows_processed as number) || 0;
+
+        if (resumedFromCheckpoint) {
+          workerLogger.info(
+            {
+              tableName: tableMeta.name,
+              previousRowsProcessed,
+              resumeCursor: checkpoint?.last_value,
+            },
+            `🔁 [${this.serviceType}] Resuming incremental ${tableMeta.name} from cursor (${previousRowsProcessed} rows already processed)`
+          );
+        }
+
+        const initialCursor = resumedFromCheckpoint
+          ? (checkpoint!.last_value as string | number)
+          : lastSync.split('T')[0];
+        const remainingRowLimit = Math.max(1, rowLimit - previousRowsProcessed);
 
         // ── v7.0: Streaming fetch → UPSERT write ──
         const fetcher = createStreamingFetcher(this.adapter, {
@@ -890,9 +1411,22 @@ export abstract class BasePollingWorker {
           schema: tableMeta.schema,
           strategy: 'timestamp',
           timestampColumn: tableMeta.timestamp_column,
-          lastValue: lastSync.split('T')[0],
-          maxRows: rowLimit,
+          lastValue: initialCursor,
+          maxRows: remainingRowLimit,
           batchSize: LIMITS.FETCH_BATCH_SIZE,
+          // Sub-fase B.4: persist cursor every 5 batches (≈ 2500 rows).
+          // Failures in the hook are silently ignored (non-fatal).
+          checkpointEvery: 5,
+          onCheckpoint: async (cp) => {
+            await workerDb.upsertPollingState({
+              connection_id: syncFileId,
+              table_name: tableMeta.name,
+              last_value: cp.lastValue != null ? String(cp.lastValue) : null,
+              strategy: 'timestamp',
+              rows_processed: previousRowsProcessed + cp.rowsProcessed,
+              status: 'in_progress',
+            });
+          },
         });
 
         await writer.writeDatasetStreaming(
@@ -904,19 +1438,55 @@ export abstract class BasePollingWorker {
             job_type: 'incremental_sync',
             changes: fetcher.stats.totalRows,
             since: lastSync,
+            resumed_from_checkpoint: resumedFromCheckpoint,
+            previous_rows_processed: previousRowsProcessed,
           }
         );
 
-        if (fetcher.stats.totalRows > 0) {
-          workerLogger.info({ tableName: tableMeta.name, changes: fetcher.stats.totalRows },
-            `🆕 [${this.serviceType}] ${fetcher.stats.totalRows} changes in ${tableMeta.name}`);
-          totalChanges += fetcher.stats.totalRows;
+        // Sub-fase B.4: clear checkpoint on success — next run starts from
+        // the new lastSync anchor, not from this stale cursor.
+        await workerDb.clearPollingState(syncFileId, tableMeta.name);
+
+        const totalChangesForTable = previousRowsProcessed + fetcher.stats.totalRows;
+
+        if (totalChangesForTable > 0) {
+          workerLogger.info(
+            {
+              tableName: tableMeta.name,
+              changes: fetcher.stats.totalRows,
+              totalChangesForTable,
+              resumedFromCheckpoint,
+            },
+            `🆕 [${this.serviceType}] ${fetcher.stats.totalRows} changes in ${tableMeta.name}`
+          );
         }
 
-      } catch (err: any) {
-        workerLogger.error({
-          tableName: tableMeta.name, error: err.message?.substring(0, 200),
-        }, `❌ [${this.serviceType}] Incremental sync failed for table`);
+        return { tableName: tableMeta.name, changes: totalChangesForTable, skipped: false };
+      },
+      { label: `${this.serviceType}.incremental_sync` }
+    );
+
+    // Aggregate counters from per-table results
+    let totalChanges = 0;
+    let tablesChecked = 0;
+    let tablesSkipped = 0;
+
+    for (let i = 0; i < incrementalResults.length; i++) {
+      const result = incrementalResults[i];
+      const tableMeta = tablesWithTimestamp[i];
+      if (result.ok) {
+        if (result.value.skipped) {
+          tablesSkipped++;
+        } else {
+          tablesChecked++;
+          totalChanges += result.value.changes;
+        }
+      } else {
+        const errMsg = (result.error as any)?.message || String(result.error);
+        workerLogger.error(
+          { tableName: tableMeta.name, error: errMsg.substring(0, 200) },
+          `❌ [${this.serviceType}] Incremental sync failed for table`
+        );
       }
     }
 

@@ -54,24 +54,88 @@ export async function GET(request: NextRequest) {
     if (scope === 'relation_index') {
       const [dsRes, otdRes, ltRes, pfRes] = await Promise.all([
         // credential ↔ dataset
-        supabaseAdmin.from('datasets').select('id, credential_id').eq('user_id', userId),
+        supabaseAdmin.from('datasets').select('id, name, credential_id').eq('user_id', userId),
         // dataset ↔ object_type
         supabaseAdmin.from('object_type_datasets').select('dataset_id, object_type_id'),
         // object_type ↔ link_type
         supabaseAdmin.from('link_types').select('id, source_type_id, target_type_id').eq('user_id', userId).neq('status', 'archived'),
-        // project_files: dataset/OT/link_type/training_run/trained_model/notebook references
+        // project_files: include 'source' + 'sync' so Camino Z files become first-class lineage citizens
         supabaseAdmin.from('project_files').select('id, type, source_id, metadata, project_id')
           .eq('user_id', userId)
-          .in('type', ['dataset', 'object_type', 'object', 'link_type', 'training_run', 'trained_model', 'notebook']),
+          .in('type', ['dataset', 'object_type', 'object', 'link_type', 'training_run', 'trained_model', 'notebook', 'source', 'sync'])
+          .eq('trash_status', 'active'),
       ]);
 
       // Build universal edge list: [{ from: id, fromType, to: id, toType, relation }]
       const edges: { from: string; fromType: string; to: string; toType: string; rel: string }[] = [];
 
-      // credential → dataset
+      // ─────────────────────────────────────────────────────────────
+      // CAMINO Z: build the credential → sync → dataset chain.
+      //
+      // For each `sync` file in project_files:
+      //   • emit credential → sync         (sync.source_id is the credential id)
+      //   • for each tableName in metadata.selectedTables, find the matching
+      //     dataset (by credential_id + dataset name) and emit sync → dataset.
+      //   • mark each (credential_id, dataset.id) pair as "claimed by sync"
+      //     so we don't ALSO emit a direct credential → dataset edge below.
+      //
+      // Datasets without an owning sync file (legacy ingestions) keep their
+      // direct credential → dataset edge — backwards compat preserved.
+      // ─────────────────────────────────────────────────────────────
+      const syncFiles = (pfRes.data || []).filter(pf => pf.type === 'sync');
+
+      // (credential_id, datasetName) → datasetId — for fast sync→dataset lookups
+      const datasetByCredAndName = new Map<string, string>();
       for (const d of (dsRes.data || [])) {
-        if (d.credential_id) edges.push({ from: d.credential_id, fromType: 'credential', to: d.id, toType: 'dataset', rel: 'sources' });
+        if (d.credential_id && d.name) {
+          datasetByCredAndName.set(`${d.credential_id}:${d.name}`, d.id);
+        }
       }
+
+      // (credential_id, dataset_id) — datasets handled by a sync file. Direct
+      // credential → dataset edges are skipped for these to avoid emitting
+      // two parallel paths to the same dataset.
+      const claimedByCredAndDatasetId = new Set<string>();
+
+      for (const sf of syncFiles) {
+        const credentialId = sf.source_id || (sf.metadata as any)?.credentialId;
+        if (!credentialId) continue;
+
+        // credential → sync
+        edges.push({
+          from: credentialId,
+          fromType: 'credential',
+          to: sf.id,
+          toType: 'sync',
+          rel: 'configures',
+        });
+
+        // sync → dataset (one per selectedTable that resolves)
+        const selectedTables: unknown = (sf.metadata as any)?.selectedTables;
+        if (Array.isArray(selectedTables)) {
+          for (const tName of selectedTables) {
+            if (typeof tName !== 'string') continue;
+            const dsId = datasetByCredAndName.get(`${credentialId}:${tName}`);
+            if (!dsId) continue;
+            edges.push({
+              from: sf.id,
+              fromType: 'sync',
+              to: dsId,
+              toType: 'dataset',
+              rel: 'produces',
+            });
+            claimedByCredAndDatasetId.add(`${credentialId}:${dsId}`);
+          }
+        }
+      }
+
+      // credential → dataset (legacy direct, only for datasets NOT claimed by a sync)
+      for (const d of (dsRes.data || [])) {
+        if (!d.credential_id) continue;
+        if (claimedByCredAndDatasetId.has(`${d.credential_id}:${d.id}`)) continue;
+        edges.push({ from: d.credential_id, fromType: 'credential', to: d.id, toType: 'dataset', rel: 'sources' });
+      }
+
       // dataset → object_type
       for (const l of (otdRes.data || [])) {
         edges.push({ from: l.dataset_id, fromType: 'dataset', to: l.object_type_id, toType: 'object_type', rel: 'backs' });
@@ -109,7 +173,12 @@ export async function GET(request: NextRequest) {
 
       // Return as backward-compatible + new universal format
       return NextResponse.json({
-        datasetCredentials: (dsRes.data || []).filter(d => d.credential_id).map(d => ({ datasetId: d.id, credentialId: d.credential_id })),
+        // Legacy keys: only include credential → dataset pairs that are NOT
+        // claimed by a sync, so the legacy reader (if any) sees a coherent
+        // post-Camino-Z view.
+        datasetCredentials: (dsRes.data || [])
+          .filter(d => d.credential_id && !claimedByCredAndDatasetId.has(`${d.credential_id}:${d.id}`))
+          .map(d => ({ datasetId: d.id, credentialId: d.credential_id })),
         datasetObjectTypes: (otdRes.data || []).map(l => ({ datasetId: l.dataset_id, objectTypeId: l.object_type_id })),
         edges,
       });
