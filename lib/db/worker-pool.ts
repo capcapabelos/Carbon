@@ -331,6 +331,104 @@ async function updateSyncFileMetadata(
 }
 
 // ============================================================================
+// PER-SYNC SCHEDULING — Camino Z (Capa 2)
+//
+// The polling scheduler used to be credential-centric: it watched
+// `user_credentials.next_sync_at` and fanned out one job per sync file
+// belonging to a due credential. That coupled all syncs of a credential
+// to the same cadence.
+//
+// Per-sync scheduling moves the trigger to the sync file itself. We store
+// `metadata.schedule.enabled` and `metadata.nextSyncAt` on each sync file
+// (written by /api/syncs/[id]/schedule) and the scheduler watches those
+// jsonb keys directly. This is intentionally schemaless — adding a real
+// `next_sync_at` column would be cleaner long-term but would require a
+// migration we don't need yet at our scale.
+//
+// Indexing note: at very large fleet sizes, add a partial expression
+// index to keep the WHERE clause fast:
+//
+//   CREATE INDEX idx_sync_files_due ON project_files
+//     ((metadata->>'nextSyncAt'))
+//     WHERE type = 'sync' AND trash_status = 'active';
+//
+// Until then, the scheduler runs every 5 min over a few thousand sync
+// files at most — a sequential scan is fine.
+// ============================================================================
+
+interface DueSyncFileRow {
+  id: string;
+  user_id: string;
+  source_id: string;       // credential id
+  service_type: string;    // joined from user_credentials
+  metadata: Record<string, any>;
+}
+
+/**
+ * Find sync files whose schedule is enabled and whose `nextSyncAt` has passed.
+ * Joined against `user_credentials` so the scheduler knows which queue to
+ * enqueue into without a second round-trip.
+ *
+ * Ordered by `nextSyncAt` ascending so the oldest backlog gets processed first
+ * — important when the scheduler has been down for a while.
+ */
+async function getDueSyncFiles(limit: number): Promise<DueSyncFileRow[]> {
+  const { rows } = await query<DueSyncFileRow>(
+    `SELECT pf.id,
+            pf.user_id,
+            pf.source_id,
+            uc.service_type,
+            pf.metadata
+     FROM project_files pf
+     JOIN user_credentials uc ON uc.id = pf.source_id
+     WHERE pf.type = 'sync'
+       AND pf.trash_status = 'active'
+       AND COALESCE((pf.metadata->'schedule'->>'enabled')::boolean, false) = true
+       AND (pf.metadata->>'nextSyncAt') IS NOT NULL
+       AND (pf.metadata->>'nextSyncAt')::timestamptz <= NOW()
+     ORDER BY (pf.metadata->>'nextSyncAt')::timestamptz ASC
+     LIMIT $1`,
+    [limit],
+  );
+  return rows;
+}
+
+/**
+ * Bump (or clear) the `nextSyncAt` jsonb key on a sync file.
+ *
+ * Pass `null` to clear (e.g. when the schedule was disabled by the user) —
+ * a cleared `nextSyncAt` makes the sync invisible to `getDueSyncFiles` but
+ * keeps the schedule config intact so the UI can re-render it.
+ *
+ * Uses jsonb_set so we don't need to fetch the row first; the patch is atomic
+ * and preserves every other key (selectedTables, syncConfig, lastFullSync, ...).
+ */
+async function setSyncFileNextSyncAt(
+  syncFileId: string,
+  nextSyncAt: Date | null,
+): Promise<void> {
+  if (nextSyncAt === null) {
+    await query(
+      `UPDATE project_files
+       SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{nextSyncAt}', 'null'::jsonb, true),
+           updated_at = NOW()
+       WHERE id = $1
+         AND type = 'sync'`,
+      [syncFileId],
+    );
+    return;
+  }
+  await query(
+    `UPDATE project_files
+     SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{nextSyncAt}', to_jsonb($1::text), true),
+         updated_at = NOW()
+     WHERE id = $2
+       AND type = 'sync'`,
+    [nextSyncAt.toISOString(), syncFileId],
+  );
+}
+
+// ============================================================================
 // SCHEDULING HELPERS (unchanged)
 // ============================================================================
 
@@ -563,6 +661,8 @@ export const workerDb = {
   getSyncFile,
   getSyncFilesByCredential,
   updateSyncFileMetadata,
+  getDueSyncFiles,
+  setSyncFileNextSyncAt,
 
   // Scheduling
   setNextSyncAt,

@@ -1,11 +1,27 @@
 // lib/workers/polling/polling-scheduler.ts
 /**
- * Polling Scheduler v4.2 — +Excel, +Azure
+ * Polling Scheduler v5.0 — Per-sync scheduling (Camino Z)
  *
- * v4.2 CHANGES:
- * - Added excel + azure to DEFAULT_POLL_INTERVALS and SERVICE_QUEUE_MAP
- * - Both are CREDENTIAL_SERVICE_TYPES (not OAuth polling)
+ * v5.0 CHANGES:
+ * - Scheduler is now sync-file-centric instead of credential-centric.
+ * - Each `project_files` row of type='sync' carries its own
+ *   `metadata.schedule.enabled` + `metadata.nextSyncAt`. The cycle reads
+ *   due sync files via `workerDb.getDueSyncFiles()` and enqueues exactly
+ *   one job per due sync. After enqueuing, `metadata.nextSyncAt` is bumped
+ *   to `now + intervalMinutes + jitter`.
+ * - The legacy credential-centric path (fetchDueCredentials +
+ *   enqueueAndScheduleNext fan-out) was removed for DB services. OAuth
+ *   services (api_connections) still go through the legacy path because
+ *   they don't have sync files yet.
  *
+ * Why per-sync, not per-credential:
+ *   • Two syncs of the same credential can have different cadences (one
+ *     hourly, one daily) — the credential-level model couldn't express that.
+ *   • A user disabling one sync no longer affects siblings.
+ *   • "Run now" + scheduled runs no longer fight over a shared
+ *     `next_sync_at` column on user_credentials.
+ *
+ * v4.2: Added excel + azure to DEFAULT_POLL_INTERVALS and SERVICE_QUEUE_MAP
  * v4.1: REPLACED supabaseAdmin with workerDb for scheduler hot path
  * v4.0: Indexed cursor query, distributed lock, jitter, batch limit
  */
@@ -44,6 +60,28 @@ const SERVICE_QUEUE_MAP: Record<string, string> = {
 };
 
 const CREDENTIAL_SERVICE_TYPES = Object.keys(SERVICE_QUEUE_MAP);
+
+/**
+ * Camino Z (v5.0): services that extend BasePollingWorker and read per-sync
+ * config from project_files.metadata. These are scheduled per-sync via
+ * `getDueSyncFiles()`.
+ *
+ * Hubspot is intentionally NOT in this set — it has its own dedicated worker
+ * (`hubspot-worker.ts`) that does NOT use the sync file model. It is still
+ * scheduled via the legacy credential-level path below.
+ *
+ * To migrate a service into Camino Z: extend BasePollingWorker, ensure its
+ * jobs carry a `syncFileId`, and add it here. Removing it from this set
+ * automatically reverts that service to the legacy per-credential path.
+ */
+const CAMINO_Z_SERVICES = new Set([
+  'postgresql', 'mysql', 'oracle', 'sqlserver', 'supabase',
+  'dynamodb', 'excel', 'azure',
+]);
+
+const LEGACY_CREDENTIAL_SERVICES = CREDENTIAL_SERVICE_TYPES.filter(
+  s => !CAMINO_Z_SERVICES.has(s)
+);
 
 // ============================================================================
 // QUEUE CACHE
@@ -99,166 +137,199 @@ function computeNextSyncAt(intervalMinutes: number): Date {
 }
 
 // ============================================================================
-// CORE: Fetch due items (v4.1: workerDb direct SQL)
+// PER-SYNC ENQUEUE — Camino Z v5.0
+//
+// One due sync file → one BullMQ job → one bumped `metadata.nextSyncAt`.
+// No credential-level fan-out, no shared next_sync_at column.
+//
+// The interval comes from the sync file's own schedule. We compute the bump
+// against that interval (with jitter) so two syncs of the same credential on
+// different cadences don't drift toward each other.
+//
+// Job dedupe: jobId is bucketed to a 1-minute window so a second scheduler
+// replica running concurrently can't double-enqueue. The bucket is granular
+// enough that a real "ran now and is due again" 60s later still fires.
 // ============================================================================
 
-interface DueItem {
-  id?: string;
+interface DueSyncFile {
+  id: string;
   userId: string;
+  credentialId: string;
   serviceType: string;
-  source: 'credential' | 'connection';
   intervalMinutes: number;
 }
 
-async function fetchDueCredentials(): Promise<DueItem[]> {
-  const items: DueItem[] = [];
+function getSyncIntervalMinutes(metadata: Record<string, any>, serviceType: string): number {
+  const fromSchedule = metadata?.schedule?.intervalMinutes;
+  if (typeof fromSchedule === 'number' && fromSchedule >= 1) return fromSchedule;
+  return DEFAULT_POLL_INTERVALS[serviceType] || 30;
+}
+
+async function fetchDueSyncFiles(): Promise<DueSyncFile[]> {
+  const items: DueSyncFile[] = [];
 
   try {
-    const creds = await workerDb.getDueCredentials(BATCH_SIZE);
-
-    for (const c of creds) {
-      const meta = await workerDb.getCredentialMetadata(c.id);
-
-      // Skip credentials with sync_schedule explicitly disabled by user
-      if (meta?.sync_schedule?.enabled === false) {
-        workerLogger.debug({}, `⏭️ [SCHEDULER] Skipping ${c.id}: sync_schedule disabled by user`);
-        continue;
-      }
-
-      const interval = meta?.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
-
-      if (CREDENTIAL_SERVICE_TYPES.includes(c.service_type)) {
-        items.push({
-          id: c.id, userId: c.user_id, serviceType: c.service_type,
-          source: 'credential', intervalMinutes: interval,
-        });
-      }
+    const rows = await workerDb.getDueSyncFiles(BATCH_SIZE);
+    for (const r of rows) {
+      if (!CAMINO_Z_SERVICES.has(r.service_type)) continue;
+      items.push({
+        id: r.id,
+        userId: r.user_id,
+        credentialId: r.source_id,
+        serviceType: r.service_type,
+        intervalMinutes: getSyncIntervalMinutes(r.metadata || {}, r.service_type),
+      });
     }
   } catch (err: any) {
-    workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Error fetching due credentials');
+    workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Error fetching due sync files');
   }
 
   return items;
 }
 
 // ============================================================================
-// ENQUEUE + UPDATE next_sync_at
+// LEGACY CREDENTIAL PATH — preserved ONLY for services that haven't migrated
+// to Camino Z (today: hubspot). Each due credential gets one job; the worker
+// for that service handles whatever sub-fan-out it needs.
 //
-// Camino Z: when a credential is due, fan out one job per active sync file.
-// Each job carries its own syncFileId so the worker reads per-sync config
-// (selectedTables, syncConfig, outputFolder) from project_files.
-//
-// next_sync_at still lives on user_credentials.next_sync_at — when a credential
-// is due, ALL its sync files run together. Per-sync schedules are a future
-// iteration; the architecture supports it (each sync's adaptiveIntervalMinutes
-// already lives on its own metadata).
+// This is a deliberate compatibility shim — when every service has been
+// migrated to Camino Z, this function and its callsite below can be deleted.
 // ============================================================================
 
-async function enqueueAndScheduleNext(item: DueItem): Promise<boolean> {
+interface DueLegacyCredential {
+  credentialId: string;
+  userId: string;
+  serviceType: string;
+  intervalMinutes: number;
+}
+
+async function fetchDueLegacyCredentials(): Promise<DueLegacyCredential[]> {
+  const items: DueLegacyCredential[] = [];
+  if (LEGACY_CREDENTIAL_SERVICES.length === 0) return items;
+
+  try {
+    const creds = await workerDb.getDueCredentials(BATCH_SIZE);
+    for (const c of creds) {
+      if (!LEGACY_CREDENTIAL_SERVICES.includes(c.service_type)) continue;
+      const meta = await workerDb.getCredentialMetadata(c.id);
+      if (meta?.sync_schedule?.enabled === false) continue;
+      const interval =
+        meta?.adaptive_interval_minutes ||
+        DEFAULT_POLL_INTERVALS[c.service_type] ||
+        30;
+      items.push({
+        credentialId: c.id,
+        userId: c.user_id,
+        serviceType: c.service_type,
+        intervalMinutes: interval,
+      });
+    }
+  } catch (err: any) {
+    workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Error fetching due legacy credentials');
+  }
+
+  return items;
+}
+
+async function enqueueLegacyCredential(item: DueLegacyCredential): Promise<boolean> {
   const queueName = SERVICE_QUEUE_MAP[item.serviceType];
   if (!queueName) return false;
 
   const queue = getQueue(queueName);
-  const itemKey = item.source === 'credential' ? item.id! : `${item.userId}-${item.serviceType}`;
+  const jobId = `incremental-${item.credentialId}-${Math.floor(Date.now() / 60000)}`;
 
   try {
-    // ── Camino Z: credential-based services fan out per sync file ──
-    if (item.source === 'credential' && item.id) {
-      const syncFiles = await workerDb.getSyncFilesByCredential(item.id);
-
-      if (syncFiles.length === 0) {
-        // No active syncs for this credential — nothing to do, but still
-        // reschedule to avoid hot-looping the scheduler on this credential.
-        const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
-        await workerDb.setNextSyncAt('user_credentials', item.id, nextSyncAt);
-        workerLogger.debug(
-          { credentialId: item.id, service: item.serviceType },
-          '⏭️ [SCHEDULER] Credential has no active sync files'
-        );
-        return false;
-      }
-
-      const tickBucket = Math.floor(Date.now() / 60000);
-      let enqueued = 0;
-      for (const sf of syncFiles) {
-        const jobId = `incremental-sync-${sf.id}-${tickBucket}`;
-        try {
-          await queue.add(
-            `${item.serviceType}-sync-${sf.id}`,
-            {
-              userId: item.userId,
-              credentialId: item.id,
-              syncFileId: sf.id,
-              serviceType: item.serviceType,
-              jobType: 'incremental_sync',
-              triggeredAt: new Date().toISOString(),
-            },
-            { jobId, priority: 3, removeOnComplete: true }
-          );
-          enqueued++;
-        } catch (err: any) {
-          // Dedupe on jobId is fine — another instance of the scheduler may
-          // already have enqueued this same sync within this 1-minute bucket.
-          if (!err.message?.includes('already exists')) {
-            workerLogger.error(
-              { error: err.message, syncFileId: sf.id },
-              '❌ [SCHEDULER] Per-sync enqueue failed'
-            );
-          }
-        }
-      }
-
-      const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
-      await workerDb.setNextSyncAt('user_credentials', item.id, nextSyncAt);
-
-      workerLogger.info(
-        {
-          credentialId: item.id, service: item.serviceType,
-          syncCount: syncFiles.length, enqueued,
-          interval: item.intervalMinutes, nextSync: nextSyncAt.toISOString(),
-        },
-        `📤 [SCHEDULER] Enqueued ${enqueued}/${syncFiles.length} sync(s) → next in ${item.intervalMinutes}min`
-      );
-      return enqueued > 0;
-    }
-
-    // ── Legacy path (api_connections / OAuth services — Hubspot, etc.) ──
-    const jobId = `incremental-${itemKey}-${Math.floor(Date.now() / 60000)}`;
     await queue.add(
-      `${item.serviceType}-sync-${itemKey}`,
+      `${item.serviceType}-sync-${item.credentialId}`,
       {
-        userId: item.userId, serviceType: item.serviceType,
-        jobType: 'incremental_sync', triggeredAt: new Date().toISOString(),
+        userId: item.userId,
+        credentialId: item.credentialId,
+        serviceType: item.serviceType,
+        jobType: 'incremental_sync',
+        triggeredAt: new Date().toISOString(),
       },
       { jobId, priority: 3, removeOnComplete: true }
     );
 
     const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
-    await workerDb.setNextSyncAt('api_connections', item.userId, nextSyncAt, item.serviceType);
+    await workerDb.setNextSyncAt('user_credentials', item.credentialId, nextSyncAt);
 
-    workerLogger.info({
-      key: itemKey, service: item.serviceType, interval: item.intervalMinutes,
-      nextSync: nextSyncAt.toISOString(),
-    }, `📤 [SCHEDULER] Enqueued (legacy) → next in ${item.intervalMinutes}min`);
-
+    workerLogger.info(
+      {
+        credentialId: item.credentialId, service: item.serviceType,
+        interval: item.intervalMinutes, nextSync: nextSyncAt.toISOString(),
+      },
+      `📤 [SCHEDULER] Enqueued (legacy) → next in ${item.intervalMinutes}min`
+    );
     return true;
   } catch (err: any) {
     if (err.message?.includes('already exists')) {
       const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
-      if (item.source === 'credential') {
-        await workerDb.setNextSyncAt('user_credentials', item.id!, nextSyncAt);
-      } else {
-        await workerDb.setNextSyncAt('api_connections', item.userId, nextSyncAt, item.serviceType);
-      }
+      await workerDb.setNextSyncAt('user_credentials', item.credentialId, nextSyncAt).catch(() => {});
       return false;
     }
-    workerLogger.error({ error: err.message, key: itemKey }, '❌ [SCHEDULER] Enqueue failed');
+    workerLogger.error(
+      { error: err.message, credentialId: item.credentialId },
+      '❌ [SCHEDULER] Legacy credential enqueue failed'
+    );
+    return false;
+  }
+}
+
+async function enqueueDueSync(sync: DueSyncFile): Promise<boolean> {
+  const queueName = SERVICE_QUEUE_MAP[sync.serviceType];
+  if (!queueName) return false;
+
+  const queue = getQueue(queueName);
+  const tickBucket = Math.floor(Date.now() / 60000);
+  const jobId = `incremental-sync-${sync.id}-${tickBucket}`;
+
+  try {
+    await queue.add(
+      `${sync.serviceType}-sync-${sync.id}`,
+      {
+        userId: sync.userId,
+        credentialId: sync.credentialId,
+        syncFileId: sync.id,
+        serviceType: sync.serviceType,
+        jobType: 'incremental_sync',
+        triggeredAt: new Date().toISOString(),
+      },
+      { jobId, priority: 3, removeOnComplete: true }
+    );
+
+    // Bump the per-sync nextSyncAt regardless — even on dedupe collisions we
+    // want the slot reschedules so we don't burn the lock on the same row.
+    const nextSyncAt = computeNextSyncAt(sync.intervalMinutes);
+    await workerDb.setSyncFileNextSyncAt(sync.id, nextSyncAt);
+
+    workerLogger.info(
+      {
+        syncFileId: sync.id, credentialId: sync.credentialId,
+        service: sync.serviceType, interval: sync.intervalMinutes,
+        nextSync: nextSyncAt.toISOString(),
+      },
+      `📤 [SCHEDULER] Enqueued sync → next in ${sync.intervalMinutes}min`
+    );
+    return true;
+  } catch (err: any) {
+    // Dedupe by jobId is fine — another scheduler replica beat us to it.
+    // We still bump nextSyncAt so we don't loop on the same row next tick.
+    if (err.message?.includes('already exists')) {
+      const nextSyncAt = computeNextSyncAt(sync.intervalMinutes);
+      await workerDb.setSyncFileNextSyncAt(sync.id, nextSyncAt).catch(() => {});
+      return false;
+    }
+    workerLogger.error(
+      { error: err.message, syncFileId: sync.id, service: sync.serviceType },
+      '❌ [SCHEDULER] Sync enqueue failed'
+    );
     return false;
   }
 }
 
 // ============================================================================
-// MAIN CYCLE
+// MAIN CYCLE — Camino Z v5.0 (per-sync)
 // ============================================================================
 
 async function runSchedulerCycle(): Promise<{ checked: number; enqueued: number; errors: number }> {
@@ -271,27 +342,40 @@ async function runSchedulerCycle(): Promise<{ checked: number; enqueued: number;
   }
 
   try {
-    const dueItems = await fetchDueCredentials();
-    stats.checked = dueItems.length;
-
-    if (dueItems.length === 0) {
-      workerLogger.debug({}, '😴 [SCHEDULER] No services due');
-      return stats;
-    }
-
-    workerLogger.info({ count: dueItems.length }, '🔄 [SCHEDULER] Services due');
-
-    for (const item of dueItems) {
+    // ── Pass 1: Camino Z (per-sync) ──
+    const dueSyncs = await fetchDueSyncFiles();
+    stats.checked += dueSyncs.length;
+    for (const sync of dueSyncs) {
       try {
-        const success = await enqueueAndScheduleNext(item);
+        const success = await enqueueDueSync(sync);
         if (success) stats.enqueued++;
       } catch (err: any) {
         stats.errors++;
-        workerLogger.error({ error: err.message, id: item.id }, '❌ Enqueue error');
+        workerLogger.error({ error: err.message, syncFileId: sync.id }, '❌ Enqueue error');
       }
     }
 
-    workerLogger.info(stats, '✅ [SCHEDULER] Cycle complete');
+    // ── Pass 2: Legacy per-credential (hubspot today) ──
+    const dueLegacy = await fetchDueLegacyCredentials();
+    stats.checked += dueLegacy.length;
+    for (const item of dueLegacy) {
+      try {
+        const success = await enqueueLegacyCredential(item);
+        if (success) stats.enqueued++;
+      } catch (err: any) {
+        stats.errors++;
+        workerLogger.error(
+          { error: err.message, credentialId: item.credentialId },
+          '❌ Legacy enqueue error'
+        );
+      }
+    }
+
+    if (stats.checked === 0) {
+      workerLogger.debug({}, '😴 [SCHEDULER] Nothing due');
+    } else {
+      workerLogger.info(stats, '✅ [SCHEDULER] Cycle complete');
+    }
   } finally {
     await releaseLock();
   }
@@ -300,42 +384,41 @@ async function runSchedulerCycle(): Promise<{ checked: number; enqueued: number;
 }
 
 // ============================================================================
-// INITIALIZATION (v4.1: workerDb)
+// INITIALIZATION — Camino Z v5.0 (per-sync)
+//
+// On boot, walk every active sync file whose schedule is enabled but has no
+// `nextSyncAt` set yet (newly created or migrated from the legacy credential
+// model) and stamp a first `nextSyncAt` so the cycle picks them up.
+//
+// We spread the first runs over a 5-minute window to avoid stampeding all
+// queues at once when the scheduler restarts.
 // ============================================================================
 
 export async function initializeNextSyncTimestamps(): Promise<number> {
   let initialized = 0;
 
   try {
-    const { rows: creds } = await workerDb.query(
-      `SELECT id, service_type, metadata
-       FROM user_credentials
-       WHERE service_type = ANY($1)
-         AND next_sync_at IS NULL
-         AND metadata IS NOT NULL`,
-      [CREDENTIAL_SERVICE_TYPES]
+    const { rows } = await workerDb.query<{ id: string; metadata: Record<string, any> }>(
+      `SELECT id, metadata
+       FROM project_files
+       WHERE type = 'sync'
+         AND trash_status = 'active'
+         AND COALESCE((metadata->'schedule'->>'enabled')::boolean, false) = true
+         AND (metadata->>'nextSyncAt') IS NULL`
     );
 
-    for (const c of creds) {
-      const meta = c.metadata || {};
-      if (!meta.discovered_at && !meta.last_full_sync) continue;
-
-      // Skip credentials with sync_schedule explicitly disabled
-      if (meta.sync_schedule?.enabled === false) continue;
-
-      const interval = meta.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
+    for (const row of rows) {
       const spreadMs = Math.floor(Math.random() * 5 * 60 * 1000);
       const nextSyncAt = new Date(Date.now() + spreadMs);
-
-      await workerDb.setNextSyncAt('user_credentials', c.id, nextSyncAt);
+      await workerDb.setSyncFileNextSyncAt(row.id, nextSyncAt);
       initialized++;
     }
   } catch (err: any) {
-    workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Failed to init credential timestamps');
+    workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Failed to init sync file timestamps');
   }
 
   if (initialized > 0) {
-    workerLogger.info({ initialized }, '🔧 [SCHEDULER] Initialized next_sync_at for existing credentials');
+    workerLogger.info({ initialized }, '🔧 [SCHEDULER] Initialized nextSyncAt for existing sync files');
   }
 
   return initialized;
@@ -380,7 +463,7 @@ export function startPollingScheduler(cronExpression: string = '*/5 * * * *'): v
   });
 
   schedulerTask = cron.schedule(cronExpression, () => { runSchedulerCycle(); }, { timezone: 'UTC' });
-  workerLogger.info({ cronExpression }, '⏰ Polling Scheduler started (v4.2 — +excel, +azure)');
+  workerLogger.info({ cronExpression }, '⏰ Polling Scheduler started (v5.0 — per-sync Camino Z)');
 }
 
 export function stopPollingScheduler(): void {
@@ -462,6 +545,22 @@ export async function triggerFullSync(userId: string, syncFileId: string): Promi
     },
     { jobId: `full-sync-${syncFileId}-${Date.now()}`, priority: 2 }
   );
+
+  // Camino Z v5.0: if the sync has a schedule, push its nextSyncAt forward by
+  // one interval so the cron tick doesn't fire again right after this manual
+  // run. Manual-only syncs (no schedule) have no nextSyncAt, so this is a noop.
+  const meta = (syncFile.metadata as Record<string, any>) || {};
+  const sched = meta.schedule;
+  if (sched?.enabled && typeof sched.intervalMinutes === 'number' && sched.intervalMinutes >= 1) {
+    const nextSyncAt = new Date(Date.now() + sched.intervalMinutes * 60_000);
+    await workerDb.setSyncFileNextSyncAt(syncFileId, nextSyncAt).catch(err => {
+      workerLogger.warn(
+        { syncFileId, error: err.message },
+        '⚠️ [SCHEDULER] triggerFullSync: failed to bump nextSyncAt'
+      );
+    });
+  }
+
   return job.id || 'unknown';
 }
 

@@ -390,14 +390,31 @@ export class DatasetWriter {
   private userId: string;
   private credentialId: string | null;
   private serviceType: string;
+  // Camino Z (Capa 4): when set, datasets created/updated by this writer are
+  // owned by ONE specific sync file. The lookup key becomes
+  // (user_id, sync_file_id, name) instead of (credential_id, name), so two
+  // syncs of the same credential that happen to share a table name produce
+  // two distinct dataset rows. ON DELETE CASCADE on the FK means deleting
+  // the sync also drops its datasets.
+  //
+  // Left null for legacy callers (initialLoad, hubspot, etc.) which keep the
+  // old credential-scoped lookup. Both paths coexist forever; the lookup
+  // function picks one based on whether syncFileId is set.
+  private syncFileId: string | null;
   private projectId: string | null = null;
   private folderId: string | null = null;
   private datasetCache: Map<string, DatasetMeta> = new Map();
 
-  constructor(userId: string, credentialId: string | null, serviceType: string) {
+  constructor(
+    userId: string,
+    credentialId: string | null,
+    serviceType: string,
+    syncFileId: string | null = null,
+  ) {
     this.userId = userId;
     this.credentialId = credentialId;
     this.serviceType = serviceType;
+    this.syncFileId = syncFileId;
   }
 
   // ============================================================================
@@ -654,19 +671,62 @@ export class DatasetWriter {
 
     const fileType = contentType === 'table' ? 'dataset' : contentType;
 
-    // ── DB lookup ──
+    // ──────────────────────────────────────────────────────────────────
+    // Capa 4 — Per-sync dataset isolation
+    //
+    // Lookup priority:
+    //   1. (user_id, sync_file_id, name)  ← strongest, only if syncFileId set
+    //   2. (user_id, credential_id, name) ← legacy, also doubles as orphan
+    //                                       adoption when syncFileId is set
+    //   3. (user_id, service, project, name) ← OAuth fallback (no credential)
+    //
+    // Why the orphan-adoption fallback: datasets created BEFORE this change
+    // have sync_file_id = NULL. The first sync that runs after the migration
+    // walks step 2, finds the orphan, and stamps sync_file_id on it (so the
+    // next run uses step 1 directly). Zero data loss, zero duplicates, zero
+    // backfill script needed.
+    // ──────────────────────────────────────────────────────────────────
     let existing: any = null;
-    if (this.credentialId) {
+    let needsAdoption = false;
+
+    if (this.syncFileId) {
+      // Step 1: strict per-sync lookup
       const { data } = await supabaseAdmin.from('datasets')
-        .select('id, file_id, project_id, storage_backend')
+        .select('id, file_id, project_id, storage_backend, sync_file_id')
+        .eq('user_id', this.userId)
+        .eq('sync_file_id', this.syncFileId)
+        .eq('name', datasetName)
+        .maybeSingle();
+      existing = data;
+
+      // Step 2 (only if step 1 missed): adopt an orphan from the same
+      // credential that hasn't been claimed by any sync yet.
+      if (!existing && this.credentialId) {
+        const { data: orphan } = await supabaseAdmin.from('datasets')
+          .select('id, file_id, project_id, storage_backend, sync_file_id')
+          .eq('user_id', this.userId)
+          .eq('credential_id', this.credentialId)
+          .eq('name', datasetName)
+          .is('sync_file_id', null)
+          .maybeSingle();
+        if (orphan) {
+          existing = orphan;
+          needsAdoption = true;
+        }
+      }
+    } else if (this.credentialId) {
+      // Legacy DB-service path (no sync file)
+      const { data } = await supabaseAdmin.from('datasets')
+        .select('id, file_id, project_id, storage_backend, sync_file_id')
         .eq('user_id', this.userId)
         .eq('credential_id', this.credentialId)
         .eq('name', datasetName)
         .maybeSingle();
       existing = data;
     } else {
+      // OAuth path (no credential)
       const { data } = await supabaseAdmin.from('datasets')
-        .select('id, file_id, project_id, storage_backend')
+        .select('id, file_id, project_id, storage_backend, sync_file_id')
         .eq('user_id', this.userId)
         .eq('service', this.serviceType)
         .eq('name', datasetName)
@@ -677,8 +737,17 @@ export class DatasetWriter {
 
     if (existing) {
       // Backfill content_type if needed
+      const updates: Record<string, any> = { content_type: contentType };
+      // Adoption: stamp sync_file_id on the orphan so future runs hit step 1
+      if (needsAdoption && this.syncFileId) {
+        updates.sync_file_id = this.syncFileId;
+        workerLogger.info(
+          { datasetName, datasetId: existing.id, syncFileId: this.syncFileId },
+          `🪪 [DatasetWriter] Adopted orphan dataset → ${datasetName}`
+        );
+      }
       await supabaseAdmin.from('datasets')
-        .update({ content_type: contentType })
+        .update(updates)
         .eq('id', existing.id).then(() => {});
       await supabaseAdmin.from('project_files')
         .update({ type: fileType })
@@ -707,6 +776,7 @@ export class DatasetWriter {
         metadata: {
           service: this.serviceType,
           credential_id: this.credentialId,
+          sync_file_id: this.syncFileId,
           auto_created: true,
           content_type: contentType,
           dataset_name: datasetName,
@@ -725,6 +795,7 @@ export class DatasetWriter {
         project_id: this.projectId!,
         file_id: file!.id,
         credential_id: this.credentialId,
+        sync_file_id: this.syncFileId,
         service: this.serviceType,
         name: datasetName,
         display_name: displayName || datasetName,
@@ -750,8 +821,10 @@ export class DatasetWriter {
     };
     this.datasetCache.set(datasetName, meta);
 
-    workerLogger.info({ datasetName, datasetId: meta.id },
-      `🆕 [DatasetWriter] Created: ${datasetName}`);
+    workerLogger.info(
+      { datasetName, datasetId: meta.id, syncFileId: this.syncFileId },
+      `🆕 [DatasetWriter] Created: ${datasetName}`
+    );
 
     return meta;
   }

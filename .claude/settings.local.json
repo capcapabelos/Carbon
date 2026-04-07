@@ -198,12 +198,14 @@
       "Bash(ffmpeg -y -i \"C:/Users/PC/Videos/video 3.mkv\" -vf \"fps=1/2,scale=900:-1\" -q:v 4 \"C:/storelyAI/.tmp/v3frames/f%02d.jpg\")",
       "Bash(ffprobe -v error -show_entries format=duration \"C:/Users/PC/Videos/video 4.mkv\")",
       "Bash(ffmpeg -y -i \"C:/Users/PC/Videos/video 4.mkv\" -vf \"fps=1,scale=900:-1\" -q:v 4 \"C:/storelyAI/.tmp/v4frames/f%02d.jpg\")",
-      "Bash(grep -rn \"LIMIT 50\" c:/storelyAI/lib/workers/polling/*.ts c:/storelyAI/lib/workers/adapters/database/*.ts)"
+      "Bash(grep -rn \"LIMIT 50\" c:/storelyAI/lib/workers/polling/*.ts c:/storelyAI/lib/workers/adapters/database/*.ts)",
+      "Bash(grep -n \"datasets.*sync_file_id\\\\|sync_file_id.*datasets\" /c/storelyAI/supabase/migrations/*.sql)"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail",
       "c:\\storelyAI",
-      "\\tmp"
+      "\\tmp",
+      "c:\\storelyAI\\app\\api\\syncs\\[syncFileId]"
     ]
   }
 }

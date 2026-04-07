@@ -23,7 +23,7 @@
  *   - Configurable defaults via LIMITS (safe but not restrictive)
  *
  * UNCHANGED:
- *   - Polling scheduler integration (scheduleNextSync / next_sync_at)
+ *   - Polling scheduler integration (per-sync nextSyncAt v5.0)
  *   - Adaptive backoff (computeAdaptiveInterval)
  *   - Credential management (workerDb direct pg)
  *   - Polling state management
@@ -55,7 +55,6 @@
 
 import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
-import { scheduleNextSync } from '@/lib/workers/polling/polling-scheduler';
 import { DatasetWriter, ColumnSchema } from '@/lib/workers/polling/dataset-writer';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
@@ -928,7 +927,11 @@ export abstract class BasePollingWorker {
       return;
     }
 
-    const writer = new DatasetWriter(userId, connectionId, this.serviceType);
+    // Capa 4: pass syncFileId so the writer scopes datasets to THIS sync.
+    // Two syncs of the same credential that both pull `users` produce two
+    // distinct datasets (one per sync), and deleting a sync cascades to its
+    // datasets via the FK constraint.
+    const writer = new DatasetWriter(userId, connectionId, this.serviceType, syncFileId);
     if (outputFolder?.projectId) {
       await writer.initDirect(outputFolder.projectId, outputFolder.folderId || null);
     } else {
@@ -1253,9 +1256,22 @@ export abstract class BasePollingWorker {
       last_full_sync: completedAt,
     });
 
-    // Reschedule the credential — when its next_sync_at fires, the scheduler
-    // will fan out one job per active sync file of this credential.
-    await scheduleNextSync('credential', connectionId, currentInterval);
+    // Camino Z v5.0: re-bump THIS sync's nextSyncAt (not the credential's).
+    // Each sync file owns its own cadence, read from metadata.schedule. If the
+    // sync is manual-only (no schedule), nothing to bump — the next run only
+    // happens via "Run now". If the sync has an enabled schedule, push it to
+    // `now + intervalMinutes` so the next cron tick picks it up cleanly without
+    // double-firing right after this run.
+    const sched = (syncMetadata as Record<string, any>)?.schedule;
+    if (sched?.enabled && typeof sched.intervalMinutes === 'number' && sched.intervalMinutes >= 1) {
+      const nextSyncAt = new Date(Date.now() + sched.intervalMinutes * 60_000);
+      await workerDb.setSyncFileNextSyncAt(syncFileId, nextSyncAt).catch(err => {
+        workerLogger.warn(
+          { syncFileId, error: err.message },
+          `⚠️ [${this.serviceType}] failed to bump nextSyncAt after full sync`
+        );
+      });
+    }
 
     workerLogger.info(
       {
@@ -1313,7 +1329,9 @@ export abstract class BasePollingWorker {
       return this.handleFullSync(userId, connectionId, job);
     }
 
-    const writer = new DatasetWriter(userId, connectionId, this.serviceType);
+    // Capa 4: pass syncFileId so incremental updates target THIS sync's datasets,
+    // not whichever dataset another sync of the same credential happens to own.
+    const writer = new DatasetWriter(userId, connectionId, this.serviceType, syncFileId);
     if (outputFolder?.projectId) {
       await writer.initDirect(outputFolder.projectId, outputFolder.folderId || null);
     } else {
@@ -1519,7 +1537,26 @@ export abstract class BasePollingWorker {
       last_incremental_sync: completedAt,
     });
 
-    await scheduleNextSync('credential', connectionId, newInterval);
+    // Camino Z v5.0: re-bump THIS sync's nextSyncAt. Adaptive backoff still
+    // applies — `newInterval` reflects the speedup/backoff streak — but the
+    // bump only happens for syncs with a user-configured schedule. A sync
+    // without a schedule (manual only) was triggered by "Run now" and should
+    // stay invisible to the cron.
+    //
+    // The user-configured intervalMinutes is the FLOOR; adaptive backoff can
+    // only push it longer (less frequent), never shorter. This protects users
+    // who explicitly chose a cadence from being silently sped up.
+    const sched = (syncMetadata as Record<string, any>)?.schedule;
+    if (sched?.enabled && typeof sched.intervalMinutes === 'number' && sched.intervalMinutes >= 1) {
+      const effectiveInterval = Math.max(sched.intervalMinutes, newInterval);
+      const nextSyncAt = new Date(Date.now() + effectiveInterval * 60_000);
+      await workerDb.setSyncFileNextSyncAt(syncFileId, nextSyncAt).catch(err => {
+        workerLogger.warn(
+          { syncFileId, error: err.message },
+          `⚠️ [${this.serviceType}] failed to bump nextSyncAt after incremental sync`
+        );
+      });
+    }
 
     workerLogger.info({
       userId, syncFileId, totalChanges, tablesChecked, tablesSkipped, nextIntervalMin: newInterval,

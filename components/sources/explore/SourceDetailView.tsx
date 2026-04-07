@@ -288,44 +288,42 @@ export default function SourceDetailView({
   }, [integration, syncs, userId, existingSyncFiles]);
 
   // ============================================================================
-  // v6.0: handleSaveSchedule — per-dataset schedule via /api/datasets/schedule
+  // Camino Z: handleSaveSchedule — per-sync schedule via /api/syncs/[id]/schedule
+  //
+  // Each sync file (project_files of type='sync') stores its own schedule in
+  // metadata.schedule + metadata.nextSyncAt. The polling scheduler queries
+  // those jsonb keys directly — there is no credential-level coupling.
+  //
+  // The legacy /api/datasets/schedule endpoint was deprecated and removed:
+  // it keyed off datasetId and silently no-op'd because syncId is a
+  // project_files id, not a datasets id.
   // ============================================================================
 
-  const handleSaveSchedule = useCallback(async (syncId: string, schedule: SyncSchedule) => {
-    let intervalMinutes: number;
-    switch (schedule.unit) {
-      case 'minutes': intervalMinutes = schedule.interval; break;
-      case 'hours': intervalMinutes = schedule.interval * 60; break;
-      case 'days': intervalMinutes = schedule.interval * 1440; break;
-      case 'weeks': intervalMinutes = schedule.interval * 10080; break;
-      case 'months': intervalMinutes = schedule.interval * 43200; break;
-      default: intervalMinutes = 30;
-    }
-
+  const handleSaveSchedule = useCallback(async (syncFileId: string, schedule: SyncSchedule) => {
     try {
-      const resp = await fetch('/api/datasets/schedule', {
+      const resp = await fetch(`/api/syncs/${syncFileId}/schedule`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId,
-          datasetId: syncId,
-          syncSchedule: {
-            enabled: schedule.enabled,
-            interval_minutes: schedule.enabled ? intervalMinutes : 0,
-          },
-        }),
+        body: JSON.stringify({ userId, schedule }),
       });
 
-      if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'Save failed');
+      if (!resp.ok) {
+        throw new Error((await resp.json().catch(() => ({}))).error || 'Save failed');
+      }
 
+      // Optimistic update — refreshSyncFiles below will reconcile from server
       setSyncs(prev => prev.map(s =>
-        s.id === syncId ? { ...s, schedule } : s
+        s.id === syncFileId ? { ...s, schedule } : s
       ));
 
+      // Pull the canonical state from the server so the next render reflects
+      // the persisted nextSyncAt and any future server-side normalization.
+      await refreshSyncFiles();
     } catch (err: any) {
       console.error('[SourceDetail] Failed to save schedule:', err.message);
       throw err;
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
   // ============================================================================
@@ -579,12 +577,28 @@ export default function SourceDetailView({
   // ── Camino Z: derive the EditSyncsTab syncs[] from existingSyncFiles ──
   // Each project_files row of type='sync' becomes one SyncItem. The id is the
   // syncFileId so handleRunSync can target the correct sync via PUT /tables.
+  //
+  // Schedule hydration: read `metadata.schedule` written by /api/syncs/[id]/schedule
+  // and convert it back to the SyncSchedule shape EditSyncsTab expects. Without
+  // this, the schedule form would always start blank even after a successful save.
   useEffect(() => {
     if (existingSyncFiles.length === 0) return;
     const mapped: SyncItem[] = existingSyncFiles.map(sf => {
       const meta = sf.metadata || {};
       const stats = meta.lastSyncStats as Record<string, any> | undefined;
       const hadFailures = stats && (stats.tablesFailed ?? 0) > 0 && (stats.tablesProcessed ?? 0) === 0;
+
+      const persisted = meta.schedule as Record<string, any> | undefined;
+      const schedule: SyncSchedule | null = persisted
+        ? {
+            enabled: !!persisted.enabled,
+            interval: typeof persisted.interval === 'number' ? persisted.interval : 1,
+            unit: (persisted.unit as SyncSchedule['unit']) || 'days',
+            time: typeof persisted.time === 'string' ? persisted.time : undefined,
+            timezone: typeof persisted.timezone === 'string' ? persisted.timezone : undefined,
+          }
+        : null;
+
       return {
         id: sf.id,
         name: sf.name,
@@ -595,6 +609,7 @@ export default function SourceDetailView({
         row_count: stats?.rowsIngested ?? null,
         last_sync_at: meta.lastFullSync ?? meta.lastIncrementalSync ?? null,
         created_at: meta.createdAt ?? sf.created_at ?? null,
+        schedule,
       };
     });
     setSyncs(mapped);
