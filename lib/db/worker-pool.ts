@@ -373,6 +373,14 @@ interface DueSyncFileRow {
  * — important when the scheduler has been down for a while.
  */
 async function getDueSyncFiles(limit: number): Promise<DueSyncFileRow[]> {
+  // NOTE: project_files.source_id is TEXT (it can hold credential ids, api
+  // connection keys, OAuth resource ids, etc.) while user_credentials.id is
+  // UUID. Postgres won't auto-coerce across those types, so the JOIN needs
+  // an explicit cast. We cast TEXT → UUID rather than the other way around
+  // because UUID is the stricter type — if a non-UUID source_id slips in,
+  // the cast errors loudly instead of silently dropping rows. Bad rows are
+  // filtered upstream by `pf.type = 'sync'` so the cast only sees credential
+  // ids in practice.
   const { rows } = await query<DueSyncFileRow>(
     `SELECT pf.id,
             pf.user_id,
@@ -380,7 +388,7 @@ async function getDueSyncFiles(limit: number): Promise<DueSyncFileRow[]> {
             uc.service_type,
             pf.metadata
      FROM project_files pf
-     JOIN user_credentials uc ON uc.id = pf.source_id
+     JOIN user_credentials uc ON uc.id = pf.source_id::uuid
      WHERE pf.type = 'sync'
        AND pf.trash_status = 'active'
        AND COALESCE((pf.metadata->'schedule'->>'enabled')::boolean, false) = true

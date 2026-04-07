@@ -400,45 +400,12 @@ export default function SourceDetailView({
                 type: 'table' as const,
               }));
 
-              // For existing: populate syncs from ACTUAL datasets (schedule is per-dataset)
-              if (isExisting && credentialId) {
-                try {
-                  const dsResp = await fetch(`/api/datasets?userId=${userId}&credentialId=${credentialId}`);
-                  if (dsResp.ok) {
-                    const dsData = await dsResp.json();
-                    const actualDatasets = dsData.datasets || [];
-                    if (actualDatasets.length > 0) {
-                      setSyncs(actualDatasets.map((d: any) => {
-                        const sc = d.sync_schedule;
-                        let schedule: SyncSchedule | undefined;
-                        if (sc?.enabled === true && sc.interval_minutes > 0) {
-                          let unit: SyncSchedule['unit'] = 'minutes';
-                          let interval = sc.interval_minutes;
-                          if (interval >= 43200 && interval % 43200 === 0) { unit = 'months'; interval /= 43200; }
-                          else if (interval >= 10080 && interval % 10080 === 0) { unit = 'weeks'; interval /= 10080; }
-                          else if (interval >= 1440 && interval % 1440 === 0) { unit = 'days'; interval /= 1440; }
-                          else if (interval >= 60 && interval % 60 === 0) { unit = 'hours'; interval /= 60; }
-                          schedule = { enabled: true, interval, unit };
-                        }
-                        return {
-                          id: d.id || d.name,
-                          name: `"public"."${d.name}"`,
-                          path: '',
-                          status: d.status === 'error' ? 'failed' as const
-                            : d.row_count > 0 ? 'succeeded' as const
-                            : 'pending' as const,
-                          ...(schedule ? { schedule } : {}),
-                          row_count: d.row_count ?? null,
-                          last_sync_at: d.last_sync_at ?? null,
-                          created_at: d.created_at ?? null,
-                        };
-                      }));
-                    }
-                  }
-                } catch (err) {
-                  console.warn('[SourceDetail] Failed to fetch datasets for syncs:', err);
-                }
-              }
+              // Camino Z v5.0: `syncs[]` is populated EXCLUSIVELY from
+              // existingSyncFiles (project_files type='sync') by the
+              // dedicated effect below. The legacy "datasets-as-syncs" path
+              // was removed because it leaked dataset ids into the
+              // SyncItem.id slot, breaking the per-sync schedule endpoint
+              // (which expects a sync file id, not a dataset id).
 
               if (data.credential) setCredentialMeta(data.credential);
             }
@@ -467,45 +434,11 @@ export default function SourceDetailView({
         // OAuth services still rely on /api/integrations/sync-config until
         // they're brought into Camino Z in a future iteration.
 
-        // ── For existing OAuth sources: populate syncs from datasets table ──
-        if (isExisting && !isDatabase && OAUTH_SERVICES.has(serviceId)) {
-          try {
-            const dsResp = await fetch(`/api/datasets?userId=${userId}&service=${serviceId}`);
-            if (dsResp.ok) {
-              const dsData = await dsResp.json();
-              const actualDatasets = dsData.datasets || [];
-              if (actualDatasets.length > 0) {
-                setSyncs(actualDatasets.map((d: any) => {
-                  const sc = d.sync_schedule;
-                  let schedule: SyncSchedule | undefined;
-                  if (sc?.enabled === true && sc.interval_minutes > 0) {
-                    let unit: SyncSchedule['unit'] = 'minutes';
-                    let interval = sc.interval_minutes;
-                    if (interval >= 43200 && interval % 43200 === 0) { unit = 'months'; interval /= 43200; }
-                    else if (interval >= 10080 && interval % 10080 === 0) { unit = 'weeks'; interval /= 10080; }
-                    else if (interval >= 1440 && interval % 1440 === 0) { unit = 'days'; interval /= 1440; }
-                    else if (interval >= 60 && interval % 60 === 0) { unit = 'hours'; interval /= 60; }
-                    schedule = { enabled: true, interval, unit };
-                  }
-                  return {
-                    id: d.id,
-                    name: d.display_name || d.name,
-                    path: '',
-                    status: d.status === 'error' ? 'failed' as const
-                      : d.row_count > 0 ? 'succeeded' as const
-                      : 'pending' as const,
-                    ...(schedule ? { schedule } : {}),
-                    row_count: d.row_count ?? null,
-                    last_sync_at: d.last_sync_at ?? null,
-                    created_at: d.created_at ?? null,
-                  };
-                }));
-              }
-            }
-          } catch (err) {
-            console.warn('[SourceDetail] Failed to fetch OAuth datasets for syncs:', err);
-          }
-        }
+        // Camino Z v5.0: OAuth services (Notion, Drive) are deprecated and
+        // do not participate in the sync file model. The legacy "datasets-as-
+        // syncs" hydration was removed; users on those services see an empty
+        // syncs[] in edit-syncs until they're brought into Camino Z (or the
+        // services are fully retired).
       } catch (err: any) {
         console.error('Failed to fetch resources:', err);
       } finally {
