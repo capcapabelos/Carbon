@@ -199,7 +199,17 @@
       "Bash(ffprobe -v error -show_entries format=duration \"C:/Users/PC/Videos/video 4.mkv\")",
       "Bash(ffmpeg -y -i \"C:/Users/PC/Videos/video 4.mkv\" -vf \"fps=1,scale=900:-1\" -q:v 4 \"C:/storelyAI/.tmp/v4frames/f%02d.jpg\")",
       "Bash(grep -rn \"LIMIT 50\" c:/storelyAI/lib/workers/polling/*.ts c:/storelyAI/lib/workers/adapters/database/*.ts)",
-      "Bash(grep -n \"datasets.*sync_file_id\\\\|sync_file_id.*datasets\" /c/storelyAI/supabase/migrations/*.sql)"
+      "Bash(grep -n \"datasets.*sync_file_id\\\\|sync_file_id.*datasets\" /c/storelyAI/supabase/migrations/*.sql)",
+      "Bash(grep -n \"tableConcurrency\\\\|get tableConcurrency\" /c/storelyAI/lib/workers/polling/*.ts)",
+      "Bash(tee /tmp/tsc_output.txt)",
+      "Bash(find node_modules/mysql2 -name \"*.d.ts\" -exec grep -l \"stream\\\\s*\\(\" {} \\\\;)",
+      "Bash(tee /tmp/tsc_capa2.txt)",
+      "Bash(tee /tmp/tsc_oracle.txt)",
+      "Bash(node -e \"const c = require\\('pg-copy-streams'\\); console.log\\(typeof c.from, typeof c.to\\);\")",
+      "Bash(tee /tmp/tsc_capa3.txt)",
+      "Bash(tee /tmp/tsc_pg.txt)",
+      "Bash(tee /tmp/tsc_mssql.txt)",
+      "Bash(tee /tmp/tsc_capa4.txt)"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail",

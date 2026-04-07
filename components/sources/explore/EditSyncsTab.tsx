@@ -12,7 +12,7 @@
 
 'use client';
 
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
@@ -50,6 +50,14 @@ interface EditSyncsTabProps {
   serviceType?: string;
   onRunSync?: (syncIds: string[]) => void;
   onSaveSchedule?: (syncId: string, schedule: SyncSchedule) => void;
+  /**
+   * Camino Z: when the user clicks a sync name in the Overview table, the
+   * parent passes that sync id here so we auto-open the schedule panel for
+   * it. The parent clears the prop via `onFocusConsumed` once we've applied
+   * the focus, so a later tab navigation doesn't re-trigger this.
+   */
+  initialFocusedSyncId?: string | null;
+  onFocusConsumed?: () => void;
 }
 
 type PanelMode = 'overview' | 'selection' | 'schedule';
@@ -104,6 +112,8 @@ export default function EditSyncsTab({
   serviceType,
   onRunSync,
   onSaveSchedule,
+  initialFocusedSyncId,
+  onFocusConsumed,
 }: EditSyncsTabProps) {
   // ── State ──
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -186,6 +196,23 @@ export default function EditSyncsTab({
     }
   }, [hasSelection, syncs]);
 
+  // ── Auto-focus from parent (Overview link) ──
+  //
+  // When the user clicks a sync name in the Overview table, the parent passes
+  // that sync id via `initialFocusedSyncId` and we run handleRowClick on it
+  // immediately. We wait until the requested sync actually exists in `syncs`
+  // (it might not on the very first render if the parent hadn't finished
+  // loading existingSyncFiles yet) and then call onFocusConsumed so the
+  // parent clears its pending state — this makes the focus a one-shot
+  // effect that doesn't re-trigger on later tab navigations.
+  useEffect(() => {
+    if (!initialFocusedSyncId) return;
+    const exists = syncs.some(s => s.id === initialFocusedSyncId);
+    if (!exists) return;
+    handleRowClick(initialFocusedSyncId);
+    onFocusConsumed?.();
+  }, [initialFocusedSyncId, syncs, handleRowClick, onFocusConsumed]);
+
   // ── Toggle all ──
   const handleToggleAll = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
@@ -223,15 +250,33 @@ export default function EditSyncsTab({
     setTimeout(() => setRunningSyncIds(new Set()), 1500);
   }, [syncs, onRunSync]);
 
-  // ── Run single sync (from schedule panel) ──
+  // ── Run only (manual mode — fire without persisting any schedule change) ──
+  //
+  // Used by the standalone Run button that appears alongside Save when the
+  // sync is in "Manual only" mode. It bypasses the schedule persist entirely
+  // and just triggers the sync via the parent's handleRunSync, which owns the
+  // toast / build state / polling loop. The local runningSyncIds set drives
+  // the per-row "running" indicator in the sidebar so the user gets immediate
+  // visual feedback while the parent's polling catches up.
   const handleRunSingle = useCallback((syncId: string) => {
     setRunningSyncIds(new Set([syncId]));
     onRunSync?.([syncId]);
     setTimeout(() => setRunningSyncIds(new Set()), 1500);
   }, [onRunSync]);
 
-  // ── Save schedule ──
-  const handleSaveSchedule = useCallback(async () => {
+  // ── Save schedule (with optional fire-and-forget run) ──
+  //
+  // The `alsoRun` flag controls whether a successful save also triggers an
+  // immediate sync:
+  //   • Schedule mode  → alsoRun=true   (button label: "Save & Run")
+  //   • Manual mode    → alsoRun=false  (separate Run button next to Save)
+  //
+  // Order matters: we await the save first because if persistence fails we
+  // don't want to fire a run with stale config. Once save succeeds, the run
+  // is fire-and-forget — the parent's handleRunSync owns the toast, the
+  // build state, and the polling loop, so we don't await it here (the user
+  // would otherwise see "Saving…" for the entire duration of the sync).
+  const handleSave = useCallback(async (alsoRun: boolean) => {
     if (!focusedSyncId) return;
     setSavingSchedule(true);
 
@@ -249,14 +294,20 @@ export default function EditSyncsTab({
       timezone: scheduleTimezone,
     };
 
+    let savedOk = false;
     try {
       await onSaveSchedule?.(focusedSyncId, schedule);
+      savedOk = true;
       setSavedFeedback(true);
     } catch {
       setSavedFeedback(false);
     }
     setSavingSchedule(false);
-  }, [focusedSyncId, scheduleEnabled, scheduleInterval, scheduleUnit, scheduleTime, scheduleAmPm, scheduleTimezone, onSaveSchedule]);
+
+    if (savedOk && alsoRun) {
+      onRunSync?.([focusedSyncId]);
+    }
+  }, [focusedSyncId, scheduleEnabled, scheduleInterval, scheduleUnit, scheduleTime, scheduleAmPm, scheduleTimezone, onSaveSchedule, onRunSync]);
 
   // ── Drop schedule (immediate save) ──
   const handleDropSchedule = useCallback(async () => {
@@ -535,54 +586,118 @@ export default function EditSyncsTab({
                   </span>
                 </div>
 
+                {/* Commit actions — shape depends on schedule mode:
+                    • Schedule mode  → single atomic "Save & Run" button
+                      (persists metadata.schedule + nextSyncAt AND fires the
+                      sync; the recurring tick takes over from there)
+                    • Manual mode    → two independent buttons:
+                      "Run" (fire the sync without touching schedule config)
+                      and "Save" (persist enabled=false so the cron leaves
+                      this sync alone, with no immediate side effect)
+                    The split exists because in manual mode the two intents
+                    are genuinely orthogonal: a user might just want to fire
+                    a one-off sync without changing config, or just want to
+                    flip the sync from scheduled to manual without firing
+                    anything. Forcing them through a single button would
+                    create the same "engaño" we removed from schedule mode. */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                  <button
-                    onClick={handleSaveSchedule}
-                    disabled={savingSchedule || savedFeedback}
-                    style={{
-                      padding: '6px 16px', borderRadius: 4,
-                      background: savedFeedback ? '#1c6e42' : '#238551',
-                      color: '#fff', border: 'none',
-                      fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
-                      opacity: savingSchedule ? 0.7 : 1,
-                      display: 'inline-flex', alignItems: 'center', gap: 5,
-                      transition: 'background 0.2s',
-                    }}
-                  >
-                    {savingSchedule ? 'Saving…' : savedFeedback ? (
-                      <>
-                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round"><polyline points="3 8 6.5 11.5 13 5" /></svg>
-                        Saved
-                      </>
-                    ) : 'Save'}
-                  </button>
+                  {scheduleEnabled ? (
+                    <button
+                      onClick={() => handleSave(true)}
+                      disabled={savingSchedule || savedFeedback}
+                      title="Save the schedule and trigger an immediate sync"
+                      style={{
+                        padding: '6px 16px', borderRadius: 4,
+                        background: savedFeedback ? '#1c6e42' : '#238551',
+                        color: '#fff', border: 'none',
+                        fontSize: 12, fontWeight: 600,
+                        cursor: savingSchedule || savedFeedback ? 'default' : 'pointer',
+                        fontFamily: 'inherit',
+                        opacity: savingSchedule ? 0.7 : 1,
+                        display: 'inline-flex', alignItems: 'center', gap: 5,
+                        transition: 'background 0.2s',
+                      }}
+                    >
+                      {savingSchedule ? 'Saving…' : savedFeedback ? (
+                        <>
+                          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round"><polyline points="3 8 6.5 11.5 13 5" /></svg>
+                          Saved &amp; Running
+                        </>
+                      ) : (
+                        <>
+                          <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><polygon points="3,1 14,8 3,15" /></svg>
+                          Save &amp; Run
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <>
+                      {/* Run only — fires the sync without persisting any
+                          schedule change. Good for one-off manual runs. */}
+                      <button
+                        onClick={() => handleRunSingle(focusedSync.id)}
+                        disabled={savingSchedule}
+                        title="Run this sync now without changing its config"
+                        className={styles.estRunSingleBtn}
+                        style={{
+                          padding: '6px 14px', borderRadius: 4,
+                          fontSize: 12, fontWeight: 600,
+                          cursor: savingSchedule ? 'default' : 'pointer',
+                          opacity: savingSchedule ? 0.6 : 1,
+                          display: 'inline-flex', alignItems: 'center', gap: 5,
+                        }}
+                      >
+                        <svg width="10" height="10" viewBox="0 0 16 16" fill="#2d72d2">
+                          <polygon points="3,1 14,8 3,15" />
+                        </svg>
+                        Run
+                      </button>
+                      {/* Save only — persists manual mode (enabled=false +
+                          nextSyncAt=null) without firing anything. */}
+                      <button
+                        onClick={() => handleSave(false)}
+                        disabled={savingSchedule || savedFeedback}
+                        title="Save this sync as manual-only (no schedule)"
+                        style={{
+                          padding: '6px 16px', borderRadius: 4,
+                          background: savedFeedback ? '#1c6e42' : '#238551',
+                          color: '#fff', border: 'none',
+                          fontSize: 12, fontWeight: 600,
+                          cursor: savingSchedule || savedFeedback ? 'default' : 'pointer',
+                          fontFamily: 'inherit',
+                          opacity: savingSchedule ? 0.7 : 1,
+                          display: 'inline-flex', alignItems: 'center', gap: 5,
+                          transition: 'background 0.2s',
+                        }}
+                      >
+                        {savingSchedule ? 'Saving…' : savedFeedback ? (
+                          <>
+                            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round"><polyline points="3 8 6.5 11.5 13 5" /></svg>
+                            Saved
+                          </>
+                        ) : 'Save'}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
               {/* Schedule section */}
               <div style={{ padding: '0 24px' }}>
-                {/* Schedule header */}
+                {/* Schedule header
+                    The standalone Run button was removed: Save & Run is now
+                    atomic, so a separate Run is redundant inside the schedule
+                    panel. Bulk Run still lives in the footer (Run all syncs)
+                    and the selection mode panel (Run N syncs). */}
                 <div style={{
-                  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                  display: 'flex', alignItems: 'center', gap: 8,
                   padding: '16px 0', borderBottom: '1px solid var(--ws-border)',
                 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5">
-                      <rect x="3" y="4" width="18" height="18" rx="2" />
-                      <path d="M16 2v4M8 2v4M3 10h18" />
-                    </svg>
-                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>Schedule</span>
-                  </div>
-
-                  <button
-                    onClick={() => handleRunSingle(focusedSync.id)}
-                    className={styles.estRunSingleBtn}
-                  >
-                    <svg width="10" height="10" viewBox="0 0 16 16" fill="#2d72d2">
-                      <polygon points="3,1 14,8 3,15" />
-                    </svg>
-                    Run
-                  </button>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5">
+                    <rect x="3" y="4" width="18" height="18" rx="2" />
+                    <path d="M16 2v4M8 2v4M3 10h18" />
+                  </svg>
+                  <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>Schedule</span>
                 </div>
 
                 {/* Run this import */}

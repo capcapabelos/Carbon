@@ -56,6 +56,7 @@
 import supabaseAdmin from '@/lib/db/client';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
+import { from as copyFrom } from 'pg-copy-streams';
 
 // ============================================================================
 // TYPES
@@ -113,6 +114,24 @@ export interface StorageBackend {
 
   /** Upsert row batches — insert or update on (dataset_id, row_index) conflict. */
   upsertRows(
+    datasetId: string,
+    transactionId: string,
+    batches: AsyncIterable<Record<string, any>[]>,
+    startIndex?: number,
+  ): Promise<{ rowsWritten: number; sizeBytes: number }>;
+
+  /**
+   * Capa 3 — high-throughput upsert via COPY FROM STDIN + temp table.
+   *
+   * Optional: backends without native COPY support (S3, file backends) leave
+   * this undefined and the writer falls back to upsertRows() automatically.
+   *
+   * Used for syncs estimated to ingest >= COPY_THRESHOLD rows. The temp-table
+   * pattern preserves the same UPSERT semantics as upsertRows() (conflict
+   * resolution on dataset_id + row_index) while bypassing the SQL parser
+   * for the bulk write — typically 5-10× faster on million-row tables.
+   */
+  upsertRowsCopy?(
     datasetId: string,
     transactionId: string,
     batches: AsyncIterable<Record<string, any>[]>,
@@ -320,12 +339,202 @@ class PostgresBackend implements StorageBackend {
     const sql = `
       INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)
       VALUES ${placeholders.join(', ')}
-      ON CONFLICT (dataset_id, row_index) 
+      ON CONFLICT (dataset_id, row_index)
       DO UPDATE SET data = EXCLUDED.data, transaction_id = EXCLUDED.transaction_id
     `;
 
     await workerDb.query(sql, [datasetId, transactionId, ...values]);
     return { bytes: totalBytes };
+  }
+
+  // ──────────────────────────────────────────────────────────────────
+  // CAPA 3 — Bulk UPSERT via COPY FROM STDIN + temp table
+  //
+  // ┌─────────────────────────────────────────────────────────────────┐
+  // │ Why this exists                                                 │
+  // ├─────────────────────────────────────────────────────────────────┤
+  // │ Multi-row INSERT VALUES (upsertBatch above) tops out around     │
+  // │ 30-50K rows/sec because Postgres has to parse the VALUES list,  │
+  // │ bind every parameter, and walk the executor for each row.       │
+  // │                                                                 │
+  // │ COPY FROM STDIN bypasses the parser entirely — rows are         │
+  // │ streamed directly into the storage layer. Throughput jumps to   │
+  // │ 150-500K rows/sec depending on row width. For million-row       │
+  // │ syncs that's the difference between 30 seconds and 4 minutes.   │
+  // │                                                                 │
+  // │ The catch: COPY does NOT support ON CONFLICT, so we can't       │
+  // │ upsert directly. The standard workaround is the temp-table      │
+  // │ pattern below — COPY into a temp table that lives only for the  │
+  // │ transaction, then INSERT...SELECT...ON CONFLICT to merge into   │
+  // │ the real dataset_rows. The merge is server-side and parallel.  │
+  // └─────────────────────────────────────────────────────────────────┘
+  //
+  // Lifecycle (per call):
+  //   1. withClient → checkout one pg PoolClient (held for the txn)
+  //   2. BEGIN
+  //   3. CREATE TEMP TABLE _stg_<random> (...) ON COMMIT DROP
+  //   4. COPY _stg FROM STDIN — stream every batch through the pipe
+  //      with proper backpressure (await 'drain' when write returns false)
+  //   5. INSERT INTO dataset_rows SELECT * FROM _stg ON CONFLICT DO UPDATE
+  //   6. COMMIT  → ON COMMIT DROP nukes the temp table
+  //   7. release → connection returns to the pool
+  //
+  // Failure paths:
+  //   - Stream error mid-COPY: destroy stream → ROLLBACK → throw
+  //   - Merge SQL fails: ROLLBACK → throw (caller retries via BullMQ)
+  //   - Empty input (zero batches): COMMIT cleanly with rowsWritten=0;
+  //     the empty INSERT...SELECT is a few ms of harmless overhead.
+  //
+  // COPY text format escaping:
+  //   The COPY text format uses backslash for escapes (\n, \t, \\, etc.).
+  //   JSON.stringify NEVER emits raw control chars in its output —
+  //   newlines/tabs/quotes inside string values get serialized as the
+  //   literal 2-char sequences \n, \t, \". So we only need to double
+  //   the literal backslashes that ARE in the JSON output (typically
+  //   from escaped chars or unicode). One regex pass handles it.
+  //   ──────────────────────────────────────────────────────────────────
+
+  async upsertRowsCopy(
+    datasetId: string,
+    transactionId: string,
+    batches: AsyncIterable<Record<string, any>[]>,
+    startIndex: number = 0,
+  ): Promise<{ rowsWritten: number; sizeBytes: number }> {
+    return workerDb.withClient(async (client) => {
+      let totalRows = 0;
+      let totalBytes = 0;
+      let currentIndex = startIndex;
+
+      // Random suffix so concurrent COPY calls on the same connection
+      // (shouldn't happen — withClient is single-tenant — but defense in
+      // depth) cannot collide on the temp table name.
+      const tempTable = `_stg_dataset_rows_${Math.random().toString(36).substring(2, 10)}`;
+
+      await client.query('BEGIN');
+
+      try {
+        // Temp table mirrors the real dataset_rows column types. We don't
+        // use `LIKE dataset_rows INCLUDING ALL` because that would copy
+        // indexes/constraints (we explicitly do NOT want a unique index
+        // on the staging table — collisions resolve at MERGE time, not
+        // at INSERT time).
+        await client.query(`
+          CREATE TEMP TABLE ${tempTable} (
+            dataset_id     uuid,
+            transaction_id uuid,
+            row_index      bigint,
+            data           jsonb
+          ) ON COMMIT DROP
+        `);
+
+        // Open the COPY pipe. pg-copy-streams' from() returns a Submittable
+        // Writable; client.query() with a Submittable returns it directly
+        // (instead of wrapping in a Promise<QueryResult> like a normal SQL).
+        const copyStream = client.query(
+          copyFrom(
+            `COPY ${tempTable} (dataset_id, transaction_id, row_index, data) ` +
+            `FROM STDIN WITH (FORMAT text)`
+          )
+        );
+
+        try {
+          // Stream the rows. We accumulate bytes and counts as we go so
+          // the consumer (writeDatasetStreaming) gets an accurate stats
+          // payload for transaction commit + dataset row_count update.
+          for await (const batch of batches) {
+            if (batch.length === 0) continue;
+
+            for (const row of batch) {
+              const json = JSON.stringify(row);
+              totalBytes += json.length;
+
+              // Escape backslashes for COPY text format. JSON.stringify
+              // never emits raw newlines/tabs (those become \n, \t as
+              // 2-char escapes inside the JSON string), so backslashes
+              // are the only character we need to double here.
+              const escaped = json.replace(/\\/g, '\\\\');
+
+              const line = `${datasetId}\t${transactionId}\t${currentIndex}\t${escaped}\n`;
+
+              // Backpressure: if write() returns false, the internal
+              // buffer is full and we MUST wait for 'drain' before
+              // pushing more data. Otherwise we OOM the Node process.
+              if (!copyStream.write(line)) {
+                await new Promise<void>((resolve, reject) => {
+                  const onDrain = () => {
+                    copyStream.off('error', onError);
+                    resolve();
+                  };
+                  const onError = (err: Error) => {
+                    copyStream.off('drain', onDrain);
+                    reject(err);
+                  };
+                  copyStream.once('drain', onDrain);
+                  copyStream.once('error', onError);
+                });
+              }
+
+              currentIndex++;
+              totalRows++;
+            }
+          }
+
+          // Signal end-of-stream to the COPY protocol and wait for the
+          // server to acknowledge that all rows landed in the temp table.
+          // 'finish' fires after the COPY protocol completes successfully;
+          // 'error' fires on any wire-protocol or constraint violation.
+          copyStream.end();
+          await new Promise<void>((resolve, reject) => {
+            const onFinish = () => {
+              copyStream.off('error', onError);
+              resolve();
+            };
+            const onError = (err: Error) => {
+              copyStream.off('finish', onFinish);
+              reject(err);
+            };
+            copyStream.once('finish', onFinish);
+            copyStream.once('error', onError);
+          });
+        } catch (streamErr) {
+          // Force-destroy the stream on any error to make sure the
+          // connection isn't stuck in COPY-IN mode. Without this the
+          // pool's release() would return a wedged client to the next
+          // caller.
+          try {
+            if (!copyStream.destroyed) copyStream.destroy();
+          } catch {
+            /* best effort */
+          }
+          throw streamErr;
+        }
+
+        // Merge the staging table into dataset_rows with the same UPSERT
+        // semantics as upsertBatch above. Server-side and parallelizable
+        // by Postgres — typically completes in <1s for million-row merges
+        // on a JSONB table with the (dataset_id, row_index) unique index.
+        await client.query(
+          `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)
+           SELECT dataset_id, transaction_id, row_index, data
+           FROM ${tempTable}
+           ON CONFLICT (dataset_id, row_index)
+           DO UPDATE SET data = EXCLUDED.data, transaction_id = EXCLUDED.transaction_id`
+        );
+
+        await client.query('COMMIT');
+      } catch (err) {
+        // ROLLBACK is best-effort: if it fails (e.g. connection already
+        // dead), the pool will quarantine the client on release.
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          /* best effort */
+        }
+        throw err;
+      }
+
+      return { rowsWritten: totalRows, sizeBytes: totalBytes };
+    });
   }
 }
 
@@ -381,6 +590,24 @@ const BATCH_CONFIG = {
   /** Max parameters per query (Postgres limit is 65535, we stay well under) */
   MAX_PARAMS: 10_000,
 };
+
+/**
+ * Capa 3 — threshold above which writeDatasetStreaming dispatches to the
+ * COPY FROM STDIN path instead of multi-row INSERT VALUES.
+ *
+ * Below ~5K rows the multi-row INSERT path wins because the temp-table /
+ * BEGIN / COMMIT overhead of COPY (~50-100ms baseline) outweighs the
+ * per-row throughput advantage. Above ~50K rows COPY pulls decisively
+ * ahead — more rows we COPY, the bigger the win.
+ *
+ * 50K is the conservative default. Tunable via env var:
+ *   DATASET_COPY_THRESHOLD=10000  → use COPY earlier (smaller syncs)
+ *   DATASET_COPY_THRESHOLD=200000 → use COPY only for very large syncs
+ */
+const COPY_THRESHOLD = parseInt(
+  process.env.DATASET_COPY_THRESHOLD || '50000',
+  10,
+);
 
 // ============================================================================
 // DATASET WRITER v3.0
@@ -518,9 +745,27 @@ export class DatasetWriter {
         }
 
         // ── Write rows via backend ──
+        // Capa 3: dispatch to COPY FROM STDIN when the caller hints that
+        // this is a large sync (estimated_rows >= COPY_THRESHOLD) AND the
+        // backend supports it. The hint comes from the polling worker, which
+        // pulls it from `tableInfo.estimatedRows` during discovery. Without
+        // a hint we stay on the safe INSERT VALUES path — never regress
+        // small-sync latency by paying the COPY setup cost.
         let result: { rowsWritten: number; sizeBytes: number };
 
-        if (mode === 'UPSERT' || mode === 'REPLACE') {
+        const estimatedRows = Number(metadata?.estimated_rows ?? 0);
+        const useCopy =
+          (mode === 'UPSERT' || mode === 'REPLACE') &&
+          estimatedRows >= COPY_THRESHOLD &&
+          typeof backend.upsertRowsCopy === 'function';
+
+        if (useCopy) {
+          workerLogger.debug(
+            { datasetName, estimatedRows, threshold: COPY_THRESHOLD },
+            `📦 [DatasetWriter] Using COPY FROM STDIN (estimated ${estimatedRows.toLocaleString()} rows)`
+          );
+          result = await backend.upsertRowsCopy!(dataset.id, txnId, batches, startIndex);
+        } else if (mode === 'UPSERT' || mode === 'REPLACE') {
           result = await backend.upsertRows(dataset.id, txnId, batches, startIndex);
         } else {
           result = await backend.writeRows(dataset.id, txnId, batches, startIndex);

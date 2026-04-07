@@ -455,7 +455,20 @@ export async function scheduleNextSync(
 
 let schedulerTask: ReturnType<typeof cron.schedule> | null = null;
 
-export function startPollingScheduler(cronExpression: string = '*/5 * * * *'): void {
+// v5.0: tick rate dropped from `*/5 * * * *` to `* * * * *` (every minute).
+//
+// Rationale: per-sync schedules can be as fine as 1 minute. With a 5-minute
+// tick rate, a "every 1 minute" sync would only fire once per cron tick (so
+// effectively every 5 minutes). The user-visible interval has to be ≥ tick
+// rate to be honored, and 1 min is the smallest meaningful sync cadence.
+//
+// Cost: a per-minute tick on the scheduler is ~1ms (one indexed jsonb query
+// against `getDueSyncFiles`) plus a distributed Redis lock acquire. Negligible
+// vs the actual sync work.
+//
+// If you ever need to slow it back down (massive fleet, dedicated lockstep
+// scheduler, etc.) the tick rate is just an arg to startPollingScheduler.
+export function startPollingScheduler(cronExpression: string = '* * * * *'): void {
   if (schedulerTask) { workerLogger.warn({}, 'Scheduler already running'); return; }
 
   initializeNextSyncTimestamps().catch(err => {
@@ -463,7 +476,7 @@ export function startPollingScheduler(cronExpression: string = '*/5 * * * *'): v
   });
 
   schedulerTask = cron.schedule(cronExpression, () => { runSchedulerCycle(); }, { timezone: 'UTC' });
-  workerLogger.info({ cronExpression }, '⏰ Polling Scheduler started (v5.0 — per-sync Camino Z)');
+  workerLogger.info({ cronExpression }, '⏰ Polling Scheduler started (v5.0 — per-sync Camino Z, 1-min tick)');
 }
 
 export function stopPollingScheduler(): void {

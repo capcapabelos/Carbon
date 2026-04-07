@@ -44,7 +44,7 @@
  * @module lib/db/worker-pool
  */
 
-import { Pool, PoolConfig, QueryResult } from 'pg';
+import { Pool, PoolClient, PoolConfig, QueryResult } from 'pg';
 import { logger } from '@/lib/logger';
 
 // ============================================================================
@@ -205,6 +205,44 @@ async function queryWithTimeout<T extends Record<string, any> = any>(
     const result = await client.query<T>(text, params);
     await client.query(`RESET statement_timeout`);
     return result;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Run an arbitrary function with a checked-out pg client.
+ *
+ * Use this when you need access to the raw pg `PoolClient` for:
+ *   • Multi-statement transactions (BEGIN / COMMIT / ROLLBACK on a single conn)
+ *   • COPY FROM STDIN / COPY TO STDOUT via pg-copy-streams (the Submittable
+ *     query interface needs a real client, not a pool)
+ *   • LISTEN/NOTIFY (the listener must hold the connection)
+ *   • Temporary tables that should outlive a single query but die with the txn
+ *
+ * The client is ALWAYS released back to the pool — even if `fn` throws —
+ * so callers cannot accidentally leak connections. The pool detects bad
+ * client state and quarantines the connection on release if needed.
+ *
+ * Example:
+ *   const result = await workerDb.withClient(async (client) => {
+ *     await client.query('BEGIN');
+ *     try {
+ *       const stream = client.query(copyFrom('COPY t FROM STDIN'));
+ *       // ... stream rows
+ *       await client.query('COMMIT');
+ *       return { rows: ... };
+ *     } catch (err) {
+ *       await client.query('ROLLBACK').catch(() => {});
+ *       throw err;
+ *     }
+ *   });
+ */
+async function withClient<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const p = getPool();
+  const client = await p.connect();
+  try {
+    return await fn(client);
   } finally {
     client.release();
   }
@@ -659,6 +697,7 @@ export const workerDb = {
   query,
   queryWithTimeout,
   readQuery,
+  withClient,
 
   // Credentials
   getCredential,

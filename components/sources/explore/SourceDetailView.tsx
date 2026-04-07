@@ -107,6 +107,17 @@ export default function SourceDetailView({
   const [build, setBuild] = useState<BuildInfo | null>(null);
   const connectionInitiated = useRef(false);
 
+  // Camino Z: when the user clicks a sync name in the Overview table, we
+  // jump to Edit syncs and ask EditSyncsTab to auto-focus that specific sync.
+  // The state is one-shot — EditSyncsTab clears it via onFocusConsumed once
+  // the focus is applied so a later tab navigation doesn't re-trigger it.
+  const [pendingFocusSyncId, setPendingFocusSyncId] = useState<string | null>(null);
+
+  const handleFocusSyncFromOverview = useCallback((syncId: string) => {
+    setPendingFocusSyncId(syncId);
+    setActiveTab('edit-syncs');
+  }, []);
+
   // credentialId — from existing prop or from POST /connect
   const credentialIdRef = useRef<string | null>(existingCredentialId || null);
 
@@ -956,10 +967,15 @@ export default function SourceDetailView({
                         borderBottom: '1px solid var(--ws-border)',
                         gap: 12,
                       }}>
-                        {/* Name */}
-                        <span className={styles.sdvSyncName}>
+                        {/* Name — clickable, jumps to Edit syncs focused on this sync */}
+                        <button
+                          type="button"
+                          className={styles.sdvSyncName}
+                          onClick={() => handleFocusSyncFromOverview(sync.id)}
+                          title={`Configure ${sync.name}`}
+                        >
                           Sync for {truncateSyncName(sync.name)}
-                        </span>
+                        </button>
 
                         {/* Dataset */}
                         <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', color: 'var(--ws-text)' }}>
@@ -1224,6 +1240,8 @@ export default function SourceDetailView({
             serviceType={integration.id}
             onRunSync={handleRunSync}
             onSaveSchedule={handleSaveSchedule}
+            initialFocusedSyncId={pendingFocusSyncId}
+            onFocusConsumed={() => setPendingFocusSyncId(null)}
           />
         )}
 

@@ -190,6 +190,32 @@ export interface FetchResult {
   hasMore: boolean;
 }
 
+/**
+ * Capa 2 (streaming) — single batch yielded by `BaseDatabaseAdapter.streamRows()`.
+ *
+ * Each batch carries the cursor (`lastValue`) AFTER consuming its rows, so the
+ * consumer can checkpoint immediately after the yield without further coordination
+ * with the adapter.
+ */
+export interface RowBatch {
+  rows: Record<string, any>[];
+  lastValue: string | number | null;
+}
+
+export interface StreamRowsConfig {
+  tableName: string;
+  schema?: string;
+  strategy: PollingStrategy;
+  timestampColumn?: string;
+  sequenceColumn?: string;
+  lastValue?: string | number | null;
+  /** Hard cap on total rows yielded across the entire stream. */
+  maxRows: number;
+  /** Target rows per yielded batch (last batch may be smaller). */
+  batchSize: number;
+  customQuery?: string;
+}
+
 export interface ConnectionCredentials {
   [key: string]: any;
 }
@@ -374,6 +400,71 @@ export abstract class BaseDatabaseAdapter {
   abstract getRowId(row: Record<string, any>, tableName: string): string;
 
   /**
+   * Capa 2 — streams rows from a table in batches via an async generator.
+   * RAM only holds one batch at a time.
+   *
+   * ─────────────────────────────────────────────────────────────────
+   * Default implementation (this method)
+   * ─────────────────────────────────────────────────────────────────
+   * Loops over `fetchRows()` to preserve the existing per-batch round-trip
+   * pattern. Adapters that have NOT been migrated to native streaming get
+   * this for free — no behavior change.
+   *
+   * ─────────────────────────────────────────────────────────────────
+   * Native streaming overrides
+   * ─────────────────────────────────────────────────────────────────
+   * Adapters with a true streaming API (mysql2's `query().stream()`,
+   * postgres's `DECLARE CURSOR` / `pg-cursor`, oracle's `queryStream`)
+   * SHOULD override this method. The win is eliminating the per-batch
+   * query setup cost on large tables — typically ~2× throughput on
+   * single-table syncs of 1M+ rows, with constant RAM regardless of the
+   * total row count (the wire protocol streams rows in, the consumer
+   * applies backpressure when it falls behind).
+   *
+   * ─────────────────────────────────────────────────────────────────
+   * Contract
+   * ─────────────────────────────────────────────────────────────────
+   *   • Yields batches of `config.batchSize` rows (last batch may be smaller).
+   *   • Each batch carries the cursor (`lastValue`) AFTER its rows, so the
+   *     consumer can checkpoint right after the yield without further
+   *     coordination.
+   *   • Stops naturally when the source has no more rows OR when the
+   *     cumulative row count would exceed `config.maxRows`.
+   *   • MUST honor `config.lastValue` as a starting cursor when provided.
+   *   • MUST be safe to break out of early — overriding implementations
+   *     should release any held resources (connections, cursors) in a
+   *     `finally` block.
+   */
+  async *streamRows(config: StreamRowsConfig): AsyncIterable<RowBatch> {
+    let currentLastValue = config.lastValue ?? null;
+    let remaining = config.maxRows;
+
+    while (remaining > 0) {
+      const fetchLimit = Math.min(config.batchSize, remaining);
+
+      const result = await this.fetchRows({
+        tableName: config.tableName,
+        schema: config.schema,
+        strategy: config.strategy,
+        timestampColumn: config.timestampColumn,
+        sequenceColumn: config.sequenceColumn,
+        lastValue: currentLastValue,
+        limit: fetchLimit,
+        customQuery: config.customQuery,
+      });
+
+      if (result.rows.length === 0) break;
+
+      yield { rows: result.rows, lastValue: result.lastValue };
+
+      remaining -= result.rows.length;
+      currentLastValue = result.lastValue;
+
+      if (!result.hasMore || result.rows.length < fetchLimit) break;
+    }
+  }
+
+  /**
    * Resolves the streaming strategy for a single table based on its schema.
    * Use this in handleFullSync (and any caller of createStreamingFetcher)
    * to pick a stable cursor column. Returning 'full_scan' as a fallback
@@ -509,41 +600,44 @@ function createStreamingFetcher(
   const checkpointEvery = Math.max(1, config.checkpointEvery ?? 5);
 
   async function* generate(): AsyncIterable<Record<string, any>[]> {
-    let currentLastValue = config.lastValue ?? null;
-    let remaining = config.maxRows;
+    // Capa 2 — delegate batch production to the adapter's streamRows().
+    //
+    //   • Adapters with native streaming (mysql with mysql2 .stream(), etc.)
+    //     issue ONE single query and pull rows from the wire incrementally.
+    //   • Adapters using the default impl loop fetchRows() N times.
+    //
+    // Either way the consumer-facing iteration is identical: schema inference,
+    // stats tracking, and checkpoint hooks happen here in the fetcher.
+    let totalRowsObserved = 0;
 
-    while (remaining > 0) {
-      const fetchLimit = Math.min(config.batchSize, remaining);
+    for await (const batch of adapter.streamRows({
+      tableName: config.tableName,
+      schema: config.schema,
+      strategy: config.strategy,
+      timestampColumn: config.timestampColumn,
+      sequenceColumn: config.sequenceColumn,
+      lastValue: config.lastValue ?? null,
+      maxRows: config.maxRows,
+      batchSize: config.batchSize,
+      customQuery: config.customQuery,
+    })) {
+      if (batch.rows.length === 0) continue;
 
-      const result = await adapter.fetchRows({
-        tableName: config.tableName,
-        schema: config.schema,
-        strategy: config.strategy,
-        timestampColumn: config.timestampColumn,
-        sequenceColumn: config.sequenceColumn,
-        lastValue: currentLastValue,
-        limit: fetchLimit,
-        customQuery: config.customQuery,
-      });
-
-      if (result.rows.length === 0) break;
-
-      // Infer schema from first batch if not already set
-      if (!inferredSchema && result.rows.length > 0) {
-        inferredSchema = Object.entries(result.rows[0]).map(([key, val]) => ({
+      // Schema inference from first non-empty batch
+      if (!inferredSchema) {
+        inferredSchema = Object.entries(batch.rows[0]).map(([key, val]) => ({
           name: key,
           type: inferType(val),
           nullable: true,
         }));
       }
 
-      stats.totalRows += result.rows.length;
-      stats.lastValue = result.lastValue;
+      stats.totalRows += batch.rows.length;
+      stats.lastValue = batch.lastValue;
       stats.batchCount++;
-      remaining -= result.rows.length;
-      currentLastValue = result.lastValue;
+      totalRowsObserved += batch.rows.length;
 
-      yield result.rows;
+      yield batch.rows;
 
       // Sub-fase B: fire the checkpoint hook every N batches AFTER the
       // consumer has finished writing this batch (the yield returned).
@@ -562,7 +656,10 @@ function createStreamingFetcher(
         }
       }
 
-      if (!result.hasMore || result.rows.length < fetchLimit) break;
+      // Hard stop if the adapter overshoots the maxRows budget — the
+      // contract says streamRows MUST honor it, but we double-check at
+      // the consumer side as well so a buggy adapter can't bust the cap.
+      if (totalRowsObserved >= config.maxRows) break;
     }
 
     // Sub-fase B: fire one final checkpoint with the FINAL state on
@@ -1148,6 +1245,11 @@ export abstract class BasePollingWorker {
             // paralelas saturaba el pool del adapter sin beneficio real
             // (el valor solo se persiste como metadata informativa).
             total_rows: tableInfo.estimatedRows,
+            // Capa 4 — hint para que DatasetWriter active el path COPY FROM
+            // STDIN cuando el sync supera DATASET_COPY_THRESHOLD (default 50K).
+            // full_sync ingesta el snapshot completo de la tabla → el valor
+            // estimado del discovery es directamente el dial correcto.
+            estimated_rows: tableInfo.estimatedRows,
             recent_rows_ingested: fetcher.stats.totalRows,
             freshness_window_days: freshnessWindowDays,
             resumed_from_checkpoint: resumedFromCheckpoint,
@@ -1447,6 +1549,12 @@ export abstract class BasePollingWorker {
           },
         });
 
+        // Capa 4: NO `estimated_rows` hint here on purpose. incremental_sync
+        // writes the DELTA since lastSync, not the whole table — typically
+        // tens to thousands of rows, well below DATASET_COPY_THRESHOLD.
+        // Forcing the COPY path on a 100-row delta would pay the BEGIN +
+        // CREATE TEMP TABLE + COMMIT setup cost (~50-100ms) for nothing.
+        // Stay on the multi-row INSERT VALUES path.
         await writer.writeDatasetStreaming(
           tableMeta.name,
           schema,
@@ -1653,21 +1761,32 @@ export abstract class BasePollingWorker {
       }
 
       // Write using the buffered iterable (includes the first batch)
+      // Capa 4: estimated_rows hint → activates COPY path when initial_load
+      // ingesta tablas grandes (>= 50K filas, default). Si el cache de
+      // discovery no tiene la fila (tableMetaEntry undefined), `?? 0`
+      // mantiene el path INSERT VALUES de forma segura.
       await writer.writeDatasetStreaming(
         tableName,
         schema,
         withProgress(buffered.iterate(), job),
         'REPLACE',
-        { job_type: 'initial_load' }
+        {
+          job_type: 'initial_load',
+          estimated_rows: tableMetaEntry?.rows ?? 0,
+        }
       );
     } else {
       // Schema already known — stream directly
+      // Capa 4: same COPY hint as the schemaless branch above.
       await writer.writeDatasetStreaming(
         tableName,
         schema,
         withProgress(fetcher.batches, job),
         'REPLACE',
-        { job_type: 'initial_load' }
+        {
+          job_type: 'initial_load',
+          estimated_rows: tableMetaEntry?.rows ?? 0,
+        }
       );
     }
 
@@ -1746,6 +1865,10 @@ export abstract class BasePollingWorker {
         `⚠️ [${this.serviceType}] Sync has no outputFolder — incremental_poll won't persist data.`);
     }
 
+    // Capa 4: NO `estimated_rows` hint — incremental_poll writes the delta
+    // since the previous poll, typically <1K rows. Same rationale as
+    // incremental_sync: COPY setup cost outweighs the per-row throughput
+    // win on small deltas. Multi-row INSERT VALUES is the right tool here.
     await writer.writeDatasetStreaming(
       tableName,
       schema,
