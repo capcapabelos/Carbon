@@ -15,6 +15,7 @@ import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import SyncPanel from './SyncPanel';
+const PREVIEW_PAGE_SIZE = 100;
 
 // ============================================================================
 // TYPES (exported for reuse)
@@ -70,6 +71,11 @@ export default function ExploreSource({
   const [previewData, setPreviewData] = useState<{ columns: { name: string; type: string }[]; rows: Record<string, any>[]; totalRows: number } | null>(null);
   const [contentPreview, setContentPreview] = useState<{ title: string; content: string; metadata: Record<string, any> } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewPage, setPreviewPage] = useState(0);
+  // Cursor history for cursor-paginated services (DynamoDB, etc.).
+  // cursors[i] = the opaque cursor needed to fetch page i. cursors[0] is
+  // always null (first page). For offset-based services we never write here.
+  const [previewCursors, setPreviewCursors] = useState<(string | null)[]>([null]);
   const [collapsedSchemas, setCollapsedSchemas] = useState<Set<string>>(new Set());
   const [existingDatasets, setExistingDatasets] = useState<Set<string>>(new Set());
 
@@ -155,15 +161,12 @@ export default function ExploreSource({
   // Preview resource data — queries the LIVE remote source (Foundry behavior)
   const OAUTH_PREVIEW_SERVICES = useMemo(() => new Set<string>([]), []);
 
-  const handlePreviewResource = useCallback(async (resource: SourceResource) => {
-    setPreviewResource(resource);
-    setPreviewData(null);
-    setContentPreview(null);
+  const fetchPreviewPage = useCallback(async (resource: SourceResource, page: number, cursor: string | null = null) => {
     if (!userId) return;
-
     setPreviewLoading(true);
     try {
       const isOAuth = OAUTH_PREVIEW_SERVICES.has(serviceId);
+      const offset = page * PREVIEW_PAGE_SIZE;
 
       // Build preview URL based on service type
       let previewUrl: string;
@@ -171,10 +174,12 @@ export default function ExploreSource({
         // OAuth services: pass resourceId (page ID, file ID, etc.) — no credentialId needed
         previewUrl = `/api/integrations/${serviceId}/preview?userId=${userId}&resourceId=${encodeURIComponent(resource.id)}&table=${encodeURIComponent(resource.name)}&resourceType=${encodeURIComponent(resource.type)}`;
       } else {
-        // Database services: pass credentialId + table + schema
+        // Database services: pass credentialId + table + schema. Cursor takes
+        // priority over offset (DynamoDB and other cursor-paginated services).
         if (!credentialId) return;
         const schema = resource.path.includes('.') ? resource.path.split('.')[0] : 'public';
-        previewUrl = `/api/integrations/${serviceId}/preview?userId=${userId}&credentialId=${credentialId}&table=${encodeURIComponent(resource.name)}&schema=${encodeURIComponent(schema)}&limit=100`;
+        const pageParam = cursor ? `&cursor=${encodeURIComponent(cursor)}` : `&offset=${offset}`;
+        previewUrl = `/api/integrations/${serviceId}/preview?userId=${userId}&credentialId=${credentialId}&table=${encodeURIComponent(resource.name)}&schema=${encodeURIComponent(schema)}&limit=${PREVIEW_PAGE_SIZE}${pageParam}`;
       }
 
       const previewResp = await fetch(previewUrl);
@@ -199,6 +204,16 @@ export default function ExploreSource({
             rows: data.rows || [],
             totalRows: data.totalRows || data.rows?.length || 0,
           });
+          // Remember the cursor for the next page so forward nav works on
+          // cursor-paginated services (DynamoDB, etc.).
+          if (data.nextCursor) {
+            setPreviewCursors(prev => {
+              if (prev[page + 1] === data.nextCursor) return prev;
+              const next = prev.slice(0, page + 1);
+              next.push(data.nextCursor);
+              return next;
+            });
+          }
           return;
         }
       }
@@ -231,6 +246,35 @@ export default function ExploreSource({
       setPreviewLoading(false);
     }
   }, [credentialId, userId, serviceId, OAUTH_PREVIEW_SERVICES]);
+
+  const handlePreviewResource = useCallback((resource: SourceResource) => {
+    setPreviewResource(resource);
+    setPreviewData(null);
+    setContentPreview(null);
+    setPreviewPage(0);
+    setPreviewCursors([null]);
+    fetchPreviewPage(resource, 0, null);
+  }, [fetchPreviewPage]);
+
+  const handlePrevPreviewPage = useCallback(() => {
+    if (!previewResource || previewPage === 0) return;
+    const next = previewPage - 1;
+    setPreviewPage(next);
+    fetchPreviewPage(previewResource, next, previewCursors[next] ?? null);
+  }, [previewResource, previewPage, previewCursors, fetchPreviewPage]);
+
+  const handleNextPreviewPage = useCallback(() => {
+    if (!previewResource || !previewData) return;
+    const next = previewPage + 1;
+    // For cursor-based services we advance only if the previous response
+    // gave us a nextCursor (already stored at previewCursors[next]).
+    // For offset-based services, gate on totalRows.
+    const hasCursorNext = previewCursors[next] !== undefined && previewCursors[next] !== null;
+    const hasOffsetNext = next * PREVIEW_PAGE_SIZE < previewData.totalRows;
+    if (!hasCursorNext && !hasOffsetNext) return;
+    setPreviewPage(next);
+    fetchPreviewPage(previewResource, next, previewCursors[next] ?? null);
+  }, [previewResource, previewPage, previewData, previewCursors, fetchPreviewPage]);
 
   // ============================================================================
   // RENDER
@@ -523,6 +567,49 @@ export default function ExploreSource({
                       : contentPreview?.title || previewResource.name
                     }
                   </span>
+                  {previewData && previewData.columns.length > 0 && (() => {
+                    const totalPages = Math.max(1, Math.ceil(previewData.totalRows / PREVIEW_PAGE_SIZE));
+                    const isFirst = previewPage === 0;
+                    const hasNext =
+                      !!previewCursors[previewPage + 1] ||
+                      (previewPage + 1) * PREVIEW_PAGE_SIZE < previewData.totalRows;
+                    const navBtn: React.CSSProperties = {
+                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                      width: 22, height: 22, padding: 0, borderRadius: 3,
+                      border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
+                      color: 'var(--ws-text-secondary)', cursor: 'pointer', fontFamily: 'inherit',
+                    };
+                    const navBtnDisabled: React.CSSProperties = {
+                      ...navBtn, color: 'var(--ws-text-quaternary)', cursor: 'not-allowed',
+                    };
+                    return (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 4, fontSize: 12, color: 'var(--ws-text-tertiary)' }}>
+                        <span>
+                          Showing {(previewPage * PREVIEW_PAGE_SIZE + 1).toLocaleString()}–
+                          {(previewPage * PREVIEW_PAGE_SIZE + previewData.rows.length).toLocaleString()} of{' '}
+                          {previewData.totalRows.toLocaleString()} rows
+                        </span>
+                        <span style={{ color: 'var(--ws-text-quaternary)' }}>·</span>
+                        <span>Page <strong style={{ color: 'var(--ws-text-secondary)' }}>{previewPage + 1}</strong> of <strong style={{ color: 'var(--ws-text-secondary)' }}>{totalPages.toLocaleString()}</strong></span>
+                        <button
+                          onClick={handlePrevPreviewPage}
+                          disabled={isFirst || previewLoading}
+                          aria-label="Previous page"
+                          style={isFirst || previewLoading ? navBtnDisabled : navBtn}
+                        >
+                          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+                        </button>
+                        <button
+                          onClick={handleNextPreviewPage}
+                          disabled={!hasNext || previewLoading}
+                          aria-label="Next page"
+                          style={!hasNext || previewLoading ? navBtnDisabled : navBtn}
+                        >
+                          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 4l4 4-4 4" /></svg>
+                        </button>
+                      </span>
+                    );
+                  })()}
                 </div>
                 <button onClick={() => toggleAddToSync(previewResource)} style={{
                   display: 'inline-flex', alignItems: 'center', gap: 6,
@@ -534,11 +621,12 @@ export default function ExploreSource({
                 </button>
               </div>
 
-              <div style={{ flex: 1, overflow: 'auto', background: 'var(--ws-bg-elevated)' }}>
-                {previewLoading ? (
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', background: 'var(--ws-bg-elevated)' }}>
+                {previewLoading && !previewData ? (
                   <div style={{ padding: 40, textAlign: 'center', color: 'var(--ws-text-tertiary)', fontSize: 13 }}>Loading preview…</div>
                 ) : previewData && previewData.columns.length > 0 ? (
-                  <div style={{ overflow: 'auto', height: '100%' }}>
+                  <>
+                  <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: previewData.columns.length * 160 }}>
                       <thead>
                         <tr>
@@ -554,7 +642,7 @@ export default function ExploreSource({
                       <tbody>
                         {previewData.rows.map((row, i) => (
                           <tr key={i} style={{ borderBottom: '1px solid var(--ws-border)' }}>
-                            <td style={{ padding: '6px 12px', color: 'var(--ws-text-tertiary)', textAlign: 'center', fontSize: 11 }}>{i + 1}</td>
+                            <td style={{ padding: '6px 12px', color: 'var(--ws-text-tertiary)', textAlign: 'center', fontSize: 11 }}>{previewPage * PREVIEW_PAGE_SIZE + i + 1}</td>
                             {previewData.columns.map(col => (
                               <td key={col.name} style={{ padding: '6px 12px', color: 'var(--ws-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 300 }}>
                                 {row[col.name] != null ? String(row[col.name]) : ''}
@@ -564,10 +652,8 @@ export default function ExploreSource({
                         ))}
                       </tbody>
                     </table>
-                    <div style={{ padding: '8px 16px', fontSize: 12, color: 'var(--ws-text-tertiary)', borderTop: '1px solid var(--ws-border)' }}>
-                      Showing {previewData.rows.length} of {previewData.totalRows} rows
-                    </div>
                   </div>
+                  </>
                 ) : contentPreview ? (
                   /* ── Content-based preview (Notion pages, Box files, etc.) ── */
                   <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>

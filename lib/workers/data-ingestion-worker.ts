@@ -2,19 +2,18 @@
  * Data Ingestion Worker (The Sensorium v3.1)
  * * FILOSOFÍA: "Everything is Signal, Nothing is Noise"
  * * Recibe data de CUALQUIER fuente:
- * - Webhooks: Shopify, Outlook
- * - Polling: Oracle, MySQL, PostgreSQL, Supabase
+ * - Webhooks: Outlook (v6.0: Shopify removed)
+ * - Polling: Oracle, MySQL, PostgreSQL, SQL Server, DynamoDB, ...
  * - Manual: Imports, APIs externas
  * * Proceso DINÁMICO según la fuente:
- * * DB SOURCES (oracle_, mysql_, postgresql_, supabase_):
+ * * DB SOURCES (oracle_, mysql_, postgresql_, sqlserver_, ...):
  * → FAST PATH: No Gemini. El worker de polling ya genera markdown rico.
  * Se guarda directo con categoría y richness inferidos del metadata.
  * Ahorro: 0 llamadas LLM, ~50ms vs ~2s.
  * * COMMUNICATION SOURCES (outlook_, discord_):
  * → FULL PATH: Spam check + Entity extraction con Gemini.
  * Estos sí necesitan NLP para extraer valor del texto libre.
- * * STRUCTURED SOURCES (shopify_, calendar_):
- * → LIGHT PATH: Sin spam check (ya filtrado), entity extraction rápida.
+ * * (v6.0: STRUCTURED SOURCES — shopify_/calendar_ — removed from sources stack)
  */
 
 import { Worker, Job } from 'bullmq';
@@ -82,14 +81,13 @@ interface SpamCheckResult {
 
 /** DB sources: ya vienen como markdown rico. NO necesitan Gemini. */
 const DB_SOURCE_PREFIXES = [
-  'oracle_', 'mysql_', 'postgresql_', 'supabase_', 'sqlserver_',
+  'oracle_', 'mysql_', 'postgresql_', 'sqlserver_',
   'mongodb_', 'dynamodb_', 'redis_',
 ];
 
-/** Structured sources: ya vienen parseados. No spam check, extraction ligera. */
-const STRUCTURED_SOURCE_PREFIXES = [
-  'shopify_', 'calendar_',
-];
+/** Structured sources: ya vienen parseados. No spam check, extraction ligera.
+ *  (v6.0: shopify_/calendar_ removed — no longer in sources stack) */
+const STRUCTURED_SOURCE_PREFIXES: string[] = [];
 
 /** Communication sources: texto libre. Full pipeline. */
 const COMMUNICATION_SOURCE_PREFIXES = [

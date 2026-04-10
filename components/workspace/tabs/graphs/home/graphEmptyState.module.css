@@ -1,0 +1,267 @@
+/* ═══════════════════════════════════════════════════════════════════
+   GraphEmptyState — CSS module
+   Clean blank-canvas state shown when a graph is opened. Mirrors the
+   workspace theme (CSS vars), brand-blue accent for the graph mark.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--ws-bg, #0c0c0e);
+  color: var(--ws-text, #e6e6e8);
+  overflow: hidden;
+}
+
+/* ── Top nav ── */
+
+.topNav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--ws-border-subtle, rgba(255, 255, 255, 0.06));
+  background: var(--ws-bg-subtle, rgba(255, 255, 255, 0.02));
+  flex-shrink: 0;
+}
+
+.backBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: transparent;
+  color: var(--ws-text-secondary, #c8c8cd);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.backBtn:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  color: var(--ws-text, #e6e6e8);
+  border-color: var(--ws-border-strong, rgba(255, 255, 255, 0.18));
+}
+
+.topNavIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.topNavTitle {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  color: var(--ws-text, #e6e6e8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.exportBtn {
+  margin-left: auto;
+  padding: 5px 14px;
+  border: none;
+  border-radius: 5px;
+  background: var(--gb-accent, #4999f7);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s, opacity 0.12s;
+  flex-shrink: 0;
+}
+.exportBtn:hover:not(:disabled) {
+  background: #3a7fd6;
+}
+.exportBtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ── Canvas area ── */
+
+.canvas {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background:
+    radial-gradient(
+      ellipse at center,
+      rgba(45, 114, 210, 0.05) 0%,
+      rgba(0, 0, 0, 0) 60%
+    ),
+    var(--ws-bg, #0c0c0e);
+}
+
+.emptyCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  max-width: 420px;
+}
+
+.emptyIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: rgba(45, 114, 210, 0.08);
+  border: 1px solid rgba(45, 114, 210, 0.22);
+  filter: drop-shadow(0 6px 24px rgba(45, 114, 210, 0.22));
+}
+
+.emptyTitle {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ws-text, #e6e6e8);
+  letter-spacing: -0.005em;
+}
+
+.emptyHint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ws-text-tertiary, #8a8a92);
+}
+
+/* ── Mode picker (3 starting modes) ───────────────────────────────── */
+
+.modePicker {
+  width: 100%;
+  max-width: 1080px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.modePickerHead {
+  text-align: left;
+}
+
+.pickerTitle {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ws-text, #e6e6e8);
+}
+
+.pickerSub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ws-text-tertiary, #8a8a92);
+  max-width: 580px;
+}
+
+.modeGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.modeCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+  padding: 22px 22px 24px;
+  min-height: 180px;
+  border-radius: 10px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: var(--ws-bg-elevated, #16161a);
+  color: var(--ws-text-tertiary, #8a8a92);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.18s, transform 0.18s, box-shadow 0.18s, color 0.18s;
+}
+
+.modeCard:hover {
+  border-color: rgba(45, 114, 210, 0.45);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(45, 114, 210, 0.25);
+  color: var(--ws-text-secondary, #c8c8cd);
+}
+
+/* Primary card — the "Define manually" path is highlighted as the
+   recommended starting point until the other two are wired up. */
+.modeCardPrimary {
+  color: var(--ws-text, #e6e6e8);
+}
+
+.modeCardPrimary .modeCardTitle {
+  color: var(--ws-text, #e6e6e8);
+}
+
+.modeCardPrimary .modeCardIcon {
+  color: var(--ws-text, #e6e6e8);
+}
+
+.modeCardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.modeCardTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ws-text-secondary, #c8c8cd);
+  letter-spacing: -0.003em;
+}
+
+.modeCardIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  color: var(--ws-text-quaternary, #6c6c74);
+  flex-shrink: 0;
+  transition: color 0.18s;
+}
+
+.modeCard:hover .modeCardIcon {
+  color: #2d72d2;
+}
+
+.modeCardDesc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: inherit;
+}
+
+.modeCardBadge {
+  display: inline-block;
+  margin-top: auto;
+  padding: 5px 9px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--ws-border-subtle, rgba(255, 255, 255, 0.06));
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text-quaternary, #6c6c74);
+  width: fit-content;
+}
+
+@media (max-width: 920px) {
+  .modeGrid { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,461 @@
+/* ═══════════════════════════════════════════════════════════════════
+   GraphDataSourceSidebar — right-edge data sources drawer.
+   Anchored to the right edge alongside GraphSidebar. The right rail
+   (GraphCanvasRightRail) hosts the toggle button and slides left to
+   clear the drawer when it opens. Theme-aware via global --ws-*
+   tokens.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.root {
+  --gds-accent: #4999f7;
+
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  /* Shared canonical right-drawer width — kept in sync with
+     graphSidebar.module.css, graphBuildSidebar.module.css and the
+     rail's .rootShifted offset. */
+  width: 420px;
+  background: var(--ws-bg-elevated);
+  /* Shadow leaks left (toward the canvas) — mirrors GraphSidebar so
+     both right-edge drawers feel like the same surface family. */
+  box-shadow: -4px 0 24px var(--ws-shadow-heavy);
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  color: var(--ws-text);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  transform: translateX(0);
+  transition: transform 0.32s cubic-bezier(0.22, 0.61, 0.36, 1),
+              background 0.2s, color 0.2s;
+  overflow: hidden;
+}
+
+.closed {
+  /* Slide off-screen to the right. */
+  transform: translateX(110%);
+  pointer-events: none;
+}
+
+.open {
+  transform: translateX(0);
+}
+
+/* ─── Header ───────────────────────────────────────────────────── */
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 18px 18px 14px;
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.headerText {
+  min-width: 0;
+}
+
+.eyebrow {
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ws-text-tertiary);
+}
+
+.title {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ws-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.titleIcon {
+  display: inline-flex;
+  color: var(--gds-accent);
+  line-height: 0;
+}
+
+/* ─── Scrollable body (sections will live here) ────────────────── */
+.body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* ─── "Select a data source" picker section ────────────────────── */
+.pickerSection {
+  padding: 18px 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pickerLabel {
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ws-text-tertiary);
+}
+
+.pickerWrap {
+  position: relative;
+}
+
+.pickerTrigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border);
+  border-radius: 8px;
+  color: var(--ws-text);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+
+.pickerTrigger:hover:not(:disabled) {
+  border-color: var(--gds-accent);
+}
+
+.pickerTrigger:focus-visible {
+  outline: none;
+  border-color: var(--gds-accent);
+  box-shadow: 0 0 0 3px rgba(73, 153, 247, 0.18);
+}
+
+.pickerTrigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pickerSelected {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.pickerPlaceholder {
+  flex: 1;
+  color: var(--ws-text-tertiary);
+}
+
+.pickerLogo {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--ws-bg-elevated);
+}
+
+.pickerText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.pickerName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pickerMeta {
+  font-size: 11px;
+  color: var(--ws-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+.pickerChevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+
+.pickerMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px var(--ws-shadow-heavy);
+  max-height: 280px;
+  overflow-y: auto;
+  z-index: 30;
+}
+
+.pickerOption {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--ws-text);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.pickerOption:hover {
+  background: var(--ws-bg);
+}
+
+.pickerOptionActive {
+  background: rgba(73, 153, 247, 0.12);
+}
+
+.pickerOptionActive:hover {
+  background: rgba(73, 153, 247, 0.18);
+}
+
+.pickerHint {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ws-text-tertiary);
+}
+
+/* Warning variant — used when a previously bound source has been
+   disconnected. Same shape as .pickerHint but with a left bar in the
+   accent colour to draw attention without being aggressive. */
+.pickerHintWarn {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ws-text);
+  background: rgba(241, 154, 60, 0.08);
+  border-left: 2px solid #f19a3c;
+  border-radius: 4px;
+}
+
+/* ─── Picker trigger skeleton ──────────────────────────────────── */
+/* Shown while either useIntegrationStatus is loading OR a persisted
+   credential is being reconciled with the freshly-loaded sources.
+   Prevents a "Choose a source…" flicker on graph open. */
+.pickerSkeleton {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.pickerSkeletonLogo {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  flex-shrink: 0;
+  animation: gdsPulse 1.4s ease-in-out infinite;
+}
+
+.pickerSkeletonText {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.pickerSkeletonLine {
+  height: 10px;
+  border-radius: 3px;
+  background: var(--ws-bg-elevated);
+  width: 60%;
+  animation: gdsPulse 1.4s ease-in-out infinite;
+}
+
+.pickerSkeletonLineSm {
+  width: 40%;
+  height: 8px;
+}
+
+@keyframes gdsPulse {
+  0%, 100% { opacity: 0.55; }
+  50%      { opacity: 1; }
+}
+
+/* ─── Synced tables list ───────────────────────────────────────── */
+.tablesSection {
+  padding: 6px 0 18px;
+  border-top: 1px solid var(--ws-border);
+  margin-top: 4px;
+}
+
+.tablesHeading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 18px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ws-text);
+}
+
+.tablesHeadingIcon {
+  display: inline-flex;
+  line-height: 0;
+}
+
+.tablesStatus {
+  padding: 14px 18px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+}
+
+.tablesError {
+  padding: 14px 18px;
+  font-size: 12px;
+  color: #e14b6a;
+}
+
+.tableList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tableItem {
+  padding: 14px 18px 14px 14px;
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.tableItem:last-child {
+  border-bottom: none;
+}
+
+.tableHeader {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tableToggle {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  padding: 4px 6px;
+  border-radius: 4px;
+  color: var(--ws-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background 0.12s;
+}
+
+.tableToggle:hover {
+  background: var(--ws-bg);
+}
+
+.tableChevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+  transition: transform 0.18s ease;
+}
+
+.tableChevronOpen {
+  transform: rotate(90deg);
+}
+
+.tableName {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tableMenu {
+  background: transparent;
+  border: none;
+  padding: 4px 6px;
+  border-radius: 4px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, color 0.12s;
+}
+
+.tableMenu:hover {
+  background: var(--ws-bg);
+  color: var(--ws-text);
+}
+
+.columnList {
+  list-style: none;
+  margin: 6px 0 2px;
+  padding: 0 0 0 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.columnItem {
+  font-size: 12.5px;
+  color: #f0c987;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.01em;
+  padding: 2px 4px;
+  border-radius: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+.columnItem:hover {
+  background: var(--ws-bg);
+}
+
+.columnEmpty {
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  font-style: italic;
+  padding: 2px 4px;
+}

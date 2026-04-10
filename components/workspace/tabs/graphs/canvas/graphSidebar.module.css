@@ -1,0 +1,333 @@
+/* ═══════════════════════════════════════════════════════════════════
+   GraphSidebar — right-edge configuration drawer.
+   Visual language matches GraphCanvas: theme-aware surface via global
+   --ws-* tokens, IBM Plex Sans, soft shadows, 3px radius, brand blue
+   accents that survive both light and dark themes.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.root {
+  --gs-accent: #4999f7;
+  --gs-accent-contrast: #ffffff;
+
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  /* Shared canonical right-drawer width — kept in sync with
+     graphDataSourceSidebar.module.css, graphBuildSidebar.module.css
+     and the rail's .rootShifted offset. */
+  width: 420px;
+  background: var(--ws-bg-elevated);
+  box-shadow: -4px 0 24px var(--ws-shadow-heavy);
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  color: var(--ws-text);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  transform: translateX(0);
+  transition: transform 0.32s cubic-bezier(0.22, 0.61, 0.36, 1),
+              background 0.2s, color 0.2s;
+  overflow: hidden;
+}
+
+.closed {
+  transform: translateX(110%);
+  pointer-events: none;
+}
+
+.open {
+  transform: translateX(0);
+}
+
+/* ─── Header ───────────────────────────────────────────────────── */
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 18px 18px 14px;
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.eyebrow {
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ws-text-tertiary);
+}
+
+.title {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.closeBtn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: var(--ws-bg-subtle);
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--ws-text);
+  transition: background 0.15s, color 0.15s;
+}
+
+.closeBtn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--gs-accent);
+}
+
+/* ─── Scrollable body (sections live here) ─────────────────────── */
+.body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* ─── Stats strip ──────────────────────────────────────────────── */
+.statsRow {
+  display: flex;
+  gap: 1px;
+  background: var(--ws-border);
+}
+
+.statBlock {
+  flex: 1;
+  padding: 12px 14px;
+  background: var(--ws-bg-elevated);
+  text-align: center;
+}
+
+.statValue {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--gs-accent);
+  font-feature-settings: 'tnum';
+}
+
+.statLabel {
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ws-text-tertiary);
+}
+
+/* ─── Sections ─────────────────────────────────────────────────── */
+.section {
+  padding: 18px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ws-text);
+}
+
+.sectionHint {
+  margin: 6px 0 12px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--ws-text-secondary);
+}
+
+.subBlock {
+  margin-top: 14px;
+  padding: 12px;
+  background: var(--ws-bg-subtle);
+  border-radius: 3px;
+}
+
+.sliderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.sliderLabel {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text);
+}
+
+.sliderValue {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--gs-accent);
+  font-feature-settings: 'tnum';
+}
+
+.sliderMeta {
+  margin-top: 8px;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--ws-text-tertiary);
+  line-height: 1.4;
+}
+
+.slider {
+  width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  background: var(--ws-input-bg);
+  border-radius: 2px;
+  outline: none;
+}
+
+.slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--gs-accent);
+  cursor: pointer;
+  box-shadow: 0 0 4px var(--ws-shadow-heavy);
+}
+
+.slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--gs-accent);
+  cursor: pointer;
+  border: none;
+  box-shadow: 0 0 4px var(--ws-shadow-heavy);
+}
+
+/* ─── Action button ────────────────────────────────────────────── */
+.actionBtn {
+  width: 100%;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  border-radius: 3px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.actionBtn:hover {
+  background: var(--gs-accent);
+  color: var(--gs-accent-contrast);
+  border-color: var(--gs-accent);
+}
+
+.actionBtnPrimary {
+  background: var(--gs-accent);
+  color: var(--gs-accent-contrast);
+  border-color: var(--gs-accent);
+}
+
+.actionBtnPrimary:hover {
+  filter: brightness(1.1);
+}
+
+.buttonRow {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.buttonRow .actionBtn {
+  flex: 1;
+}
+
+.runMeta {
+  margin-top: 8px;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--ws-text-tertiary);
+  text-align: right;
+  font-feature-settings: 'tnum';
+}
+
+.sliderField {
+  margin-top: 12px;
+}
+
+.sliderField:first-of-type {
+  margin-top: 4px;
+}
+
+/* ─── Switch (Ogma-style) ──────────────────────────────────────── */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 30px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.slider2 {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: var(--ws-input-bg);
+  transition: 0.3s;
+}
+
+.slider2:before {
+  position: absolute;
+  content: '';
+  height: 15px;
+  width: 15px;
+  left: 1px;
+  bottom: 1px;
+  background-color: var(--ws-text);
+  transition: 0.3s;
+}
+
+.switch input:checked + .slider2 {
+  background-color: var(--gs-accent);
+}
+
+.switch input:checked + .slider2:before {
+  transform: translateX(13px);
+  background-color: var(--gs-accent-contrast);
+}
+
+.round {
+  border-radius: 34px;
+}
+
+.round:before {
+  border-radius: 50%;
+}

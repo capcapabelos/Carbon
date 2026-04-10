@@ -5,7 +5,6 @@
  */
 
 import {
-  getShopifyWebhooksQueue,
   getOutlookWebhooksQueue,
   getPersistenceQueue,
   QUEUE_NAMES,
@@ -29,9 +28,8 @@ const CONFIG = {
 // Índice para rotación de colas
 let currentQueueIndex = 0;
 
-// Definición de colas con getters lazy
+// Definición de colas con getters lazy (v6.0: shopify removed)
 const QUEUE_DEFINITIONS = [
-  { name: QUEUE_NAMES.SHOPIFY_WEBHOOKS, getQueue: getShopifyWebhooksQueue },
   { name: QUEUE_NAMES.OUTLOOK_WEBHOOKS, getQueue: getOutlookWebhooksQueue },
   { name: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY, getQueue: getPersistenceQueue },
 ];

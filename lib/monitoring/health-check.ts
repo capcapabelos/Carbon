@@ -5,7 +5,6 @@
  */
 
 import {
-  getShopifyWebhooksQueue,
   getOutlookWebhooksQueue,
   getPersistenceQueue,
   QUEUE_NAMES,
@@ -47,7 +46,9 @@ interface QueueHealthCheck extends HealthCheck {
  */
 async function checkRedisHealth(): Promise<HealthCheck> {
   try {
-    const queue = getShopifyWebhooksQueue();
+    // Use any available queue's Redis client to ping. Outlook is the
+    // canonical webhook queue post-Shopify removal (v6.0).
+    const queue = getOutlookWebhooksQueue();
     const client = await queue.client;
     
     const startTime = Date.now();
@@ -126,16 +127,14 @@ export async function performHealthCheck(): Promise<HealthStatus> {
   // Check Redis
   const redisHealth = await checkRedisHealth();
   
-  // Check all queues
-  const [shopifyHealth, outlookHealth, persistenceHealth] =
+  // Check all queues (v6.0: shopify removed)
+  const [outlookHealth, persistenceHealth] =
     await Promise.all([
-      checkQueueHealth(getShopifyWebhooksQueue(), QUEUE_NAMES.SHOPIFY_WEBHOOKS),
       checkQueueHealth(getOutlookWebhooksQueue(), QUEUE_NAMES.OUTLOOK_WEBHOOKS),
       checkQueueHealth(getPersistenceQueue(), QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY),
     ]);
 
   const queueHealths = {
-    [QUEUE_NAMES.SHOPIFY_WEBHOOKS]: shopifyHealth,
     [QUEUE_NAMES.OUTLOOK_WEBHOOKS]: outlookHealth,
     [QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY]: persistenceHealth,
   };

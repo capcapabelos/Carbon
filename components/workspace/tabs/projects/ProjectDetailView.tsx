@@ -62,7 +62,7 @@ export interface ProjectFile {
   user_id: string;
   parent_id: string | null;
   name: string;
-  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'link_type' | 'notebook' | 'object_type' | 'object' | 'graph' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard' | 'source' | 'sync';
+  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'link_type' | 'notebook' | 'object_type' | 'object' | 'graph' | 'lineage' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard' | 'source' | 'sync';
   size_bytes: number;
   tags: string[];
   url: string;
@@ -110,7 +110,8 @@ const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   link: { bp: 'link', color: '#6366f1' },
   object_type: { bp: 'cube', color: '#E07B39' },
   object: { bp: 'symbol-circle', color: '#06B6D4' },
-  graph: { bp: 'layout', color: '#CF3F38' },
+  graph: { bp: 'graph', color: '#2d72d2' },
+  lineage: { bp: 'data-lineage', color: '#CF3F38' },
   workflow: { bp: 'flow-branch', color: '#F59E0B' },
   dashboard: { bp: 'page-layout', color: '#2d72d2' },
   notebook: { bp: 'manual', color: '#845EF7' },
@@ -125,6 +126,14 @@ function FileTypeIcon({ type, metadata, darkMode }: { type: string; metadata?: R
   // Object types and objects use their real BP icon + color from metadata
   if ((type === 'object_type' || type === 'object') && metadata?.icon) {
     return <>{renderIconByName(metadata.icon, 18, metadata.color || '#E07B39')}</>;
+  }
+  // Twin graphs honour metadata when present, fall back to brand blue
+  if (type === 'graph') {
+    return <>{renderIconByName(metadata?.icon || 'graph', 18, metadata?.color || '#2d72d2')}</>;
+  }
+  // Node graph editor (data lineage) — red brand
+  if (type === 'lineage') {
+    return <>{renderIconByName(metadata?.icon || 'data-lineage', 18, metadata?.color || '#CF3F38')}</>;
   }
   // Training runs and trained models use the brand SVG icon of the base model
   if ((type === 'training_run' || type === 'trained_model') && metadata) {
@@ -158,7 +167,7 @@ function SidebarIcon({ type }: { type: string }) {
 
 /** Determine if a file type is clickable (navigable) */
 function isClickableType(type: string): boolean {
-  return ['folder', 'graph', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page', 'link_type', 'training_run', 'trained_model', 'source', 'sync'].includes(type);
+  return ['folder', 'graph', 'lineage', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page', 'link_type', 'training_run', 'trained_model', 'source', 'sync'].includes(type);
 }
 
 /** Check if a file extension is a parseable data file */
@@ -547,16 +556,27 @@ export default function ProjectDetailView({
       return;
     }
 
-    // ── Graph → Node tab editor ──
+    // ── Graph → Graphs section (mounted under the legacy 'twin' route key) ──
+    // The 'graph' file type now belongs to the new Graphs paradigm. Internally
+    // the route key is still 'twin' so existing favourites/localStorage keep
+    // matching; only the user-visible label and the mounted component changed.
     if (file.type === 'graph') {
-      const graphId = file.source_id || file.metadata?.node_graph_id;
-      if (!graphId) {
-        toast.error('Graph reference not found — no source_id or metadata.node_graph_id');
+      const ds = { graphId: file.id, graphName: file.name };
+      ws.navigateTo({ type: 'twin', label: file.name, deepState: ds });
+      track('graph', 'graphs', ds);
+      return;
+    }
+
+    // ── Lineage → Node Graph Editor (red "Graphs" app, viewType 'graph') ──
+    if (file.type === 'lineage') {
+      const nodeGraphId = file.source_id || file.metadata?.node_graph_id;
+      if (!nodeGraphId) {
+        toast.error('Lineage reference not found — missing node_graph_id');
         return;
       }
-      const ds = { graphId, graphName: file.name };
-      ws.navigateTo({ type: 'graph', label: 'Node', deepState: ds });
-      track('graph', 'graph', ds);
+      const ds = { graphId: nodeGraphId, graphName: file.name };
+      ws.navigateTo({ type: 'graph', label: file.name, deepState: ds });
+      track('lineage', 'graphs', ds);
       return;
     }
 

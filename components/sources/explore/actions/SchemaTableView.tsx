@@ -5,7 +5,7 @@
 
 import React, { useState, useMemo } from 'react';
 import styles from './actions.module.css';
-import PaginationFooter, { formatPaginationRange } from '@/components/workspace/shared/PaginationFooter';
+import { formatPaginationRange } from '@/components/workspace/shared/PaginationFooter';
 
 // ============================================================================
 // TYPES
@@ -238,7 +238,6 @@ export default function SchemaTableView({
   rows: propRows,
   pagination,
 }: SchemaTableViewProps) {
-  const [searchTerm, setSearchTerm] = useState('');
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
 
   // Parse data
@@ -249,12 +248,7 @@ export default function SchemaTableView({
     return parseContent(rawContent);
   }, [rawContent, propColumns, propRows]);
 
-  // Filter columns by search
-  const visibleColumns = useMemo(() => {
-    if (!searchTerm) return columns;
-    const q = searchTerm.toLowerCase();
-    return columns.filter(c => c.name.toLowerCase().includes(q));
-  }, [columns, searchTerm]);
+  const visibleColumns = columns;
 
   return (
     <div className={styles.stContainer}>
@@ -266,27 +260,48 @@ export default function SchemaTableView({
         </svg>
         <span className={styles.stHeaderName}>{fileName}</span>
 
-        <div className={styles.stHeaderMeta}>
-          {pagination ? (
-            <span>{formatPaginationRange(pagination.page, pagination.pageSize, pagination.totalRows, rows.length)}</span>
-          ) : (
-            <span>Showing {rows.length} rows</span>
-          )}
-          <span>{columns.length} columns</span>
+        <span style={{ marginLeft: 12, fontSize: 12, color: 'var(--ws-text-tertiary)' }}>
+          {pagination
+            ? formatPaginationRange(pagination.page, pagination.pageSize, pagination.totalRows, rows.length)
+            : `Showing ${rows.length} rows`}
+          {' · '}{columns.length} columns
+        </span>
 
-          <div className={styles.stHeaderSearch}>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#a7b6c2" strokeWidth="1.5">
-              <circle cx="7" cy="7" r="5" />
-              <path d="M11 11l3.5 3.5" />
-            </svg>
-            <input
-              type="text"
-              placeholder="Search columns..."
-              value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
-            />
-          </div>
-        </div>
+        {pagination && (() => {
+          const totalPages = Math.max(1, Math.ceil(pagination.totalRows / pagination.pageSize));
+          const isFirst = pagination.page === 0;
+          const isLast = !pagination.hasMore;
+          const navBtn: React.CSSProperties = {
+            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+            width: 22, height: 22, padding: 0, borderRadius: 3,
+            border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
+            color: 'var(--ws-text-secondary)', cursor: 'pointer', fontFamily: 'inherit',
+          };
+          const navBtnDisabled: React.CSSProperties = {
+            ...navBtn, color: 'var(--ws-text-quaternary)', cursor: 'not-allowed',
+          };
+          return (
+            <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--ws-text-tertiary)' }}>
+              <span>Page <strong style={{ color: 'var(--ws-text-secondary)' }}>{pagination.page + 1}</strong> of <strong style={{ color: 'var(--ws-text-secondary)' }}>{totalPages.toLocaleString()}</strong></span>
+              <button
+                onClick={pagination.onPrev}
+                disabled={isFirst || pagination.loading}
+                aria-label="Previous page"
+                style={isFirst || pagination.loading ? navBtnDisabled : navBtn}
+              >
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+              </button>
+              <button
+                onClick={pagination.onNext}
+                disabled={isLast || pagination.loading}
+                aria-label="Next page"
+                style={isLast || pagination.loading ? navBtnDisabled : navBtn}
+              >
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 4l4 4-4 4" /></svg>
+              </button>
+            </span>
+          );
+        })()}
       </div>
 
       {/* Table */}
@@ -356,7 +371,6 @@ export default function SchemaTableView({
         )}
       </div>
 
-      {pagination && <PaginationFooter {...pagination} />}
     </div>
   );
 }

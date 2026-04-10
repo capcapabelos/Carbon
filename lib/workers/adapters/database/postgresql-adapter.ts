@@ -49,7 +49,9 @@
  *   - Azure Database for PostgreSQL
  *   - Neon (serverless Postgres)
  *   - CockroachDB (compatible — supports cursors)
- *   - Supabase via direct postgres connection (path supabaseUrl)
+ *   - Supabase via direct database credentials (use the standard host/port/
+ *     user/password fields — Supabase exposes a Postgres endpoint at
+ *     db.<project>.supabase.co:5432)
  *
  * ─────────────────────────────────────────────────────────────────
  * Config (env vars)
@@ -68,12 +70,6 @@
  *     database: 'mydb',
  *     ssl: true | false | { rejectUnauthorized: false },
  *     schema: 'public' (optional, defaults to 'public')
- *   }
- *
- *   OR for Supabase direct postgres connection:
- *   {
- *     supabaseUrl: 'https://xxx.supabase.co',
- *     supabaseKey: 'service_role_key'
  *   }
  */
 
@@ -101,9 +97,6 @@ export interface PostgreSQLCredentials extends ConnectionCredentials {
   database?: string;
   ssl?: boolean | { rejectUnauthorized: boolean };
   schema?: string;
-  /** Supabase direct postgres connection — derives host/port/user/db from these */
-  supabaseUrl?: string;
-  supabaseKey?: string;
 }
 
 // ============================================================================
@@ -166,10 +159,10 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
    * Creates the connection pool. Idempotent: calling connect() twice with
    * the same credentials reuses the existing pool.
    *
-   * Two connection paths:
-   *   - supabaseUrl path: derives host/port/user/db/ssl from a Supabase
-   *     project URL + service role key
-   *   - direct path: standard pg credentials
+   * Standard pg credentials (host/port/user/password/database). For
+   * Supabase users, point host at `db.<project>.supabase.co` with the
+   * project's database password from Settings → Database → Connection
+   * string.
    */
   async connect(credentials: ConnectionCredentials): Promise<void> {
     if (this.pool) return; // idempotent
@@ -178,31 +171,15 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
     this.pg = await import('pg');
     this.targetSchema = creds.schema || 'public';
 
-    let connectionConfig: any;
-
-    if (creds.supabaseUrl) {
-      // Supabase direct postgres connection
-      const url = new URL(creds.supabaseUrl);
-      connectionConfig = {
-        host: `db.${url.hostname.replace('.supabase.co', '')}.supabase.co`,
-        port: 5432,
-        user: 'postgres',
-        password: creds.supabaseKey,
-        database: 'postgres',
-        ssl: { rejectUnauthorized: false },
-        ...POOL_CONFIG,
-      };
-    } else {
-      connectionConfig = {
-        host: creds.host,
-        port: creds.port || 5432,
-        user: creds.user,
-        password: creds.password,
-        database: creds.database,
-        ssl: creds.ssl !== false ? { rejectUnauthorized: false } : undefined,
-        ...POOL_CONFIG,
-      };
-    }
+    const connectionConfig: any = {
+      host: creds.host,
+      port: creds.port || 5432,
+      user: creds.user,
+      password: creds.password,
+      database: creds.database,
+      ssl: creds.ssl !== false ? { rejectUnauthorized: false } : undefined,
+      ...POOL_CONFIG,
+    };
 
     this.pool = new this.pg.Pool(connectionConfig);
     this.credentials = creds;

@@ -58,13 +58,16 @@ export { createOraclePollingWorker } from './oracle-polling-worker';
 // Los demás exportan tanto la clase como la factory
 export { MySQLPollingWorker, createMySQLPollingWorker } from './mysql-polling-worker';
 export { PostgreSQLPollingWorker, createPostgreSQLPollingWorker } from './postgresql-polling-worker';
-export { SupabasePollingWorker, createSupabasePollingWorker } from './supabase-polling-worker';
+// (removed v6.0: SupabasePollingWorker — Supabase no longer in sources stack)
 export { SQLServerPollingWorker, createSQLServerPollingWorker } from './sqlserver-polling-worker';
 export { DynamoDBPollingWorker, createDynamoDBPollingWorker } from './dynamodb-polling-worker';
 
 // 🆕 v2.0: Microsoft services
 export { ExcelPollingWorker, createExcelPollingWorker } from './excel-polling-worker';
 export { AzurePollingWorker, createAzurePollingWorker } from './azure-polling-worker';
+
+// 🆕 v5.0: HubSpot migrated to BasePollingWorker pattern (was standalone hubspot-worker.ts)
+export { HubSpotPollingWorker, createHubSpotPollingWorker } from './hubspot-polling-worker';
 
 // ============================================================================
 // WORKER REGISTRY
@@ -73,11 +76,11 @@ export { AzurePollingWorker, createAzurePollingWorker } from './azure-polling-wo
 import { createOraclePollingWorker } from './oracle-polling-worker';
 import { createMySQLPollingWorker } from './mysql-polling-worker';
 import { createPostgreSQLPollingWorker } from './postgresql-polling-worker';
-import { createSupabasePollingWorker } from './supabase-polling-worker';
 import { createSQLServerPollingWorker } from './sqlserver-polling-worker';
 import { createDynamoDBPollingWorker } from './dynamodb-polling-worker';
 import { createExcelPollingWorker } from './excel-polling-worker';
 import { createAzurePollingWorker } from './azure-polling-worker';
+import { createHubSpotPollingWorker } from './hubspot-polling-worker';
 
 type PollingWorkerFactory = () => IPollingWorker;
 
@@ -88,12 +91,13 @@ export const POLLING_WORKER_REGISTRY: Record<string, PollingWorkerFactory> = {
   oracle: createOraclePollingWorker as PollingWorkerFactory,
   mysql: createMySQLPollingWorker as PollingWorkerFactory,
   postgresql: createPostgreSQLPollingWorker as PollingWorkerFactory,
-  supabase: createSupabasePollingWorker as PollingWorkerFactory,
   sqlserver: createSQLServerPollingWorker as PollingWorkerFactory,
   dynamodb: createDynamoDBPollingWorker as PollingWorkerFactory,
   // 🆕 v2.0
   excel: createExcelPollingWorker as PollingWorkerFactory,
   azure: createAzurePollingWorker as PollingWorkerFactory,
+  // 🆕 v5.0
+  hubspot: createHubSpotPollingWorker as PollingWorkerFactory,
 };
 
 export type PollingWorkerType = keyof typeof POLLING_WORKER_REGISTRY;

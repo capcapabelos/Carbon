@@ -1,10 +1,16 @@
-// components/workspace/tabs/modelmanager/objecttype/ObjectsList.tsx — v4
+// components/workspace/tabs/modelmanager/objecttype/ObjectsList.tsx — v5
 //
-// Objects are created automatically by SQL triggers when datasets are linked.
-//   - Materialize pending links kept (edge case from graph editor)
+// v5 — Scalable browsing for million-object types:
+//   • Keyset cursor pagination (composite name+id) — O(1) per page at any depth
+//   • Cursor history kept client-side for O(1) backward navigation
+//   • Smart multi-token search, debounced, server-side, trigram-indexed
+//   • Slash-to-focus shortcut, Escape to clear, X clear button
+//   • Match highlighting on each token in the name column
+//
+
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import styles from './objecttype.module.css';
 import type { PropertyData, ObjectData } from './ObjectTypeView';
 
@@ -21,46 +27,125 @@ interface Props {
 
 const PAGE_SIZE = 50;
 
+type Cursor = { name: string; id: string } | null;
+
 export default function ObjectsList({
   objectTypeId, objectTypeName, objectTypeColor, properties, userId,
-  onCountChange, onExtractComplete, onSelectObject,
+  onCountChange, onSelectObject,
 }: Props) {
   const [objects, setObjects] = useState<ObjectData[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const searchTimer = useRef<NodeJS.Timeout | null>(null);
 
-  const loadObjects = useCallback(async (p: number = 1, q: string = '') => {
+  // Cursor history — same pattern we use elsewhere in the app for keyset
+  // pagination. cursors[i] = the cursor needed to fetch page i (0-indexed).
+  // cursors[0] = null → first page (no cursor). Forward nav appends the
+  // server-supplied nextCursor; backward nav is O(1) (just decrement page).
+  const [cursors, setCursors] = useState<Cursor[]>([null]);
+  const [page, setPage] = useState(0); // 0-indexed
+  const [hasMore, setHasMore] = useState(false);
+
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // ── Debounce the search input ──
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  // ── Reset paging whenever the filter or object type changes ──
+  useEffect(() => {
+    setPage(0);
+    setCursors([null]);
+  }, [debouncedSearch, objectTypeId]);
+
+  const loadObjects = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      let url = `/api/model/objects?objectTypeId=${objectTypeId}&userId=${userId}&page=${p}&limit=${PAGE_SIZE}`;
-      if (q.trim()) url += `&search=${encodeURIComponent(q.trim())}`;
-      const res = await fetch(url);
+      const params = new URLSearchParams({
+        objectTypeId,
+        userId,
+        limit: String(PAGE_SIZE),
+      });
+      const cursor = cursors[page];
+      if (cursor) {
+        params.set('cursorName', cursor.name);
+        params.set('cursorId', cursor.id);
+      }
+      if (debouncedSearch) params.set('search', debouncedSearch);
+
+      const res = await fetch(`/api/model/objects?${params.toString()}`);
       if (!res.ok) throw new Error('Failed to load objects');
       const data = await res.json();
+
       setObjects(data.objects || []);
       setTotal(data.total || 0);
+      setHasMore(!!data.hasMore);
       onCountChange?.(data.total || 0);
+
+      // Append next cursor so forward nav stays O(1).
+      if (data.hasMore && data.nextCursor) {
+        setCursors(prev => {
+          const existing = prev[page + 1];
+          if (existing && existing.name === data.nextCursor.name && existing.id === data.nextCursor.id) {
+            return prev;
+          }
+          const next = prev.slice(0, page + 1);
+          next.push(data.nextCursor);
+          return next;
+        });
+      }
     } catch (err: any) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [objectTypeId, userId, onCountChange]);
+  }, [objectTypeId, userId, page, cursors, debouncedSearch, onCountChange]);
 
-  useEffect(() => { loadObjects(page, search); }, [page, loadObjects]);
+  useEffect(() => { loadObjects(); }, [loadObjects]);
 
-  const handleSearch = (value: string) => {
-    setSearch(value);
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => { setPage(1); loadObjects(1, value); }, 300);
+  // ── Keyboard shortcuts: `/` focuses the search, Esc clears it ──
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === '/' && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA') {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setSearch('');
+      e.currentTarget.blur();
+    }
   };
 
-  const totalPages = Math.ceil(total / PAGE_SIZE);
+  // ── Tokenized highlighting for the name column ──
+  // Splits the search by whitespace and wraps each match in a <mark>.
+  // Cheap O(name.length × tokens) — fine for 50 rows / page.
+  const searchTokens = useMemo(
+    () => debouncedSearch.split(/\s+/).filter(Boolean).slice(0, 8).map(t => t.toLowerCase()),
+    [debouncedSearch],
+  );
+
+  const highlight = useCallback((text: string) => {
+    if (searchTokens.length === 0 || !text) return text;
+    // Build a regex that matches any token, case-insensitive.
+    const pattern = new RegExp(`(${searchTokens.map(escapeRegExp).join('|')})`, 'gi');
+    const parts = text.split(pattern);
+    return parts.map((part, i) =>
+      pattern.test(part)
+        ? <mark key={i} className={styles.searchHit}>{part}</mark>
+        : <React.Fragment key={i}>{part}</React.Fragment>
+    );
+  }, [searchTokens]);
 
   const getPropValue = (obj: ObjectData, columnName: string): string => {
     const val = obj.properties?.[columnName];
@@ -74,13 +159,24 @@ export default function ObjectsList({
     .filter(p => p.enabled && p.role !== 'primary' && p.role !== 'title' && p.role !== 'both')
     .slice(0, 5);
 
+  // ── Range label, e.g. "51–100 of ~12,340" ──
+  const rangeLabel = useMemo(() => {
+    if (objects.length === 0) return debouncedSearch ? 'No matches' : 'No objects';
+    const from = page * PAGE_SIZE + 1;
+    const to = page * PAGE_SIZE + objects.length;
+    const totalLabel = total > 0
+      ? `~${total.toLocaleString()}`
+      : '';
+    return totalLabel ? `${from.toLocaleString()}–${to.toLocaleString()} of ${totalLabel}` : `${from.toLocaleString()}–${to.toLocaleString()}`;
+  }, [objects.length, page, total, debouncedSearch]);
+
   return (
     <>
       <div className={styles.section}>
         <div className={styles.sectionHeader}>
           <span className={styles.sectionTitle}>
             {objectTypeName} objects
-            <span className={styles.sectionCount}>{total}</span>
+            <span className={styles.sectionCount}>{total > 0 ? `~${total.toLocaleString()}` : objects.length}</span>
           </span>
         </div>
 
@@ -90,16 +186,28 @@ export default function ObjectsList({
               <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
             <input
+              ref={inputRef}
               className={styles.searchInput}
               value={search}
-              onChange={e => handleSearch(e.target.value)}
-              placeholder={`Search ${objectTypeName.toLowerCase()}…`}
+              onChange={e => setSearch(e.target.value)}
+              onKeyDown={handleSearchKeyDown}
+              placeholder={`Search ${objectTypeName.toLowerCase()}…  (press / )`}
             />
+            {search && (
+              <button
+                type="button"
+                className={styles.searchClear}
+                onClick={() => { setSearch(''); inputRef.current?.focus(); }}
+                aria-label="Clear search"
+              >
+                ×
+              </button>
+            )}
           </div>
         </div>
 
         <div style={{ flex: 1, overflow: 'auto' }}>
-          {loading ? (
+          {loading && objects.length === 0 ? (
             <div className={styles.sectionEmpty}>
               <div className={styles.spinner} style={{ width: 22, height: 22, borderWidth: 2 }} />
               <span style={{ marginTop: 8 }}>Loading objects…</span>
@@ -107,7 +215,7 @@ export default function ObjectsList({
           ) : error ? (
             <div className={styles.sectionEmpty} style={{ color: '#cf222e' }}>
               {error}
-              <button className={styles.retryBtn} style={{ marginTop: 8 }} onClick={() => loadObjects(page, search)}>Retry</button>
+              <button className={styles.retryBtn} style={{ marginTop: 8 }} onClick={() => loadObjects()}>Retry</button>
             </div>
           ) : objects.length === 0 ? (
             <div className={styles.sectionEmpty} style={{ padding: '48px 16px' }}>
@@ -119,10 +227,12 @@ export default function ObjectsList({
                 </svg>
               </div>
               <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--ws-text, #24292f)', marginBottom: 4 }}>
-                No {objectTypeName.toLowerCase()} objects yet
+                {debouncedSearch ? `No matches for "${debouncedSearch}"` : `No ${objectTypeName.toLowerCase()} objects yet`}
               </div>
               <div style={{ maxWidth: 360, lineHeight: 1.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>
-                Link a dataset in the <strong>Datasources</strong> section to automatically create objects from its rows.
+                {debouncedSearch
+                  ? 'Try fewer or different keywords.'
+                  : <>Link a dataset in the <strong>Datasources</strong> section to automatically create objects from its rows.</>}
               </div>
             </div>
           ) : (
@@ -138,7 +248,7 @@ export default function ObjectsList({
                   <tbody>
                     {objects.map(obj => (
                       <tr key={obj.id} onClick={() => onSelectObject?.({ id: obj.id, name: obj.name })} style={{ cursor: 'pointer' }}>
-                        <td><span className={styles.objName}>{obj.name}</span></td>
+                        <td><span className={styles.objName}>{highlight(obj.name)}</span></td>
                         {displayProps.map(p => (
                           <td key={p.id}><span className={styles.objProp}>{getPropValue(obj, p.column_name)}</span></td>
                         ))}
@@ -148,20 +258,29 @@ export default function ObjectsList({
                 </table>
               </div>
 
-              {totalPages > 1 && (
-                <div className={styles.pagination}>
-                  <span>Page {page} of {totalPages} ({total} total)</span>
-                  <div className={styles.pageBtns}>
-                    <button className={styles.pageBtn} disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>← Prev</button>
-                    <button className={styles.pageBtn} disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>Next →</button>
-                  </div>
+              <div className={styles.pagination}>
+                <span>{rangeLabel}</span>
+                <div className={styles.pageBtns}>
+                  <button
+                    className={styles.pageBtn}
+                    disabled={page === 0 || loading}
+                    onClick={() => setPage(p => Math.max(0, p - 1))}
+                  >← Prev</button>
+                  <button
+                    className={styles.pageBtn}
+                    disabled={!hasMore || loading}
+                    onClick={() => setPage(p => p + 1)}
+                  >Next →</button>
                 </div>
-              )}
+              </div>
             </>
           )}
         </div>
       </div>
-
     </>
   );
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

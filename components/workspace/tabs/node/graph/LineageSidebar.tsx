@@ -94,7 +94,7 @@ const SOURCE_LABELS: Record<string, string> = {
   postgres: 'PostgreSQL', mysql: 'MySQL', oracle: 'Oracle DB',
   sqlserver: 'SQL Server', supabase: 'Supabase', dynamodb: 'DynamoDB',
   shopify: 'Shopify', hubspot: 'HubSpot', excel: 'Excel',
-  azure: 'Azure', outlook: 'Outlook', calendar: 'Calendar',
+  azure: 'Azure Cosmos DB', outlook: 'Outlook', calendar: 'Calendar',
   slack: 'Slack', discord: 'Discord', jira: 'Jira',
   gmail: 'Gmail', stripe: 'Stripe', notion: 'Notion',
 };
@@ -111,7 +111,7 @@ const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   link: { bp: 'link', color: '#6366f1' },
   object_type: { bp: 'cube', color: '#E07B39' },
   object: { bp: 'symbol-circle', color: '#06B6D4' },
-  graph: { bp: 'layout', color: '#CF3F38' },
+  graph: { bp: 'data-lineage', color: '#CF3F38' },
   workflow: { bp: 'flow-branch', color: '#F59E0B' },
   dashboard: { bp: 'page-layout', color: '#2d72d2' },
   notebook: { bp: 'manual', color: '#845EF7' },

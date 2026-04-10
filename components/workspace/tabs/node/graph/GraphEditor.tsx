@@ -509,7 +509,7 @@ export const LINEAGE_COLORS: Record<string, { bg: string; border: string; text: 
   link_type:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#64748b', icon: 'link' },
   object_type:{ bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'cube' },
   file:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#78909C', icon: 'document' },
-  graph:      { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#CF3F38', icon: 'layout' },
+  graph:      { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#CF3F38', icon: 'data-lineage' },
   page:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#FBBF24', icon: 'document' },
   workflow:   { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#F59E0B', icon: 'flow-branch' },
   dashboard:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'page-layout' },
@@ -2304,7 +2304,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     <div className={styles.container}>
       <div className={styles.topBar}>
         {/* Green icon — matches NerveCenterTopNav position exactly */}
-        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName('layout', 20, '#CF3F38')}</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{renderIconByName('data-lineage', 20, '#CF3F38')}</span>
         <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 12px', borderRadius: 6, border: '1px solid var(--ws-border, #e5e7eb)', background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 500, color: 'var(--ws-text-secondary, #57606a)', lineHeight: 1, whiteSpace: 'nowrap', transition: 'border-color 0.12s, color 0.12s' }}
           onMouseEnter={e => { e.currentTarget.style.borderColor = '#2d72d2'; e.currentTarget.style.color = '#2d72d2'; }}
           onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--ws-border, #e5e7eb)'; e.currentTarget.style.color = 'var(--ws-text-secondary, #57606a)'; }}>

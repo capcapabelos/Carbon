@@ -10,7 +10,7 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: #f7f8fa;
+  background: var(--ws-bg);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
@@ -21,10 +21,10 @@
   align-items: center;
   gap: 6px;
   padding: 10px 20px;
-  background: #fff;
-  border-bottom: 1px solid #e0e3e8;
+  background: var(--ws-bg-elevated);
+  border-bottom: 1px solid var(--ws-border-light);
   font-size: 13px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   min-height: 40px;
 }
 
@@ -38,7 +38,7 @@
 .dsBreadcrumbLink {
   background: none;
   border: none;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   font-size: 13px;
   cursor: pointer;
   padding: 0;
@@ -51,13 +51,13 @@
 }
 
 .dsBreadcrumbSep {
-  color: #c5cbd3;
+  color: var(--ws-text-quaternary);
   font-size: 12px;
   user-select: none;
 }
 
 .dsBreadcrumbCurrent {
-  color: #1c2127;
+  color: var(--ws-text);
   font-weight: 500;
   display: flex;
   align-items: center;
@@ -69,7 +69,7 @@
   border: none;
   cursor: pointer;
   padding: 0;
-  color: #c5cbd3;
+  color: var(--ws-text-quaternary);
   font-size: 16px;
   line-height: 1;
 }
@@ -85,30 +85,30 @@
   align-items: center;
   gap: 12px;
   padding: 4px 20px 0;
-  background: #fff;
+  background: var(--ws-bg-elevated);
   font-size: 12px;
-  color: #5c7080;
-  border-bottom: 1px solid #e0e3e8;
+  color: var(--ws-text-secondary);
+  border-bottom: 1px solid var(--ws-border-light);
 }
 
 .dsMenuBtn {
   background: none;
   border: none;
   font-size: 12px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   cursor: pointer;
   padding: 4px 2px;
   font-family: inherit;
 }
 
 .dsMenuBtn:hover {
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .dsMenuSep {
   width: 1px;
   height: 16px;
-  background: #e0e3e8;
+  background: var(--ws-border-light);
 }
 
 .dsMenuBranch {
@@ -116,7 +116,7 @@
   align-items: center;
   gap: 4px;
   font-size: 11.5px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
 }
 
 /* ── Tab Bar ── */
@@ -125,8 +125,8 @@
   display: flex;
   align-items: stretch;
   gap: 0;
-  background: #fff;
-  border-bottom: 1px solid #e0e3e8;
+  background: var(--ws-bg-elevated);
+  border-bottom: 1px solid var(--ws-border-light);
   padding: 0 20px;
 }
 
@@ -137,18 +137,18 @@
   padding: 10px 16px;
   font-size: 13px;
   font-weight: 500;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   cursor: pointer;
   font-family: inherit;
   transition: color 0.15s;
 }
 
 .dsTab:hover {
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .dsTabActive {
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .dsTabActive::after {
@@ -176,9 +176,9 @@
   gap: 6px;
   padding: 5px 12px;
   border-radius: 3px;
-  border: 1px solid #d3d8de;
-  background: #fff;
-  color: #1c2127;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
@@ -188,8 +188,8 @@
 }
 
 .dsActionBtn:hover {
-  background: #f5f6f8;
-  border-color: #bfccd6;
+  background: var(--ws-bg-subtle);
+  border-color: var(--ws-border-strong);
 }
 
 .dsActionBtnPrimary {
@@ -230,8 +230,8 @@
 .dsSidebar {
   width: 280px;
   flex-shrink: 0;
-  background: #fff;
-  border-right: 1px solid #e0e3e8;
+  background: var(--ws-bg-elevated);
+  border-right: 1px solid var(--ws-border-light);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -241,7 +241,7 @@
   padding: 14px 16px 0;
   font-size: 14px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -250,7 +250,7 @@
 .dsSidebarTitleIcon {
   width: 16px;
   height: 16px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
 }
 
 /* Sub-tabs in sidebar */
@@ -259,7 +259,7 @@
   display: flex;
   gap: 0;
   padding: 12px 16px 0;
-  border-bottom: 1px solid #e0e3e8;
+  border-bottom: 1px solid var(--ws-border-light);
 }
 
 .dsSidebarTab {
@@ -268,18 +268,18 @@
   padding: 8px 12px;
   font-size: 12.5px;
   font-weight: 500;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   cursor: pointer;
   font-family: inherit;
   position: relative;
 }
 
 .dsSidebarTab:hover {
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .dsSidebarTabActive {
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .dsSidebarTabActive::after {
@@ -311,13 +311,13 @@
 .dsMetaLabel {
   font-size: 12px;
   font-weight: 600;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   text-transform: capitalize;
 }
 
 .dsMetaValue {
   font-size: 13px;
-  color: #1c2127;
+  color: var(--ws-text);
   word-break: break-all;
 }
 
@@ -335,7 +335,7 @@
   composes: dsMetaValue;
   font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
   font-size: 11.5px;
-  background: #f5f6f8;
+  background: var(--ws-bg-subtle);
   padding: 4px 8px;
   border-radius: 3px;
   display: inline-flex;
@@ -347,13 +347,13 @@
   background: none;
   border: none;
   cursor: pointer;
-  color: #a7b6c2;
+  color: var(--ws-text-tertiary);
   padding: 0;
   font-size: 12px;
 }
 
 .dsMetaCopy:hover {
-  color: #5c7080;
+  color: var(--ws-text-secondary);
 }
 
 .dsMetaSize {
@@ -361,7 +361,7 @@
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .dsMetaSizeInfo {
@@ -371,15 +371,15 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: #e0e3e8;
-  color: #5c7080;
+  background: var(--ws-border-light);
+  color: var(--ws-text-secondary);
   font-size: 9px;
   font-weight: 700;
   cursor: help;
 }
 
 .dsSidebarSection {
-  border-top: 1px solid #e0e3e8;
+  border-top: 1px solid var(--ws-border-light);
   padding-top: 14px;
 }
 
@@ -393,7 +393,7 @@
 .dsSidebarSectionTitle {
   font-size: 12.5px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .dsSidebarSectionLink {
@@ -411,7 +411,7 @@
 
 .dsSidebarSectionBody {
   font-size: 12.5px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   font-style: italic;
 }
 
@@ -422,6 +422,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -432,8 +433,8 @@
   align-items: center;
   gap: 12px;
   padding: 10px 20px;
-  background: #f5f6f8;
-  border-bottom: 1px solid #e0e3e8;
+  background: var(--ws-bg-subtle);
+  border-bottom: 1px solid var(--ws-border-light);
   font-size: 13px;
 }
 
@@ -445,7 +446,7 @@
 
 .dsFileListName {
   font-weight: 500;
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .dsFileListSearch {
@@ -454,25 +455,25 @@
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
-  border: 1px solid #d3d8de;
+  border: 1px solid var(--ws-border-strong);
   border-radius: 3px;
-  background: #fff;
+  background: var(--ws-bg-elevated);
   font-size: 12.5px;
-  color: #a7b6c2;
+  color: var(--ws-text-tertiary);
 }
 
 .dsFileListSearch input {
   border: none;
   outline: none;
   font-size: 12.5px;
-  color: #1c2127;
+  color: var(--ws-text);
   background: transparent;
   width: 160px;
   font-family: inherit;
 }
 
 .dsFileListSearch input::placeholder {
-  color: #a7b6c2;
+  color: var(--ws-text-tertiary);
 }
 
 .dsFileListActions {
@@ -486,30 +487,30 @@
   align-items: center;
   gap: 10px;
   padding: 8px 20px;
-  border-bottom: 1px solid #edf0f2;
+  border-bottom: 1px solid var(--ws-border-subtle);
   cursor: default;
 }
 
 .dsFileRow:hover {
-  background: #f5f8fc;
+  background: var(--ws-bg-hover);
 }
 
 .dsFileIcon {
   width: 16px;
   height: 16px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   flex-shrink: 0;
 }
 
 .dsFileName {
   flex: 1;
   font-size: 13px;
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .dsFileSize {
   font-size: 12px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   margin-right: 8px;
 }
 
@@ -546,15 +547,15 @@
   align-items: center;
   gap: 12px;
   padding: 8px 20px;
-  background: #f5f6f8;
-  border-bottom: 1px solid #e0e3e8;
+  background: var(--ws-bg-subtle);
+  border-bottom: 1px solid var(--ws-border-light);
   font-size: 13px;
   min-height: 40px;
 }
 
 .stHeaderName {
   font-weight: 500;
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .stHeaderMeta {
@@ -563,7 +564,7 @@
   align-items: center;
   gap: 16px;
   font-size: 12.5px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
 }
 
 .stHeaderSearch {
@@ -571,23 +572,23 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border: 1px solid #d3d8de;
+  border: 1px solid var(--ws-border-strong);
   border-radius: 3px;
-  background: #fff;
+  background: var(--ws-bg-elevated);
 }
 
 .stHeaderSearch input {
   border: none;
   outline: none;
   font-size: 12.5px;
-  color: #1c2127;
+  color: var(--ws-text);
   background: transparent;
   width: 140px;
   font-family: inherit;
 }
 
 .stHeaderSearch input::placeholder {
-  color: #a7b6c2;
+  color: var(--ws-text-tertiary);
 }
 
 /* Table */
@@ -609,8 +610,8 @@
 .stColHeader {
   position: sticky;
   top: 0;
-  background: #f5f6f8;
-  border-bottom: 1px solid #d3d8de;
+  background: var(--ws-bg-subtle);
+  border-bottom: 1px solid var(--ws-border-strong);
   text-align: left;
   padding: 0;
   z-index: 2;
@@ -626,7 +627,7 @@
 .stColName {
   font-size: 12.5px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -638,7 +639,7 @@
   gap: 4px;
   font-size: 11px;
   font-weight: 500;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
 }
 
 .stColTypeIcon {
@@ -666,35 +667,35 @@
   padding: 6px 12px;
   text-align: right;
   font-size: 12px;
-  color: #a7b6c2;
+  color: var(--ws-text-tertiary);
   font-variant-numeric: tabular-nums;
-  border-right: 1px solid #e0e3e8;
-  background: #fafbfc;
+  border-right: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-subtle);
   user-select: none;
 }
 
 /* Data rows */
 
 .stRow {
-  border-bottom: 1px solid #edf0f2;
+  border-bottom: 1px solid var(--ws-border-subtle);
 }
 
 .stRow:nth-child(even) {
-  background: #fafbfc;
+  background: var(--ws-bg-subtle);
 }
 
 .stRow:hover {
-  background: #e8f0fe;
+  background: var(--ws-bg-hover);
 }
 
 .stRowSelected {
-  background: #d4e4fc !important;
+  background: var(--ws-bg-hover) !important;
 }
 
 .stCell {
   padding: 6px 12px;
   font-size: 13px;
-  color: #1c2127;
+  color: var(--ws-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -703,7 +704,7 @@
 }
 
 .stCellNull {
-  color: #c5cbd3;
+  color: var(--ws-text-quaternary);
   font-style: italic;
 }
 
@@ -714,7 +715,7 @@
 .rawOverlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--ws-overlay);
   z-index: 1000;
   display: flex;
   align-items: flex-start;
@@ -723,14 +724,14 @@
 }
 
 .rawModal {
-  background: #fff;
+  background: var(--ws-bg-elevated);
   border-radius: 6px;
   width: 100%;
   max-width: 960px;
   max-height: calc(100vh - 96px);
   display: flex;
   flex-direction: column;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 12px 40px var(--ws-shadow-heavy);
 }
 
 .rawHeader {
@@ -738,13 +739,13 @@
   align-items: center;
   justify-content: space-between;
   padding: 14px 20px;
-  border-bottom: 1px solid #e0e3e8;
+  border-bottom: 1px solid var(--ws-border-light);
 }
 
 .rawTitle {
   font-size: 14px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -753,14 +754,14 @@
 .rawTitleIcon {
   width: 16px;
   height: 16px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
 }
 
 .rawClose {
   background: none;
   border: none;
   font-size: 20px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   cursor: pointer;
   padding: 4px;
   line-height: 1;
@@ -768,8 +769,8 @@
 }
 
 .rawClose:hover {
-  background: #f5f6f8;
-  color: #1c2127;
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text);
 }
 
 .rawBody {
@@ -782,7 +783,7 @@
   font-family: 'SF Mono', 'Fira Code', 'Consolas', 'Monaco', monospace;
   font-size: 12px;
   line-height: 1.6;
-  color: #1c2127;
+  color: var(--ws-text);
   white-space: pre;
   tab-size: 4;
   word-break: break-all;
@@ -799,9 +800,9 @@
   width: 28px;
   height: 28px;
   border-radius: 3px;
-  border: 1px solid #d3d8de;
-  background: #fff;
-  color: #5c7080;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
   cursor: pointer;
   transition: all 0.15s;
   flex-shrink: 0;
@@ -827,13 +828,13 @@
   align-items: center;
   gap: 8px;
   padding: 6px 0;
-  border-bottom: 1px solid #edf0f2;
+  border-bottom: 1px solid var(--ws-border-subtle);
 }
 
 .colListName {
   font-size: 12.5px;
   font-weight: 500;
-  color: #1c2127;
+  color: var(--ws-text);
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -842,7 +843,7 @@
 
 .colListType {
   font-size: 11px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   flex-shrink: 0;
 }
 
@@ -856,25 +857,25 @@
   align-items: center;
   justify-content: center;
   padding: 60px 20px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   gap: 12px;
 }
 
 .dsEmptyIcon {
   width: 48px;
   height: 48px;
-  color: #d3d8de;
+  color: var(--ws-border-strong);
 }
 
 .dsEmptyTitle {
   font-size: 14px;
   font-weight: 600;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
 }
 
 .dsEmptyDesc {
   font-size: 13px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   text-align: center;
   max-width: 360px;
 }
@@ -884,7 +885,7 @@
   align-items: center;
   justify-content: center;
   padding: 60px 20px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   font-size: 13px;
   gap: 10px;
 }
@@ -892,7 +893,7 @@
 .dsSpinner {
   width: 18px;
   height: 18px;
-  border: 2px solid #e0e3e8;
+  border: 2px solid var(--ws-border-light);
   border-top-color: #2d72d2;
   border-radius: 50%;
   animation: dsSpin 0.7s linear infinite;
@@ -914,18 +915,18 @@
   margin: 8px 12px;
   padding: 5px 12px;
   border-radius: 3px;
-  border: 1px solid #d3d8de;
-  background: #fff;
-  color: #5c7080;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
   font-size: 12px;
   cursor: pointer;
   font-family: inherit;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  box-shadow: 0 1px 4px var(--ws-shadow);
 }
 
 .stCalcRowBtn:hover {
-  background: #f5f6f8;
-  color: #1c2127;
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text);
 }
 
 /* ── Dataset Detail: sidebar nav ── */
@@ -952,7 +953,7 @@
 
 .dsDetailNavItemActive {
   border-left-color: #2d72d2;
-  background: #eef5ff;
+  background: var(--ws-bg-hover);
   color: var(--ws-text);
   font-weight: 600;
 }

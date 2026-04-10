@@ -79,7 +79,8 @@ const SEARCH_ICONS: Record<string, { bp: string; color: string }> = {
   object_type: { bp: 'cube', color: '#E07B39' },
   page: { bp: 'document', color: '#FBBF24' },
   file: { bp: 'document', color: '#78909C' },
-  graph: { bp: 'layout', color: '#CF3F38' },
+  graph: { bp: 'graph', color: '#2d72d2' },
+  lineage: { bp: 'data-lineage', color: '#CF3F38' },
   workflow: { bp: 'flow-branch', color: '#F59E0B' },
   dashboard: { bp: 'page-layout', color: '#2d72d2' },
   source: { bp: 'database', color: '#2d72d2' },
@@ -89,6 +90,13 @@ const SEARCH_ICONS: Record<string, { bp: string; color: string }> = {
 function SearchTypeIcon({ type, metadata }: { type: string; metadata?: Record<string, any> | null }) {
   if ((type === 'object_type' || type === 'object') && metadata?.icon) {
     return <>{renderIconByName(metadata.icon, 20, metadata.color || '#E07B39')}</>;
+  }
+  // Twin graphs honour metadata when present, fall back to brand blue
+  if (type === 'graph') {
+    return <>{renderIconByName(metadata?.icon || 'graph', 20, metadata?.color || '#2d72d2')}</>;
+  }
+  if (type === 'lineage') {
+    return <>{renderIconByName(metadata?.icon || 'data-lineage', 20, metadata?.color || '#CF3F38')}</>;
   }
   // Sources use the real brand logo of their integration
   if (type === 'source' && metadata?.service) {
@@ -405,7 +413,19 @@ export default function FilesTab() {
                             return;
                           }
                           if (item.type === 'graph') {
-                            navigateTo({ type: 'graph', label: item.name, deepState: { fileId: item.id, projectId: item.projectId } });
+                            // 'graph' rows belong to the Graphs section, mounted
+                            // under the legacy 'twin' route key. Pass the project_files
+                            // row id + display name via deep state.
+                            navigateTo({ type: 'twin', label: item.name, deepState: { graphId: item.id, graphName: item.name } });
+                            return;
+                          }
+                          if (item.type === 'lineage') {
+                            // 'lineage' rows belong to the Node Graph Editor (red Graphs app).
+                            // The real node_graphs id lives in source_id / metadata.node_graph_id,
+                            // not in the project_files row id.
+                            const nodeGraphId = item.sourceId || meta?.node_graph_id;
+                            if (!nodeGraphId) return;
+                            navigateTo({ type: 'graph', label: item.name, deepState: { graphId: nodeGraphId, graphName: item.name } });
                             return;
                           }
                           if (item.type === 'workflow') {

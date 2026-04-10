@@ -154,7 +154,7 @@ export default function SourcesList({
                 onClick={() => onSelectSource(source)}
               >
                 <div className={styles.sourceRowLogo}>
-                  <Image src={source.logo} alt={source.name} fill style={{ objectFit: 'contain' }} />
+                  <Image src={source.logo} alt={source.name} fill style={{ objectFit: 'contain', transform: source.id === 'azure' ? 'scale(2.2)' : undefined }} />
                 </div>
                 <div className={styles.sourceRowInfo}>
                   <span className={styles.sourceRowName}>{source.name}</span>

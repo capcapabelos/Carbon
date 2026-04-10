@@ -17,7 +17,7 @@ export const POLLING_QUEUE_NAMES = {
   ORACLE_POLLING: 'oracle-polling',
   MYSQL_POLLING: 'mysql-polling',
   POSTGRESQL_POLLING: 'postgresql-polling',
-  SUPABASE_POLLING: 'supabase-polling',
+  // (removed v6.0: SUPABASE_POLLING — Supabase no longer in sources stack)
   SQLSERVER_POLLING: 'sqlserver-polling',
   MONGODB_POLLING: 'mongodb-polling',
   DYNAMODB_POLLING: 'dynamodb-polling',
@@ -94,7 +94,7 @@ export function getPollingQueue(queueName: string): Queue {
 export const getOraclePollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.ORACLE_POLLING);
 export const getMySQLPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.MYSQL_POLLING);
 export const getPostgreSQLPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.POSTGRESQL_POLLING);
-export const getSupabasePollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.SUPABASE_POLLING);
+// (removed v6.0: getSupabasePollingQueue)
 export const getSQLServerPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.SQLSERVER_POLLING);
 export const getMongoDBPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.MONGODB_POLLING);
 export const getDynamoDBPollingQueue = () => getPollingQueue(POLLING_QUEUE_NAMES.DYNAMODB_POLLING);

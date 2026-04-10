@@ -347,7 +347,7 @@ export default function SourceSetupWizard({
 
           <div className={styles.wizSidebarIdentity}>
             <div className={styles.wizSidebarLogo}>
-              <Image src={integration.logo} alt={integration.name} fill style={{ objectFit: 'contain' }} />
+              <Image src={integration.logo} alt={integration.name} fill style={{ objectFit: 'contain', transform: integration.id === 'azure' ? 'scale(1.8)' : undefined }} />
             </div>
             <div className={styles.wizSidebarMeta}>
               <span className={styles.wizSidebarName}>{sourceName || 'Untitled'}</span>

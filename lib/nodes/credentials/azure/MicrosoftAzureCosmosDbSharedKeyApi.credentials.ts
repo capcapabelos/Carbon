@@ -4,9 +4,9 @@ import type { ICredentialType, INodeProperties } from '../types';
 
 export class MicrosoftAzureCosmosDbSharedKeyApi implements ICredentialType {
   name = 'microsoftAzureCosmosDbSharedKeyApi';
-  displayName = 'Microsoft Azure Cosmos DB API';
+  displayName = 'Azure Cosmos DB';
   documentationUrl = '';
-  icon = 'file:icons/azure.svg';
+  icon = 'file:icons/cosmos.png';
 
   // Para el sistema de tabs
   authValue = 'sharedKey';

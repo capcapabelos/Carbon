@@ -68,7 +68,7 @@ export const SERVICE_ICON_MAP: Record<string, string> = {
   'dynamics': '/logos/microsoftdynamicsCrm.svg',
   'graphsecurity': '/logos/microsoftgraph.svg',
   'microsoftgraph': '/logos/microsoftgraph.svg',
-  'azure': '/logos/azure.svg',
+  'azure': '/logos/cosmos.png',
   
   // Databases
   'supabase': '/logos/supabase.svg',

@@ -2,205 +2,34 @@
 /**
  * Microsoft Excel Polling Worker
  *
- * Syncs Excel workbook sheets from OneDrive via Microsoft Graph API.
- * Each sheet becomes a dataset (like a DB table).
+ * Worker delgado: la lógica del adapter (Microsoft Graph API, OAuth,
+ * range slicing, 429 retry, token refresh, streaming) vive en
+ *   lib/workers/adapters/cloud/excel-adapter.ts
  *
- * DISCOVERY: Lists .xlsx files in user's OneDrive → lists worksheets per file
- * SYNC:      Fetches usedRange from each selected sheet → writes rows to datasets
+ * Responsabilidades de este archivo:
+ *   - Registrar la queue (`queueName`)
+ *   - Declarar el `serviceType`
+ *   - Instanciar el adapter
  *
- * Credentials: accessToken (direct) OR clientId + clientSecret + tenantId (app)
+ * Capa 1 (graphFetch con 429 retry + auto token refresh) y Capa 2
+ * (range slicing native streaming via `range(address='...')`) viven
+ * en el adapter file. Capas 3 y 4 (COPY threshold + estimated_rows
+ * hint) se activan automáticamente vía BasePollingWorker porque el
+ * adapter reporta `usedRange.rowCount` real en discoverTables().
+ *
+ * Soporta:
+ *   - Microsoft 365 personal y business
+ *   - OneDrive Personal y OneDrive for Business
+ *   - SharePoint Document Libraries
+ *   - Auth: accessToken directo OR client_credentials (OAuth2 app-only)
  */
 
 import {
   BasePollingWorker,
   BaseDatabaseAdapter,
-  ConnectionCredentials,
-  TableSchema,
-  FetchResult,
-  PollingStrategy,
 } from './base-polling-worker';
+import { ExcelAdapter } from '@/lib/workers/adapters/cloud/excel-adapter';
 import { POLLING_QUEUE_NAMES } from '@/lib/queues/polling-definitions';
-import { workerLogger } from '@/lib/logger';
-
-// ============================================================================
-// CREDENTIALS
-// ============================================================================
-
-interface ExcelCredentials extends ConnectionCredentials {
-  accessToken?: string;
-  clientId?: string;
-  clientSecret?: string;
-  tenantId?: string;
-}
-
-// ============================================================================
-// EXCEL ADAPTER (Microsoft Graph API)
-// ============================================================================
-
-class ExcelAdapter extends BaseDatabaseAdapter {
-  private token: string | null = null;
-
-  get serviceName(): string {
-    return 'Microsoft Excel';
-  }
-
-  async connect(credentials: ExcelCredentials): Promise<void> {
-    this.credentials = credentials;
-    this.token = await this.getToken(credentials);
-    if (!this.token) throw new Error('Failed to obtain Microsoft Graph token');
-    workerLogger.info({}, '✅ [Excel] Connected to Microsoft Graph');
-  }
-
-  async disconnect(): Promise<void> {
-    this.token = null;
-  }
-
-  async testConnection(): Promise<boolean> {
-    if (!this.token) return false;
-    try {
-      const res = await fetch('https://graph.microsoft.com/v1.0/me/drive', {
-        headers: { 'Authorization': `Bearer ${this.token}` },
-      });
-      return res.ok;
-    } catch {
-      return false;
-    }
-  }
-
-  async discoverTables(): Promise<TableSchema[]> {
-    if (!this.token) return [];
-    const tables: TableSchema[] = [];
-
-    try {
-      // Search for Excel files
-      const res = await fetch(
-        `https://graph.microsoft.com/v1.0/me/drive/root/search(q='.xlsx')?$select=id,name,size,lastModifiedDateTime&$top=20`,
-        { headers: { 'Authorization': `Bearer ${this.token}` } }
-      );
-      if (!res.ok) return [];
-
-      const data = await res.json();
-      const files = data.value || [];
-
-      for (const file of files.slice(0, 10)) {
-        try {
-          const sheetsRes = await fetch(
-            `https://graph.microsoft.com/v1.0/me/drive/items/${file.id}/workbook/worksheets`,
-            { headers: { 'Authorization': `Bearer ${this.token}` } }
-          );
-          if (!sheetsRes.ok) continue;
-
-          const sheetsData = await sheetsRes.json();
-          for (const sheet of (sheetsData.value || [])) {
-            // Composite name: workbookId:sheetName
-            tables.push({
-              tableName: `${file.id}:${sheet.name}`,
-              schema: file.name,
-              columns: [],
-              estimatedRows: 0,
-              hasTimestampColumn: false,
-              hasSequenceColumn: false,
-            });
-          }
-        } catch {
-          // Skip inaccessible workbooks
-        }
-      }
-    } catch (err: any) {
-      workerLogger.error({ error: err.message }, '❌ [Excel] Discovery failed');
-    }
-
-    return tables;
-  }
-
-  async fetchRows(config: {
-    tableName: string;
-    schema?: string;
-    strategy: PollingStrategy;
-    timestampColumn?: string;
-    sequenceColumn?: string;
-    lastValue?: string | number | null;
-    limit?: number;
-    customQuery?: string;
-  }): Promise<FetchResult> {
-    if (!this.token) return { rows: [], lastValue: null, hasMore: false };
-
-    const [workbookId, sheetName] = config.tableName.split(':', 2);
-    if (!workbookId || !sheetName) return { rows: [], lastValue: null, hasMore: false };
-
-    const limit = config.limit || 1000;
-
-    try {
-      const rangeUrl = `https://graph.microsoft.com/v1.0/me/drive/items/${workbookId}/workbook/worksheets('${encodeURIComponent(sheetName)}')/usedRange`;
-      const res = await fetch(rangeUrl, {
-        headers: { 'Authorization': `Bearer ${this.token}` },
-      });
-
-      if (!res.ok) {
-        throw new Error(`Graph API ${res.status}`);
-      }
-
-      const range = await res.json();
-      const values: any[][] = range.values || [];
-      if (values.length <= 1) return { rows: [], lastValue: null, hasMore: false };
-
-      // First row = headers
-      const headers = values[0].map((h: any, i: number) => String(h || `Column${i + 1}`));
-      const dataRows = values.slice(1, 1 + limit);
-
-      const rows = dataRows.map((row: any[]) => {
-        const obj: Record<string, any> = {};
-        headers.forEach((h: string, i: number) => {
-          obj[h] = row[i] ?? null;
-        });
-        return obj;
-      });
-
-      return {
-        rows,
-        lastValue: rows.length.toString(),
-        hasMore: values.length - 1 > limit,
-      };
-    } catch (err: any) {
-      workerLogger.error({ sheet: config.tableName, error: err.message }, '❌ [Excel] Fetch failed');
-      return { rows: [], lastValue: null, hasMore: false };
-    }
-  }
-
-  getRowId(row: Record<string, any>, tableName: string): string {
-    // Excel rows don't have natural IDs; use index or first columns
-    return Object.values(row).slice(0, 3).join('-');
-  }
-
-  // ── Token helper ──
-  private async getToken(credentials: ExcelCredentials): Promise<string | null> {
-    if (credentials.accessToken) return credentials.accessToken;
-
-    const { clientId, clientSecret, tenantId = 'common' } = credentials;
-    if (!clientId || !clientSecret) return null;
-
-    try {
-      const res = await fetch(`https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          client_id: clientId, client_secret: clientSecret,
-          scope: 'https://graph.microsoft.com/.default',
-          grant_type: 'client_credentials',
-        }).toString(),
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
-      return data.access_token || null;
-    } catch {
-      return null;
-    }
-  }
-}
-
-// ============================================================================
-// EXCEL POLLING WORKER
-// ============================================================================
 
 export class ExcelPollingWorker extends BasePollingWorker {
   get queueName(): string {

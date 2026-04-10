@@ -882,7 +882,7 @@ export default function SourceDetailView({
             <span className={styles.sdvBreadcrumbSep}>›</span>
             <div className={styles.sdvBreadcrumbCurrent}>
               <div className={styles.sdvSourceLogo}>
-                <Image src={integration.logo} alt={integration.name} fill style={{ objectFit: 'contain' }} />
+                <Image src={integration.logo} alt={integration.name} fill style={{ objectFit: 'contain', transform: integration.id === 'azure' ? 'scale(1.8)' : undefined }} />
               </div>
               <span className={styles.sdvSourceLabel}>{sourceConfig.sourceName} ({integration.name})</span>
             </div>

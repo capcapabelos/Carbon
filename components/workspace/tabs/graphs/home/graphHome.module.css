@@ -1,0 +1,529 @@
+/* ════════════════════════════════════════════════════════════════
+   Graphs — Home view styles
+   ────────────────────────────────────────────────────────────────
+   Mirrors the look of WorkflowsTab's folder/sheet grid (macOS
+   window cards) but standalone: no project layer, every card is
+   a top-level graph. Reuses the workspace CSS variables so it
+   adapts to the same dark/light themes as the rest of the app.
+   ════════════════════════════════════════════════════════════════ */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--ws-bg, #0c0c0e);
+  color: var(--ws-text, #e6e6e8);
+  overflow: hidden;
+}
+
+/* ── Persistent top nav ── */
+
+.topNav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 22px;
+  border-bottom: 1px solid var(--ws-border-subtle, rgba(255, 255, 255, 0.06));
+  background: var(--ws-bg-subtle, rgba(255, 255, 255, 0.02));
+  flex-shrink: 0;
+}
+
+.topNavIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.topNavTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ws-text-secondary, #c8c8cd);
+}
+
+/* ── Page wrap ── */
+
+.pageWrap {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  justify-content: center;
+}
+
+.pageInner {
+  width: 100%;
+  max-width: 1180px;
+  padding: 36px 32px 60px;
+}
+
+/* ── Header ── */
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 26px;
+}
+
+.title {
+  margin: 0 0 4px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ws-text, #e6e6e8);
+}
+
+.sub {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ws-text-tertiary, #8a8a92);
+  max-width: 580px;
+  line-height: 1.5;
+}
+
+/* ── Actions row ── */
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.searchBox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  max-width: 360px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: var(--ws-input-bg, rgba(255, 255, 255, 0.03));
+  color: var(--ws-text-tertiary, #8a8a92);
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.searchBox:focus-within {
+  border-color: var(--ws-border-strong, rgba(255, 255, 255, 0.18));
+  background: var(--ws-bg-subtle, rgba(255, 255, 255, 0.05));
+}
+
+.searchInput {
+  flex: 1;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ws-text, #e6e6e8);
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.searchInput::placeholder {
+  color: var(--ws-text-quaternary, #6c6c74);
+}
+
+.actionsDivider {
+  flex: 1;
+}
+
+.btnPrimary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid #f59e0b;
+  background: linear-gradient(180deg, #f7a920, #e08e07);
+  color: #1a1a1d;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 4px 14px rgba(245, 158, 11, 0.18);
+  transition: transform 0.12s, box-shadow 0.18s, filter 0.12s;
+}
+
+.btnPrimary:hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 18px rgba(245, 158, 11, 0.28);
+}
+
+.btnPrimary:active {
+  transform: translateY(0);
+  filter: brightness(0.98);
+}
+
+/* ── Tabs ── */
+
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--ws-border-subtle, rgba(255, 255, 255, 0.06));
+}
+
+.tab {
+  position: relative;
+  height: 34px;
+  padding: 0 14px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-tertiary, #8a8a92);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: color 0.12s;
+}
+
+.tab:hover {
+  color: var(--ws-text-secondary, #c8c8cd);
+}
+
+.tabActive {
+  color: var(--ws-text, #e6e6e8);
+}
+
+.tabActive::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: #f59e0b;
+}
+
+/* ── Toolbar (count) ── */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.count {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary, #8a8a92);
+}
+
+/* ── Empty state ── */
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 60px 20px;
+  border: 1px dashed var(--ws-border, rgba(255, 255, 255, 0.08));
+  border-radius: 14px;
+  color: var(--ws-text-quaternary, #6c6c74);
+  gap: 8px;
+}
+
+.emptyText {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text-secondary, #c8c8cd);
+}
+
+.emptyHint {
+  font-size: 12.5px;
+  color: var(--ws-text-tertiary, #8a8a92);
+  max-width: 360px;
+  line-height: 1.5;
+}
+
+/* ── Grid ── */
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+/* ── Window card ── */
+
+.window {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: var(--ws-bg-elevated, #16161a);
+  overflow: hidden;
+  cursor: pointer;
+  /* The exit animation drives opacity / transform / filter on the
+     same element, so the transition list covers all of them with the
+     right easing. The hover transition is folded in with shorter
+     timings so the in/out feel keeps its existing snappiness. */
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.32s cubic-bezier(0.32, 0.72, 0.24, 1),
+    opacity 0.32s cubic-bezier(0.32, 0.72, 0.24, 1),
+    filter 0.32s cubic-bezier(0.32, 0.72, 0.24, 1);
+  transform-origin: center;
+  will-change: opacity, transform, filter;
+}
+
+.window:hover {
+  border-color: var(--ws-border-strong, rgba(255, 255, 255, 0.18));
+  box-shadow: 0 4px 22px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--ws-border, rgba(255, 255, 255, 0.08));
+  transform: translateY(-2px);
+}
+
+/* Exit animation — the card melts away in place: opacity to 0, gentle
+   inward scale, slight blur, with a vivid red wash bleeding in from
+   the border so the user understands what's happening. The grid keeps
+   the slot until JS splices the row out (REMOVE_ANIM_MS), so other
+   cards don't snap into the gap mid-fade. */
+.windowRemoving {
+  opacity: 0;
+  transform: scale(0.94) translateY(-3px);
+  filter: blur(6px) saturate(0.85);
+  pointer-events: none;
+  border-color: rgba(239, 68, 68, 0.55) !important;
+  box-shadow:
+    0 0 0 1px rgba(239, 68, 68, 0.35),
+    0 8px 28px rgba(239, 68, 68, 0.18),
+    inset 0 0 24px rgba(239, 68, 68, 0.08) !important;
+}
+
+.windowRemoving:hover {
+  /* Lock the hover lift so the card doesn't flicker upward while it's
+     trying to fade. The exit transform wins. */
+  transform: scale(0.94) translateY(-3px);
+}
+
+/* Title bar */
+
+.windowBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  background: var(--ws-bg-subtle, rgba(255, 255, 255, 0.03));
+  border-bottom: 1px solid var(--ws-border-subtle, rgba(255, 255, 255, 0.06));
+  flex-shrink: 0;
+}
+
+.windowDots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.dotRed,
+.dotYellow,
+.dotGreen {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  opacity: 0.7;
+}
+
+.dotRed { background: #ff5f57; }
+.dotYellow { background: #febc2e; }
+.dotGreen { background: #28c840; }
+
+.windowBarTitle {
+  flex: 1;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ws-text-quaternary, #6c6c74);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+/* Wrapper that anchors the absolute-positioned dropdown to the
+   button. Sits inside .windowBar (which is flex) so it inherits the
+   trailing alignment without disturbing the title's flex:1. */
+.windowMenuWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.windowMenuBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-quaternary, #6c6c74);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s, color 0.12s;
+  flex-shrink: 0;
+}
+
+.window:hover .windowMenuBtn,
+.windowMenuBtnActive {
+  opacity: 1;
+}
+
+.windowMenuBtn:hover,
+.windowMenuBtnActive {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  color: var(--ws-text-secondary, #c8c8cd);
+}
+
+/* Dropdown panel — anchored to the dots button via the wrap. */
+.windowMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 132px;
+  padding: 4px;
+  background: var(--ws-panel-bg, var(--ws-bg-elevated, #1a1a1f));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.10));
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  /* Card titlebar dims body text to a quaternary tint via inheritance —
+     lift the menu back to the normal text colour scale so its items
+     don't look ghosted before hover. */
+  color: var(--ws-text-secondary, #c8c8cd);
+}
+
+.windowMenuDanger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-secondary, #c8c8cd);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  border-radius: 5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s, color 0.12s;
+}
+
+.windowMenuDanger:hover {
+  background: rgba(239, 68, 68, 0.12);
+  color: #ef4444;
+}
+
+/* Body / preview */
+
+.windowBody {
+  position: relative;
+  height: 170px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(45, 114, 210, 0.07) 0%,
+    rgba(0, 0, 0, 0) 65%
+  ), var(--ws-bg, #0c0c0e);
+  overflow: hidden;
+}
+
+.windowBody::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 50%,
+    var(--ws-bg, #0c0c0e) 100%
+  );
+  opacity: 0.35;
+}
+
+.thumbIconWrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 4px 14px rgba(45, 114, 210, 0.28));
+}
+
+/* Live SVG miniature wrapper. Inset slightly so the network never
+   touches the card border, and centred via flex so very small graphs
+   (one or two nodes) sit dead-centre instead of clinging to a corner. */
+.thumbPreviewWrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  /* currentColor drives the edge stroke inside the SVG — pick a soft
+     neutral that reads on both the dark and light card surfaces. */
+  color: rgba(200, 215, 240, 0.55);
+  filter: drop-shadow(0 4px 14px rgba(45, 114, 210, 0.22));
+}
+
+.thumbPreview {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+/* Footer */
+
+.windowFooter {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid var(--ws-border-subtle, rgba(255, 255, 255, 0.06));
+}
+
+.windowName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ws-text, #e6e6e8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.windowMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ws-text-quaternary, #6c6c74);
+}
+
+.metaDot {
+  opacity: 0.6;
+}
+
+/* Responsive */
+
+@media (max-width: 640px) {
+  .pageInner { padding: 24px 18px 48px; }
+  .grid { grid-template-columns: 1fr; }
+  .actions { flex-wrap: wrap; }
+  .searchBox { max-width: none; flex: 1 1 100%; }
+  .actionsDivider { display: none; }
+}

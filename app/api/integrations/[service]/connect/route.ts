@@ -23,7 +23,7 @@ const CREDENTIAL_SERVICES: Record<string, ServiceConfig> = {
   oracle:     { name: 'Oracle Database',  credentialType: 'oracleDBApi',     queueName: 'oracle-polling' },
   mysql:      { name: 'MySQL',            credentialType: 'mysqlApi',        queueName: 'mysql-polling' },
   postgresql: { name: 'PostgreSQL',       credentialType: 'postgresApi',     queueName: 'postgresql-polling' },
-  supabase:   { name: 'Supabase',         credentialType: 'supabaseApi',     queueName: 'supabase-polling' },
+  // (removed v6.0: supabase — no longer in sources stack)
   sqlserver:  { name: 'SQL Server',       credentialType: 'microsoftSqlApi', queueName: 'sqlserver-polling' },
   dynamodb:   { name: 'DynamoDB',         credentialType: 'dynamoDBApi',     queueName: 'dynamodb-polling' },
   
@@ -32,7 +32,7 @@ const CREDENTIAL_SERVICES: Record<string, ServiceConfig> = {
 
   // 🆕 v2.1: Microsoft Excel + Azure
   excel:      { name: 'Microsoft Excel',  credentialType: 'microsoftExcelOAuth2Api',        queueName: 'excel-polling' },
-  azure:      { name: 'Microsoft Azure',  credentialType: 'microsoftAzureMonitorOAuth2Api', queueName: 'azure-polling' },
+  azure:      { name: 'Azure Cosmos DB',  credentialType: 'microsoftAzureCosmosDbSharedKeyApi', queueName: 'azure-polling' },
 };
 
 /**
@@ -84,17 +84,7 @@ function encryptCredentials(data: Record<string, any>): any {
  * MUTATES the credentials object in place.
  */
 function sanitizeCredentials(service: string, credentials: Record<string, any>): void {
-  // Supabase uses REST API — host MUST be full URL with https://
-  if (service === 'supabase') {
-    if (credentials.host) {
-      let host = credentials.host.trim().replace(/\/+$/, '');
-      if (!host.startsWith('http')) {
-        host = `https://${host}`;
-      }
-      credentials.host = host;
-    }
-    return;
-  }
+  // (removed v6.0: supabase host normalization — no longer in sources stack)
 
   // API Token services — just trim whitespace
   if (['hubspot', 'excel', 'azure'].includes(service)) {
@@ -344,62 +334,8 @@ async function testConnection(
 
       // ────────────────────────────────────────────────────────────────
       // EXISTING DATABASE SERVICES
+      // (removed v6.0: case 'supabase' — no longer in sources stack)
       // ────────────────────────────────────────────────────────────────
-      case 'supabase': {
-        const host = credentials.host;
-        const serviceRole = credentials.serviceRole;
-        if (!host || !serviceRole) {
-          return { success: false, error: 'Host y Service Role Secret son requeridos.' };
-        }
-        
-        try {
-          new URL(`${host}/rest/v1/`);
-        } catch {
-          return { success: false, error: `URL inválida: "${host}". Debe ser algo como https://xxxx.supabase.co` };
-        }
-
-        try {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 10000);
-          
-          const res = await fetch(`${host}/rest/v1/`, {
-            method: 'GET',
-            headers: {
-              'apikey': serviceRole,
-              'Authorization': `Bearer ${serviceRole}`,
-            },
-            signal: controller.signal,
-            // @ts-ignore - Next.js fetch cache option
-            cache: 'no-store',
-          });
-          clearTimeout(timeout);
-
-          if (!res.ok) {
-            const body = await res.text().catch(() => '');
-            if (res.status === 401 || res.status === 403) {
-              return { success: false, error: 'Service Role Secret inválido. Verifica en Settings → API → service_role (no el anon key).' };
-            }
-            return { success: false, error: `Supabase respondió ${res.status}: ${body.substring(0, 200)}` };
-          }
-          return { success: true, details: { method: 'rest-api' } };
-        } catch (fetchErr: any) {
-          const realError = fetchErr.cause?.message || fetchErr.message || 'fetch failed';
-          
-          if (realError.includes('ENOTFOUND') || realError.includes('getaddrinfo')) {
-            return { success: false, error: `No se encontró el servidor "${host}". Verifica la URL del proyecto.` };
-          }
-          if (realError.includes('ECONNREFUSED')) {
-            return { success: false, error: `Conexión rechazada por "${host}". Verifica que la URL sea correcta.` };
-          }
-          if (fetchErr.name === 'AbortError' || realError.includes('abort')) {
-            return { success: false, error: `Tiempo de espera agotado conectando a "${host}". Verifica la URL.` };
-          }
-          if (realError.includes('certificate') || realError.includes('SSL') || realError.includes('TLS')) {
-            return { success: false, error: `Error de certificado SSL conectando a "${host}".` };
-          }
-          return { success: false, error: `Error de conexión: ${realError}` };
-        }
-      }
       case 'postgresql': {
         const { Pool } = await import('pg');
         const pool = new Pool({

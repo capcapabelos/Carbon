@@ -1,0 +1,240 @@
+/* ═══════════════════════════════════════════════════════════════════
+   GraphCanvas — CSS module
+   Sigma surface + floating controls.
+   Visual language adapted from the Ogma playground reference:
+   light surface, IBM Plex Sans, soft shadows, 3px corners.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.root {
+  /* Theme-aware tokens. Brand colours (blue/teal) keep their hex
+     because they're equally legible on both surfaces; everything
+     surface/text/border related routes through the global ws-* tokens
+     so the canvas inherits the active theme automatically. */
+  /* Width of the left data-source drawer. Shared with .cornerBtn so
+     the floating button slides exactly to the panel edge when the
+     drawer is out — keep this in sync with graphDataSourceSidebar. */
+  --gc-data-sidebar-w: 380px;
+  --gc-base-color: #4999f7;
+  --gc-active-color: var(--gc-base-color);
+  --gc-group-color: #525fe1;
+  --gc-selection-color: #04ddcb;
+  --gc-text: var(--ws-text);
+  --gc-text-soft: var(--ws-text-secondary);
+  --gc-track: var(--ws-input-bg);
+  --gc-bg: var(--ws-bg);
+  --gc-button-bg: var(--ws-bg-elevated);
+  --gc-shadow: 0 0 4px var(--ws-shadow-heavy);
+  --gc-shadow-hover: 0 0 6px var(--ws-shadow-heavy);
+  --gc-radius: 3px;
+
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--gc-bg);
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  overflow: hidden;
+}
+
+/* Sigma renders into this div directly */
+.surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Linking mode — paint the cursor as a crosshair so the user reads
+   the canvas as "pick a node, pick another node, done". */
+.surfaceLinking,
+.surfaceLinking canvas {
+  cursor: crosshair !important;
+}
+
+/* Rubber-band ghost edge overlay. Sits on top of the WebGL surface
+   but below the toolbar / right rail. Pointer events disabled so it
+   never swallows the click that lands on the target node. */
+.ghostOverlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  /* Above the surface (no z-index) but below the floating UI (z-25
+     for the rail / toolbar). 8 keeps it well separated. */
+  z-index: 8;
+  overflow: visible;
+}
+
+/* ─── Floating data-source button (top-left) ───────────────────── */
+/* Standalone pill-style button anchored to the top-left corner of
+   the canvas. Same visual language as GraphCanvasToolbar (theme-
+   aware surface, soft shadow) but a single-icon affordance so the
+   "drop a data source" action gets its own dedicated spot. */
+.cornerBtn {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--ws-border-light);
+  background: var(--ws-bg-elevated);
+  box-shadow: 0 6px 24px var(--ws-shadow-heavy),
+              0 1px 2px var(--ws-shadow);
+  border-radius: 12px;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  outline: none;
+  padding: 0;
+  /* Sit above the data drawer so the button stays clickable while
+     it slides to the panel edge to act as the collapse handle. */
+  z-index: 25;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  /* Match the panel slide easing/duration so the button glides in
+     lockstep with the drawer rather than racing it. */
+  transition: left 0.32s cubic-bezier(0.22, 0.61, 0.36, 1),
+              background 0.15s, color 0.15s, transform 0.08s,
+              border-color 0.2s, box-shadow 0.2s;
+}
+
+.cornerBtn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.cornerBtn:active {
+  transform: scale(0.94);
+}
+
+.cornerBtn:focus-visible {
+  outline: 2px solid #4999f7;
+  outline-offset: 1px;
+}
+
+/* Drawer-open state. The button slides to the right edge of the
+   panel so it doubles as the collapse handle, and tints to brand
+   blue to match the toolbar's btnActive look. */
+.cornerBtnActive {
+  /* 16px gutter (initial offset) + sidebar width − 16px tuck-in so
+     the button hugs the inside of the panel edge instead of dangling
+     off into the canvas. */
+  left: calc(var(--gc-data-sidebar-w) - 24px);
+  color: #4999f7;
+  background: var(--ws-bg-elevated);
+  border-color: rgba(73, 153, 247, 0.35);
+}
+
+.cornerBtnActive:hover {
+  background: var(--ws-bg-hover);
+}
+
+/* Wrapper for the selected-source logo when it replaces the
+   data-cloud icon. 22×22 sits cleanly inside the 40×40 button
+   with the same optical weight as the 18px line icons. `position:
+   relative` lets next/image's `fill` mode anchor correctly. */
+.cornerBtnLogo {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  display: inline-block;
+  border-radius: 4px;
+  overflow: hidden;
+  /* Subtle inset surface so logos with white backgrounds (e.g.
+     Shopify) don't bleed into the button surface. Theme-aware. */
+  background: var(--ws-bg);
+}
+
+/* ─── Sidebar toggle (top-right) ────────────────────────────────── */
+.sidebarToggle {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  width: 35px;
+  height: 35px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: var(--gc-button-bg);
+  box-shadow: var(--gc-shadow);
+  border-radius: var(--gc-radius);
+  color: var(--gc-text);
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+  z-index: 15;
+  transition: box-shadow 0.15s, color 0.15s;
+}
+
+.sidebarToggle:hover {
+  box-shadow: var(--gc-shadow-hover);
+  color: var(--gc-active-color);
+}
+
+/* ─── Onion decomposition panel (bottom-left) ──────────────────── */
+.onionPanel {
+  position: absolute;
+  bottom: 20px;
+  left: 20px;
+  min-width: 180px;
+  padding: 10px 12px;
+  background: var(--gc-button-bg);
+  border-radius: var(--gc-radius);
+  box-shadow: var(--gc-shadow);
+  font-family: inherit;
+  color: var(--gc-text);
+  z-index: 10;
+}
+
+.onionPanelTitle {
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 8px;
+}
+
+.onionPanelMeta {
+  margin-top: 6px;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--gc-text-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.onionSlider {
+  width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  background: var(--gc-track);
+  border-radius: 2px;
+  outline: none;
+}
+
+.onionSlider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--gc-active-color);
+  cursor: pointer;
+  box-shadow: var(--gc-shadow);
+}
+
+.onionSlider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--gc-active-color);
+  cursor: pointer;
+  border: none;
+  box-shadow: var(--gc-shadow);
+}

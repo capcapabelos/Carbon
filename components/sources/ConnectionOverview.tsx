@@ -153,7 +153,7 @@ export default function ConnectionOverview({
               >
                 <div className={styles.recentColFile}>
                   <div className={styles.recentSourceLogo}>
-                    <Image src={source.logo} alt={source.name} fill style={{ objectFit: 'contain' }} />
+                    <Image src={source.logo} alt={source.name} fill style={{ objectFit: 'contain', transform: source.id === 'azure' ? 'scale(2.2)' : undefined }} />
                   </div>
                   <div className={styles.recentSourceInfo}>
                     <span className={styles.recentSourceName}>{source.name}</span>

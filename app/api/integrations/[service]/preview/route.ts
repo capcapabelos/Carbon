@@ -62,6 +62,7 @@ interface PreviewResult {
   columns: { name: string; type: string }[];
   rows: Record<string, any>[];
   totalRows: number;
+  nextCursor?: string;
   error?: string;
 }
 
@@ -70,7 +71,9 @@ async function previewTableInline(
   credentials: Record<string, any>,
   tableName: string,
   schemaName: string,
-  limit: number
+  limit: number,
+  offset: number = 0,
+  cursor: string | null = null
 ): Promise<PreviewResult> {
   try {
     switch (service) {
@@ -101,14 +104,20 @@ async function previewTableInline(
             type: c.data_type.toUpperCase(),
           }));
 
+          // Estimated count from pg_class.reltuples (zero scan cost).
+          // Falls back to -1 (unknown) if the table is missing from catalog
+          // — UI should treat negative as "unknown / very large".
           const countQuery = await client.query(
-            `SELECT COUNT(*) AS cnt FROM "${schemaName}"."${tableName}"`
+            `SELECT reltuples::bigint AS cnt
+             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = $1 AND c.relname = $2`,
+            [schemaName, tableName]
           );
-          const totalRows = parseInt(countQuery.rows[0]?.cnt) || 0;
+          const totalRows = parseInt(countQuery.rows[0]?.cnt) ?? -1;
 
           const rowsQuery = await client.query(
-            `SELECT * FROM "${schemaName}"."${tableName}" LIMIT $1`,
-            [limit]
+            `SELECT * FROM "${schemaName}"."${tableName}" LIMIT $1 OFFSET $2`,
+            [limit, offset]
           );
           const rows = rowsQuery.rows.map(safeRow);
 
@@ -143,14 +152,18 @@ async function previewTableInline(
             type: c.DATA_TYPE.toUpperCase(),
           }));
 
+          // Estimated count from information_schema (zero scan cost).
+          // InnoDB stats can drift but are good enough for UI hints.
           const [countRows] = await conn.execute(
-            `SELECT COUNT(*) AS cnt FROM \`${tableName}\``
+            `SELECT TABLE_ROWS AS cnt FROM information_schema.TABLES
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+            [credentials.database, tableName]
           );
-          const totalRows = (countRows as any[])[0]?.cnt || 0;
+          const totalRows = Number((countRows as any[])[0]?.cnt ?? -1);
 
           const [dataRows] = await conn.execute(
-            `SELECT * FROM \`${tableName}\` LIMIT ?`,
-            [limit]
+            `SELECT * FROM \`${tableName}\` LIMIT ? OFFSET ?`,
+            [limit, offset]
           );
           const rows = (dataRows as any[]).map(safeRow);
 
@@ -194,14 +207,24 @@ async function previewTableInline(
             type: c.DATA_TYPE.toUpperCase(),
           }));
 
-          const countResult = await pool.request().query(
-            `SELECT COUNT(*) AS cnt FROM [${schemaName}].[${tableName}]`
-          );
-          const totalRows = countResult.recordset[0]?.cnt || 0;
+          // Estimated count from sys.dm_db_partition_stats (zero scan cost).
+          const countResult = await pool.request()
+            .input('tableName', tableName)
+            .input('tableSchema', schemaName)
+            .query(`
+              SELECT SUM(p.rows) AS cnt
+              FROM sys.partitions p
+              JOIN sys.tables t ON t.object_id = p.object_id
+              JOIN sys.schemas s ON s.schema_id = t.schema_id
+              WHERE p.index_id IN (0,1)
+                AND t.name = @tableName AND s.name = @tableSchema
+            `);
+          const totalRows = Number(countResult.recordset[0]?.cnt ?? -1);
 
           const rowsResult = await pool.request()
             .input('limit', limit)
-            .query(`SELECT TOP (@limit) * FROM [${schemaName}].[${tableName}]`);
+            .input('offset', offset)
+            .query(`SELECT * FROM [${schemaName}].[${tableName}] ORDER BY (SELECT NULL) OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`);
           const rows = rowsResult.recordset.map(safeRow);
 
           return { columns, rows, totalRows };
@@ -250,14 +273,18 @@ async function previewTableInline(
             type: c.DATA_TYPE,
           }));
 
+          // Estimated count from ALL_TABLES.NUM_ROWS (zero scan cost,
+          // populated by DBMS_STATS — accurate enough for UI hints).
           const countResult = await conn.execute(
-            `SELECT COUNT(*) AS CNT FROM "${owner}"."${tableName.toUpperCase()}"`
+            `SELECT NUM_ROWS AS CNT FROM ALL_TABLES
+             WHERE OWNER = :owner AND TABLE_NAME = :tableName`,
+            { owner, tableName: tableName.toUpperCase() }
           );
-          const totalRows = ((countResult.rows as any[])?.[0])?.CNT || 0;
+          const totalRows = Number(((countResult.rows as any[])?.[0])?.CNT ?? -1);
 
           const rowsResult = await conn.execute(
-            `SELECT * FROM "${owner}"."${tableName.toUpperCase()}" FETCH FIRST :limit ROWS ONLY`,
-            { limit }
+            `SELECT * FROM "${owner}"."${tableName.toUpperCase()}" OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY`,
+            { offset, limit }
           );
           const rows = ((rowsResult.rows || []) as any[]).map(safeRow);
 
@@ -286,7 +313,24 @@ async function previewTableInline(
           const desc = await client.send(new DescribeTableCommand({ TableName: tableName }));
           const totalRows = desc.Table?.ItemCount || 0;
 
-          const scan = await client.send(new ScanCommand({ TableName: tableName, Limit: limit }));
+          // DynamoDB Scan has no OFFSET. Forward navigation uses
+          // ExclusiveStartKey (opaque cursor). The client passes the
+          // previous page's `nextCursor` here as a base64-encoded JSON
+          // string of the LastEvaluatedKey.
+          let exclusiveStartKey: Record<string, any> | undefined;
+          if (cursor) {
+            try {
+              exclusiveStartKey = JSON.parse(Buffer.from(cursor, 'base64').toString('utf8'));
+            } catch {
+              return { columns: [], rows: [], totalRows: 0, error: 'Invalid cursor' };
+            }
+          }
+
+          const scan = await client.send(new ScanCommand({
+            TableName: tableName,
+            Limit: limit,
+            ExclusiveStartKey: exclusiveStartKey,
+          }));
           const rows = (scan.Items || []).map(item => safeRow(unmarshall(item)));
 
           const columnSet = new Map<string, string>();
@@ -297,7 +341,11 @@ async function previewTableInline(
           }
           const columns = Array.from(columnSet.entries()).map(([name, type]) => ({ name, type }));
 
-          return { columns, rows, totalRows };
+          const nextCursor = scan.LastEvaluatedKey
+            ? Buffer.from(JSON.stringify(scan.LastEvaluatedKey)).toString('base64')
+            : undefined;
+
+          return { columns, rows, totalRows, nextCursor };
         } finally {
           client.destroy();
         }
@@ -342,7 +390,7 @@ async function previewTableInline(
           const headers = values[0].map((h: any, i: number) => String(h || `Column${i + 1}`));
           const columns = headers.map((name: string) => ({ name, type: 'STRING' }));
 
-          const dataRows = values.slice(1, 1 + limit);
+          const dataRows = values.slice(1 + offset, 1 + offset + limit);
           const rows = dataRows.map((row: any[]) => {
             const obj: Record<string, any> = {};
             headers.forEach((h: string, i: number) => {
@@ -375,15 +423,22 @@ async function previewTableInline(
           // Generate CosmosDB auth token
           const authToken = generateCosmosAuthToken('get', 'docs', `dbs/${dbName}/colls/${tableName}`, dateStr, key);
 
+          // CosmosDB paginates via the `x-ms-continuation` header. The
+          // preview UI passes the previous page's token back as `cursor`
+          // and we forward it here. The token is opaque and URL-safe so
+          // no extra encoding is needed.
+          const headers: Record<string, string> = {
+            'Authorization': authToken,
+            'x-ms-version': '2018-12-31',
+            'x-ms-date': dateStr,
+            'x-ms-max-item-count': String(limit),
+            'Content-Type': 'application/json',
+          };
+          if (cursor) headers['x-ms-continuation'] = cursor;
+
           const res = await fetch(cosmosUrl, {
             method: 'GET',
-            headers: {
-              'Authorization': authToken,
-              'x-ms-version': '2018-12-31',
-              'x-ms-date': dateStr,
-              'x-ms-max-item-count': String(limit),
-              'Content-Type': 'application/json',
-            },
+            headers,
           });
 
           if (!res.ok) {
@@ -391,6 +446,7 @@ async function previewTableInline(
             return { columns: [], rows: [], totalRows: 0, error: `CosmosDB ${res.status}: ${errText.substring(0, 200)}` };
           }
 
+          const nextCursor = res.headers.get('x-ms-continuation') || undefined;
           const data = await res.json();
           const documents: any[] = data.Documents || [];
           const totalRows = data._count || documents.length;
@@ -415,7 +471,64 @@ async function previewTableInline(
             return safeRow(clean);
           });
 
-          return { columns, rows, totalRows };
+          return { columns, rows, totalRows, nextCursor };
+        } catch (err: any) {
+          return { columns: [], rows: [], totalRows: 0, error: err.message };
+        }
+      }
+
+      // ================================================================
+      // HUBSPOT — v5.0: Delegated to the HubSpotAdapter
+      //
+      // The adapter's fetchRows() reuses the streamRows generator under
+      // the hood for a single batch — for CRM resources it hits the
+      // /crm/v3/objects/{type} endpoint with the configured properties
+      // and `after` cursor pagination, for simple_list resources it
+      // does a one-shot fetch, for email_events it uses offset cursor.
+      //
+      // Each row is already flattened by flattenCRMRow so columns are
+      // first-class fields (no `data->>'properties'->>'email'` paths).
+      // ================================================================
+      case 'hubspot': {
+        try {
+          const { HubSpotAdapter } = await import('@/lib/workers/adapters/cloud/hubspot-adapter');
+          const adapter = new HubSpotAdapter();
+          try {
+            await adapter.connect(credentials as any);
+
+            // HubSpot CRM uses an opaque `after` cursor. The preview UI
+            // forwards the previous page's nextCursor as `cursor` here.
+            const result = await adapter.previewPage({
+              tableName,
+              limit: Math.min(limit, 100),
+              after: cursor,
+            });
+
+            // Infer columns from the rows we fetched. HubSpot's column
+            // set is sparse (not every row has every property), so we
+            // union across all rows to get a complete view.
+            const columnSet = new Map<string, string>();
+            for (const row of result.rows) {
+              for (const [k, v] of Object.entries(row)) {
+                if (!columnSet.has(k) || columnSet.get(k) === 'STRING') {
+                  columnSet.set(k, inferType(v));
+                }
+              }
+            }
+            const columns = Array.from(columnSet.entries()).map(([name, type]) => ({ name, type }));
+
+            return {
+              columns,
+              rows: result.rows.map(safeRow),
+              // HubSpot doesn't expose a true total for list endpoints —
+              // fall back to the rows we have, but the cursor (nextAfter)
+              // is what actually drives pagination in the UI.
+              totalRows: result.total ?? result.rows.length,
+              nextCursor: result.nextAfter ?? undefined,
+            };
+          } finally {
+            await adapter.disconnect();
+          }
         } catch (err: any) {
           return { columns: [], rows: [], totalRows: 0, error: err.message };
         }
@@ -511,6 +624,8 @@ export async function GET(
   const tableName = request.nextUrl.searchParams.get('table');
   const schemaName = request.nextUrl.searchParams.get('schema') || 'public';
   const limit = Math.min(parseInt(request.nextUrl.searchParams.get('limit') || '100'), 500);
+  const offset = Math.max(parseInt(request.nextUrl.searchParams.get('offset') || '0'), 0);
+  const cursor = request.nextUrl.searchParams.get('cursor');
 
   if (!userId) {
     return NextResponse.json({ error: 'userId is required' }, { status: 400 });
@@ -543,7 +658,7 @@ export async function GET(
     return NextResponse.json({ error: 'Failed to decrypt credentials' }, { status: 500 });
   }
 
-  const result = await previewTableInline(service, credentials, tableName, schemaName, limit);
+  const result = await previewTableInline(service, credentials, tableName, schemaName, limit, offset, cursor);
 
   if (result.error) {
     return NextResponse.json({
@@ -556,6 +671,7 @@ export async function GET(
     columns: result.columns,
     rows: result.rows,
     totalRows: result.totalRows,
+    nextCursor: result.nextCursor,
     table: tableName,
     schema: schemaName,
   });

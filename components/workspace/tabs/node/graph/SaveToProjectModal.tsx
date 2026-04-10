@@ -77,7 +77,7 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
           projectId: location.projectId,
           parentId: location.folderId,
           name: fileName.trim(),
-          fileType: 'graph',
+          fileType: 'lineage',
           sourceId: finalGraphId,
           metadata: { node_graph_id: finalGraphId },
         }),
@@ -108,7 +108,7 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '18px 22px 14px', borderBottom: '1px solid var(--ws-border, #e5e7eb)' }}>
           <div style={{ width: 32, height: 32, borderRadius: 8, background: '#CF3F3818', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            {renderIconByName('layout', 18, '#CF3F38')}
+            {renderIconByName('data-lineage', 18, '#CF3F38')}
           </div>
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)' }}>Save graph</div>
@@ -125,7 +125,7 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
           <div>
             <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary, #57606a)', marginBottom: 6, display: 'block' }}>Name</label>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 12px', borderRadius: 8, border: '1px solid var(--ws-border-strong, #d0d7de)', background: 'var(--ws-bg-elevated, #fff)' }}>
-              {renderIconByName('layout', 16, 'var(--ws-text-tertiary, #8b949e)')}
+              {renderIconByName('data-lineage', 16, 'var(--ws-text-tertiary, #8b949e)')}
               <input ref={nameRef} value={fileName} onChange={e => setFileName(e.target.value)} autoFocus
                 onKeyDown={e => { if (e.key === 'Enter' && canSave) handleSave(); }}
                 style={{ flex: 1, border: 'none', outline: 'none', fontSize: 13, fontFamily: 'inherit', color: 'var(--ws-text, #1d1d1f)', background: 'transparent' }}

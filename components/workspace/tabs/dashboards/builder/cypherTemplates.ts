@@ -6,9 +6,9 @@
  * in the Data tab sidebar, we auto-generate a relevant Cypher query and pre-populate
  * the embedded editor in Cypher mode.
  *
- * These templates mirror the patterns from twin/query/templates/TemplateLibrary.tsx
- * but are adapted for the dashboard context — focused on producing tabular data
- * that widgets can consume (not graph visualization).
+ * These templates were originally lifted from the discarded Twin query
+ * panel and adapted for the dashboard context — focused on producing
+ * tabular data that widgets can consume (not graph visualization).
  *
  * The queries use the same /api/model/twin endpoint (action: 'query') with
  * user isolation via $userId injection, LIMIT enforcement, and read-only safety.

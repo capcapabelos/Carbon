@@ -43,7 +43,7 @@ export default function SummaryStep({
             <span className={styles.wizSummaryLabel}>Source</span>
             <div className={styles.wizSummaryValue}>
               <div className={styles.wizSummaryLogo}>
-                <Image src={serviceLogo} alt={serviceName} fill style={{ objectFit: 'contain' }} />
+                <Image src={serviceLogo} alt={serviceName} fill style={{ objectFit: 'contain', transform: serviceLogo.includes('cosmos') ? 'scale(1.8)' : undefined }} />
               </div>
               <span>{serviceName}</span>
             </div>

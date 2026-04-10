@@ -1,0 +1,1144 @@
+/* ═══════════════════════════════════════════════════════════════════
+   GraphBuildSidebar — right-edge build drawer.
+   Shares the visual language of GraphSidebar / GraphDataSourceSidebar
+   (theme-aware surface, IBM Plex Sans, soft shadow leaking left,
+   3px radius). Width is the shared canonical drawer width — kept in
+   sync with the other two right-edge drawers and with the rail's
+   .rootShifted offset.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.root {
+  --gb-accent: #4999f7;
+
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  /* Slightly wider than the other two right-edge drawers (420px) so
+     the property table + tab strip have breathing room. Keep this
+     value in sync with .rootShiftedBuild in
+     graphCanvasRightRail.module.css. */
+  width: 480px;
+  background: var(--ws-bg-elevated);
+  box-shadow: -4px 0 24px var(--ws-shadow-heavy);
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  color: var(--ws-text);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  transform: translateX(0);
+  transition: transform 0.32s cubic-bezier(0.22, 0.61, 0.36, 1),
+              background 0.2s, color 0.2s;
+  overflow: hidden;
+}
+
+.closed {
+  transform: translateX(110%);
+  pointer-events: none;
+}
+
+.open {
+  transform: translateX(0);
+}
+
+/* ─── Header ───────────────────────────────────────────────────── */
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 18px 18px 14px;
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.eyebrow {
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ws-text-tertiary);
+}
+
+.title {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.closeBtn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: var(--ws-bg-subtle);
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--ws-text);
+  transition: background 0.15s, color 0.15s;
+}
+
+.closeBtn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--gb-accent);
+}
+
+/* ─── Scrollable body ─────────────────────────────────────────── */
+.body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 18px;
+}
+
+/* ─── Empty-state placeholder ─────────────────────────────────── */
+.placeholder {
+  margin-top: 24px;
+  padding: 18px;
+  border: 1px dashed var(--ws-border);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ws-text-secondary);
+  text-align: center;
+}
+
+/* ─── Sections (label / properties / constraints / indexes) ───── */
+.section {
+  margin-bottom: 18px;
+}
+
+.section + .section {
+  padding-top: 18px;
+  border-top: 1px solid var(--ws-border-subtle);
+}
+
+.sectionTitle {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ws-text-tertiary);
+  margin-bottom: 8px;
+}
+
+.fieldLabel {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text-secondary);
+  margin-bottom: 4px;
+}
+
+/* ─── Form controls ──────────────────────────────────────────── */
+.input,
+.select {
+  width: 100%;
+  padding: 8px 10px;
+  background: var(--ws-input-bg);
+  border: 1px solid var(--ws-border);
+  border-radius: 4px;
+  color: var(--ws-text);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  box-sizing: border-box;
+}
+
+.input:focus,
+.select:focus {
+  border-color: var(--gb-accent);
+  box-shadow: 0 0 0 2px rgba(73, 153, 247, 0.18);
+}
+
+.select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Native <option> elements inherit only what the OS theme + the
+   element's `color-scheme` give them. On Chromium dark popups the
+   default option text contrast is awful (almost invisible grey on
+   grey), so we force the theme tokens explicitly. Applies to every
+   select inside the build sidebar — dataset picker + property
+   table type/column dropdowns. */
+.select option,
+.propSelect option {
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+}
+.propSelect optgroup {
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+  font-weight: 600;
+  font-size: 11px;
+}
+.propSelect optgroup option {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--ws-text);
+  padding-left: 4px;
+}
+
+.errorText {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #e11d48;
+}
+
+/* ─── Inline validation states ──────────────────────────────── */
+.inputError {
+  border-color: #e53935 !important;
+  box-shadow: 0 0 0 2px rgba(229, 57, 53, 0.18) !important;
+}
+
+.fieldError {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #f87171;
+}
+
+.fieldErrorDot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e53935;
+}
+
+.validationBanner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-top: 10px;
+  background: rgba(229, 57, 53, 0.08);
+  border: 1px solid rgba(229, 57, 53, 0.25);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #f87171;
+}
+
+.validationBannerIcon {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #e53935;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* ─── Row + floating-menu wrapper ───────────────────────────── */
+/* Anchors the absolutely-positioned Map properties menu so it can
+   spawn just below the row without pushing any sibling content
+   (like the property table) out of the way. */
+.rowWrap {
+  position: relative;
+}
+
+/* ─── Inline row (select + action button) ───────────────────── */
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.row .select {
+  flex: 1;
+  min-width: 0;
+}
+
+.actionBtn {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border);
+  border-radius: 4px;
+  color: var(--ws-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.actionBtn:hover:not(:disabled) {
+  background: var(--ws-bg-hover);
+  border-color: var(--gb-accent);
+  color: var(--gb-accent);
+}
+
+.actionBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ─── Map properties menu (floating popover) ─────────────────── */
+/* Absolutely positioned just below the dataset row so it overlays
+   anything beneath (e.g. the property table) instead of pushing it
+   down. The wrapper .rowWrap is the positioning context. Higher
+   z-index than the rest of the section content so the menu stays
+   on top during scroll. */
+.mapMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  border: 1px solid var(--ws-border);
+  border-radius: 6px;
+  background: var(--ws-bg-elevated);
+  box-shadow: 0 12px 32px var(--ws-shadow-heavy),
+              0 2px 6px var(--ws-shadow);
+  overflow: hidden;
+}
+
+.mapMenuHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-subtle);
+}
+
+.mapMenuAll {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+}
+
+.mapMenuAll input[type='checkbox'] {
+  cursor: pointer;
+  accent-color: var(--gb-accent);
+}
+
+.mapMenuCount {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary);
+  font-feature-settings: 'tnum';
+}
+
+.mapMenuList {
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+}
+
+.mapMenuRow {
+  padding: 0;
+}
+
+.mapMenuLabel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ws-text);
+  transition: background 0.12s;
+}
+
+.mapMenuLabel:hover {
+  background: var(--ws-bg-hover);
+}
+
+.mapMenuLabel input[type='checkbox'] {
+  cursor: pointer;
+  accent-color: var(--gb-accent);
+  flex: 0 0 auto;
+}
+
+.mapMenuColName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mapMenuColType {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ws-text-tertiary);
+  padding: 2px 6px;
+  background: var(--ws-bg-subtle);
+  border-radius: 3px;
+}
+
+.mapMenuFoot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-subtle);
+}
+
+/* ─── Generic ghost / primary buttons (used in the menu foot) ── */
+.btnGhost,
+.btnPrimary {
+  padding: 6px 14px;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.btnGhost {
+  background: transparent;
+  border: 1px solid var(--ws-border);
+  color: var(--ws-text-secondary);
+}
+
+.btnGhost:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.btnPrimary {
+  background: var(--gb-accent);
+  border: 1px solid var(--gb-accent);
+  color: #ffffff;
+}
+
+.btnPrimary:hover {
+  filter: brightness(1.08);
+}
+
+/* ─── Section header (title + inline icon button) ─────────────── */
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.sectionHead .sectionTitle {
+  margin-bottom: 0;
+}
+
+.iconBtn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border);
+  border-radius: 4px;
+  color: var(--ws-text);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.iconBtn:hover:not(:disabled) {
+  background: var(--ws-bg-hover);
+  border-color: var(--gb-accent);
+  color: var(--gb-accent);
+}
+
+.iconBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ─── Mapped property table ──────────────────────────────────── */
+.propTable {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Scrollable container for the property rows. The header lives
+   outside this wrapper so it stays anchored at the top while the
+   body scrolls. Max-height is sized for ~6 rows of comfortable
+   reading; anything taller starts scrolling. */
+.propTableScroll {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 280px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-top: 6px;
+  /* Pad the scrollbar gutter so rows never sit flush against the
+     scrollbar when overflow kicks in. */
+  padding-right: 2px;
+}
+
+/* Grid template: checkbox | name | type | column | remove */
+.propTableRow {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: 8px;
+}
+
+.propTableHead {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ws-text-tertiary);
+  padding: 0 2px 6px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+}
+
+.propTableHead [role='columnheader'] {
+  padding: 0 2px;
+}
+
+.propTableCheckCol,
+.propTableActionsCol {
+  /* Empty header cells — just keep the grid alignment. */
+  display: block;
+}
+
+.propTableCheck {
+  justify-self: center;
+  cursor: pointer;
+  accent-color: var(--gb-accent);
+}
+
+/* Tag-style name input with a soft pill background, mirrors the
+   editable chips in the screenshot. */
+.propNameInput {
+  min-width: 0;
+  width: 100%;
+  padding: 5px 9px;
+  background: var(--ws-bg-subtle);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--ws-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  outline: none;
+  transition: border-color 0.15s, background 0.15s;
+  box-sizing: border-box;
+}
+
+.propNameInput:hover {
+  background: var(--ws-bg-hover);
+}
+
+.propNameInput:focus {
+  background: var(--ws-bg);
+  border-color: var(--gb-accent);
+}
+
+.propSelect {
+  min-width: 0;
+  width: 100%;
+  padding: 5px 8px;
+  background: var(--ws-input-bg);
+  border: 1px solid var(--ws-border);
+  border-radius: 4px;
+  color: var(--ws-text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  box-sizing: border-box;
+}
+
+.propSelect:hover {
+  border-color: var(--gb-accent);
+}
+
+.propSelect:focus {
+  border-color: var(--gb-accent);
+  box-shadow: 0 0 0 2px rgba(73, 153, 247, 0.18);
+}
+
+.propRemoveBtn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--ws-text-tertiary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s, color 0.15s;
+}
+
+.propRemoveBtn:hover {
+  background: rgba(225, 29, 72, 0.12);
+  color: #e11d48;
+}
+
+/* ─── Sub-section (e.g. ID inside the Properties tab) ──────────── */
+.subSection {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ws-border-subtle);
+}
+
+.subSectionTitle {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ws-text-tertiary);
+  margin-bottom: 4px;
+}
+
+.subSectionHint {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--ws-text-secondary);
+  margin-bottom: 10px;
+}
+
+/* Arrow glyph used in the edge header to read "Source → Target".
+   Slightly tinted in the brand accent so it stands apart from the
+   plain endpoint labels. */
+.relArrow {
+  display: inline-block;
+  margin: 0 4px;
+  color: var(--gb-accent);
+  font-weight: 600;
+}
+
+/* ─── Edge Node-mapping table ────────────────────────────────── */
+/* Four-column table: endpoint label | node name | ID props | ID column.
+   The first column is narrow (Source/Target label), the rest flex. */
+.nodeMappingTable {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--ws-border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.nmHeader {
+  display: grid;
+  grid-template-columns: 60px 1fr 1fr 1fr;
+  gap: 0;
+  padding: 6px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ws-text-tertiary);
+  border-bottom: 1px solid var(--ws-border-subtle);
+}
+
+.nmRow {
+  display: grid;
+  grid-template-columns: 60px 1fr 1fr 1fr;
+  gap: 0;
+  align-items: center;
+  padding: 8px 8px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+}
+.nmRow:last-child {
+  border-bottom: none;
+}
+
+.nmEndpoint {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ws-text-primary);
+}
+
+.nmNode {
+  font-size: 11px;
+  color: var(--ws-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 6px;
+}
+
+.nmIdProps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  align-items: center;
+  padding-right: 6px;
+}
+
+.nmIdChip {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--gb-accent, #4999f7);
+  color: #fff;
+  white-space: nowrap;
+}
+
+.nmUndefined {
+  font-size: 10px;
+  color: var(--ws-text-tertiary);
+  font-style: italic;
+}
+
+/* Make the select inside the mapping row fit the cell */
+.nmRow .select {
+  width: 100%;
+  min-width: 0;
+}
+
+/* ─── ID multi-select (chip input + dropdown) ─────────────────── */
+/* The whole component lives in a relatively-positioned wrapper so
+   the dropdown can spawn absolutely just below the input box. */
+.idMultiselect {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  background: var(--ws-input-bg);
+  border: 1px solid var(--gb-accent);
+  border-radius: 4px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  box-shadow: 0 0 0 2px rgba(73, 153, 247, 0.18);
+}
+
+.idMultiselectBox {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  cursor: text;
+}
+
+.idMultiselectInput {
+  flex: 1;
+  min-width: 60px;
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 4px 2px;
+  color: var(--ws-text);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.idMultiselectInput::placeholder {
+  color: var(--ws-text-tertiary);
+}
+
+/* Right-side action buttons (clear all + chevron toggle). */
+.idMultiselectAction {
+  flex: 0 0 auto;
+  width: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: var(--ws-text-secondary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  transition: color 0.15s, background 0.15s;
+}
+
+.idMultiselectAction:hover:not(:disabled) {
+  color: var(--gb-accent);
+  background: var(--ws-bg-hover);
+}
+
+.idMultiselectAction:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.idMultiselectDivider {
+  flex: 0 0 auto;
+  width: 1px;
+  align-self: center;
+  height: 60%;
+  background: var(--ws-border);
+}
+
+/* ─── Chip ──────────────────────────────────────────────────── */
+.idChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px 3px 8px;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border);
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text);
+  max-width: 100%;
+}
+
+.idChipName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.idChipRemove {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  color: var(--ws-text-tertiary);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s, color 0.12s;
+}
+
+.idChipRemove:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+/* ─── Dropdown (floats below the input) ───────────────────────── */
+.idDropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border);
+  border-radius: 6px;
+  box-shadow: 0 12px 32px var(--ws-shadow-heavy),
+              0 2px 6px var(--ws-shadow);
+  padding: 4px 0;
+}
+
+.idDropdownEmpty {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+}
+
+.idDropdownItem {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  background: transparent;
+  border: none;
+  color: var(--ws-text);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s;
+}
+
+.idDropdownItem:hover {
+  background: var(--ws-bg-hover);
+}
+
+.idDropdownItemName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.idDropdownItemType {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ws-text-tertiary);
+  padding: 2px 6px;
+  background: var(--ws-bg-subtle);
+  border-radius: 3px;
+}
+
+/* ─── Constraints tab ───────────────────────────────────────── */
+.constraintGroup {
+  margin-top: 14px;
+}
+
+.constraintGroup + .constraintGroup {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ws-border-subtle);
+}
+
+.constraintGroupTitle {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ws-text-tertiary);
+  margin-bottom: 8px;
+}
+
+.constraintGroupHint {
+  margin-left: 6px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ws-text-quaternary);
+  font-size: 10px;
+}
+
+.constraintEmpty {
+  padding: 10px 12px;
+  font-size: 11px;
+  font-style: italic;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+  border: 1px dashed var(--ws-border);
+  border-radius: 4px;
+}
+
+/* ─── Constraint card ──────────────────────────────────────── */
+.constraintCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border);
+  border-radius: 6px;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.constraintCard:hover {
+  border-color: var(--ws-border-light);
+}
+
+.constraintCardReadOnly {
+  background: transparent;
+  border-style: dashed;
+  opacity: 0.78;
+}
+
+.constraintCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.constraintKindBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  background: rgba(73, 153, 247, 0.12);
+  color: var(--gb-accent);
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.constraintCardChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.constraintChip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border);
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text);
+}
+
+/* ─── Add-constraint form ──────────────────────────────────── */
+.constraintForm {
+  margin-top: 8px;
+  padding: 12px;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.constraintForm .fieldLabel {
+  margin-top: 4px;
+}
+
+.constraintFormList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--ws-border);
+  border-radius: 4px;
+  background: var(--ws-bg);
+}
+
+.constraintFormRow {
+  padding: 0;
+}
+
+.constraintFormLabel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ws-text);
+  transition: background 0.12s;
+}
+
+.constraintFormLabel:hover {
+  background: var(--ws-bg-hover);
+}
+
+.constraintFormLabel input[type='checkbox'] {
+  cursor: pointer;
+  accent-color: var(--gb-accent);
+  flex: 0 0 auto;
+}
+
+.constraintFormFoot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* ─── Add constraint button (collapsed state) ─────────────── */
+.constraintAddBtn {
+  margin-top: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  background: transparent;
+  border: 1px dashed var(--ws-border);
+  border-radius: 4px;
+  color: var(--ws-text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.constraintAddBtn:hover:not(:disabled) {
+  background: var(--ws-bg-hover);
+  border-color: var(--gb-accent);
+  color: var(--gb-accent);
+}
+
+.constraintAddBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ─── Tabs row ──────────────────────────────────────────────── */
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+}
+
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  padding: 8px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.tab:hover {
+  color: var(--ws-text);
+}
+
+.tabActive {
+  color: var(--gb-accent);
+}
+
+.tabActive::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--gb-accent);
+  border-radius: 2px 2px 0 0;
+}

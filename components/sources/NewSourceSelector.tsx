@@ -91,7 +91,9 @@ export default function NewSourceSelector({
   }, [allIntegrations, search]);
 
   const sorted = useMemo(() => {
-    return [...filtered].sort((a, b) => a.name.localeCompare(b.name));
+    return [...filtered]
+      .filter(i => i.id !== 'microsoft')
+      .sort((a, b) => a.name.localeCompare(b.name));
   }, [filtered]);
 
   return (
@@ -153,7 +155,10 @@ export default function NewSourceSelector({
                       src={integration.logo}
                       alt={integration.name}
                       fill
-                      style={{ objectFit: 'contain' }}
+                      style={{
+                        objectFit: 'contain',
+                        transform: integration.id === 'azure' ? 'scale(2.2)' : undefined,
+                      }}
                     />
                   </div>
                   <div className={styles.sourceCardNameLine}>

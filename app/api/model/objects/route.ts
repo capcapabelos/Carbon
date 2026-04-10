@@ -36,6 +36,12 @@ export async function GET(request: NextRequest) {
   const userId = searchParams.get('userId');
   const objectId = searchParams.get('objectId');
   const search = searchParams.get('search') || '';
+  // Keyset cursor — composite (name, id) so we can break ties on duplicate
+  // names. Sent back to the client as `nextCursor`. When supplied, replaces
+  // offset pagination entirely.
+  const cursorName = searchParams.get('cursorName');
+  const cursorId = searchParams.get('cursorId');
+  // Legacy offset path is kept as a fallback for the first page (no cursor).
   const page = parseInt(searchParams.get('page') || '1', 10);
   const limit = Math.min(parseInt(searchParams.get('limit') || '50', 10), 200);
   const offset = (page - 1) * limit;
@@ -59,31 +65,100 @@ export async function GET(request: NextRequest) {
 
     if (!objectTypeId && !search.trim()) return NextResponse.json({ error: 'objectTypeId or search required' }, { status: 400 });
 
-    // Use resolved view for list — merges dataset_row.data + property_overrides
+    // ── Build base query ───────────────────────────────────────────
+    // Resolved view merges dataset_row.data + property_overrides.
+    // We always order by (name, id) so the keyset cursor is well-defined.
+    // count: 'estimated' uses pg_class.reltuples — O(1) regardless of size.
     let query = supabaseAdmin
-      .from('objects_resolved').select('*', { count: 'exact' })
+      .from('objects_resolved').select('*', { count: 'estimated' })
       .eq('user_id', userId)
       .neq('status', 'archived')
       .order('name', { ascending: true })
-      .range(offset, offset + limit - 1);
+      .order('id', { ascending: true })
+      .limit(limit + 1); // fetch one extra to detect hasMore without a count
 
     if (objectTypeId) query = query.eq('object_type_id', objectTypeId);
-    if (search.trim()) query = query.ilike('name', `%${search.trim()}%`);
 
-    const { data, error, count } = await query;
-    if (error) {
-      // Fallback to raw table if view fails
-      let fallback = supabaseAdmin.from('objects').select('*', { count: 'exact' }).eq('user_id', userId).neq('status', 'archived').order('name', { ascending: true }).range(offset, offset + limit - 1);
-      if (objectTypeId) fallback = fallback.eq('object_type_id', objectTypeId);
-      if (search.trim()) fallback = fallback.ilike('name', `%${search.trim()}%`);
-      const { data: fbData, error: fbErr, count: fbCount } = await fallback;
-      if (fbErr) throw fbErr;
-      return NextResponse.json({ objects: fbData || [], total: fbCount || 0, page, limit, totalPages: Math.ceil((fbCount || 0) / limit) });
+    // ── Smart multi-token search ───────────────────────────────────
+    // Splits the query by whitespace and ANDs all tokens. Each token is
+    // a substring match on `name`. Backed by the GIN trigram index on
+    // objects.name, so substring search is index-accelerated rather than
+    // a sequential scan. Tokens are escaped so `%` and `_` are literal.
+    const searchTerm = search.trim();
+    if (searchTerm) {
+      const tokens = searchTerm.split(/\s+/).filter(Boolean).slice(0, 8);
+      for (const tok of tokens) {
+        const escaped = tok.replace(/[%_]/g, '\\$&');
+        query = query.ilike('name', `%${escaped}%`);
+      }
     }
 
+    // ── Pagination: cursor first, offset fallback ──────────────────
+    if (cursorName !== null) {
+      // Keyset: (name > cursorName) OR (name = cursorName AND id > cursorId)
+      // Postgres handles this efficiently with the (name, id) order.
+      const safeName = cursorName.replace(/,/g, '\\,');
+      const safeId = (cursorId || '').replace(/,/g, '\\,');
+      query = query.or(`name.gt.${safeName},and(name.eq.${safeName},id.gt.${safeId})`);
+    } else if (page > 1) {
+      // Offset fallback for legacy callers — discouraged at scale.
+      query = query.range(offset, offset + limit);
+    }
+
+    const { data: rawData, error, count } = await query;
+
+    if (error) {
+      // Fallback to raw `objects` table if the view fails. Same logic.
+      let fallback = supabaseAdmin
+        .from('objects').select('*', { count: 'estimated' })
+        .eq('user_id', userId)
+        .neq('status', 'archived')
+        .order('name', { ascending: true })
+        .order('id', { ascending: true })
+        .limit(limit + 1);
+      if (objectTypeId) fallback = fallback.eq('object_type_id', objectTypeId);
+      if (searchTerm) {
+        const tokens = searchTerm.split(/\s+/).filter(Boolean).slice(0, 8);
+        for (const tok of tokens) {
+          const escaped = tok.replace(/[%_]/g, '\\$&');
+          fallback = fallback.ilike('name', `%${escaped}%`);
+        }
+      }
+      if (cursorName !== null) {
+        const safeName = cursorName.replace(/,/g, '\\,');
+        const safeId = (cursorId || '').replace(/,/g, '\\,');
+        fallback = fallback.or(`name.gt.${safeName},and(name.eq.${safeName},id.gt.${safeId})`);
+      } else if (page > 1) {
+        fallback = fallback.range(offset, offset + limit);
+      }
+      const { data: fbRaw, error: fbErr, count: fbCount } = await fallback;
+      if (fbErr) throw fbErr;
+      const fb = fbRaw || [];
+      const fbHasMore = fb.length > limit;
+      const fbObjects = fbHasMore ? fb.slice(0, limit) : fb;
+      const fbLast = fbObjects[fbObjects.length - 1];
+      return NextResponse.json({
+        objects: fbObjects,
+        total: fbCount || 0,
+        page, limit,
+        totalPages: Math.ceil((fbCount || 0) / limit),
+        hasMore: fbHasMore,
+        nextCursor: fbHasMore && fbLast ? { name: fbLast.name, id: fbLast.id } : null,
+      });
+    }
+
+    const data = rawData || [];
+    const hasMore = data.length > limit;
+    const objects = hasMore ? data.slice(0, limit) : data;
+    const last = objects[objects.length - 1];
+
     return NextResponse.json({
-      objects: data || [], total: count || 0, page, limit,
+      objects,
+      total: count || 0,
+      page, limit,
       totalPages: Math.ceil((count || 0) / limit),
+      hasMore,
+      nextCursor: hasMore && last ? { name: last.name, id: last.id } : null,
     });
   } catch (err: any) {
     console.error('[Objects API] GET error:', err);
@@ -287,7 +362,7 @@ async function handleBulkCreate(body: any) {
 
 async function updateObjectCount(objectTypeId: string) {
   try {
-    const { count } = await supabaseAdmin.from('objects').select('id', { count: 'exact', head: true }).eq('object_type_id', objectTypeId).neq('status', 'archived');
+    const { count } = await supabaseAdmin.from('objects').select('id', { count: 'estimated', head: true }).eq('object_type_id', objectTypeId).neq('status', 'archived');
     await supabaseAdmin.from('object_types').update({ object_count: count || 0 }).eq('id', objectTypeId);
   } catch (err) { console.error('[Objects API] updateObjectCount error:', err); }
 }

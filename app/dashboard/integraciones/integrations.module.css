@@ -1444,7 +1444,6 @@
   width: 28px;
   height: 28px;
   border-radius: 4px;
-  overflow: hidden;
   flex-shrink: 0;
   background: #eff1f3;
 }

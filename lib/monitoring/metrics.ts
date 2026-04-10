@@ -243,15 +243,7 @@ export const redisMemoryUsageGauge = new Gauge({
  * ============================================================================
  */
 
-/**
- * Counter: Shopify API calls
- */
-export const shopifyApiCallsTotal = new Counter({
-  name: 'shopify_api_calls_total',
-  help: 'Total number of Shopify API calls',
-  labelNames: ['endpoint', 'status'],
-  registers: [registry],
-});
+// (removed v6.0: shopifyApiCallsTotal — Shopify no longer in sources stack)
 
 /**
  * Counter: Outlook API calls

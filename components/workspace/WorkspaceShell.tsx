@@ -92,7 +92,7 @@ const SettingsTab       = dynamic(() => import('./tabs/SettingsTab'),           
 const FilesTab          = dynamic(() => import('./tabs/projects/FilesTab'),          { loading: () => <ViewLoader />, ssr: false });
 const ModelTab          = dynamic(() => import('./tabs/modelmanager/ModelTab'),      { loading: () => <ViewLoader />, ssr: false });
 const NodeTab           = dynamic(() => import('./tabs/node/NodeTab'),               { loading: () => <ViewLoader />, ssr: false });
-const TwinTab           = dynamic(() => import('./tabs/twin/TwinTab'),               { loading: () => <ViewLoader />, ssr: false });
+const GraphsTab         = dynamic(() => import('./tabs/graphs/GraphTab'),            { loading: () => <ViewLoader />, ssr: false });
 const StudioTab         = dynamic(() => import('./tabs/studio/StudioTab'),           { loading: () => <ViewLoader />, ssr: false });
 const DashboardTab      = dynamic(() => import('./tabs/dashboards/DashboardTab'),    { loading: () => <ViewLoader />, ssr: false });
 const SqlEditorTab      = dynamic(() => import('./tabs/editor/SqlEditorTab'),         { loading: () => <ViewLoader />, ssr: false });
@@ -203,9 +203,14 @@ export interface WorkspaceTab {
 
 export type RecentIconType =
   | 'folder' | 'file' | 'project' | 'dataset' | 'notebook'
-  | 'source' | 'object' | 'link' | 'app' | 'graph'
-  | 'workflow' | 'search' | 'settings' | 'model' | 'twin'
+  | 'source' | 'object' | 'link' | 'app' | 'graph' | 'lineage'
+  | 'workflow' | 'search' | 'settings' | 'model'
   | 'studio' | 'object_type' | 'dashboard' | 'page' | 'dataset_tab';
+// NB: `'twin'` was removed in 2026-04 — the legacy Twin tab is gone.
+// `'graph'` now represents an instance of the new Graphs feature (blue
+// bp graph icon), and `'lineage'` represents the Canvas / lineage editor
+// (red bp data-lineage icon). Existing recents persisted under the old
+// `'twin'` key are stripped at load time below in `migrateRecents`.
 
 export interface RecentItem {
   key: string;
@@ -334,11 +339,11 @@ const VIEW_ICONS: Record<TabType, any> = {
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
-  home: 'Home', object: 'Object', explorer: 'Explorer', graph: 'Graphs',
+  home: 'Home', object: 'Object', explorer: 'Explorer', graph: 'Canvas',
   analysis: 'Analysis', workflows: 'Workflow Builder',
   integrations: 'Data Connection', 'ai-studio': 'AI Studio',
   settings: 'Settings', files: 'Files', model: 'Model Manager',
-  twin: 'Twin',
+  twin: 'Graphs',
   studio: 'Training Studio',
   dashboards: 'Dashboards',
   'sql-editor': 'SQL Editor',
@@ -355,10 +360,6 @@ function BpIcon({ name, size = 18, color = 'currentColor' }: { name: string; siz
   return renderIconByName(name, size, color) ?? <span style={{ width: size, height: size }} />;
 }
 
-function TwinIcon({ size = 22 }: { size?: number }) {
-  return <BpIcon name="graph" size={size} color="#2d72d2" />;
-}
-
 // ============================================================================
 // RECENTS FLYOUT
 // ============================================================================
@@ -367,9 +368,12 @@ const RECENT_ICON_MAP: Record<string, string> = {
   folder: 'folder-open', project: 'projects', dataset: 'th',
   notebook: 'manual', source: 'database', object: 'symbol-circle',
   object_type: 'cube', link: 'link', app: 'grid-view',
-  file: 'document', workflow: 'flow-branch', graph: 'layout',
+  file: 'document', workflow: 'flow-branch',
+  // `graph` = an instance of the new Graphs feature (blue bp graph icon).
+  // `lineage` = the Canvas / lineage editor (red bp data-lineage icon).
+  graph: 'graph', lineage: 'data-lineage',
   search: 'search', model: 'cube', settings: 'cog',
-  twin: 'graph', studio: 'layers', dashboard: 'page-layout',
+  studio: 'layers', dashboard: 'page-layout',
   page: 'document', dataset_tab: 'th',
 };
 
@@ -383,13 +387,56 @@ function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: Re
 const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
   folder: '#E8A838', project: '#E8A838', dataset: DATASET_COLOR, notebook: '#845EF7',
   source: '#2D8659', object: '#06B6D4', link: '#6366f1', app: '#26A69A',
-  file: '#78909C', workflow: '#F59E0B', graph: '#CF3F38',
+  file: '#78909C', workflow: '#F59E0B',
+  // graph = new Graphs feature (blue), lineage = Canvas/lineage editor (red).
+  graph: '#2d72d2', lineage: '#CF3F38',
   search: '#6366f1', model: '#E07B39', settings: '#8E8E93',
-  twin: '#2d72d2',
   studio: '#8B5CF6', object_type: '#2d72d2',
   dashboard: '#2d72d2',
   page: '#FBBF24',
 };
+
+// ─────────────────────────────────────────────────────────────────
+// Recents migration / cleanup
+// ─────────────────────────────────────────────────────────────────
+// Strip recents that point at features that no longer exist. Right
+// now the only deprecation is the legacy Twin tab — every persisted
+// item with `iconType: 'twin'` (or `nav.viewType: 'twin'` AND no
+// deepState, i.e. the bare Twin tab itself) gets dropped at load
+// time so the flyout never surfaces dead links.
+//
+// IMPORTANT: items with `nav.viewType: 'twin' + deepState.graphId`
+// are NOT deprecated — that's how the new Graphs feature deep-links
+// (the legacy `'twin'` TabType key was repurposed for it). We keep
+// those, just normalise their visual identity to the new graph icon.
+function migrateRecents(items: any[]): RecentItem[] {
+  if (!Array.isArray(items)) return [];
+  const out: RecentItem[] = [];
+  for (const it of items) {
+    if (!it || typeof it !== 'object') continue;
+    const iconType = it.iconType as string | undefined;
+    const navType = it?.nav?.viewType as string | undefined;
+    const deepGraphId = it?.nav?.deepState?.graphId;
+
+    // Drop the bare Twin tab — it has no replacement at all.
+    if (iconType === 'twin' && !deepGraphId) continue;
+
+    // Repaint legacy `'twin'` icon entries that DO have a deep
+    // graph link (these are graph instances stored under the
+    // repurposed `twin` TabType) into the new `'graph'` visual.
+    if (iconType === 'twin' && deepGraphId) {
+      out.push({
+        ...(it as RecentItem),
+        iconType: 'graph',
+        color: '#2d72d2',
+      });
+      continue;
+    }
+    // Anything else passes through untouched.
+    if (navType) out.push(it as RecentItem);
+  }
+  return out;
+}
 
 function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
   recents: RecentItem[]; darkMode: boolean; railW: number;
@@ -522,8 +569,8 @@ function AppSidebarEntry({ label, active, color, expanded, isFav, customIcon, on
           transition: `color 0.15s ${EASE}`, flex: 1, minWidth: 0,
         }}>{label}</span>
       )}
-      {/* Star: visible on hover OR when favorited (expanded only) */}
-      {railExpanded && (h || isFav) && (
+      {/* Star: visible only on hover (expanded only) */}
+      {railExpanded && h && (
         <button
           onClick={e => { e.stopPropagation(); onToggleFav(); }}
           title={isFav ? 'Unpin from sidebar' : 'Pin to sidebar'}
@@ -611,18 +658,31 @@ function ToolRail({
     'datasets-studio': 'datasets',
   };
 
-  // Determine which apps to show in sidebar: favorited OR currently active
+  // Sidebar visibility set: grows with favorites/active, but unpinning does
+  // NOT remove entries until the next mount (refresh). This way, clicking
+  // the star just decolors it without yanking the app out of the sidebar.
+  const [sessionVisibleIds, setSessionVisibleIds] = useState<Set<string>>(() => new Set(favorites));
+  useEffect(() => {
+    setSessionVisibleIds(prev => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const id of favorites) { if (!next.has(id)) { next.add(id); changed = true; } }
+      return changed ? next : prev;
+    });
+  }, [favorites]);
+
+  // Determine which apps to show in sidebar: in session set OR currently active
   const visibleApps = appDefinitions.filter(app => {
-    const isFav = favorites.includes(app.id);
+    const inSession = sessionVisibleIds.has(app.id);
     const isActive = currentView.type === appViewTypes[app.id];
-    return isFav || isActive;
+    return inSession || isActive;
   });
 
   // Map app id → icon component
   const appIcons: Record<string, React.ReactNode> = {
     'model-manager': <BpIcon name="cube" size={18} color={C.model} />,
-    'node-graph': <BpIcon name="layout" size={18} color={C.graph} />,
-    'twin': <TwinIcon size={22} />,
+    'node-graph': <BpIcon name="data-lineage" size={18} color={C.graph} />,
+    'twin': <BpIcon name="graph" size={18} color="#2d72d2" />,
     'canvas': <BpIcon name="flow-branch" size={18} color={C.workflows} />,
     'dashboards': <BpIcon name="page-layout" size={18} color={C.dashboards} />,
     'data-connection': <BpIcon name="database" size={18} color={C.integrations} />,
@@ -769,16 +829,28 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const railW = railExpanded ? RAIL_EXPANDED : RAIL_COLLAPSED;
 
   // ── Recents persistence: DB (source of truth) + localStorage (instant cache) ──
+  // Both paths run their payload through migrateRecents so deprecated
+  // items (legacy Twin) are stripped before they ever hit the flyout.
   const recentsLoaded = useRef(false);
   useEffect(() => {
     if (!clerkUserId || recentsLoaded.current) return;
     recentsLoaded.current = true;
     // Show cached recents instantly, then hydrate from DB
-    try { const cached = localStorage.getItem('ws_recents'); if (cached) setRecents(JSON.parse(cached)); } catch {}
+    try {
+      const cached = localStorage.getItem('ws_recents');
+      if (cached) setRecents(migrateRecents(JSON.parse(cached)));
+    } catch {}
     (async () => {
       try {
         const res = await fetch(`/api/recents?userId=${encodeURIComponent(clerkUserId)}`);
-        if (res.ok) { const { data } = await res.json(); if (data?.length) { setRecents(data); try { localStorage.setItem('ws_recents', JSON.stringify(data)); } catch {} } }
+        if (res.ok) {
+          const { data } = await res.json();
+          if (data?.length) {
+            const migrated = migrateRecents(data);
+            setRecents(migrated);
+            try { localStorage.setItem('ws_recents', JSON.stringify(migrated)); } catch {}
+          }
+        }
       } catch {}
     })();
   }, [clerkUserId]);
@@ -798,8 +870,8 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   // Build app definitions (with React icons) — memoized
   const appDefinitions = useMemo<AppDefinition[]>(() => [
     { id: 'model-manager', name: 'Model Manager', description: 'Define and manage ontology paradigms', category: 'Models', icon: <BpIcon name="cube" size={18} color={C.model} />, color: C.model, viewType: 'model' },
-    { id: 'node-graph', name: 'Graphs', description: 'Visualize and analyze complex relationships between objects and systems.', category: 'Analytics & Operations', icon: <BpIcon name="layout" size={18} color={C.graph} />, color: C.graph, viewType: 'graph' },
-    { id: 'twin', name: 'Twin', description: 'Build and interact with a digital twin of your real-world operations.', category: 'Analytics & Operations', icon: <TwinIcon size={18} />, color: C.twin, viewType: 'twin' },
+    { id: 'node-graph', name: 'Canvas', description: 'Visualize and create relationships between objects and see your data lineage.', category: 'Analytics & Operations', icon: <BpIcon name="data-lineage" size={18} color={C.graph} />, color: C.graph, viewType: 'graph' },
+    { id: 'twin', name: 'Graphs', description: 'Build navigable graphs over your data — explore, model and investigate connections.', category: 'Analytics & Operations', icon: <BpIcon name="graph" size={18} color="#2d72d2" />, color: '#2d72d2', viewType: 'twin' },
     { id: 'canvas', name: 'Workflow Builder', description: 'Design and orchestrate automated workflows with a visual editor.', category: 'Application Development', icon: <BpIcon name="flow-branch" size={18} color={C.workflows} />, color: C.workflows, viewType: 'workflows' },
     { id: 'dashboards', name: 'Dashboards', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <BpIcon name="page-layout" size={18} color={C.dashboards} />, color: C.dashboards, viewType: 'dashboards' },
     { id: 'data-connection', name: 'Data Connection', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <BpIcon name="database" size={18} color={C.integrations} />, color: C.integrations, viewType: 'integrations' },
@@ -915,12 +987,26 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   }, [navigateTo, trackRecent]);
 
   const openExplorer     = useCallback((q?: string) => navigateTo({ id: 'explorer', type: 'explorer', label: q ? `Search: ${q}` : 'Explorer', query: q }), [navigateTo]);
-  const openGraph        = useCallback(() => navigateTo({ id: 'graph', type: 'graph', label: 'Graphs' }), [navigateTo]);
+  // Opening the Canvas (lineage) tab pins it to recents under the new
+  // `'lineage'` icon type. Per-instance tracking (each opened lineage
+  // canvas inside NodeTab) is handled by NodeTab itself, also as
+  // `'lineage'`.
+  const openGraph        = useCallback(() => {
+    navigateTo({ id: 'graph', type: 'graph', label: 'Canvas' });
+    trackRecent({
+      key: 'tab:lineage',
+      iconType: 'lineage',
+      label: 'Canvas',
+      path: 'Canvas',
+      color: C.graph,
+      nav: { viewType: 'graph', viewLabel: 'Canvas' },
+    });
+  }, [navigateTo, trackRecent]);
   const openWorkflows    = useCallback(() => navigateTo({ id: 'workflows', type: 'workflows', label: 'Workflow Builder' }), [navigateTo]);
   const openIntegrations = useCallback(() => navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' }), [navigateTo]);
   const openFiles        = useCallback(() => navigateTo({ id: 'files', type: 'files', label: 'Files' }), [navigateTo]);
   const openModel        = useCallback(() => navigateTo({ id: 'model', type: 'model', label: 'Model Manager' }), [navigateTo]);
-  const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Twin' }), [navigateTo]);
+  const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Graphs' }), [navigateTo]);
   const openStudio       = useCallback(() => navigateTo({ id: 'studio', type: 'studio', label: 'Training Studio' }), [navigateTo]);
   const openDashboards   = useCallback(() => navigateTo({ id: 'dashboards', type: 'dashboards', label: 'Dashboards' }), [navigateTo]);
   const openSqlEditor    = useCallback(() => navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' }), [navigateTo]);
@@ -998,7 +1084,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'files'        && <FilesTab />}
             {currentView.type === 'model'        && <ModelTab />}
             {currentView.type === 'graph'        && <NodeTab />}
-            {currentView.type === 'twin'         && <TwinTab />}
+            {currentView.type === 'twin'         && <GraphsTab deepState={currentView.deepState} />}
             {currentView.type === 'studio'       && <StudioTab deepState={currentView.deepState} />}
             {currentView.type === 'dashboards'   && <DashboardTab />}
             {currentView.type === 'sql-editor'   && <SqlEditorTab />}

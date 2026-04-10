@@ -16,7 +16,7 @@ import { getRedisConnection } from './redis';
 import { queueLogger } from '@/lib/logger';
 
 export const QUEUE_NAMES = {
-  SHOPIFY_WEBHOOKS: 'shopify-webhooks',
+  // (removed v6.0: SHOPIFY_WEBHOOKS — Shopify no longer in sources stack)
   OUTLOOK_WEBHOOKS: 'outlook-webhooks',
   PERSISTENCE_LOW_PRIORITY: 'persistence-low-priority',
   DATA_INGESTION: 'data-ingestion',
@@ -40,7 +40,6 @@ const getBaseQueueConfig = (queueName: string): QueueOptions => ({ connection: g
 const profileSyncQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.PROFILE_SYNC), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.PROFILE_SYNC).defaultJobOptions, attempts: 3, backoff: { type: 'exponential', delay: 10000 }, priority: JobPriority.NORMAL } };
 const dataIngestionQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.DATA_INGESTION), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.DATA_INGESTION).defaultJobOptions, attempts: 3, backoff: { type: 'exponential', delay: 2000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 12 * 3600, count: 5000 } } };
 const workflowExecutionQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.WORKFLOW_EXECUTION), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.WORKFLOW_EXECUTION).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 5000 }, priority: JobPriority.HIGH } };
-const shopifyQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.SHOPIFY_WEBHOOKS), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.SHOPIFY_WEBHOOKS).defaultJobOptions, attempts: 5, backoff: { type: 'exponential', delay: 2000 }, priority: JobPriority.HIGH } };
 const outlookQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.OUTLOOK_WEBHOOKS), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.OUTLOOK_WEBHOOKS).defaultJobOptions, attempts: 4, backoff: { type: 'exponential', delay: 2000 }, priority: JobPriority.NORMAL } };
 const persistenceQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 2000 }, priority: JobPriority.LOW } };
 const cloudApiQueueConfig = (queueName: string): QueueOptions => ({ ...getBaseQueueConfig(queueName), defaultJobOptions: { ...getBaseQueueConfig(queueName).defaultJobOptions, attempts: 3, backoff: { type: 'exponential', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 12 * 3600, count: 500 }, removeOnFail: { age: 3 * 24 * 3600, count: 200 } } });
@@ -55,7 +54,7 @@ const canvasWorkflowExecutionQueueConfig: QueueOptions = { ...getBaseQueueConfig
 const studioTrainingStatusQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_TRAINING_STATUS), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_TRAINING_STATUS).defaultJobOptions, attempts: 1, backoff: { type: 'fixed', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 300, count: 50 }, removeOnFail: { age: 600, count: 50 } } };
 
 // QUEUE SINGLETONS
-let shopifyWebhooksQueue: Queue | null = null; let outlookWebhooksQueue: Queue | null = null; let persistenceQueue: Queue | null = null; let dataIngestionQueue: Queue | null = null; let workflowExecutionQueue: Queue | null = null; let profileSyncQueue: Queue | null = null; let hubspotPollingQueue: Queue | null = null;
+let outlookWebhooksQueue: Queue | null = null; let persistenceQueue: Queue | null = null; let dataIngestionQueue: Queue | null = null; let workflowExecutionQueue: Queue | null = null; let profileSyncQueue: Queue | null = null; let hubspotPollingQueue: Queue | null = null;
 // let positionIngestionQueue: Queue | null = null; // no borrar
 let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null;
 
@@ -63,7 +62,6 @@ let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = nu
 export const getProfileSyncQueue = (): Queue => { if (!profileSyncQueue) { profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig); profileSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue initialized'); } return profileSyncQueue; };
 export const getDataIngestionQueue = (): Queue => { if (!dataIngestionQueue) { dataIngestionQueue = new Queue(QUEUE_NAMES.DATA_INGESTION, dataIngestionQueueConfig); dataIngestionQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.DATA_INGESTION }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.DATA_INGESTION }, 'Queue initialized (Palantir)'); } return dataIngestionQueue; };
 export const getWorkflowExecutionQueue = (): Queue => { if (!workflowExecutionQueue) { workflowExecutionQueue = new Queue(QUEUE_NAMES.WORKFLOW_EXECUTION, workflowExecutionQueueConfig); workflowExecutionQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.WORKFLOW_EXECUTION }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.WORKFLOW_EXECUTION }, 'Queue initialized'); } return workflowExecutionQueue; };
-export const getShopifyWebhooksQueue = (): Queue => { if (!shopifyWebhooksQueue) { shopifyWebhooksQueue = new Queue(QUEUE_NAMES.SHOPIFY_WEBHOOKS, shopifyQueueConfig); shopifyWebhooksQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.SHOPIFY_WEBHOOKS }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.SHOPIFY_WEBHOOKS }, 'Queue initialized'); } return shopifyWebhooksQueue; };
 export const getOutlookWebhooksQueue = (): Queue => { if (!outlookWebhooksQueue) { outlookWebhooksQueue = new Queue(QUEUE_NAMES.OUTLOOK_WEBHOOKS, outlookQueueConfig); outlookWebhooksQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.OUTLOOK_WEBHOOKS }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.OUTLOOK_WEBHOOKS }, 'Queue initialized'); } return outlookWebhooksQueue; };
 export const getPersistenceQueue = (): Queue => { if (!persistenceQueue) { persistenceQueue = new Queue(QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY, persistenceQueueConfig); persistenceQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY }, 'Queue initialized'); } return persistenceQueue; };
 export const getHubSpotPollingQueue = (): Queue => { if (!hubspotPollingQueue) { hubspotPollingQueue = new Queue(QUEUE_NAMES.HUBSPOT_POLLING, cloudApiQueueConfig(QUEUE_NAMES.HUBSPOT_POLLING)); hubspotPollingQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.HUBSPOT_POLLING }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.HUBSPOT_POLLING }, 'Queue initialized'); } return hubspotPollingQueue; };
@@ -79,7 +77,6 @@ export const getCanvasWorkflowExecutionQueue = (): Queue => { if (!canvasWorkflo
 
 // AGGREGATE
 export const getAllQueues = (): Queue[] => [
-  getShopifyWebhooksQueue(),
   getOutlookWebhooksQueue(), getPersistenceQueue(),
   getDataIngestionQueue(), getWorkflowExecutionQueue(),
   getProfileSyncQueue(), getHubSpotPollingQueue(),
@@ -91,7 +88,6 @@ export const getAllQueues = (): Queue[] => [
 
 export const closeAllQueues = async (): Promise<void> => {
   const queues = [
-    shopifyWebhooksQueue,
     outlookWebhooksQueue, persistenceQueue,
     dataIngestionQueue, workflowExecutionQueue,
     profileSyncQueue,
@@ -108,7 +104,6 @@ export const closeAllQueues = async (): Promise<void> => {
     catch (error) { queueLogger.error({ error, queue: queue.name }, 'Error closing queue'); }
   }));
 
-  shopifyWebhooksQueue = null;
   outlookWebhooksQueue = null; persistenceQueue = null;
   dataIngestionQueue = null; workflowExecutionQueue = null;
   profileSyncQueue = null;
@@ -120,7 +115,6 @@ export const closeAllQueues = async (): Promise<void> => {
 };
 
 const getQueueMap = (): Record<string, () => Queue> => ({
-  [QUEUE_NAMES.SHOPIFY_WEBHOOKS]: getShopifyWebhooksQueue,
   [QUEUE_NAMES.OUTLOOK_WEBHOOKS]: getOutlookWebhooksQueue,
   [QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY]: getPersistenceQueue,
   [QUEUE_NAMES.DATA_INGESTION]: getDataIngestionQueue,

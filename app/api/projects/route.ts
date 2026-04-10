@@ -267,6 +267,45 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ runs: data || [] });
   }
 
+  // ── Scope: "graphs" — all twin graphs (project_files of type 'graph') ──
+  // Used by the Twin home view to list every graph the user owns across
+  // projects. The 'graph' type is reserved for Twin items as of the
+  // paradigm shift; the legacy NodeTab editor's graphs share the type
+  // for now (no migration), but this scope returns them all the same
+  // and the home view treats every row as a Twin graph.
+  if (scope === 'graphs') {
+    // Embed the satellite `graphs` row (1:0..1 via the UNIQUE FK
+    // graphs.file_id → project_files.id) so the home view gets the
+    // canvas state + the "real" updated_at in a single round trip.
+    //   • state → drives the {x nodes, x edges} meta line
+    //   • updated_at → "real" last-edited (graphs.updated_at fires on
+    //     every PATCH; project_files.updated_at only moves when the
+    //     workspace tree mutates the file row)
+    // PostgREST returns the embed as an array of length 0 or 1 — the
+    // client picks [0] when present.
+    //
+    // Note: pulling the full `state` blob in a list query is fine
+    // while graphs are sketching-scale. When graphs grow, denormalise
+    // node/edge counts into columns on the graphs table and select
+    // those instead.
+    const { data, error } = await supabaseAdmin
+      .from('project_files')
+      .select(
+        'id, name, type, project_id, parent_id, source_id, metadata, created_at, updated_at, graphs(state, updated_at)',
+      )
+      .eq('user_id', userId)
+      .eq('type', 'graph')
+      .eq('trash_status', 'active')
+      .order('updated_at', { ascending: false })
+      .limit(200);
+
+    if (error) {
+      console.error('[Projects API] graphs scope error:', error);
+      return NextResponse.json({ graphs: [] });
+    }
+    return NextResponse.json({ graphs: data || [] });
+  }
+
   // ── Scope: "Your files" — all files created by user across projects ──
   if (scope === 'my_files') {
     const { data, error } = await supabaseAdmin
@@ -630,7 +669,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'projectId, name, fileType required' }, { status: 400 });
   }
 
-const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type', 'knowledge', 'source', 'sync'];
+const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'lineage', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type', 'knowledge', 'source', 'sync'];
   if (!validTypes.includes(fileType)) {
     return NextResponse.json({ error: `Invalid fileType. Must be: ${validTypes.join(', ')}` }, { status: 400 });
   }

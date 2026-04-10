@@ -185,6 +185,11 @@ export default function DatasetDetailView({
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loadingPage, setLoadingPage] = useState(false);
+  // Cursor history for keyset pagination. cursors[i] is the `afterIndex`
+  // needed to fetch page i (cursors[0] = null → first page). We append
+  // nextCursor as we move forward, so backward nav is O(1) and forward
+  // nav avoids OFFSET's O(N) skip cost — safe for million-row datasets.
+  const [cursors, setCursors] = useState<(number | null)[]>([null]);
 
   const DB_SERVICES = new Set(['oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb']);
   const isDatabase = DB_SERVICES.has(dataset.service);
@@ -229,6 +234,7 @@ export default function DatasetDetailView({
     const resolveDatasetId = async () => {
       // Reset paging whenever the dataset selection changes
       setPage(0);
+      setCursors([null]);
 
       if (dataset.datasetId) {
         if (!cancelled) setResolvedDatasetId(dataset.datasetId);
@@ -291,8 +297,12 @@ export default function DatasetDetailView({
       else setLoadingPage(true);
 
       try {
+        // Cursor pagination — `afterIndex` keyset is O(1) per page regardless
+        // of depth. Falls back to page=0 (no cursor) for the first page.
+        const cursor = cursors[page] ?? null;
+        const cursorParam = cursor !== null ? `&afterIndex=${cursor}` : '';
         const resp = await fetch(
-          `/api/datasets?userId=${userId}&datasetId=${resolvedDatasetId}&rows=true&page=${page}&pageSize=${PREVIEW_PAGE_SIZE}`
+          `/api/datasets?userId=${userId}&datasetId=${resolvedDatasetId}&rows=true&pageSize=${PREVIEW_PAGE_SIZE}${cursorParam}`
         );
         if (!resp.ok) throw new Error(`API error ${resp.status}`);
         const data = await resp.json();
@@ -303,6 +313,15 @@ export default function DatasetDetailView({
         setRows(data.rows || []);
         setTotalRows(data.totalRows || 0);
         setHasMore(!!data.hasMore);
+        // Remember the cursor for the next page so forward nav stays O(1).
+        if (data.hasMore && typeof data.nextCursor === 'number') {
+          setCursors(prev => {
+            if (prev[page + 1] === data.nextCursor) return prev;
+            const next = prev.slice(0, page + 1);
+            next.push(data.nextCursor);
+            return next;
+          });
+        }
         // Transactions don't change between page navigations, but the API
         // returns them anyway so we stay in sync if they do (cheap).
         setTransactions(data.transactions || []);
@@ -319,7 +338,7 @@ export default function DatasetDetailView({
     fetchPage();
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, resolvedDatasetId, page]);
+  }, [userId, resolvedDatasetId, page, cursors]);
 
   // Pagination handlers — bounded by totalRows / hasMore
   const handlePrevPage = useCallback(() => {

@@ -27,7 +27,7 @@ export default function OverviewStep({ serviceName, serviceLogo }: OverviewStepP
             <div className={styles.wizDiagramNode}>
               <div className={styles.wizDiagramIconWrap}>
                 <div className={styles.wizDiagramIconBox}>
-                  <Image src={serviceLogo} alt={serviceName} width={32} height={32} style={{ objectFit: 'contain' }} />
+                  <Image src={serviceLogo} alt={serviceName} width={64} height={64} style={{ objectFit: 'contain', width: serviceLogo.includes('cosmos') ? 58 : 32, height: serviceLogo.includes('cosmos') ? 58 : 32 }} />
                 </div>
                 <span className={styles.wizDiagramPlusBadge}>+</span>
               </div>

@@ -7,7 +7,7 @@ import type { TriggerAdapter } from './types';
 
 // Webhook adapters
 import { githubTriggerAdapter } from './adapters/github.adapter';
-import { shopifyTriggerAdapter } from './adapters/shopify.adapter';
+// (removed v6.0: shopifyTriggerAdapter — Shopify no longer in stack)
 import { telegramTriggerAdapter } from './adapters/telegram.adapter';
 import { stripeTriggerAdapter } from './adapters/stripe.adapter';
 import { linearTriggerAdapter } from './adapters/linear.adapter';
@@ -36,7 +36,7 @@ const adapterMap = new Map<string, TriggerAdapter>([
   // WEBHOOK-BASED TRIGGERS
   // ═══════════════════════════════════════════════════════════════════════════
   ['githubtrigger', githubTriggerAdapter],
-  ['shopifytrigger', shopifyTriggerAdapter],
+  // (removed v6.0: shopifytrigger)
   ['telegramtrigger', telegramTriggerAdapter],
   ['stripetrigger', stripeTriggerAdapter],
   ['lineartrigger', linearTriggerAdapter],

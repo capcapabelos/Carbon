@@ -18,27 +18,25 @@
 import { Worker } from 'bullmq';
 
 // ============================================================================
-// WEBHOOK WORKERS
+// WEBHOOK WORKERS  (v6.0: Shopify webhook worker removed — no longer in sources stack)
 // ============================================================================
-import { createShopifyWebhookWorker, shutdownShopifyWebhookWorker } from '../lib/workers/shopify-webhook-worker';
 import { startOutlookWebhookWorker } from '../lib/workers/outlook-webhook-worker';
 
 // ============================================================================
-// POLLING WORKERS (Databases)
+// POLLING WORKERS (Databases)  (v6.0: Supabase removed — use PostgreSQL adapter directly)
 // ============================================================================
 import {
   createOraclePollingWorker, createMySQLPollingWorker, createPostgreSQLPollingWorker,
-  createSupabasePollingWorker, createSQLServerPollingWorker, createDynamoDBPollingWorker,
+  createSQLServerPollingWorker, createDynamoDBPollingWorker,
 } from '../lib/workers/polling';
 
 // v4.6: Microsoft services
 import { createExcelPollingWorker } from '../lib/workers/polling/excel-polling-worker';
 import { createAzurePollingWorker } from '../lib/workers/polling/azure-polling-worker';
 
-// ============================================================================
-// CLOUD API WORKERS
-// ============================================================================
-import { default as startHubSpotWorker } from '../lib/workers/hubspot-worker';
+// v5.0: HubSpot migrated from standalone hubspot-worker.ts (data_signals path)
+// to the unified BasePollingWorker pattern (dataset_rows path).
+import { createHubSpotPollingWorker } from '../lib/workers/polling/hubspot-polling-worker';
 
 // ============================================================================
 // INTELLIGENCE & SYSTEM WORKERS
@@ -137,7 +135,7 @@ const CONFIG = {
   ENABLE_MYSQL_POLLING: process.env.ENABLE_MYSQL_POLLING === 'true',
   ENABLE_POSTGRESQL_POLLING: process.env.ENABLE_POSTGRESQL_POLLING === 'true',
   ENABLE_SQLSERVER_POLLING: process.env.ENABLE_SQLSERVER_POLLING === 'true',
-  ENABLE_SUPABASE_POLLING: process.env.ENABLE_SUPABASE_POLLING === 'true',
+  // (removed v6.0: ENABLE_SUPABASE_POLLING — Supabase no longer in sources stack)
   ENABLE_DYNAMODB_POLLING: process.env.ENABLE_DYNAMODB_POLLING === 'true',
   // v4.6: Microsoft polling workers
   ENABLE_EXCEL_POLLING: process.env.ENABLE_EXCEL_POLLING === 'true',
@@ -221,29 +219,31 @@ async function startWorkers(): Promise<void> {
       metricsCollectionCleanup = startMetricsCollection(CONFIG.METRICS_INTERVAL_MS);
     }
 
-    // ── WEBHOOK WORKERS ──
+    // ── WEBHOOK WORKERS ── (v6.0: Shopify removed)
     console.log('\n📥 Starting Webhook Workers...');
-    workers.push(createShopifyWebhookWorker());
     workers.push(startOutlookWebhookWorker());
 
-    // ── POLLING WORKERS (Databases) ──
+    // ── POLLING WORKERS (Databases) ── (v6.0: Supabase removed)
     console.log('\n🔄 Starting Polling Workers...');
     if (CONFIG.ENABLE_ORACLE_POLLING) { const w = createOraclePollingWorker(); pollingWorkers.push(w); }
     if (CONFIG.ENABLE_MYSQL_POLLING) { const w = createMySQLPollingWorker(); w.start(); pollingWorkers.push(w); }
     if (CONFIG.ENABLE_POSTGRESQL_POLLING) { const w = createPostgreSQLPollingWorker(); w.start(); pollingWorkers.push(w); }
     if (CONFIG.ENABLE_SQLSERVER_POLLING) { const w = createSQLServerPollingWorker(); w.start(); pollingWorkers.push(w); }
-    if (CONFIG.ENABLE_SUPABASE_POLLING) { const w = createSupabasePollingWorker(); w.start(); pollingWorkers.push(w); }
     if (CONFIG.ENABLE_DYNAMODB_POLLING) { const w = createDynamoDBPollingWorker(); w.start(); pollingWorkers.push(w); }
 
     // v4.6: Microsoft polling workers
     if (CONFIG.ENABLE_EXCEL_POLLING) { const w = createExcelPollingWorker(); w.start(); pollingWorkers.push(w); }
     if (CONFIG.ENABLE_AZURE_POLLING) { const w = createAzurePollingWorker(); w.start(); pollingWorkers.push(w); }
 
+    // v5.0: HubSpot ahora vive en el patrón polling unificado (dataset_rows).
+    // Honor el flag ENABLE_HUBSPOT_WORKER para no romper deployments existentes.
+    if (CONFIG.ENABLE_HUBSPOT_WORKER) { const w = createHubSpotPollingWorker(); w.start(); pollingWorkers.push(w); }
+
     if (pollingWorkers.length === 0) workerLogger.info('No polling workers enabled');
 
     // ── CLOUD API WORKERS ──
-    console.log('\n☁️  Starting Cloud API Workers...');
-    if (CONFIG.ENABLE_HUBSPOT_WORKER) { workerLogger.info('Starting HubSpot worker...'); cloudApiWorkers.push(startHubSpotWorker()); }
+    // v5.0: HubSpot migrated out of this section into the polling pipeline.
+    // This block remains for any future cloud-api-only workers (currently empty).
     if (cloudApiWorkers.length === 0) workerLogger.info('No cloud API workers enabled');
 
     // ── POLLING SCHEDULER ──
@@ -427,10 +427,9 @@ async function shutdown(): Promise<void> {
       else if (typeof w.close === 'function') await w.close();
     }
 
-    // Core workers
+    // Core workers (v6.0: shopify webhook worker removed)
     await Promise.all(workers.map(async (worker) => {
-      if (worker.name.includes('shopify')) await shutdownShopifyWebhookWorker(worker);
-      else if (worker.name.includes('persistence')) await shutdownPersistenceWorker(worker);
+      if (worker.name.includes('persistence')) await shutdownPersistenceWorker(worker);
       else await worker.close();
       workerLogger.info({ queue: worker.name }, 'Worker closed');
     }));
@@ -465,13 +464,12 @@ console.log('\n' + '='.repeat(60));
 console.log('🚀 Starting Node Worker Cluster v10.0');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
-console.log('   - Shopify, Outlook');
+console.log('   - Outlook');
 console.log('\nPolling Workers (if enabled):');
 console.log(`   - Oracle:     ${CONFIG.ENABLE_ORACLE_POLLING ? '✅' : '❌'}`);
 console.log(`   - MySQL:      ${CONFIG.ENABLE_MYSQL_POLLING ? '✅' : '❌'}`);
 console.log(`   - PostgreSQL: ${CONFIG.ENABLE_POSTGRESQL_POLLING ? '✅' : '❌'}`);
 console.log(`   - SQL Server: ${CONFIG.ENABLE_SQLSERVER_POLLING ? '✅' : '❌'}`);
-console.log(`   - Supabase:   ${CONFIG.ENABLE_SUPABASE_POLLING ? '✅' : '❌'}`);
 console.log(`   - DynamoDB:   ${CONFIG.ENABLE_DYNAMODB_POLLING ? '✅' : '❌'}`);
 console.log(`   - Excel:      ${CONFIG.ENABLE_EXCEL_POLLING ? '✅' : '❌'}`);
 console.log(`   - Azure:      ${CONFIG.ENABLE_AZURE_POLLING ? '✅' : '❌'}`);

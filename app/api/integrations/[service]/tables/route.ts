@@ -281,20 +281,9 @@ async function discoverTablesInline(
         return { tables };
       }
 
-      // ================================================================
-      // SUPABASE (unchanged — no N+1 issue)
-      // ================================================================
-      case 'supabase': {
-        const res = await fetch(`${credentials.host}/rest/v1/`, {
-          headers: { 'apikey': credentials.serviceRole, 'Authorization': `Bearer ${credentials.serviceRole}` },
-        });
-        if (!res.ok) return { tables: [], error: `Supabase API error: ${res.status}` };
-        const data = await res.json();
-        const tableNames = Object.keys(data?.paths || {})
-          .filter(p => p.startsWith('/') && !p.includes('{'))
-          .map(p => p.replace('/', ''));
-        return { tables: tableNames.map(name => ({ name, schema: 'public', rows: 0, columns_count: 0, has_timestamp: false })) };
-      }
+      // (removed v6.0: case 'supabase' — no longer in sources stack;
+      //  users with a Supabase project should connect via the PostgreSQL
+      //  source using direct database credentials.)
 
       // ================================================================
       // SQL SERVER — v4.0: Single batched column query
@@ -552,6 +541,46 @@ async function discoverTablesInline(
           }));
 
           return { tables };
+        } catch (err: any) {
+          return { tables: [], error: err.message };
+        }
+      }
+
+      // ================================================================
+      // HUBSPOT — v5.0: Delegated to the HubSpotAdapter
+      //
+      // HubSpot has 16 distinct resources (contacts, companies, deals,
+      // tickets, products, line_items, notes, emails, calls, meetings,
+      // tasks, deal_pipelines, ticket_pipelines, owners, lists,
+      // email_events) each backed by a different REST endpoint with its
+      // own pagination strategy and properties schema.
+      //
+      // Re-implementing all that inline would duplicate ~600 lines from
+      // the adapter (HUBSPOT_RESOURCES config table + parallel /search
+      // probes + HMAC retry helper + flattenCRMRow). Instead we delegate
+      // directly to the adapter — which is the canonical pattern future
+      // sources should follow once `discoverTablesInline` gets a proper
+      // refactor to call adapters across the board.
+      // ================================================================
+      case 'hubspot': {
+        try {
+          const { HubSpotAdapter } = await import('@/lib/workers/adapters/cloud/hubspot-adapter');
+          const adapter = new HubSpotAdapter();
+          try {
+            await adapter.connect(credentials as any);
+            const tableSchemas = await adapter.discoverTables();
+            const tables: DiscoveredTable[] = tableSchemas.map(t => ({
+              name: t.tableName,
+              schema: t.schema || 'hubspot',
+              rows: t.estimatedRows,
+              columns_count: t.columns.length,
+              has_timestamp: t.hasTimestampColumn,
+              timestamp_column: t.suggestedTimestampColumn,
+            }));
+            return { tables };
+          } finally {
+            await adapter.disconnect();
+          }
         } catch (err: any) {
           return { tables: [], error: err.message };
         }

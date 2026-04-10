@@ -1,0 +1,115 @@
+/* ═══════════════════════════════════════════════════════════════════
+   GraphCanvasRightRail — CSS module
+   Vertical floating pill anchored to the top-right of the canvas.
+   Visual language matches GraphCanvasToolbar / cornerBtn (theme-aware
+   surface, soft shadow, 3px corners). When the right-side config
+   drawer opens (300px wide), the rail slides left so it sits flush
+   against the drawer's outer edge instead of being covered by it.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.root {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-light);
+  border-radius: 12px;
+  box-shadow: 0 6px 24px var(--ws-shadow-heavy),
+              0 1px 2px var(--ws-shadow);
+  z-index: 25;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  /* Match the GraphSidebar slide easing/duration so the rail glides
+     in lockstep with the drawer rather than racing it. */
+  transition: right 0.32s cubic-bezier(0.22, 0.61, 0.36, 1),
+              background 0.2s, color 0.2s, border-color 0.2s;
+}
+
+/* Drawer-open states. The configuration and data-source drawers share
+   the canonical 420px width; the build drawer is intentionally a touch
+   wider (480px) to fit the property table + tab strip comfortably. Two
+   shift classes keep the rail flush against whichever one is open.
+   Keep these values in sync with the .root widths in
+   graphSidebar.module.css, graphBuildSidebar.module.css and
+   graphDataSourceSidebar.module.css. */
+.rootShifted {
+  right: calc(420px + 16px);
+}
+
+.rootShiftedBuild {
+  right: calc(480px + 16px);
+}
+
+/* ─── Single rail button ──────────────────────────────────────── */
+.btn {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  outline: none;
+  padding: 0;
+  transition: background 0.15s, color 0.15s, transform 0.08s;
+}
+
+.btn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.btn:active {
+  transform: scale(0.94);
+}
+
+.btn:focus-visible {
+  outline: 2px solid #4999f7;
+  outline-offset: 1px;
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Active = the panel this button opens is currently visible. */
+.btnActive {
+  background: rgba(73, 153, 247, 0.12);
+  color: #4999f7;
+}
+
+.btnActive:hover {
+  background: rgba(73, 153, 247, 0.18);
+  color: #4999f7;
+}
+
+/* Optional logo override (used by the data-source button to morph
+   into the bound source's brand mark). Sized to match the 16px BP
+   glyph optical weight inside the 32px button surface. */
+.btnLogo {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  border-radius: 3px;
+  /* Subtle inset surface so logos with white backgrounds (e.g.
+     Shopify) don't bleed into the rail surface. Theme-aware. */
+  background: var(--ws-bg);
+}
+
+/* ─── Divider between groups ─────────────────────────────────── */
+.divider {
+  display: block;
+  width: 18px;
+  height: 1px;
+  margin: 2px 0;
+  background: var(--ws-border-light);
+}

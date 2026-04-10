@@ -83,31 +83,9 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     queueName: 'outlook-webhooks',
   },
 
-  // CALENDAR
-  {
-    id: 'calendar',
-    name: 'Google Calendar',
-    description: 'Sincroniza eventos y disponibilidad.',
-    logo: '/logos/calendar.png',
-    category: 'calendar',
-    type: 'webhook',
-    credentialType: 'googleCalendarOAuth2Api',
-    connectPath: '/api/integrations/calendar/connect',
-  },
-
-  // ECOMMERCE
-  {
-    id: 'shopify',
-    name: 'Shopify',
-    description: 'Órdenes, productos e inventario.',
-    logo: '/logos/shopify-white.png',
-    category: 'ecommerce',
-    type: 'webhook',
-    credentialType: 'shopifyOAuth2Api',
-    connectPath: '/api/integrations/shopify/connect',
-    queueName: 'shopify-webhooks',
-    requiresSetup: true,
-  },
+  // (removed v6.0: Google Calendar, Shopify — no longer in the sources stack.
+  //  Canvas/orchestrator nodes for these services live in lib/nodes/* and are
+  //  unaffected by this removal.)
 
   // =========================================================================
   // DATABASES CON WORKER (6)
@@ -148,18 +126,8 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     queueName: 'postgresql-polling',
     requiresSetup: true,
   },
-  {
-    id: 'supabase',
-    name: 'Supabase',
-    description: 'PostgreSQL con API REST y realtime.',
-    logo: '/logos/supabase.svg',
-    category: 'database',
-    type: 'polling',
-    credentialType: 'supabaseApi',
-    connectPath: '/api/integrations/supabase/connect',
-    queueName: 'supabase-polling',
-    requiresSetup: true,
-  },
+  // (removed v6.0: Supabase — users with a Supabase project should connect
+  //  via the PostgreSQL source using direct database credentials.)
   {
     id: 'sqlserver',
     name: 'SQL Server',
@@ -219,15 +187,15 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     requiresSetup: true,
   },
 
-  // INFRASTRUCTURE — Microsoft Azure (OAuth2 Monitor + CosmosDB SharedKey)
+  // INFRASTRUCTURE — Azure Cosmos DB (SharedKey-based document store sync)
   {
     id: 'azure',
-    name: 'Microsoft Azure',
-    description: 'Azure Monitor, Cosmos DB y servicios cloud de Microsoft.',
-    logo: '/logos/azure.svg',
+    name: 'Azure Cosmos DB',
+    description: 'Sincroniza containers de Azure Cosmos DB como datasets.',
+    logo: '/logos/cosmos.png',
     category: 'infrastructure',
     type: 'polling',
-    credentialType: 'microsoftAzureMonitorOAuth2Api',
+    credentialType: 'microsoftAzureCosmosDbSharedKeyApi',
     connectPath: '/api/integrations/azure/connect',
     requiresSetup: true,
   },

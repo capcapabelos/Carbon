@@ -17,10 +17,10 @@ const IDEMPOTENCY_PREFIX = 'idempotency:';
  * All supported integration types
  */
 export type IntegrationIdempotencyType =
-  // Webhooks
-  | 'shopify' | 'outlook'
-  // Polling - Databases
-  | 'oracle' | 'mysql' | 'postgresql' | 'supabase' | 'sqlserver' | 'dynamodb' | 'mongodb' | 'redis'
+  // Webhooks (v6.0: shopify removed — no longer in sources stack)
+  | 'outlook'
+  // Polling - Databases (v6.0: supabase removed)
+  | 'oracle' | 'mysql' | 'postgresql' | 'sqlserver' | 'dynamodb' | 'mongodb' | 'redis'
   // Polling - Storage
   | 'dropbox' | 'onedrive' | 's3'
   // Cloud API Services
@@ -116,8 +116,7 @@ export const checkAndMarkProcessed = async (
 // WEBHOOK IDEMPOTENCY GENERATORS (unchanged)
 // ============================================================================
 
-export const generateShopifyIdempotencyKey = (topic: string, shopDomain: string, webhookId: string | number, timestamp?: string): string =>
-  generateIdempotencyKey('shopify', topic, String(webhookId), { shopDomain, timestamp });
+// (removed v6.0: generateShopifyIdempotencyKey)
 
 export const generateOutlookIdempotencyKey = (userId: string, resourceId: string, changeType: string, timestamp?: string): string =>
   generateIdempotencyKey('outlook', changeType, resourceId, { userId, timestamp });
@@ -127,7 +126,7 @@ export const generateOutlookIdempotencyKey = (userId: string, resourceId: string
 // ============================================================================
 
 export const generateDatabasePollingIdempotencyKey = (
-  dbType: 'oracle' | 'mysql' | 'postgresql' | 'supabase' | 'sqlserver' | 'dynamodb' | 'mongodb',
+  dbType: 'oracle' | 'mysql' | 'postgresql' | 'sqlserver' | 'dynamodb' | 'mongodb',
   connectionId: string, tableName: string, rowId: string, lastModified?: string
 ): string => generateIdempotencyKey(dbType, `row:${tableName}`, rowId, { connectionId, lastModified });
 
@@ -137,8 +136,7 @@ export const generateMySQLIdempotencyKey = (connectionId: string, tableName: str
   generateDatabasePollingIdempotencyKey('mysql', connectionId, tableName, rowId, updatedAt);
 export const generatePostgreSQLIdempotencyKey = (connectionId: string, tableName: string, rowId: string, updatedAt?: string) =>
   generateDatabasePollingIdempotencyKey('postgresql', connectionId, tableName, rowId, updatedAt);
-export const generateSupabaseIdempotencyKey = (connectionId: string, tableName: string, rowId: string, updatedAt?: string) =>
-  generateDatabasePollingIdempotencyKey('supabase', connectionId, tableName, rowId, updatedAt);
+// (removed v6.0: generateSupabaseIdempotencyKey)
 export const generateDynamoDBIdempotencyKey = (connectionId: string, tableName: string, itemKey: string, version?: string) =>
   generateDatabasePollingIdempotencyKey('dynamodb', connectionId, tableName, itemKey, version);
 

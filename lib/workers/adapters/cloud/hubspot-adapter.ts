@@ -1,42 +1,88 @@
 // lib/workers/adapters/cloud/hubspot-adapter.ts
 /**
- * HubSpot API Adapter v1.0
+ * HubSpot Adapter — Capa 1 + Capa 2 (BasePollingWorker pattern)
  *
- * Extracts ALL accessible data from a HubSpot account via Private App Token.
- * Like the Cloudflare adapter, probes permissions first, then pulls everything.
+ * Migrated from the legacy markdown-summary-per-resource model
+ * (data_signals path) to the unified table-per-resource model
+ * (dataset_rows path) used by all other SQL/NoSQL sources.
  *
- * HUBSPOT API SURFACE:
- * ┌──────────────────────────────────────────────────────────────────┐
- * │ CRM Objects (v3)                                                │
- * │  - Contacts (people, leads)                                     │
- * │  - Companies (organizations)                                    │
- * │  - Deals (sales pipeline opportunities)                         │
- * │  - Tickets (support issues)                                     │
- * │  - Line Items (products in deals)                               │
- * │  - Products (catalog)                                           │
- * ├──────────────────────────────────────────────────────────────────┤
- * │ CRM Infrastructure                                              │
- * │  - Pipelines & Stages (sales + tickets)                         │
- * │  - Owners (sales reps / agents)                                 │
- * │  - Properties (custom fields per object)                        │
- * │  - Lists (smart & static contact/deal lists)                    │
- * ├──────────────────────────────────────────────────────────────────┤
- * │ Engagement / Activity                                           │
- * │  - Engagements: emails, calls, meetings, notes, tasks           │
- * │  - Email Events (opens, clicks, bounces — marketing scope)      │
- * ├──────────────────────────────────────────────────────────────────┤
- * │ Account                                                         │
- * │  - Account info (portal ID, timezone, currency)                 │
- * │  - Users / Teams                                                │
- * └──────────────────────────────────────────────────────────────────┘
+ * ─────────────────────────────────────────────────────────────────
+ * Storage model
+ * ─────────────────────────────────────────────────────────────────
  *
- * RATE LIMITS:
- * Private App Token: 500 requests / 10 seconds — very generous.
- * We pace with small delays between heavy extractors.
+ * Each HubSpot resource type becomes ONE "table" exposed by
+ * `discoverTables()`. The user picks which tables to sync from the
+ * UI, and each row in `dataset_rows` is a single HubSpot object
+ * (contact, deal, ticket, etc.) flattened to the column set defined
+ * in HUBSPOT_RESOURCES.
  *
- * DEDUPLICATION: sourceId = hubspot:{userId}:{resourceKey}
+ * Resources fall into three buckets:
+ *
+ *   • CRM objects (contacts/companies/deals/tickets/products/line_items
+ *     + engagements: notes/emails/calls/meetings/tasks):
+ *     Paginated via `after` cursor on /crm/v3/objects/{type}.
+ *     Support incremental sync via /crm/v3/objects/{type}/search with
+ *     a filter on lastmodifieddate.
+ *
+ *   • Simple lists (deal_pipelines, ticket_pipelines, owners, lists):
+ *     Single fetch, no pagination — these are config-style resources
+ *     with O(10s) entries. Yielded as one batch.
+ *
+ *   • Email events: paginated via offset cursor (different from CRM).
+ *
+ * ─────────────────────────────────────────────────────────────────
+ * CAPA 1 — hsFetch with 429 + 5xx + network retry
+ * ─────────────────────────────────────────────────────────────────
+ *
+ * All HubSpot API calls go through hsFetch() which:
+ *   • Respects 429 `Retry-After` (in SECONDS) with jitter
+ *   • Exponential backoff for 5xx + transient network errors
+ *   • Hard-fail on 401/403/404 (auth/perm/not-found errors)
+ *
+ * HubSpot Private App Tokens are long-lived (no refresh needed).
+ *
+ * ─────────────────────────────────────────────────────────────────
+ * CAPA 2 — Native streaming via after-cursor pagination
+ * ─────────────────────────────────────────────────────────────────
+ *
+ * `streamRows()` is an async generator that:
+ *   • For CRM objects: loops POST/GET with `after` cursor token,
+ *     yielding batches as they come in. Cross-run resume via the
+ *     `lastmodifieddate` cursor in the search endpoint.
+ *   • For simple lists: single fetch, single yield.
+ *   • For email events: offset-based pagination loop.
+ *
+ * RAM constant per stream — only 1 batch in flight.
+ *
+ * ─────────────────────────────────────────────────────────────────
+ * Compatibilidad
+ * ─────────────────────────────────────────────────────────────────
+ *   - HubSpot CRM v3 API
+ *   - Auth: Private App Token (recommended) or legacy API key
+ *   - All HubSpot tiers (Free / Starter / Pro / Enterprise)
+ *
+ * ─────────────────────────────────────────────────────────────────
+ * Config (env vars)
+ * ─────────────────────────────────────────────────────────────────
+ *   HUBSPOT_MAX_RETRIES        — max retries for 429/5xx (default 5)
+ *   HUBSPOT_TABLE_CONCURRENCY  — heredado del base, default 5
+ *
+ * ─────────────────────────────────────────────────────────────────
+ * Credentials format
+ * ─────────────────────────────────────────────────────────────────
+ *   { appToken: 'pat-na1-xxxxx' }   // Private App Token (recommended)
+ *   { apiKey: '<legacy>' }           // Legacy API key (deprecated by HubSpot)
  */
 
+import {
+  BaseDatabaseAdapter,
+  ConnectionCredentials,
+  TableSchema,
+  FetchResult,
+  PollingStrategy,
+  RowBatch,
+  StreamRowsConfig,
+} from '@/lib/workers/polling/base-polling-worker';
 import { workerLogger } from '@/lib/logger';
 
 // ============================================================================
@@ -44,55 +90,233 @@ import { workerLogger } from '@/lib/logger';
 // ============================================================================
 
 const HS_API_BASE = 'https://api.hubapi.com';
-const REQUEST_TIMEOUT_MS = 15_000;
-const MAX_PAGES = 20;           // Max paginated fetches per resource
-const CRM_PAGE_SIZE = 100;      // HubSpot CRM max per_page
+const REQUEST_TIMEOUT_MS = 30_000;
+const CRM_PAGE_SIZE = 100;          // HubSpot CRM max per_page (server-side cap)
+
+const RETRY_CONFIG = {
+  maxAttempts: parseInt(process.env.HUBSPOT_MAX_RETRIES || '5', 10),
+  baseBackoffMs: 500,
+  maxBackoffMs: 30_000,
+};
 
 // ============================================================================
 // TYPES
 // ============================================================================
 
-export interface HubSpotCredentials {
+export interface HubSpotCredentials extends ConnectionCredentials {
   appToken?: string;
   apiKey?: string;
 }
 
-export interface HubSpotAccountInfo {
-  portalId: number;
-  accountType: string;
-  timeZone: string;
-  currency: string;
-  companyCurrency: string;
-}
-
-export interface HubSpotResource {
+/**
+ * Internal config table — defines every HubSpot resource that can be
+ * exposed as a syncable "table" in the dataset_rows model.
+ *
+ * Each entry maps to one TableSchema in discoverTables() and drives
+ * the dispatch in streamRows() / fetchRows().
+ */
+interface HubSpotResourceConfig {
+  /** Internal key — also the table name exposed to the user */
   key: string;
-  name: string;
-  scope: string;       // HubSpot scope needed (for reference)
-  available: boolean;
-  itemCount?: number;
-  error?: string;
+  /** Human-friendly label */
+  displayName: string;
+  /** REST endpoint base path */
+  endpoint: string;
+  /** Properties to fetch (CRM objects only). Empty = all default props */
+  properties: string[];
+  /** Resource shape — drives streamRows dispatch */
+  type: 'crm_object' | 'simple_list' | 'email_events';
+  /**
+   * Cursor column name for incremental sync (CRM objects only).
+   * When set, BasePollingWorker.resolveStreamingStrategy picks 'timestamp'
+   * strategy and our streamRows uses /search with a filter.
+   */
+  cursorColumn?: string;
+  /** HubSpot scope name — for documentation / discovery probing */
+  scope: string;
 }
 
-export interface HubSpotDiscoveryResult {
-  account: HubSpotAccountInfo;
-  resources: HubSpotResource[];
-  totalResourceTypes: number;
-  accessibleResourceTypes: number;
-}
+const HUBSPOT_RESOURCES: HubSpotResourceConfig[] = [
+  // ── CRM OBJECTS ─────────────────────────────────────────────────────────
+  {
+    key: 'contacts',
+    displayName: 'Contacts',
+    endpoint: '/crm/v3/objects/contacts',
+    properties: [
+      'email', 'firstname', 'lastname', 'phone', 'company',
+      'jobtitle', 'lifecyclestage', 'hs_lead_status',
+      'lastmodifieddate', 'createdate', 'hubspot_owner_id',
+      'num_associated_deals', 'hs_email_open_rate',
+    ],
+    type: 'crm_object',
+    cursorColumn: 'lastmodifieddate',
+    scope: 'crm.objects.contacts.read',
+  },
+  {
+    key: 'companies',
+    displayName: 'Companies',
+    endpoint: '/crm/v3/objects/companies',
+    properties: [
+      'name', 'domain', 'industry', 'numberofemployees', 'annualrevenue',
+      'city', 'state', 'country', 'lifecyclestage',
+      'createdate', 'lastmodifieddate', 'num_associated_contacts',
+      'num_associated_deals', 'hubspot_owner_id',
+    ],
+    type: 'crm_object',
+    cursorColumn: 'lastmodifieddate',
+    scope: 'crm.objects.companies.read',
+  },
+  {
+    key: 'deals',
+    displayName: 'Deals',
+    endpoint: '/crm/v3/objects/deals',
+    properties: [
+      'dealname', 'amount', 'dealstage', 'pipeline',
+      'closedate', 'createdate', 'lastmodifieddate',
+      'hubspot_owner_id', 'hs_deal_stage_probability',
+      'num_associated_contacts', 'hs_closed_won_date',
+      'hs_is_closed_won', 'hs_is_closed',
+    ],
+    type: 'crm_object',
+    cursorColumn: 'lastmodifieddate',
+    scope: 'crm.objects.deals.read',
+  },
+  {
+    key: 'tickets',
+    displayName: 'Tickets',
+    endpoint: '/crm/v3/objects/tickets',
+    properties: [
+      'subject', 'content', 'hs_pipeline', 'hs_pipeline_stage',
+      'hs_ticket_priority', 'hs_ticket_category', 'createdate',
+      'lastmodifieddate', 'closed_date', 'hubspot_owner_id',
+    ],
+    type: 'crm_object',
+    cursorColumn: 'hs_lastmodifieddate',
+    scope: 'tickets',
+  },
+  {
+    key: 'products',
+    displayName: 'Products',
+    endpoint: '/crm/v3/objects/products',
+    properties: ['name', 'description', 'price', 'hs_sku', 'hs_cost_of_goods_sold', 'createdate'],
+    type: 'crm_object',
+    cursorColumn: 'hs_lastmodifieddate',
+    scope: 'e-commerce',
+  },
+  {
+    key: 'line_items',
+    displayName: 'Line Items',
+    endpoint: '/crm/v3/objects/line_items',
+    properties: ['name', 'quantity', 'price', 'amount', 'hs_product_id', 'createdate'],
+    type: 'crm_object',
+    cursorColumn: 'hs_lastmodifieddate',
+    scope: 'e-commerce',
+  },
 
-export interface HubSpotExtractedData {
-  resourceKey: string;
-  title: string;
-  markdown: string;
-  itemCount: number;
-  metadata: Record<string, any>;
-}
+  // ── ENGAGEMENTS ─────────────────────────────────────────────────────────
+  {
+    key: 'notes',
+    displayName: 'Notes',
+    endpoint: '/crm/v3/objects/notes',
+    properties: ['hs_note_body', 'hs_timestamp', 'hubspot_owner_id', 'hs_lastmodifieddate'],
+    type: 'crm_object',
+    cursorColumn: 'hs_lastmodifieddate',
+    scope: 'crm.objects.contacts.read',
+  },
+  {
+    key: 'emails',
+    displayName: 'Emails (logged)',
+    endpoint: '/crm/v3/objects/emails',
+    properties: ['hs_email_subject', 'hs_email_status', 'hs_email_direction', 'hs_timestamp', 'hs_lastmodifieddate'],
+    type: 'crm_object',
+    cursorColumn: 'hs_lastmodifieddate',
+    scope: 'sales-email-read',
+  },
+  {
+    key: 'calls',
+    displayName: 'Calls',
+    endpoint: '/crm/v3/objects/calls',
+    properties: ['hs_call_title', 'hs_call_status', 'hs_call_duration', 'hs_timestamp', 'hs_lastmodifieddate'],
+    type: 'crm_object',
+    cursorColumn: 'hs_lastmodifieddate',
+    scope: 'crm.objects.contacts.read',
+  },
+  {
+    key: 'meetings',
+    displayName: 'Meetings',
+    endpoint: '/crm/v3/objects/meetings',
+    properties: ['hs_meeting_title', 'hs_meeting_start_time', 'hs_meeting_end_time', 'hs_meeting_outcome', 'hs_lastmodifieddate'],
+    type: 'crm_object',
+    cursorColumn: 'hs_lastmodifieddate',
+    scope: 'crm.objects.contacts.read',
+  },
+  {
+    key: 'tasks',
+    displayName: 'Tasks',
+    endpoint: '/crm/v3/objects/tasks',
+    properties: ['hs_task_subject', 'hs_task_status', 'hs_task_priority', 'hs_timestamp', 'hs_lastmodifieddate'],
+    type: 'crm_object',
+    cursorColumn: 'hs_lastmodifieddate',
+    scope: 'crm.objects.contacts.read',
+  },
+
+  // ── SIMPLE LISTS (config-style, no pagination) ──────────────────────────
+  {
+    key: 'deal_pipelines',
+    displayName: 'Deal Pipelines',
+    endpoint: '/crm/v3/pipelines/deals',
+    properties: [],
+    type: 'simple_list',
+    scope: 'crm.objects.deals.read',
+  },
+  {
+    key: 'ticket_pipelines',
+    displayName: 'Ticket Pipelines',
+    endpoint: '/crm/v3/pipelines/tickets',
+    properties: [],
+    type: 'simple_list',
+    scope: 'tickets',
+  },
+  {
+    key: 'owners',
+    displayName: 'Owners (Sales Reps)',
+    endpoint: '/crm/v3/owners',
+    properties: [],
+    type: 'simple_list',
+    scope: 'crm.objects.owners.read',
+  },
+  {
+    key: 'lists',
+    displayName: 'Lists (Smart & Static)',
+    endpoint: '/crm/v3/lists',
+    properties: [],
+    type: 'simple_list',
+    scope: 'crm.lists.read',
+  },
+
+  // ── EMAIL EVENTS (offset pagination) ────────────────────────────────────
+  {
+    key: 'email_events',
+    displayName: 'Email Events (Marketing)',
+    endpoint: '/email/public/v1/events',
+    properties: [],
+    type: 'email_events',
+    scope: 'content',
+  },
+];
 
 // ============================================================================
-// SAFE FETCH
+// SAFE FETCH (Capa 1)
 // ============================================================================
 
+/**
+ * Resilient HTTP wrapper for HubSpot API.
+ *
+ *   • 429 → respects Retry-After (seconds), retries with jitter
+ *   • 5xx → exponential backoff with jitter, capped at maxBackoffMs
+ *   • Network errors → exponential backoff with jitter
+ *   • 401/403/404 → propagate immediately (no retry)
+ */
 async function hsFetch(
   token: string,
   path: string,
@@ -106,778 +330,687 @@ async function hsFetch(
     url += (url.includes('?') ? '&' : '?') + sp.toString();
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
+  let attempt = 0;
+  let lastError: any = null;
 
-  try {
-    const res = await fetch(url, {
-      method,
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+  while (attempt < RETRY_CONFIG.maxAttempts) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
 
-    if (!res.ok) {
-      if (res.status === 403 || res.status === 401) {
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (res.status === 401 || res.status === 403) {
         return { ok: false, status: res.status, data: null, error: 'no_permission' };
       }
       if (res.status === 404) {
         return { ok: false, status: res.status, data: null, error: 'not_found' };
       }
-      const text = await res.text().catch(() => '');
-      return { ok: false, status: res.status, data: null, error: `HTTP ${res.status}: ${text.substring(0, 200)}` };
+
+      // 429 → respect Retry-After (seconds for HubSpot)
+      if (res.status === 429) {
+        attempt++;
+        const retryAfterSec = parseInt(res.headers.get('Retry-After') || '5', 10);
+        const sleepMs = retryAfterSec * 1000 + Math.random() * 200;
+        workerLogger.warn(
+          { attempt, retryAfterSec, path: path.substring(0, 80) },
+          `⚠️ [HubSpot] Throttled (429), backing off ${Math.round(sleepMs)}ms`
+        );
+        await new Promise<void>(resolve => setTimeout(resolve, sleepMs));
+        continue;
+      }
+
+      // 5xx → exponential backoff retry
+      if (res.status >= 500 && res.status < 600) {
+        attempt++;
+        const sleepMs = Math.min(
+          RETRY_CONFIG.baseBackoffMs * Math.pow(2, attempt - 1) + Math.random() * 200,
+          RETRY_CONFIG.maxBackoffMs
+        );
+        workerLogger.warn(
+          { attempt, status: res.status, path: path.substring(0, 80) },
+          `⚠️ [HubSpot] Server error (${res.status}), retrying in ${Math.round(sleepMs)}ms`
+        );
+        await new Promise<void>(resolve => setTimeout(resolve, sleepMs));
+        continue;
+      }
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        return {
+          ok: false,
+          status: res.status,
+          data: null,
+          error: `HTTP ${res.status}: ${text.substring(0, 200)}`,
+        };
+      }
+
+      const json = await res.json();
+      return { ok: true, status: res.status, data: json };
+    } catch (err: any) {
+      clearTimeout(timer);
+      lastError = err;
+
+      const isAbort = err.name === 'AbortError';
+      const isNetwork =
+        ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].some(
+          (code) => err.code === code || err.message?.includes(code)
+        );
+
+      if (isAbort || isNetwork) {
+        attempt++;
+        if (attempt < RETRY_CONFIG.maxAttempts) {
+          const sleepMs = Math.min(
+            RETRY_CONFIG.baseBackoffMs * Math.pow(2, attempt - 1) + Math.random() * 200,
+            RETRY_CONFIG.maxBackoffMs
+          );
+          workerLogger.warn(
+            {
+              attempt,
+              error: isAbort ? 'timeout' : err.message,
+              path: path.substring(0, 80),
+            },
+            `⚠️ [HubSpot] Network error, retrying in ${Math.round(sleepMs)}ms`
+          );
+          await new Promise<void>(resolve => setTimeout(resolve, sleepMs));
+          continue;
+        }
+      }
+
+      return {
+        ok: false,
+        status: 0,
+        data: null,
+        error: isAbort ? 'timeout' : err.message,
+      };
     }
-
-    const json = await res.json();
-    return { ok: true, status: res.status, data: json };
-  } catch (err: any) {
-    clearTimeout(timer);
-    if (err.name === 'AbortError') return { ok: false, status: 0, data: null, error: 'timeout' };
-    return { ok: false, status: 0, data: null, error: err.message };
-  }
-}
-
-/**
- * Paginated CRM object fetch using cursor-based 'after' pagination.
- */
-async function hsFetchAllCRM(
-  token: string,
-  objectType: string,
-  properties: string[] = [],
-  limit: number = 500
-): Promise<any[]> {
-  const allResults: any[] = [];
-  let after: string | undefined;
-  let pages = 0;
-
-  while (pages < MAX_PAGES && allResults.length < limit) {
-    const params: Record<string, string> = {
-      limit: String(Math.min(CRM_PAGE_SIZE, limit - allResults.length)),
-    };
-    if (properties.length > 0) params.properties = properties.join(',');
-    if (after) params.after = after;
-
-    const res = await hsFetch(token, `/crm/v3/objects/${objectType}`, { params });
-    if (!res.ok || !res.data?.results) break;
-
-    allResults.push(...res.data.results);
-
-    if (res.data.paging?.next?.after) {
-      after = res.data.paging.next.after;
-    } else {
-      break;
-    }
-    pages++;
   }
 
-  return allResults;
+  return {
+    ok: false,
+    status: 0,
+    data: null,
+    error: lastError?.message || `Max retries (${RETRY_CONFIG.maxAttempts}) exhausted`,
+  };
 }
 
 // ============================================================================
 // HUBSPOT ADAPTER
 // ============================================================================
 
-export class HubSpotAdapter {
+export class HubSpotAdapter extends BaseDatabaseAdapter {
   private token: string = '';
   private portalId: number = 0;
-  private accountType: string = '';
-  private timeZone: string = '';
-  private currency: string = '';
 
-  // ==========================================================================
-  // CONNECTION
-  // ==========================================================================
-
-  async connect(credentials: HubSpotCredentials): Promise<void> {
-    this.token = credentials.appToken || credentials.apiKey || '';
-    if (!this.token) throw new Error('HubSpot token is required');
-
-    // Verify + get account info
-    const res = await hsFetch(this.token, '/account-info/v3/details');
-    if (!res.ok) throw new Error(`HubSpot verification failed: ${res.error}`);
-
-    this.portalId = res.data.portalId;
-    this.accountType = res.data.accountType || 'unknown';
-    this.timeZone = res.data.timeZone || 'UTC';
-    this.currency = res.data.companyCurrency || res.data.currency || 'USD';
-
-    workerLogger.info({
-      portalId: this.portalId,
-      accountType: this.accountType,
-    }, '✅ [HubSpot] Connected');
+  get serviceName(): string {
+    return 'HubSpot';
   }
 
-  disconnect(): void {
+  // ──────────────────────────────────────────────────────────────────────────
+  // LIFECYCLE
+  // ──────────────────────────────────────────────────────────────────────────
+
+  async connect(credentials: ConnectionCredentials): Promise<void> {
+    if (this.token) return; // idempotent
+
+    const creds = credentials as HubSpotCredentials;
+    this.token = creds.appToken || creds.apiKey || '';
+    if (!this.token) throw new Error('HubSpot token is required');
+
+    // Verify + capture portal id (used in logs only)
+    const res = await hsFetch(this.token, '/account-info/v3/details');
+    if (!res.ok) {
+      this.token = '';
+      throw new Error(`HubSpot verification failed: ${res.error}`);
+    }
+
+    this.portalId = res.data.portalId || 0;
+    this.credentials = creds;
+
+    workerLogger.info(
+      { portalId: this.portalId },
+      '✅ [HubSpot] Connected'
+    );
+  }
+
+  async disconnect(): Promise<void> {
     this.token = '';
     this.portalId = 0;
   }
 
-  // ==========================================================================
-  // DISCOVERY — Probe what the token can access
-  // ==========================================================================
+  async testConnection(): Promise<boolean> {
+    if (!this.token) return false;
+    try {
+      const res = await hsFetch(this.token, '/account-info/v3/details');
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
 
-  async discover(): Promise<HubSpotDiscoveryResult> {
-    const resources: HubSpotResource[] = [];
+  // ──────────────────────────────────────────────────────────────────────────
+  // DISCOVERY
+  // ──────────────────────────────────────────────────────────────────────────
 
-    // Helper to probe a CRM object endpoint
-    const probeCRM = async (key: string, name: string, objectType: string, scope: string) => {
-      const res = await hsFetch(this.token, `/crm/v3/objects/${objectType}`, {
-        params: { limit: '1' },
-      });
-      const total = res.ok ? (res.data?.total || res.data?.results?.length || 0) : undefined;
-      resources.push({
-        key, name, scope, available: res.ok,
-        itemCount: total,
-        error: res.ok ? undefined : res.error,
-      });
-    };
+  /**
+   * Probes every HubSpot resource defined in HUBSPOT_RESOURCES, returns
+   * one TableSchema per accessible one with REAL `estimatedRows`.
+   *
+   * For CRM objects we use the /search endpoint with `limit: 0` which
+   * returns `total` for free (1 RU per resource). For simple_list and
+   * email_events resources we use a probe fetch and read the array length.
+   *
+   * Per-resource errors (no permission, etc.) are tolerated — the resource
+   * just gets skipped and isn't exposed as a syncable table.
+   */
+  async discoverTables(): Promise<TableSchema[]> {
+    this.assertConnected();
+    const tables: TableSchema[] = [];
 
-    // Helper to probe a generic endpoint
-    const probeEndpoint = async (key: string, name: string, path: string, scope: string) => {
-      const res = await hsFetch(this.token, path);
-      let count: number | undefined;
-      if (res.ok) {
-        if (Array.isArray(res.data?.results)) count = res.data.results.length;
-        else if (Array.isArray(res.data)) count = res.data.length;
+    // Parallelize the probes — independent HTTP calls, each ~100ms.
+    const probes = await Promise.allSettled(
+      HUBSPOT_RESOURCES.map(async (resource) => {
+        const probeResult = await this.probeResource(resource);
+        if (!probeResult.available) return null;
+
+        return {
+          tableName: resource.key,
+          schema: 'hubspot',
+          // Each property becomes a "column". Plus id/createdAt/updatedAt
+          // which all CRM objects have.
+          columns: this.buildColumnsForResource(resource),
+          estimatedRows: probeResult.itemCount,
+          hasTimestampColumn: !!resource.cursorColumn,
+          suggestedTimestampColumn: resource.cursorColumn,
+          hasSequenceColumn: false,
+        } as TableSchema;
+      })
+    );
+
+    for (const result of probes) {
+      if (result.status === 'fulfilled' && result.value) {
+        tables.push(result.value);
       }
-      resources.push({
-        key, name, scope, available: res.ok,
-        itemCount: count,
-        error: res.ok ? undefined : res.error,
+    }
+
+    workerLogger.info(
+      {
+        count: tables.length,
+        totalRows: tables.reduce((s, t) => s + t.estimatedRows, 0),
+        portalId: this.portalId,
+      },
+      '📊 [HubSpot] Resources discovered with row counts'
+    );
+
+    return tables;
+  }
+
+  /**
+   * Probes a single resource to check accessibility AND get a real count.
+   */
+  private async probeResource(
+    resource: HubSpotResourceConfig
+  ): Promise<{ available: boolean; itemCount: number }> {
+    if (resource.type === 'crm_object') {
+      // Use /search with limit:0 → returns total without fetching data
+      const res = await hsFetch(this.token, `${resource.endpoint}/search`, {
+        method: 'POST',
+        body: { limit: 1, properties: [], filterGroups: [] },
       });
-    };
+      if (!res.ok) return { available: false, itemCount: 0 };
+      return {
+        available: true,
+        itemCount: Number(res.data?.total || 0),
+      };
+    }
 
-    // ── CRM OBJECTS ──
-    await probeCRM('contacts', 'Contacts', 'contacts', 'crm.objects.contacts.read');
-    await probeCRM('companies', 'Companies', 'companies', 'crm.objects.companies.read');
-    await probeCRM('deals', 'Deals', 'deals', 'crm.objects.deals.read');
-    await probeCRM('tickets', 'Tickets', 'tickets', 'tickets');
-    await probeCRM('products', 'Products', 'products', 'e-commerce');
-    await probeCRM('line_items', 'Line Items', 'line_items', 'e-commerce');
+    if (resource.type === 'simple_list') {
+      // Single fetch, count from array length
+      const params: Record<string, string> = {};
+      if (resource.endpoint.includes('/lists')) params.count = '500';
+      else params.limit = '500';
+      const res = await hsFetch(this.token, resource.endpoint, { params });
+      if (!res.ok) return { available: false, itemCount: 0 };
+      const items =
+        res.data?.results ||
+        res.data?.lists ||
+        (Array.isArray(res.data) ? res.data : []);
+      return {
+        available: true,
+        itemCount: Array.isArray(items) ? items.length : 0,
+      };
+    }
 
-    // ── ENGAGEMENTS ──
-    await probeCRM('notes', 'Notes', 'notes', 'crm.objects.contacts.read');
-    await probeCRM('emails', 'Emails (logged)', 'emails', 'sales-email-read');
-    await probeCRM('calls', 'Calls', 'calls', 'crm.objects.contacts.read');
-    await probeCRM('meetings', 'Meetings', 'meetings', 'crm.objects.contacts.read');
-    await probeCRM('tasks', 'Tasks', 'tasks', 'crm.objects.contacts.read');
-
-    // ── PIPELINES ──
-    await probeEndpoint('deal_pipelines', 'Deal Pipelines', '/crm/v3/pipelines/deals', 'crm.objects.deals.read');
-    await probeEndpoint('ticket_pipelines', 'Ticket Pipelines', '/crm/v3/pipelines/tickets', 'tickets');
-
-    // ── OWNERS ──
-    await probeEndpoint('owners', 'Owners (Sales Reps)', '/crm/v3/owners', 'crm.objects.owners.read');
-
-    // ── LISTS ──
-    const listsProbe = await hsFetch(this.token, '/crm/v3/lists', { params: { count: '1' } });
-    resources.push({
-      key: 'lists', name: 'Lists (Smart & Static)', scope: 'crm.lists.read',
-      available: listsProbe.ok,
-      itemCount: listsProbe.ok ? (listsProbe.data?.total || listsProbe.data?.lists?.length) : undefined,
-      error: listsProbe.ok ? undefined : listsProbe.error,
-    });
-
-    // ── EMAIL EVENTS (Marketing) ──
-    const emailEventsProbe = await hsFetch(this.token, '/email/public/v1/events', {
+    // email_events: probe with limit 1, no real count available
+    const res = await hsFetch(this.token, resource.endpoint, {
       params: { limit: '1' },
     });
-    resources.push({
-      key: 'email_events', name: 'Email Events (Opens, Clicks, Bounces)', scope: 'content',
-      available: emailEventsProbe.ok,
-      error: emailEventsProbe.ok ? undefined : emailEventsProbe.error,
+    return {
+      available: res.ok,
+      itemCount: 0, // unknown — will sync up to MAX_ROWS_PER_TABLE
+    };
+  }
+
+  /**
+   * Builds the column schema for a resource. CRM objects expose the
+   * configured properties as columns, plus the standard id/createdAt/
+   * updatedAt fields. Simple lists / email events expose a single
+   * `data` column because their shape is heterogeneous.
+   */
+  private buildColumnsForResource(
+    resource: HubSpotResourceConfig
+  ): TableSchema['columns'] {
+    if (resource.type === 'crm_object') {
+      const cols: TableSchema['columns'] = [
+        { name: 'id', type: 'STRING', nullable: false, isPrimaryKey: true },
+        { name: 'createdAt', type: 'TIMESTAMP', nullable: true, isPrimaryKey: false },
+        { name: 'updatedAt', type: 'TIMESTAMP', nullable: true, isPrimaryKey: false },
+      ];
+      for (const prop of resource.properties) {
+        cols.push({
+          name: prop,
+          type: this.inferPropertyType(prop),
+          nullable: true,
+          isPrimaryKey: false,
+        });
+      }
+      return cols;
+    }
+
+    // simple_list / email_events — heterogeneous shape, single jsonb column
+    return [
+      { name: 'id', type: 'STRING', nullable: true, isPrimaryKey: false },
+      { name: 'data', type: 'JSON', nullable: false, isPrimaryKey: false },
+    ];
+  }
+
+  private inferPropertyType(propName: string): string {
+    if (propName.includes('date') || propName.includes('time') || propName.includes('modified') || propName.includes('created')) {
+      return 'TIMESTAMP';
+    }
+    if (propName.includes('amount') || propName.includes('price') || propName.includes('quantity') || propName.includes('count') || propName.includes('num_') || propName.includes('revenue') || propName.includes('rate')) {
+      return 'NUMBER';
+    }
+    if (propName.includes('is_') || propName.includes('has_')) {
+      return 'BOOLEAN';
+    }
+    return 'STRING';
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // STATS / METADATA
+  // ──────────────────────────────────────────────────────────────────────────
+
+  async getRowCount(tableName: string, _schema?: string): Promise<number> {
+    this.assertConnected();
+    const resource = this.findResource(tableName);
+    if (!resource) return 0;
+
+    const probe = await this.probeResource(resource);
+    return probe.itemCount;
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // FETCH (single batch — used by getSampleRows fallback, custom queries)
+  // ──────────────────────────────────────────────────────────────────────────
+
+  async fetchRows(config: {
+    tableName: string;
+    schema?: string;
+    strategy: PollingStrategy;
+    timestampColumn?: string;
+    sequenceColumn?: string;
+    lastValue?: string | number | null;
+    limit?: number;
+    customQuery?: string;
+  }): Promise<FetchResult> {
+    this.assertConnected();
+    const resource = this.findResource(config.tableName);
+    if (!resource) {
+      return { rows: [], lastValue: null, hasMore: false };
+    }
+
+    const limit = Math.min(config.limit || 100, CRM_PAGE_SIZE);
+
+    // Reuse the streaming generator for one batch worth of rows
+    const stream = this.streamRows({
+      ...config,
+      maxRows: limit,
+      batchSize: limit,
+      lastValue: config.lastValue ?? null,
     });
 
-    const accessible = resources.filter(r => r.available);
-
-    workerLogger.info({
-      totalProbed: resources.length,
-      accessible: accessible.length,
-      portalId: this.portalId,
-    }, '🔍 [HubSpot] Discovery complete');
-
-    return {
-      account: {
-        portalId: this.portalId,
-        accountType: this.accountType,
-        timeZone: this.timeZone,
-        currency: this.currency,
-        companyCurrency: this.currency,
-      },
-      resources,
-      totalResourceTypes: resources.length,
-      accessibleResourceTypes: accessible.length,
-    };
-  }
-
-  // ==========================================================================
-  // FULL EXTRACTION
-  // ==========================================================================
-
-  async extractAll(resources: HubSpotResource[]): Promise<HubSpotExtractedData[]> {
-    const results: HubSpotExtractedData[] = [];
-    const accessible = resources.filter(r => r.available);
-
-    for (const resource of accessible) {
-      try {
-        const data = await this.extractResource(resource.key);
-        if (data) results.push(data);
-      } catch (err: any) {
-        workerLogger.warn({ resource: resource.key, error: err.message?.substring(0, 150) },
-          `⚠️ [HubSpot] Failed to extract ${resource.key}`);
-      }
-    }
-
-    // Always add account overview first
-    results.unshift(this.generateAccountOverview(resources));
-    return results;
-  }
-
-  // ==========================================================================
-  // RESOURCE EXTRACTORS
-  // ==========================================================================
-
-  private async extractResource(key: string): Promise<HubSpotExtractedData | null> {
-    switch (key) {
-      case 'contacts':        return this.extractContacts();
-      case 'companies':       return this.extractCompanies();
-      case 'deals':           return this.extractDeals();
-      case 'tickets':         return this.extractTickets();
-      case 'products':        return this.extractProducts();
-      case 'line_items':      return this.extractLineItems();
-      case 'notes':           return this.extractEngagements('notes', 'Notes');
-      case 'emails':          return this.extractEngagements('emails', 'Emails');
-      case 'calls':           return this.extractEngagements('calls', 'Calls');
-      case 'meetings':        return this.extractEngagements('meetings', 'Meetings');
-      case 'tasks':           return this.extractEngagements('tasks', 'Tasks');
-      case 'deal_pipelines':  return this.extractPipelines('deals', 'Deal Pipelines');
-      case 'ticket_pipelines': return this.extractPipelines('tickets', 'Ticket Pipelines');
-      case 'owners':          return this.extractOwners();
-      case 'lists':           return this.extractLists();
-      case 'email_events':    return this.extractEmailEvents();
-      default: return null;
-    }
-  }
-
-  // ── CONTACTS ───────────────────────────────────────────────────────────────
-
-  private async extractContacts(): Promise<HubSpotExtractedData> {
-    const props = [
-      'email', 'firstname', 'lastname', 'phone', 'company',
-      'jobtitle', 'lifecyclestage', 'hs_lead_status',
-      'lastmodifieddate', 'createdate', 'hubspot_owner_id',
-      'num_associated_deals', 'hs_email_open_rate',
-    ];
-    const contacts = await hsFetchAllCRM(this.token, 'contacts', props, 500);
-    const lines = ['# HubSpot Contacts', '', `**Total fetched:** ${contacts.length}`, ''];
-
-    // Summary stats
-    const byStage = new Map<string, number>();
-    const byLeadStatus = new Map<string, number>();
-    for (const c of contacts) {
-      const stage = c.properties?.lifecyclestage || 'unknown';
-      byStage.set(stage, (byStage.get(stage) || 0) + 1);
-      const status = c.properties?.hs_lead_status || 'none';
-      byLeadStatus.set(status, (byLeadStatus.get(status) || 0) + 1);
-    }
-
-    lines.push('## Lifecycle Stage Distribution');
-    for (const [stage, count] of [...byStage.entries()].sort((a, b) => b[1] - a[1])) {
-      lines.push(`- **${stage}:** ${count}`);
-    }
-
-    if (byLeadStatus.size > 1 || !byLeadStatus.has('none')) {
-      lines.push('', '## Lead Status Distribution');
-      for (const [status, count] of [...byLeadStatus.entries()].sort((a, b) => b[1] - a[1])) {
-        lines.push(`- **${status}:** ${count}`);
-      }
-    }
-
-    // Recent contacts
-    const sorted = contacts
-      .filter(c => c.properties?.createdate)
-      .sort((a, b) => new Date(b.properties.createdate).getTime() - new Date(a.properties.createdate).getTime());
-
-    lines.push('', `## Most Recent Contacts (${Math.min(sorted.length, 30)})`);
-    for (const c of sorted.slice(0, 30)) {
-      const p = c.properties || {};
-      const name = [p.firstname, p.lastname].filter(Boolean).join(' ') || p.email || `ID:${c.id}`;
-      lines.push(`- **${name}** — ${p.email || 'no email'} | ${p.company || 'no company'} | Stage: ${p.lifecyclestage || '?'} | Created: ${(p.createdate || '').split('T')[0]}`);
+    const collected: Record<string, any>[] = [];
+    let lastValue: string | number | null = config.lastValue ?? null;
+    for await (const batch of stream) {
+      collected.push(...batch.rows);
+      lastValue = batch.lastValue;
+      if (collected.length >= limit) break;
     }
 
     return {
-      resourceKey: 'contacts',
-      title: 'Contacts',
-      markdown: lines.join('\n'),
-      itemCount: contacts.length,
-      metadata: { total: contacts.length, lifecycle_distribution: Object.fromEntries(byStage) },
+      rows: collected,
+      lastValue,
+      hasMore: collected.length >= limit,
     };
   }
 
-  // ── COMPANIES ──────────────────────────────────────────────────────────────
+  // ──────────────────────────────────────────────────────────────────────────
+  // PREVIEW — single page with explicit `after` cursor (for UI preview only)
+  //
+  // Uses the same list endpoint as streamCRMObject but exposes the `after`
+  // token to the caller so the preview UI can paginate forward without
+  // touching the streaming/sync machinery. Only supports CRM objects (the
+  // simple_list and email_events resources are small / one-shot anyway).
+  // ──────────────────────────────────────────────────────────────────────────
 
-  private async extractCompanies(): Promise<HubSpotExtractedData> {
-    const props = [
-      'name', 'domain', 'industry', 'numberofemployees', 'annualrevenue',
-      'city', 'state', 'country', 'lifecyclestage',
-      'createdate', 'lastmodifieddate', 'num_associated_contacts',
-      'num_associated_deals', 'hubspot_owner_id',
-    ];
-    const companies = await hsFetchAllCRM(this.token, 'companies', props, 500);
-    const lines = ['# HubSpot Companies', '', `**Total fetched:** ${companies.length}`, ''];
-
-    // Industry distribution
-    const byIndustry = new Map<string, number>();
-    let totalRevenue = 0;
-    for (const c of companies) {
-      const industry = c.properties?.industry || 'Unknown';
-      byIndustry.set(industry, (byIndustry.get(industry) || 0) + 1);
-      if (c.properties?.annualrevenue) totalRevenue += parseFloat(c.properties.annualrevenue) || 0;
-    }
-
-    lines.push('## Industry Distribution');
-    for (const [ind, count] of [...byIndustry.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20)) {
-      lines.push(`- **${ind}:** ${count}`);
-    }
-
-    if (totalRevenue > 0) {
-      lines.push('', `## Aggregate Revenue: ${this.currency} ${totalRevenue.toLocaleString()}`);
-    }
-
-    // Top companies by revenue
-    const byRevenue = companies
-      .filter(c => c.properties?.annualrevenue)
-      .sort((a, b) => (parseFloat(b.properties.annualrevenue) || 0) - (parseFloat(a.properties.annualrevenue) || 0));
-
-    if (byRevenue.length > 0) {
-      lines.push('', `## Top Companies by Revenue (${Math.min(byRevenue.length, 20)})`);
-      for (const c of byRevenue.slice(0, 20)) {
-        const p = c.properties || {};
-        lines.push(`- **${p.name || `ID:${c.id}`}** — ${p.domain || 'no domain'} | ${p.industry || '?'} | Revenue: ${this.currency} ${parseFloat(p.annualrevenue || 0).toLocaleString()} | Employees: ${p.numberofemployees || '?'} | Deals: ${p.num_associated_deals || 0}`);
-      }
-    }
-
-    return {
-      resourceKey: 'companies',
-      title: 'Companies',
-      markdown: lines.join('\n'),
-      itemCount: companies.length,
-      metadata: { total: companies.length, total_revenue: totalRevenue, industries: Object.fromEntries(byIndustry) },
-    };
-  }
-
-  // ── DEALS ──────────────────────────────────────────────────────────────────
-
-  private async extractDeals(): Promise<HubSpotExtractedData> {
-    const props = [
-      'dealname', 'amount', 'dealstage', 'pipeline',
-      'closedate', 'createdate', 'lastmodifieddate',
-      'hubspot_owner_id', 'hs_deal_stage_probability',
-      'num_associated_contacts', 'hs_closed_won_date',
-      'hs_is_closed_won', 'hs_is_closed',
-    ];
-    const deals = await hsFetchAllCRM(this.token, 'deals', props, 500);
-    const lines = ['# HubSpot Deals', '', `**Total fetched:** ${deals.length}`, ''];
-
-    // Pipeline / stage distribution
-    const byStage = new Map<string, { count: number; totalAmount: number }>();
-    let totalValue = 0;
-    let wonValue = 0;
-    let wonCount = 0;
-    let lostCount = 0;
-    let openCount = 0;
-
-    for (const d of deals) {
-      const p = d.properties || {};
-      const stage = p.dealstage || 'unknown';
-      const amount = parseFloat(p.amount) || 0;
-      totalValue += amount;
-
-      const entry = byStage.get(stage) || { count: 0, totalAmount: 0 };
-      entry.count++;
-      entry.totalAmount += amount;
-      byStage.set(stage, entry);
-
-      if (p.hs_is_closed_won === 'true') { wonCount++; wonValue += amount; }
-      else if (p.hs_is_closed === 'true') lostCount++;
-      else openCount++;
-    }
-
-    lines.push(`## Pipeline Summary`);
-    lines.push(`- **Open Deals:** ${openCount}`);
-    lines.push(`- **Won Deals:** ${wonCount} (${this.currency} ${wonValue.toLocaleString()})`);
-    lines.push(`- **Lost Deals:** ${lostCount}`);
-    lines.push(`- **Total Pipeline Value:** ${this.currency} ${totalValue.toLocaleString()}`);
-    if (wonCount + lostCount > 0) {
-      const winRate = ((wonCount / (wonCount + lostCount)) * 100).toFixed(1);
-      lines.push(`- **Win Rate:** ${winRate}%`);
-    }
-
-    lines.push('', '## Deals by Stage');
-    for (const [stage, info] of [...byStage.entries()].sort((a, b) => b[1].totalAmount - a[1].totalAmount)) {
-      lines.push(`- **${stage}:** ${info.count} deals (${this.currency} ${info.totalAmount.toLocaleString()})`);
-    }
-
-    // Recent deals
-    const sorted = deals
-      .filter(d => d.properties?.createdate)
-      .sort((a, b) => new Date(b.properties.createdate).getTime() - new Date(a.properties.createdate).getTime());
-
-    lines.push('', `## Most Recent Deals (${Math.min(sorted.length, 30)})`);
-    for (const d of sorted.slice(0, 30)) {
-      const p = d.properties || {};
-      const amount = p.amount ? `${this.currency} ${parseFloat(p.amount).toLocaleString()}` : 'no amount';
-      lines.push(`- **${p.dealname || `ID:${d.id}`}** — ${amount} | Stage: ${p.dealstage || '?'} | Close: ${(p.closedate || '').split('T')[0] || '?'} | Created: ${(p.createdate || '').split('T')[0]}`);
-    }
-
-    return {
-      resourceKey: 'deals',
-      title: 'Deals',
-      markdown: lines.join('\n'),
-      itemCount: deals.length,
-      metadata: {
-        total: deals.length, total_value: totalValue, won_value: wonValue,
-        won_count: wonCount, lost_count: lostCount, open_count: openCount,
-        stages: Object.fromEntries([...byStage.entries()].map(([k, v]) => [k, v.count])),
-      },
-    };
-  }
-
-  // ── TICKETS ────────────────────────────────────────────────────────────────
-
-  private async extractTickets(): Promise<HubSpotExtractedData> {
-    const props = [
-      'subject', 'content', 'hs_pipeline', 'hs_pipeline_stage',
-      'hs_ticket_priority', 'hs_ticket_category', 'createdate',
-      'lastmodifieddate', 'closed_date', 'hubspot_owner_id',
-    ];
-    const tickets = await hsFetchAllCRM(this.token, 'tickets', props, 500);
-    const lines = ['# HubSpot Tickets', '', `**Total fetched:** ${tickets.length}`, ''];
-
-    const byPriority = new Map<string, number>();
-    const byStage = new Map<string, number>();
-    for (const t of tickets) {
-      const p = t.properties || {};
-      const priority = p.hs_ticket_priority || 'none';
-      byPriority.set(priority, (byPriority.get(priority) || 0) + 1);
-      const stage = p.hs_pipeline_stage || 'unknown';
-      byStage.set(stage, (byStage.get(stage) || 0) + 1);
-    }
-
-    lines.push('## Priority Distribution');
-    for (const [pri, count] of [...byPriority.entries()].sort((a, b) => b[1] - a[1])) {
-      lines.push(`- **${pri}:** ${count}`);
-    }
-
-    lines.push('', '## Stage Distribution');
-    for (const [stage, count] of [...byStage.entries()].sort((a, b) => b[1] - a[1])) {
-      lines.push(`- **${stage}:** ${count}`);
-    }
-
-    const sorted = tickets
-      .filter(t => t.properties?.createdate)
-      .sort((a, b) => new Date(b.properties.createdate).getTime() - new Date(a.properties.createdate).getTime());
-
-    lines.push('', `## Most Recent Tickets (${Math.min(sorted.length, 20)})`);
-    for (const t of sorted.slice(0, 20)) {
-      const p = t.properties || {};
-      lines.push(`- **${p.subject || `Ticket #${t.id}`}** — Priority: ${p.hs_ticket_priority || '?'} | Stage: ${p.hs_pipeline_stage || '?'} | Created: ${(p.createdate || '').split('T')[0]}`);
-    }
-
-    return {
-      resourceKey: 'tickets',
-      title: 'Tickets',
-      markdown: lines.join('\n'),
-      itemCount: tickets.length,
-      metadata: { total: tickets.length, priorities: Object.fromEntries(byPriority) },
-    };
-  }
-
-  // ── PRODUCTS ───────────────────────────────────────────────────────────────
-
-  private async extractProducts(): Promise<HubSpotExtractedData> {
-    const props = ['name', 'description', 'price', 'hs_sku', 'hs_cost_of_goods_sold', 'createdate'];
-    const products = await hsFetchAllCRM(this.token, 'products', props, 200);
-    const lines = ['# HubSpot Products', '', `**Total fetched:** ${products.length}`, ''];
-
-    for (const pr of products.slice(0, 50)) {
-      const p = pr.properties || {};
-      const price = p.price ? `${this.currency} ${parseFloat(p.price).toLocaleString()}` : 'no price';
-      lines.push(`- **${p.name || `ID:${pr.id}`}** — ${price} | SKU: ${p.hs_sku || '?'}`);
-    }
-    if (products.length > 50) lines.push(`_(... and ${products.length - 50} more)_`);
-
-    return {
-      resourceKey: 'products',
-      title: 'Products',
-      markdown: lines.join('\n'),
-      itemCount: products.length,
-      metadata: { total: products.length },
-    };
-  }
-
-  // ── LINE ITEMS ─────────────────────────────────────────────────────────────
-
-  private async extractLineItems(): Promise<HubSpotExtractedData> {
-    const props = ['name', 'quantity', 'price', 'amount', 'hs_product_id', 'createdate'];
-    const items = await hsFetchAllCRM(this.token, 'line_items', props, 200);
-    const lines = ['# HubSpot Line Items', '', `**Total fetched:** ${items.length}`, ''];
-
-    let totalAmount = 0;
-    for (const li of items) {
-      totalAmount += parseFloat(li.properties?.amount) || 0;
-    }
-    lines.push(`**Total Amount:** ${this.currency} ${totalAmount.toLocaleString()}`);
-
-    for (const li of items.slice(0, 30)) {
-      const p = li.properties || {};
-      lines.push(`- **${p.name || `ID:${li.id}`}** — Qty: ${p.quantity || 1} × ${this.currency} ${parseFloat(p.price || 0).toLocaleString()} = ${this.currency} ${parseFloat(p.amount || 0).toLocaleString()}`);
-    }
-    if (items.length > 30) lines.push(`_(... and ${items.length - 30} more)_`);
-
-    return {
-      resourceKey: 'line_items',
-      title: 'Line Items',
-      markdown: lines.join('\n'),
-      itemCount: items.length,
-      metadata: { total: items.length, total_amount: totalAmount },
-    };
-  }
-
-  // ── ENGAGEMENTS (generic: notes, emails, calls, meetings, tasks) ──────────
-
-  private async extractEngagements(objectType: string, title: string): Promise<HubSpotExtractedData> {
-    const propsMap: Record<string, string[]> = {
-      notes:    ['hs_note_body', 'hs_timestamp', 'hubspot_owner_id', 'hs_lastmodifieddate'],
-      emails:   ['hs_email_subject', 'hs_email_status', 'hs_email_direction', 'hs_timestamp', 'hs_lastmodifieddate'],
-      calls:    ['hs_call_title', 'hs_call_status', 'hs_call_duration', 'hs_timestamp', 'hs_lastmodifieddate'],
-      meetings: ['hs_meeting_title', 'hs_meeting_start_time', 'hs_meeting_end_time', 'hs_meeting_outcome', 'hs_lastmodifieddate'],
-      tasks:    ['hs_task_subject', 'hs_task_status', 'hs_task_priority', 'hs_timestamp', 'hs_lastmodifieddate'],
-    };
-
-    const props = propsMap[objectType] || ['hs_timestamp'];
-    const items = await hsFetchAllCRM(this.token, objectType, props, 300);
-    const lines = [`# HubSpot ${title}`, '', `**Total fetched:** ${items.length}`, ''];
-
-    // Distribution (for calls, tasks, emails)
-    if (objectType === 'emails') {
-      const byDir = new Map<string, number>();
-      for (const item of items) {
-        const dir = item.properties?.hs_email_direction || 'unknown';
-        byDir.set(dir, (byDir.get(dir) || 0) + 1);
-      }
-      lines.push('## Direction');
-      for (const [dir, count] of byDir) lines.push(`- **${dir}:** ${count}`);
-      lines.push('');
-    }
-
-    if (objectType === 'tasks') {
-      const byStatus = new Map<string, number>();
-      for (const item of items) {
-        const st = item.properties?.hs_task_status || 'unknown';
-        byStatus.set(st, (byStatus.get(st) || 0) + 1);
-      }
-      lines.push('## Status');
-      for (const [st, count] of byStatus) lines.push(`- **${st}:** ${count}`);
-      lines.push('');
-    }
-
-    // Recent items
-    const sorted = items
-      .sort((a, b) => {
-        const ta = a.properties?.hs_timestamp || a.properties?.hs_lastmodifieddate || '';
-        const tb = b.properties?.hs_timestamp || b.properties?.hs_lastmodifieddate || '';
-        return new Date(tb).getTime() - new Date(ta).getTime();
+  async previewPage(config: {
+    tableName: string;
+    limit?: number;
+    after?: string | null;
+  }): Promise<{ rows: Record<string, any>[]; nextAfter: string | null; total: number | null }> {
+    this.assertConnected();
+    const resource = this.findResource(config.tableName);
+    if (!resource || resource.type !== 'crm_object') {
+      // Fallback for non-CRM resources — single batch, no cursor.
+      const fr = await this.fetchRows({
+        tableName: config.tableName,
+        strategy: 'full_scan',
+        limit: config.limit || 100,
       });
-
-    lines.push(`## Most Recent (${Math.min(sorted.length, 20)})`);
-    for (const item of sorted.slice(0, 20)) {
-      const p = item.properties || {};
-      const subject = p.hs_email_subject || p.hs_call_title || p.hs_meeting_title || p.hs_task_subject || p.hs_note_body?.substring(0, 80) || `ID:${item.id}`;
-      const ts = (p.hs_timestamp || p.hs_meeting_start_time || '').split('T')[0] || '?';
-      lines.push(`- **${subject}** — ${ts}`);
+      return { rows: fr.rows, nextAfter: null, total: null };
     }
 
-    return {
-      resourceKey: objectType,
-      title,
-      markdown: lines.join('\n'),
-      itemCount: items.length,
-      metadata: { total: items.length },
-    };
+    const pageLimit = Math.min(config.limit || 100, CRM_PAGE_SIZE);
+    const params: Record<string, string> = { limit: String(pageLimit) };
+    if (resource.properties.length > 0) {
+      params.properties = resource.properties.join(',');
+    }
+    if (config.after) params.after = config.after;
+
+    const res = await hsFetch(this.token, resource.endpoint, { params });
+    if (!res.ok || !res.data?.results) {
+      return { rows: [], nextAfter: null, total: null };
+    }
+
+    const rows = (res.data.results as any[]).map(item => this.flattenCRMRow(item));
+    const nextAfter = res.data.paging?.next?.after ?? null;
+    const total = typeof res.data.total === 'number' ? res.data.total : null;
+    return { rows, nextAfter, total };
   }
 
-  // ── PIPELINES ──────────────────────────────────────────────────────────────
+  // ──────────────────────────────────────────────────────────────────────────
+  // CAPA 2 — Native streaming via after-cursor pagination
+  // ──────────────────────────────────────────────────────────────────────────
 
-  private async extractPipelines(objectType: string, title: string): Promise<HubSpotExtractedData> {
-    const res = await hsFetch(this.token, `/crm/v3/pipelines/${objectType}`);
-    const pipelines = res.ok ? (res.data?.results || []) : [];
-    const lines = [`# HubSpot ${title}`, '', `**Total:** ${pipelines.length}`, ''];
+  /**
+   * Native streaming override. Dispatches to the right paginator based
+   * on the resource type:
+   *
+   *   • crm_object → /crm/v3/objects/{type} with `after` cursor
+   *     (or /search with filter for incremental)
+   *   • simple_list → single fetch, single yield
+   *   • email_events → /email/public/v1/events with offset cursor
+   */
+  async *streamRows(config: StreamRowsConfig): AsyncIterable<RowBatch> {
+    this.assertConnected();
 
-    for (const pl of pipelines) {
-      lines.push(`## ${pl.label}`);
-      lines.push(`- **ID:** ${pl.id}`);
-      lines.push(`- **Display Order:** ${pl.displayOrder}`);
-      lines.push(`- **Created:** ${pl.createdAt || 'Unknown'}`);
+    const resource = this.findResource(config.tableName);
+    if (!resource) {
+      throw new Error(`[HubSpot] Unknown resource: ${config.tableName}`);
+    }
 
-      if (pl.stages?.length > 0) {
-        lines.push(`- **Stages (${pl.stages.length}):**`);
-        const sorted = [...pl.stages].sort((a: any, b: any) => (a.displayOrder || 0) - (b.displayOrder || 0));
-        for (const s of sorted) {
-          const winProb = s.metadata?.probability !== undefined ? ` (${(parseFloat(s.metadata.probability) * 100).toFixed(0)}% probability)` : '';
-          lines.push(`  ${s.displayOrder + 1}. **${s.label}**${winProb}`);
+    switch (resource.type) {
+      case 'crm_object':
+        yield* this.streamCRMObject(resource, config);
+        break;
+      case 'simple_list':
+        yield* this.streamSimpleList(resource, config);
+        break;
+      case 'email_events':
+        yield* this.streamEmailEvents(resource, config);
+        break;
+    }
+  }
+
+  /**
+   * Paginates a CRM object via `after` cursor. For incremental syncs
+   * (strategy='timestamp' + lastValue set), uses the /search endpoint
+   * with a filter on the cursor column. Otherwise uses the plain list
+   * endpoint.
+   */
+  private async *streamCRMObject(
+    resource: HubSpotResourceConfig,
+    config: StreamRowsConfig
+  ): AsyncIterable<RowBatch> {
+    let after: string | undefined;
+    let totalYielded = 0;
+    let buffer: Record<string, any>[] = [];
+    let lastCursorValue: string | number | null = config.lastValue ?? null;
+
+    const isIncremental =
+      config.strategy === 'timestamp' &&
+      resource.cursorColumn &&
+      config.lastValue != null;
+
+    while (totalYielded < config.maxRows) {
+      const pageLimit = Math.min(config.batchSize, CRM_PAGE_SIZE);
+      let res: Awaited<ReturnType<typeof hsFetch>>;
+
+      if (isIncremental) {
+        // Incremental — search endpoint with filter
+        res = await hsFetch(this.token, `${resource.endpoint}/search`, {
+          method: 'POST',
+          body: {
+            filterGroups: [
+              {
+                filters: [
+                  {
+                    propertyName: resource.cursorColumn,
+                    operator: 'GT',
+                    value: String(config.lastValue),
+                  },
+                ],
+              },
+            ],
+            sorts: [
+              {
+                propertyName: resource.cursorColumn,
+                direction: 'ASCENDING',
+              },
+            ],
+            properties: resource.properties,
+            limit: pageLimit,
+            after,
+          },
+        });
+      } else {
+        // Full scan — list endpoint with after cursor
+        const params: Record<string, string> = {
+          limit: String(pageLimit),
+        };
+        if (resource.properties.length > 0) {
+          params.properties = resource.properties.join(',');
+        }
+        if (after) params.after = after;
+        res = await hsFetch(this.token, resource.endpoint, { params });
+      }
+
+      if (!res.ok || !res.data?.results) break;
+
+      const items: any[] = res.data.results;
+      if (items.length === 0) break;
+
+      for (const item of items) {
+        const row = this.flattenCRMRow(item);
+
+        // Track cursor for cross-run resume
+        if (resource.cursorColumn && row[resource.cursorColumn] != null) {
+          lastCursorValue = row[resource.cursorColumn];
+        }
+
+        buffer.push(row);
+
+        if (buffer.length >= config.batchSize) {
+          yield { rows: buffer, lastValue: lastCursorValue };
+          totalYielded += buffer.length;
+          buffer = [];
+          if (totalYielded >= config.maxRows) return;
         }
       }
-      lines.push('');
+
+      after = res.data.paging?.next?.after;
+      if (!after) break;
     }
 
-    return {
-      resourceKey: objectType === 'deals' ? 'deal_pipelines' : 'ticket_pipelines',
-      title,
-      markdown: lines.join('\n'),
-      itemCount: pipelines.length,
-      metadata: {
-        total: pipelines.length,
-        pipelines: pipelines.map((p: any) => ({
-          id: p.id, label: p.label, stages: p.stages?.length || 0,
-        })),
-      },
-    };
+    if (buffer.length > 0) {
+      yield { rows: buffer, lastValue: lastCursorValue };
+    }
   }
 
-  // ── OWNERS ─────────────────────────────────────────────────────────────────
-
-  private async extractOwners(): Promise<HubSpotExtractedData> {
-    const res = await hsFetch(this.token, '/crm/v3/owners', { params: { limit: '500' } });
-    const owners = res.ok ? (res.data?.results || []) : [];
-    const lines = ['# HubSpot Owners (Sales Reps / Agents)', '', `**Total:** ${owners.length}`, ''];
-
-    for (const o of owners) {
-      const teams = o.teams?.map((t: any) => t.name).join(', ') || 'no team';
-      lines.push(`- **${o.firstName || ''} ${o.lastName || ''}** — ${o.email || 'no email'} | Teams: ${teams} | ID: ${o.id}`);
+  /**
+   * Single-fetch resources (pipelines, owners, lists). These are
+   * config-style data with O(10s) entries — no pagination needed.
+   * The whole thing fits in one batch.
+   */
+  private async *streamSimpleList(
+    resource: HubSpotResourceConfig,
+    config: StreamRowsConfig
+  ): AsyncIterable<RowBatch> {
+    const params: Record<string, string> = {};
+    // Some endpoints use 'count', others use 'limit' — different HubSpot eras
+    if (resource.endpoint.includes('/lists')) {
+      params.count = '500';
+    } else {
+      params.limit = '500';
     }
 
-    return {
-      resourceKey: 'owners',
-      title: 'Owners',
-      markdown: lines.join('\n'),
-      itemCount: owners.length,
-      metadata: { total: owners.length },
-    };
+    const res = await hsFetch(this.token, resource.endpoint, { params });
+    if (!res.ok) return;
+
+    const rawItems =
+      res.data?.results ||
+      res.data?.lists ||
+      (Array.isArray(res.data) ? res.data : []);
+
+    if (!Array.isArray(rawItems) || rawItems.length === 0) return;
+
+    const rows = rawItems
+      .slice(0, config.maxRows)
+      .map((item: any) => this.flattenSimpleRow(item));
+
+    yield { rows, lastValue: null };
   }
 
-  // ── LISTS ──────────────────────────────────────────────────────────────────
+  /**
+   * Email events use offset-based pagination (different from CRM cursor).
+   */
+  private async *streamEmailEvents(
+    resource: HubSpotResourceConfig,
+    config: StreamRowsConfig
+  ): AsyncIterable<RowBatch> {
+    let offset: string | undefined;
+    let totalYielded = 0;
+    let buffer: Record<string, any>[] = [];
 
-  private async extractLists(): Promise<HubSpotExtractedData> {
-    const res = await hsFetch(this.token, '/crm/v3/lists', {
-      params: { count: '250' },
-    });
-    const lists = res.ok ? (res.data?.lists || res.data?.results || []) : [];
-    const lines = ['# HubSpot Lists', '', `**Total:** ${lists.length}`, ''];
+    while (totalYielded < config.maxRows) {
+      const params: Record<string, string> = {
+        limit: String(Math.min(config.batchSize, 1000)),
+      };
+      if (offset) params.offset = offset;
 
-    for (const l of lists.slice(0, 50)) {
-      const type = l.processingType || l.listType || '?';
-      const size = l.size !== undefined ? l.size : l.additionalProperties?.size || '?';
-      lines.push(`- **${l.name}** — Type: ${type} | Size: ${size} | ID: ${l.listId || l.hs_list_id || l.id}`);
+      const res = await hsFetch(this.token, resource.endpoint, { params });
+      if (!res.ok || !res.data?.events) break;
+
+      const events: any[] = res.data.events;
+      if (events.length === 0) break;
+
+      for (const event of events) {
+        buffer.push(this.flattenSimpleRow(event));
+
+        if (buffer.length >= config.batchSize) {
+          yield { rows: buffer, lastValue: offset || null };
+          totalYielded += buffer.length;
+          buffer = [];
+          if (totalYielded >= config.maxRows) return;
+        }
+      }
+
+      offset = res.data.offset;
+      if (!res.data.hasMore) break;
     }
-    if (lists.length > 50) lines.push(`_(... and ${lists.length - 50} more)_`);
 
-    return {
-      resourceKey: 'lists',
-      title: 'Lists',
-      markdown: lines.join('\n'),
-      itemCount: lists.length,
-      metadata: { total: lists.length },
-    };
+    if (buffer.length > 0) {
+      yield { rows: buffer, lastValue: offset || null };
+    }
   }
 
-  // ── EMAIL EVENTS ───────────────────────────────────────────────────────────
+  // ──────────────────────────────────────────────────────────────────────────
+  // ROW HELPERS
+  // ──────────────────────────────────────────────────────────────────────────
 
-  private async extractEmailEvents(): Promise<HubSpotExtractedData> {
-    const res = await hsFetch(this.token, '/email/public/v1/events', {
-      params: { limit: '500' },
-    });
-    const events = res.ok ? (res.data?.events || []) : [];
-    const lines = ['# HubSpot Email Events (Marketing)', '', `**Fetched:** ${events.length}`, ''];
-
-    const byType = new Map<string, number>();
-    for (const e of events) {
-      const type = e.type || 'unknown';
-      byType.set(type, (byType.get(type) || 0) + 1);
-    }
-
-    lines.push('## Event Type Distribution');
-    for (const [type, count] of [...byType.entries()].sort((a, b) => b[1] - a[1])) {
-      lines.push(`- **${type}:** ${count}`);
-    }
-
-    return {
-      resourceKey: 'email_events',
-      title: 'Email Events',
-      markdown: lines.join('\n'),
-      itemCount: events.length,
-      metadata: { total: events.length, event_types: Object.fromEntries(byType) },
-    };
+  getRowId(row: Record<string, any>, _tableName: string): string {
+    if (row.id !== undefined && row.id !== null) return String(row.id);
+    return Object.values(row).slice(0, 3).join('-');
   }
 
-  // ==========================================================================
-  // ACCOUNT OVERVIEW
-  // ==========================================================================
-
-  private generateAccountOverview(resources: HubSpotResource[]): HubSpotExtractedData {
-    const accessible = resources.filter(r => r.available);
-    const denied = resources.filter(r => !r.available);
-
-    const lines = [
-      '# HubSpot Account Overview', '',
-      `**Portal ID:** ${this.portalId}`,
-      `**Account Type:** ${this.accountType}`,
-      `**Timezone:** ${this.timeZone}`,
-      `**Currency:** ${this.currency}`,
-      `**Extracted At:** ${new Date().toISOString()}`,
-      '',
-      `## Accessible Resources (${accessible.length}/${resources.length})`, '',
-    ];
-
-    for (const r of accessible) {
-      const count = r.itemCount !== undefined ? ` — ${r.itemCount} items` : '';
-      lines.push(`- ✅ **${r.name}**${count}`);
-    }
-
-    if (denied.length > 0) {
-      lines.push('', `## Denied Resources (${denied.length})`, '');
-      for (const r of denied) {
-        lines.push(`- ❌ **${r.name}** (scope: ${r.scope})`);
+  /**
+   * Flattens a HubSpot CRM object into a plain row.
+   *
+   * HubSpot CRM v3 returns:
+   *   { id, properties: { ... }, createdAt, updatedAt, archived }
+   *
+   * We promote `properties` to top-level fields so the row matches the
+   * column schema declared in discoverTables. This makes downstream
+   * SQL queries straightforward (no `data->>'email'` JSON paths).
+   */
+  private flattenCRMRow(item: any): Record<string, any> {
+    const row: Record<string, any> = {
+      id: item.id,
+      createdAt: item.createdAt || null,
+      updatedAt: item.updatedAt || null,
+    };
+    if (item.properties && typeof item.properties === 'object') {
+      for (const [k, v] of Object.entries(item.properties)) {
+        row[k] = v;
       }
     }
+    if (item.archived !== undefined) row.archived = item.archived;
+    return row;
+  }
 
-    // CRM summary
-    const contactCount = resources.find(r => r.key === 'contacts')?.itemCount || 0;
-    const dealCount = resources.find(r => r.key === 'deals')?.itemCount || 0;
-    const companyCount = resources.find(r => r.key === 'companies')?.itemCount || 0;
-    const ticketCount = resources.find(r => r.key === 'tickets')?.itemCount || 0;
-
-    lines.push('', '## CRM Summary');
-    lines.push(`- **Contacts:** ${contactCount}`);
-    lines.push(`- **Companies:** ${companyCount}`);
-    lines.push(`- **Deals:** ${dealCount}`);
-    lines.push(`- **Tickets:** ${ticketCount}`);
-
+  /**
+   * For non-CRM resources (pipelines, owners, lists, email events), we
+   * keep the entire object as a `data` JSONB column. The shape is too
+   * heterogeneous to flatten into a fixed schema.
+   */
+  private flattenSimpleRow(item: any): Record<string, any> {
     return {
-      resourceKey: 'account_overview',
-      title: 'Account Overview',
-      markdown: lines.join('\n'),
-      itemCount: resources.length,
-      metadata: {
-        portalId: this.portalId, accountType: this.accountType,
-        accessible_count: accessible.length, denied_count: denied.length,
-      },
+      id: item.id ?? item.listId ?? item.hs_list_id ?? null,
+      data: item,
     };
   }
-}
 
-export default HubSpotAdapter;
+  // ──────────────────────────────────────────────────────────────────────────
+  // INTERNAL
+  // ──────────────────────────────────────────────────────────────────────────
+
+  private findResource(tableName: string): HubSpotResourceConfig | undefined {
+    return HUBSPOT_RESOURCES.find(r => r.key === tableName);
+  }
+
+  private assertConnected(): void {
+    if (!this.token) {
+      throw new Error('[HubSpot] Adapter not initialized — call connect() first');
+    }
+  }
+}

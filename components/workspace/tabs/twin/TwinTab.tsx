@@ -98,17 +98,15 @@ const twinLabelStyle: React.CSSProperties = {
 
 export default function TwinTab() {
   const { userId } = useAuth();
-  const { trackRecent, navigateTo } = useWorkspace();
+  const { navigateTo } = useWorkspace();
   const { config, loaded, save, saveNow } = useTwinViewConfig(userId ?? null);
 
-  // Track as recent on mount
-  useEffect(() => {
-    trackRecent({
-      key: 'twin', iconType: 'twin', label: 'Twin',
-      path: 'Twin', color: '#2d72d2',
-      nav: { viewType: 'twin', viewLabel: 'Twin' },
-    });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // NB: legacy Twin tab is deprecated. The self-recents-tracking call
+  // that used to live here was removed in 2026-04 along with the
+  // `'twin'` RecentIconType — the file is unreachable from
+  // WorkspaceShell now (the legacy `'twin'` TabType key is reused by
+  // the new Graphs feature). Kept around only for any external
+  // imports that may still reference its sub-components.
 
   if (!loaded) {
     return (

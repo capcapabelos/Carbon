@@ -19,6 +19,58 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { syncDatasetToObjects } from '@/app/api/model/objects/sync';
+import { setSyncStatus, patchSyncStatus } from '@/app/api/model/objects/sync-status';
+
+// ─── Background dataset → objects sync ──────────────────────────────
+//
+// Fire-and-forget wrapper that runs syncDatasetToObjects without blocking
+// the HTTP response. Progress and final result are persisted to Redis
+// (see sync-status.ts) so the UI can poll for status.
+//
+// IMPORTANT: This relies on the Node process staying alive after the
+// response is sent — works on long-running Node servers (and on Vercel
+// when wrapped in `waitUntil`, which the caller may opt into). For
+// massive datasets you'd promote this to a BullMQ job; the streaming
+// `syncDatasetToObjects` is queue-friendly out of the box.
+function runSyncBackground(args: {
+  objectTypeId: string;
+  userId: string;
+  datasetId: string;
+  keyColumn?: string | null;
+}): void {
+  const startedAt = new Date().toISOString();
+  // Mark as queued immediately so the first poll returns something.
+  void setSyncStatus(args.objectTypeId, {
+    state: 'queued',
+    startedAt,
+    updatedAt: startedAt,
+    datasetId: args.datasetId,
+  });
+
+  void (async () => {
+    try {
+      await patchSyncStatus(args.objectTypeId, { state: 'running' });
+      const result = await syncDatasetToObjects({
+        ...args,
+        onProgress: async (progress) => {
+          await patchSyncStatus(args.objectTypeId, { progress });
+        },
+      });
+      await patchSyncStatus(args.objectTypeId, {
+        state: result.errors.length > 0 ? 'error' : 'done',
+        finishedAt: new Date().toISOString(),
+        result,
+        error: result.errors[0],
+      });
+    } catch (err: any) {
+      await patchSyncStatus(args.objectTypeId, {
+        state: 'error',
+        finishedAt: new Date().toISOString(),
+        error: err?.message || 'Unknown sync error',
+      });
+    }
+  })();
+}
 
 const DEFAULT_ACTIONS = ['create', 'modify', 'delete'];
 
@@ -770,16 +822,19 @@ export async function PUT(request: NextRequest) {
         .select('primary_key_column, title_column')
         .eq('id', id).single();
 
-      let sync = null;
+      let sync: { status: string } | null = null;
       if (otForSync?.primary_key_column) {
-        sync = await syncDatasetToObjects({
+        // Non-blocking: kick off the sync and return immediately. Progress
+        // and final result are reported via GET /api/model/objects/sync-status.
+        runSyncBackground({
           objectTypeId: id, userId, datasetId: resolvedDsId,
           keyColumn: keyColumn || null,
         });
-        console.log(`[Model API] Dataset sync: ${sync.created} created, ${sync.updated} updated, ${sync.matched} matched, ${sync.skipped} skipped`);
+        sync = { status: 'queued' };
+        console.log(`[Model API] Dataset sync queued for object type ${id}`);
       }
 
-      return NextResponse.json({ dataset: otd, sync }, { status: 201 });
+      return NextResponse.json({ dataset: otd, sync }, { status: 202 });
     }
 
     if (!updates) return NextResponse.json({ error: 'updates required' }, { status: 400 });
@@ -838,14 +893,16 @@ export async function PUT(request: NextRequest) {
         const primary = linkedDs.filter(d => d.role === 'primary');
         const enrichment = linkedDs.filter(d => d.role !== 'primary');
 
+        // PK/title change → re-sync all linked datasets in the background.
+        // We dispatch the primary first; the status endpoint reflects the
+        // most recent dispatch's progress.
         for (const ds of primary) {
-          const sr = await syncDatasetToObjects({ objectTypeId: id, userId, datasetId: ds.dataset_id });
-          console.log(`[Model API] PK/title change sync (primary ${ds.dataset_id}): ${sr.created} created, ${sr.updated} updated`);
+          runSyncBackground({ objectTypeId: id, userId, datasetId: ds.dataset_id });
         }
         for (const ds of enrichment) {
-          const sr = await syncDatasetToObjects({ objectTypeId: id, userId, datasetId: ds.dataset_id, keyColumn: ds.key_column });
-          console.log(`[Model API] PK/title change sync (enrichment ${ds.dataset_id}): ${sr.matched} matched`);
+          runSyncBackground({ objectTypeId: id, userId, datasetId: ds.dataset_id, keyColumn: ds.key_column });
         }
+        console.log(`[Model API] PK/title change → ${primary.length + enrichment.length} background syncs queued`);
       }
     }
 

@@ -79,7 +79,7 @@ function timeAgo(iso: string): string {
 // ─────────────────────────────────────────────────────────────────
 
 function GraphIcon() {
-  return <div style={{ width: 36, height: 36, borderRadius: 8, background: '#CF3F3818', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('layout', 22, '#CF3F38')}</div>;
+  return <div style={{ width: 36, height: 36, borderRadius: 8, background: '#CF3F3818', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('data-lineage', 22, '#CF3F38')}</div>;
 }
 
 function TemplateIcon() {
@@ -91,7 +91,7 @@ function SearchAroundIcon() {
 }
 
 function EmptyTableIcon() { return <svg className={styles.homeTableEmptyIcon} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"><rect x="6" y="8" width="36" height="32" rx="3" /><path d="M6 16h36" /><path d="M14 24h20M14 30h14M14 36h8" /></svg>; }
-function SmallGraphIcon() { return <div style={{ width: 20, height: 20, borderRadius: 4, background: '#CF3F3814', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('layout', 14, '#CF3F38')}</div>; }
+function SmallGraphIcon() { return <div style={{ width: 20, height: 20, borderRadius: 4, background: '#CF3F3814', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('data-lineage', 14, '#CF3F38')}</div>; }
 
 // ─────────────────────────────────────────────────────────────────
 // COMPONENT
@@ -190,9 +190,17 @@ export default function NodeTab() {
       || pendingDeepState.current;
     if (!ds) return;
 
-    // Content-based key so different graphIds/graphData are not blocked
+    // Content-based key so different graphIds/graphData are not
+    // blocked. We include `currentView.id` for the graphId branch
+    // because every `navigateTo` call (rail click, recents click,
+    // deep link from another tab…) mints a fresh id even when the
+    // target graphId is identical — without that suffix, re-clicking
+    // the same recent for an already-opened graph would hit the
+    // cache and silently no-op, which the user reads as "lineage
+    // doesn't redirect". The graphData branch already used the id
+    // for the same reason.
     const deepNavKey = ds.graphId
-      ? `gid-${ds.graphId}`
+      ? `gid-${ds.graphId}-${currentView.id}`
       : ds.graphData
         ? `gdata-${currentView.id}`
         : null;
@@ -263,10 +271,16 @@ export default function NodeTab() {
     setDeepLinkBuilder(null);
     setView('editor');
     ws.trackRecent({
+      // `lineage` icon type so the recents flyout shows the red bp
+      // data-lineage glyph that matches the Canvas tab in the rail.
+      // The key prefix stays `graph:` for back-compat with previously
+      // persisted entries — the migration filter at load time leaves
+      // these untouched.
       key: `graph:${graph.id}`,
-      iconType: 'graph',
+      iconType: 'lineage',
       label: graph.name,
-      path: `Graphs > ${graph.name}`,
+      path: `Canvas > ${graph.name}`,
+      color: '#CF3F38',
       nav: { viewType: 'graph', viewLabel: graph.name, deepState: { graphId: graph.id, graphName: graph.name } },
     });
   }, [ws]);
@@ -316,8 +330,8 @@ export default function NodeTab() {
 
   const NerveCenterTopNav = () => (
     <div className={styles.nerveCenterTopNav}>
-      <span className={styles.nerveCenterTopNavIcon}>{renderIconByName('layout', 20, '#CF3F38')}</span>
-      <span className={styles.nerveCenterTopNavTitle}>Graphs</span>
+      <span className={styles.nerveCenterTopNavIcon}>{renderIconByName('data-lineage', 20, '#CF3F38')}</span>
+      <span className={styles.nerveCenterTopNavTitle}>Canvas</span>
     </div>
   );
 
@@ -378,7 +392,7 @@ export default function NodeTab() {
           <div className={styles.exploreTabs}>
             {(['graphs', 'templates', 'search_arounds'] as ExploreTab[]).map(tab => (
               <button key={tab} className={`${styles.exploreTab} ${exploreTab === tab ? styles.exploreTabActive : ''}`} onClick={() => setExploreTab(tab)}>
-                {tab === 'graphs' ? 'Graphs' : tab === 'templates' ? 'Templates' : 'Search Arounds'}
+                {tab === 'graphs' ? 'Canvas' : tab === 'templates' ? 'Templates' : 'Search Arounds'}
                 <span className={styles.exploreTabCount}>{tab === 'graphs' ? filteredGraphs.length : tab === 'templates' ? templates.length : 0}</span>
               </button>
             ))}
@@ -402,9 +416,9 @@ export default function NodeTab() {
       <NerveCenterTopNav />
       <div className={styles.homeScroll}>
         <div className={styles.homeInner}>
-          <div className={styles.homeHeader}><div><h1 className={styles.homeTitle}>Welcome to Graphs</h1></div></div>
+          <div className={styles.homeHeader}><div><h1 className={styles.homeTitle}>Welcome to Canvas</h1></div></div>
           <div className={styles.homeSearchRow}>
-            <div className={styles.homeSearchWrap}><span className={styles.homeSearchIcon}>{renderIconByName('search', 16, 'var(--ws-text-tertiary, #8b949e)')}</span><input className={styles.homeSearchInput} placeholder="Search for Graphs, Templates, and Search Arounds…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} onFocus={() => { setView('explore'); setExploreTab('graphs'); }} /></div>
+            <div className={styles.homeSearchWrap}><span className={styles.homeSearchIcon}>{renderIconByName('search', 16, 'var(--ws-text-tertiary, #8b949e)')}</span><input className={styles.homeSearchInput} placeholder="Search for Canvas, Templates, and Search Arounds…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} onFocus={() => { setView('explore'); setExploreTab('graphs'); }} /></div>
             <span className={styles.homeOr}>OR</span>
             <button className={styles.homeNewBtn} onClick={handleNewExploration}>+ New exploration</button>
           </div>

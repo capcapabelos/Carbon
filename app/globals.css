@@ -197,6 +197,19 @@ select:focus {
   --mask-wave-end: 5%;
 }
 
+/* Tell native form controls (select popups, inputs, scrollbars,
+   datepickers…) which colour scheme to render. The browser uses
+   `color-scheme` to pick the OS-themed widget chrome — without this
+   a <select> opened in dark mode would still drop a white popup.
+   Inherits down the tree from <body>, so every native widget
+   anywhere in the app picks up the active app theme automatically. */
+body[data-theme='light'] {
+  color-scheme: light;
+}
+body[data-theme='dark'] {
+  color-scheme: dark;
+}
+
 /* Estilos de Modo Oscuro */
 body[data-theme='dark'] {
   /* Colores de Texto en Dark Mode */

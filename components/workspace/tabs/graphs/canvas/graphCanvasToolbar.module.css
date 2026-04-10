@@ -1,0 +1,108 @@
+/* ═══════════════════════════════════════════════════════════════════
+   GraphCanvasToolbar — floating action pill (top-center).
+   Theme-aware via global --ws-* tokens.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.root {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-light);
+  border-radius: 12px;
+  box-shadow: 0 6px 24px var(--ws-shadow-heavy),
+              0 1px 2px var(--ws-shadow);
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  z-index: 12;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition: background 0.2s, border-color 0.2s, box-shadow 0.2s;
+}
+
+/* ─── Generic icon button ──────────────────────────────────────── */
+.btn {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  outline: none;
+  padding: 0;
+  transition: background 0.15s, color 0.15s, transform 0.08s;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.btn:focus-visible {
+  outline: 2px solid #4999f7;
+  outline-offset: 1px;
+}
+
+.btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+/* ─── Active (e.g. selection present) ──────────────────────────── */
+.btnActive {
+  color: #4999f7 !important;
+  background: rgba(73, 153, 247, 0.12);
+}
+
+.btnActive:hover:not(:disabled) {
+  background: rgba(73, 153, 247, 0.18);
+}
+
+/* ─── Destructive variant (delete) ─────────────────────────────── */
+.btnDanger:hover:not(:disabled) {
+  background: rgba(225, 75, 106, 0.15);
+  color: #e14b6a;
+}
+
+.btnDanger:focus-visible {
+  outline-color: #e14b6a;
+}
+
+/* ─── Badge glyph (e.g. "+" beside the one-to-one icon) ────────── */
+/* Anchored to the top-right corner — with the one-to-one icon
+   rotated 45° its endpoints sit in the top-left and bottom-right
+   regions, so the top-right is the free quadrant where a "+" reads
+   cleanly without colliding with the relationship line. */
+.badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  pointer-events: none;
+  line-height: 0;
+}
+
+/* ─── Vertical divider between groups ──────────────────────────── */
+.divider {
+  display: inline-block;
+  width: 1px;
+  height: 20px;
+  background: var(--ws-border-light);
+  margin: 0 2px;
+}

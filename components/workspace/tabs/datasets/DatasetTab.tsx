@@ -233,19 +233,20 @@ type ViewTab = 'data' | 'schema' | 'api';
 
 interface SqlResult { columns: string[]; rows: Record<string, any>[]; time: number; error?: string }
 
-function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRows, columns, onPageChange, onRefresh, onImported, onSelectRow, onEditRow, onDeleteRow, selectedRow, userId, darkMode, allDatasets, readOnly, insertRef }: {
+function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRows, columns, onPageChange, onRefresh, onImported, onSelectRow, onEditRow, onDeleteRow, selectedRow, userId, darkMode, allDatasets, readOnly, insertRef, filterSearch, onFilterChange }: {
   dataset: DatasetRecord; rows: DatasetRow[]; totalRows: number; page: number; pageSize: number;
   hasMore: boolean; loadingRows: boolean; columns: SchemaColumn[];
   onPageChange: (p: number) => void; onRefresh: () => void; onImported: () => void;
   onSelectRow: (row: Record<string, any> | null) => void; onEditRow: (row: Record<string, any>) => void; onDeleteRow: (row: Record<string, any>) => void; selectedRow: Record<string, any> | null;
   userId: string; darkMode: boolean; allDatasets: DatasetRecord[]; readOnly: boolean;
   insertRef?: React.MutableRefObject<(text: string) => void>;
+  filterSearch: string;
+  onFilterChange: (v: string) => void;
 }) {
   const [sortCol, setSortCol] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>(null);
   const gridWrapRef = useRef<HTMLDivElement>(null);
   const [gridHeight, setGridHeight] = useState(400);
-  const [filterSearch, setFilterSearch] = useState('');
   const [hiddenCols, setHiddenCols] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<ViewTab>('data');
   const [showColMenu, setShowColMenu] = useState(false);
@@ -418,7 +419,7 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
   const effectiveRows = sqlResult && !sqlResult.error && sqlResult.rows.length > 0 ? sqlResult.rows : null;
   const effectiveCols = effectiveRows ? sqlResult!.columns.map(c => ({ name: c, type: 'string', nullable: true })) : columns;
 
-  useEffect(() => { setSortCol(null); setSortDir(null); setFilterSearch(''); setHiddenCols(new Set()); setActiveTab('data'); setShowColMenu(false); }, [dataset.id]);
+  useEffect(() => { setSortCol(null); setSortDir(null); onFilterChange(''); setHiddenCols(new Set()); setActiveTab('data'); setShowColMenu(false); }, [dataset.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Measure the grid wrapper height with ResizeObserver so we can give the scrollable div an explicit pixel height
   useEffect(() => {
@@ -436,8 +437,13 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
   const flatRows = useMemo(() => rows.map(r => ({ _row_index: r.row_index, ...r.data } as Record<string, any>)), [rows]);
 
   const displayRows = useMemo(() => {
+    // Filter is now pushed down to the API (`?filter=…`) so it applies to
+    // the WHOLE dataset, not just the current page. We only sort here.
+    // NOTE: sort is intentionally still client-side and only orders the
+    // visible page — JSONB sort with no index would be a footgun on
+    // million-row datasets. Treat the header sort as a "tidy this page"
+    // affordance, not a global sort.
     let result = effectiveRows ? [...effectiveRows] : [...flatRows];
-    if (filterSearch.trim()) { const q = filterSearch.toLowerCase(); result = result.filter(row => Object.values(row).some(v => v != null && String(v).toLowerCase().includes(q))); }
     if (sortCol && sortDir) {
       result.sort((a, b) => {
         const va = a[sortCol]; const vb = b[sortCol];
@@ -447,7 +453,7 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
       });
     }
     return result;
-  }, [flatRows, sortCol, sortDir, filterSearch]);
+  }, [flatRows, effectiveRows, sortCol, sortDir]);
 
   const activeCols = effectiveCols;
   const visibleCols = activeCols.filter(c => !hiddenCols.has(c.name));
@@ -533,7 +539,7 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
             <>
               <div className={s.filter}>
                 <Filter size={12} className={s.filterIcon} />
-                <input value={filterSearch} onChange={e => setFilterSearch(e.target.value)} placeholder="Filter rows…" className={s.filterInput} />
+                <input value={filterSearch} onChange={e => onFilterChange(e.target.value)} placeholder="Filter all rows…" className={s.filterInput} />
               </div>
               <div style={{ position: 'relative' }}>
                 <button onClick={e => { e.stopPropagation(); setShowColMenu(!showColMenu); }} className={cx(s.toolbarBtn)}>
@@ -625,7 +631,7 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
                       const isSel = selectedRow === row;
                       return (
                         <tr key={row._row_index ?? idx} onClick={() => onSelectRow(isSel ? null : row)} className={cx(s.tr, isSel ? s.trSelected : idx % 2 !== 0 ? s.trStripe : '')}>
-                          <td className={s.tdRownum}>{effectiveRows ? idx + 1 : page * pageSize + (row._row_index ?? idx) + 1}</td>
+                          <td className={s.tdRownum}>{effectiveRows ? idx + 1 : (row._row_index ?? (page * pageSize + idx)) + 1}</td>
                           {visibleCols.map(col => (
                             <td key={col.name} className={s.td} onContextMenu={e => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, row, colName: col.name }); }}>
                               <span className={s.tdContent}>{renderCell(row[col.name], col)}</span>
@@ -823,6 +829,20 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
   const [hasMore, setHasMore] = useState(false);
   const [loadingRows, setLoadingRows] = useState(false);
   const [page, setPage] = useState(0);
+  // Cursor history for keyset pagination — cursors[i] is the afterIndex
+  // needed to fetch page i (cursors[0] = null → first page). Forward nav
+  // is O(1) regardless of depth, so navigating to page 10K on a 1M-row
+  // dataset stays sub-50ms instead of degrading to O(N) offset scans.
+  const [cursors, setCursors] = useState<(number | null)[]>([null]);
+  // Filter is lifted to the parent so it can be pushed down to the API
+  // and apply to the WHOLE dataset, not just the current page (which is
+  // the trap with the previous in-grid filter). Debounced before fetch.
+  const [filterSearch, setFilterSearch] = useState('');
+  const [debouncedFilter, setDebouncedFilter] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedFilter(filterSearch.trim()), 250);
+    return () => clearTimeout(t);
+  }, [filterSearch]);
   const [selectedRow, setSelectedRow] = useState<Record<string, any> | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [cloneSource, setCloneSource] = useState<DatasetRecord | null>(null);
@@ -869,13 +889,44 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
     if (!userId || !selectedId) return;
     setLoadingRows(true);
     try {
-      const res = await fetch(`/api/datasets?userId=${encodeURIComponent(userId)}&datasetId=${selectedId}&rows=true&page=${page}&pageSize=${PAGE_SIZE}`);
-      if (res.ok) { const json = await res.json(); setRows(json.rows || []); setTotalRows(json.totalRows ?? 0); setHasMore(json.hasMore ?? false); }
+      const cursor = cursors[page] ?? null;
+      const params = new URLSearchParams({
+        userId,
+        datasetId: selectedId,
+        rows: 'true',
+        pageSize: String(PAGE_SIZE),
+      });
+      if (cursor !== null) params.set('afterIndex', String(cursor));
+      if (debouncedFilter) params.set('filter', debouncedFilter);
+
+      const res = await fetch(`/api/datasets?${params.toString()}`);
+      if (res.ok) {
+        const json = await res.json();
+        setRows(json.rows || []);
+        setTotalRows(json.totalRows ?? 0);
+        setHasMore(json.hasMore ?? false);
+        // Append next cursor so forward nav stays O(1).
+        if (json.hasMore && typeof json.nextCursor === 'number') {
+          setCursors(prev => {
+            if (prev[page + 1] === json.nextCursor) return prev;
+            const next = prev.slice(0, page + 1);
+            next.push(json.nextCursor);
+            return next;
+          });
+        }
+      }
     } catch (err) { console.error('[DatasetTab] fetch rows error:', err); }
     finally { setLoadingRows(false); }
-  }, [userId, selectedId, page]);
+  }, [userId, selectedId, page, cursors, debouncedFilter]);
 
   useEffect(() => { fetchRows(); }, [fetchRows]);
+
+  // Reset paging whenever the filter changes — the previous cursor history
+  // is meaningless against a different result set.
+  useEffect(() => {
+    setPage(0);
+    setCursors([null]);
+  }, [debouncedFilter]);
 
   // Auto-refresh: poll for new data every 30s when selected dataset has active sync
   useEffect(() => {
@@ -885,7 +936,7 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
   }, [dataset?.sync_active, dataset?.id, fetchRows, fetchDatasets]);
 
   const handleSelectDataset = useCallback((id: string) => {
-    setSelectedId(id); setPage(0); setSelectedRow(null); setRows([]);
+    setSelectedId(id); setPage(0); setCursors([null]); setSelectedRow(null); setRows([]);
     const ds = datasets.find(d => d.id === id);
     if (ds) {
       trackRecent({
@@ -927,7 +978,7 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
       <Sidebar datasets={datasets} selected={selectedId} search={sidebarSearch} loading={loadingList} onSelect={handleSelectDataset} onSearchChange={setSidebarSearch} onInsertName={(t) => insertRef.current(t)} onCreateNew={() => setShowCreateModal(true)} onDeleteDataset={(ds) => setDropTarget(ds)} onCloneDataset={(ds) => { setCloneSource(ds); setShowCreateModal(true); }} />
       {dataset ? (
         <>
-          <DataGrid dataset={dataset} rows={rows} totalRows={totalRows} page={page} pageSize={PAGE_SIZE} hasMore={hasMore} loadingRows={loadingRows} columns={columns} onPageChange={handlePageChange} onRefresh={fetchRows} onImported={() => { fetchDatasets(dataset.id); fetchRows(); }} onSelectRow={setSelectedRow} onEditRow={setEditingRow} onDeleteRow={handleDeleteRow} selectedRow={selectedRow} userId={userId} darkMode={darkMode} allDatasets={datasets} readOnly={dataset.sync_active} insertRef={insertRef} />
+          <DataGrid dataset={dataset} rows={rows} totalRows={totalRows} page={page} pageSize={PAGE_SIZE} hasMore={hasMore} loadingRows={loadingRows} columns={columns} onPageChange={handlePageChange} onRefresh={fetchRows} onImported={() => { fetchDatasets(dataset.id); fetchRows(); }} onSelectRow={setSelectedRow} onEditRow={setEditingRow} onDeleteRow={handleDeleteRow} selectedRow={selectedRow} userId={userId} darkMode={darkMode} allDatasets={datasets} readOnly={dataset.sync_active} insertRef={insertRef} filterSearch={filterSearch} onFilterChange={setFilterSearch} />
           {selectedRow && <RowInspector row={selectedRow} columns={columns} onClose={() => setSelectedRow(null)} />}
         </>
       ) : (

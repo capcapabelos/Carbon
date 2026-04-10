@@ -7,7 +7,6 @@
 import { Job, Queue } from 'bullmq';
 import { queueLogger } from '@/lib/logger';
 import {
-  getShopifyWebhooksQueue,
   getOutlookWebhooksQueue,
   QUEUE_NAMES
 } from './definitions';
@@ -46,8 +45,6 @@ export interface ReplayResult {
  */
 function getQueueByName(queueName: string): Queue {
   switch (queueName) {
-    case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
-      return getShopifyWebhooksQueue();
     case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
       return getOutlookWebhooksQueue();
     default:
