@@ -5,7 +5,7 @@
  */
 
 import { Command } from 'commander';
-import { getShopifyWebhooksQueue, getOutlookWebhooksQueue } from '@/lib/queues/definitions';
+import { getOutlookWebhooksQueue } from '@/lib/queues/definitions';
 import { v4 as uuidv4 } from 'uuid';
 
 const program = new Command();
@@ -14,98 +14,8 @@ const program = new Command();
 interface LoadTestConfig {
   totalEvents: number;
   concurrency: number;
-  eventType: 'shopify' | 'outlook' | 'mixed';
   duration?: number; // milliseconds
   rampUp?: boolean;
-}
-
-// Shopify test data generators
-const shopifyTopics = [
-  'orders/create',
-  'orders/updated',
-  'products/create',
-  'products/update',
-  'customers/create',
-  'customers/update',
-];
-
-function generateShopifyPayload(topic: string) {
-  const baseId = Math.floor(Math.random() * 1000000000);
-  
-  switch (topic) {
-    case 'orders/create':
-    case 'orders/updated':
-      return {
-        id: baseId,
-        email: `customer${baseId}@example.com`,
-        created_at: new Date().toISOString(),
-        total_price: (Math.random() * 500).toFixed(2),
-        currency: 'USD',
-        line_items: [
-          {
-            id: baseId + 1,
-            title: `Product ${Math.floor(Math.random() * 100)}`,
-            quantity: Math.floor(Math.random() * 5) + 1,
-            price: (Math.random() * 100).toFixed(2),
-          },
-        ],
-        customer: {
-          id: baseId + 2,
-          email: `customer${baseId}@example.com`,
-          first_name: 'Test',
-          last_name: 'Customer',
-        },
-      };
-
-    case 'products/create':
-    case 'products/update':
-      return {
-        id: baseId,
-        title: `Test Product ${baseId}`,
-        vendor: 'Test Vendor',
-        product_type: 'Test Type',
-        created_at: new Date().toISOString(),
-        variants: [
-          {
-            id: baseId + 1,
-            title: 'Default',
-            price: (Math.random() * 100).toFixed(2),
-            inventory_quantity: Math.floor(Math.random() * 100),
-          },
-        ],
-      };
-
-    case 'customers/create':
-    case 'customers/update':
-      return {
-        id: baseId,
-        email: `customer${baseId}@example.com`,
-        first_name: 'Test',
-        last_name: 'Customer',
-        created_at: new Date().toISOString(),
-        orders_count: Math.floor(Math.random() * 10),
-        total_spent: (Math.random() * 1000).toFixed(2),
-      };
-
-    default:
-      return { id: baseId };
-  }
-}
-
-function generateShopifyEvent() {
-  const topic = shopifyTopics[Math.floor(Math.random() * shopifyTopics.length)];
-  const payload = generateShopifyPayload(topic);
-  const shop = `load-test-${Math.floor(Math.random() * 10)}.myshopify.com`;
-
-  return {
-    id: `evt_shopify_${uuidv4()}`,
-    type: topic,
-    source: 'shopify' as const,
-    timestamp: Date.now(),
-    shop,
-    payload,
-    idempotencyKey: `${shop}-${topic}-${payload.id}`,
-  };
 }
 
 // Outlook test data generator
@@ -139,13 +49,12 @@ async function runLoadTest(config: LoadTestConfig) {
   console.log('='.repeat(80));
   console.log(`Total Events: ${config.totalEvents}`);
   console.log(`Concurrency: ${config.concurrency}`);
-  console.log(`Event Type: ${config.eventType}`);
+  console.log(`Event Type: outlook`);
   console.log(`Duration: ${config.duration ? `${config.duration}ms` : 'N/A'}`);
   console.log(`Ramp Up: ${config.rampUp ? 'Yes' : 'No'}`);
   console.log('='.repeat(80) + '\n');
 
   const startTime = Date.now();
-  const shopifyQueue = getShopifyWebhooksQueue();
   const outlookQueue = getOutlookWebhooksQueue();
 
   let completed = 0;
@@ -164,19 +73,7 @@ async function runLoadTest(config: LoadTestConfig) {
   // Generate events
   const events = [];
   for (let i = 0; i < config.totalEvents; i++) {
-    if (config.eventType === 'shopify') {
-      events.push({ type: 'shopify', data: generateShopifyEvent() });
-    } else if (config.eventType === 'outlook') {
-      events.push({ type: 'outlook', data: generateOutlookEvent() });
-    } else {
-      // Mixed: 50% each type
-      const rand = Math.random();
-      if (rand < 0.5) {
-        events.push({ type: 'shopify', data: generateShopifyEvent() });
-      } else {
-        events.push({ type: 'outlook', data: generateOutlookEvent() });
-      }
-    }
+    events.push(generateOutlookEvent());
   }
 
   // Process events with concurrency control
@@ -197,25 +94,11 @@ async function runLoadTest(config: LoadTestConfig) {
     // Process chunk
     const promises = chunk.map(async (event) => {
       try {
-        let queue;
-        let jobName: string;
-        let jobId: string;
-        
-        if (event.type === 'shopify') {
-          queue = shopifyQueue;
-          const shopifyData = event.data as any;
-          jobName = shopifyData.type;
-          jobId = shopifyData.id;
-        } else {
-          // outlook
-          queue = outlookQueue;
-          const outlookData = event.data as any;
-          jobName = `outlook-webhook-${outlookData.changeType}`;
-          jobId = `outlook-${outlookData.clientState}-${outlookData.resourceData.id}-${Date.now()}`;
-        }
-        
-        await queue.add(jobName, event.data, {
-          jobId: jobId,
+        const jobName = `outlook-webhook-${event.changeType}`;
+        const jobId = `outlook-${event.clientState}-${event.resourceData.id}-${Date.now()}`;
+
+        await outlookQueue.add(jobName, event, {
+          jobId,
           attempts: 3,
           backoff: {
             type: 'exponential',
@@ -273,20 +156,12 @@ async function runLoadTest(config: LoadTestConfig) {
   console.log('='.repeat(80) + '\n');
 
   // Queue stats
-  const [
-    shopifyWaiting,
-    shopifyActive,
-    outlookWaiting,
-    outlookActive,
-  ] = await Promise.all([
-    shopifyQueue.getWaitingCount(),
-    shopifyQueue.getActiveCount(),
+  const [outlookWaiting, outlookActive] = await Promise.all([
     outlookQueue.getWaitingCount(),
     outlookQueue.getActiveCount(),
   ]);
 
   console.log('📊 Current Queue Status:');
-  console.log(`   Shopify: ${shopifyWaiting} waiting, ${shopifyActive} active`);
   console.log(`   Outlook: ${outlookWaiting} waiting, ${outlookActive} active\n`);
 
   process.exit(failed > 0 ? 1 : 0);
@@ -303,14 +178,12 @@ program
   .description('Run a load test')
   .option('-n, --events <number>', 'Total number of events', '1000')
   .option('-c, --concurrency <number>', 'Concurrent events', '50')
-  .option('-t, --type <type>', 'Event type (shopify|outlook|mixed)', 'mixed')
   .option('-d, --duration <ms>', 'Max duration in milliseconds')
   .option('--ramp-up', 'Enable gradual ramp-up')
   .action(async (options) => {
     const config: LoadTestConfig = {
       totalEvents: parseInt(options.events),
       concurrency: parseInt(options.concurrency),
-      eventType: options.type,
       duration: options.duration ? parseInt(options.duration) : undefined,
       rampUp: options.rampUp || false,
     };
@@ -325,7 +198,6 @@ program
     const config: LoadTestConfig = {
       totalEvents: 10000,
       concurrency: 100,
-      eventType: 'mixed',
       rampUp: true,
     };
 
@@ -339,7 +211,6 @@ program
     const config: LoadTestConfig = {
       totalEvents: 5000,
       concurrency: 500,
-      eventType: 'mixed',
       rampUp: false,
     };
 
@@ -353,7 +224,6 @@ program
     const config: LoadTestConfig = {
       totalEvents: 100000,
       concurrency: 20,
-      eventType: 'mixed',
       duration: 600000, // 10 minutes
       rampUp: false,
     };

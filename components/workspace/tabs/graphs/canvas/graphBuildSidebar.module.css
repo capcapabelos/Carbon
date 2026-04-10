@@ -626,6 +626,13 @@
   margin-bottom: 4px;
 }
 
+.subSectionOptional {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 0.7;
+}
+
 .subSectionHint {
   font-size: 11px;
   font-weight: 400;

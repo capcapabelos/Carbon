@@ -1157,7 +1157,14 @@ export default function GraphBuildSidebar({
                     : availableProps;
                   return (
                     <div className={styles.subSection}>
-                      <div className={styles.subSectionTitle}>ID</div>
+                      <div className={styles.subSectionTitle}>
+                        ID
+                        {selection.kind === 'edge' && (
+                          <span className={styles.subSectionOptional}>
+                            {' '}(optional)
+                          </span>
+                        )}
+                      </div>
                       <div className={styles.subSectionHint}>
                         One or more properties that uniquely identify
                         the {selection.kind === 'edge' ? 'relationship' : 'node'}.
@@ -1268,7 +1275,7 @@ export default function GraphBuildSidebar({
                           </div>
                         )}
                       </div>
-                      {validated && idProps.length === 0 && (
+                      {validated && selection.kind === 'node' && idProps.length === 0 && (
                         <div className={styles.fieldError}>
                           <span className={styles.fieldErrorDot} />
                           At least one property must be marked as ID

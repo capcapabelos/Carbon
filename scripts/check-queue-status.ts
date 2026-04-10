@@ -1,40 +1,11 @@
-import { getShopifyWebhooksQueue, getOutlookWebhooksQueue } from '../lib/queues/definitions';
+import { getOutlookWebhooksQueue } from '../lib/queues/definitions';
 
 async function checkQueueStatus() {
-  const shopifyQueue = getShopifyWebhooksQueue();
   const outlookQueue = getOutlookWebhooksQueue();
 
   console.log('\n📊 Queue Status:\n');
 
-  // Shopify Queue
-  const shopifyWaiting = await shopifyQueue.getWaitingCount();
-  const shopifyActive = await shopifyQueue.getActiveCount();
-  const shopifyCompleted = await shopifyQueue.getCompletedCount();
-  const shopifyFailed = await shopifyQueue.getFailedCount();
-  const shopifyDelayed = await shopifyQueue.getDelayedCount();
-
-  console.log('Shopify Webhooks Queue:');
-  console.log(`  Waiting: ${shopifyWaiting}`);
-  console.log(`  Active: ${shopifyActive}`);
-  console.log(`  Completed: ${shopifyCompleted}`);
-  console.log(`  Failed: ${shopifyFailed}`);
-  console.log(`  Delayed: ${shopifyDelayed}`);
-
-  // Get completed jobs
-  const shopifyCompletedJobs = await shopifyQueue.getCompleted(0, 50);
-  console.log(`  Recent completed jobs: ${shopifyCompletedJobs.length}`);
-  shopifyCompletedJobs.forEach((job, i) => {
-    console.log(`    ${i + 1}. Job ID: ${job.id}, Name: ${job.name}, Finished: ${job.finishedOn ? new Date(job.finishedOn).toISOString() : 'N/A'}`);
-  });
-
-  // Get failed jobs
-  const shopifyFailedJobs = await shopifyQueue.getFailed(0, 10);
-  console.log(`  Recent failed jobs: ${shopifyFailedJobs.length}`);
-  shopifyFailedJobs.forEach((job, i) => {
-    console.log(`    ${i + 1}. Job ID: ${job.id}, Name: ${job.name}, Error: ${job.failedReason}`);
-  });
-
-  console.log('\nOutlook Webhooks Queue:');
+  console.log('Outlook Webhooks Queue:');
   const outlookWaiting = await outlookQueue.getWaitingCount();
   const outlookActive = await outlookQueue.getActiveCount();
   const outlookCompleted = await outlookQueue.getCompletedCount();

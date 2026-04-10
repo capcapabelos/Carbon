@@ -6,7 +6,7 @@
  */
 
 import { Command } from 'commander';
-import { getShopifyWebhooksQueue, getOutlookWebhooksQueue, QUEUE_NAMES } from '@/lib/queues/definitions';
+import { getOutlookWebhooksQueue, QUEUE_NAMES } from '@/lib/queues/definitions';
 import {
   getFailedJobsDetails,
   replayFailedJob,
@@ -27,7 +27,7 @@ program
 program
   .command('list')
   .description('List failed jobs in a queue')
-  .option('-q, --queue <queue>', 'Queue name (shopify-webhooks, outlook-webhooks)', 'shopify-webhooks')
+  .option('-q, --queue <queue>', 'Queue name (outlook-webhooks)', 'outlook-webhooks')
   .option('-s, --start <start>', 'Start index', '0')
   .option('-e, --end <end>', 'End index', '50')
   .option('--json', 'Output as JSON')
@@ -87,9 +87,6 @@ program
     try {
       let queue: Queue;
       switch (options.queue) {
-        case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
-          queue = getShopifyWebhooksQueue();
-          break;
         case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
           queue = getOutlookWebhooksQueue();
           break;
@@ -189,9 +186,10 @@ program
   .option('--confirm', 'Skip confirmation prompt')
   .action(async (options) => {
     try {
-      const queue = options.queue === QUEUE_NAMES.SHOPIFY_WEBHOOKS
-        ? getShopifyWebhooksQueue()
-        : getOutlookWebhooksQueue();
+      if (options.queue !== QUEUE_NAMES.OUTLOOK_WEBHOOKS) {
+        throw new Error(`Unknown queue: ${options.queue}`);
+      }
+      const queue = getOutlookWebhooksQueue();
 
       const failedCount = await queue.getFailedCount();
 
@@ -260,19 +258,14 @@ program
   .description('Show DLQ statistics for all queues')
   .action(async () => {
     try {
-      const shopifyQueue = getShopifyWebhooksQueue();
       const outlookQueue = getOutlookWebhooksQueue();
 
-      const [shopifyFailed, outlookFailed] = await Promise.all([
-        shopifyQueue.getFailedCount(),
-        outlookQueue.getFailedCount(),
-      ]);
+      const outlookFailed = await outlookQueue.getFailedCount();
 
       console.log(`\n📊 Dead Letter Queue Statistics`);
       console.log(`${'='.repeat(80)}\n`);
-      console.log(`Shopify Webhooks: ${shopifyFailed} failed jobs`);
       console.log(`Outlook Webhooks: ${outlookFailed} failed jobs`);
-      console.log(`\nTotal Failed Jobs: ${shopifyFailed + outlookFailed}\n`);
+      console.log(`\nTotal Failed Jobs: ${outlookFailed}\n`);
 
       process.exit(0);
     } catch (error) {

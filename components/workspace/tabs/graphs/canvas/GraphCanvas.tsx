@@ -180,7 +180,9 @@ function passesLocalEdgeRequirements(attrs: Record<string, unknown>): boolean {
   if (LOCAL_EDGE_CHECKS.EDGE_LABEL_EMPTY(attrs)) return false;
   if (LOCAL_EDGE_CHECKS.EDGE_NO_DATASET(attrs)) return false;
   if (LOCAL_EDGE_CHECKS.EDGE_MISSING_MAPPING(attrs)) return false;
-  if (!hasIdProperty(attrs)) return false;
+  // ID property is OPTIONAL for edges — a relationship doesn't need
+  // its own identity to be valid; the source/target endpoints carry
+  // that already via nodeMapping.
   return true;
 }
 
