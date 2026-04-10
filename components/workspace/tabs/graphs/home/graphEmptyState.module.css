@@ -170,7 +170,7 @@
 
 .modeGrid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
 }
 
@@ -256,6 +256,94 @@
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--ws-border-subtle, rgba(255, 255, 255, 0.06));
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text-quaternary, #6c6c74);
+  width: fit-content;
+}
+
+/* ── Static card variant ────────────────────────────────────────────
+   The "Bind a data source" slot is a card-shaped container, not a
+   button — its interaction lives in the GraphSourcePicker dropdown
+   inside it. Strip the cursor + hover lift so it doesn't claim
+   clickability the parent doesn't actually own. */
+.modeCardStatic {
+  cursor: default;
+  color: var(--ws-text, #e6e6e8);
+}
+
+.modeCardStatic .modeCardTitle {
+  color: var(--ws-text, #e6e6e8);
+}
+
+.modeCardStatic .modeCardIcon {
+  color: var(--ws-text, #e6e6e8);
+}
+
+.modeCardStatic:hover {
+  border-color: var(--ws-border, rgba(255, 255, 255, 0.08));
+  transform: none;
+  box-shadow: none;
+  color: var(--ws-text, #e6e6e8);
+}
+
+.modeCardStatic:hover .modeCardIcon {
+  color: var(--ws-text, #e6e6e8);
+}
+
+/* Picker container inside the card. Pinned to the bottom (margin-top:
+   auto) so the title + description sit at the top and the dropdown
+   anchors against the bottom edge — same vertical rhythm the manual
+   card has with its description. The descendant `section` rule strips
+   the picker's sidebar-only padding so the dropdown sits flush in the
+   card with no double-gutter. */
+.modeCardPicker {
+  margin-top: auto;
+  width: 100%;
+}
+
+.modeCardPicker section {
+  padding: 0;
+  gap: 6px;
+}
+
+/* ── Locked card variant ────────────────────────────────────────────
+   The "Generate from schema" and "Generate with AI" cards are visible
+   from first paint but cannot be activated until the user has bound
+   a data source. The native `disabled` attribute on the button stops
+   the click from firing; this style communicates the locked status
+   visually and neutralises the hover lift so it doesn't look
+   interactive. */
+.modeCardLocked {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.modeCardLocked:hover {
+  border-color: var(--ws-border, rgba(255, 255, 255, 0.08));
+  transform: none;
+  box-shadow: none;
+  color: var(--ws-text-tertiary, #8a8a92);
+}
+
+.modeCardLocked:hover .modeCardIcon {
+  color: var(--ws-text-quaternary, #6c6c74);
+}
+
+/* Lock-state badge — replaces the regular .modeCardBadge slot while
+   the card is disabled. Same anchor (margin-top: auto) so the bottom
+   edge of every card lines up regardless of whether it's locked,
+   badged or plain. Dashed border distinguishes it from the solid
+   informational badge variant. */
+.modeCardLockHint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding: 5px 9px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px dashed var(--ws-border-subtle, rgba(255, 255, 255, 0.08));
   font-size: 11px;
   font-weight: 500;
   color: var(--ws-text-quaternary, #6c6c74);

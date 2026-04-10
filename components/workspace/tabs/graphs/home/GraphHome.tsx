@@ -11,9 +11,10 @@
 // Structure:
 //   ┌ Top nav (Graphs)
 //   ├ Header  → title + subtitle
-//   ├ Actions → search + "New graph" button
-//   ├ Tabs    → recents / all / archived  (visual only)
-//   └ Grid    → window cards, one per graph
+//   ├ Tabs    → instances / explore
+//   └ Section
+//       ├ instances → actions (search + New graph) + grid of window cards
+//       └ explore   → (empty for now)
 //
 
 'use client';
@@ -204,7 +205,7 @@ function rowToItem(row: RawGraphRow): GraphItem {
   };
 }
 
-type HomeTab = 'recents' | 'all' | 'archived';
+type HomeTab = 'instances' | 'explore';
 
 // ─────────────────────────────────────────────────────────────────
 // GraphHome — top-level view
@@ -249,7 +250,7 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
   // user back in the right canvas when they click the recent.
   const { trackRecent } = useWorkspace();
   const [search, setSearch] = useState('');
-  const [tab, setTab] = useState<HomeTab>('recents');
+  const [tab, setTab] = useState<HomeTab>('instances');
   const [graphs, setGraphs] = useState<GraphItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -333,7 +334,7 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
           if (!res.ok || body?.error) {
             throw new Error(body?.error || `HTTP ${res.status}`);
           }
-          toast.success('Graph removed', {
+          toast.success('Graph instance removed', {
             duration: 2600,
             style: REMOVE_TOAST_STYLE,
             // Custom red trash glyph in place of the default green check.
@@ -412,26 +413,9 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
             </div>
           </div>
 
-          {/* ── Actions: search + new ── */}
-          <div className={styles.actions}>
-            <div className={styles.searchBox}>
-              {renderIconByName('search', 14, 'currentColor')}
-              <input
-                className={styles.searchInput}
-                placeholder="Search graphs…"
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-              />
-            </div>
-            <div className={styles.actionsDivider} />
-            <button className={styles.btnPrimary} type="button" onClick={() => setShowCreateModal(true)}>
-              New graph instance
-            </button>
-          </div>
-
-          {/* ── Tabs (visual only) ── */}
+          {/* ── Tabs ── */}
           <div className={styles.tabs}>
-            {(['recents', 'all', 'archived'] as HomeTab[]).map(t => (
+            {(['instances', 'explore'] as HomeTab[]).map(t => (
               <button
                 key={t}
                 type="button"
@@ -443,45 +427,73 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
             ))}
           </div>
 
-          {/* ── Toolbar: count ── */}
-          <div className={styles.toolbar}>
-            <span className={styles.count}>
-              {filtered.length} graph{filtered.length !== 1 ? 's' : ''}
-            </span>
-          </div>
+          {tab === 'instances' ? (
+            <>
+              {/* ── Actions: search + new — scoped to the instances tab,
+                    since explore doesn't operate on the graph list. ── */}
+              <div className={styles.actions}>
+                <div className={styles.searchBox}>
+                  {renderIconByName('search', 14, 'currentColor')}
+                  <input
+                    className={styles.searchInput}
+                    placeholder="Search graphs…"
+                    value={search}
+                    onChange={e => setSearch(e.target.value)}
+                  />
+                </div>
+                <div className={styles.actionsDivider} />
+                <button className={styles.btnPrimary} type="button" onClick={() => setShowCreateModal(true)}>
+                  New graph instance
+                </button>
+              </div>
 
-          {/* ── Grid ── */}
-          {loading ? (
-            <div className={styles.empty}>
-              <span className={styles.emptyText}>Loading graphs…</span>
-            </div>
-          ) : error ? (
-            <div className={styles.empty}>
-              <span className={styles.emptyText}>Couldn't load graphs</span>
-              <span className={styles.emptyHint}>{error}</span>
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className={styles.empty}>
-              {renderIconByName('graph', 46, GRAPH_ICON_COLOR)}
-              <span className={styles.emptyText}>
-                {search.trim() ? 'No graphs match your search' : 'No graphs yet'}
-              </span>
-              <span className={styles.emptyHint}>
-                Create your first graph to start exploring your data as a
-                navigable network.
-              </span>
-            </div>
+              {/* ── Toolbar: count ── */}
+              <div className={styles.toolbar}>
+                <span className={styles.count}>
+                  {filtered.length} graph{filtered.length !== 1 ? 's' : ''}
+                </span>
+              </div>
+
+              {/* ── Grid ── */}
+              {loading ? (
+                <div className={styles.empty}>
+                  <span className={styles.emptyText}>Loading graphs…</span>
+                </div>
+              ) : error ? (
+                <div className={styles.empty}>
+                  <span className={styles.emptyText}>Couldn't load graphs</span>
+                  <span className={styles.emptyHint}>{error}</span>
+                </div>
+              ) : filtered.length === 0 ? (
+                <div className={styles.empty}>
+                  {renderIconByName('graph', 46, GRAPH_ICON_COLOR)}
+                  <span className={styles.emptyText}>
+                    {search.trim() ? 'No graphs match your search' : 'No graphs yet'}
+                  </span>
+                  <span className={styles.emptyHint}>
+                    Create your first graph to start exploring your data as a
+                    navigable network.
+                  </span>
+                </div>
+              ) : (
+                <div className={styles.grid}>
+                  {filtered.map(g => (
+                    <GraphCard
+                      key={g.id}
+                      graph={g}
+                      isRemoving={removingIds.has(g.id)}
+                      onOpen={() => handleOpenGraph(g.id, g.name)}
+                      onRemove={() => handleRemoveGraph(g.id)}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
           ) : (
-            <div className={styles.grid}>
-              {filtered.map(g => (
-                <GraphCard
-                  key={g.id}
-                  graph={g}
-                  isRemoving={removingIds.has(g.id)}
-                  onOpen={() => handleOpenGraph(g.id, g.name)}
-                  onRemove={() => handleRemoveGraph(g.id)}
-                />
-              ))}
+            /* ── Explore — placeholder, content TBD ── */
+            <div className={styles.empty}>
+              <span className={styles.emptyText}>Explore</span>
+              <span className={styles.emptyHint}>Coming soon.</span>
             </div>
           )}
 
@@ -650,9 +662,8 @@ function GraphCard({
 // ─────────────────────────────────────────────────────────────────
 
 const TAB_LABELS: Record<HomeTab, string> = {
-  recents: 'Recents',
-  all: 'All graphs',
-  archived: 'Archived',
+  instances: 'Instances',
+  explore: 'Explore',
 };
 
 function formatRelative(iso: string): string {

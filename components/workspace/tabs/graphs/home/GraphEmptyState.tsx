@@ -8,14 +8,23 @@
 // now — generation/AI logic is wired in subsequent passes.
 //
 // Modes:
-//   1. Define manually   — empty canvas, user sketches by hand.
-//   2. Generate from schema — auto-build from declared FKs/joins.
-//   3. Generate with AI — infer model from data source metadata.
+//   1. Define manually   — always unlocked. Empty canvas, user
+//      sketches by hand.
+//   2. Bind a data source — hosts the same picker the canvas drawer
+//      uses. Picking persists credential_id + service through
+//      patchGraph (the binding is of full right, indistinguishable
+//      from one made later in the canvas) AND unlocks modes 3-4
+//      below. It does NOT auto-transition to the canvas — the user
+//      still has to explicitly choose a start mode.
+//   3. Generate from schema — visible always, locked until a source
+//      has been picked from card #2 in this session.
+//   4. Generate with AI — same lock semantics as #3.
 //
 // Persistence: the picked mode is stored in graphs.start_mode (one
 // row per project_files entry). On reopen we load the row and skip
-// straight to the canvas if start_mode is set, so the picker is a
-// true one-time gate per graph instead of a per-mount surface.
+// straight to the canvas if a row exists at all (any prior interaction
+// — start_mode, credential_id or autosaved state — implies the user
+// already started this graph and the picker should be skipped).
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
@@ -25,6 +34,7 @@ import { useUser } from '@clerk/nextjs';
 import { toast } from 'sonner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import GraphCanvas from '../canvas/GraphCanvas';
+import GraphSourcePicker from '../canvas/GraphSourcePicker';
 import {
   loadGraph,
   patchGraph,
@@ -54,6 +64,35 @@ interface Props {
  */
 type Phase = 'loading' | 'picker' | 'started';
 
+/**
+ * Defensive: returns true when the loaded row has any real canvas
+ * work persisted (nodes or edges in `state`). Used by the picker-vs-
+ * started decision to recover legacy / partial rows that somehow got
+ * autosaved content without a `start_mode` being written first.
+ *
+ * `state` is JSONB and *almost* always comes back parsed, but a few
+ * client configurations leak the raw string through — handle both so
+ * an upstream change doesn't silently dump such users back into the
+ * picker on reopen.
+ */
+function hasPersistedWork(row: { state?: unknown } | null): boolean {
+  if (!row) return false;
+  let state: unknown = row.state;
+  if (typeof state === 'string' && state.length > 0) {
+    try {
+      state = JSON.parse(state);
+    } catch {
+      return false;
+    }
+  }
+  if (!state || typeof state !== 'object') return false;
+  const { nodes, edges } = state as { nodes?: unknown; edges?: unknown };
+  return (
+    (Array.isArray(nodes) && nodes.length > 0) ||
+    (Array.isArray(edges) && edges.length > 0)
+  );
+}
+
 export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
   const { user } = useUser();
   const userId = user?.id;
@@ -63,6 +102,13 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
   const canPersist = !!userId && !!graphId;
 
   const [phase, setPhase] = useState<Phase>(canPersist ? 'loading' : 'picker');
+  // Tracks whether the user has bound a data source from inside the
+  // empty state's GraphSourcePicker. Stays in sync with the picker via
+  // its `onSourceChange` callback (fires on load + pick + switch). Used
+  // to gate the "Generate from schema" / "Generate with AI" cards: they
+  // remain visible at all times so the user understands what's coming,
+  // but are only clickable once a source has actually been picked.
+  const [sourceBound, setSourceBound] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   // IDs of nodes/edges the validator actually looked at during the
@@ -142,28 +188,30 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
     loadGraph(userId, graphId, { signal: ctrl.signal })
       .then((row) => {
         if (ctrl.signal.aborted) return;
-        // ── Picker rule (simple + bulletproof) ───────────────────
-        //    The `graphs` satellite row is only ever created when the
-        //    user actively interacts with a graph: either via
-        //    `handlePick` (sets start_mode) or via the GraphCanvas
-        //    autosave (writes state.nodes/edges). CreateGraphModal
-        //    only inserts the project_files entry — it never touches
-        //    the satellite. Therefore:
+        // ── Picker rule ───────────────────────────────────────────
+        //    The `graphs` satellite row is now created by THREE
+        //    independent paths, so its bare existence no longer
+        //    proves the user has actively started the graph:
         //
-        //      • row === null  →  user has *never* started this graph
-        //                          → show the picker (first open).
-        //      • row !== null  →  user has already started it
-        //                          → go straight to the live canvas,
-        //                            no matter what start_mode or
-        //                            state shape look like.
+        //      • handlePick           → sets `start_mode`
+        //      • GraphSourcePicker    → sets `credential_id` ONLY
+        //      • GraphCanvas autosave → writes `state.nodes/edges`
         //
-        //    This makes the recents-click path identical to the
-        //    GraphHome card-click path: both end up here, both jump
-        //    straight to the canvas if any persisted state exists.
-        //    No need to parse `state` (which can be JSONB-string or
-        //    object depending on the PostgREST version) — the row's
-        //    *existence* is the source of truth.
-        setPhase(row ? 'started' : 'picker');
+        //    Binding a source from the empty-state picker creates
+        //    the row but the user hasn't picked a start mode yet,
+        //    so on reload we must keep showing the picker (with
+        //    the source already reconciled into it). Therefore:
+        //
+        //      started ⇔ start_mode is set
+        //                OR state already has nodes/edges
+        //
+        //    The state-presence branch is purely defensive: it
+        //    catches any legacy/partial row that somehow got real
+        //    canvas work persisted without a start_mode being
+        //    written first, so we don't bump that user back to the
+        //    picker and lose the visual continuity of their work.
+        const started = !!row?.start_mode || hasPersistedWork(row);
+        setPhase(started ? 'started' : 'picker');
       })
       .catch((err) => {
         if (isAbortError(err)) return;
@@ -283,12 +331,40 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
                 onPick={() => handlePick('manual')}
                 primary
               />
+              {/* Source binding card — hosts the same picker the canvas
+                  drawer uses. Picking here persists credential_id +
+                  service through patchGraph (so the binding is of full
+                  right, indistinguishable from one made later in the
+                  canvas) and flips `sourceBound` so the schema / AI
+                  cards below unlock. We deliberately do NOT transition
+                  to the canvas on pick — the user still has to choose
+                  a start mode (manual / schema / AI) explicitly. */}
+              <div className={`${styles.modeCard} ${styles.modeCardStatic}`}>
+                <div className={styles.modeCardHead}>
+                  <h3 className={styles.modeCardTitle}>Bind a data source</h3>
+                  <span className={styles.modeCardIcon}>
+                    <SourceIcon />
+                  </span>
+                </div>
+                <p className={styles.modeCardDesc}>
+                  Pick a data source to feed this graph. 
+                </p>
+                <div className={styles.modeCardPicker}>
+                  <GraphSourcePicker
+                    graphId={graphId}
+                    triggerId="ges-source-trigger"
+                    onSourceChange={(source) => setSourceBound(!!source)}
+                  />
+                </div>
+              </div>
               <ModeCard
                 mode="schema"
                 title="Generate from schema"
                 desc="Define a graph model and data mapping automatically from tables and constraints."
                 icon={<SchemaIcon />}
                 onPick={() => handlePick('schema')}
+                disabled={!sourceBound}
+                lockedHint="Pick a data source to unlock"
               />
               <ModeCard
                 mode="ai"
@@ -297,6 +373,8 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
                 icon={<AiIcon />}
                 onPick={() => handlePick('ai')}
                 badge="Always review the accuracy of AI generated output"
+                disabled={!sourceBound}
+                lockedHint="Pick a data source to unlock"
               />
             </div>
           </div>
@@ -317,6 +395,8 @@ function ModeCard({
   icon,
   badge,
   primary,
+  disabled,
+  lockedHint,
   onPick,
 }: {
   mode: GraphStartMode;
@@ -325,13 +405,23 @@ function ModeCard({
   icon: React.ReactNode;
   badge?: string;
   primary?: boolean;
+  /** When true the card is rendered greyed-out and the click handler
+      is suppressed via the native `disabled` attribute. */
+  disabled?: boolean;
+  /** Replacement for the badge slot while disabled — explains why the
+      card is locked. */
+  lockedHint?: string;
   onPick: () => void;
 }) {
   return (
     <button
       type="button"
       data-mode={mode}
-      className={`${styles.modeCard} ${primary ? styles.modeCardPrimary : ''}`}
+      className={`${styles.modeCard} ${primary ? styles.modeCardPrimary : ''} ${
+        disabled ? styles.modeCardLocked : ''
+      }`}
+      disabled={disabled}
+      title={disabled && lockedHint ? lockedHint : undefined}
       onClick={onPick}
     >
       <div className={styles.modeCardHead}>
@@ -339,7 +429,27 @@ function ModeCard({
         <span className={styles.modeCardIcon}>{icon}</span>
       </div>
       <p className={styles.modeCardDesc}>{desc}</p>
-      {badge && <span className={styles.modeCardBadge}>{badge}</span>}
+      {disabled && lockedHint ? (
+        <span className={styles.modeCardLockHint}>
+          <svg
+            width="11"
+            height="11"
+            viewBox="0 0 14 14"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden
+          >
+            <rect x="3" y="6.5" width="8" height="6" rx="1" />
+            <path d="M5 6.5V4.5a2 2 0 014 0v2" />
+          </svg>
+          {lockedHint}
+        </span>
+      ) : (
+        badge && <span className={styles.modeCardBadge}>{badge}</span>
+      )}
     </button>
   );
 }
@@ -354,6 +464,19 @@ function ManualIcon() {
       <circle cx="21" cy="21" r="13" />
       <line x1="21" y1="16" x2="21" y2="26" />
       <line x1="16" y1="21" x2="26" y2="21" />
+    </svg>
+  );
+}
+
+function SourceIcon() {
+  // Stylised data-cloud / database glyph — same vocabulary as the
+  // canvas sidebar's "Data sources" header so the two surfaces feel
+  // like the same feature.
+  return (
+    <svg width="42" height="42" viewBox="0 0 42 42" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <ellipse cx="21" cy="13" rx="10" ry="3.5" />
+      <path d="M11 13v8c0 1.93 4.48 3.5 10 3.5s10-1.57 10-3.5v-8" />
+      <path d="M11 21v8c0 1.93 4.48 3.5 10 3.5s10-1.57 10-3.5v-8" />
     </svg>
   );
 }

@@ -207,7 +207,13 @@
   border: 1px solid var(--ws-border);
   border-radius: 8px;
   box-shadow: 0 12px 32px var(--ws-shadow-heavy);
-  max-height: 280px;
+  /* Each option renders at ~50px (logo 22px, two text lines, padding
+     8+8). Capping the menu around 4 fully-visible options + a small
+     peek of the 5th gives the user a clear "more below" affordance
+     without making the dropdown feel like a wall. Same class is used
+     by GraphSourcePicker (empty state) and GraphDataSourceSidebar's
+     inline picker, so this single rule covers both surfaces. */
+  max-height: 212px;
   overflow-y: auto;
   z-index: 30;
 }

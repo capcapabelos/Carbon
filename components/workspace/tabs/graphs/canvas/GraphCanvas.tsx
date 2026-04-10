@@ -166,37 +166,89 @@ function hasIdProperty(attrs: Record<string, unknown>): boolean {
   return Array.isArray(props) && props.some((p) => p.isId === true);
 }
 
-/** Returns true when every error diagnostic targeting `id` is now resolved. */
-function areNodeErrorsResolved(
-  id: string,
-  attrs: Record<string, unknown>,
-  diags: Diagnostic[],
-): boolean {
-  const relevant = diags.filter((d) => d.level === 'error' && d.target.kind === 'node' && d.target.id === id);
-  if (relevant.length === 0) return false; // nothing to resolve
-  const allResolved = relevant.every((d) => {
-    const check = LOCAL_NODE_CHECKS[d.code];
-    // If we can check locally → resolved when the check returns false (= no longer failing).
-    // If no local check exists → conservatively treat as still failing.
-    return check ? !check(attrs) : false;
-  });
-  // Universal prerequisite — no green check without an ID property,
-  // even if the server never flagged it explicitly.
-  return allResolved && hasIdProperty(attrs);
+/** All client-side requirements a validated node must satisfy to
+ *  keep a green tick. Any false → the tick must be revoked. */
+function passesLocalNodeRequirements(attrs: Record<string, unknown>): boolean {
+  if (LOCAL_NODE_CHECKS.LABEL_EMPTY(attrs)) return false;
+  if (LOCAL_NODE_CHECKS.NO_DATASET(attrs)) return false;
+  if (LOCAL_NODE_CHECKS.NO_PROPERTIES(attrs)) return false;
+  if (!hasIdProperty(attrs)) return false;
+  return true;
 }
 
-function areEdgeErrorsResolved(
+function passesLocalEdgeRequirements(attrs: Record<string, unknown>): boolean {
+  if (LOCAL_EDGE_CHECKS.EDGE_LABEL_EMPTY(attrs)) return false;
+  if (LOCAL_EDGE_CHECKS.EDGE_NO_DATASET(attrs)) return false;
+  if (LOCAL_EDGE_CHECKS.EDGE_MISSING_MAPPING(attrs)) return false;
+  if (!hasIdProperty(attrs)) return false;
+  return true;
+}
+
+/** Declarative classifier: given the current attrs and the original
+ *  server diagnostics, should this validated node render as a green
+ *  tick right now? Does NOT depend on whether the node is currently
+ *  in error or valid set — callers decide the transition. */
+function shouldBeValidNode(
   id: string,
   attrs: Record<string, unknown>,
   diags: Diagnostic[],
 ): boolean {
-  const relevant = diags.filter((d) => d.level === 'error' && d.target.kind === 'edge' && d.target.id === id);
-  if (relevant.length === 0) return false;
-  const allResolved = relevant.every((d) => {
-    const check = LOCAL_EDGE_CHECKS[d.code];
-    return check ? !check(attrs) : false;
+  // 1. All known local requirements must pass.
+  if (!passesLocalNodeRequirements(attrs)) return false;
+  // 2. Any original server-only error (a code we can't re-verify
+  //    client-side — DATASET_NOT_FOUND, COLUMN_NOT_FOUND, …) is
+  //    conservatively kept as unresolved until the next export.
+  const hasUnresolvableServerError = diags.some((d) => {
+    if (d.level !== 'error') return false;
+    if (d.target.kind !== 'node' || d.target.id !== id) return false;
+    return !(d.code in LOCAL_NODE_CHECKS);
   });
-  return allResolved && hasIdProperty(attrs);
+  return !hasUnresolvableServerError;
+}
+
+/** Transitive: an edge's endpoint must itself pass the node classifier
+ *  for the edge to have any chance of being valid. */
+function edgeEndpointIsValid(
+  nodeId: string,
+  dg: Graph,
+  diags: Diagnostic[],
+): boolean {
+  if (!dg.hasNode(nodeId)) return false;
+  const attrs = dg.getNodeAttributes(nodeId) as Record<string, unknown>;
+  return shouldBeValidNode(nodeId, attrs, diags);
+}
+
+/** An edge is valid only when ALL of:
+ *   • its own local requirements pass,
+ *   • both endpoints would themselves be valid,
+ *   • no original server-only error remains unresolvable.
+ *  Endpoint-resolution diagnostics (EDGE_SOURCE_UNRESOLVABLE /
+ *  EDGE_TARGET_UNRESOLVABLE) become resolvable client-side: once
+ *  the endpoint node is valid, they're implicitly cleared. */
+function shouldBeValidEdge(
+  id: string,
+  dg: Graph,
+  diags: Diagnostic[],
+): boolean {
+  if (!dg.hasEdge(id)) return false;
+  const attrs = dg.getEdgeAttributes(id) as Record<string, unknown>;
+
+  if (!passesLocalEdgeRequirements(attrs)) return false;
+
+  const [src, tgt] = dg.extremities(id);
+  if (!edgeEndpointIsValid(src, dg, diags)) return false;
+  if (!edgeEndpointIsValid(tgt, dg, diags)) return false;
+
+  const hasUnresolvableServerError = diags.some((d) => {
+    if (d.level !== 'error') return false;
+    if (d.target.kind !== 'edge' || d.target.id !== id) return false;
+    if (d.code in LOCAL_EDGE_CHECKS) return false;
+    // Endpoint-resolution errors are transitively handled above.
+    if (d.code === 'EDGE_SOURCE_UNRESOLVABLE') return false;
+    if (d.code === 'EDGE_TARGET_UNRESOLVABLE') return false;
+    return true;
+  });
+  return !hasUnresolvableServerError;
 }
 
 // ── Error badge: solid red circle with "!" ──────────────────────
@@ -523,17 +575,34 @@ export default function GraphCanvas({
     validatedNodesRef.current = new Set(validatedNodes);
     validatedEdgesRef.current = new Set(validatedEdges);
 
-    // Valid = validated − error
+    // Classify every validated node/edge: error or valid, no in-between.
+    // Anything that fails local requirements gets demoted to error set
+    // even if the server didn't report it.
+    const dg = dataGraphRef.current;
     const vn = new Set<string>();
     validatedNodesRef.current.forEach((id) => {
-      if (!errNodes.has(id)) vn.add(id);
+      if (!dg || !dg.hasNode(id)) return;
+      const attrs = dg.getNodeAttributes(id) as Record<string, unknown>;
+      if (shouldBeValidNode(id, attrs, diagnostics)) {
+        vn.add(id);
+      } else {
+        errNodes.add(id);
+      }
     });
     validNodesRef.current = vn;
+    errorNodesRef.current = errNodes;
+
     const ve = new Set<string>();
     validatedEdgesRef.current.forEach((id) => {
-      if (!errEdges.has(id)) ve.add(id);
+      if (!dg || !dg.hasEdge(id)) return;
+      if (shouldBeValidEdge(id, dg, diagnostics)) {
+        ve.add(id);
+      } else {
+        errEdges.add(id);
+      }
     });
     validEdgesRef.current = ve;
+    errorEdgesRef.current = errEdges;
 
     catalogDiagnosticsRef.current = diagnostics;
     setCatalogDiagnostics(diagnostics);
@@ -1869,14 +1938,19 @@ export default function GraphCanvas({
           return { x: (svp.x + tvp.x) / 2, y: (svp.y + tvp.y) / 2 };
         };
 
+        // Badges sit slightly below and to the right of the edge
+        // midpoint so they don't collide with the label sigma draws
+        // right on top of the edge line.
+        const EDGE_BADGE_DX = 10;
+        const EDGE_BADGE_DY = 14;
         errEdges.forEach((edgeId) => {
           const m = edgeMid(edgeId);
-          if (m) _paintBadge(ctx, m.x + 10, m.y - 8);
+          if (m) _paintBadge(ctx, m.x + EDGE_BADGE_DX, m.y + EDGE_BADGE_DY);
         });
 
         okEdges.forEach((edgeId) => {
           const m = edgeMid(edgeId);
-          if (m) _paintValidBadge(ctx, m.x + 10, m.y - 8);
+          if (m) _paintValidBadge(ctx, m.x + EDGE_BADGE_DX, m.y + EDGE_BADGE_DY);
         });
       }
     };
@@ -2140,27 +2214,39 @@ export default function GraphCanvas({
           validatedNodesRef.current = new Set(vNodesList);
           validatedEdgesRef.current = new Set(vEdgesList);
 
-          // Valid = validated − error, gated on having an ID property.
-          const errN = errorNodesRef.current;
-          const errE = errorEdgesRef.current;
+          // Classify every validated node/edge against the freshly
+          // hydrated dg attrs. A locally-demoted node (e.g. ID removed
+          // after the last export) will correctly land in the error
+          // set here, so the red badge reappears on refresh.
+          const diags = catalogDiagnosticsRef.current;
+          const errN = new Set(errorNodesRef.current);
+          const errE = new Set(errorEdgesRef.current);
           const vn = new Set<string>();
           validatedNodesRef.current.forEach((id) => {
-            if (errN.has(id)) return;
             if (!dg.hasNode(id)) return;
-            if (hasIdProperty(dg.getNodeAttributes(id) as Record<string, unknown>)) {
+            const attrs = dg.getNodeAttributes(id) as Record<string, unknown>;
+            if (shouldBeValidNode(id, attrs, diags)) {
               vn.add(id);
+              errN.delete(id);
+            } else {
+              errN.add(id);
             }
           });
           validNodesRef.current = vn;
+          errorNodesRef.current = errN;
+
           const ve = new Set<string>();
           validatedEdgesRef.current.forEach((id) => {
-            if (errE.has(id)) return;
             if (!dg.hasEdge(id)) return;
-            if (hasIdProperty(dg.getEdgeAttributes(id) as Record<string, unknown>)) {
+            if (shouldBeValidEdge(id, dg, diags)) {
               ve.add(id);
+              errE.delete(id);
+            } else {
+              errE.add(id);
             }
           });
           validEdgesRef.current = ve;
+          errorEdgesRef.current = errE;
         }
 
         hydratedRef.current = key;
@@ -2214,26 +2300,36 @@ export default function GraphCanvas({
           validatedNodesRef.current = valN;
           validatedEdgesRef.current = valE;
 
-          // Valid = validated − error, gated on having an ID property.
+          // Classify every validated item against the current dg —
+          // locally-demoted items go to error even if the server
+          // catalog no longer reports an error for them.
           const dg = dataGraphRef.current;
           const vn = new Set<string>();
           valN.forEach((id) => {
-            if (errN.has(id)) return;
             if (!dg || !dg.hasNode(id)) return;
-            if (hasIdProperty(dg.getNodeAttributes(id) as Record<string, unknown>)) {
+            const attrs = dg.getNodeAttributes(id) as Record<string, unknown>;
+            if (shouldBeValidNode(id, attrs, catalog.diagnostics)) {
               vn.add(id);
+              errN.delete(id);
+            } else {
+              errN.add(id);
             }
           });
           validNodesRef.current = vn;
+          errorNodesRef.current = errN;
+
           const ve = new Set<string>();
           valE.forEach((id) => {
-            if (errE.has(id)) return;
             if (!dg || !dg.hasEdge(id)) return;
-            if (hasIdProperty(dg.getEdgeAttributes(id) as Record<string, unknown>)) {
+            if (shouldBeValidEdge(id, dg, catalog.diagnostics)) {
               ve.add(id);
+              errE.delete(id);
+            } else {
+              errE.add(id);
             }
           });
           validEdgesRef.current = ve;
+          errorEdgesRef.current = errE;
 
           sigmaRef.current?.refresh();
         }
@@ -2671,15 +2767,63 @@ export default function GraphCanvas({
         dg.setNodeAttribute(id, 'indexes', patch.indexes);
       }
 
-      // Re-evaluate validation badge: error → valid when all issues resolved.
-      if (errorNodesRef.current.has(id)) {
+      // Re-evaluate validation badge for validated nodes only. Single
+      // declarative check — shouldBeValidNode decides independently
+      // of which set the node is currently in, so error↔valid works
+      // symmetrically including after a local demotion.
+      if (validatedNodesRef.current.has(id)) {
         const attrs = dg.getNodeAttributes(id) as Record<string, unknown>;
-        if (areNodeErrorsResolved(id, attrs, catalogDiagnosticsRef.current)) {
-          // All errors fixed — promote to valid
-          errorNodesRef.current = new Set([...errorNodesRef.current].filter((n) => n !== id));
+        const shouldValid = shouldBeValidNode(id, attrs, catalogDiagnosticsRef.current);
+        const inError = errorNodesRef.current.has(id);
+        const inValid = validNodesRef.current.has(id);
+
+        if (shouldValid && !inValid) {
           validNodesRef.current = new Set([...validNodesRef.current, id]);
+          needsRefresh = true;
         }
-        needsRefresh = true;
+        if (shouldValid && inError) {
+          errorNodesRef.current = new Set([...errorNodesRef.current].filter((n) => n !== id));
+          needsRefresh = true;
+        }
+        if (!shouldValid && !inError) {
+          errorNodesRef.current = new Set([...errorNodesRef.current, id]);
+          needsRefresh = true;
+        }
+        if (!shouldValid && inValid) {
+          validNodesRef.current = new Set([...validNodesRef.current].filter((n) => n !== id));
+          needsRefresh = true;
+        }
+
+        // Cascade: every validated edge incident to this node depends
+        // transitively on the node's validity, so re-classify them now
+        // with the exact same declarative logic. Applies symmetrically
+        // (error → valid when the node heals, valid → error when it
+        // breaks), so touching node fields never leaves stale edge
+        // badges behind.
+        const diags = catalogDiagnosticsRef.current;
+        dg.forEachEdge(id, (edgeId) => {
+          if (!validatedEdgesRef.current.has(edgeId)) return;
+          const eShould = shouldBeValidEdge(edgeId, dg, diags);
+          const eInError = errorEdgesRef.current.has(edgeId);
+          const eInValid = validEdgesRef.current.has(edgeId);
+
+          if (eShould && !eInValid) {
+            validEdgesRef.current = new Set([...validEdgesRef.current, edgeId]);
+            needsRefresh = true;
+          }
+          if (eShould && eInError) {
+            errorEdgesRef.current = new Set([...errorEdgesRef.current].filter((e) => e !== edgeId));
+            needsRefresh = true;
+          }
+          if (!eShould && !eInError) {
+            errorEdgesRef.current = new Set([...errorEdgesRef.current, edgeId]);
+            needsRefresh = true;
+          }
+          if (!eShould && eInValid) {
+            validEdgesRef.current = new Set([...validEdgesRef.current].filter((e) => e !== edgeId));
+            needsRefresh = true;
+          }
+        });
       }
       if (needsRefresh) sigma.refresh();
       syncSelected();
@@ -2744,14 +2888,29 @@ export default function GraphCanvas({
         dg.setEdgeAttribute(dgKey, 'cardinality', patch.cardinality);
       }
 
-      // Re-evaluate validation badge: error → valid when all issues resolved.
-      if (errorEdgesRef.current.has(dgKey)) {
-        const attrs = dg.getEdgeAttributes(dgKey) as Record<string, unknown>;
-        if (areEdgeErrorsResolved(dgKey, attrs, catalogDiagnosticsRef.current)) {
-          errorEdgesRef.current = new Set([...errorEdgesRef.current].filter((e) => e !== dgKey));
+      // Re-evaluate validation badge — symmetric error ↔ valid via
+      // the shouldBeValidEdge declarative classifier.
+      if (validatedEdgesRef.current.has(dgKey)) {
+        const shouldValid = shouldBeValidEdge(dgKey, dg, catalogDiagnosticsRef.current);
+        const inError = errorEdgesRef.current.has(dgKey);
+        const inValid = validEdgesRef.current.has(dgKey);
+
+        if (shouldValid && !inValid) {
           validEdgesRef.current = new Set([...validEdgesRef.current, dgKey]);
+          needsRefresh = true;
         }
-        needsRefresh = true;
+        if (shouldValid && inError) {
+          errorEdgesRef.current = new Set([...errorEdgesRef.current].filter((e) => e !== dgKey));
+          needsRefresh = true;
+        }
+        if (!shouldValid && !inError) {
+          errorEdgesRef.current = new Set([...errorEdgesRef.current, dgKey]);
+          needsRefresh = true;
+        }
+        if (!shouldValid && inValid) {
+          validEdgesRef.current = new Set([...validEdgesRef.current].filter((e) => e !== dgKey));
+          needsRefresh = true;
+        }
       }
       if (needsRefresh && sigma) sigma.refresh();
       syncSelectedEdge();
@@ -2908,6 +3067,13 @@ export default function GraphCanvas({
                 (d) => d.target.kind === 'edge' && d.target.id === selectedEdgeInfo.id,
               )
             : []
+        }
+        selectionValidated={
+          selectedNodeInfo
+            ? validatedNodesRef.current.has(selectedNodeInfo.id)
+            : selectedEdgeInfo
+            ? validatedEdgesRef.current.has(selectedEdgeInfo.id)
+            : false
         }
         onCatalogUpdate={(status, diags) => {
           setCatalogStatus(status);

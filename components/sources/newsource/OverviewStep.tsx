@@ -58,21 +58,30 @@ export default function OverviewStep({ serviceName, serviceLogo }: OverviewStepP
 
       {/* ── Pipeline explanation card ── */}
       <div className={styles.wizCard}>
-        <h4 className={styles.wizCardHeading}>Que vamos a hacer</h4>
+        <h4 className={styles.wizCardHeading}>Qué vamos a hacer</h4>
 
         <div className={styles.wizPipeline}>
           {/* SOURCE SETUP box */}
           <div className={styles.wizPipelineGroup}>
             <div className={styles.wizPipelineGroupLabel}>
               <span>SOURCE SETUP</span>
-              <span className={styles.wizPipelineCurrentBadge}>Configuración actual</span>
             </div>
             <div className={styles.wizPipelineGroupItems}>
               <div className={styles.wizPipelineItem}>
                 <div className={styles.wizPipelineItemIcon}>
-                  {renderIconByName('database', 24, 'currentColor')}
+                  <Image
+                    src={serviceLogo}
+                    alt={serviceName}
+                    width={40}
+                    height={40}
+                    style={{
+                      objectFit: 'contain',
+                      width: serviceLogo.includes('cosmos') ? 40 : 34,
+                      height: serviceLogo.includes('cosmos') ? 40 : 34,
+                    }}
+                  />
                 </div>
-                <span className={styles.wizPipelineItemLabel}>SOURCE</span>
+                <span className={styles.wizPipelineItemLabel}>{serviceName.toUpperCase()}</span>
               </div>
             </div>
           </div>

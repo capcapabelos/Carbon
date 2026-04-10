@@ -148,6 +148,10 @@ export interface GraphBuildSidebarProps {
   catalogStatus?: import('@/lib/graphs/catalog-types').CatalogStatus;
   /** Diagnostics scoped to the currently selected node/edge. */
   catalogDiagnostics?: import('@/lib/graphs/catalog-types').Diagnostic[];
+  /** True when the current selection was part of the last export
+   *  (i.e. it's in the validator's "validated" set). Items added
+   *  after export are false here and must not show inline errors. */
+  selectionValidated?: boolean;
   /** Callback to update canvas-level catalog state after validate/compile. */
   onCatalogUpdate?: (
     status: import('@/lib/graphs/catalog-types').CatalogStatus,
@@ -204,15 +208,19 @@ export default function GraphBuildSidebar({
   credentialId,
   catalogStatus = 'draft',
   catalogDiagnostics = [],
+  selectionValidated = false,
   onCatalogUpdate,
 }: GraphBuildSidebarProps) {
   const [activeTab, setActiveTab] = useState<Tab>('properties');
 
-  // Inline errors only appear for items that were part of the last
-  // export. New nodes/edges added after export stay clean until the
-  // user re-exports — gives them room to fill in the schema first.
+  // Inline errors only appear for items the validator actually
+  // processed in the last export. Either (a) the selection carries
+  // server diagnostics we already know about, or (b) the canvas has
+  // told us the item is in its validated set — which catches the
+  // case where a fully-valid item has since been broken locally.
   const validated =
-    catalogStatus !== 'draft' && catalogDiagnostics.length > 0;
+    catalogStatus !== 'draft' &&
+    (catalogDiagnostics.length > 0 || selectionValidated);
 
   // Local label buffer so the user can type without round-tripping
   // through the parent on every keystroke. Committed on blur (or
@@ -946,11 +954,13 @@ export default function GraphBuildSidebar({
                   <div className={styles.errorText}>{datasetsError}</div>
                 )}
 
-                {/* ── No-properties banner (nodes only) ───────── */}
-                {validated && selection.kind === 'node' && selection.properties.length === 0 && (
+                {/* ── No-properties banner ───────────────────── */}
+                {validated && selection.properties.length === 0 && (
                   <div className={styles.validationBanner}>
                     <span className={styles.validationBannerIcon}>!</span>
-                    No properties are defined. A node requires at least one property.
+                    No properties are defined. A{' '}
+                    {selection.kind === 'edge' ? 'relationship' : 'node'}{' '}
+                    requires at least one property.
                   </div>
                 )}
 
@@ -1258,6 +1268,12 @@ export default function GraphBuildSidebar({
                           </div>
                         )}
                       </div>
+                      {validated && idProps.length === 0 && (
+                        <div className={styles.fieldError}>
+                          <span className={styles.fieldErrorDot} />
+                          At least one property must be marked as ID
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
