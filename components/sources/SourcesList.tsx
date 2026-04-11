@@ -266,10 +266,15 @@ export default function SourcesList({
         </div>
       </div>
 
-      {/* Row action menu — anchored to the trigger button, portal-rendered */}
+      {/* Row action menu — anchored to the trigger button, portal-rendered.
+          When the source is already in trash, the "Move to trash" item is
+          replaced by a static "Already in trash" hint via the `trashed`
+          prop — re-trashing makes no sense, the destructive permanent
+          delete lives in the project trash UI. */}
       {openMenu && (
         <SourceRowMenu
           anchor={openMenu.anchor}
+          trashed={openMenu.source.trashed}
           onEdit={() => {
             // Deep-link straight to Connection settings. Fallback to the
             // generic select handler if the parent didn't provide one.

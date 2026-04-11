@@ -43,6 +43,16 @@
 .itemDanger { color: var(--color-danger, #e53e3e); }
 .itemDanger:hover { background: rgba(229, 62, 62, 0.08); }
 
+/* Static read-only state — no hover, no pointer, dimmed text. Used when
+   the source is already in the project trash so "Move to trash" stops
+   making sense and is replaced with a status hint instead. */
+.itemMuted {
+  color: var(--ws-text-tertiary, #8a9ba8);
+  cursor: default;
+  font-style: italic;
+}
+.itemMuted:hover { background: none; }
+
 .separator {
   height: 1px;
   margin: 4px 8px;

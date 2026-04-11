@@ -8,7 +8,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Pencil, Trash2, Archive } from 'lucide-react';
 import m from './sourceRowMenu.module.css';
 
 interface Props {
@@ -17,12 +17,19 @@ interface Props {
   onEdit: () => void;
   onRemove: () => void;
   onClose: () => void;
+  /**
+   * When true, the source's filesystem entry is already in Project & Files
+   * trash. The "Remove source" action becomes a static, non-clickable
+   * "Already in trash" hint instead — re-trashing makes no sense, and the
+   * destructive permanent-delete lives in the project trash UI.
+   */
+  trashed?: boolean;
 }
 
 const MENU_WIDTH = 180;
 const MENU_GAP = 6;
 
-export default function SourceRowMenu({ anchor, onEdit, onRemove, onClose }: Props) {
+export default function SourceRowMenu({ anchor, onEdit, onRemove, onClose, trashed }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
 
@@ -78,14 +85,24 @@ export default function SourceRowMenu({ anchor, onEdit, onRemove, onClose }: Pro
         Edit
       </button>
       <div className={m.separator} />
-      <button
-        className={`${m.item} ${m.itemDanger}`}
-        onClick={() => { onRemove(); onClose(); }}
-        role="menuitem"
-      >
-        <Trash2 size={14} />
-        Remove source
-      </button>
+      {trashed ? (
+        // Static, non-clickable hint. Renders as a <div> instead of a
+        // <button> so it visually reads as "state, not action" — no hover
+        // highlight, no cursor pointer, dimmed text.
+        <div className={`${m.item} ${m.itemMuted}`} role="menuitem" aria-disabled="true">
+          <Archive size={14} />
+          Already in trash
+        </div>
+      ) : (
+        <button
+          className={`${m.item} ${m.itemDanger}`}
+          onClick={() => { onRemove(); onClose(); }}
+          role="menuitem"
+        >
+          <Trash2 size={14} />
+          Move to trash
+        </button>
+      )}
     </div>,
     document.body,
   );

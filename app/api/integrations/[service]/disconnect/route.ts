@@ -149,35 +149,56 @@ async function orphanSourceArtifacts(
   let sourceFilesRemoved = 0;
 
   // ── 1. Orphan `datasets` rows + collect their file_ids ──
-  // Idempotency: we want to skip rows that are ALREADY orphaned (so a
-  // double-disconnect is a no-op), but we MUST include rows where status
-  // is NULL — datasets are created without a status by DatasetWriter, so
-  // a naive `.neq('status', 'orphaned')` would silently exclude every
-  // row (PostgreSQL: `NULL != 'orphaned'` evaluates to NULL → treated as
-  // FALSE in WHERE). The PostgREST `or()` operator below covers both:
-  // status IS NULL OR status != 'orphaned'.
-  try {
-    const { data: dsRows, error } = await supabaseAdmin
-      .from('datasets')
-      .update({
-        status: 'orphaned',
-        sync_schedule: null,
-        updated_at: orphanedAt,
-      })
-      .eq('user_id', userId)
-      .eq('service', service)
-      .or('status.is.null,status.neq.orphaned')
-      .select('id, file_id');
+  //
+  // Two-step (SELECT → filter in JS → UPDATE by id list) instead of a
+  // chained UPDATE+OR+SELECT. Reasons:
+  //   1. Chaining `.or()` on `.update()` in supabase-js has historically
+  //      had inconsistent behaviour — the OR clause sometimes applies to
+  //      the implicit SELECT, sometimes to the UPDATE, depending on SDK
+  //      version. The safest pattern is to never combine them.
+  //   2. We filter by `credential_id IN (deletedCredentialIds)` instead
+  //      of `service`. This is the correct semantic key — the credentials
+  //      are exactly what we just deleted, so any dataset that referenced
+  //      one of them is now orphaned. Filtering by service alone would
+  //      sweep up unrelated datasets if the user has multiple credentials
+  //      of the same service type, and would miss datasets where the
+  //      `service` column doesn't match the registry id verbatim.
+  //   3. Idempotency in JS: we exclude rows already marked 'orphaned'
+  //      so re-running disconnect is a no-op.
+  if (deletedCredentialIds.length > 0) {
+    try {
+      const { data: candidateRows, error: selErr } = await supabaseAdmin
+        .from('datasets')
+        .select('id, file_id, status')
+        .eq('user_id', userId)
+        .in('credential_id', deletedCredentialIds);
 
-    if (error) {
-      console.error('[Disconnect] Failed to orphan datasets:', error.message);
-    } else {
-      orphanedDatasets = dsRows?.length ?? 0;
-      const fileIds = (dsRows ?? []).map(r => r.file_id).filter(Boolean) as string[];
-      await mergeOrphanMetadata(fileIds, orphanedAt);
+      if (selErr) {
+        console.error('[Disconnect] Failed to select dataset rows for orphaning:', selErr.message);
+      } else {
+        const toOrphan = (candidateRows || []).filter(r => r.status !== 'orphaned');
+        if (toOrphan.length > 0) {
+          const ids = toOrphan.map(r => r.id);
+          const { error: updErr } = await supabaseAdmin
+            .from('datasets')
+            .update({
+              status: 'orphaned',
+              sync_schedule: null,
+              updated_at: orphanedAt,
+            })
+            .in('id', ids);
+          if (updErr) {
+            console.error('[Disconnect] Failed to update dataset rows:', updErr.message);
+          } else {
+            orphanedDatasets = toOrphan.length;
+            const fileIds = toOrphan.map(r => r.file_id).filter(Boolean) as string[];
+            await mergeOrphanMetadata(fileIds, orphanedAt);
+          }
+        }
+      }
+    } catch (err: any) {
+      console.error('[Disconnect] Exception while orphaning datasets:', err.message);
     }
-  } catch (err: any) {
-    console.error('[Disconnect] Exception while orphaning datasets:', err.message);
   }
 
   // ── 2. Orphan `project_files` of type='sync' whose credential is gone ──
