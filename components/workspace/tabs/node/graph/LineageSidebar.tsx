@@ -11,6 +11,7 @@ import styles from './graph.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { SERVICE_ICON_MAP } from '@/lib/nodes/service-utils';
+import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
 // ─────────────────────────────────────────────────────────────────
 // TYPES
@@ -33,6 +34,8 @@ interface DatasetRecord {
   column_count: number | null;
   created_at: string | null;
   credential_id: string | null;
+  /** Set to 'orphaned' by the disconnect pipeline when the source is removed. */
+  status?: string | null;
 }
 
 interface ObjectTypeRecord {
@@ -747,7 +750,10 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
                   {renderIconByName('th', 16, DS_COLOR)}
                 </div>
                 <div className={styles.lineageItemInfo}>
-                  <div className={styles.lineageItemName}>{ds.display_name || ds.name}</div>
+                  <div className={styles.lineageItemName} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {ds.display_name || ds.name}
+                    <OrphanIndicator orphaned={ds.status === 'orphaned'} size={11} />
+                  </div>
                   <div className={styles.lineageItemMeta}>
                     {ds.service !== 'manual' ? ds.service : 'Uploaded'}
                     {ds.row_count != null && ` · ${ds.row_count.toLocaleString()} rows`}

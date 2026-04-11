@@ -114,6 +114,14 @@ export default function IntegracionesClient({
   // invalidate counts (returning from source-detail, after disconnect).
   const [syncCounts, setSyncCounts] = useState<Record<string, number>>({});
 
+  // ── Trashed source credentials ──
+  // The set of credential ids whose `source` project_files row is currently
+  // in trash. Used by the SourcesList "trashed" badge. A source can be in
+  // this set while still appearing as connected (the credential is alive,
+  // only the filesystem entry was moved to trash). Refetched alongside
+  // statusData / syncCounts on every event that could touch project_files.
+  const [trashedCredentialIds, setTrashedCredentialIds] = useState<Set<string>>(new Set());
+
   const refetchSyncCounts = useCallback(async () => {
     if (!userId) return;
     try {
@@ -127,7 +135,34 @@ export default function IntegracionesClient({
     }
   }, [userId]);
 
+  const refetchTrashedSourceCredentials = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const resp = await fetch(`/api/projects?scope=trashed_source_credentials&userId=${userId}`);
+      if (resp.ok) {
+        const data = await resp.json();
+        setTrashedCredentialIds(new Set(data.credentialIds || []));
+      }
+    } catch (err) {
+      console.warn('[Integraciones] failed to fetch trashed source credentials:', err);
+    }
+  }, [userId]);
+
   useEffect(() => { refetchSyncCounts(); }, [refetchSyncCounts]);
+  useEffect(() => { refetchTrashedSourceCredentials(); }, [refetchTrashedSourceCredentials]);
+
+  // Cross-component refresh: ProjectDetailView dispatches these events
+  // when it trashes / restores / permanently deletes a source file. We
+  // listen so SourcesList stays in sync without coupling the two trees.
+  useEffect(() => {
+    const onSourceFilesChanged = () => {
+      refetchTrashedSourceCredentials();
+      refetchSyncCounts();
+      statusData.refetch();
+    };
+    window.addEventListener('storely:source-files-changed', onSourceFilesChanged);
+    return () => window.removeEventListener('storely:source-files-changed', onSourceFilesChanged);
+  }, [refetchTrashedSourceCredentials, refetchSyncCounts, statusData]);
 
   // ============================================================================
   // CONNECTED SOURCES
@@ -166,11 +201,12 @@ export default function IntegracionesClient({
           connectionType: connectionTypeMap[integration.type] || 'Worker',
           credentialId: credId,
           isFavorite: false,
+          trashed: credId ? trashedCredentialIds.has(credId) : false,
         });
       }
     });
     return sources;
-  }, [statusMap, syncCounts]);
+  }, [statusMap, syncCounts, trashedCredentialIds]);
 
   // ============================================================================
   // OAUTH CALLBACK
@@ -301,18 +337,88 @@ export default function IntegracionesClient({
     setActiveView('source-detail');
   }, [activeView]);
 
+  // Move a source to trash. Two-step deletion model:
+  //   Step 1 (this handler): soft-trash the `source` project_files row.
+  //                          Reversible, no destructive side-effects.
+  //                          The credential keeps working, syncs keep
+  //                          running, datasets stay live.
+  //   Step 2 (handleDisconnect via Project & Files trash): permanent delete
+  //                          → orphans datasets/syncs, deletes credential,
+  //                          deletes the source row from trash.
+  //
+  // We locate the source file via the `source_by_credential` API scope
+  // (which we already use elsewhere) and then issue a soft-DELETE on the
+  // returned id. Throws on failure so the modal can render an inline error.
+  const handleMoveSourceToTrash = useCallback(async (source: ConnectedSource) => {
+    if (!userId) throw new Error('You must be signed in to remove a source');
+    if (!source.credentialId) throw new Error('Source has no credential id — cannot locate its file');
+
+    // 1. Locate the source file in project_files
+    const findResp = await fetch(
+      `/api/projects?scope=source_by_credential&userId=${userId}&credentialId=${source.credentialId}`
+    );
+    if (!findResp.ok) throw new Error('Failed to locate the source in Project & Files');
+    const { source: sourceFile } = await findResp.json();
+    if (!sourceFile?.id) {
+      throw new Error('Source is not registered in Project & Files yet');
+    }
+
+    // 2. Soft-trash it (no `permanent=true` flag)
+    const delResp = await fetch(
+      `/api/projects?userId=${userId}&id=${sourceFile.id}&type=file`,
+      { method: 'DELETE' }
+    );
+    if (!delResp.ok) {
+      const data = await delResp.json().catch(() => ({}));
+      throw new Error(data.error || 'Failed to move source to trash');
+    }
+
+    toast.success(`${source.name} moved to trash`, {
+      description: 'You can restore it from Project & Files trash.',
+    });
+    // The credential is still alive — we deliberately do NOT refetch
+    // statusData or sync counts. We DO refetch the trashed-source set
+    // so the row immediately renders the "trashed" badge, and broadcast
+    // the same event the trash flow uses so any other listener (e.g. an
+    // open Project & Files tab) also picks it up.
+    refetchTrashedSourceCredentials();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('storely:source-files-changed'));
+    }
+  }, [userId, refetchTrashedSourceCredentials]);
+
+  // Permanently disconnect a source. Throws on failure so the caller (the
+  // confirmation modal) can keep itself open and offer a retry. On success
+  // it shows an honest toast that reflects the orphan paradigm — datasets
+  // and syncs are preserved (not deleted) and merely become read-only.
+  // This is invoked from the Project & Files trash → "Delete" button on
+  // a source file, NOT from SourcesList directly.
   const handleDisconnect = useCallback(async (source: ConnectedSource) => {
-    if (!userId) return;
-    try {
-      const response = await fetch(`/api/integrations/${source.integrationId}/disconnect`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId }),
-      });
-      if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || 'Error al desconectar'); }
-      toast.success(`${source.name} — Desconectado`, { description: 'Los datos sincronizados serán eliminados.' });
-      statusData.refetch();
-      refetchSyncCounts();
-    } catch (error: any) { toast.error('Error', { description: error.message }); }
+    if (!userId) throw new Error('You must be signed in to remove a source');
+    const response = await fetch(`/api/integrations/${source.integrationId}/disconnect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || 'Failed to remove source');
+    }
+    const data: {
+      datasetsOrphaned?: number;
+      syncsOrphaned?: number;
+    } = await response.json().catch(() => ({}));
+
+    const ds = data.datasetsOrphaned ?? 0;
+    const sy = data.syncsOrphaned ?? 0;
+    const orphanedSummary =
+      ds === 0 && sy === 0
+        ? 'No dependent datasets or syncs.'
+        : `${ds} dataset${ds === 1 ? '' : 's'} and ${sy} sync${sy === 1 ? '' : 's'} are now orphaned (read-only).`;
+
+    toast.success(`${source.name} removed`, { description: orphanedSummary });
+    statusData.refetch();
+    refetchSyncCounts();
   }, [userId, statusData, refetchSyncCounts]);
 
   const handleNavBack = useCallback(() => {
@@ -418,7 +524,7 @@ export default function IntegracionesClient({
       {/* ── CONTENT ── */}
       <div className={styles.contentArea}>
         {activeView === 'overview' && <ConnectionOverview recentSources={connectedSources} onNewSource={handleNewSource} onSelectSource={handleSelectExistingSource} />}
-        {activeView === 'sources' && <SourcesList sources={connectedSources} onNewSource={handleNewSource} onSelectSource={handleSelectExistingSource} onEditSource={handleEditSource} onDisconnect={handleDisconnect} />}
+        {activeView === 'sources' && <SourcesList sources={connectedSources} onNewSource={handleNewSource} onSelectSource={handleSelectExistingSource} onEditSource={handleEditSource} onMoveToTrash={handleMoveSourceToTrash} onDisconnect={handleDisconnect} />}
         {activeView === 'new-source' && <NewSourceSelector onBack={handleBackFromSelector} onSelectSource={handleSelectSourceType} hideHeader />}
         {activeView === 'setup-source' && selectedIntegration && (
           <SourceSetupWizard integration={selectedIntegration} onBack={handleBackFromSetup} onComplete={handleSetupComplete} userId={userId} oauthConnected={oauthConnected} resumeStep={resumeWizardStep} hideHeader />

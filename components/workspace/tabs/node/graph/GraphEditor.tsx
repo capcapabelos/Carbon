@@ -682,6 +682,17 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
     );
   }
 
+  // ── Orphan flag for sync/dataset artifacts ──
+  // Set by /api/integrations/[service]/disconnect → orphanSourceArtifacts.
+  // For datasets the source of truth is `datasets.status === 'orphaned'`,
+  // for syncs it's `project_files.metadata.orphaned === true`. Both are
+  // hydrated above into the artifact's metadata so we can read them in
+  // a single check here.
+  const isOrphaned =
+    (node.type === 'dataset' && node.metadata?.status === 'orphaned') ||
+    (node.type === 'sync' && node.metadata?.orphaned === true);
+  const ORPHAN_ORANGE_HEX = '#C87619';
+
   // ── Single-band card for other artifact types (credential, dataset, etc.) ──
   return (
     <g style={{ transform: `translate(${x}px, ${y}px)`, opacity: groupOpacity }}
@@ -727,6 +738,20 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
           <text x={textX + 22} y={13} fontSize={9} fill={subtitleColor} fontFamily="inherit" fontWeight={500}>
             {subtitle}
           </text>
+        )}
+        {/* Orphan indicator — small BP warning-sign in the top-right of the
+            card, only on dataset/sync artifacts that lost their source.
+            Pure SVG (no <foreignObject>) so it scales with the canvas zoom
+            and exports cleanly. */}
+        {isOrphaned && (
+          <g transform={`translate(${W / 2 - 18}, ${-H / 2 + 4})`}>
+            <title>Orphaned — source has been removed. This artifact is read-only.</title>
+            <svg width={12} height={12} viewBox="0 0 16 16" fill={ORPHAN_ORANGE_HEX}>
+              {(BP['warning-sign'] || []).map((d: string, i: number) => (
+                <path key={i} d={d} fillRule="evenodd" />
+              ))}
+            </svg>
+          </g>
         )}
       </g>
 
@@ -1597,7 +1622,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         if (byType.has('dataset')) {
           fetches.push(fetch(`/api/datasets?userId=${encodeURIComponent(userId)}&limit=500`).then(r => r.ok ? r.json() : { datasets: [] }).then(j => {
             const ids = new Set(byType.get('dataset'));
-            for (const ds of (j.datasets || [])) { if (ids?.has(ds.id)) detailMap.set(ds.id, { name: ds.display_name || ds.name, metadata: { service: ds.service, rowCount: ds.row_count, columnCount: ds.column_count, credential_id: ds.credential_id, _sourceItemId: ds.id } }); }
+            for (const ds of (j.datasets || [])) { if (ids?.has(ds.id)) detailMap.set(ds.id, { name: ds.display_name || ds.name, metadata: { service: ds.service, rowCount: ds.row_count, columnCount: ds.column_count, credential_id: ds.credential_id, status: ds.status, _sourceItemId: ds.id } }); }
           }).catch(() => {}));
         }
         if (byType.has('credential')) {
@@ -1643,6 +1668,9 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
                     outputFolder: f.metadata?.outputFolder,
                     lastFullSync: f.metadata?.lastFullSync,
                     lastSyncStats: f.metadata?.lastSyncStats,
+                    // Surface the orphan flag from project_files.metadata so the
+                    // artifact card can render the orange warning indicator.
+                    orphaned: f.metadata?.orphaned === true,
                   } : {}),
                 },
               });

@@ -42,6 +42,7 @@ import styles from '../dashboards.module.css';
 import { DataSourcePanel, type AttachedSource, type SourceField } from '../data';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import OrphanIndicator from '@/components/sources/OrphanIndicator';
 // GraphPreview removed — graph sources now project to tabular via Cypher in the editor
 import DatasetEditorPanel from './DatasetEditorPanel';
 import WidgetConfigPanel from './WidgetConfigPanel';
@@ -217,6 +218,10 @@ function SidebarGroup({ groupKey, label, sources, previewSourceId, userId, onSel
         >
           <SourceCategoryIcon type={src.type} size={14} meta={src.meta} />
           <span className={styles.dataSidebarItemName}>{src.displayName}</span>
+          <OrphanIndicator
+            orphaned={src.type === 'dataset' && src.meta?.status === 'orphaned'}
+            size={11}
+          />
           <button className={styles.dataSidebarItemMenu} onClick={e => { e.stopPropagation(); onDetach(src.id); }} title="Remove">
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><circle cx="6" cy="3" r="0.8" fill="currentColor" /><circle cx="6" cy="6" r="0.8" fill="currentColor" /><circle cx="6" cy="9" r="0.8" fill="currentColor" /></svg>
           </button>

@@ -207,7 +207,47 @@ export async function GET(request: NextRequest) {
         supabaseAdmin.from('link_types').select('*, source_type:object_types!link_types_source_type_id_fkey(id, name, color, icon), target_type:object_types!link_types_target_type_id_fkey(id, name, color, icon)').or(`source_type_id.eq.${objectTypeId},target_type_id.eq.${objectTypeId}`).eq('user_id', userId),
         supabaseAdmin.from('object_type_datasets').select('*').eq('object_type_id', objectTypeId).order('priority', { ascending: true }),
       ]);
-      return NextResponse.json({ objectType, properties: propsRes.data || [], actions: actionsRes.data || [], links: linksRes.data || [], datasets: datasetsRes.data || [] });
+
+      // Enrich linked datasets with their orphan status. The join table
+      // (object_type_datasets) doesn't carry the dataset's lifecycle state,
+      // so we follow up with a single .in() lookup against `datasets`.
+      // We also resolve the status of the object type's *primary* source
+      // dataset (object_types.dataset_id) in the same lookup so the
+      // ObjectTypeOverview can render an orphan indicator next to the
+      // single-dataset display row. Both targets share one query.
+      const linkedDatasets = datasetsRes.data || [];
+      const datasetIdSet = new Set<string>();
+      for (const d of linkedDatasets) {
+        if (d.dataset_id) datasetIdSet.add(d.dataset_id);
+      }
+      if ((objectType as any).dataset_id) {
+        datasetIdSet.add((objectType as any).dataset_id);
+      }
+
+      let datasetsEnriched = linkedDatasets;
+      let objectTypeEnriched: any = objectType;
+
+      if (datasetIdSet.size > 0) {
+        const { data: statusRows } = await supabaseAdmin
+          .from('datasets')
+          .select('id, status')
+          .in('id', Array.from(datasetIdSet));
+        const statusMap = new Map<string, string | null>(
+          (statusRows || []).map((r: any) => [r.id, r.status])
+        );
+        datasetsEnriched = linkedDatasets.map((d: any) => ({
+          ...d,
+          dataset_status: statusMap.get(d.dataset_id) ?? null,
+        }));
+        if ((objectType as any).dataset_id) {
+          objectTypeEnriched = {
+            ...objectType,
+            source_dataset_status: statusMap.get((objectType as any).dataset_id) ?? null,
+          };
+        }
+      }
+
+      return NextResponse.json({ objectType: objectTypeEnriched, properties: propsRes.data || [], actions: actionsRes.data || [], links: linksRes.data || [], datasets: datasetsEnriched });
     }
 
     if (resource === 'link_types' && projectId) {

@@ -744,6 +744,7 @@ export default function ExploreSource({
           isSyncing={isSyncing}
           existingDatasets={existingDatasets}
           userId={userId}
+          service={serviceId}
         />
       </div>
     </div>

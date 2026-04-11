@@ -35,6 +35,8 @@ import NewDropdown from './NewDropdown';
 import FileContextMenu from './FileContextMenu';
 import type { ContextAction, ContextMenuFile } from './FileContextMenu';
 import type { NewItemAction } from './NewDropdown';
+import RemoveSourceConfirmModal from '@/components/sources/RemoveSourceConfirmModal';
+import SharedOrphanIndicator from '@/components/sources/OrphanIndicator';
 
 // ============================================================================
 // TYPES
@@ -151,6 +153,23 @@ function FileTypeIcon({ type, metadata, darkMode }: { type: string; metadata?: R
   return <>{renderIconByName(cfg.bp, 18, cfg.color)}</>;
 }
 
+/**
+ * File-shape adapter around the shared OrphanIndicator. Only datasets
+ * and syncs can be orphaned (sources get hard-deleted from project_files
+ * by the disconnect pipeline; nothing else has a source dependency).
+ * The orphan flag is written to `metadata.orphaned` by the disconnect
+ * route — see app/api/integrations/[service]/disconnect/route.ts.
+ */
+function OrphanIndicator({ file }: { file: { type: string; metadata?: Record<string, any> | null } }) {
+  if (file.type !== 'dataset' && file.type !== 'sync') return null;
+  return (
+    <SharedOrphanIndicator
+      orphaned={!!file.metadata?.orphaned}
+      style={{ marginLeft: 6 }}
+    />
+  );
+}
+
 function SidebarIcon({ type }: { type: string }) {
   const cls = styles.pdSidebarIcon;
   switch (type) {
@@ -222,6 +241,13 @@ export default function ProjectDetailView({
 
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: ContextMenuFile } | null>(null);
+
+  // Destructive source delete (from trash → "Delete" on a source file).
+  // When set, RemoveSourceConfirmModal opens with type-to-confirm gating.
+  // On confirm we call /api/integrations/[service]/disconnect which runs
+  // the full pipeline (orphan datasets/syncs, delete credential, delete
+  // the source row from project_files).
+  const [sourceDeleteTarget, setSourceDeleteTarget] = useState<ProjectFile | null>(null);
 
   const [parsingFileId, setParsingFileId] = useState<string | null>(null);
 
@@ -793,14 +819,30 @@ export default function ProjectDetailView({
       fetchSection('trashed');
       fetchFiles(currentParentId);
       toast.success('Restored');
+      // Notify other tabs (SourcesList "trashed" badge) that a source
+      // file may have changed state. Cheap to dispatch unconditionally —
+      // listeners only refetch when they need to.
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('storely:source-files-changed'));
+      }
     } catch { toast.error('Failed to restore'); }
   }, [userId, fetchSection, fetchFiles, currentParentId]);
 
   // ── Permanent delete ──
-  const handlePermanentDelete = useCallback(async (fileId: string) => {
+  // Source files take a special path: rather than a single project_files
+  // DELETE, they trigger the full disconnect pipeline (orphan datasets,
+  // orphan syncs, delete credential, delete the source file). That flow
+  // is gated by the destructive type-to-confirm modal — we open it here
+  // instead of issuing the delete inline. Non-source files keep the
+  // simple confirm-and-delete path.
+  const handlePermanentDelete = useCallback(async (file: ProjectFile) => {
+    if (file.type === 'source') {
+      setSourceDeleteTarget(file);
+      return;
+    }
     if (!confirm('Permanently delete? This cannot be undone.')) return;
     try {
-      await fetch(`/api/projects?userId=${userId}&id=${fileId}&type=file&permanent=true`, { method: 'DELETE' });
+      await fetch(`/api/projects?userId=${userId}&id=${file.id}&type=file&permanent=true`, { method: 'DELETE' });
       fetchSection('trashed');
       toast.success('Permanently deleted');
     } catch { toast.error('Failed'); }
@@ -1105,6 +1147,7 @@ export default function ProjectDetailView({
                           <td>
                             <div className={styles.pdFileName}>
                               <FileTypeIcon type={file.type} metadata={file.metadata} darkMode={darkMode} />
+                              <OrphanIndicator file={file} />
                               {renamingFileId === file.id ? (
                                 <input
                                   ref={renameInputRef}
@@ -1164,7 +1207,7 @@ export default function ProjectDetailView({
                     <thead><tr><th>Name</th><th>Last updated</th><th>Type</th></tr></thead>
                     <tbody>
                       {sectionFiles.map(f => (
-                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} darkMode={darkMode} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td>{f.type}</td></tr>
+                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} darkMode={darkMode} /><OrphanIndicator file={f} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td>{f.type}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -1213,7 +1256,7 @@ export default function ProjectDetailView({
                     <thead><tr><th>Name</th><th>Last updated</th><th>Source</th></tr></thead>
                     <tbody>
                       {sectionFiles.map(f => (
-                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} darkMode={darkMode} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td style={{ color: 'var(--ws-text-tertiary)' }}>{f.source_id || '—'}</td></tr>
+                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} darkMode={darkMode} /><OrphanIndicator file={f} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td style={{ color: 'var(--ws-text-tertiary)' }}>{f.source_id || '—'}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -1268,13 +1311,13 @@ export default function ProjectDetailView({
                     <tbody>
                       {sectionFiles.map(f => (
                         <tr key={f.id}>
-                          <td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} darkMode={darkMode} />{f.name}</div></td>
+                          <td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} darkMode={darkMode} /><OrphanIndicator file={f} />{f.name}</div></td>
                           <td>{f.type}</td>
                           <td>{f.trashed_at ? formatDateShort(f.trashed_at) : '—'}</td>
                           <td onClick={e => e.stopPropagation()}>
                             <div style={{ display: 'flex', gap: 8 }}>
                               <button onClick={() => handleRestore(f.id)} style={{ padding: '3px 10px', border: '1px solid var(--ws-border)', borderRadius: 3, background: 'var(--ws-bg-elevated)', color: '#2d72d2', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}>Restore</button>
-                              <button onClick={() => handlePermanentDelete(f.id)} style={{ padding: '3px 10px', border: '1px solid var(--ws-border)', borderRadius: 3, background: 'var(--ws-bg-elevated)', color: '#cd4246', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}>Delete</button>
+                              <button onClick={() => handlePermanentDelete(f)} style={{ padding: '3px 10px', border: '1px solid var(--ws-border)', borderRadius: 3, background: 'var(--ws-bg-elevated)', color: '#cd4246', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}>Delete</button>
                             </div>
                           </td>
                         </tr>
@@ -1341,6 +1384,59 @@ export default function ProjectDetailView({
           onClose={() => setContextMenu(null)}
         />
       )}
+
+      {/* ── Destructive source-delete modal ──
+          Triggered when the user clicks "Delete" on a source file in
+          the trash section. Type-to-confirm gates the action; on
+          confirm we hit /api/integrations/[service]/disconnect, which
+          runs the orphan pipeline (orphans datasets/syncs, deletes
+          the credential, and DELETEs this source row from project_files).
+          The modal stays open on failure so the user can retry without
+          retyping the confirmation word. */}
+      {sourceDeleteTarget && (() => {
+        const service = (sourceDeleteTarget.metadata?.service as string) || '';
+        const integration = service
+          ? IntegrationRegistry.getAll().find(i => i.id === service)
+          : undefined;
+        return (
+          <RemoveSourceConfirmModal
+            sourceName={integration?.name || sourceDeleteTarget.name}
+            confirmationWord={service || sourceDeleteTarget.name}
+            onCancel={() => setSourceDeleteTarget(null)}
+            onConfirm={async () => {
+              if (!service) {
+                throw new Error('Source file is missing its service metadata');
+              }
+              const response = await fetch(`/api/integrations/${service}/disconnect`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ userId }),
+              });
+              if (!response.ok) {
+                const data = await response.json().catch(() => ({}));
+                throw new Error(data.error || 'Failed to permanently delete source');
+              }
+              const data: { datasetsOrphaned?: number; syncsOrphaned?: number } =
+                await response.json().catch(() => ({}));
+              const ds = data.datasetsOrphaned ?? 0;
+              const sy = data.syncsOrphaned ?? 0;
+              const summary = ds === 0 && sy === 0
+                ? 'No dependent datasets or syncs.'
+                : `${ds} dataset${ds === 1 ? '' : 's'} and ${sy} sync${sy === 1 ? '' : 's'} are now orphaned (read-only).`;
+              toast.success(`${integration?.name || service} permanently removed`, { description: summary });
+              fetchSection('trashed');
+              fetchFiles(currentParentId);
+              // Notify SourcesList (and any other listener) so the
+              // disconnected source disappears from the connected list
+              // immediately, without waiting for a manual refresh.
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('storely:source-files-changed'));
+              }
+              setSourceDeleteTarget(null);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

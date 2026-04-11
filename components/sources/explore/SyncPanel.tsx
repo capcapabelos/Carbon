@@ -10,13 +10,22 @@
 
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { SourceResource } from './ExploreSource';
+
+interface OrphanMatch {
+  name: string;
+  datasetId: string;
+  fileId: string | null;
+  oldFolderName: string | null;
+  oldProjectName: string | null;
+}
 
 interface SyncPanelProps {
   selectedResources: SourceResource[];
@@ -28,6 +37,14 @@ interface SyncPanelProps {
   isSyncing: boolean;
   existingDatasets?: Set<string>;
   userId?: string;
+  /**
+   * Canonical service id from the integration registry (e.g. 'postgresql',
+   * 'mysql', 'azure'). Required for the rebirth detection — when set, the
+   * panel queries /api/datasets?scope=orphan_match to find datasets that
+   * were orphaned by a previous source of the same service and would be
+   * REFRESHED in place rather than duplicated by the upcoming sync.
+   */
+  service?: string;
 }
 
 /** Derive human-readable label from selected resources (dataset/page/file) */
@@ -56,8 +73,47 @@ export default function SyncPanel({
   isSyncing,
   existingDatasets,
   userId,
+  service,
 }: SyncPanelProps) {
   const [showFolderPicker, setShowFolderPicker] = useState(false);
+
+  // ── Rebirth preview ──
+  // Map of resource.name → OrphanMatch for tables that match an orphaned
+  // dataset of the SAME service (regardless of credential). When set, the
+  // upcoming sync will refresh those datasets in place instead of creating
+  // duplicates — see lib/workers/polling/dataset-writer.findOrCreateDataset
+  // step 3 (rebirth) for the backend side. We surface this to the user as
+  // a banner above the resource list so they understand the move-and-refresh
+  // behaviour before they hit the sync button.
+  const [orphanMatches, setOrphanMatches] = useState<Map<string, OrphanMatch>>(new Map());
+
+  useEffect(() => {
+    if (!userId || !service || selectedResources.length === 0) {
+      setOrphanMatches(new Map());
+      return;
+    }
+    const names = selectedResources.map(r => r.name).join(',');
+    let cancelled = false;
+    (async () => {
+      try {
+        const resp = await fetch(
+          `/api/datasets?scope=orphan_match&userId=${encodeURIComponent(userId)}` +
+          `&service=${encodeURIComponent(service)}&names=${encodeURIComponent(names)}`,
+        );
+        if (!resp.ok || cancelled) return;
+        const data = await resp.json();
+        const next = new Map<string, OrphanMatch>();
+        for (const m of (data.matches || []) as OrphanMatch[]) {
+          if (m?.name) next.set(m.name, m);
+        }
+        if (!cancelled) setOrphanMatches(next);
+      } catch {
+        // Best-effort preview — silent on failure, the sync still works
+        // because the rebirth logic also runs server-side at ingest time.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [userId, service, selectedResources]);
 
   const count = selectedResources.length;
   const allExist = existingDatasets && count > 0 &&
@@ -66,6 +122,7 @@ export default function SyncPanel({
     ? selectedResources.filter(r => !existingDatasets.has(r.name))
     : selectedResources;
   const newCount = newResources.length;
+  const rebirthCount = selectedResources.filter(r => orphanMatches.has(r.name)).length;
 
   const hasOutputFolder = !!(outputFolderInfo?.projectId || outputFolderInfo?.folderPath || outputFolder);
   const folderDisplay = outputFolderInfo?.folderPath || outputFolder || null;
@@ -182,20 +239,93 @@ export default function SyncPanel({
             </p>
           )}
 
+          {/* ── Rebirth preview banner ──
+              Lists the orphaned datasets that will be REFRESHED in place
+              by this sync (instead of duplicated). Only shown when the
+              orphan_match query returned at least one hit. The matched
+              names are also tagged inline in the resource list below. */}
+          {rebirthCount > 0 && (
+            <div
+              style={{
+                marginTop: 10,
+                padding: '10px 12px',
+                background: 'rgba(200, 118, 25, 0.08)',
+                border: '1px solid rgba(200, 118, 25, 0.28)',
+                borderRadius: 5,
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 9,
+              }}
+              role="status"
+              aria-live="polite"
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0, marginTop: 1 }}>
+                {renderIconByName('warning-sign', 14, '#C87619')}
+              </span>
+              <div style={{ fontSize: 11.5, lineHeight: 1.5, color: 'var(--ws-text-secondary)' }}>
+                <strong style={{ color: 'var(--ws-text)' }}>
+                  {rebirthCount} dataset{rebirthCount === 1 ? '' : 's'} will be refreshed in place
+                </strong>
+                {' '}— previously orphaned by a removed source. Their existing
+                rows are preserved and the file will be moved from its old
+                location to <strong style={{ color: 'var(--ws-text)', wordBreak: 'break-all' }}>
+                  {folderDisplay || 'this source folder'}
+                </strong>.
+                <div style={{ marginTop: 5, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {selectedResources
+                    .map(r => orphanMatches.get(r.name))
+                    .filter((m): m is OrphanMatch => !!m)
+                    .map(m => (
+                      <span
+                        key={m.datasetId}
+                        title={
+                          m.oldFolderName
+                            ? `Currently in ${m.oldFolderName}${m.oldProjectName ? ` (${m.oldProjectName})` : ''}`
+                            : 'Currently orphaned'
+                        }
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          padding: '1px 7px',
+                          borderRadius: 3,
+                          background: 'rgba(200, 118, 25, 0.15)',
+                          color: '#8a4f10',
+                          fontFamily: "'SF Mono','Menlo','Consolas',monospace",
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {m.name}
+                      </span>
+                    ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className={styles.expSyncDivider} />
 
           {/* ── Resource list ── */}
           <div className={styles.expSyncList}>
             {selectedResources.map(resource => {
               const isExisting = existingDatasets?.has(resource.name);
+              const willRebirth = orphanMatches.has(resource.name);
               return (
                 <div key={resource.id} className={styles.expSyncItem}>
                   <div className={styles.expSyncItemIcon}>
                     {renderDatasetIcon(14)}
                   </div>
                   <div className={styles.expSyncItemInfo}>
-                    <span className={styles.expSyncItemName}>
+                    <span className={styles.expSyncItemName} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                       &quot;{resource.path.includes('.') ? resource.path.split('.')[0] : 'public'}&quot;.&quot;{resource.name}&quot;
+                      {willRebirth && (
+                        <span
+                          title="This table matches an orphaned dataset and will be refreshed in place."
+                          style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}
+                        >
+                          {renderIconByName('warning-sign', 11, '#C87619')}
+                        </span>
+                      )}
                     </span>
                     {isExisting && (
                       <span style={{
@@ -207,7 +337,15 @@ export default function SyncPanel({
                         Each dataset only needs to be synced into Foundry once.
                       </span>
                     )}
-                    {!isExisting && resource.path && (
+                    {!isExisting && willRebirth && (
+                      <span style={{
+                        display: 'block', fontSize: 11, color: '#8a4f10', lineHeight: 1.4,
+                        marginTop: 4,
+                      }}>
+                        Orphaned dataset — will be refreshed and moved to the new folder.
+                      </span>
+                    )}
+                    {!isExisting && !willRebirth && resource.path && (
                       <span className={styles.expSyncItemPath}>{resource.path}</span>
                     )}
                   </div>

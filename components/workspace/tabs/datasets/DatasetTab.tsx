@@ -32,6 +32,7 @@ import RowContextMenu from './RowContextMenu';
 import RowEditPanel from './RowEditPanel';
 import DatasetContextMenu from './DatasetContextMenu';
 import DropConfirmDialog from './DropConfirmDialog';
+import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import s from './datasets.module.css';
 
 const MonacoEditor_ = dynamic(() => import('@monaco-editor/react'), { ssr: false });
@@ -181,6 +182,12 @@ function Sidebar({ datasets, selected, search, loading, onSelect, onSearchChange
                   {renderIconByName('refresh', 10, '#d9822b')}
                 </span>
               )}
+              <OrphanIndicator
+                orphaned={ds.status === 'orphaned'}
+                size={11}
+                className={s.syncBadge}
+                title="Orphaned — source has been removed. This dataset is read-only."
+              />
               {ds.status === 'syncing' && <span className={s.liveDot} />}
               <span className={s.itemDots} onClick={e => { e.stopPropagation(); setDsMenu({ x: e.clientX, y: e.clientY, ds }); }}>⋮</span>
             </button>

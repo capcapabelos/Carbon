@@ -22,6 +22,7 @@
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { validateCatalog, compileCatalog } from '@/lib/graphs/persistence';
+import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import {
   BASE_TYPES as CANONICAL_TYPES,
   normalizeDbType,
@@ -192,6 +193,8 @@ interface DatasetRow {
   name: string;
   display_name: string | null;
   schema: ColumnDef[] | null;
+  /** Set to 'orphaned' by the disconnect pipeline when the source is removed. */
+  status?: string | null;
 }
 
 type Tab = 'properties' | 'constraints' | 'indexes';
@@ -824,8 +827,16 @@ export default function GraphBuildSidebar({
                     +
                   </button>
                 </div>
-                <label className={styles.fieldLabel} htmlFor="bs-dataset">
+                <label
+                  className={styles.fieldLabel}
+                  htmlFor="bs-dataset"
+                  style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                >
                   Dataset
+                  <OrphanIndicator
+                    orphaned={selectedDataset?.status === 'orphaned'}
+                    size={12}
+                  />
                 </label>
                 {/* Select + Map properties button row. The wrapper
                     is the anchor for the floating menu — the menu
@@ -854,11 +865,18 @@ export default function GraphBuildSidebar({
                           ? 'No datasets available'
                           : 'Select table'}
                       </option>
-                      {datasets.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.display_name || d.name}
-                        </option>
-                      ))}
+                      {datasets.map((d) => {
+                        // Native <option> can't render icons, so we annotate
+                        // orphaned datasets in the label so the user can still
+                        // see they're read-only at a glance.
+                        const label = d.display_name || d.name;
+                        const isOrphaned = d.status === 'orphaned';
+                        return (
+                          <option key={d.id} value={d.id}>
+                            {isOrphaned ? `${label} (orphaned)` : label}
+                          </option>
+                        );
+                      })}
                     </select>
                     <button
                       type="button"

@@ -8,57 +8,56 @@ const supabaseAdmin = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
 );
 
-// OAuth services → api_connections
-const OAUTH_SERVICES = [
-  'shopify', 'calendar', 'outlook', 'facebook',
-];
-
-// Credential services → user_credentials
-const CREDENTIAL_SERVICES = [
-  'oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb', 'mongodb', 'redis', 'discord',
+// ============================================================================
+// CANONICAL SOURCES (the 8 registered in app/dashboard/integraciones/lib/registry.ts)
+//
+// Every entry here is `type: 'polling'` in the registry and stores its
+// credential in `user_credentials`. There is no OAuth source in the current
+// stack — Outlook/Calendar live behind their own per-service routes
+// (e.g. app/api/integrations/microsoft/disconnect/route.ts) and are NOT
+// handled here. Keep this list in lock-step with the registry: if a new
+// source is added there, add it here too.
+// ============================================================================
+const CANONICAL_SOURCES = [
+  // Databases (polling)
+  'oracle',
+  'mysql',
+  'postgresql',
+  'sqlserver',
+  'dynamodb',
+  // CRM
   'hubspot',
-  'excel', 'azure',
-];
+  // Microsoft Graph / Cloud
+  'excel',
+  'azure',     // ← Azure Cosmos DB (registered as 'azure' in registry.ts)
+] as const;
 
-// Services that persist data_signals (polling workers, inline ingestion, OR cloud API workers)
-const SERVICES_WITH_DATA_SIGNALS = [
-  // Database polling
-  'oracle', 'postgresql', 'mysql', 'supabase', 'sqlserver',
-  // Cloud API services
-  'hubspot',
-  // Microsoft services
-  'excel', 'azure',
-];
+type CanonicalSource = typeof CANONICAL_SOURCES[number];
 
-const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];
+const CANONICAL_SET: ReadonlySet<string> = new Set(CANONICAL_SOURCES);
 
-// Cloud API services use source_table like '{service}_*' and source_id like '{service}:{userId}:*'
-const CLOUD_API_SERVICES = new Set(['hubspot', 'excel', 'azure']);
+const isCanonicalSource = (s: string): s is CanonicalSource => CANONICAL_SET.has(s);
 
 /**
- * Deletes data_signals for a service/user.
+ * Deletes legacy data_signals rows for a service/user.
+ *
+ * Applies uniformly to all 8 canonical sources — every polling adapter (DB
+ * and cloud-API alike) writes signals with `source_id = '{service}:{userId}:*'`,
+ * so a single LIKE filter covers both shapes. (Previously this function had
+ * branched on a CLOUD_API_SERVICES set, but both branches issued the exact
+ * same query — that branching has been removed.)
+ *
+ * NOTE: this is the *legacy* signals table, distinct from the `datasets` /
+ * `dataset_rows` tables consumed by DatasetTab. The orphan paradigm only
+ * touches the latter; this cleanup of legacy signals stays as-is.
  */
-async function cleanupDataSignals(service: string, userId: string): Promise<number> {
-  if (!SERVICES_WITH_DATA_SIGNALS.includes(service)) return 0;
-
+async function cleanupDataSignals(service: CanonicalSource, userId: string): Promise<number> {
   try {
-    let signals: { id: string }[] | null = null;
-
-    if (CLOUD_API_SERVICES.has(service)) {
-      const { data } = await supabaseAdmin
-        .from('data_signals')
-        .select('id')
-        .eq('user_id', userId)
-        .like('source_id', `${service}:${userId}:%`);
-      signals = data;
-    } else {
-      const { data } = await supabaseAdmin
-        .from('data_signals')
-        .select('id')
-        .eq('user_id', userId)
-        .like('source_id', `${service}:${userId}:%`);
-      signals = data;
-    }
+    const { data: signals } = await supabaseAdmin
+      .from('data_signals')
+      .select('id')
+      .eq('user_id', userId)
+      .like('source_id', `${service}:${userId}:%`);
 
     if (!signals || signals.length === 0) return 0;
 
@@ -76,30 +75,165 @@ async function cleanupDataSignals(service: string, userId: string): Promise<numb
 }
 
 /**
- * Cleanup datasets created by DatasetWriter for this service+user
+ * Merges `{ orphaned: true, orphanedAt }` into the metadata JSONB of a list
+ * of `project_files` rows, and disables `metadata.schedule.enabled` if a
+ * schedule is present. Read+merge+write because the supabase JS client does
+ * not expose `jsonb_set` directly — N+1 is acceptable for typical N (one
+ * source rarely has more than ~100 datasets/syncs).
+ *
+ * Idempotent: re-marking an already-orphaned file is a no-op overwrite with
+ * the same shape.
  */
-async function cleanupDatasets(service: string, userId: string): Promise<number> {
-  try {
-    const { data: datasets } = await supabaseAdmin
-      .from('datasets')
-      .delete()
-      .eq('user_id', userId)
-      .eq('service', service)
-      .select('id, file_id');
+async function mergeOrphanMetadata(fileIds: string[], orphanedAt: string): Promise<void> {
+  if (fileIds.length === 0) return;
 
-    if (!datasets || datasets.length === 0) return 0;
+  const { data: rows, error } = await supabaseAdmin
+    .from('project_files')
+    .select('id, metadata')
+    .in('id', fileIds);
 
-    // Also delete project_files entries
-    for (const ds of datasets) {
-      await supabaseAdmin.from('project_files').delete().eq('id', ds.file_id).then(() => {});
+  if (error || !rows) {
+    if (error) console.error('[Disconnect] Failed to load project_files for orphaning:', error.message);
+    return;
+  }
+
+  for (const row of rows) {
+    const meta = (row.metadata && typeof row.metadata === 'object') ? { ...row.metadata } : {};
+    meta.orphaned = true;
+    meta.orphanedAt = orphanedAt;
+
+    // Belt-and-suspenders: also disable any sync schedule. The polling
+    // scheduler's INNER JOIN against user_credentials will already drop
+    // orphaned syncs (see lib/db/worker-pool.ts:getDueSyncFiles), but
+    // killing the flag here keeps the UI honest in EditSyncsTab.
+    if (meta.schedule && typeof meta.schedule === 'object') {
+      meta.schedule = { ...meta.schedule, enabled: false };
     }
 
-    console.log(`[Disconnect] Cleaned up ${datasets.length} datasets for ${service}/${userId}`);
-    return datasets.length;
-  } catch (err: any) {
-    console.error(`[Disconnect] Failed to cleanup datasets for ${service}:`, err.message);
-    return 0;
+    await supabaseAdmin
+      .from('project_files')
+      .update({ metadata: meta })
+      .eq('id', row.id);
   }
+}
+
+/**
+ * Orphans every artifact that depended on a now-deleted credential. The
+ * promise of the paradigm: a removed source leaves its datasets and syncs
+ * intact (just marked as orphaned/read-only). The only filesystem entry
+ * we genuinely DELETE is the `source` project_files row itself — it
+ * represents the connection, which no longer exists.
+ *
+ * Concretely:
+ *   1. UPDATE every `datasets` row for (user_id, service) → set
+ *      status='orphaned' and clear `sync_schedule` (kills auto-refresh in
+ *      DatasetTab, which derives `sync_active` from the schedule).
+ *   2. Merge `metadata.orphaned=true` into each corresponding
+ *      `project_files` row of type='dataset' (so the filesystem UI can
+ *      render an orange warning badge next to the row).
+ *   3. Merge the same flag into every `project_files` row of type='sync'
+ *      whose `source_id` was one of the deleted credentials.
+ *   4. DELETE every `project_files` row of type='source' for those
+ *      credentials — there is nothing to point at anymore.
+ *
+ * Returns counts so the caller can report what changed.
+ */
+async function orphanSourceArtifacts(
+  service: CanonicalSource,
+  userId: string,
+  deletedCredentialIds: string[],
+): Promise<{ datasets: number; syncs: number; sourceFilesRemoved: number }> {
+  const orphanedAt = new Date().toISOString();
+  let orphanedDatasets = 0;
+  let orphanedSyncs = 0;
+  let sourceFilesRemoved = 0;
+
+  // ── 1. Orphan `datasets` rows + collect their file_ids ──
+  // Idempotency: we want to skip rows that are ALREADY orphaned (so a
+  // double-disconnect is a no-op), but we MUST include rows where status
+  // is NULL — datasets are created without a status by DatasetWriter, so
+  // a naive `.neq('status', 'orphaned')` would silently exclude every
+  // row (PostgreSQL: `NULL != 'orphaned'` evaluates to NULL → treated as
+  // FALSE in WHERE). The PostgREST `or()` operator below covers both:
+  // status IS NULL OR status != 'orphaned'.
+  try {
+    const { data: dsRows, error } = await supabaseAdmin
+      .from('datasets')
+      .update({
+        status: 'orphaned',
+        sync_schedule: null,
+        updated_at: orphanedAt,
+      })
+      .eq('user_id', userId)
+      .eq('service', service)
+      .or('status.is.null,status.neq.orphaned')
+      .select('id, file_id');
+
+    if (error) {
+      console.error('[Disconnect] Failed to orphan datasets:', error.message);
+    } else {
+      orphanedDatasets = dsRows?.length ?? 0;
+      const fileIds = (dsRows ?? []).map(r => r.file_id).filter(Boolean) as string[];
+      await mergeOrphanMetadata(fileIds, orphanedAt);
+    }
+  } catch (err: any) {
+    console.error('[Disconnect] Exception while orphaning datasets:', err.message);
+  }
+
+  // ── 2. Orphan `project_files` of type='sync' whose credential is gone ──
+  if (deletedCredentialIds.length > 0) {
+    try {
+      const { data: syncRows, error } = await supabaseAdmin
+        .from('project_files')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('type', 'sync')
+        .eq('trash_status', 'active')
+        .in('source_id', deletedCredentialIds);
+
+      if (error) {
+        console.error('[Disconnect] Failed to query sync project_files:', error.message);
+      } else {
+        const syncFileIds = (syncRows ?? []).map(r => r.id);
+        await mergeOrphanMetadata(syncFileIds, orphanedAt);
+        orphanedSyncs = syncFileIds.length;
+      }
+    } catch (err: any) {
+      console.error('[Disconnect] Exception while orphaning sync files:', err.message);
+    }
+  }
+
+  // ── 3. Hard-DELETE the `source` filesystem entry ──
+  // The source row in project_files represents the live connection. With
+  // the credential gone, there is nothing meaningful left to point at, so
+  // we remove the row entirely (datasets and syncs that came from it are
+  // siblings in the same folder, not children — nothing cascades).
+  if (deletedCredentialIds.length > 0) {
+    try {
+      const { data: removed, error } = await supabaseAdmin
+        .from('project_files')
+        .delete()
+        .eq('user_id', userId)
+        .eq('type', 'source')
+        .in('source_id', deletedCredentialIds)
+        .select('id');
+
+      if (error) {
+        console.error('[Disconnect] Failed to delete source project_files:', error.message);
+      } else {
+        sourceFilesRemoved = removed?.length ?? 0;
+      }
+    } catch (err: any) {
+      console.error('[Disconnect] Exception while deleting source files:', err.message);
+    }
+  }
+
+  console.log(
+    `[Disconnect] Orphaned ${orphanedDatasets} datasets + ${orphanedSyncs} syncs, ` +
+    `removed ${sourceFilesRemoved} source files for ${service}/${userId} ` +
+    `(credentials removed: ${deletedCredentialIds.length})`
+  );
+  return { datasets: orphanedDatasets, syncs: orphanedSyncs, sourceFilesRemoved };
 }
 
 export async function DELETE(
@@ -110,9 +244,9 @@ export async function DELETE(
     const { service: rawService } = await context.params;
     const service = rawService.toLowerCase();
 
-    if (!ALL_SERVICES.includes(service)) {
+    if (!isCanonicalSource(service)) {
       return NextResponse.json(
-        { success: false, error: `Service "${service}" not recognized` },
+        { success: false, error: `Service "${service}" is not one of the ${CANONICAL_SOURCES.length} canonical sources` },
         { status: 400 }
       );
     }
@@ -132,12 +266,31 @@ export async function DELETE(
       );
     }
 
-    const isOAuth = OAUTH_SERVICES.includes(service);
-    const tableName = isOAuth ? 'api_connections' : 'user_credentials';
+    // All 8 canonical sources store their credential in `user_credentials`.
+    // (None of them are OAuth — Outlook/Calendar use their own per-service routes.)
+    //
+    // We capture the credential ids BEFORE deleting them — we need them to
+    // locate the `project_files` of type='sync' that referenced them, since
+    // those rows store `source_id = credentialId` and we want to mark them
+    // as orphaned (not delete them) once the credential is gone.
+    const { data: credRows, error: selectError } = await supabaseAdmin
+      .from('user_credentials')
+      .select('id')
+      .eq('user_id', userId)
+      .eq('service_type', service);
 
-    // 1. Delete credential/connection
+    if (selectError) {
+      console.error(`[Disconnect] Error reading ${service} credentials:`, selectError);
+      return NextResponse.json(
+        { success: false, error: 'Failed to disconnect' },
+        { status: 500 }
+      );
+    }
+
+    const credentialIds = (credRows ?? []).map(r => r.id as string);
+
     const { error: deleteError } = await supabaseAdmin
-      .from(tableName)
+      .from('user_credentials')
       .delete()
       .eq('user_id', userId)
       .eq('service_type', service);
@@ -150,19 +303,28 @@ export async function DELETE(
       );
     }
 
-    // 3. Cleanup data_signals (legacy)
+    // Cleanup legacy data_signals (uniform across all 8 sources).
     const deletedSignals = await cleanupDataSignals(service, userId);
 
-    // 4. Cleanup datasets (v6.0+)
-    const deletedDatasets = await cleanupDatasets(service, userId);
+    // Orphan datasets + sync files instead of deleting them. The data
+    // (`dataset_rows`) stays untouched and remains readable from DatasetTab;
+    // both filesystem entries get `metadata.orphaned=true` so the UI can
+    // surface a banner and disable destructive sync controls.
+    const orphaned = await orphanSourceArtifacts(service, userId, credentialIds);
 
-    console.log(`[Disconnect] ✅ ${service} disconnected for ${userId} (${deletedSignals} signals, ${deletedDatasets} datasets cleaned)`);
+    console.log(
+      `[Disconnect] ✅ ${service} disconnected for ${userId} ` +
+      `(${deletedSignals} signals removed, ${orphaned.datasets} datasets orphaned, ` +
+      `${orphaned.syncs} syncs orphaned, ${orphaned.sourceFilesRemoved} source files removed)`
+    );
 
     return NextResponse.json({
       success: true,
       message: `${service} disconnected successfully`,
-      cleanedUp: deletedSignals,
-      datasetsRemoved: deletedDatasets,
+      signalsRemoved: deletedSignals,
+      datasetsOrphaned: orphaned.datasets,
+      syncsOrphaned: orphaned.syncs,
+      sourceFilesRemoved: orphaned.sourceFilesRemoved,
     });
 
   } catch (error: any) {

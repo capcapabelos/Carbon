@@ -162,6 +162,30 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ source: data || null });
   }
 
+  // ── Scope: trashed_source_credentials — list credential ids whose
+  //                                           source file is in trash ──
+  // Used by IntegracionesClient/SourcesList to show a "trashed" badge
+  // next to sources whose filesystem entry has been soft-deleted but
+  // whose credential is still alive. Returns { credentialIds: string[] }.
+  if (scope === 'trashed_source_credentials') {
+    const { data, error } = await supabaseAdmin
+      .from('project_files')
+      .select('source_id')
+      .eq('user_id', userId)
+      .eq('type', 'source')
+      .eq('trash_status', 'trashed')
+      .not('source_id', 'is', null);
+
+    if (error) {
+      console.error('[Projects API] trashed_source_credentials error:', error);
+      return NextResponse.json({ credentialIds: [] });
+    }
+    const credentialIds = Array.from(
+      new Set((data ?? []).map(r => r.source_id).filter(Boolean) as string[])
+    );
+    return NextResponse.json({ credentialIds });
+  }
+
   // ── Scope: sync_counts — count of `sync` files grouped by credential ──
   // Used by IntegracionesClient/SourcesList to show "X syncs" per source
   // without having to issue one request per credential. Single round trip.

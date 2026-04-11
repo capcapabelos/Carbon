@@ -8,6 +8,7 @@ import DatasetPreview from './DatasetPreview';
 import FileBrowserModal, { type BrowsedItem } from '../FileBrowserModal';
 import MapPrimaryKeyModal from './MapPrimaryKeyModal';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
 interface Props {
   objectType: ObjectTypeData;
@@ -24,6 +25,13 @@ interface LinkedDataset {
   dataset_name: string | null;
   source_service: string | null;
   priority: number;
+  /**
+   * Lifecycle state of the linked `datasets` row, joined in by /api/model.
+   * 'orphaned' means the original source was permanently disconnected and
+   * the dataset is now read-only — surface a warning indicator next to the
+   * row name so the user knows it can no longer be refreshed.
+   */
+  dataset_status?: string | null;
 }
 
 export default function ObjectTypeDatasources({ objectType, properties, userId, onDatasetLinked }: Props) {
@@ -191,7 +199,10 @@ export default function ObjectTypeDatasources({ objectType, properties, userId, 
                   {renderDatasetIcon(16)}
                 </div>
                 <div className={styles.dsInfo}>
-                  <div className={styles.dsName}>{ds.dataset_name || 'Dataset'}</div>
+                  <div className={styles.dsName} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {ds.dataset_name || 'Dataset'}
+                    <OrphanIndicator orphaned={ds.dataset_status === 'orphaned'} size={12} />
+                  </div>
                   <div className={styles.dsMeta}>
                     {ds.source_service || 'dataset'}
                     {ds.key_column && <> · PK: <span style={{ fontFamily: "'SF Mono','Menlo',monospace", fontSize: 11 }}>{ds.key_column}</span></>}

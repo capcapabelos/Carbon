@@ -10,7 +10,7 @@ import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import { SearchIcon, StarIcon, MoreDotsIcon, SyncIcon, PlusIcon } from './Icons';
 import type { ConnectedSource } from './ConnectionOverview';
 import SourceRowMenu from './SourceRowMenu';
-import RemoveSourceConfirmModal from './RemoveSourceConfirmModal';
+import MoveSourceToTrashModal from './MoveSourceToTrashModal';
 
 // ============================================================================
 // TYPES
@@ -26,6 +26,20 @@ interface SourcesListProps {
    * Overview. Falls back to onSelectSource if not provided.
    */
   onEditSource?: (source: ConnectedSource) => void;
+  /**
+   * Triggered by the row menu "Remove" action. Soft-trashes the source's
+   * filesystem entry — reversible from Project & Files trash. The actual
+   * destructive disconnect happens later, when the user permanently
+   * deletes the source from trash. Async-aware: the modal awaits this
+   * promise and shows an inline error on failure.
+   */
+  onMoveToTrash?: (source: ConnectedSource) => Promise<void>;
+  /**
+   * Permanent disconnect (orphan datasets/syncs, delete credential).
+   * Currently invoked from Project & Files trash, NOT from this list.
+   * Kept here so the prop signature stays compatible with parents that
+   * also wire the destructive flow.
+   */
   onDisconnect?: (source: ConnectedSource) => void;
   onToggleFavorite?: (sourceId: string) => void;
   onConfigureTables?: (source: ConnectedSource) => void;
@@ -41,6 +55,7 @@ export default function SourcesList({
   onNewSource,
   onSelectSource,
   onEditSource,
+  onMoveToTrash,
   onDisconnect,
   onToggleFavorite,
   onConfigureTables,
@@ -184,7 +199,17 @@ export default function SourcesList({
                   <Image src={source.logo} alt={source.name} fill style={{ objectFit: 'contain', transform: source.id === 'azure' ? 'scale(2.2)' : undefined }} />
                 </div>
                 <div className={styles.sourceRowInfo}>
-                  <span className={styles.sourceRowName}>{source.name}</span>
+                  <span className={styles.sourceRowName}>
+                    {source.name}
+                    {source.trashed && (
+                      <span
+                        className={styles.trashedBadge}
+                        title="This source's filesystem entry is in Project & Files trash. Restore it from there to bring it back."
+                      >
+                        Trashed
+                      </span>
+                    )}
+                  </span>
                   <span className={styles.sourceRowType}>{source.type}</span>
                 </div>
               </button>
@@ -259,14 +284,23 @@ export default function SourcesList({
         />
       )}
 
-      {/* Destructive confirm — UI only for now, business logic deferred */}
+      {/* Soft-trash modal — reversible move to project trash. The actual
+          destructive disconnect (orphan datasets/syncs + delete credential)
+          happens later, when the user permanently deletes the source from
+          Project & Files trash. */}
       {removeTarget && (
-        <RemoveSourceConfirmModal
+        <MoveSourceToTrashModal
           sourceName={removeTarget.name}
           onCancel={() => setRemoveTarget(null)}
-          onConfirm={() => {
-            // TODO: business logic — call onDisconnect?.(removeTarget)
-            // and surface success/error feedback. For now we just dismiss.
+          onConfirm={async () => {
+            if (!onMoveToTrash) {
+              setRemoveTarget(null);
+              return;
+            }
+            // onMoveToTrash throws on failure (see IntegracionesClient).
+            // The modal catches the throw, renders an inline error, and
+            // re-arms its submit button. We only close on success.
+            await onMoveToTrash(removeTarget);
             setRemoveTarget(null);
           }}
         />

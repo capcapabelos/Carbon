@@ -25,6 +25,7 @@ import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import styles from './dataSource.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
 // ============================================================================
 // TYPES (exported for DashboardTab)
@@ -174,7 +175,7 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
           displayName: col.display_name || col.name || col.column_name,
           dataType: col.data_type || col.type || 'text', role: inferRole(col.data_type || col.type || 'text'),
         }));
-        return { id: d.id, type: 'dataset', name: d.name, displayName: d.display_name || d.name, meta: { service: d.service, row_count: d.row_count, column_count: d.column_count }, fields };
+        return { id: d.id, type: 'dataset', name: d.name, displayName: d.display_name || d.name, meta: { service: d.service, row_count: d.row_count, column_count: d.column_count, status: d.status }, fields };
       }
       case 'object_type': {
         const ot = item as ObjectTypeRow;
@@ -305,7 +306,10 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
                     <Check checked={sel} disabled={committed} />
                     <SourceIcon type="dataset" size={18} color="#2d72d2" />
                     <div className={styles.itemInfo}>
-                      <span className={styles.itemName}>{d.display_name || d.name}</span>
+                      <span className={styles.itemName}>
+                        {d.display_name || d.name}
+                        <OrphanIndicator orphaned={d.status === 'orphaned'} size={12} style={{ marginLeft: 6 }} />
+                      </span>
                       <span className={styles.itemMeta}>{d.service} · {d.row_count?.toLocaleString() || 0} rows · {d.column_count || 0} cols</span>
                     </div>
                     {committed && <span className={styles.itemBadge}>Added</span>}

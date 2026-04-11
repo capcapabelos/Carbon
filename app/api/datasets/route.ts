@@ -27,6 +27,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
+import { findOrphanCandidates } from '@/lib/datasets/orphan-rebirth';
 
 // ============================================================================
 // CONFIG
@@ -61,6 +62,94 @@ export async function GET(request: NextRequest) {
   const credentialId = sp.get('credentialId');
   const service = sp.get('service');
   const fileId = sp.get('fileId');
+  const scope = sp.get('scope');
+
+  // ── Scope: orphan_match ──
+  // Given a service + a list of table names, returns the orphaned datasets
+  // (status='orphaned') for this user that match by NAME alone — credential
+  // is intentionally NOT part of the key, because the rebirth scenario is
+  // "user reconnected the same source under a fresh credential and is about
+  // to push the same table again". The frontend (SyncPanel) uses this to
+  // preview which selected tables will be REFRESHED in place rather than
+  // duplicated, before the user actually triggers the sync.
+  //
+  // Returns { matches: [{ name, datasetId, fileId, oldFolderName?, oldProjectName? }] }
+  // where oldFolderName / oldProjectName are best-effort hints for the UI.
+  if (scope === 'orphan_match') {
+    if (!service) {
+      return NextResponse.json({ error: 'service required' }, { status: 400 });
+    }
+    const namesParam = sp.get('names') || '';
+    const names = namesParam
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (names.length === 0) {
+      return NextResponse.json({ matches: [] });
+    }
+
+    // Detection lives in lib/datasets/orphan-rebirth.ts so the API preview
+    // and the worker's findOrCreateDataset path agree pixel-perfectly on
+    // what counts as an orphan. The detector accepts both signals
+    // (status='orphaned' OR dead credential reference) and returns the
+    // freshest candidate per name.
+    const orphanMap = await findOrphanCandidates(userId, service, names);
+    const orphans = Array.from(orphanMap.values());
+
+    // Best-effort folder + project label enrichment for the UI message.
+    // We don't fail the response if these lookups error — the caller can
+    // still fall back to a name-only message.
+    const fileIds = orphans.map(r => r.file_id).filter(Boolean) as string[];
+    const projectIds = Array.from(
+      new Set(orphans.map(r => r.project_id).filter(Boolean) as string[]),
+    );
+
+    const folderNameMap = new Map<string, string>();
+    if (fileIds.length > 0) {
+      const { data: pfRows } = await supabaseAdmin
+        .from('project_files')
+        .select('id, parent_id')
+        .in('id', fileIds);
+      const parentIds = Array.from(
+        new Set((pfRows ?? []).map(p => p.parent_id).filter(Boolean) as string[]),
+      );
+      if (parentIds.length > 0) {
+        const { data: parents } = await supabaseAdmin
+          .from('project_files')
+          .select('id, name')
+          .in('id', parentIds);
+        const parentNameById = new Map<string, string>(
+          (parents ?? []).map(p => [p.id as string, p.name as string]),
+        );
+        for (const p of (pfRows ?? [])) {
+          if (p.parent_id && parentNameById.has(p.parent_id)) {
+            folderNameMap.set(p.id as string, parentNameById.get(p.parent_id) as string);
+          }
+        }
+      }
+    }
+
+    const projectNameMap = new Map<string, string>();
+    if (projectIds.length > 0) {
+      const { data: projs } = await supabaseAdmin
+        .from('user_projects')
+        .select('id, name')
+        .in('id', projectIds);
+      for (const p of (projs ?? [])) {
+        projectNameMap.set(p.id as string, p.name as string);
+      }
+    }
+
+    const matches = orphans.map(r => ({
+      name: r.name,
+      datasetId: r.id,
+      fileId: r.file_id,
+      oldFolderName: r.file_id ? (folderNameMap.get(r.file_id) ?? null) : null,
+      oldProjectName: r.project_id ? (projectNameMap.get(r.project_id) ?? null) : null,
+    }));
+
+    return NextResponse.json({ matches });
+  }
   const includeRows = sp.get('rows') === 'true';
   const page = parseInt(sp.get('page') || '0', 10);
   const pageSize = Math.min(

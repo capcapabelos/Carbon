@@ -30,6 +30,13 @@ export interface ObjectTypeData {
   status: string;
   dataset_id?: string;
   dataset_name?: string;
+  /**
+   * Lifecycle state of the primary source dataset (datasets.status),
+   * resolved by /api/model when objectTypeId is present. 'orphaned' means
+   * the original source has been permanently disconnected — surface a
+   * warning indicator next to the dataset name in the overview.
+   */
+  source_dataset_status?: string | null;
   source_service?: string;
   primary_key_column?: string;
   title_column?: string;

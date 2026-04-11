@@ -25,6 +25,14 @@ export interface ConnectedSource {
   lastViewed?: string;
   isFavorite?: boolean;
   credentialId?: string;
+  /**
+   * True when the source's `project_files` filesystem entry has been
+   * soft-deleted (moved to project trash). The credential is still alive
+   * and the source is still operationally connected — only the visible
+   * filesystem row has been moved to trash. SourcesList shows a small
+   * "trashed" badge next to the row when this is true.
+   */
+  trashed?: boolean;
 }
 
 interface ConnectionOverviewProps {

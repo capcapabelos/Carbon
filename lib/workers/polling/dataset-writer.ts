@@ -57,6 +57,11 @@ import supabaseAdmin from '@/lib/db/client';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
 import { from as copyFrom } from 'pg-copy-streams';
+import {
+  findOrphanCandidates,
+  rebirthOrphanInPlace,
+  deleteShadowDuplicate,
+} from '@/lib/datasets/orphan-rebirth';
 
 // ============================================================================
 // TYPES
@@ -995,9 +1000,10 @@ export class DatasetWriter {
     // ──────────────────────────────────────────────────────────────────
     let existing: any = null;
     let needsAdoption = false;
+    let didRebirth = false;
 
     if (this.syncFileId) {
-      // Step 1: strict per-sync lookup
+      // ── Step 1: strict per-sync lookup ──
       const { data } = await supabaseAdmin.from('datasets')
         .select('id, file_id, project_id, storage_backend, sync_file_id')
         .eq('user_id', this.userId)
@@ -1006,19 +1012,103 @@ export class DatasetWriter {
         .maybeSingle();
       existing = data;
 
-      // Step 2 (only if step 1 missed): adopt an orphan from the same
-      // credential that hasn't been claimed by any sync yet.
+      // ── Step 1.5: SHADOW DUPLICATE DETECTION ──
+      // If step 1 found a match for this exact sync, an older orphaned
+      // dataset of the same logical identity may STILL exist as a left-over
+      // from a previous (broken) rebirth attempt. The current step 1 hit
+      // is then a "shadow duplicate" — the rebirth created a fresh row
+      // instead of refreshing the orphan.
+      //
+      // Recover by deleting the shadow (its dataset_rows are throwaway —
+      // the user's real data lives on the orphan) and reborning the orphan
+      // into the current sync. Subsequent sync passes hit step 1 cleanly
+      // because the orphan now carries this sync_file_id.
+      if (existing) {
+        const orphans = await findOrphanCandidates(
+          this.userId,
+          this.serviceType,
+          [datasetName],
+          { excludeSyncFileId: this.syncFileId },
+        );
+        const orphan = orphans.get(datasetName);
+        if (orphan) {
+          workerLogger.warn(
+            {
+              datasetName,
+              shadowId: existing.id,
+              shadowFileId: existing.file_id,
+              orphanId: orphan.id,
+              orphanFileId: orphan.file_id,
+            },
+            `🧹 [DatasetWriter] Shadow duplicate detected — cleaning up and reborning orphan`
+          );
+          await deleteShadowDuplicate(existing.id, existing.file_id);
+          await rebirthOrphanInPlace(orphan, {
+            newCredentialId: this.credentialId,
+            newSyncFileId: this.syncFileId,
+            newProjectId: this.projectId!,
+            newFolderId: this.folderId,
+            newServiceType: this.serviceType,
+            newFileType: fileType,
+          });
+          existing = {
+            id: orphan.id,
+            file_id: orphan.file_id,
+            project_id: this.projectId,
+            storage_backend: orphan.storage_backend || 'postgres',
+            sync_file_id: this.syncFileId,
+          };
+          didRebirth = true;
+        }
+      }
+
+      // ── Step 2 (only if step 1 missed): adopt an orphan from the same
+      //    credential that hasn't been claimed by any sync yet ──
       if (!existing && this.credentialId) {
-        const { data: orphan } = await supabaseAdmin.from('datasets')
+        const { data: orphanRow } = await supabaseAdmin.from('datasets')
           .select('id, file_id, project_id, storage_backend, sync_file_id')
           .eq('user_id', this.userId)
           .eq('credential_id', this.credentialId)
           .eq('name', datasetName)
           .is('sync_file_id', null)
           .maybeSingle();
-        if (orphan) {
-          existing = orphan;
+        if (orphanRow) {
+          existing = orphanRow;
           needsAdoption = true;
+        }
+      }
+
+      // ── Step 3 (only if steps 1+2 missed): REBIRTH ──
+      // The user reconnected the same source under a fresh credential and
+      // is now syncing the same logical table. Find the orphaned dataset
+      // by (user, service, name) and refresh it in place via the global
+      // utility. Identity key intentionally excludes credential_id —
+      // see lib/datasets/orphan-rebirth.ts for the detection rules.
+      if (!existing) {
+        const orphans = await findOrphanCandidates(
+          this.userId,
+          this.serviceType,
+          [datasetName],
+          { excludeSyncFileId: this.syncFileId },
+        );
+        const orphan = orphans.get(datasetName);
+        if (orphan) {
+          await rebirthOrphanInPlace(orphan, {
+            newCredentialId: this.credentialId,
+            newSyncFileId: this.syncFileId,
+            newProjectId: this.projectId!,
+            newFolderId: this.folderId,
+            newServiceType: this.serviceType,
+            newFileType: fileType,
+          });
+          existing = {
+            id: orphan.id,
+            file_id: orphan.file_id,
+            project_id: this.projectId,
+            storage_backend: orphan.storage_backend || 'postgres',
+            sync_file_id: this.syncFileId,
+          };
+          didRebirth = true;
         }
       }
     } else if (this.credentialId) {
@@ -1043,27 +1133,36 @@ export class DatasetWriter {
     }
 
     if (existing) {
-      // Backfill content_type if needed
-      const updates: Record<string, any> = { content_type: contentType };
-      // Adoption: stamp sync_file_id on the orphan so future runs hit step 1
-      if (needsAdoption && this.syncFileId) {
-        updates.sync_file_id = this.syncFileId;
-        workerLogger.info(
-          { datasetName, datasetId: existing.id, syncFileId: this.syncFileId },
-          `🪪 [DatasetWriter] Adopted orphan dataset → ${datasetName}`
-        );
+      // Rebirth path already updated datasets + project_files + metadata
+      // via the global utility. Only the content_type backfill is left.
+      if (didRebirth) {
+        await supabaseAdmin.from('datasets')
+          .update({ content_type: contentType })
+          .eq('id', existing.id).then(() => {});
+      } else {
+        // Standard path (strict match or step 2 adoption).
+        const updates: Record<string, any> = { content_type: contentType };
+        if (needsAdoption && this.syncFileId) {
+          updates.sync_file_id = this.syncFileId;
+          workerLogger.info(
+            { datasetName, datasetId: existing.id, syncFileId: this.syncFileId },
+            `🪪 [DatasetWriter] Adopted orphan dataset → ${datasetName}`
+          );
+        }
+        await supabaseAdmin.from('datasets')
+          .update(updates)
+          .eq('id', existing.id).then(() => {});
+        await supabaseAdmin.from('project_files')
+          .update({ type: fileType })
+          .eq('id', existing.file_id).then(() => {});
       }
-      await supabaseAdmin.from('datasets')
-        .update(updates)
-        .eq('id', existing.id).then(() => {});
-      await supabaseAdmin.from('project_files')
-        .update({ type: fileType })
-        .eq('id', existing.file_id).then(() => {});
 
       const meta: DatasetMeta = {
         id: existing.id,
         fileId: existing.file_id,
-        projectId: existing.project_id,
+        // After rebirth the dataset belongs to the current project, not
+        // its original one (relevant for cross-project rebirths).
+        projectId: didRebirth ? this.projectId! : existing.project_id,
         storageBackend: existing.storage_backend || 'postgres',
       };
       this.datasetCache.set(datasetName, meta);

@@ -17,6 +17,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom';
 import styles from './modelmanager.module.css';
 import { renderIconByName } from './objecttype/IconColorPicker';
+import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
 // ============================================================================
 // TYPES
@@ -45,7 +46,17 @@ interface FileBrowserModalProps {
 }
 
 interface ProjectItem { id: string; name: string; description?: string; space?: string; }
-interface FileItem { id: string; name: string; type: string; parent_id: string | null; display_name?: string; source_id?: string; project_id?: string; }
+interface FileItem {
+  id: string;
+  name: string;
+  type: string;
+  parent_id: string | null;
+  display_name?: string;
+  source_id?: string;
+  project_id?: string;
+  /** Comes through directly from project_files.metadata (the API selects '*'). */
+  metadata?: Record<string, any> | null;
+}
 
 interface SearchResult {
   id: string;
@@ -417,7 +428,13 @@ export default function FileBrowserModal({
                     )}
                     <TypeIcon type={f.type} />
                     <div className={styles.fbRowInfo}>
-                      <span className={styles.fbRowName}>{f.display_name || f.name}</span>
+                      <span className={styles.fbRowName} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {f.display_name || f.name}
+                        <OrphanIndicator
+                          orphaned={(f.type === 'dataset' || f.type === 'sync') && !!fMeta?.orphaned}
+                          size={12}
+                        />
+                      </span>
                       <span className={styles.fbRowType}>{isExcluded ? 'Already linked' : typeLabel(f.type)}</span>
                     </div>
                     {isFolder && (

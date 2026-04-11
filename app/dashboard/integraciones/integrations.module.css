@@ -1031,10 +1031,42 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .dark .sourceRowName {
   color: #4c90f0;
+}
+
+/* Trashed badge — small tag next to the source title shown when the
+   source's filesystem entry has been soft-deleted. The credential is
+   still alive, only the row in Project & Files is in trash. Style is
+   intentionally muted (not red) so it reads as "informational state",
+   not "destructive warning". */
+.trashedBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: rgba(138, 155, 168, 0.14);
+  border: 1px solid rgba(138, 155, 168, 0.32);
+  color: #5c7080;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  font-family: inherit;
+  flex-shrink: 0;
+  line-height: 1.4;
+}
+
+.dark .trashedBadge {
+  background: rgba(138, 155, 168, 0.12);
+  border-color: rgba(138, 155, 168, 0.24);
+  color: #8a9ba8;
 }
 
 .sourceRowType {
