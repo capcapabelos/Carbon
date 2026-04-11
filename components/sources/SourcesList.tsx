@@ -4,11 +4,13 @@
 
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import Image from 'next/image';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import { SearchIcon, StarIcon, MoreDotsIcon, SyncIcon, PlusIcon } from './Icons';
 import type { ConnectedSource } from './ConnectionOverview';
+import SourceRowMenu from './SourceRowMenu';
+import RemoveSourceConfirmModal from './RemoveSourceConfirmModal';
 
 // ============================================================================
 // TYPES
@@ -18,6 +20,12 @@ interface SourcesListProps {
   sources: ConnectedSource[];
   onNewSource: () => void;
   onSelectSource: (source: ConnectedSource) => void;
+  /**
+   * Triggered by the row menu "Edit" action. Same destination as
+   * onSelectSource but lands directly on Connection settings instead of
+   * Overview. Falls back to onSelectSource if not provided.
+   */
+  onEditSource?: (source: ConnectedSource) => void;
   onDisconnect?: (source: ConnectedSource) => void;
   onToggleFavorite?: (sourceId: string) => void;
   onConfigureTables?: (source: ConnectedSource) => void;
@@ -32,6 +40,7 @@ export default function SourcesList({
   sources,
   onNewSource,
   onSelectSource,
+  onEditSource,
   onDisconnect,
   onToggleFavorite,
   onConfigureTables,
@@ -41,6 +50,24 @@ export default function SourcesList({
   const [searchType, setSearchType] = useState('');
   const [sortField, setSortField] = useState<'name' | 'syncCount'>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  // ── Row action menu state ──
+  // Holds the source whose menu is open + the trigger button rect used to
+  // anchor the floating menu. `null` means no menu is currently open.
+  const [openMenu, setOpenMenu] = useState<{ source: ConnectedSource; anchor: DOMRect } | null>(null);
+
+  // ── Remove confirmation modal state ──
+  // Decoupled from the row menu so the menu can close as soon as the user
+  // picks "Remove source" while the modal stays mounted on top.
+  const [removeTarget, setRemoveTarget] = useState<ConnectedSource | null>(null);
+
+  const handleOpenMenu = useCallback((e: React.MouseEvent<HTMLButtonElement>, source: ConnectedSource) => {
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    setOpenMenu(prev => (prev?.source.id === source.id ? null : { source, anchor: rect }));
+  }, []);
+
+  const closeMenu = useCallback(() => setOpenMenu(null), []);
 
   const filtered = useMemo(() => {
     return sources.filter(s => {
@@ -165,9 +192,12 @@ export default function SourcesList({
               {/* Sync count */}
               <span className={styles.sourcesColSync}>
                 <SyncIcon size={12} />
-                <span>{source.syncCount}</span>
                 <span className={styles.syncLabel}>
-                  {source.syncCount === 1 ? '1 sync' : `${source.syncCount} syncs`}
+                  {source.syncCount === 0
+                    ? 'No syncs'
+                    : source.syncCount === 1
+                      ? '1 sync'
+                      : `${source.syncCount} syncs`}
                 </span>
               </span>
 
@@ -178,7 +208,12 @@ export default function SourcesList({
 
               {/* Actions */}
               <span className={styles.sourcesColActions}>
-                <button className={styles.dotsBtn} onClick={(e) => e.stopPropagation()}>
+                <button
+                  className={styles.dotsBtn}
+                  onClick={(e) => handleOpenMenu(e, source)}
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu?.source.id === source.id}
+                >
                   <MoreDotsIcon size={14} />
                 </button>
               </span>
@@ -205,6 +240,37 @@ export default function SourcesList({
           )}
         </div>
       </div>
+
+      {/* Row action menu — anchored to the trigger button, portal-rendered */}
+      {openMenu && (
+        <SourceRowMenu
+          anchor={openMenu.anchor}
+          onEdit={() => {
+            // Deep-link straight to Connection settings. Fallback to the
+            // generic select handler if the parent didn't provide one.
+            (onEditSource ?? onSelectSource)(openMenu.source);
+          }}
+          onRemove={() => {
+            // Open the destructive-confirm modal. The menu closes itself
+            // via SourceRowMenu's onClose; the modal lives in its own state.
+            setRemoveTarget(openMenu.source);
+          }}
+          onClose={closeMenu}
+        />
+      )}
+
+      {/* Destructive confirm — UI only for now, business logic deferred */}
+      {removeTarget && (
+        <RemoveSourceConfirmModal
+          sourceName={removeTarget.name}
+          onCancel={() => setRemoveTarget(null)}
+          onConfirm={() => {
+            // TODO: business logic — call onDisconnect?.(removeTarget)
+            // and surface success/error feedback. For now we just dismiss.
+            setRemoveTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 }

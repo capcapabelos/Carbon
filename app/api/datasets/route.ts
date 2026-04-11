@@ -187,7 +187,14 @@ export async function GET(request: NextRequest) {
   let query = supabaseAdmin
     .from('datasets')
     .select(
-      'id, name, display_name, service, status, row_count, column_count, size_bytes, last_sync_at, schema, created_at, updated_at, file_id, project_id, credential_id, sync_schedule',
+      // `foreign_keys` is the new sync-time FK metadata (added 2026-04-11
+      // alongside the graph "Generate from schema" feature). It's the
+      // same JSONB shape adapters produce in TableSchema.foreignKeys —
+      // [{ name, column, refSchema, refTable, refColumn }] — and is
+      // refreshed on every full_sync alongside `schema`. Empty array
+      // means either "no FKs found" or "this adapter does not
+      // introspect FKs"; consumers should treat both identically.
+      'id, name, display_name, service, status, row_count, column_count, size_bytes, last_sync_at, schema, foreign_keys, created_at, updated_at, file_id, project_id, credential_id, sync_schedule',
       { count: 'exact' },
     )
     .eq('user_id', userId)

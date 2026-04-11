@@ -34,7 +34,7 @@ import { useUser } from '@clerk/nextjs';
 import { toast } from 'sonner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import GraphCanvas from '../canvas/GraphCanvas';
-import GraphSourcePicker from '../canvas/GraphSourcePicker';
+import GraphSourcePicker, { type PickerSource } from '../canvas/GraphSourcePicker';
 import {
   loadGraph,
   patchGraph,
@@ -43,6 +43,10 @@ import {
   type GraphStartMode,
   type Diagnostic,
 } from '@/lib/graphs/persistence';
+import {
+  generateGraphFromSchema,
+  type DatasetForGenerator,
+} from '@/lib/graphs/generate-from-schema';
 import styles from './graphEmptyState.module.css';
 
 const GRAPH_ICON_COLOR = '#2d72d2';
@@ -57,12 +61,24 @@ interface Props {
 }
 
 /**
- * Tri-valued render state. Replaces the previous boolean `started`
- * because we now have a real "loading" phase between mount and the
- * persisted row resolving — and during that phase we must NOT flash
- * the picker (most reopens already have a start_mode set).
+ * Render state machine. Phases:
+ *
+ *   loading    — first paint after mount, while loadGraph resolves the
+ *                persisted row. Quiet placeholder so we never flash
+ *                the picker for a graph that's already been started.
+ *   picker     — show the four mode cards. Default for fresh graphs
+ *                and the rollback target for any generate failure.
+ *   generating — "Generate from schema" is running. Pure compute is
+ *                fast (the generator is sync) but the /api/datasets
+ *                fetch can take a few hundred ms on big sources, so
+ *                we show a centred spinner + status to keep the user
+ *                oriented during the wait.
+ *   started    — live canvas mounted. The graph either has user-
+ *                drawn state (manual / ai paths) or auto-generated
+ *                state (schema path) — the canvas doesn't care
+ *                which, it just hydrates whatever lives in `state`.
  */
-type Phase = 'loading' | 'picker' | 'started';
+type Phase = 'loading' | 'picker' | 'generating' | 'started';
 
 /**
  * Defensive: returns true when the loaded row has any real canvas
@@ -102,13 +118,22 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
   const canPersist = !!userId && !!graphId;
 
   const [phase, setPhase] = useState<Phase>(canPersist ? 'loading' : 'picker');
-  // Tracks whether the user has bound a data source from inside the
-  // empty state's GraphSourcePicker. Stays in sync with the picker via
-  // its `onSourceChange` callback (fires on load + pick + switch). Used
-  // to gate the "Generate from schema" / "Generate with AI" cards: they
-  // remain visible at all times so the user understands what's coming,
-  // but are only clickable once a source has actually been picked.
-  const [sourceBound, setSourceBound] = useState(false);
+  // The full PickerSource resolved by the empty-state GraphSourcePicker.
+  // Stays in sync with the picker via its `onSourceChange` callback,
+  // which fires on initial load (reconciling persisted credential_id),
+  // user picks, and switches. We hold the FULL source object — not just
+  // a boolean — because the schema generator needs `credentialId` and
+  // `integrationId` to fetch the right datasets. The "is the source
+  // bound?" gate the schema/AI cards use is derived from this state via
+  // `sourceBound = pickedSource !== null`, keeping a single source of
+  // truth instead of two parallel pieces of state that could drift.
+  const [pickedSource, setPickedSource] = useState<PickerSource | null>(null);
+  const sourceBound = pickedSource !== null;
+  // Human-readable status line shown inside the `generating` phase
+  // overlay. Updated synchronously between each step of the generate
+  // pipeline (fetch → generate → persist) so the user always knows
+  // what's happening during the network wait.
+  const [generatingStatus, setGeneratingStatus] = useState<string>('');
   const [exporting, setExporting] = useState(false);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   // IDs of nodes/edges the validator actually looked at during the
@@ -226,7 +251,23 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
   }, [canPersist, userId, graphId]);
 
   // ── Pick a mode — optimistic + rollback + toast on real failure ──
+  // Routing rules:
+  //   • 'manual' / 'ai' → just persist start_mode and transition. No
+  //     state seeding, no datasets fetch — the canvas mounts empty
+  //     and the user (or, eventually, the AI flow) builds it.
+  //   • 'schema'        → delegate to handleGenerateFromSchema, which
+  //     fetches the source's datasets, runs the pure generator, and
+  //     PATCHes both `state` AND `start_mode` in a single call.
+  //
+  // Both branches share the same rollback contract: any failure pulls
+  // the user back to the picker with a toast, so a transient hiccup
+  // never silently locks them out of their graph.
   const handlePick = async (mode: GraphStartMode) => {
+    if (mode === 'schema') {
+      await handleGenerateFromSchema();
+      return;
+    }
+
     setPhase('started');
 
     if (!canPersist || !userId || !graphId) return;
@@ -249,6 +290,139 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
       const message = err instanceof Error ? err.message : 'Network error';
       toast.error('Could not save your choice', { description: message });
       console.warn('[GraphEmptyState] persist failed', err);
+    }
+  };
+
+  // ── Generate from schema — orchestrates Capa 1 (datasets API) +
+  //    Capa 2 (pure generator) + persistence ──
+  // Pipeline:
+  //   1. Validate preconditions (userId, graphId, picked source with
+  //      a credentialId — the source/AI cards being clickable already
+  //      implies sourceBound, but defensive checks here keep the
+  //      function self-contained and unit-testable in the future).
+  //   2. Transition to `generating` phase (overlay swaps in).
+  //   3. Fetch /api/datasets?credentialId=… — the existing endpoint
+  //      now includes `foreign_keys` per row thanks to Capa 1's
+  //      additive migration, so no new endpoint is needed.
+  //   4. Run the pure generator (sync, deterministic). Any failure
+  //      to read the response throws and rolls back.
+  //   5. PATCH `state: { nodes, edges }` AND `startMode: 'schema'`
+  //      in ONE call. This is critical: the empty-state load logic
+  //      uses `start_mode != null OR hasPersistedWork` to decide
+  //      "started" — patching both fields together makes the
+  //      reopen path deterministic from the very next render.
+  //   6. Toast a quick summary (nodes/edges/dangling refs) so the
+  //      user understands what was generated, then transition to
+  //      `started` and the canvas mounts.
+  // Any error along the way: rollback to `picker`, clear status,
+  // toast the error. The picker UI is unchanged so the user can
+  // retry immediately or pick a different mode.
+  const handleGenerateFromSchema = async () => {
+    if (!canPersist || !userId || !graphId) {
+      // No persistence — fall back to the legacy behaviour: just flip
+      // to started so the user gets the empty canvas. Without
+      // persistence we can't seed state anyway.
+      setPhase('started');
+      return;
+    }
+
+    if (!pickedSource?.credentialId) {
+      // Defensive: the schema card is supposed to be disabled until
+      // sourceBound is true, but a stale render could let this fire.
+      // Surface the missing dependency instead of silently no-oping.
+      toast.error('Pick a data source first');
+      return;
+    }
+
+    setGeneratingStatus('Loading datasets…');
+    setPhase('generating');
+
+    patchAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    patchAbortRef.current = ctrl;
+
+    try {
+      // ── 1. Fetch datasets for the bound credential ──
+      // Cache: 'no-store' because we want fresh metadata at every
+      // generate (the user might have re-synced the source between
+      // opening the empty state and clicking generate). Cheap call —
+      // it's a single SELECT against the datasets table, not the
+      // source database.
+      const url =
+        `/api/datasets?userId=${encodeURIComponent(userId)}` +
+        `&credentialId=${encodeURIComponent(pickedSource.credentialId)}`;
+      const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error || `HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      const datasets = (data?.datasets || []) as DatasetForGenerator[];
+
+      if (ctrl.signal.aborted) return;
+
+      // ── 2. Run the pure generator ──
+      setGeneratingStatus(
+        `Building graph from ${datasets.length} table${datasets.length !== 1 ? 's' : ''}…`,
+      );
+      const { nodes, edges, stats } = generateGraphFromSchema({ datasets });
+
+      // ── 3. Persist BOTH state AND startMode in one PATCH ──
+      // The empty-state load uses `start_mode != null OR hasPersistedWork`
+      // to decide "started", so writing both atomically guarantees the
+      // reopen path skips the picker on the very next render.
+      setGeneratingStatus(
+        `Saving ${stats.nodesCreated} node${stats.nodesCreated !== 1 ? 's' : ''}` +
+          ` and ${stats.edgesFromForeignKeys + stats.joinTablesDetected} edge` +
+          `${stats.edgesFromForeignKeys + stats.joinTablesDetected !== 1 ? 's' : ''}…`,
+      );
+
+      await patchGraph(
+        {
+          userId,
+          fileId: graphId,
+          startMode: 'schema',
+          state: { nodes, edges },
+        },
+        { signal: ctrl.signal },
+      );
+
+      if (ctrl.signal.aborted) return;
+
+      // ── 4. Summary toast + transition ──
+      // Composing the description conditionally so users with a clean
+      // schema (no dangling refs) get a single-line success and users
+      // with partial syncs get a clear hint about what was skipped.
+      const edgeTotal = stats.edgesFromForeignKeys + stats.joinTablesDetected;
+      const description =
+        stats.danglingReferencesSkipped > 0
+          ? `${stats.danglingReferencesSkipped} reference${
+              stats.danglingReferencesSkipped !== 1 ? 's' : ''
+            } skipped — they point to tables not in this source.`
+          : stats.joinTablesDetected > 0
+          ? `${stats.joinTablesDetected} join table${
+              stats.joinTablesDetected !== 1 ? 's' : ''
+            } collapsed into direct relationships.`
+          : undefined;
+
+      toast.success(
+        `Generated ${stats.nodesCreated} node${stats.nodesCreated !== 1 ? 's' : ''}` +
+          ` and ${edgeTotal} edge${edgeTotal !== 1 ? 's' : ''}`,
+        description ? { description } : undefined,
+      );
+
+      setGeneratingStatus('');
+      setPhase('started');
+    } catch (err) {
+      if (isAbortError(err)) return;
+      // Rollback the FULL phase machine to picker so the user can
+      // retry or pick a different mode. Clear the status string so a
+      // subsequent attempt doesn't briefly flash the previous one.
+      setPhase('picker');
+      setGeneratingStatus('');
+      const message = err instanceof Error ? err.message : 'Network error';
+      toast.error('Could not generate graph from schema', { description: message });
+      console.warn('[GraphEmptyState] generate from schema failed', err);
     }
   };
 
@@ -311,6 +485,27 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
         <div className={styles.canvas} aria-busy="true" />
       )}
 
+      {phase === 'generating' && (
+        // Active loading state for "Generate from schema". Unlike the
+        // `loading` phase (which is a passive read), generation has
+        // user-perceptible network + compute steps so we show a real
+        // spinner + the live status string the handler updates between
+        // each pipeline step.
+        <div className={styles.canvas} aria-busy="true">
+          <div className={styles.generating} role="status" aria-live="polite">
+            <div className={styles.generatingSpinner} aria-hidden />
+            <h2 className={styles.generatingTitle}>Building your graph</h2>
+            <p className={styles.generatingStatus}>
+              {generatingStatus || 'Working…'}
+            </p>
+            <p className={styles.generatingHint}>
+              Reading your tables and constraints to assemble a starting model.
+              You can rearrange and refine everything once it loads.
+            </p>
+          </div>
+        </div>
+      )}
+
       {phase === 'picker' && (
         <div className={styles.canvas}>
           <div className={styles.modePicker}>
@@ -353,7 +548,7 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
                   <GraphSourcePicker
                     graphId={graphId}
                     triggerId="ges-source-trigger"
-                    onSourceChange={(source) => setSourceBound(!!source)}
+                    onSourceChange={(source) => setPickedSource(source)}
                   />
                 </div>
               </div>

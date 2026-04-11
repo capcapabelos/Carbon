@@ -97,6 +97,7 @@ import {
   BaseDatabaseAdapter,
   ConnectionCredentials,
   TableSchema,
+  ForeignKey,
   FetchResult,
   PollingStrategy,
   RowBatch,
@@ -541,6 +542,95 @@ export class OracleAdapter extends BaseDatabaseAdapter {
         '[Oracle] Tables query result'
       );
 
+      // ──────────────────────────────────────────────────────────────────
+      // Foreign-key introspection — single batch query
+      // ──────────────────────────────────────────────────────────────────
+      // Oracle's referential constraints live in `ALL_CONSTRAINTS` with
+      // `CONSTRAINT_TYPE = 'R'` (R = Referential). Each FK constraint
+      // points at its parent constraint via `R_CONSTRAINT_NAME` /
+      // `R_OWNER`. To resolve the actual column pairs we join twice
+      // against `ALL_CONS_COLUMNS`: once for the local side
+      // (cc.position) and once for the parent side (rcc.position),
+      // matched by ordinal position so composite FKs come out aligned.
+      //
+      // Composite FKs emit N rows sharing the same `name`, ordered by
+      // position — same shape as the postgres/mysql/sqlserver paths so
+      // the downstream grouping logic in the generator works
+      // unchanged.
+      //
+      // Mirror of the postgres adapter's design:
+      //   • Single batch query for the entire owner schema (NOT N+1).
+      //   • Result indexed by tableName into a Map.
+      //   • Reuses the same connection (`conn`) the table discovery
+      //     query just used — staying inside the existing try/finally
+      //     so the connection always closes via `conn.close()`.
+      //   • Try/catch makes failures non-fatal.
+      //   • Tracks `fkIntrospectionSucceeded` separately so the writer
+      //     can distinguish "looked + found nothing" (emit `[]`, clears
+      //     stale state) from "didn't look at all" (emit undefined,
+      //     preserves prior FK metadata on the row).
+      let fkByTable = new Map<string, ForeignKey[]>();
+      let fkIntrospectionSucceeded = false;
+      try {
+        const fkResult = await conn.execute(
+          `SELECT
+             c.CONSTRAINT_NAME AS NAME,
+             c.TABLE_NAME      AS TABLE_NAME,
+             cc.COLUMN_NAME    AS COLUMN_NAME,
+             c.R_OWNER         AS REF_SCHEMA,
+             rc.TABLE_NAME     AS REF_TABLE,
+             rcc.COLUMN_NAME   AS REF_COLUMN
+           FROM ALL_CONSTRAINTS c
+           INNER JOIN ALL_CONS_COLUMNS cc
+             ON cc.OWNER = c.OWNER
+            AND cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME
+           INNER JOIN ALL_CONSTRAINTS rc
+             ON rc.OWNER = c.R_OWNER
+            AND rc.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME
+           INNER JOIN ALL_CONS_COLUMNS rcc
+             ON rcc.OWNER = rc.OWNER
+            AND rcc.CONSTRAINT_NAME = rc.CONSTRAINT_NAME
+            AND rcc.POSITION = cc.POSITION
+           WHERE c.CONSTRAINT_TYPE = 'R'
+             AND c.OWNER = :owner
+           ORDER BY c.TABLE_NAME, c.CONSTRAINT_NAME, cc.POSITION`,
+          { owner }
+        );
+
+        for (const row of (fkResult.rows || []) as any[]) {
+          const tableName = row.TABLE_NAME as string;
+          const fk: ForeignKey = {
+            name: row.NAME as string,
+            column: row.COLUMN_NAME as string,
+            refSchema: (row.REF_SCHEMA as string) || owner,
+            refTable: row.REF_TABLE as string,
+            refColumn: row.REF_COLUMN as string,
+          };
+          const list = fkByTable.get(tableName);
+          if (list) list.push(fk);
+          else fkByTable.set(tableName, [fk]);
+        }
+
+        fkIntrospectionSucceeded = true;
+        workerLogger.debug(
+          {
+            owner,
+            tablesWithFks: fkByTable.size,
+            totalFks: fkResult.rows?.length || 0,
+          },
+          `🔗 [Oracle] Discovered ${fkResult.rows?.length || 0} foreign keys across ${fkByTable.size} tables`
+        );
+      } catch (err: any) {
+        // Leave fkIntrospectionSucceeded=false → loop emits
+        // foreignKeys=undefined → writer skips the column → existing
+        // FK metadata on the dataset row survives the failure.
+        fkByTable = new Map();
+        workerLogger.warn(
+          { owner, error: err.message },
+          `⚠️ [Oracle] Foreign-key discovery failed — proceeding without FK metadata`
+        );
+      }
+
       const tables: TableSchema[] = [];
       for (const row of tablesResult.rows || []) {
         const tableName = row.TABLE_NAME;
@@ -584,10 +674,22 @@ export class OracleAdapter extends BaseDatabaseAdapter {
               (c.type.includes('NUMBER') || c.type.includes('INTEGER'))
           );
 
+          // Attach this table's FKs. Three states matter to the writer:
+          //   • introspection succeeded + table has FKs → emit the array
+          //   • introspection succeeded + table has 0 FKs → emit `[]`
+          //     so the writer clears any stale FK metadata on this row
+          //   • introspection failed entirely → emit `undefined` so the
+          //     writer skips the FK column and leaves prior metadata
+          //     intact (graceful degradation).
+          const tableForeignKeys: ForeignKey[] | undefined = fkIntrospectionSucceeded
+            ? (fkByTable.get(tableName) ?? [])
+            : undefined;
+
           tables.push({
             tableName,
             schema: tableOwner,
             columns,
+            foreignKeys: tableForeignKeys,
             estimatedRows: row.ESTIMATED_ROWS || 0,
             hasTimestampColumn: timestampCols.length > 0,
             suggestedTimestampColumn: timestampCols[0]?.name,

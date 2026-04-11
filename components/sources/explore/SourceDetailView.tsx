@@ -51,6 +51,12 @@ interface SourceDetailViewProps {
   userId: string;
   /** If set, this is an EXISTING source — skip POST /connect */
   existingCredentialId?: string | null;
+  /**
+   * Optional initial tab to land on when the view mounts. When omitted,
+   * defaults to 'overview' for existing sources and 'explore' for new ones.
+   * Used by the row "Edit" action to deep-link straight to Connection settings.
+   */
+  initialTab?: DetailTab;
   onBack: () => void;
   onSyncComplete?: () => void;
   hideHeader?: boolean;
@@ -90,6 +96,7 @@ export default function SourceDetailView({
   sourceConfig,
   userId,
   existingCredentialId,
+  initialTab,
   onBack,
   onSyncComplete,
   hideHeader,
@@ -99,7 +106,9 @@ export default function SourceDetailView({
 }: SourceDetailViewProps) {
   const isExisting = !!existingCredentialId;
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<DetailTab>(isExisting ? 'overview' : 'explore');
+  const [activeTab, setActiveTab] = useState<DetailTab>(
+    initialTab ?? (isExisting ? 'overview' : 'explore'),
+  );
   const [resources, setResources] = useState<SourceResource[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [syncs, setSyncs] = useState<SyncItem[]>([]);

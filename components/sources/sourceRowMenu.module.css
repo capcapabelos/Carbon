@@ -1,0 +1,50 @@
+/* ═══════════════════════════════════════════════════════════════════
+   SourceRowMenu — CSS Module
+   Visual parity with workspace/tabs/datasets/rowContextMenu.module.css
+   so the source row menu feels native to the same design system.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.menu {
+  min-width: 180px;
+  padding: 4px;
+  background: var(--ws-bg-elevated, #fff);
+  border: 1px solid var(--ws-border-subtle, #e5e5e5);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+  animation: menuFadeIn 0.08s ease-out;
+}
+
+@keyframes menuFadeIn {
+  from { opacity: 0; transform: translateY(-2px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  background: none;
+  border-radius: 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ws-text, #1d1d1f);
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: background 0.1s;
+}
+
+.item:hover { background: rgba(45, 134, 89, 0.08); }
+
+.itemDanger { color: var(--color-danger, #e53e3e); }
+.itemDanger:hover { background: rgba(229, 62, 62, 0.08); }
+
+.separator {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--ws-border-subtle, #e5e5e5);
+}

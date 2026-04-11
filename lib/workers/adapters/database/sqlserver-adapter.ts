@@ -76,6 +76,7 @@ import {
   BaseDatabaseAdapter,
   ConnectionCredentials,
   TableSchema,
+  ForeignKey,
   FetchResult,
   PollingStrategy,
   RowBatch,
@@ -270,6 +271,100 @@ export class SQLServerAdapter extends BaseDatabaseAdapter {
       ORDER BY p.rows DESC
     `);
 
+    // ──────────────────────────────────────────────────────────────────
+    // Foreign-key introspection — single batch query
+    // ──────────────────────────────────────────────────────────────────
+    // SQL Server's idiomatic FK metadata source is `sys.foreign_keys` +
+    // `sys.foreign_key_columns`, joined to `sys.tables` / `sys.columns` /
+    // `sys.schemas` to resolve names. Unlike INFORMATION_SCHEMA (which
+    // is awkward for FKs in SQL Server because it doesn't directly
+    // expose the referenced column), the sys.* catalog gives us both
+    // sides of every FK in one query.
+    //
+    // Composite FKs emit N rows sharing the same `name`, ordered by
+    // `constraint_column_id` — same shape as the postgres/mysql paths
+    // so the downstream grouping logic in the generator works
+    // unchanged.
+    //
+    // Mirror of the postgres adapter's design:
+    //   • Single batch query for all schemas (NOT N+1 per table).
+    //   • Result indexed by the bare table name into a Map. SQL Server
+    //     supports multi-schema sources (e.g. dbo, sales, hr) and the
+    //     dataset list keys on table name only, so we choose the same
+    //     vocabulary here. Cross-schema same-named tables would
+    //     collide; that's a known and rare limitation.
+    //   • Try/catch makes failures non-fatal.
+    //   • Tracks `fkIntrospectionSucceeded` separately so the writer
+    //     can distinguish "looked + found nothing" (emit `[]`, clears
+    //     stale state) from "didn't look at all" (emit undefined,
+    //     preserves prior FK metadata on the row).
+    let fkByTable = new Map<string, ForeignKey[]>();
+    let fkIntrospectionSucceeded = false;
+    try {
+      const fkResult = await this.pool.request().query(`
+        SELECT
+          fk.name           AS name,
+          ts.name           AS table_schema,
+          t.name            AS table_name,
+          c.name            AS column_name,
+          rs.name           AS ref_schema,
+          rt.name           AS ref_table,
+          rc.name           AS ref_column,
+          fkc.constraint_column_id AS ord
+        FROM sys.foreign_keys fk
+        INNER JOIN sys.foreign_key_columns fkc
+          ON fkc.constraint_object_id = fk.object_id
+        INNER JOIN sys.tables t
+          ON t.object_id = fkc.parent_object_id
+        INNER JOIN sys.schemas ts
+          ON ts.schema_id = t.schema_id
+        INNER JOIN sys.columns c
+          ON c.object_id = fkc.parent_object_id
+         AND c.column_id = fkc.parent_column_id
+        INNER JOIN sys.tables rt
+          ON rt.object_id = fkc.referenced_object_id
+        INNER JOIN sys.schemas rs
+          ON rs.schema_id = rt.schema_id
+        INNER JOIN sys.columns rc
+          ON rc.object_id = fkc.referenced_object_id
+         AND rc.column_id = fkc.referenced_column_id
+        WHERE ts.name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest')
+        ORDER BY t.name, fk.name, fkc.constraint_column_id
+      `);
+
+      for (const row of fkResult.recordset as any[]) {
+        const tableName = row.table_name as string;
+        const fk: ForeignKey = {
+          name: row.name as string,
+          column: row.column_name as string,
+          refSchema: row.ref_schema as string,
+          refTable: row.ref_table as string,
+          refColumn: row.ref_column as string,
+        };
+        const list = fkByTable.get(tableName);
+        if (list) list.push(fk);
+        else fkByTable.set(tableName, [fk]);
+      }
+
+      fkIntrospectionSucceeded = true;
+      workerLogger.debug(
+        {
+          tablesWithFks: fkByTable.size,
+          totalFks: fkResult.recordset.length,
+        },
+        `🔗 [SQL Server] Discovered ${fkResult.recordset.length} foreign keys across ${fkByTable.size} tables`
+      );
+    } catch (err: any) {
+      // Leave fkIntrospectionSucceeded=false → loop emits
+      // foreignKeys=undefined → writer skips the column → existing
+      // FK metadata on the dataset row survives the failure.
+      fkByTable = new Map();
+      workerLogger.warn(
+        { error: err.message },
+        `⚠️ [SQL Server] Foreign-key discovery failed — proceeding without FK metadata`
+      );
+    }
+
     for (const tableRow of tablesResult.recordset) {
       const tableName = tableRow.TABLE_NAME;
       const tableSchema = tableRow.TABLE_SCHEMA;
@@ -339,10 +434,22 @@ export class SQLServerAdapter extends BaseDatabaseAdapter {
             MSSQL_INTEGER_TYPES.some((t: string) => c.type.toLowerCase().includes(t))
         );
 
+        // Attach this table's FKs. Three states matter to the writer:
+        //   • introspection succeeded + table has FKs → emit the array
+        //   • introspection succeeded + table has 0 FKs → emit `[]`
+        //     so the writer clears any stale FK metadata on this row
+        //   • introspection failed entirely → emit `undefined` so the
+        //     writer skips the FK column and leaves prior metadata
+        //     intact (graceful degradation).
+        const tableForeignKeys: ForeignKey[] | undefined = fkIntrospectionSucceeded
+          ? (fkByTable.get(tableName) ?? [])
+          : undefined;
+
         tables.push({
           tableName,
           schema: tableSchema,
           columns,
+          foreignKeys: tableForeignKeys,
           estimatedRows: tableRow.estimated_rows || 0,
           hasTimestampColumn: timestampCols.length > 0,
           suggestedTimestampColumn: suggestedTimestamp?.name,

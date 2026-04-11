@@ -77,6 +77,7 @@ import {
   BaseDatabaseAdapter,
   ConnectionCredentials,
   TableSchema,
+  ForeignKey,
   FetchResult,
   PollingStrategy,
   RowBatch,
@@ -272,6 +273,101 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
       [this.targetSchema]
     );
 
+    // ──────────────────────────────────────────────────────────────────
+    // Foreign-key introspection — single batch query
+    // ──────────────────────────────────────────────────────────────────
+    // One query for the entire schema (NOT N+1 per table) — the result
+    // is grouped client-side into a Map<tableName, ForeignKey[]> and
+    // attached to each TableSchema in the loop below. The query joins
+    // information_schema.table_constraints with key_column_usage and
+    // constraint_column_usage to get the local→remote column pairing
+    // for every FK in the target schema, ordered by constraint name +
+    // ordinal position so composite FKs (multi-column) emit their
+    // entries in stable order.
+    //
+    // For composite FKs we currently emit ONE entry per column pair,
+    // sharing the same `name`. This is the same convention information_
+    // schema uses, and downstream consumers (the upcoming graph
+    // generator) can group by `name` if they need to handle composites
+    // as a single edge. The simple "1 entry = 1 column pair" shape
+    // keeps the JSON small and self-describing.
+    //
+    // Failures here are NON-FATAL: if the FK query fails (insufficient
+    // privileges on information_schema, exotic Postgres flavour, etc.)
+    // we log a warning and proceed with `foreignKeys = undefined` for
+    // every table. The rest of the discovery — and the entire sync —
+    // remains fully operational. The graph generator handles missing
+    // FK info gracefully (disconnected nodes), so this is a clean
+    // degradation path.
+    let fkByTable = new Map<string, ForeignKey[]>();
+    // Tracks whether the introspection query itself succeeded. We need
+    // this separately from `fkByTable.size > 0` because a successful
+    // run on a schema with zero FKs and a failed run both leave the
+    // map empty — but they have different semantics:
+    //   • succeeded + table not in map  →  emit `[]` (we looked, found none)
+    //   • failed                        →  emit `undefined` (we didn't look)
+    // Only the second case must leave the writer's update payload
+    // untouched so existing FK metadata survives a transient failure.
+    let fkIntrospectionSucceeded = false;
+    try {
+      const fkResult = await this.pool.query(
+        `
+        SELECT
+          tc.constraint_name AS name,
+          tc.table_name      AS table_name,
+          kcu.column_name    AS column_name,
+          ccu.table_schema   AS ref_schema,
+          ccu.table_name     AS ref_table,
+          ccu.column_name    AS ref_column,
+          kcu.ordinal_position AS ord
+        FROM information_schema.table_constraints tc
+        JOIN information_schema.key_column_usage kcu
+          ON tc.constraint_name = kcu.constraint_name
+         AND tc.table_schema    = kcu.table_schema
+        JOIN information_schema.constraint_column_usage ccu
+          ON ccu.constraint_name = tc.constraint_name
+         AND ccu.table_schema    = tc.table_schema
+        WHERE tc.constraint_type = 'FOREIGN KEY'
+          AND tc.table_schema    = $1
+        ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position
+        `,
+        [this.targetSchema]
+      );
+
+      for (const row of fkResult.rows) {
+        const tableName = row.table_name as string;
+        const fk: ForeignKey = {
+          name: row.name as string,
+          column: row.column_name as string,
+          refSchema: row.ref_schema as string,
+          refTable: row.ref_table as string,
+          refColumn: row.ref_column as string,
+        };
+        const list = fkByTable.get(tableName);
+        if (list) list.push(fk);
+        else fkByTable.set(tableName, [fk]);
+      }
+
+      fkIntrospectionSucceeded = true;
+      workerLogger.debug(
+        {
+          schema: this.targetSchema,
+          tablesWithFks: fkByTable.size,
+          totalFks: fkResult.rows.length,
+        },
+        `🔗 [PostgreSQL] Discovered ${fkResult.rows.length} foreign keys across ${fkByTable.size} tables`
+      );
+    } catch (err: any) {
+      // Leave fkIntrospectionSucceeded=false so the loop emits
+      // `foreignKeys: undefined` for every table — the writer will
+      // skip the FK column on update, preserving any prior value.
+      fkByTable = new Map();
+      workerLogger.warn(
+        { schema: this.targetSchema, error: err.message },
+        `⚠️ [PostgreSQL] Foreign-key discovery failed — proceeding without FK metadata`
+      );
+    }
+
     for (const tableRow of tablesResult.rows) {
       const tableName = tableRow.table_name;
       const tableSchema = tableRow.table_schema;
@@ -333,10 +429,22 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
             PG_INTEGER_TYPES.some((t: string) => c.type.toLowerCase().includes(t))
         );
 
+        // Attach this table's FKs. Three states matter to the writer:
+        //   • introspection succeeded + table has FKs → emit the array
+        //   • introspection succeeded + table has 0 FKs → emit `[]`
+        //     so the writer clears any stale FK metadata on this row
+        //   • introspection failed entirely             → emit
+        //     `undefined` so the writer skips the FK column and leaves
+        //     prior metadata intact (graceful degradation).
+        const tableForeignKeys: ForeignKey[] | undefined = fkIntrospectionSucceeded
+          ? (fkByTable.get(tableName) ?? [])
+          : undefined;
+
         tables.push({
           tableName,
           schema: tableSchema,
           columns,
+          foreignKeys: tableForeignKeys,
           estimatedRows: Math.max(0, parseInt(tableRow.estimated_rows) || 0),
           hasTimestampColumn: timestampCols.length > 0,
           suggestedTimestampColumn: suggestedTimestamp?.name,

@@ -96,6 +96,10 @@ export default function IntegracionesClient({
     canRestoreDeep ? (initialCredentialId || null) : null
   );
 
+  // Initial tab for SourceDetailView. `null` means "let it pick its default".
+  // Set by handleEditSource to deep-link straight to Connection settings.
+  const [detailInitialTab, setDetailInitialTab] = useState<'overview' | 'connection' | 'edit-syncs' | 'explore' | 'builds' | null>(null);
+
   // ── Report view changes upstream ──
   useEffect(() => {
     onViewChange?.(activeView, selectedIntegration?.id || null, existingCredentialId);
@@ -103,6 +107,27 @@ export default function IntegracionesClient({
 
   // ── Status data ──
   const statusData = useIntegrationStatus(userId);
+
+  // ── Sync counts per credential ──
+  // Fetched once via /api/projects?scope=sync_counts. Single round trip,
+  // returns { [credentialId]: number }. Refetched on view changes that may
+  // invalidate counts (returning from source-detail, after disconnect).
+  const [syncCounts, setSyncCounts] = useState<Record<string, number>>({});
+
+  const refetchSyncCounts = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const resp = await fetch(`/api/projects?scope=sync_counts&userId=${userId}`);
+      if (resp.ok) {
+        const data = await resp.json();
+        setSyncCounts(data.counts || {});
+      }
+    } catch (err) {
+      console.warn('[Integraciones] failed to fetch sync counts:', err);
+    }
+  }, [userId]);
+
+  useEffect(() => { refetchSyncCounts(); }, [refetchSyncCounts]);
 
   // ============================================================================
   // CONNECTED SOURCES
@@ -130,21 +155,22 @@ export default function IntegracionesClient({
           shopify: 'Shopify (OAuth)', hubspot: 'HubSpot (API)',
           excel: 'Microsoft Excel (OAuth/API)', azure: 'Microsoft Azure (OAuth/API)',
         };
+        const credId = status.credentialId;
         sources.push({
-          id: `${integration.id}-${status.credentialId || 'default'}`,
+          id: `${integration.id}-${credId || 'default'}`,
           integrationId: integration.id,
           name: `Data Connection — ${integration.name}`,
           logo: integration.logo,
           type: protocolMap[integration.id] || integration.name,
-          syncCount: integration.type === 'webhook' ? 1 : 0,
+          syncCount: credId ? (syncCounts[credId] || 0) : 0,
           connectionType: connectionTypeMap[integration.type] || 'Worker',
-          credentialId: status.credentialId,
+          credentialId: credId,
           isFavorite: false,
         });
       }
     });
     return sources;
-  }, [statusMap]);
+  }, [statusMap, syncCounts]);
 
   // ============================================================================
   // OAUTH CALLBACK
@@ -248,7 +274,8 @@ export default function IntegracionesClient({
     setSelectedIntegration(null); setSourceConfig(null);
     setExistingCredentialId(null); setSubView(null);
     statusData.refetch();
-  }, [statusData]);
+    refetchSyncCounts();
+  }, [statusData, refetchSyncCounts]);
 
   const handleSelectExistingSource = useCallback((source: ConnectedSource) => {
     const integration = IntegrationRegistry.getAll().find(i => i.id === source.integrationId);
@@ -257,6 +284,20 @@ export default function IntegracionesClient({
     previousViewRef.current = activeView;
     setSelectedIntegration(integration); setSourceConfig(config);
     setExistingCredentialId(source.credentialId || null);
+    setDetailInitialTab(null);
+    setActiveView('source-detail');
+  }, [activeView]);
+
+  // Edit from the row menu — same navigation as a normal click but lands
+  // directly on the Connection settings tab instead of Overview.
+  const handleEditSource = useCallback((source: ConnectedSource) => {
+    const integration = IntegrationRegistry.getAll().find(i => i.id === source.integrationId);
+    if (!integration) { toast.error('Integration not found', { description: source.integrationId }); return; }
+    const config: SourceConfig = { integrationId: source.integrationId, sourceName: source.name, credentials: {} };
+    previousViewRef.current = activeView;
+    setSelectedIntegration(integration); setSourceConfig(config);
+    setExistingCredentialId(source.credentialId || null);
+    setDetailInitialTab('connection');
     setActiveView('source-detail');
   }, [activeView]);
 
@@ -270,8 +311,9 @@ export default function IntegracionesClient({
       if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || 'Error al desconectar'); }
       toast.success(`${source.name} — Desconectado`, { description: 'Los datos sincronizados serán eliminados.' });
       statusData.refetch();
+      refetchSyncCounts();
     } catch (error: any) { toast.error('Error', { description: error.message }); }
-  }, [userId, statusData]);
+  }, [userId, statusData, refetchSyncCounts]);
 
   const handleNavBack = useCallback(() => {
     if (subView) { setSubView(null); }
@@ -376,13 +418,13 @@ export default function IntegracionesClient({
       {/* ── CONTENT ── */}
       <div className={styles.contentArea}>
         {activeView === 'overview' && <ConnectionOverview recentSources={connectedSources} onNewSource={handleNewSource} onSelectSource={handleSelectExistingSource} />}
-        {activeView === 'sources' && <SourcesList sources={connectedSources} onNewSource={handleNewSource} onSelectSource={handleSelectExistingSource} onDisconnect={handleDisconnect} />}
+        {activeView === 'sources' && <SourcesList sources={connectedSources} onNewSource={handleNewSource} onSelectSource={handleSelectExistingSource} onEditSource={handleEditSource} onDisconnect={handleDisconnect} />}
         {activeView === 'new-source' && <NewSourceSelector onBack={handleBackFromSelector} onSelectSource={handleSelectSourceType} hideHeader />}
         {activeView === 'setup-source' && selectedIntegration && (
           <SourceSetupWizard integration={selectedIntegration} onBack={handleBackFromSetup} onComplete={handleSetupComplete} userId={userId} oauthConnected={oauthConnected} resumeStep={resumeWizardStep} hideHeader />
         )}
         {activeView === 'source-detail' && selectedIntegration && sourceConfig && userId && (
-          <SourceDetailView integration={selectedIntegration} sourceConfig={sourceConfig} userId={userId} existingCredentialId={existingCredentialId} onBack={handleBackFromDetail} onSyncComplete={() => statusData.refetch()} hideHeader onSubViewChange={setSubView} subView={subView} onCredentialIdChange={(cid) => setExistingCredentialId(cid)} />
+          <SourceDetailView integration={selectedIntegration} sourceConfig={sourceConfig} userId={userId} existingCredentialId={existingCredentialId} initialTab={detailInitialTab ?? undefined} onBack={handleBackFromDetail} onSyncComplete={() => statusData.refetch()} hideHeader onSubViewChange={setSubView} subView={subView} onCredentialIdChange={(cid) => setExistingCredentialId(cid)} />
         )}
       </div>
     </div>

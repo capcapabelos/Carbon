@@ -162,6 +162,31 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ source: data || null });
   }
 
+  // ── Scope: sync_counts — count of `sync` files grouped by credential ──
+  // Used by IntegracionesClient/SourcesList to show "X syncs" per source
+  // without having to issue one request per credential. Single round trip.
+  // Returns { counts: { [credentialId]: number } }.
+  if (scope === 'sync_counts') {
+    const { data, error } = await supabaseAdmin
+      .from('project_files')
+      .select('source_id')
+      .eq('user_id', userId)
+      .eq('type', 'sync')
+      .eq('trash_status', 'active')
+      .not('source_id', 'is', null);
+
+    if (error) {
+      console.error('[Projects API] sync_counts error:', error);
+      return NextResponse.json({ counts: {} });
+    }
+    const counts: Record<string, number> = {};
+    for (const row of data || []) {
+      const cid = (row as { source_id: string | null }).source_id;
+      if (cid) counts[cid] = (counts[cid] || 0) + 1;
+    }
+    return NextResponse.json({ counts });
+  }
+
   // ── Scope: syncs_by_credential — list all `sync` files for a credential ──
   // Used by SourceDetailView to render the list of existing syncs of a source.
   // Returns { syncs: ProjectFile[] }. N syncs per credential.

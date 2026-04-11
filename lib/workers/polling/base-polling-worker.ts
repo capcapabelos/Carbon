@@ -148,6 +148,34 @@ export interface PollingJobData {
   };
 }
 
+/**
+ * One foreign-key constraint discovered on a source table.
+ *
+ * Shape mirrors what `information_schema.table_constraints` /
+ * `key_column_usage` / `constraint_column_usage` produce on Postgres
+ * (and the equivalent catalogs on MySQL/SQL Server/Oracle when those
+ * adapters are extended). The names use the same vocabulary the rest
+ * of the worker layer uses ("schema" = namespace, "table" = relation,
+ * "column" = column) so consumers don't need a second mental model.
+ *
+ * Composite FKs (multi-column) emit ONE entry per column pair, sharing
+ * the same `name`. Consumers that care about composite-ness can group
+ * by `name`; consumers that just need "what does this column point to"
+ * read each entry independently.
+ */
+export interface ForeignKey {
+  /** The constraint name as reported by the source catalog (stable identity). */
+  name: string;
+  /** The local column on this table that holds the FK value. */
+  column: string;
+  /** Schema of the referenced table. */
+  refSchema: string;
+  /** Referenced table name. */
+  refTable: string;
+  /** Referenced column on the referenced table. */
+  refColumn: string;
+}
+
 export interface TableSchema {
   tableName: string;
   schema: string;
@@ -157,6 +185,14 @@ export interface TableSchema {
     nullable: boolean;
     isPrimaryKey: boolean;
   }>;
+  /**
+   * Foreign-key constraints discovered on this table. Optional because
+   * not every adapter introspects FKs (cloud connectors and the
+   * database adapters that haven't been extended yet leave this
+   * `undefined`). Consumers should treat `undefined` and `[]`
+   * identically — both mean "no known FKs on this table".
+   */
+  foreignKeys?: ForeignKey[];
   estimatedRows: number;
   hasTimestampColumn: boolean;
   suggestedTimestampColumn?: string;
@@ -1133,6 +1169,11 @@ export abstract class BasePollingWorker {
       tablesToSync.map(t => ({
         datasetName: t.tableName,
         columns: this.columnsToSchema(t.columns),
+        // Forward whatever the adapter discovered. `undefined` from
+        // adapters that don't introspect FKs is fine — DatasetWriter
+        // omits the column from the INSERT and the DB default
+        // ('[]'::jsonb) wins. Postgres always supplies an array.
+        foreignKeys: t.foreignKeys,
       }))
     );
 
@@ -1254,7 +1295,13 @@ export abstract class BasePollingWorker {
             freshness_window_days: freshnessWindowDays,
             resumed_from_checkpoint: resumedFromCheckpoint,
             previous_rows_processed: previousRowsProcessed,
-          }
+          },
+          // Forward FKs from discovery → writer.updateDatasetStats so
+          // every full_sync of this table refreshes its FK metadata
+          // alongside the column schema. Adapters that don't introspect
+          // pass `undefined` here and the writer leaves the column
+          // unchanged.
+          tableInfo.foreignKeys,
         );
 
         // ──────────────────────────────────────────────────────────────────

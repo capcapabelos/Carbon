@@ -60,6 +60,7 @@ import {
   BaseDatabaseAdapter,
   ConnectionCredentials,
   TableSchema,
+  ForeignKey,
   FetchResult,
   PollingStrategy,
   RowBatch,
@@ -256,6 +257,86 @@ export class MySQLAdapter extends BaseDatabaseAdapter {
       [database]
     );
 
+    // ──────────────────────────────────────────────────────────────────
+    // Foreign-key introspection — single batch query
+    // ──────────────────────────────────────────────────────────────────
+    // MySQL exposes FK metadata directly on `INFORMATION_SCHEMA.KEY_COLUMN_USAGE`:
+    // every row where REFERENCED_TABLE_NAME is non-NULL is one FK column
+    // pair. Composite FKs emit N rows sharing the same CONSTRAINT_NAME,
+    // ordered by ORDINAL_POSITION — same shape as the postgres path so
+    // the downstream grouping logic in the generator works unchanged.
+    //
+    // Mirror of the postgres adapter's design:
+    //   • Single batch query for the entire database (NOT N+1 per table).
+    //   • Result indexed by tableName into a Map for O(1) lookup in the
+    //     loop below.
+    //   • Try/catch makes failures non-fatal: if KEY_COLUMN_USAGE is
+    //     unavailable (extremely rare on MySQL — it's part of the SQL
+    //     standard surface) we fall through to `foreignKeys = undefined`
+    //     and the writer leaves the foreign_keys column unchanged.
+    //   • Tracks `fkIntrospectionSucceeded` separately from `Map.size > 0`
+    //     so the writer can distinguish "looked + found nothing" (emit
+    //     `[]`, clears stale state) from "didn't look at all" (emit
+    //     undefined, preserves prior FK metadata on the row).
+    let fkByTable = new Map<string, ForeignKey[]>();
+    let fkIntrospectionSucceeded = false;
+    try {
+      const [fkResult] = await this.pool.query(
+        `
+        SELECT
+          CONSTRAINT_NAME       AS name,
+          TABLE_NAME            AS table_name,
+          COLUMN_NAME           AS column_name,
+          REFERENCED_TABLE_SCHEMA AS ref_schema,
+          REFERENCED_TABLE_NAME AS ref_table,
+          REFERENCED_COLUMN_NAME AS ref_column
+        FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+        WHERE TABLE_SCHEMA = ?
+          AND REFERENCED_TABLE_NAME IS NOT NULL
+        ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION
+        `,
+        [database]
+      );
+
+      for (const row of fkResult as any[]) {
+        const tableName = row.table_name as string;
+        const fk: ForeignKey = {
+          name: row.name as string,
+          column: row.column_name as string,
+          // Fallback to the local database when REFERENCED_TABLE_SCHEMA
+          // is null — happens on cross-database FKs that point at a
+          // schema mysql can't introspect from this connection. Most
+          // FKs stay inside the same database and `ref_schema` matches
+          // `database`.
+          refSchema: (row.ref_schema as string) || database,
+          refTable: row.ref_table as string,
+          refColumn: row.ref_column as string,
+        };
+        const list = fkByTable.get(tableName);
+        if (list) list.push(fk);
+        else fkByTable.set(tableName, [fk]);
+      }
+
+      fkIntrospectionSucceeded = true;
+      workerLogger.debug(
+        {
+          database,
+          tablesWithFks: fkByTable.size,
+          totalFks: (fkResult as any[]).length,
+        },
+        `🔗 [MySQL] Discovered ${(fkResult as any[]).length} foreign keys across ${fkByTable.size} tables`
+      );
+    } catch (err: any) {
+      // Leave fkIntrospectionSucceeded=false → loop emits
+      // foreignKeys=undefined → writer skips the column → existing
+      // FK metadata on the dataset row survives the failure.
+      fkByTable = new Map();
+      workerLogger.warn(
+        { database, error: err.message },
+        `⚠️ [MySQL] Foreign-key discovery failed — proceeding without FK metadata`
+      );
+    }
+
     for (const tableRow of tablesResult as any[]) {
       const tableName = tableRow.TABLE_NAME;
 
@@ -298,10 +379,22 @@ export class MySQLAdapter extends BaseDatabaseAdapter {
           ['INT', 'BIGINT', 'SMALLINT', 'MEDIUMINT'].includes(c.type)
       );
 
+      // Attach this table's FKs. Three states matter to the writer:
+      //   • introspection succeeded + table has FKs → emit the array
+      //   • introspection succeeded + table has 0 FKs → emit `[]`
+      //     so the writer clears any stale FK metadata on this row
+      //   • introspection failed entirely → emit `undefined` so the
+      //     writer skips the FK column and leaves prior metadata
+      //     intact (graceful degradation).
+      const tableForeignKeys: ForeignKey[] | undefined = fkIntrospectionSucceeded
+        ? (fkByTable.get(tableName) ?? [])
+        : undefined;
+
       tables.push({
         tableName,
         schema: database,
         columns,
+        foreignKeys: tableForeignKeys,
         estimatedRows: tableRow.TABLE_ROWS || 0,
         hasTimestampColumn: timestampCols.length > 0,
         suggestedTimestampColumn: suggestedTimestamp?.name,

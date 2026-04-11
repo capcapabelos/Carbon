@@ -68,6 +68,25 @@ export interface ColumnSchema {
   nullable?: boolean;
 }
 
+/**
+ * Foreign-key constraint as discovered by an adapter's `discoverTables()`.
+ *
+ * Mirrors the `ForeignKey` interface in base-polling-worker.ts. Re-declared
+ * here (instead of imported) to keep DatasetWriter free of any worker-layer
+ * imports — the writer is also used by the ingest API and we don't want a
+ * cycle. The shape is kept identical so passing values across the boundary
+ * is structurally compatible at the type level.
+ *
+ * Composite FKs emit one entry per column pair, sharing the same `name`.
+ */
+export interface DatasetForeignKey {
+  name: string;
+  column: string;
+  refSchema: string;
+  refTable: string;
+  refColumn: string;
+}
+
 export interface WriteResult {
   datasetId: string;
   transactionId: string;
@@ -724,13 +743,30 @@ export class DatasetWriter {
     batches: AsyncIterable<Record<string, any>[]>,
     mode: WriteMode = 'REPLACE',
     metadata?: Record<string, any>,
+    /**
+     * Optional foreign-key metadata for this dataset, as introspected
+     * by the adapter at discovery time. Persistence semantics:
+     *   • undefined → adapter did not introspect FKs (cloud connectors,
+     *                 transient introspection failures). Existing
+     *                 `foreign_keys` column on the row is left
+     *                 unchanged so prior metadata survives.
+     *   • []        → adapter introspected and found no FKs on this
+     *                 table. Existing column is overwritten with `[]`
+     *                 to clear stale state.
+     *   • [...]     → adapter found these FKs. Existing column is
+     *                 overwritten with the new array.
+     * Postgres always passes either an array or `[]` (the only
+     * undefined path is a transient introspection query failure).
+     * Other adapters pass nothing → undefined → no-op.
+     */
+    foreignKeys?: DatasetForeignKey[],
   ): Promise<WriteResult | null> {
     if (!this.hasOutputFolder) return null;
 
     try {
       const displayName = metadata?.display_name as string | undefined;
       const contentType = (metadata?.content_type as 'table' | 'page' | 'file') || 'table';
-      const dataset = await this.findOrCreateDataset(datasetName, columns, displayName, contentType);
+      const dataset = await this.findOrCreateDataset(datasetName, columns, displayName, contentType, foreignKeys);
       const isNew = !this.datasetCache.has(datasetName) || dataset.storageBackend === 'postgres';
       const backend = getBackend(dataset.storageBackend);
 
@@ -788,7 +824,7 @@ export class DatasetWriter {
           ? startIndex + result.rowsWritten
           : result.rowsWritten;
 
-        await this.updateDatasetStats(dataset.id, columns, finalRowCount, result.sizeBytes);
+        await this.updateDatasetStats(dataset.id, columns, finalRowCount, result.sizeBytes, foreignKeys);
 
         workerLogger.info({
           datasetName, datasetId: dataset.id,
@@ -885,8 +921,20 @@ export class DatasetWriter {
     columns: ColumnSchema[],
     rowCount: number,
     sizeBytes: number,
+    /**
+     * Optional FK refresh. Three states (see writeDatasetStreaming
+     * for the full contract):
+     *   • undefined → omit `foreign_keys` from the UPDATE payload.
+     *                 Existing column value is preserved unchanged.
+     *                 This is the "adapter doesn't introspect FKs"
+     *                 path (cloud connectors, transient failures).
+     *   • []        → write `[]`. Adapter introspected and found no
+     *                 FKs on this table — clears any prior state.
+     *   • [...]     → write the array. Normal refresh.
+     */
+    foreignKeys?: DatasetForeignKey[],
   ): Promise<void> {
-    await supabaseAdmin.from('datasets').update({
+    const updatePayload: Record<string, any> = {
       row_count: rowCount,
       size_bytes: sizeBytes,
       column_count: columns.length,
@@ -894,7 +942,11 @@ export class DatasetWriter {
       last_sync_at: new Date().toISOString(),
       status: 'active',
       sync_error: null,
-    }).eq('id', datasetId);
+    };
+    if (foreignKeys !== undefined) {
+      updatePayload.foreign_keys = foreignKeys;
+    }
+    await supabaseAdmin.from('datasets').update(updatePayload).eq('id', datasetId);
   }
 
   // ============================================================================
@@ -909,6 +961,16 @@ export class DatasetWriter {
     columns: ColumnSchema[],
     displayName?: string,
     contentType: 'table' | 'page' | 'file' = 'table',
+    /**
+     * Optional FKs to seed on creation (forwarded into the INSERT
+     * payload). On the existing-row path we DON'T overwrite FKs here
+     * — the writer's later updateDatasetStats() owns the per-sync
+     * refresh and is the single source of truth for FK propagation.
+     * Keeping creation and update in sync would just produce two
+     * places to maintain the same logic. See updateDatasetStats() for
+     * the undefined / [] / [...] semantics.
+     */
+    foreignKeys?: DatasetForeignKey[],
   ): Promise<DatasetMeta> {
     // ── Check cache ──
     const cached = this.datasetCache.get(datasetName);
@@ -1033,22 +1095,33 @@ export class DatasetWriter {
     if (fileErr) throw new Error(`File creation failed: ${fileErr.message}`);
 
     // ── Create dataset ──
+    // foreign_keys is only included when the adapter actually
+    // introspected FKs (undefined → omit → DB default `'[]'::jsonb`
+    // applies). The empty-array case (`[]`) is included explicitly
+    // because that's the "looked, found none" semantic — equivalent
+    // to the default but conceptually distinct, and the writer treats
+    // it that way to keep behaviour symmetric with updateDatasetStats.
+    const insertPayload: Record<string, any> = {
+      user_id: this.userId,
+      project_id: this.projectId!,
+      file_id: file!.id,
+      credential_id: this.credentialId,
+      sync_file_id: this.syncFileId,
+      service: this.serviceType,
+      name: datasetName,
+      display_name: displayName || datasetName,
+      schema: columns,
+      column_count: columns.length,
+      content_type: contentType,
+      storage_backend: 'postgres', // Default — future: auto-select
+    };
+    if (foreignKeys !== undefined) {
+      insertPayload.foreign_keys = foreignKeys;
+    }
+
     const { data: dataset, error: dsErr } = await supabaseAdmin
       .from('datasets')
-      .insert({
-        user_id: this.userId,
-        project_id: this.projectId!,
-        file_id: file!.id,
-        credential_id: this.credentialId,
-        sync_file_id: this.syncFileId,
-        service: this.serviceType,
-        name: datasetName,
-        display_name: displayName || datasetName,
-        schema: columns,
-        column_count: columns.length,
-        content_type: contentType,
-        storage_backend: 'postgres', // Default — future: auto-select
-      })
+      .insert(insertPayload)
       .select('id')
       .single();
 
@@ -1102,6 +1175,16 @@ export class DatasetWriter {
       columns: ColumnSchema[];
       displayName?: string;
       contentType?: 'table' | 'page' | 'file';
+      /**
+       * Optional FK metadata to seed at row creation. Same semantics
+       * as writeDatasetStreaming's `foreignKeys` parameter — undefined
+       * leaves the column at its DB default ('[]'::jsonb), an empty
+       * array writes `[]` explicitly, and a populated array writes
+       * the FKs. Only consumed when this prewarm actually creates a
+       * new dataset row; existing rows pick up FKs later via
+       * updateDatasetStats during the write phase.
+       */
+      foreignKeys?: DatasetForeignKey[];
     }>,
   ): Promise<void> {
     if (!this.hasOutputFolder || entries.length === 0) return;
@@ -1121,6 +1204,7 @@ export class DatasetWriter {
           entry.columns,
           entry.displayName,
           entry.contentType || 'table',
+          entry.foreignKeys,
         );
         warmed++;
       } catch (err: any) {
