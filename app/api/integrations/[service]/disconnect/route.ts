@@ -148,33 +148,64 @@ async function orphanSourceArtifacts(
   let orphanedSyncs = 0;
   let sourceFilesRemoved = 0;
 
-  // ── 1. Orphan `datasets` rows + collect their file_ids ──
+  // ── 1. Orphan `project_files` of type='dataset' whose credential is gone ──
   //
-  // Two-step (SELECT → filter in JS → UPDATE by id list) instead of a
-  // chained UPDATE+OR+SELECT. Reasons:
-  //   1. Chaining `.or()` on `.update()` in supabase-js has historically
-  //      had inconsistent behaviour — the OR clause sometimes applies to
-  //      the implicit SELECT, sometimes to the UPDATE, depending on SDK
-  //      version. The safest pattern is to never combine them.
-  //   2. We filter by `credential_id IN (deletedCredentialIds)` instead
-  //      of `service`. This is the correct semantic key — the credentials
-  //      are exactly what we just deleted, so any dataset that referenced
-  //      one of them is now orphaned. Filtering by service alone would
-  //      sweep up unrelated datasets if the user has multiple credentials
-  //      of the same service type, and would miss datasets where the
-  //      `service` column doesn't match the registry id verbatim.
-  //   3. Idempotency in JS: we exclude rows already marked 'orphaned'
-  //      so re-running disconnect is a no-op.
+  // This MIRRORS the proven sync path below: query `project_files` directly
+  // by (user_id, type='dataset', source_id IN deletedCredentialIds) and
+  // hand the resulting ids to mergeOrphanMetadata. We do NOT detour through
+  // the `datasets` table here because that path silently fails when:
+  //   • datasets.credential_id has drifted from the source_id used by the
+  //     filesystem row (e.g. legacy data, OAuth services, manual ingest)
+  //   • datasets.file_id is null for any reason
+  //   • the SDK behaves inconsistently with chained .in() filters
+  //
+  // The OrphanIndicator across the app reads from project_files.metadata,
+  // so this UPDATE is the one that actually controls the warning icons in
+  // Project & Files, FileBrowserModal, GraphEditor lineage cards, etc.
+  if (deletedCredentialIds.length > 0) {
+    try {
+      const { data: dsFileRows, error } = await supabaseAdmin
+        .from('project_files')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('type', 'dataset')
+        .eq('trash_status', 'active')
+        .in('source_id', deletedCredentialIds);
+
+      if (error) {
+        console.error('[Disconnect] Failed to query dataset project_files:', error.message);
+      } else {
+        const dsFileIds = (dsFileRows ?? []).map(r => r.id);
+        await mergeOrphanMetadata(dsFileIds, orphanedAt);
+        orphanedDatasets = dsFileIds.length;
+        console.log(
+          `[Disconnect] Marked ${dsFileIds.length} dataset project_files as orphaned for ${service}/${userId}`
+        );
+      }
+    } catch (err: any) {
+      console.error('[Disconnect] Exception while orphaning dataset files:', err.message);
+    }
+  }
+
+  // ── 1b. Independently flip `datasets.status='orphaned'` ──
+  //
+  // The DatasetTab sidebar reads `ds.status === 'orphaned'` (not metadata),
+  // so we still need to flip the lifecycle column on the `datasets` table.
+  // Done as a SEPARATE step so a failure here cannot prevent the project_files
+  // metadata update above — the two are independently load-bearing for
+  // different surfaces in the UI and must be allowed to fail individually.
+  // Filtered by credential_id because that IS the column on `datasets` that
+  // holds the source reference.
   if (deletedCredentialIds.length > 0) {
     try {
       const { data: candidateRows, error: selErr } = await supabaseAdmin
         .from('datasets')
-        .select('id, file_id, status')
+        .select('id, status')
         .eq('user_id', userId)
         .in('credential_id', deletedCredentialIds);
 
       if (selErr) {
-        console.error('[Disconnect] Failed to select dataset rows for orphaning:', selErr.message);
+        console.error('[Disconnect] Failed to select datasets table rows:', selErr.message);
       } else {
         const toOrphan = (candidateRows || []).filter(r => r.status !== 'orphaned');
         if (toOrphan.length > 0) {
@@ -188,16 +219,16 @@ async function orphanSourceArtifacts(
             })
             .in('id', ids);
           if (updErr) {
-            console.error('[Disconnect] Failed to update dataset rows:', updErr.message);
+            console.error('[Disconnect] Failed to update datasets table rows:', updErr.message);
           } else {
-            orphanedDatasets = toOrphan.length;
-            const fileIds = toOrphan.map(r => r.file_id).filter(Boolean) as string[];
-            await mergeOrphanMetadata(fileIds, orphanedAt);
+            console.log(
+              `[Disconnect] Set datasets.status='orphaned' on ${ids.length} rows for ${service}/${userId}`
+            );
           }
         }
       }
     } catch (err: any) {
-      console.error('[Disconnect] Exception while orphaning datasets:', err.message);
+      console.error('[Disconnect] Exception while updating datasets table:', err.message);
     }
   }
 
