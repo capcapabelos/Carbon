@@ -53,14 +53,15 @@ export async function GET(request: NextRequest) {
     // ── Global relation index: ALL relationships between ALL artifact types for this user ──
     if (scope === 'relation_index') {
       const [dsRes, otdRes, ltRes, pfRes] = await Promise.all([
-        // credential ↔ dataset
-        supabaseAdmin.from('datasets').select('id, name, credential_id').eq('user_id', userId),
+        // credential ↔ dataset — `sync_file_id` is the canonical owner
+        // pointer used by the sync→dataset edge dedup below.
+        supabaseAdmin.from('datasets').select('id, name, credential_id, sync_file_id').eq('user_id', userId),
         // dataset ↔ object_type
         supabaseAdmin.from('object_type_datasets').select('dataset_id, object_type_id'),
         // object_type ↔ link_type
         supabaseAdmin.from('link_types').select('id, source_type_id, target_type_id').eq('user_id', userId).neq('status', 'archived'),
         // project_files: include 'source' + 'sync' so Camino Z files become first-class lineage citizens
-        supabaseAdmin.from('project_files').select('id, type, source_id, metadata, project_id')
+        supabaseAdmin.from('project_files').select('id, type, source_id, metadata, project_id, created_at')
           .eq('user_id', userId)
           .in('type', ['dataset', 'object_type', 'object', 'link_type', 'training_run', 'trained_model', 'notebook', 'source', 'sync'])
           .eq('trash_status', 'active'),
@@ -75,20 +76,53 @@ export async function GET(request: NextRequest) {
       // For each `sync` file in project_files:
       //   • emit credential → sync         (sync.source_id is the credential id)
       //   • for each tableName in metadata.selectedTables, find the matching
-      //     dataset (by credential_id + dataset name) and emit sync → dataset.
+      //     dataset (by credential_id + dataset name) and emit sync → dataset
+      //     ONLY when this sync is the canonical owner of the dataset.
       //   • mark each (credential_id, dataset.id) pair as "claimed by sync"
       //     so we don't ALSO emit a direct credential → dataset edge below.
       //
-      // Datasets without an owning sync file (legacy ingestions) keep their
-      // direct credential → dataset edge — backwards compat preserved.
+      // ── Canonical owner rule (the rebirth-safety contract) ──
+      // `datasets.sync_file_id` is the single source of truth for "which
+      // sync currently produces this dataset". Each rebirth updates this
+      // column to point at the freshly-created sync. Stale syncs from
+      // earlier reconnections / replaced configs remain in project_files
+      // (so the user can still inspect them as standalone artifacts) but
+      // they MUST NOT have a downstream edge to the dataset they no longer
+      // produce — otherwise the lineage canvas shows N stale syncs all
+      // converging on the same dataset.
+      //
+      // Two-tier filter:
+      //   1. If `dataset.sync_file_id` is set, only that sync wins. All
+      //      other syncs that happen to match by (credential, name) are
+      //      filtered out — they're stale.
+      //   2. If `dataset.sync_file_id` IS NULL (legacy ingestion), the
+      //      latest sync (by created_at desc) wins. We dedupe per dataset
+      //      so the lineage never shows multiple parents for one dataset.
+      //
+      // Datasets without ANY matching sync keep their direct credential
+      // → dataset edge — backwards compat preserved.
       // ─────────────────────────────────────────────────────────────
-      const syncFiles = (pfRes.data || []).filter(pf => pf.type === 'sync');
+      const syncFilesRaw = (pfRes.data || []).filter(pf => pf.type === 'sync');
+
+      // Sort newest-first so the legacy fallback in the loop below picks
+      // the most recent sync deterministically when no canonical owner
+      // is declared on the dataset.
+      const syncFiles = [...syncFilesRaw].sort((a: any, b: any) => {
+        const at = (a.created_at as string) || '';
+        const bt = (b.created_at as string) || '';
+        return bt.localeCompare(at);
+      });
 
       // (credential_id, datasetName) → datasetId — for fast sync→dataset lookups
       const datasetByCredAndName = new Map<string, string>();
+      // dataset_id → canonical owning sync_file_id (datasets.sync_file_id)
+      const canonicalOwnerByDatasetId = new Map<string, string>();
       for (const d of (dsRes.data || [])) {
         if (d.credential_id && d.name) {
           datasetByCredAndName.set(`${d.credential_id}:${d.name}`, d.id);
+        }
+        if ((d as any).sync_file_id) {
+          canonicalOwnerByDatasetId.set(d.id, (d as any).sync_file_id);
         }
       }
 
@@ -96,12 +130,17 @@ export async function GET(request: NextRequest) {
       // credential → dataset edges are skipped for these to avoid emitting
       // two parallel paths to the same dataset.
       const claimedByCredAndDatasetId = new Set<string>();
+      // dataset_id → already has a sync→dataset edge in `edges`. Used by
+      // the legacy fallback (datasets without sync_file_id) to keep the
+      // edge count at exactly one per dataset.
+      const datasetEdgeEmitted = new Set<string>();
 
       for (const sf of syncFiles) {
         const credentialId = sf.source_id || (sf.metadata as any)?.credentialId;
         if (!credentialId) continue;
 
-        // credential → sync
+        // credential → sync (always — every sync gets its credential edge,
+        // even if it's no longer the canonical owner of any dataset)
         edges.push({
           from: credentialId,
           fromType: 'credential',
@@ -110,13 +149,26 @@ export async function GET(request: NextRequest) {
           rel: 'configures',
         });
 
-        // sync → dataset (one per selectedTable that resolves)
+        // sync → dataset (one per selectedTable that resolves AND passes
+        // the canonical-owner / dedupe filter)
         const selectedTables: unknown = (sf.metadata as any)?.selectedTables;
         if (Array.isArray(selectedTables)) {
           for (const tName of selectedTables) {
             if (typeof tName !== 'string') continue;
             const dsId = datasetByCredAndName.get(`${credentialId}:${tName}`);
             if (!dsId) continue;
+
+            // ★ Canonical-owner filter — the rebirth-safety contract.
+            const declaredOwner = canonicalOwnerByDatasetId.get(dsId);
+            if (declaredOwner) {
+              // Tier 1: dataset declares an owner. Only that sync wins.
+              if (declaredOwner !== sf.id) continue;
+            } else {
+              // Tier 2: legacy dataset without owner. First sync (already
+              // sorted newest-first) wins; subsequent ones are stale.
+              if (datasetEdgeEmitted.has(dsId)) continue;
+            }
+
             edges.push({
               from: sf.id,
               fromType: 'sync',
@@ -124,6 +176,7 @@ export async function GET(request: NextRequest) {
               toType: 'dataset',
               rel: 'produces',
             });
+            datasetEdgeEmitted.add(dsId);
             claimedByCredAndDatasetId.add(`${credentialId}:${dsId}`);
           }
         }

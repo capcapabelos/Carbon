@@ -27,7 +27,10 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
-import { findOrphanCandidates } from '@/lib/datasets/orphan-rebirth';
+import {
+  findOrphanCandidates,
+  enrichDatasetsWithOrphanFlag,
+} from '@/lib/datasets/orphan-rebirth';
 
 // ============================================================================
 // CONFIG
@@ -181,6 +184,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
     }
 
+    // Read-time orphan enrichment — overwrites status='orphaned' when the
+    // credential is dead, so the frontend's `=== 'orphaned'` checks light
+    // up the OrphanIndicator everywhere without any extra wiring.
+    await enrichDatasetsWithOrphanFlag(userId, [dataset]);
+
     let rows: any[] = [];
     let totalRows = 0;
     let hasMore = false;
@@ -263,6 +271,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Dataset not found for file' }, { status: 404 });
     }
 
+    await enrichDatasetsWithOrphanFlag(userId, [dataset]);
+
     return NextResponse.json({ dataset });
   }
 
@@ -299,9 +309,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  // ── Enrich with sync_active flag ──
+  // ── Enrich with sync_active flag + orphan status ──
   // A dataset is sync_active when IT has an active per-dataset schedule.
+  // Orphan enrichment is read-time and self-healing — see
+  // lib/datasets/orphan-rebirth.ts → enrichDatasetsWithOrphanFlag.
   const datasets = data || [];
+  await enrichDatasetsWithOrphanFlag(userId, datasets);
 
   const enriched = datasets.map((d: any) => {
     const sc = d.sync_schedule;

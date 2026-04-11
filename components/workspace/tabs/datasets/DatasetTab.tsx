@@ -186,7 +186,7 @@ function Sidebar({ datasets, selected, search, loading, onSelect, onSearchChange
                 orphaned={ds.status === 'orphaned'}
                 size={11}
                 className={s.syncBadge}
-                title="Orphaned — source has been removed. This dataset is read-only."
+                title="Orphaned — source has been removed."
               />
               {ds.status === 'syncing' && <span className={s.liveDot} />}
               <span className={s.itemDots} onClick={e => { e.stopPropagation(); setDsMenu({ x: e.clientX, y: e.clientY, ds }); }}>⋮</span>
@@ -891,6 +891,18 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
   }, [userId, deepState?.selectedDatasetId, deepState?.fileId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { fetchDatasets(); }, [fetchDatasets]);
+
+  // ── Cross-tab refetch on dataset rebirth ──
+  // SourceDetailView dispatches `storely:dataset-rebirth` after a successful
+  // sync run that refreshed an orphaned dataset. We refresh the sidebar
+  // list so the orphan badge disappears in real-time without requiring
+  // a manual reload. The /api/datasets endpoint runs the canonical orphan
+  // enricher, so the new state is always coherent.
+  useEffect(() => {
+    const handler = () => { fetchDatasets(); };
+    window.addEventListener('storely:dataset-rebirth', handler);
+    return () => window.removeEventListener('storely:dataset-rebirth', handler);
+  }, [fetchDatasets]);
 
   const fetchRows = useCallback(async () => {
     if (!userId || !selectedId) return;

@@ -883,6 +883,16 @@ export abstract class BasePollingWorker {
       name: c.name,
       type: c.type,
       nullable: c.nullable,
+      // Forward PK info to the persisted schema so downstream consumers
+      // (graph schema generator, catalog validator's NOT NULL checks,
+      // anything that needs to know "what identifies a row in this
+      // table") can read it without re-introspecting the source.
+      // Previously this was stripped here — the adapter computed it,
+      // stored it on TableSchema.columns, and it vanished at the
+      // writer boundary. The cost of forwarding is ~1 byte per column
+      // in the JSONB; the value unlocks the "Generate from schema"
+      // feature producing graphs that pass validation on first click.
+      isPrimaryKey: c.isPrimaryKey,
     }));
   }
 

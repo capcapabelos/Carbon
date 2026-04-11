@@ -24,12 +24,8 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useWorkspace } from '../../WorkspaceShell';
 import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/IntegrationsTab';
-import { renderDatasetIcon } from '@/lib/icons/dataset';
-import Image from 'next/image';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
-import { getModelIconPath } from '@/components/workspace/tabs/studio/modelIcons';
 import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
-import { useDarkMode } from '@/context/DarkModeContext';
+import { FileTypeIcon } from './FileTypeIcon';
 import styles from './projects.module.css';
 import NewDropdown from './NewDropdown';
 import FileContextMenu from './FileContextMenu';
@@ -104,54 +100,10 @@ function formatDateShort(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
-  folder: { bp: 'folder-open', color: '#E8A838' },
-  dataset: { bp: 'th', color: '#2D8659' },
-  page: { bp: 'document', color: '#FBBF24' },
-  file: { bp: 'document', color: '#78909C' },
-  link: { bp: 'link', color: '#6366f1' },
-  object_type: { bp: 'cube', color: '#E07B39' },
-  object: { bp: 'symbol-circle', color: '#06B6D4' },
-  graph: { bp: 'graph', color: '#2d72d2' },
-  lineage: { bp: 'data-lineage', color: '#CF3F38' },
-  workflow: { bp: 'flow-branch', color: '#F59E0B' },
-  dashboard: { bp: 'page-layout', color: '#2d72d2' },
-  notebook: { bp: 'manual', color: '#845EF7' },
-  link_type: { bp: 'link', color: '#2d72d2' },
-  training_run: { bp: 'learning', color: '#8B5CF6' },
-  trained_model: { bp: 'model', color: '#8B5CF6' },
-  source: { bp: 'database', color: '#2d72d2' },
-  sync: { bp: 'data-sync', color: '#E07B39' },
-};
-
-function FileTypeIcon({ type, metadata, darkMode }: { type: string; metadata?: Record<string, any> | null; darkMode?: boolean }) {
-  // Object types and objects use their real BP icon + color from metadata
-  if ((type === 'object_type' || type === 'object') && metadata?.icon) {
-    return <>{renderIconByName(metadata.icon, 18, metadata.color || '#E07B39')}</>;
-  }
-  // Twin graphs honour metadata when present, fall back to brand blue
-  if (type === 'graph') {
-    return <>{renderIconByName(metadata?.icon || 'graph', 18, metadata?.color || '#2d72d2')}</>;
-  }
-  // Node graph editor (data lineage) — red brand
-  if (type === 'lineage') {
-    return <>{renderIconByName(metadata?.icon || 'data-lineage', 18, metadata?.color || '#CF3F38')}</>;
-  }
-  // Training runs and trained models use the brand SVG icon of the base model
-  if ((type === 'training_run' || type === 'trained_model') && metadata) {
-    const iconSrc = getModelIconPath(metadata.model_family, metadata.provider, metadata.base_model, darkMode);
-    if (iconSrc) return <Image src={iconSrc} alt="" width={18} height={18} style={{ borderRadius: 2 }} />;
-  }
-  // Sources use the real brand logo of their integration (postgres, mysql, hubspot, etc.)
-  if (type === 'source' && metadata?.service) {
-    const integration = IntegrationRegistry.getAll().find(i => i.id === metadata.service);
-    if (integration?.logo) {
-      return <Image src={integration.logo} alt={integration.name} width={18} height={18} style={{ objectFit: 'contain' }} />;
-    }
-  }
-  const cfg = FILE_TYPE_ICONS[type] || { bp: 'document', color: '#78909C' };
-  return <>{renderIconByName(cfg.bp, 18, cfg.color)}</>;
-}
+// Note: the FILE_TYPE_ICONS map and FileTypeIcon component now live in the
+// shared module ./FileTypeIcon.tsx so the same icon resolution is reused by
+// FileBrowserModal (and any other consumer of project_files rows). Import is
+// at the top of the file.
 
 /**
  * File-shape adapter around the shared OrphanIndicator. Only datasets
@@ -204,7 +156,6 @@ export default function ProjectDetailView({
 }: ProjectDetailViewProps) {
   const ws = useWorkspace();
   const { trackRecent } = ws;
-  const { darkMode } = useDarkMode();
   const [sidebarSection, setSidebarSection] = useState<SidebarSection>('files');
   const [files, setFiles] = useState<ProjectFile[]>([]);
   const [pinnedFiles, setPinnedFiles] = useState<ProjectFile[]>([]);
@@ -564,6 +515,16 @@ export default function ProjectDetailView({
     // once they're there. When SourceDetailView learns to auto-focus a
     // specific sync via syncFileId, we'll wire that here too.
     if (file.type === 'sync') {
+      // Orphaned syncs are read-only artifacts: the parent source/credential
+      // was deleted via /api/integrations/[service]/disconnect, which preserves
+      // the project_files row on purpose (orphanSourceArtifacts) and stamps
+      // metadata.orphaned = true. Without this guard the click would still
+      // navigate to a SourceDetailView that reconstructs a "ghost" source
+      // from the static IntegrationDefinition registry + residual metadata,
+      // even though the credential no longer exists. The OrphanIndicator
+      // tooltip already tells the user "This item is read-only" — this just
+      // makes the row actually behave that way.
+      if (file.metadata?.orphaned) return;
       const credentialId = file.metadata?.credentialId || file.source_id;
       const service = file.metadata?.service;
       if (!credentialId || !service) {
@@ -1146,7 +1107,7 @@ export default function ProjectDetailView({
                         >
                           <td>
                             <div className={styles.pdFileName}>
-                              <FileTypeIcon type={file.type} metadata={file.metadata} darkMode={darkMode} />
+                              <FileTypeIcon type={file.type} metadata={file.metadata} />
                               <OrphanIndicator file={file} />
                               {renamingFileId === file.id ? (
                                 <input
@@ -1207,7 +1168,7 @@ export default function ProjectDetailView({
                     <thead><tr><th>Name</th><th>Last updated</th><th>Type</th></tr></thead>
                     <tbody>
                       {sectionFiles.map(f => (
-                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} darkMode={darkMode} /><OrphanIndicator file={f} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td>{f.type}</td></tr>
+                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} /><OrphanIndicator file={f} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td>{f.type}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -1256,7 +1217,7 @@ export default function ProjectDetailView({
                     <thead><tr><th>Name</th><th>Last updated</th><th>Source</th></tr></thead>
                     <tbody>
                       {sectionFiles.map(f => (
-                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} darkMode={darkMode} /><OrphanIndicator file={f} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td style={{ color: 'var(--ws-text-tertiary)' }}>{f.source_id || '—'}</td></tr>
+                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} /><OrphanIndicator file={f} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td style={{ color: 'var(--ws-text-tertiary)' }}>{f.source_id || '—'}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -1311,7 +1272,7 @@ export default function ProjectDetailView({
                     <tbody>
                       {sectionFiles.map(f => (
                         <tr key={f.id}>
-                          <td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} darkMode={darkMode} /><OrphanIndicator file={f} />{f.name}</div></td>
+                          <td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} /><OrphanIndicator file={f} />{f.name}</div></td>
                           <td>{f.type}</td>
                           <td>{f.trashed_at ? formatDateShort(f.trashed_at) : '—'}</td>
                           <td onClick={e => e.stopPropagation()}>

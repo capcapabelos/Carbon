@@ -18,6 +18,7 @@ import { createPortal } from 'react-dom';
 import styles from './modelmanager.module.css';
 import { renderIconByName } from './objecttype/IconColorPicker';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
+import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
 
 // ============================================================================
 // TYPES
@@ -31,6 +32,12 @@ export interface BrowsedItem {
   projectId: string;
   projectName: string;
   sourceId?: string;
+  /**
+   * Carried through from project_files.metadata so the selection pill can
+   * surface an OrphanIndicator without re-fetching. Optional — search/pill
+   * paths that don't have it fall back to the orphanedFileIds map.
+   */
+  metadata?: Record<string, any> | null;
 }
 
 interface FileBrowserModalProps {
@@ -65,30 +72,23 @@ interface SearchResult {
   projectId?: string;
   parentId?: string;
   path?: string;
+  /** Carried through from project_files.metadata for orphan detection. */
+  metadata?: Record<string, any> | null;
+  /** sourceId is also returned by /api/projects?scope=search — used by the
+   *  exclude check below in the same way the browse view uses f.source_id. */
+  sourceId?: string | null;
 }
 
 // ============================================================================
 // ICONS
 // ============================================================================
-
-const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
-  project:     { bp: 'projects',     color: '#E8A838' },
-  folder:      { bp: 'folder-open',  color: '#E8A838' },
-  dataset:     { bp: 'th',           color: '#2D8659' },
-  page:        { bp: 'document',     color: '#FBBF24' },
-  file:        { bp: 'document',     color: '#78909C' },
-  object_type: { bp: 'cube',         color: '#E07B39' },
-  object:      { bp: 'symbol-circle',color: '#06B6D4' },
-  link_type:   { bp: 'link',         color: '#2d72d2' },
-  link:        { bp: 'link',         color: '#6366f1' },
-  graph:       { bp: 'layout',       color: '#CF3F38' },
-  notebook:    { bp: 'manual',       color: '#845EF7' },
-};
-
-function TypeIcon({ type }: { type: string }) {
-  const cfg = FILE_TYPE_ICONS[type] || { bp: 'document', color: '#78909C' };
-  return <>{renderIconByName(cfg.bp, 18, cfg.color)}</>;
-}
+//
+// Row icons are resolved by the shared <FileTypeIcon> imported above —
+// the same component the Files table in ProjectDetailView uses. This means
+// object_type rows show their real icon, sources show the integration logo,
+// training_runs show the model brand SVG, etc., with zero per-call-site
+// branching. The static fallback map (FILE_TYPE_ICONS) is exported from the
+// shared module if any future caller needs raw access for non-icon UI.
 
 function typeLabel(type: string): string {
   const map: Record<string, string> = {
@@ -131,6 +131,69 @@ export default function FileBrowserModal({
   const [selected, setSelected] = useState<Map<string, BrowsedItem>>(
     () => new Map((initialSelection || []).map(i => [i.id, i]))
   );
+
+  // ════════════════════════════════════════════════════════════════════
+  // ORPHAN-AWARENESS LAYER
+  // ════════════════════════════════════════════════════════════════════
+  // Single source of truth for orphan state inside the modal. Fetched
+  // ONCE on mount + refetched when another tab dispatches the rebirth
+  // event. Datasets are keyed by file_id so the lookup matches the
+  // `id` of any FileItem / SearchResult / BrowsedItem (project_files.id).
+  //
+  // Why a centralised set instead of relying on each row's metadata:
+  //   • The `metadata.orphaned` flag is written by the disconnect path,
+  //     but legacy data + edge cases may have datasets whose credential
+  //     is gone but whose flag was never written. The /api/datasets
+  //     endpoint runs the canonical orphan enricher (status='orphaned'
+  //     OR dead-credential fallback) so its `status` column is the
+  //     definitive read-time signal.
+  //   • Search results, browse rows, and selection pills all share the
+  //     same set so the OrphanIndicator never disagrees across surfaces.
+  //   • Cross-tab refresh: a successful sync rebirth dispatches
+  //     `storely:dataset-rebirth` and the set rebuilds, instantly
+  //     clearing badges on every row + pill in the open modal.
+  // ════════════════════════════════════════════════════════════════════
+  const [orphanedFileIds, setOrphanedFileIds] = useState<Set<string>>(new Set());
+
+  const refreshOrphanFlags = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const r = await fetch(`/api/projects?userId=${userId}&scope=orphaned_dataset_files`);
+      if (!r.ok) return;
+      const d = await r.json();
+      if (Array.isArray(d?.fileIds)) {
+        setOrphanedFileIds(new Set(d.fileIds as string[]));
+      }
+    } catch {
+      // Silent — the metadata fallback below still catches most cases.
+    }
+  }, [userId]);
+
+  useEffect(() => { refreshOrphanFlags(); }, [refreshOrphanFlags]);
+
+  /**
+   * Two-signal orphan check that works for any item shape (FileItem,
+   * SearchResult, BrowsedItem). Order of precedence:
+   *   1. Metadata flag — fastest, no network. Set by the disconnect path
+   *      directly on project_files.metadata.orphaned.
+   *   2. Centralised file-id set — covers datasets where the metadata
+   *      flag failed to write but the credential is still dead.
+   * Sync files use only signal #1 because the API set is dataset-only.
+   */
+  const isItemOrphaned = useCallback(
+    (item: { id: string; type: string; metadata?: Record<string, any> | null }) => {
+      if (item.type !== 'dataset' && item.type !== 'sync') return false;
+      if (item.metadata?.orphaned === true) return true;
+      if (item.type === 'dataset' && orphanedFileIds.has(item.id)) return true;
+      return false;
+    },
+    [orphanedFileIds],
+  );
+
+  // The cross-tab `storely:dataset-rebirth` listener lives further down in
+  // the file body — it depends on fetchFiles / fetchProjects / doSearch
+  // which are declared after this section. Keeping the listener after them
+  // avoids temporal-dead-zone references in the dependency array.
 
   // ── Data fetching (browse) ──
   const fetchProjects = useCallback(async () => {
@@ -186,6 +249,31 @@ export default function FileBrowserModal({
     return () => { if (searchTimerRef.current) clearTimeout(searchTimerRef.current); };
   }, [searchQuery, doSearch]);
 
+  // ── Cross-tab refresh on dataset rebirth ──
+  // When SourceDetailView dispatches `storely:dataset-rebirth` after a
+  // successful sync that re-parented an orphaned dataset, we refresh
+  // BOTH the centralised orphan set AND whichever browse/search view
+  // is currently loaded. The combined refresh ensures `metadata.orphaned`
+  // also clears on the file rows themselves, so the indicator drops in
+  // every surface (browse, search, pills) without the user touching the
+  // modal. Fire-and-forget — if any individual refetch fails the
+  // centralised set still wins, so the badge state never lies.
+  useEffect(() => {
+    const handler = () => {
+      refreshOrphanFlags();
+      if (isInSearch && searchQuery.trim()) {
+        doSearch(searchQuery);
+      } else if (navProjectId) {
+        const pid = folderStack.length > 0 ? folderStack[folderStack.length - 1].id : null;
+        fetchFiles(navProjectId, pid);
+      } else {
+        fetchProjects();
+      }
+    };
+    window.addEventListener('storely:dataset-rebirth', handler);
+    return () => window.removeEventListener('storely:dataset-rebirth', handler);
+  }, [refreshOrphanFlags, isInSearch, searchQuery, navProjectId, folderStack, fetchFiles, fetchProjects, doSearch]);
+
   // ── Navigation ──
   const openProject = (p: ProjectItem) => {
     setNavProjectId(p.id); setNavProjectName(p.name); setFolderStack([]);
@@ -201,10 +289,19 @@ export default function FileBrowserModal({
   // ── Selection ──
   const excludeSet = useMemo(() => new Set(excludeIds || []), [excludeIds]);
 
-  const selectItem = useCallback((id: string, name: string, displayName: string | undefined, type: string, projectId: string, projectName: string, sourceId?: string) => {
+  const selectItem = useCallback((
+    id: string,
+    name: string,
+    displayName: string | undefined,
+    type: string,
+    projectId: string,
+    projectName: string,
+    sourceId?: string,
+    metadata?: Record<string, any> | null,
+  ) => {
     if (!selectable.includes(type)) return;
     if (excludeSet.has(id) || (sourceId && excludeSet.has(sourceId))) return;
-    const item: BrowsedItem = { id, name, displayName: displayName || name, type, projectId, projectName, sourceId };
+    const item: BrowsedItem = { id, name, displayName: displayName || name, type, projectId, projectName, sourceId, metadata };
     setSelected(prev => {
       const next = new Map(prev);
       if (mode === 'single') { if (next.has(id)) next.clear(); else { next.clear(); next.set(id, item); } }
@@ -214,11 +311,11 @@ export default function FileBrowserModal({
   }, [mode, selectable, excludeSet]);
 
   const toggleFileSelect = useCallback((f: FileItem) => {
-    selectItem(f.id, f.name, f.display_name, f.type, navProjectId!, navProjectName, f.source_id);
+    selectItem(f.id, f.name, f.display_name, f.type, navProjectId!, navProjectName, f.source_id, f.metadata);
   }, [selectItem, navProjectId, navProjectName]);
 
   const toggleSearchSelect = useCallback((r: SearchResult) => {
-    selectItem(r.id, r.name, r.name, r.type, r.projectId || '', r.path?.split('/')[1] || '', undefined);
+    selectItem(r.id, r.name, r.name, r.type, r.projectId || '', r.path?.split('/')[1] || '', r.sourceId || undefined, r.metadata);
   }, [selectItem]);
 
   const isItemSelected = (id: string) => selected.has(id);
@@ -309,8 +406,9 @@ export default function FileBrowserModal({
           <div className={styles.fbPills}>
             {selectionArray.map(item => (
               <span key={item.id} className={styles.fbPill}>
-                <TypeIcon type={item.type} />
+                <FileTypeIcon type={item.type} metadata={item.metadata} />
                 <span className={styles.fbPillName}>{item.displayName || item.name}</span>
+                <OrphanIndicator orphaned={isItemOrphaned(item)} size={11} />
                 <button className={styles.fbPillX} onClick={() => removeSelected(item.id)}>
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
                     <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
@@ -359,9 +457,12 @@ export default function FileBrowserModal({
                         {isSel && <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round"><polyline points="20 6 9 17 4 12" /></svg>}
                       </span>
                     )}
-                    <TypeIcon type={r.type} />
+                    <FileTypeIcon type={r.type} metadata={r.metadata} />
                     <div className={styles.fbRowInfo}>
-                      <span className={styles.fbRowName}>{r.name}</span>
+                      <span className={styles.fbRowName} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {r.name}
+                        <OrphanIndicator orphaned={isItemOrphaned(r)} size={12} />
+                      </span>
                       <span className={styles.fbRowPath}>{r.path || typeLabel(r.type)}</span>
                     </div>
                     {r.type === 'project' && (
@@ -426,14 +527,11 @@ export default function FileBrowserModal({
                         {isSel && <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round"><polyline points="20 6 9 17 4 12" /></svg>}
                       </span>
                     )}
-                    <TypeIcon type={f.type} />
+                    <FileTypeIcon type={f.type} metadata={f.metadata} />
                     <div className={styles.fbRowInfo}>
                       <span className={styles.fbRowName} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {f.display_name || f.name}
-                        <OrphanIndicator
-                          orphaned={(f.type === 'dataset' || f.type === 'sync') && !!fMeta?.orphaned}
-                          size={12}
-                        />
+                        <OrphanIndicator orphaned={isItemOrphaned(f)} size={12} />
                       </span>
                       <span className={styles.fbRowType}>{isExcluded ? 'Already linked' : typeLabel(f.type)}</span>
                     </div>

@@ -20,6 +20,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
+import { enrichDatasetsWithOrphanFlag } from '@/lib/datasets/orphan-rebirth';
 
 // ── Enrich object_type / object files with icon & color from object_types ──
 async function enrichObjectFiles(files: any[]) {
@@ -184,6 +185,36 @@ export async function GET(request: NextRequest) {
       new Set((data ?? []).map(r => r.source_id).filter(Boolean) as string[])
     );
     return NextResponse.json({ credentialIds });
+  }
+
+  // ── Scope: orphaned_dataset_files — set of project_files.id that back
+  //                                       orphaned datasets ──
+  // Used by FileBrowserModal (and any other surface that shows mixed
+  // file lists without per-row dataset info) to overlay the OrphanIndicator
+  // without having to call /api/datasets per row. The detection runs the
+  // canonical enrichDatasetsWithOrphanFlag, so the dead-credential fallback
+  // catches legacy orphans whose `status` column was never written.
+  // Returns { fileIds: string[] }.
+  if (scope === 'orphaned_dataset_files') {
+    try {
+      const { data: rows, error } = await supabaseAdmin
+        .from('datasets')
+        .select('file_id, status, credential_id')
+        .eq('user_id', userId)
+        .not('file_id', 'is', null);
+      if (error) {
+        console.error('[Projects API] orphaned_dataset_files error:', error.message);
+        return NextResponse.json({ fileIds: [] });
+      }
+      const enriched = await enrichDatasetsWithOrphanFlag(userId, rows ?? []);
+      const fileIds = enriched
+        .filter((r: any) => r.status === 'orphaned' && r.file_id)
+        .map((r: any) => r.file_id as string);
+      return NextResponse.json({ fileIds });
+    } catch (err: any) {
+      console.error('[Projects API] orphaned_dataset_files exception:', err.message);
+      return NextResponse.json({ fileIds: [] });
+    }
   }
 
   // ── Scope: sync_counts — count of `sync` files grouped by credential ──

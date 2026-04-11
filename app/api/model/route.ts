@@ -20,6 +20,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { syncDatasetToObjects } from '@/app/api/model/objects/sync';
 import { setSyncStatus, patchSyncStatus } from '@/app/api/model/objects/sync-status';
+import { enrichDatasetsWithOrphanFlag } from '@/lib/datasets/orphan-rebirth';
 
 // ─── Background dataset → objects sync ──────────────────────────────
 //
@@ -208,13 +209,13 @@ export async function GET(request: NextRequest) {
         supabaseAdmin.from('object_type_datasets').select('*').eq('object_type_id', objectTypeId).order('priority', { ascending: true }),
       ]);
 
-      // Enrich linked datasets with their orphan status. The join table
+      // Enrich linked datasets with their orphan status using the canonical
+      // read-time enricher (lib/datasets/orphan-rebirth.ts). The join table
       // (object_type_datasets) doesn't carry the dataset's lifecycle state,
-      // so we follow up with a single .in() lookup against `datasets`.
-      // We also resolve the status of the object type's *primary* source
-      // dataset (object_types.dataset_id) in the same lookup so the
-      // ObjectTypeOverview can render an orphan indicator next to the
-      // single-dataset display row. Both targets share one query.
+      // so we look up the underlying `datasets` rows for both the linked
+      // datasets and the object type's primary source dataset, run them
+      // through the enricher in a single batch, and then mirror the
+      // resulting `status` back onto the join-table rows for the frontend.
       const linkedDatasets = datasetsRes.data || [];
       const datasetIdSet = new Set<string>();
       for (const d of linkedDatasets) {
@@ -228,13 +229,21 @@ export async function GET(request: NextRequest) {
       let objectTypeEnriched: any = objectType;
 
       if (datasetIdSet.size > 0) {
+        // Fetch status + credential_id so the enricher can run its dead-
+        // credential fallback. Without credential_id the fallback would
+        // never kick in and we'd be back to the original silent-failure mode.
         const { data: statusRows } = await supabaseAdmin
           .from('datasets')
-          .select('id, status')
+          .select('id, status, credential_id')
           .in('id', Array.from(datasetIdSet));
+
+        // Single canonical enrichment pass — the same code path the rest
+        // of the app uses, so divergence is impossible.
+        const enriched = await enrichDatasetsWithOrphanFlag(userId, statusRows || []);
         const statusMap = new Map<string, string | null>(
-          (statusRows || []).map((r: any) => [r.id, r.status])
+          enriched.map((r: any) => [r.id, r.status]),
         );
+
         datasetsEnriched = linkedDatasets.map((d: any) => ({
           ...d,
           dataset_status: statusMap.get(d.dataset_id) ?? null,

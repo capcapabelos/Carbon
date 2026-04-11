@@ -75,13 +75,18 @@ export default function DataSourceStep({ value, onChange, showTip, onDismissTip,
         </button>
       )}
 
-      {/* File browser modal */}
+      {/* File browser modal — restricted to datasets only. The New Object
+          Type wizard binds an object type to a single underlying dataset, so
+          allowing pages/files (FileBrowserModal's default selectable set)
+          would let the user pick something the rest of the wizard can't
+          consume. */}
       {showBrowser && (
         <FileBrowserModal
           userId={userId}
           mode="single"
           title="Select a data source"
           confirmLabel="Select"
+          selectableTypes={['dataset']}
           onConfirm={handleConfirm}
           onClose={() => setShowBrowser(false)}
         />

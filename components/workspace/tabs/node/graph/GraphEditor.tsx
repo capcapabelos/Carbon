@@ -24,6 +24,7 @@ import type { AddObjectsResult } from './AddObjectsModal';
 import CreateLinkModal from './links/CreateLinkModal';
 import type { LinkSourceNode, CreateLinkResult } from './links/CreateLinkModal';
 import { BP, renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { ORPHAN_ORANGE } from '@/components/sources/OrphanIndicator';
 import { resolveColor, isCamoColor, getCamoRectSvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
 import { resolveChevrons } from './lineage-relations';
@@ -687,11 +688,12 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
   // For datasets the source of truth is `datasets.status === 'orphaned'`,
   // for syncs it's `project_files.metadata.orphaned === true`. Both are
   // hydrated above into the artifact's metadata so we can read them in
-  // a single check here.
+  // a single check here. Color comes from the canonical OrphanIndicator
+  // export so the SVG inline icon matches every other orphan badge in
+  // the app exactly — no drift possible.
   const isOrphaned =
     (node.type === 'dataset' && node.metadata?.status === 'orphaned') ||
     (node.type === 'sync' && node.metadata?.orphaned === true);
-  const ORPHAN_ORANGE_HEX = '#C87619';
 
   // ── Single-band card for other artifact types (credential, dataset, etc.) ──
   return (
@@ -745,8 +747,8 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
             and exports cleanly. */}
         {isOrphaned && (
           <g transform={`translate(${W / 2 - 18}, ${-H / 2 + 4})`}>
-            <title>Orphaned — source has been removed. This artifact is read-only.</title>
-            <svg width={12} height={12} viewBox="0 0 16 16" fill={ORPHAN_ORANGE_HEX}>
+            <title>Orphaned — source has been removed.</title>
+            <svg width={12} height={12} viewBox="0 0 16 16" fill={ORPHAN_ORANGE}>
               {(BP['warning-sign'] || []).map((d: string, i: number) => (
                 <path key={i} d={d} fillRule="evenodd" />
               ))}

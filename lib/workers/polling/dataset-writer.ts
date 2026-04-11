@@ -71,6 +71,21 @@ export interface ColumnSchema {
   name: string;
   type: string;
   nullable?: boolean;
+  /**
+   * Whether this column is part of the table's primary key, as
+   * introspected by the adapter at discovery time. Optional because
+   * legacy datasets persisted before this field was added simply
+   * omit it — consumers should treat `undefined` identically to
+   * `false` ("we don't know", not "we know it isn't").
+   *
+   * Added 2026-04-11 alongside the graph schema generator, which
+   * uses this flag to guarantee that every generated node has at
+   * least one property marked `isId: true` (validator requirement).
+   * The adapter has always computed this on `TableSchema.columns`,
+   * but the writer used to strip it in `columnsToSchema` — fixing
+   * that leak is what makes this field start flowing to the JSONB.
+   */
+  isPrimaryKey?: boolean;
 }
 
 /**

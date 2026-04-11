@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { ORPHAN_ORANGE } from '@/components/sources/OrphanIndicator';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { SourceResource } from './ExploreSource';
@@ -260,7 +261,7 @@ export default function SyncPanel({
               aria-live="polite"
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0, marginTop: 1 }}>
-                {renderIconByName('warning-sign', 14, '#C87619')}
+                {renderIconByName('warning-sign', 14, ORPHAN_ORANGE)}
               </span>
               <div style={{ fontSize: 11.5, lineHeight: 1.5, color: 'var(--ws-text-secondary)' }}>
                 <strong style={{ color: 'var(--ws-text)' }}>
@@ -323,13 +324,13 @@ export default function SyncPanel({
                           title="This table matches an orphaned dataset and will be refreshed in place."
                           style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}
                         >
-                          {renderIconByName('warning-sign', 11, '#C87619')}
+                          {renderIconByName('warning-sign', 11, ORPHAN_ORANGE)}
                         </span>
                       )}
                     </span>
                     {isExisting && (
                       <span style={{
-                        display: 'block', fontSize: 11, color: '#c87619', lineHeight: 1.4,
+                        display: 'block', fontSize: 11, color: ORPHAN_ORANGE, lineHeight: 1.4,
                         marginTop: 4,
                       }}>
                         Detected an existing dataset with the same name in{' '}

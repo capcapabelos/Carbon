@@ -13,8 +13,9 @@
 'use client';
 
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
-import { renderDatasetIcon } from '@/lib/icons/dataset';
+import Image from 'next/image';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import syncStyles from './syncs/syncs.module.css';
 
@@ -33,6 +34,11 @@ export interface SyncItem {
   row_count?: number | null;
   last_sync_at?: string | null;
   created_at?: string | null;
+  /** Project & Files navigation targets — populated from
+   *  metadata.outputFolder so the Location row can deep-link
+   *  to the exact folder where the sync writes its output. */
+  projectId?: string | null;
+  folderId?: string | null;
 }
 
 export interface SyncSchedule {
@@ -48,6 +54,12 @@ interface EditSyncsTabProps {
   userId: string;
   credentialId?: string | null;
   serviceType?: string;
+  /** Real source logo (e.g. integration.logo) — used by Details → Source row.
+   *  Falls back to a generic database icon when omitted. */
+  sourceLogo?: string;
+  /** Display name of the integration (e.g. integration.name). Falls back to
+   *  a capitalized serviceType when omitted. */
+  sourceName?: string;
   onRunSync?: (syncIds: string[]) => void;
   onSaveSchedule?: (syncId: string, schedule: SyncSchedule) => void;
   /**
@@ -110,11 +122,21 @@ export default function EditSyncsTab({
   userId,
   credentialId,
   serviceType,
+  sourceLogo,
+  sourceName,
   onRunSync,
   onSaveSchedule,
   initialFocusedSyncId,
   onFocusConsumed,
 }: EditSyncsTabProps) {
+  // ── Workspace navigation — used by Details → Location to deep-link into the
+  //    Projects & Files view. The workspace is a SPA shell, so navigation is
+  //    NOT URL-based: we hand the FilesTab a `deepState` payload via
+  //    navigateTo() and FilesTab.tsx consumes it to open the right project +
+  //    folder (see FilesTab.tsx:233-246, the `Deep navigation from
+  //    WorkspaceShell` effect). ──
+  const { navigateTo } = useWorkspace();
+
   // ── State ──
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [focusedSyncId, setFocusedSyncId] = useState<string | null>(null);
@@ -401,8 +423,8 @@ export default function EditSyncsTab({
                     )}
                   </span>
 
-                  {/* Table icon */}
-                  {renderDatasetIcon(14)}
+                  {/* Sync icon — 'data-sync' from IconColorPicker in the canonical sync color (#E07B39) */}
+                  {renderIconByName('data-sync', 14, '#E07B39')}
 
                   {/* Sync info */}
                   <div className={styles.editSyncsItemInfo} style={{ minWidth: 0 }}>
@@ -833,12 +855,86 @@ export default function EditSyncsTab({
                         {focusedSync.name}
                       </span>
                     </DetailRow>
-                    {/* Source */}
+                    {/* Source — real integration logo + display name. Falls back
+                        gracefully to the generic database icon and capitalized
+                        serviceType when the parent didn't provide them. */}
                     <DetailRow label="Source">
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#2d72d2', fontSize: 12 }}>
-                        {renderIconByName('database', 13, '#2d72d2')}
-                        {serviceType ? serviceType.charAt(0).toUpperCase() + serviceType.slice(1) : 'PostgreSQL'}
+                        {sourceLogo ? (
+                          <span
+                            aria-hidden
+                            style={{
+                              position: 'relative',
+                              display: 'inline-block',
+                              width: 14,
+                              height: 14,
+                              flexShrink: 0,
+                            }}
+                          >
+                            <Image
+                              src={sourceLogo}
+                              alt={sourceName || serviceType || 'source'}
+                              fill
+                              sizes="14px"
+                              style={{ objectFit: 'contain' }}
+                            />
+                          </span>
+                        ) : (
+                          renderIconByName('database', 13, '#2d72d2')
+                        )}
+                        {sourceName
+                          ? sourceName
+                          : serviceType
+                            ? serviceType.charAt(0).toUpperCase() + serviceType.slice(1)
+                            : 'PostgreSQL'}
                       </span>
+                    </DetailRow>
+                    {/* Location — deep-links to the sync's folder in Project & Files.
+                        Uses the workspace shell's internal navigateTo + deepState
+                        contract (FilesTab.tsx:233-246), which is how every other
+                        in-app navigation to a project/folder works. */}
+                    <DetailRow label="Location">
+                      {focusedSync.path ? (
+                        <a
+                          href="#"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigateTo({
+                              type: 'files',
+                              label: 'Files',
+                              deepState: {
+                                ...(focusedSync.projectId ? { projectId: focusedSync.projectId } : {}),
+                                ...(focusedSync.folderId ? { folderId: focusedSync.folderId } : {}),
+                              },
+                            });
+                          }}
+                          title={focusedSync.path}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            color: '#2d72d2',
+                            fontFamily: '"SF Mono", monospace',
+                            fontSize: 12,
+                            textDecoration: 'none',
+                            maxWidth: 320,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            cursor: 'pointer',
+                          }}
+                          onMouseEnter={(e) => { e.currentTarget.style.textDecoration = 'underline'; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.textDecoration = 'none'; }}
+                        >
+                          {renderIconByName('folder-open', 13, '#2d72d2')}
+                          {focusedSync.path}
+                        </a>
+                      ) : (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ws-text-tertiary)' }}>
+                          {renderIconByName('folder-open', 13, 'var(--ws-text-tertiary)')}
+                          —
+                        </span>
+                      )}
                     </DetailRow>
                     {/* Build status */}
                     <DetailRow label="Build details">

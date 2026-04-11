@@ -17,16 +17,15 @@
 'use client';
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import Image from 'next/image';
 import { toast } from 'sonner';
-import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
-import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
 import { useUser } from '@clerk/nextjs';
 import { useWorkspace } from '../../WorkspaceShell';
 import styles from './projects.module.css';
 import ProjectDetailView from './ProjectDetailView';
 import type { Project, ProjectFile } from './ProjectDetailView';
+import OrphanIndicator from '@/components/sources/OrphanIndicator';
+import { FileTypeIcon } from './FileTypeIcon';
 
 // ============================================================================
 // TYPES
@@ -71,43 +70,12 @@ function restoreFilesTabNav(): FilesTabNavState | null {
 // ============================================================================
 // ICON
 // ============================================================================
-
-const SEARCH_ICONS: Record<string, { bp: string; color: string }> = {
-  project: { bp: 'projects', color: '#E8A838' },
-  folder: { bp: 'folder-open', color: '#E8A838' },
-  dataset: { bp: 'th', color: '#2D8659' },
-  object_type: { bp: 'cube', color: '#E07B39' },
-  page: { bp: 'document', color: '#FBBF24' },
-  file: { bp: 'document', color: '#78909C' },
-  graph: { bp: 'graph', color: '#2d72d2' },
-  lineage: { bp: 'data-lineage', color: '#CF3F38' },
-  workflow: { bp: 'flow-branch', color: '#F59E0B' },
-  dashboard: { bp: 'page-layout', color: '#2d72d2' },
-  source: { bp: 'database', color: '#2d72d2' },
-  sync: { bp: 'data-sync', color: '#E07B39' },
-};
-
-function SearchTypeIcon({ type, metadata }: { type: string; metadata?: Record<string, any> | null }) {
-  if ((type === 'object_type' || type === 'object') && metadata?.icon) {
-    return <>{renderIconByName(metadata.icon, 20, metadata.color || '#E07B39')}</>;
-  }
-  // Twin graphs honour metadata when present, fall back to brand blue
-  if (type === 'graph') {
-    return <>{renderIconByName(metadata?.icon || 'graph', 20, metadata?.color || '#2d72d2')}</>;
-  }
-  if (type === 'lineage') {
-    return <>{renderIconByName(metadata?.icon || 'data-lineage', 20, metadata?.color || '#CF3F38')}</>;
-  }
-  // Sources use the real brand logo of their integration
-  if (type === 'source' && metadata?.service) {
-    const integration = IntegrationRegistry.getAll().find(i => i.id === metadata.service);
-    if (integration?.logo) {
-      return <Image src={integration.logo} alt={integration.name} width={20} height={20} style={{ objectFit: 'contain' }} />;
-    }
-  }
-  const cfg = SEARCH_ICONS[type] || { bp: 'document', color: '#78909C' };
-  return <>{renderIconByName(cfg.bp, 20, cfg.color)}</>;
-}
+//
+// Search-result icons are resolved by the shared <FileTypeIcon> imported
+// above — the same component the Files table and FileBrowserModal use. This
+// gives the global search dropdown automatic support for object_type icons,
+// integration logos for sources, model brand SVGs for training runs, and
+// every other type without per-component duplication.
 
 // ============================================================================
 // COMPONENT
@@ -448,9 +416,22 @@ export default function FilesTab() {
                             if (proj) { setInitialFolderId(targetFolderId); selectProject(proj); }
                           }
                         }}>
-                          <SearchTypeIcon type={item.type} metadata={item.metadata} />
+                          <FileTypeIcon type={item.type} metadata={item.metadata} size={20} />
                           <div className={styles.searchDropdownItemInfo}>
-                            <div className={styles.searchDropdownItemName}>{item.name}</div>
+                            <div className={styles.searchDropdownItemName} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
+                              {/* Orphan badge — fires only for dataset/sync rows
+                                  whose project_files.metadata.orphaned is true.
+                                  The shared component returns null for everything
+                                  else, so non-file rows stay cost-free. */}
+                              <OrphanIndicator
+                                orphaned={
+                                  (item.type === 'dataset' || item.type === 'sync') &&
+                                  item.metadata?.orphaned === true
+                                }
+                                size={11}
+                              />
+                            </div>
                             <div className={styles.searchDropdownItemPath}>{item.path}</div>
                           </div>
                           <svg className={styles.searchDropdownItemRecent} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="8" cy="8" r="6" /><path d="M8 5v3l2 1.5" /></svg>

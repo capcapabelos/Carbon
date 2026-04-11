@@ -32,6 +32,7 @@ import BuildView from './BuildView';
 import type { BuildInfo } from './BuildView';
 import { DatasetDetailView } from './actions';
 import type { DatasetInfo } from './actions';
+import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
 // ============================================================================
 // CONSTANTS
@@ -563,6 +564,11 @@ export default function SourceDetailView({
         last_sync_at: meta.lastFullSync ?? meta.lastIncrementalSync ?? null,
         created_at: meta.createdAt ?? sf.created_at ?? null,
         schedule,
+        // Project & Files deep-link targets — same shape we save at
+        // PUT /tables (see handleCreateSync). When missing, EditSyncsTab
+        // falls back to the projects root.
+        projectId: meta.outputFolder?.projectId ?? null,
+        folderId: meta.outputFolder?.folderId ?? null,
       };
     });
     setSyncs(mapped);
@@ -583,6 +589,49 @@ export default function SourceDetailView({
       console.warn('[SourceDetail] failed to refresh syncs:', err);
     }
   }, [credentialIdState, userId]);
+
+  // ── Dataset orphan flags by name ──
+  // Map of dataset.name → status === 'orphaned'. Lets the Overview "Batch
+  // syncs" table render the OrphanIndicator next to the dataset column.
+  // Filtered by SERVICE (not credential) so the check survives rebirth —
+  // a reborn dataset has a fresh credential_id but the same service+name.
+  // The /api/datasets endpoint runs enrichDatasetsWithOrphanFlag on every
+  // response so the flag is self-healing even if the disconnect path
+  // failed to write `status` for any reason.
+  const [datasetOrphanByName, setDatasetOrphanByName] = useState<Map<string, boolean>>(new Map());
+
+  const refreshDatasetOrphanFlags = useCallback(async () => {
+    if (!userId) return;
+    const service = integration.id;
+    if (!service) return;
+    try {
+      const resp = await fetch(
+        `/api/datasets?userId=${encodeURIComponent(userId)}&service=${encodeURIComponent(service)}&limit=500`
+      );
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const next = new Map<string, boolean>();
+      for (const d of (data?.datasets ?? []) as Array<{ name?: string; status?: string }>) {
+        if (d?.name) next.set(d.name, d.status === 'orphaned');
+      }
+      setDatasetOrphanByName(next);
+    } catch {
+      // Silent — the indicator just won't show. The data is correct
+      // anywhere else in the app where the enricher already runs.
+    }
+  }, [userId, integration.id]);
+
+  // Initial load + refetch whenever the syncs list changes (e.g. after a
+  // sync run completes) or when another tab dispatches the rebirth event.
+  useEffect(() => {
+    refreshDatasetOrphanFlags();
+  }, [refreshDatasetOrphanFlags, existingSyncFiles]);
+
+  useEffect(() => {
+    const handler = () => { refreshDatasetOrphanFlags(); refreshSyncFiles(); };
+    window.addEventListener('storely:dataset-rebirth', handler);
+    return () => window.removeEventListener('storely:dataset-rebirth', handler);
+  }, [refreshDatasetOrphanFlags, refreshSyncFiles]);
 
   // ============================================================================
   // REFRESH RESOURCES
@@ -801,6 +850,13 @@ export default function SourceDetailView({
     setIsSyncing(false);
     if (success) {
       onSyncComplete?.();
+      // Broadcast: any other view that displays datasets (ObjectTypeView,
+      // DatasetTab, DatasetDetailView, etc.) should refetch so the orphan
+      // badge clears in place when a sync rebirths an orphaned dataset.
+      // Listening side is decoupled — each view subscribes individually.
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('storely:dataset-rebirth'));
+      }
     }
   }, [onSyncComplete]);
 
@@ -990,6 +1046,7 @@ export default function SourceDetailView({
                         <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', color: 'var(--ws-text)' }}>
                           {renderDatasetIcon(14, 'var(--ws-text-secondary)')}
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{truncateSyncName(sync.name)}</span>
+                          <OrphanIndicator orphaned={datasetOrphanByName.get(sync.name) === true} size={11} />
                         </span>
 
                         {/* Build status */}
@@ -1247,6 +1304,8 @@ export default function SourceDetailView({
             userId={userId}
             credentialId={credentialIdRef.current}
             serviceType={integration.id}
+            sourceLogo={integration.logo}
+            sourceName={integration.name}
             onRunSync={handleRunSync}
             onSaveSchedule={handleSaveSchedule}
             initialFocusedSyncId={pendingFocusSyncId}

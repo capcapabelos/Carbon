@@ -127,6 +127,65 @@ export async function findOrphanCandidates(
 }
 
 // ============================================================================
+// READ-TIME ENRICHMENT
+// ============================================================================
+
+/**
+ * Enriches a list of dataset-shaped rows with the orphan flag, computed
+ * from BOTH signals at read time:
+ *
+ *   1. row.status === 'orphaned' — the canonical write-time flag
+ *   2. row.credential_id refers to a credential that no longer exists in
+ *      user_credentials — the dead-credential fallback
+ *
+ * Mutates each row in place: when EITHER signal is true, sets
+ * `row.status = 'orphaned'` and (if the row supports it) `row.is_orphaned
+ * = true`. Returns the same array for chaining.
+ *
+ * Why this exists: every API endpoint that serves dataset rows hits this
+ * function on its way out. The frontend reads `row.status === 'orphaned'`
+ * everywhere, so by overwriting that single column at the API boundary
+ * we make the entire app self-healing — even if the disconnect path
+ * silently fails to write the column, every surface in the UI still
+ * shows the orphan icon because the credential is dead.
+ *
+ * Cost: ONE round trip total (loads live credentials once), regardless
+ * of how many rows are passed in. Cached per call — call it once per
+ * request, never per row.
+ */
+export async function enrichDatasetsWithOrphanFlag<
+  T extends { status?: string | null; credential_id?: string | null },
+>(userId: string, rows: T[]): Promise<T[]> {
+  if (!rows || rows.length === 0) return rows;
+
+  // Pull live credential ids once. UUIDs are tiny so the set fits
+  // comfortably in memory even for power users with hundreds of credentials.
+  const { data: liveCreds } = await supabaseAdmin
+    .from('user_credentials')
+    .select('id')
+    .eq('user_id', userId);
+  const liveCredentialIds = new Set<string>(
+    (liveCreds ?? []).map((c: any) => c.id as string),
+  );
+
+  for (const row of rows) {
+    if (!row) continue;
+    const alreadyOrphaned = row.status === 'orphaned';
+    const credIsDead = !!row.credential_id && !liveCredentialIds.has(row.credential_id);
+    if (alreadyOrphaned || credIsDead) {
+      row.status = 'orphaned';
+      // Also expose a normalised boolean for callers that don't want to
+      // string-compare. Cast through unknown so we can attach it without
+      // forcing every caller's row type to declare it.
+      (row as unknown as Record<string, unknown>).is_orphaned = true;
+    } else {
+      (row as unknown as Record<string, unknown>).is_orphaned = false;
+    }
+  }
+  return rows;
+}
+
+// ============================================================================
 // REBIRTH
 // ============================================================================
 

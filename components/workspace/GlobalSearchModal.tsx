@@ -11,6 +11,8 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace, type TabType } from './WorkspaceShell';
 import { Search } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import OrphanIndicator from '@/components/sources/OrphanIndicator';
+import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
 
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
@@ -306,39 +308,44 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
                       </div>
                     )}
                     {isFile && (() => {
+                      // Icon resolution is delegated to the shared <FileTypeIcon>
+                      // (same component the Files table, FileBrowserModal and the
+                      // FilesTab search dropdown use). The container box keeps its
+                      // 28×28 chip styling: tinted with the object accent color
+                      // when the row carries one (object_type / object rows ship
+                      // metadata.color from enrichObjectFiles), neutral surface
+                      // for everything else.
+                      //
+                      // Note: the file category uses `item.path` as the file type
+                      // discriminator (it is set to `f.type` at line 131-133, the
+                      // search response shape just happens to call it `path`).
                       const fileType = item.path || '';
                       const meta = item.metadata;
-                      // Object types and objects use their real icon + color from metadata
-                      if ((fileType === 'object_type' || fileType === 'object') && meta?.icon) {
-                        const c = meta.color || '#E07B39';
-                        return (
-                          <div style={{ width: 28, height: 28, borderRadius: 7, background: c + '14', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                            {renderIconByName(meta.icon, 14, c)}
-                          </div>
-                        );
-                      }
-                      const fIcons: Record<string, { bp: string; color: string }> = {
-                        folder: { bp: 'folder-open', color: '#E8A838' },
-                        dataset: { bp: 'th', color: '#2D8659' },
-                        page: { bp: 'document', color: '#FBBF24' },
-                        graph: { bp: 'graph', color: '#2d72d2' },
-                        lineage: { bp: 'data-lineage', color: '#CF3F38' },
-                        workflow: { bp: 'flow-branch', color: '#F59E0B' },
-                        dashboard: { bp: 'page-layout', color: '#2d72d2' },
-                        object_type: { bp: 'cube', color: '#E07B39' },
-                        object: { bp: 'symbol-circle', color: '#06B6D4' },
-                      };
-                      const fc = fIcons[fileType] || { bp: 'document', color: '#78909C' };
+                      const tintColor = (fileType === 'object_type' || fileType === 'object') ? meta?.color : null;
+                      const bg = tintColor ? `${tintColor}14` : t.bgSecondary;
                       return (
-                        <div style={{ width: 28, height: 28, borderRadius: 7, background: t.bgSecondary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                          {renderIconByName(fc.bp, 13, fc.color)}
+                        <div style={{ width: 28, height: 28, borderRadius: 7, background: bg, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          <FileTypeIcon type={fileType} metadata={meta} size={14} />
                         </div>
                       );
                     })()}
 
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 500, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {item.name}
+                      <div style={{ fontSize: 13, fontWeight: 500, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.name}</span>
+                        {/* Orphan badge — only fires for dataset/sync file rows
+                            whose project_files.metadata.orphaned is true. The
+                            shared component returns null otherwise so the
+                            other categories (apps, object types, etc.) stay
+                            cost-free. */}
+                        <OrphanIndicator
+                          orphaned={
+                            item.category === 'file' &&
+                            (item.path === 'dataset' || item.path === 'sync') &&
+                            item.metadata?.orphaned === true
+                          }
+                          size={11}
+                        />
                         {item.subtitle && <span style={{ fontWeight: 400, marginLeft: 6, fontSize: 11, color: t.textTertiary }}>{item.subtitle}</span>}
                       </div>
                       {item.path && item.category === 'file' && (

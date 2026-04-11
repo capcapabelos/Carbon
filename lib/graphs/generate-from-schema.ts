@@ -343,19 +343,113 @@ function makeJoinEdgeId(joinDatasetId: string): string {
 }
 
 /**
- * Build the property list for a node from its column schema. Marks a
- * column as `isId` when:
- *   • it's flagged `isPrimaryKey` on the persisted schema (rare today
- *     because the worker doesn't currently persist that flag), OR
- *   • it's literally named `id` (the universally common convention),
- *     OR
- *   • it's referenced as `refColumn` by some FK on another table
- *     (so it's known to be a target of foreign keys, which strongly
- *     implies it's a primary or unique key).
+ * Compute the set of column names that identify a row in this dataset.
  *
- * The third rule is the most useful in practice because the worker's
- * FK introspection always populates `refColumn` even when it doesn't
- * persist `isPrimaryKey` on the column row.
+ * The result is **guaranteed non-empty** when the dataset has at least
+ * one column, because the cascade includes two defensive fallbacks.
+ * This is critical: the catalog validator rejects any node that has
+ * a dataset binding but no property flagged `isId`
+ * ([schema-validator.ts NO_ID_PROPERTY](lib/graphs/schema-validator.ts)),
+ * so a generator that can't produce an ID set would emit graphs that
+ * fail validation on first click.
+ *
+ * Cascade of rules (evaluated in order; first one that yields ≥ 1
+ * column wins — later rules are NOT tried as fallbacks when an earlier
+ * rule succeeded):
+ *
+ *   1. **Persisted `isPrimaryKey` flag.** Added to ColumnSchema on
+ *      2026-04-11. Captures composite primary keys natively — if the
+ *      table has a (a, b) PK, both columns come back flagged. This is
+ *      the correct, information-rich source of truth and matches
+ *      exactly what the source database considers the PK.
+ *
+ *   2. **Literal name match 'id'.** The universal convention across
+ *      most ORMs and schemas. Useful for datasets persisted BEFORE
+ *      isPrimaryKey started flowing through the pipeline.
+ *
+ *   3. **Column is referenced as `refColumn` by FKs elsewhere.** If
+ *      some OTHER table has a FK pointing to this column, it's
+ *      provably a key (unique + not-null, otherwise the FK wouldn't
+ *      be creatable). Catches PKs with non-standard names in legacy
+ *      datasets.
+ *
+ *   4. **First non-FK column.** Defensive fallback for exotic tables
+ *      where none of the above fire (no PK info, no 'id' column, not
+ *      referenced by anyone). Picks the first column that is NOT
+ *      itself an outbound FK — because an FK column is almost never
+ *      the row's own identifier.
+ *
+ *   5. **First column.** Absolute last resort. Fires only if the
+ *      table is entirely made of FK columns and has no obvious ID.
+ *      The user can always correct the choice afterwards via the
+ *      build sidebar.
+ *
+ * The fallbacks are defensive but not noisy: rules 4 and 5 will fire
+ * on maybe 1% of real-world tables, and when they do the generated
+ * graph still passes validation. A suboptimal ID is much better than
+ * no ID at all.
+ */
+function computeIdColumnNames(
+  dataset: DatasetForGenerator,
+  referencedColumnsOnThisTable: ReadonlySet<string>,
+): Set<string> {
+  const cols = dataset.schema ?? [];
+  if (cols.length === 0) return new Set();
+
+  // Rule 1: persisted isPrimaryKey (native composite-PK support)
+  const pkSet = new Set<string>();
+  for (const c of cols) {
+    if (c.isPrimaryKey === true) pkSet.add(c.name);
+  }
+  if (pkSet.size > 0) return pkSet;
+
+  // Rule 2: literal 'id'
+  const idCol = cols.find((c) => c.name.toLowerCase() === 'id');
+  if (idCol) return new Set([idCol.name]);
+
+  // Rule 3: referenced by FKs elsewhere
+  const referenced = cols.filter((c) => referencedColumnsOnThisTable.has(c.name));
+  if (referenced.length > 0) return new Set(referenced.map((c) => c.name));
+
+  // Rule 4: first non-FK column
+  const outboundFkColumns = new Set(
+    (dataset.foreign_keys ?? []).map((fk) => fk.column),
+  );
+  const nonFk = cols.find((c) => !outboundFkColumns.has(c.name));
+  if (nonFk) return new Set([nonFk.name]);
+
+  // Rule 5: desperation — first column, whatever it is
+  return new Set([cols[0].name]);
+}
+
+/**
+ * Single-column helper for the few places that need a specific PK
+ * name (e.g. `nodeMapping.fromColumn` on FK-derived edges). Returns
+ * the first name from `computeIdColumnNames` ordered by the original
+ * schema column order. Never returns null for a non-empty schema.
+ */
+function resolvePrimaryKeyColumn(
+  dataset: DatasetForGenerator,
+  referencedColumnsOnThisTable: ReadonlySet<string>,
+): string | null {
+  const idSet = computeIdColumnNames(dataset, referencedColumnsOnThisTable);
+  if (idSet.size === 0) return null;
+  const cols = dataset.schema ?? [];
+  // Preserve source-column order so composite PKs return the "first"
+  // key column (by ordinal position) rather than whatever Set iteration
+  // order happens to be — determinism matters for regenerate.
+  for (const c of cols) {
+    if (idSet.has(c.name)) return c.name;
+  }
+  // Unreachable in practice, but satisfy the type checker.
+  return null;
+}
+
+/**
+ * Build the property list for a node from its column schema. Every
+ * column becomes a property; the subset returned by
+ * `computeIdColumnNames` is flagged `isId: true` (potentially multiple
+ * columns, for composite PKs).
  */
 function buildNodeProperties(
   dataset: DatasetForGenerator,
@@ -364,21 +458,18 @@ function buildNodeProperties(
   const cols = dataset.schema ?? [];
   if (cols.length === 0) return [];
 
-  const pkSet =
+  const referencedHere =
     pkColumnsByTable.get(stripQuotedName(dataset.name).toLowerCase()) ??
-    new Set<string>();
+    (new Set<string>() as ReadonlySet<string>);
+  const idNames = computeIdColumnNames(dataset, referencedHere);
 
   return cols.map((c) => {
-    const isId =
-      c.isPrimaryKey === true ||
-      c.name.toLowerCase() === 'id' ||
-      pkSet.has(c.name);
     const prop: { name: string; column: string; type: string; isId?: boolean } = {
       name: c.name,
       column: c.name,
       type: c.type ?? 'text',
     };
-    if (isId) prop.isId = true;
+    if (idNames.has(c.name)) prop.isId = true;
     return prop;
   });
 }
@@ -552,9 +643,29 @@ export function generateGraphFromSchema(input: GenerateInput): GenerateOutput {
   let danglingReferencesSkipped = 0;
 
   // ── Pass 3: build FK edges from regular nodes ────────────────────
+  // The edge's backing dataset is the OWNING table (the one that
+  // holds the FK column), because each row in the owner's table IS
+  // one instance of this relationship. Same paradigm as a join-table
+  // edge, just with a different column partition: a join table has
+  // (from_fk, to_fk); an FK-owning table has (primary_key, fk_col).
+  //
+  // This is a correction from the previous implementation, which
+  // left `datasetId` unset on FK-derived edges and put `nodeMapping`
+  // across two different tables — a semantic impossibility that the
+  // validator rejects with EDGE_NO_DATASET / COLUMN_NOT_FOUND.
   const fkEdges: NonNullable<GraphState['edges']> = [];
   for (const ds of nodeDatasets) {
     const sourceNodeId = makeNodeId(ds.id);
+    const ownerReferencedHere =
+      referencedCols.get(stripQuotedName(ds.name).toLowerCase()) ??
+      (new Set<string>() as ReadonlySet<string>);
+    const ownerPrimaryKey = resolvePrimaryKeyColumn(ds, ownerReferencedHere);
+    // No PK resolvable → owner node itself would be invalid (empty
+    // schema), so skip FK edge generation from this dataset entirely.
+    // The node still exists with whatever properties it has; we just
+    // can't produce a valid edge mapping without a source-side ID.
+    if (!ownerPrimaryKey) continue;
+
     const groups = groupForeignKeys(ds.foreign_keys ?? []);
     for (const group of groups) {
       const targetNodeId = resolveTargetNodeId(group.refTable);
@@ -575,23 +686,29 @@ export function generateGraphFromSchema(input: GenerateInput): GenerateOutput {
             group.pairs.length > 1
               ? `${group.name} (composite, ${group.pairs.length} cols)`
               : group.name,
-          // The owning dataset is the table where the FK lives. The
-          // edge doesn't have its OWN backing dataset for FK-derived
-          // edges (the data lives on the owning node's row), so
-          // `datasetId` stays unset on this branch — the build
-          // sidebar treats that as "no data source bound", which is
-          // accurate for a relationship inferred from a constraint.
+          // The edge is backed by the OWNING dataset — the table
+          // where the FK column lives. Each row of this dataset is
+          // one edge instance: the row's PK identifies the source
+          // node, and the FK column identifies the target node.
+          // This is what the validator expects and what makes the
+          // build sidebar correctly surface the edge as "backed by
+          // <owner table>".
+          datasetId: ds.id,
           properties: [],
           constraints: [],
           indexes: [],
-          // First column pair drives the canvas's nodeMapping shape.
+          // Both mapping columns live in the SAME dataset (the owner),
+          // which is what the validator's COLUMN_NOT_FOUND check
+          // requires. `fromColumn` is the owner's primary key (the
+          // row identifier → source node ID) and `toColumn` is the
+          // FK column (points to target node ID).
+          nodeMapping: {
+            fromColumn: ownerPrimaryKey,
+            toColumn: firstPair.column,
+          },
           // Composite FKs lose the extra pairs from `nodeMapping` but
           // we keep the full list under `fkPairs` so a future builder
           // pass can recover them.
-          nodeMapping: {
-            fromColumn: firstPair.column,
-            toColumn: firstPair.refColumn,
-          },
           fkPairs: group.pairs,
         },
       });

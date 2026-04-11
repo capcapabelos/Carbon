@@ -17,6 +17,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { enrichDatasetsWithOrphanFlag } from '@/lib/datasets/orphan-rebirth';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -46,16 +47,28 @@ export async function GET(request: NextRequest) {
       // ──────────────────────────────────────────────────────────────────
       case 'dataset': {
         const limit = parseInt(searchParams.get('limit') || '200', 10);
+        // We deliberately do NOT filter by `status='active'` here.
+        // Orphaned datasets must remain visible in the dashboard data
+        // picker so existing dashboards keep displaying them and so the
+        // OrphanIndicator badge can render via the read-time enrichment
+        // below. The previous filter silently dropped every orphan from
+        // the picker — that was the cause of the missing warning icons
+        // in DataSourcePanel and DashboardBuilder.
         const { data, error } = await supabase
           .from('datasets')
-          .select('id, name, display_name, service, row_count, column_count, schema, status, content_type, storage_backend, updated_at')
+          .select('id, name, display_name, service, credential_id, row_count, column_count, schema, status, content_type, storage_backend, updated_at')
           .eq('user_id', userId)
-          .eq('status', 'active')
+          .neq('status', 'archived')
           .order('updated_at', { ascending: false })
           .limit(limit);
 
         if (error) throw error;
-        return NextResponse.json({ items: data || [] });
+        const items = data || [];
+        // Read-time orphan enrichment — overwrites status='orphaned' when
+        // the credential is dead, so DataSourcePanel / DashboardBuilder
+        // light up the OrphanIndicator without any frontend changes.
+        await enrichDatasetsWithOrphanFlag(userId, items as any);
+        return NextResponse.json({ items });
       }
 
       // ──────────────────────────────────────────────────────────────────

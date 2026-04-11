@@ -19,6 +19,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import styles from './actions.module.css';
 import RawPreviewModal from './RawPreviewModal';
 import SchemaTableView from './SchemaTableView';
+import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
 // ============================================================================
 // PAGINATION CONSTANTS
@@ -340,6 +341,32 @@ export default function DatasetDetailView({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, resolvedDatasetId, page, cursors]);
 
+  // ── Cross-tab refresh on rebirth ──
+  // SourceDetailView dispatches `storely:dataset-rebirth` after a successful
+  // sync run that refreshed an orphaned dataset. We re-trigger the fetch by
+  // bumping a counter that the page-fetch effect depends on. The result:
+  // the orphan badge in the title clears in real-time without needing the
+  // user to navigate away and back.
+  const [rebirthTick, setRebirthTick] = useState(0);
+  useEffect(() => {
+    const handler = () => setRebirthTick(t => t + 1);
+    window.addEventListener('storely:dataset-rebirth', handler);
+    return () => window.removeEventListener('storely:dataset-rebirth', handler);
+  }, []);
+  useEffect(() => {
+    if (rebirthTick === 0 || !resolvedDatasetId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const resp = await fetch(`/api/datasets?userId=${userId}&datasetId=${resolvedDatasetId}`);
+        if (!resp.ok || cancelled) return;
+        const data = await resp.json();
+        if (data.dataset) setDsRecord(data.dataset);
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, [rebirthTick, resolvedDatasetId, userId]);
+
   // Pagination handlers — bounded by totalRows / hasMore
   const handlePrevPage = useCallback(() => {
     setPage(p => Math.max(0, p - 1));
@@ -443,12 +470,13 @@ export default function DatasetDetailView({
           <>
             {/* Sidebar */}
             <div className={styles.dsSidebar}>
-              <div className={styles.dsSidebarTitle}>
+              <div className={styles.dsSidebarTitle} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <svg className={styles.dsSidebarTitleIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
                   <path d="M3 2h7l3 3v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z" />
                   <path d="M10 2v3h3" />
                 </svg>
                 {fileName}
+                <OrphanIndicator orphaned={dsRecord?.status === 'orphaned'} size={12} />
               </div>
 
               <div className={styles.dsSidebarTabs}>

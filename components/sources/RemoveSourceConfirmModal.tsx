@@ -119,7 +119,7 @@ export default function RemoveSourceConfirmModal({
             {renderIconByName('warning-sign', 22, DANGER)}
           </span>
           <h2 id="remove-source-title" className={m.title}>
-            Remove <span className={m.titleBold}>{sourceName}</span>?
+            Delete <span className={m.titleBold}>{sourceName}</span>?
           </h2>
         </div>
 
@@ -192,10 +192,10 @@ export default function RemoveSourceConfirmModal({
             {isSubmitting ? (
               <>
                 <span className={m.spinner} aria-hidden="true" />
-                Removing…
+                Deleting…
               </>
             ) : (
-              'Remove source'
+              'Delete source'
             )}
           </button>
         </div>
