@@ -35,12 +35,14 @@
   overflow: hidden;
 }
 
-/* Sigma renders into this div directly */
+/* NVL canvas surface — sized to fill .root.
+   Do NOT override canvas width/height here: NVL sets the backing
+   store resolution internally to match devicePixelRatio. Forcing
+   CSS dimensions stretches a low-res buffer → blur on zoom-out. */
 .surface {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
+  overflow: hidden;
 }
 
 /* Linking mode — paint the cursor as a crosshair so the user reads

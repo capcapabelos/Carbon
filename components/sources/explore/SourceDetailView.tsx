@@ -251,10 +251,60 @@ export default function SourceDetailView({
 
       setIsSyncing(true);
       const now = new Date();
-      const runningSyncs = syncs.filter(s => syncIds.includes(s.id))
-        .map(s => ({ ...s, status: 'running' as const }));
 
-      toast.success(`Running ${runningSyncs.length} sync${runningSyncs.length !== 1 ? 's' : ''}`, {
+      // ══════════════════════════════════════════════════════════════════
+      // Per-table expansion for BuildView
+      // ══════════════════════════════════════════════════════════════════
+      //
+      // Why: handleCreateSync already produces one BuildView row per table
+      // (line 766-770 builds SyncItems from selectedResources, each one a
+      // table), and that's what lets the user click any finished row to
+      // deep-link into DatasetDetailView — the click handler looks up the
+      // dataset by `ds.name`, so the row's name MUST be a real table name.
+      //
+      // The previous re-run flow built `runningSyncs` by filtering `syncs`
+      // (the sidebar state, keyed per sync FILE), so BuildView rendered one
+      // row per sync file with the sync file's display name (e.g.
+      // "Batch sync · 3 datasets · 11 Apr 15:24"). That name doesn't exist
+      // as a dataset → DatasetDetailView's lookup failed → empty preview.
+      //
+      // The fix is purely a client-side transformation at the entry point:
+      // read metadata.selectedTables from each target sync file (already on
+      // existingSyncFiles — no fetch) and fan out into one per-table row
+      // with the real table name. pollForCompletion / finalizeBuild don't
+      // need to change: they flip the whole array together when the
+      // credential's lastSyncAt advances (see pollForCompletion — it's a
+      // coarse poll on a single flag, never per-table). The visual
+      // fragmentation is enough for DatasetDetailView to work because each
+      // row now carries a real table name.
+      //
+      // Composite id = `${syncFileId}::${tableName}` to keep React keys
+      // unique and avoid collisions if two sync files in the same run
+      // happen to share a table name.
+      const runningSyncs: SyncItem[] = targetSyncs.flatMap(sf => {
+        const meta = (sf.metadata || {}) as Record<string, any>;
+        const tables: string[] = Array.isArray(meta.selectedTables) ? meta.selectedTables : [];
+        const folderPath: string = meta.outputFolder?.folderPath || '';
+        // Defensive fallback: a sync file missing selectedTables shouldn't
+        // happen under Camino Z, but we'd rather degrade than render an
+        // empty build — show a single row carrying the sync file name so
+        // the user sees SOMETHING is running. (They won't get a preview
+        // for this particular sync file, matching the previous behaviour.)
+        if (tables.length === 0) {
+          return [{ id: sf.id, name: sf.name, path: folderPath, status: 'running' as const }];
+        }
+        return tables.map(tableName => ({
+          id: `${sf.id}::${tableName}`,
+          name: tableName,
+          path: folderPath,
+          status: 'running' as const,
+        }));
+      });
+
+      // Toast language stays per-sync-file — the user thinks in terms of
+      // "I'm running N syncs", not N tables. BuildView then fans the rows
+      // out per-table internally.
+      toast.success(`Running ${targetSyncs.length} sync${targetSyncs.length !== 1 ? 's' : ''}`, {
         description: (<span>Sincronizando datos…{' '}
           <button onClick={() => setActiveTab('builds')} style={{
             background: 'none', border: 'none', color: '#fff', textDecoration: 'underline',
@@ -292,13 +342,24 @@ export default function SourceDetailView({
           });
           if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'Sync failed');
         }
-        await pollForCompletion(serviceId, credentialIdRef.current!, now, runningSyncs);
+        // Pass `syncIds` as sidebarSyncIds so finalizeBuild updates the
+        // sidebar's sync file rows in place (keyed by sync FILE id) while
+        // still flipping BuildView's per-table rows in the `syncItems`
+        // array. Without this hint, finalizeBuild's legacy replace-by-id
+        // would try to match composite ids and silently append fake
+        // per-table rows to the sidebar.
+        await pollForCompletion(serviceId, credentialIdRef.current!, now, runningSyncs, false, syncIds);
       } catch (err: any) {
         const failed = runningSyncs.map(s => ({ ...s, status: 'failed' as const }));
-        setSyncs(prev => prev.map(s => {
-          const f = failed.find(fs => fs.id === s.id);
-          return f || s;
-        }));
+        // Sidebar failure update: keyed per sync FILE (not per composite
+        // table id). We preserve enrichment fields (schedule, row_count,
+        // last_sync_at, projectId, folderId) so the sidebar row keeps
+        // showing its metadata and only the status flips to 'failed'.
+        const failedIdSet = new Set(syncIds);
+        setSyncs(prev => prev.map(s => failedIdSet.has(s.id)
+          ? { ...s, status: 'failed' as const }
+          : s,
+        ));
         setBuild(prev => prev ? { ...prev, status: 'failed', datasets: failed } : null);
         setIsSyncing(false);
       }
@@ -306,7 +367,7 @@ export default function SourceDetailView({
       handleCreateSync(syncIds);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [integration, syncs, userId, existingSyncFiles]);
+  }, [integration, userId, existingSyncFiles]);
 
   // ============================================================================
   // Camino Z: handleSaveSchedule — per-sync schedule via /api/syncs/[id]/schedule
@@ -837,15 +898,48 @@ export default function SourceDetailView({
   // HELPERS
   // ============================================================================
 
-  const finalizeBuild = useCallback((startTime: Date, syncItems: SyncItem[], success: boolean, isNewSync = false) => {
+  const finalizeBuild = useCallback((
+    startTime: Date,
+    syncItems: SyncItem[],
+    success: boolean,
+    isNewSync = false,
+    sidebarSyncIds?: string[],
+  ) => {
     const endTime = new Date();
     const secs = Math.round((endTime.getTime() - startTime.getTime()) / 1000);
     const status = success ? 'succeeded' : 'failed';
     const completed = syncItems.map(s => ({ ...s, status: status as 'succeeded' | 'failed' }));
-    setSyncs(prev => {
-      const ids = new Set(completed.map(s => s.id));
-      return [...prev.filter(s => !ids.has(s.id)), ...completed];
-    });
+
+    // ── Sidebar update ──
+    //
+    // Legacy path (sidebarSyncIds undefined): remove-then-insert by dataset
+    // id. This is what handleCreateSync relies on — each SyncItem.id in that
+    // path is a resource/table id (not yet a sync file id); the real sync
+    // files are repopulated shortly after by refreshSyncFiles(), so the
+    // transient entries we write here get overridden. Leaving the legacy
+    // behaviour intact keeps handleCreateSync untouched.
+    //
+    // Explicit path (sidebarSyncIds provided): handleRunSync expands each
+    // sync file into one SyncItem per table for the BuildView so the user
+    // gets real per-dataset preview access. Those composite ids
+    // (`${syncFileId}::${tableName}`) don't exist in the sidebar's state,
+    // so the legacy replace-by-id would silently append fake rows. Instead
+    // we update the sync files in place by their real sync file ids,
+    // preserving the enrichment fields (schedule, row_count, last_sync_at,
+    // projectId/folderId, …) that the sidebar relies on.
+    if (sidebarSyncIds && sidebarSyncIds.length > 0) {
+      const idSet = new Set(sidebarSyncIds);
+      setSyncs(prev => prev.map(s => idSet.has(s.id)
+        ? { ...s, status: status as 'succeeded' | 'failed' }
+        : s,
+      ));
+    } else {
+      setSyncs(prev => {
+        const ids = new Set(completed.map(s => s.id));
+        return [...prev.filter(s => !ids.has(s.id)), ...completed];
+      });
+    }
+
     setBuild(prev => prev ? { ...prev, status, endedAt: endTime.toLocaleString(), duration: `${secs}s`, datasets: completed } : null);
     setIsSyncing(false);
     if (success) {
@@ -860,7 +954,14 @@ export default function SourceDetailView({
     }
   }, [onSyncComplete]);
 
-  const pollForCompletion = useCallback(async (serviceId: string, credentialId: string, startTime: Date, syncItems: SyncItem[], isNewSync = false) => {
+  const pollForCompletion = useCallback(async (
+    serviceId: string,
+    credentialId: string,
+    startTime: Date,
+    syncItems: SyncItem[],
+    isNewSync = false,
+    sidebarSyncIds?: string[],
+  ) => {
     let consecutiveErrors = 0;
     for (let i = 0; i < 30; i++) {
       await new Promise(r => setTimeout(r, 2000));
@@ -870,19 +971,19 @@ export default function SourceDetailView({
         consecutiveErrors = 0;
         const data = await resp.json();
         if (data.lastSyncAt && new Date(data.lastSyncAt) >= startTime) {
-          finalizeBuild(startTime, syncItems, true, isNewSync);
+          finalizeBuild(startTime, syncItems, true, isNewSync, sidebarSyncIds);
           return;
         }
       } catch {
         consecutiveErrors++;
         if (consecutiveErrors >= 5) {
-          finalizeBuild(startTime, syncItems, false, isNewSync);
+          finalizeBuild(startTime, syncItems, false, isNewSync, sidebarSyncIds);
           return;
         }
       }
     }
     // Timed out — mark as success (worker may still be processing in background)
-    finalizeBuild(startTime, syncItems, true, isNewSync);
+    finalizeBuild(startTime, syncItems, true, isNewSync, sidebarSyncIds);
   }, [userId, finalizeBuild]);
 
   // Group resources by schema for tree display

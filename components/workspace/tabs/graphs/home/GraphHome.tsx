@@ -24,8 +24,14 @@ import { useAuth } from '@clerk/nextjs';
 import { toast } from 'sonner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
+import {
+  compileCatalog,
+  isAbortError,
+  type Diagnostic,
+} from '@/lib/graphs/persistence';
 import styles from './graphHome.module.css';
 import CreateGraphModal from './CreateGraphModal';
+import RunImportModal from './RunImportModal';
 import GraphPreview, {
   type GraphPreviewNode,
   type GraphPreviewEdge,
@@ -205,7 +211,7 @@ function rowToItem(row: RawGraphRow): GraphItem {
   };
 }
 
-type HomeTab = 'instances' | 'explore';
+type HomeTab = 'instances' | 'explore' | 'jobs';
 
 // ─────────────────────────────────────────────────────────────────
 // GraphHome — top-level view
@@ -240,6 +246,23 @@ const REMOVE_TOAST_STYLE: React.CSSProperties = {
   letterSpacing: '0.01em',
 };
 
+// Same glass-card approach for schema-validation failures — warm amber
+// tint so the user distinguishes "schema needs fixing" from the harsh
+// red of a destructive action.
+const VALIDATION_TOAST_STYLE: React.CSSProperties = {
+  background:
+    'linear-gradient(180deg, rgba(50, 30, 8, 0.96) 0%, rgba(30, 16, 4, 0.96) 100%)',
+  color: '#ffe4b5',
+  border: '1px solid rgba(245, 158, 11, 0.35)',
+  borderRadius: '10px',
+  boxShadow:
+    '0 10px 32px rgba(245, 158, 11, 0.18), 0 0 0 1px rgba(245, 158, 11, 0.08)',
+  backdropFilter: 'blur(14px)',
+  WebkitBackdropFilter: 'blur(14px)',
+  fontWeight: 500,
+  letterSpacing: '0.01em',
+};
+
 export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
   const { userId } = useAuth();
   // trackRecent is sourced directly from the workspace ctx so opening
@@ -255,6 +278,12 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  // Graph currently targeted by the Run Import modal (null = closed).
+  const [importTarget, setImportTarget] = useState<{ id: string; name: string; catalogId: string } | null>(null);
+  // ID of the graph currently being validated before an import. While
+  // non-null the card's Import item shows a spinner so the user knows
+  // the system is working.
+  const [validatingId, setValidatingId] = useState<string | null>(null);
   // Cards currently playing the exit animation. Membership flips on
   // `.windowRemoving`, then the row is spliced out of `graphs` once
   // the transition wraps so the grid reflow happens *after* the fade.
@@ -390,6 +419,111 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
     [onOpenGraph, trackRecent],
   );
 
+  // ── Validate schema then open the Run Import modal ─────────────
+  // Two-gate flow:
+  //   1. Compile the catalog — this runs the full extract → validate
+  //      → compile pipeline server-side and returns every diagnostic.
+  //   2. Count errors (level='error'). Warnings pass through — they're
+  //      informational and shouldn't block a user who wants to import.
+  //   3a. Zero errors → open the RunImportModal.
+  //   3b. One or more errors → surface a warm-amber Sonner toast that
+  //       tells the user exactly how many node / edge errors exist and
+  //       asks them to fix the schema before importing.
+  //
+  // While the pipeline runs, `validatingId` is set so the card's
+  // Import menu item can swap its icon to a spinner.
+  const validateAbortRef = useRef<AbortController | null>(null);
+
+  const handleImport = useCallback(
+    async (graphId: string, graphName: string) => {
+      if (!userId || validatingId) return;
+
+      // Cancel any stale in-flight validation.
+      validateAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      validateAbortRef.current = ctrl;
+
+      setValidatingId(graphId);
+
+      // Progressive toast — visible from the first frame so the user
+      // knows the system is working. Sonner's `toast.loading` returns
+      // a stable id we can later dismiss or replace in-place.
+      const toastId = toast.loading('Validating schema…', {
+        description: 'Checking nodes and edges before import.',
+      });
+
+      try {
+        const catalog = await compileCatalog(graphId, userId, {
+          signal: ctrl.signal,
+        });
+
+        if (ctrl.signal.aborted) {
+          toast.dismiss(toastId);
+          return;
+        }
+
+        const diagnostics = Array.isArray(catalog.diagnostics)
+          ? catalog.diagnostics
+          : [];
+        const errors = diagnostics.filter(
+          (d: Diagnostic) => d.level === 'error',
+        );
+
+        if (errors.length === 0) {
+          // All green — dismiss toast, open the import modal.
+          toast.dismiss(toastId);
+          // Flush the dismiss before opening — React batches state
+          // updates inside async callbacks, so we yield a microtask
+          // to guarantee the render cycle completes before setting
+          // the new state that mounts the modal.
+          await new Promise((r) => setTimeout(r, 0));
+          setImportTarget({ id: graphId, name: graphName, catalogId: catalog.id });
+        } else {
+          // Summarise node vs edge errors so the user knows where to look.
+          const nodeErrs = errors.filter((d) => d.target.kind === 'node').length;
+          const edgeErrs = errors.filter((d) => d.target.kind === 'edge').length;
+
+          const parts: string[] = [];
+          if (nodeErrs > 0) parts.push(`${nodeErrs} node${nodeErrs !== 1 ? 's' : ''}`);
+          if (edgeErrs > 0) parts.push(`${edgeErrs} edge${edgeErrs !== 1 ? 's' : ''}`);
+          const breakdown = parts.join(' and ');
+
+          toast.error(
+            `${errors.length} schema error${errors.length !== 1 ? 's' : ''} found`,
+            {
+              id: toastId,
+              description: `Fix ${breakdown} with errors before importing. Open the graph to see details.`,
+              duration: 5000,
+              style: VALIDATION_TOAST_STYLE,
+              icon: (
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#f59e0b" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M8 1.5L1 14h14L8 1.5z" />
+                  <path d="M8 6v4" />
+                  <circle cx="8" cy="12" r="0.5" fill="#f59e0b" stroke="none" />
+                </svg>
+              ),
+            },
+          );
+        }
+      } catch (err) {
+        if (isAbortError(err)) {
+          toast.dismiss(toastId);
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Network error';
+        toast.error('Could not validate schema', {
+          id: toastId,
+          description: msg,
+          duration: 4200,
+          style: VALIDATION_TOAST_STYLE,
+        });
+      } finally {
+        if (!ctrl.signal.aborted) setValidatingId(null);
+      }
+    },
+    [userId, validatingId],
+  );
+
   return (
     <div className={styles.root}>
       {/* ── Persistent top nav ── */}
@@ -415,7 +549,7 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
 
           {/* ── Tabs ── */}
           <div className={styles.tabs}>
-            {(['instances', 'explore'] as HomeTab[]).map(t => (
+            {(['instances', 'explore', 'jobs'] as HomeTab[]).map(t => (
               <button
                 key={t}
                 type="button"
@@ -427,7 +561,7 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
             ))}
           </div>
 
-          {tab === 'instances' ? (
+          {tab === 'instances' && (
             <>
               {/* ── Actions: search + new — scoped to the instances tab,
                     since explore doesn't operate on the graph list. ── */}
@@ -482,23 +616,79 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
                       key={g.id}
                       graph={g}
                       isRemoving={removingIds.has(g.id)}
+                      isValidating={validatingId === g.id}
                       onOpen={() => handleOpenGraph(g.id, g.name)}
+                      onImport={() => handleImport(g.id, g.name)}
                       onRemove={() => handleRemoveGraph(g.id)}
                     />
                   ))}
                 </div>
               )}
             </>
-          ) : (
-            /* ── Explore — placeholder, content TBD ── */
-            <div className={styles.empty}>
-              <span className={styles.emptyText}>Explore</span>
-              <span className={styles.emptyHint}>Coming soon.</span>
+          )}
+
+          {tab === 'explore' && (
+            <div className={styles.exploreSection}>
+              <h2 className={styles.exploreTitle}>Explore your graph</h2>
+              <div className={styles.empty}>
+                {renderIconByName('graph', 46, GRAPH_ICON_COLOR)}
+                <span className={styles.emptyText}>No graph data yet</span>
+                <span className={styles.emptyHint}>
+                  You can add data from instances using import.
+                </span>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={() => setTab('instances')}
+                >
+                  Go to Instances
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tab === 'jobs' && (
+            <div className={styles.jobsSection}>
+              <div className={styles.jobsHeader}>
+                <h2 className={styles.jobsTitle}>Import jobs</h2>
+                <span className={styles.jobsBadge}>0 jobs</span>
+              </div>
+              <div className={styles.empty}>
+                <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke={GRAPH_ICON_COLOR} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 3v12" />
+                  <path d="M8 11l4 4 4-4" />
+                  <path d="M4 17v2a1 1 0 001 1h14a1 1 0 001-1v-2" />
+                </svg>
+                <span className={styles.emptyText}>No import jobs yet</span>
+                <span className={styles.emptyHint}>
+                  When you run an import from a graph instance, it will appear
+                  here so you can track its progress and history.
+                </span>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={() => setTab('instances')}
+                >
+                  Go to Instances
+                </button>
+              </div>
             </div>
           )}
 
         </div>
       </div>
+
+      {/* ── Run import modal ── */}
+      {importTarget && userId && (
+        <RunImportModal
+          userId={userId}
+          graphId={importTarget.id}
+          graphName={importTarget.name}
+          catalogId={importTarget.catalogId}
+          onClose={() => setImportTarget(null)}
+          onRun={() => setImportTarget(null)}
+        />
+      )}
 
       {/* ── Create graph modal ── */}
       {showCreateModal && userId && (
@@ -536,12 +726,16 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
 function GraphCard({
   graph,
   isRemoving = false,
+  isValidating = false,
   onOpen,
+  onImport,
   onRemove,
 }: {
   graph: GraphItem;
   isRemoving?: boolean;
+  isValidating?: boolean;
   onOpen?: () => void;
+  onImport?: () => void;
   onRemove?: () => void;
 }) {
   // Local menu state — kept inside the card so each card's dropdown
@@ -606,6 +800,27 @@ function GraphCard({
               <button
                 type="button"
                 role="menuitem"
+                className={styles.windowMenuItem}
+                disabled={isValidating}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onImport?.();
+                }}
+              >
+                {isValidating ? (
+                  <span className={styles.spinner} />
+                ) : (
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M8 2v8" />
+                    <path d="M5 7l3 3 3-3" />
+                    <path d="M2 12v1.5a1 1 0 001 1h10a1 1 0 001-1V12" />
+                  </svg>
+                )}
+                {isValidating ? 'Validating…' : 'Import'}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
                 className={styles.windowMenuDanger}
                 onClick={() => {
                   setMenuOpen(false);
@@ -664,6 +879,7 @@ function GraphCard({
 const TAB_LABELS: Record<HomeTab, string> = {
   instances: 'Instances',
   explore: 'Explore',
+  jobs: 'Import jobs',
 };
 
 function formatRelative(iso: string): string {

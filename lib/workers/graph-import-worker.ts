@@ -1,0 +1,386 @@
+// lib/workers/graph-import-worker.ts
+/**
+ * Graph Import Worker
+ *
+ * Processes import jobs triggered when a user clicks "Run" on a validated
+ * graph instance. Two-table write pattern:
+ *
+ *   graph_import_runs  — append-only history of every import execution.
+ *                        Feeds the "Import jobs" tab in GraphHome.
+ *   graph_explorer     — upsert-based master map. Each graph instance
+ *                        merges its validated schema (node labels, edge
+ *                        labels, properties, mappings) into one unified
+ *                        surface that feeds the "Explore" tab.
+ *
+ * Flow:
+ *   1. User clicks Import → schema validated → modal "Run"
+ *   2. API enqueues a GRAPH_IMPORT job with graphId + userId + catalogId
+ *   3. This worker picks it up:
+ *      a. Insert a row into graph_import_runs (status='running')
+ *      b. Load the compiled catalog + satellites
+ *      c. Load canvas state (positions for visualization)
+ *      d. Upsert into graph_explorer (master map)
+ *      e. Update the run row → status='completed' + stats
+ *      f. On error → update the run row → status='failed' + error
+ *
+ * Idempotent: re-importing the same graph overwrites the explorer
+ * entry (upsert on graph_id) but always creates a new run row so
+ * the full history is preserved.
+ */
+
+import { Worker, Job, Queue } from 'bullmq';
+import { getRedisConnection, createRedisConnection } from '@/lib/queues/redis';
+import { workerDb } from '@/lib/db/worker-pool';
+import { workerLogger } from '@/lib/logger';
+
+// ============================================================================
+// TYPES
+// ============================================================================
+
+export interface GraphImportJobData {
+  userId: string;
+  graphId: string;
+  graphName: string;
+  /** Catalog ID to import — ensures we import the exact version the user validated. */
+  catalogId: string;
+}
+
+export interface GraphImportResult {
+  runId: string;
+  graphId: string;
+  catalogId: string;
+  nodeLabels: number;
+  edgeLabels: number;
+  properties: number;
+  durationMs: number;
+}
+
+const QUEUE_NAME = 'graph-import';
+const LOG_PREFIX = '[GraphImport]';
+
+// ============================================================================
+// QUEUE
+// ============================================================================
+
+let importQueue: Queue | null = null;
+
+export function getGraphImportQueue(): Queue {
+  if (!importQueue) {
+    importQueue = new Queue(QUEUE_NAME, { connection: getRedisConnection() });
+  }
+  return importQueue;
+}
+
+export async function enqueueGraphImport(
+  data: GraphImportJobData,
+  jobId?: string,
+): Promise<string> {
+  const queue = getGraphImportQueue();
+  const id = jobId || `graph-import_${data.graphId}_${Date.now()}`;
+  await queue.add('import', data, {
+    jobId: id,
+    removeOnComplete: { age: 3600, count: 200 },
+    removeOnFail: { age: 86400, count: 100 },
+    attempts: 3,
+    backoff: { type: 'exponential', delay: 5000 },
+  });
+  workerLogger.info(
+    { jobId: id, graphId: data.graphId },
+    `${LOG_PREFIX} Job enqueued`,
+  );
+  return id;
+}
+
+// ============================================================================
+// JOB PROCESSOR
+// ============================================================================
+
+async function processGraphImport(
+  job: Job<GraphImportJobData>,
+): Promise<GraphImportResult> {
+  const { userId, graphId, graphName, catalogId } = job.data;
+  const t0 = Date.now();
+
+  workerLogger.info(
+    { jobId: job.id, graphId, catalogId },
+    `${LOG_PREFIX} Processing import`,
+  );
+
+  // ── 1. Create the run row (status='running') ─────────────────────
+  // This is the FIRST write so the "Import jobs" tab can show the run
+  // immediately with a spinner. If the worker crashes, the row stays
+  // as 'running' — a future cleanup pass or the user can identify it.
+  job.updateProgress(5);
+
+  const { rows: runRows } = await workerDb.query(
+    `INSERT INTO graph_import_runs (
+       user_id, graph_id, graph_name, catalog_id,
+       job_id, status, started_at
+     ) VALUES ($1, $2, $3, $4, $5, 'running', NOW())
+     RETURNING id`,
+    [userId, graphId, graphName, catalogId, job.id],
+  );
+
+  const runId: string = runRows[0].id;
+
+  try {
+    // ── 2. Load the compiled catalog ────────────────────────────────
+    job.updateProgress(10);
+
+    const { rows: catalogRows } = await workerDb.query(
+      `SELECT id, graph_id, version, status, compiled_at, diagnostics
+       FROM graph_catalogs
+       WHERE id = $1 AND graph_id = $2 AND user_id = $3`,
+      [catalogId, graphId, userId],
+    );
+
+    if (catalogRows.length === 0) {
+      throw new Error(`Catalog ${catalogId} not found for graph ${graphId}`);
+    }
+
+    const catalog = catalogRows[0];
+
+    if (catalog.status !== 'valid') {
+      throw new Error(
+        `Catalog ${catalogId} has status '${catalog.status}' — only 'valid' catalogs can be imported`,
+      );
+    }
+
+    // ── 3. Load node labels + properties ────────────────────────────
+    job.updateProgress(20);
+
+    const { rows: nodeLabels } = await workerDb.query(
+      `SELECT nl.id, nl.canvas_node_id, nl.label, nl.dataset_id, nl.dataset_name,
+              nl.id_columns,
+              COALESCE(
+                json_agg(
+                  json_build_object(
+                    'name', np.name, 'column', np.column_name,
+                    'dataType', np.data_type, 'isId', np.is_id,
+                    'isNullable', np.is_nullable, 'isIndexed', np.is_indexed
+                  )
+                ) FILTER (WHERE np.id IS NOT NULL),
+                '[]'::json
+              ) AS properties
+       FROM graph_node_labels nl
+       LEFT JOIN graph_node_properties np ON np.node_label_id = nl.id
+       WHERE nl.catalog_id = $1
+       GROUP BY nl.id`,
+      [catalogId],
+    );
+
+    // ── 4. Load edge labels + properties ────────────────────────────
+    job.updateProgress(35);
+
+    const { rows: edgeLabels } = await workerDb.query(
+      `SELECT el.id, el.canvas_edge_id, el.label, el.dataset_id,
+              el.source_label_id, el.source_label,
+              el.target_label_id, el.target_label,
+              el.from_column, el.to_column, el.cardinality,
+              COALESCE(
+                json_agg(
+                  json_build_object(
+                    'name', ep.name, 'column', ep.column_name,
+                    'dataType', ep.data_type, 'isId', ep.is_id,
+                    'isNullable', ep.is_nullable, 'isIndexed', ep.is_indexed
+                  )
+                ) FILTER (WHERE ep.id IS NOT NULL),
+                '[]'::json
+              ) AS properties
+       FROM graph_edge_labels el
+       LEFT JOIN graph_edge_properties ep ON ep.edge_label_id = el.id
+       WHERE el.catalog_id = $1
+       GROUP BY el.id`,
+      [catalogId],
+    );
+
+    // ── 5. Load canvas state + source metadata ──────────────────────
+    job.updateProgress(50);
+
+    const { rows: graphRows } = await workerDb.query(
+      `SELECT state, service, credential_id FROM graphs WHERE file_id = $1`,
+      [graphId],
+    );
+
+    const canvasState = graphRows[0]?.state ?? { nodes: [], edges: [] };
+    const service = graphRows[0]?.service ?? null;
+    const credentialId = graphRows[0]?.credential_id ?? null;
+
+    // ── 6. Count total properties ───────────────────────────────────
+    const totalProperties =
+      nodeLabels.reduce(
+        (sum: number, nl: any) =>
+          sum + (Array.isArray(nl.properties) ? nl.properties.length : 0),
+        0,
+      ) +
+      edgeLabels.reduce(
+        (sum: number, el: any) =>
+          sum + (Array.isArray(el.properties) ? el.properties.length : 0),
+        0,
+      );
+
+    // ── 7. Upsert into graph_explorer (master map) ──────────────────
+    // The unified table that aggregates all imported graph instances.
+    // ON CONFLICT upserts so re-imports always reflect the latest
+    // validated schema without creating duplicates.
+    job.updateProgress(65);
+
+    await workerDb.query(
+      `INSERT INTO graph_explorer (
+         graph_id, user_id, catalog_id, catalog_version,
+         graph_name, service, credential_id,
+         node_labels, edge_labels, canvas_state,
+         node_label_count, edge_label_count, property_count,
+         imported_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())
+       ON CONFLICT (graph_id)
+       DO UPDATE SET
+         catalog_id       = EXCLUDED.catalog_id,
+         catalog_version  = EXCLUDED.catalog_version,
+         graph_name       = EXCLUDED.graph_name,
+         service          = EXCLUDED.service,
+         credential_id    = EXCLUDED.credential_id,
+         node_labels      = EXCLUDED.node_labels,
+         edge_labels      = EXCLUDED.edge_labels,
+         canvas_state     = EXCLUDED.canvas_state,
+         node_label_count = EXCLUDED.node_label_count,
+         edge_label_count = EXCLUDED.edge_label_count,
+         property_count   = EXCLUDED.property_count,
+         imported_at      = NOW(),
+         updated_at       = NOW()`,
+      [
+        graphId,
+        userId,
+        catalogId,
+        catalog.version,
+        graphName,
+        service,
+        credentialId,
+        JSON.stringify(nodeLabels),
+        JSON.stringify(edgeLabels),
+        JSON.stringify(canvasState),
+        nodeLabels.length,
+        edgeLabels.length,
+        totalProperties,
+      ],
+    );
+
+    // ── 8. Update the run row → completed ───────────────────────────
+    job.updateProgress(90);
+
+    const durationMs = Date.now() - t0;
+
+    await workerDb.query(
+      `UPDATE graph_import_runs
+       SET status       = 'completed',
+           service      = $2,
+           completed_at = NOW(),
+           duration_ms  = $3,
+           node_label_count   = $4,
+           edge_label_count   = $5,
+           property_count     = $6,
+           catalog_version    = $7
+       WHERE id = $1`,
+      [
+        runId,
+        service,
+        durationMs,
+        nodeLabels.length,
+        edgeLabels.length,
+        totalProperties,
+        catalog.version,
+      ],
+    );
+
+    job.updateProgress(100);
+
+    workerLogger.info(
+      {
+        jobId: job.id,
+        runId,
+        graphId,
+        catalogId,
+        nodeLabels: nodeLabels.length,
+        edgeLabels: edgeLabels.length,
+        properties: totalProperties,
+        durationMs,
+      },
+      `${LOG_PREFIX} Import completed`,
+    );
+
+    return {
+      runId,
+      graphId,
+      catalogId,
+      nodeLabels: nodeLabels.length,
+      edgeLabels: edgeLabels.length,
+      properties: totalProperties,
+      durationMs,
+    };
+  } catch (err: any) {
+    // ── Mark the run as failed ──────────────────────────────────────
+    // Best-effort — if this UPDATE also fails the row stays as
+    // 'running' which a cleanup sweep can detect via stale started_at.
+    const durationMs = Date.now() - t0;
+    const errorMsg =
+      err instanceof Error ? err.message : String(err ?? 'Unknown error');
+
+    await workerDb
+      .query(
+        `UPDATE graph_import_runs
+         SET status       = 'failed',
+             completed_at = NOW(),
+             duration_ms  = $2,
+             error        = $3
+         WHERE id = $1`,
+        [runId, durationMs, errorMsg.slice(0, 2000)],
+      )
+      .catch((updateErr: any) => {
+        workerLogger.error(
+          { runId, error: updateErr?.message },
+          `${LOG_PREFIX} Failed to mark run as failed`,
+        );
+      });
+
+    // Re-throw so BullMQ records the failure and retries if configured.
+    throw err;
+  }
+}
+
+// ============================================================================
+// WORKER LIFECYCLE
+// ============================================================================
+
+let graphImportWorker: Worker | null = null;
+
+export function startGraphImportWorker(): Worker {
+  graphImportWorker = new Worker(
+    QUEUE_NAME,
+    async (job) => processGraphImport(job),
+    { connection: createRedisConnection(), concurrency: 2 },
+  );
+
+  graphImportWorker.on('completed', (job, result) => {
+    workerLogger.info(
+      { jobId: job.id, ...result },
+      `${LOG_PREFIX} Job completed`,
+    );
+  });
+
+  graphImportWorker.on('failed', (job, err) => {
+    workerLogger.error(
+      { jobId: job?.id, error: err.message },
+      `${LOG_PREFIX} Job failed`,
+    );
+  });
+
+  workerLogger.info(`${LOG_PREFIX} Worker started (concurrency: 2)`);
+  return graphImportWorker;
+}
+
+export function stopGraphImportWorker(): void {
+  if (graphImportWorker) {
+    graphImportWorker.close();
+    graphImportWorker = null;
+  }
+}

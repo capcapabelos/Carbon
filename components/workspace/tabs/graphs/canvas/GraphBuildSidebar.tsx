@@ -972,15 +972,30 @@ export default function GraphBuildSidebar({
                   <div className={styles.errorText}>{datasetsError}</div>
                 )}
 
-                {/* ── No-properties banner ───────────────────── */}
-                {validated && selection.properties.length === 0 && (
-                  <div className={styles.validationBanner}>
-                    <span className={styles.validationBannerIcon}>!</span>
-                    No properties are defined. A{' '}
-                    {selection.kind === 'edge' ? 'relationship' : 'node'}{' '}
-                    requires at least one property.
-                  </div>
-                )}
+                {/* ── No-properties banner (nodes only) ──────────
+                    Properties are MANDATORY on nodes (the node's
+                    identity is defined by its isId properties) but
+                    OPTIONAL on edges — a relationship is valid as
+                    long as it has a bound dataset and a complete
+                    nodeMapping; the source/target endpoints carry
+                    identity via their own ID properties. This
+                    mirrors the server validator (schema-validator.ts
+                    NO_PROPERTIES is only emitted for nodes) and the
+                    canvas tick logic (LOCAL_EDGE_CHECKS deliberately
+                    omits NO_PROPERTIES). Previously the banner
+                    rendered for ANY selection with zero properties,
+                    flagging perfectly valid property-less edges in
+                    red — this gate brings the sidebar in line with
+                    the rest of the validation stack. */}
+                {validated &&
+                  selection.kind === 'node' &&
+                  selection.properties.length === 0 && (
+                    <div className={styles.validationBanner}>
+                      <span className={styles.validationBannerIcon}>!</span>
+                      No properties are defined. A node requires at least
+                      one property.
+                    </div>
+                  )}
 
                 {/* ── Edge-only: Node mapping ───────────────── */}
                 {/* Tells the ingest pipeline which columns of the

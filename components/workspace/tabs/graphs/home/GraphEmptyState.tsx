@@ -35,6 +35,10 @@ import { toast } from 'sonner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import GraphCanvas from '../canvas/GraphCanvas';
 import GraphSourcePicker, { type PickerSource } from '../canvas/GraphSourcePicker';
+import SchemaGenerationProgress, {
+  type SchemaGenPhase,
+  type SchemaGenSuccess,
+} from './SchemaGenerationProgress';
 import {
   loadGraph,
   patchGraph,
@@ -42,11 +46,13 @@ import {
   compileCatalog,
   type GraphStartMode,
   type Diagnostic,
+  type CatalogStatus,
 } from '@/lib/graphs/persistence';
 import {
   generateGraphFromSchema,
   type DatasetForGenerator,
 } from '@/lib/graphs/generate-from-schema';
+import RunImportModal from './RunImportModal';
 import styles from './graphEmptyState.module.css';
 
 const GRAPH_ICON_COLOR = '#2d72d2';
@@ -109,6 +115,98 @@ function hasPersistedWork(row: { state?: unknown } | null): boolean {
   );
 }
 
+/**
+ * Shape of what the catalog-validation pipeline produces, as needed
+ * by the canvas and by the graph config persistence. Narrower than
+ * the full `CompiledCatalog` because the canvas only needs the ID
+ * sets + the diagnostics list to render ticks and error badges.
+ */
+interface CatalogValidationOutcome {
+  catalogId: string;
+  status: CatalogStatus;
+  diagnostics: Diagnostic[];
+  validatedNodeIds: string[];
+  validatedEdgeIds: string[];
+}
+
+/**
+ * Run the catalog compile pipeline for a graph, transform the result
+ * into the shape the canvas consumes as props, and fire a
+ * best-effort persistence of the same data into graph config so the
+ * ticks survive page reloads.
+ *
+ * Pure data flow — NO React state touched, NO toasts, NO exceptions
+ * swallowed. The caller owns every UX concern:
+ *   • deciding which component state to update
+ *   • deciding which toast to show (success / warning / error)
+ *   • deciding how to react to a thrown error (rollback? continue?)
+ *
+ * Single source of truth for the "extract validated sets" logic,
+ * shared between:
+ *   • `handleExport` — user clicks the Export button on the top nav
+ *   • `handleGenerateFromSchema` — auto-validate after generating a
+ *      graph from the source schema (Sprint 3 feature)
+ *
+ * The config persistence runs fire-and-forget because it's a
+ * best-effort refresh — if it fails the canvas still renders
+ * correctly from the in-memory state, and the next export will
+ * rewrite it anyway.
+ */
+async function runAndPersistCatalogValidation(
+  userId: string,
+  graphId: string,
+  signal?: AbortSignal,
+): Promise<CatalogValidationOutcome> {
+  const catalog = await compileCatalog(graphId, userId, { signal });
+
+  // Build the "validated" sets — union of two concepts:
+  //   • nodes/edges the compiler successfully turned into labels
+  //     (catalog.nodeLabels / catalog.edgeLabels)
+  //   • nodes/edges the compiler emitted a diagnostic against
+  //     (catalog.diagnostics[].target.id)
+  // Anything NOT in these sets was never inspected by this run and
+  // must render with no badge — neither a check nor an error.
+  const vNodes = new Set<string>();
+  for (const n of catalog.nodeLabels) vNodes.add(n.canvasNodeId);
+  for (const d of catalog.diagnostics) {
+    if (d.target.kind === 'node' && d.target.id) vNodes.add(d.target.id);
+  }
+  const vEdges = new Set<string>();
+  for (const e of catalog.edgeLabels) vEdges.add(e.canvasEdgeId);
+  for (const d of catalog.diagnostics) {
+    if (d.target.kind === 'edge' && d.target.id) vEdges.add(d.target.id);
+  }
+
+  const outcome: CatalogValidationOutcome = {
+    catalogId: catalog.id,
+    status: catalog.status,
+    diagnostics: catalog.diagnostics,
+    validatedNodeIds: Array.from(vNodes),
+    validatedEdgeIds: Array.from(vEdges),
+  };
+
+  // Fire-and-forget persistence. Errors swallowed (best-effort).
+  // The signal propagates so an aborted generate won't leave a
+  // stray PATCH in flight.
+  patchGraph(
+    {
+      userId,
+      fileId: graphId,
+      config: {
+        catalogStatus: outcome.status,
+        catalogDiagnostics: outcome.diagnostics,
+        catalogValidatedNodes: outcome.validatedNodeIds,
+        catalogValidatedEdges: outcome.validatedEdgeIds,
+      },
+    },
+    { signal },
+  ).catch(() => {
+    /* best-effort */
+  });
+
+  return outcome;
+}
+
 export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
   const { user } = useUser();
   const userId = user?.id;
@@ -131,9 +229,23 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
   const sourceBound = pickedSource !== null;
   // Human-readable status line shown inside the `generating` phase
   // overlay. Updated synchronously between each step of the generate
-  // pipeline (fetch → generate → persist) so the user always knows
-  // what's happening during the network wait.
+  // pipeline (fetch → generate → persist → validate) so the user
+  // always knows what's happening during the network wait. This is
+  // the DYNAMIC subtitle — richer than the static per-phase fallback
+  // that `SchemaGenerationProgress` uses when we pass an empty string.
   const [generatingStatus, setGeneratingStatus] = useState<string>('');
+  // Current phase of the generate pipeline, driving the dot list +
+  // progress bar in the SchemaGenerationProgress overlay. Reset on
+  // entry to the generating phase; left as-is when rolled back to
+  // picker (the overlay unmounts anyway so the value doesn't leak).
+  const [genPhase, setGenPhase] = useState<SchemaGenPhase>('loading-datasets');
+  // Flips to `true` when the pipeline finishes successfully. Triggers
+  // the success overlay (animated circle + stats) which is held for
+  // ~2.4s before we transition to the live canvas, matching the
+  // cadence of the pair-generation progress surface in studio.
+  const [genShowSuccess, setGenShowSuccess] = useState(false);
+  const [genSuccessResult, setGenSuccessResult] =
+    useState<SchemaGenSuccess | null>(null);
   const [exporting, setExporting] = useState(false);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   // IDs of nodes/edges the validator actually looked at during the
@@ -142,6 +254,8 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
   // render with no badge at all — neither error nor check.
   const [validatedNodes, setValidatedNodes] = useState<string[]>([]);
   const [validatedEdges, setValidatedEdges] = useState<string[]>([]);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importCatalogId, setImportCatalogId] = useState<string | null>(null);
   const loadAbortRef = useRef<AbortController | null>(null);
   const patchAbortRef = useRef<AbortController | null>(null);
 
@@ -149,46 +263,26 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
     if (!graphId || !userId) return;
     setExporting(true);
     try {
-      const catalog = await compileCatalog(graphId, userId);
+      // Same helper the auto-validate path uses — extract + validate +
+      // compile + persist config, all in one. Guaranteed to produce
+      // the same node/edge badge state the Generate path does.
+      const outcome = await runAndPersistCatalogValidation(userId, graphId);
 
-      // Union of "nodes/edges the validator processed" — anything that
-      // was either successfully compiled into a label OR reported via
-      // a diagnostic. Everything else is untouched by this export and
-      // must stay badge-free until the next one.
-      const vNodes = new Set<string>();
-      catalog.nodeLabels.forEach((n) => vNodes.add(n.canvasNodeId));
-      catalog.diagnostics.forEach((d) => {
-        if (d.target.kind === 'node' && d.target.id) vNodes.add(d.target.id);
-      });
-      const vEdges = new Set<string>();
-      catalog.edgeLabels.forEach((e) => vEdges.add(e.canvasEdgeId));
-      catalog.diagnostics.forEach((d) => {
-        if (d.target.kind === 'edge' && d.target.id) vEdges.add(d.target.id);
-      });
-      const vNodesArr = Array.from(vNodes);
-      const vEdgesArr = Array.from(vEdges);
+      setDiagnostics(outcome.diagnostics);
+      setValidatedNodes(outcome.validatedNodeIds);
+      setValidatedEdges(outcome.validatedEdgeIds);
 
-      setDiagnostics(catalog.diagnostics);
-      setValidatedNodes(vNodesArr);
-      setValidatedEdges(vEdgesArr);
-
-      // Persist catalog state in graph config so it survives refresh.
-      patchGraph({
-        userId,
-        fileId: graphId,
-        config: {
-          catalogStatus: catalog.status,
-          catalogDiagnostics: catalog.diagnostics,
-          catalogValidatedNodes: vNodesArr,
-          catalogValidatedEdges: vEdgesArr,
-        },
-      }).catch(() => {/* best-effort */});
-
-      if (catalog.status === 'valid') {
+      if (outcome.status === 'valid') {
         toast.success('Schema is valid');
+        setImportCatalogId(outcome.catalogId);
+        setShowImportModal(true);
       } else {
-        const errCount = catalog.diagnostics.filter((d: Diagnostic) => d.level === 'error').length;
-        toast.error(`${errCount} schema error${errCount > 1 ? 's' : ''} found`);
+        const errCount = outcome.diagnostics.filter(
+          (d: Diagnostic) => d.level === 'error',
+        ).length;
+        toast.error(
+          `${errCount} schema error${errCount !== 1 ? 's' : ''} found`,
+        );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
@@ -267,6 +361,10 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
       await handleGenerateFromSchema();
       return;
     }
+    if (mode === 'ai') {
+      await handleGenerateWithAI();
+      return;
+    }
 
     setPhase('started');
 
@@ -334,15 +432,27 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
       return;
     }
 
-    setGeneratingStatus('Loading datasets…');
+    // Reset the progress UI state in case the user is retrying after
+    // a previous rollback. `genShowSuccess` and `genSuccessResult`
+    // must start clean so the overlay renders the loading layout
+    // on the very first frame.
+    setGenPhase('loading-datasets');
+    setGenShowSuccess(false);
+    setGenSuccessResult(null);
+    setGeneratingStatus('Reading datasets and their constraints…');
     setPhase('generating');
+
+    // Wall-clock start so the success overlay can show the
+    // "Completed in X.Xs" footer at the end, mirroring the pair
+    // generation surface.
+    const pipelineStartMs = Date.now();
 
     patchAbortRef.current?.abort();
     const ctrl = new AbortController();
     patchAbortRef.current = ctrl;
 
     try {
-      // ── 1. Fetch datasets for the bound credential ──
+      // ── Phase 1: loading-datasets ──
       // Cache: 'no-store' because we want fresh metadata at every
       // generate (the user might have re-synced the source between
       // opening the empty state and clicking generate). Cheap call —
@@ -361,20 +471,30 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
 
       if (ctrl.signal.aborted) return;
 
-      // ── 2. Run the pure generator ──
+      // ── Phase 2: building-graph ──
+      setGenPhase('building-graph');
       setGeneratingStatus(
-        `Building graph from ${datasets.length} table${datasets.length !== 1 ? 's' : ''}…`,
+        `Deriving nodes and edges from ${datasets.length} table${datasets.length !== 1 ? 's' : ''}…`,
       );
       const { nodes, edges, stats } = generateGraphFromSchema({ datasets });
 
-      // ── 3. Persist BOTH state AND startMode in one PATCH ──
-      // The empty-state load uses `start_mode != null OR hasPersistedWork`
-      // to decide "started", so writing both atomically guarantees the
-      // reopen path skips the picker on the very next render.
+      // Edge total sums THREE buckets from the generator:
+      //   • real FK edges (catalog-backed constraints)
+      //   • soft FK edges (inferred from naming conventions, Sprint 2)
+      //   • junction-derived edges (collapsed N:M bridges)
+      const edgeTotal =
+        stats.edgesFromForeignKeys +
+        stats.edgesFromSoftFks +
+        stats.joinTablesDetected;
+
+      // ── Phase 3: saving-graph ──
+      // Patch state AND start_mode together so the empty-state reopen
+      // rule (`start_mode != null OR hasPersistedWork`) flips to
+      // "started" in a single round-trip — no intermediate state.
+      setGenPhase('saving-graph');
       setGeneratingStatus(
-        `Saving ${stats.nodesCreated} node${stats.nodesCreated !== 1 ? 's' : ''}` +
-          ` and ${stats.edgesFromForeignKeys + stats.joinTablesDetected} edge` +
-          `${stats.edgesFromForeignKeys + stats.joinTablesDetected !== 1 ? 's' : ''}…`,
+        `Persisting ${stats.nodesCreated} node${stats.nodesCreated !== 1 ? 's' : ''}` +
+          ` and ${edgeTotal} edge${edgeTotal !== 1 ? 's' : ''}…`,
       );
 
       await patchGraph(
@@ -389,40 +509,261 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
 
       if (ctrl.signal.aborted) return;
 
-      // ── 4. Summary toast + transition ──
-      // Composing the description conditionally so users with a clean
-      // schema (no dangling refs) get a single-line success and users
-      // with partial syncs get a clear hint about what was skipped.
-      const edgeTotal = stats.edgesFromForeignKeys + stats.joinTablesDetected;
-      const description =
-        stats.danglingReferencesSkipped > 0
-          ? `${stats.danglingReferencesSkipped} reference${
-              stats.danglingReferencesSkipped !== 1 ? 's' : ''
-            } skipped — they point to tables not in this source.`
-          : stats.joinTablesDetected > 0
-          ? `${stats.joinTablesDetected} join table${
-              stats.joinTablesDetected !== 1 ? 's' : ''
-            } collapsed into direct relationships.`
-          : undefined;
+      // ── Phase 4: validating ──
+      // Auto-validate so ticks are visible from the first frame. The
+      // generator is designed to produce validator-clean output, so
+      // this should always succeed with status='valid'. We still nest
+      // the try so a transient validation failure doesn't rollback
+      // the whole generate — the graph is already persisted and the
+      // user can click Export manually to retry validation.
+      let validationOutcome: CatalogValidationOutcome | null = null;
+      let validationErrorMessage: string | null = null;
+      try {
+        setGenPhase('validating');
+        setGeneratingStatus('Running the catalog validator…');
+        validationOutcome = await runAndPersistCatalogValidation(
+          userId,
+          graphId,
+          ctrl.signal,
+        );
+        if (ctrl.signal.aborted) return;
+        setDiagnostics(validationOutcome.diagnostics);
+        setValidatedNodes(validationOutcome.validatedNodeIds);
+        setValidatedEdges(validationOutcome.validatedEdgeIds);
+      } catch (validationErr) {
+        if (isAbortError(validationErr)) return;
+        validationErrorMessage =
+          validationErr instanceof Error
+            ? validationErr.message
+            : 'Network error';
+        console.warn(
+          '[GraphEmptyState] auto-validation failed',
+          validationErr,
+        );
+      }
 
-      toast.success(
+      // ── Phase 5: complete → success overlay → transition ──
+      // Build the success result object the overlay reads. The
+      // `errorCount` here is strictly from the validator's *error*-level
+      // diagnostics — warnings don't count, so a schema with only
+      // DATASET_EMPTY warnings shows the green success header.
+      const errorCount = validationOutcome
+        ? validationOutcome.diagnostics.filter((d) => d.level === 'error').length
+        : 0;
+
+      const successResult: SchemaGenSuccess = {
+        nodesCreated: stats.nodesCreated,
+        edgesTotal: edgeTotal,
+        edgesFromForeignKeys: stats.edgesFromForeignKeys,
+        edgesFromSoftFks: stats.edgesFromSoftFks,
+        joinTablesDetected: stats.joinTablesDetected,
+        errorCount,
+        durationMs: Date.now() - pipelineStartMs,
+      };
+
+      // Fire the summary toast BEFORE swapping to the success overlay,
+      // so sonner has time to mount while the animations play out.
+      // Description priority is unchanged from the previous flow:
+      //   1. Validation failure (rare but actionable)
+      //   2. Schema errors found (defensive)
+      //   3. Dangling references (user hint about unsynced tables)
+      //   4. Soft FK inference (transparency)
+      //   5. Junction collapse (transparency)
+      //   6. Clean happy path — "Schema validated ✓"
+      const description = validationErrorMessage
+        ? `Graph saved, but auto-validation failed: ${validationErrorMessage}. Click Export to retry.`
+        : errorCount > 0
+        ? `${errorCount} schema error${errorCount !== 1 ? 's' : ''} found — open the node or edge to inspect.`
+        : stats.danglingReferencesSkipped > 0
+        ? `${stats.danglingReferencesSkipped} reference${
+            stats.danglingReferencesSkipped !== 1 ? 's' : ''
+          } skipped — they point to tables not in this source.`
+        : stats.edgesFromSoftFks > 0
+        ? `${stats.edgesFromSoftFks} relationship${
+            stats.edgesFromSoftFks !== 1 ? 's' : ''
+          } inferred from naming conventions (no formal FK in the schema).`
+        : stats.joinTablesDetected > 0
+        ? `${stats.joinTablesDetected} join table${
+            stats.joinTablesDetected !== 1 ? 's' : ''
+          } collapsed into direct relationships.`
+        : validationOutcome?.status === 'valid'
+        ? 'Schema validated — every node and edge passed checks.'
+        : undefined;
+
+      const headline =
         `Generated ${stats.nodesCreated} node${stats.nodesCreated !== 1 ? 's' : ''}` +
-          ` and ${edgeTotal} edge${edgeTotal !== 1 ? 's' : ''}`,
-        description ? { description } : undefined,
-      );
+        ` and ${edgeTotal} edge${edgeTotal !== 1 ? 's' : ''}`;
 
-      setGeneratingStatus('');
-      setPhase('started');
+      if (validationErrorMessage || errorCount > 0) {
+        toast.error(headline, description ? { description } : undefined);
+      } else {
+        toast.success(headline, description ? { description } : undefined);
+      }
+
+      // Swap the overlay into its success state and hold for 2.4s —
+      // same cadence as the pair generation progress surface. Total
+      // budget: 0.5s circle draw + 0.3s check pop + 0.3s title fade +
+      // 0.3s stats fade + 0.3s pills fade + 0.3s time fade + ~0.4s
+      // reading tail. Feels "polished" without dragging.
+      setGenSuccessResult(successResult);
+      setGenShowSuccess(true);
+
+      window.setTimeout(() => {
+        // Guard against the user having navigated away during the
+        // hold — if the controller was aborted we're not in the
+        // generating phase anymore and setPhase would fight with
+        // whatever the new flow is.
+        if (ctrl.signal.aborted) return;
+        setGeneratingStatus('');
+        setPhase('started');
+      }, 2400);
     } catch (err) {
       if (isAbortError(err)) return;
       // Rollback the FULL phase machine to picker so the user can
-      // retry or pick a different mode. Clear the status string so a
-      // subsequent attempt doesn't briefly flash the previous one.
+      // retry or pick a different mode. Clear the status string and
+      // reset the progress overlay state so a subsequent attempt
+      // doesn't briefly flash stale phases or stats.
       setPhase('picker');
       setGeneratingStatus('');
+      setGenShowSuccess(false);
+      setGenSuccessResult(null);
+      setGenPhase('loading-datasets');
       const message = err instanceof Error ? err.message : 'Network error';
       toast.error('Could not generate graph from schema', { description: message });
       console.warn('[GraphEmptyState] generate from schema failed', err);
+    }
+  };
+
+  // ── Generate with AI ──────────────────────────────────────────
+  // Same flow as handleGenerateFromSchema but delegates to
+  // /api/graphs/enhance which runs the deterministic generator
+  // PLUS a single Sonnet call that patches labels, cardinalities,
+  // types, and suggests missing edges.
+  const handleGenerateWithAI = async () => {
+    if (!canPersist || !userId || !graphId) {
+      setPhase('started');
+      return;
+    }
+    if (!pickedSource?.credentialId) {
+      toast.error('Pick a data source first');
+      return;
+    }
+
+    setGenPhase('loading-datasets');
+    setGenShowSuccess(false);
+    setGenSuccessResult(null);
+    setGeneratingStatus('Reading datasets and enhancing with AI…');
+    setPhase('generating');
+
+    const pipelineStartMs = Date.now();
+    patchAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    patchAbortRef.current = ctrl;
+
+    try {
+      // ── Phase 1-2: combined in the server endpoint ────────────
+      setGenPhase('building-graph');
+      setGeneratingStatus('Generating graph and enhancing with AI…');
+
+      const res = await fetch('/api/graphs/enhance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          credentialId: pickedSource.credentialId,
+        }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error || `HTTP ${res.status}`);
+      }
+      const { nodes, edges, stats } = await res.json();
+
+      if (ctrl.signal.aborted) return;
+
+      // ── Phase 3: persist ──────────────────────────────────────
+      const edgeTotal =
+        (stats?.edgesFromForeignKeys || 0) +
+        (stats?.edgesFromSoftFks || 0) +
+        (stats?.joinTablesDetected || 0);
+
+      setGenPhase('saving-graph');
+      setGeneratingStatus(
+        `Persisting ${stats?.nodesCreated || nodes.length} node${(stats?.nodesCreated || nodes.length) !== 1 ? 's' : ''}` +
+        ` and ${edgeTotal} edge${edgeTotal !== 1 ? 's' : ''}…`,
+      );
+
+      await patchGraph(
+        {
+          userId,
+          fileId: graphId,
+          startMode: 'ai',
+          state: { nodes, edges },
+        },
+        { signal: ctrl.signal },
+      );
+
+      if (ctrl.signal.aborted) return;
+
+      // ── Phase 4: auto-validate ────────────────────────────────
+      let validationOutcome: CatalogValidationOutcome | null = null;
+      let validationErrorMessage: string | null = null;
+      try {
+        setGenPhase('validating');
+        setGeneratingStatus('Running the catalog validator…');
+        validationOutcome = await runAndPersistCatalogValidation(
+          userId,
+          graphId,
+          ctrl.signal,
+        );
+        if (ctrl.signal.aborted) return;
+        setDiagnostics(validationOutcome.diagnostics);
+        setValidatedNodes(validationOutcome.validatedNodeIds);
+        setValidatedEdges(validationOutcome.validatedEdgeIds);
+      } catch (valErr) {
+        if (isAbortError(valErr)) return;
+        validationErrorMessage =
+          valErr instanceof Error ? valErr.message : 'unknown error';
+        console.warn('[GraphEmptyState] AI auto-validation failed', valErr);
+      }
+
+      if (ctrl.signal.aborted) return;
+
+      // ── Success overlay ───────────────────────────────────────
+      const errorCount = validationOutcome
+        ? validationOutcome.diagnostics.filter((d: Diagnostic) => d.level === 'error').length
+        : 0;
+      const fkEdges = stats?.edgesFromForeignKeys || 0;
+      const softEdges = stats?.edgesFromSoftFks || 0;
+      const joinEdges = stats?.joinTablesDetected || 0;
+      const successResult: SchemaGenSuccess = {
+        nodesCreated: stats?.nodesCreated || nodes.length,
+        edgesTotal: fkEdges + softEdges + joinEdges,
+        edgesFromForeignKeys: fkEdges,
+        edgesFromSoftFks: softEdges,
+        joinTablesDetected: joinEdges,
+        errorCount,
+        durationMs: Date.now() - pipelineStartMs,
+      };
+
+      setGenSuccessResult(successResult);
+      setGenShowSuccess(true);
+
+      // Transition to canvas after brief delay.
+      await new Promise((r) => setTimeout(r, 1800));
+      if (ctrl.signal.aborted) return;
+      setPhase('started');
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setPhase('picker');
+      setGeneratingStatus('');
+      setGenShowSuccess(false);
+      setGenSuccessResult(null);
+      setGenPhase('loading-datasets');
+      const message = err instanceof Error ? err.message : 'Network error';
+      toast.error('Could not generate graph with AI', { description: message });
+      console.warn('[GraphEmptyState] generate with AI failed', err);
     }
   };
 
@@ -457,15 +798,17 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
           </svg>
         </button>
         <span className={styles.topNavTitle}>{graphName || 'Untitled graph'}</span>
-        <button
-          type="button"
-          className={styles.exportBtn}
-          onClick={handleExport}
-          disabled={exporting || phase !== 'started'}
-          title="Compile and export graph schema"
-        >
-          {exporting ? 'Exporting…' : 'Export'}
-        </button>
+        {phase === 'started' && (
+          <button
+            type="button"
+            className={styles.exportBtn}
+            onClick={handleExport}
+            disabled={exporting}
+            title="Compile and export graph schema"
+          >
+            {exporting ? 'Importing…' : 'Import'}
+          </button>
+        )}
       </div>
 
       {/* ── Body — loading | picker | live canvas ── */}
@@ -486,23 +829,19 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
       )}
 
       {phase === 'generating' && (
-        // Active loading state for "Generate from schema". Unlike the
-        // `loading` phase (which is a passive read), generation has
-        // user-perceptible network + compute steps so we show a real
-        // spinner + the live status string the handler updates between
-        // each pipeline step.
-        <div className={styles.canvas} aria-busy="true">
-          <div className={styles.generating} role="status" aria-live="polite">
-            <div className={styles.generatingSpinner} aria-hidden />
-            <h2 className={styles.generatingTitle}>Building your graph</h2>
-            <p className={styles.generatingStatus}>
-              {generatingStatus || 'Working…'}
-            </p>
-            <p className={styles.generatingHint}>
-              Reading your tables and constraints to assemble a starting model.
-              You can rearrange and refine everything once it loads.
-            </p>
-          </div>
+        // Active loading state for "Generate from schema". Renders the
+        // SchemaGenerationProgress component which calques the pair-
+        // generation UI from studio (phase dots, progress bar,
+        // animated circle + check on success). The component is
+        // purely presentational — all state transitions are driven
+        // by handleGenerateFromSchema via the props below.
+        <div className={styles.canvas} aria-busy={!genShowSuccess}>
+          <SchemaGenerationProgress
+            currentPhase={genPhase}
+            subtitle={generatingStatus}
+            showSuccess={genShowSuccess}
+            successResult={genSuccessResult}
+          />
         </div>
       )}
 
@@ -555,7 +894,7 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
               <ModeCard
                 mode="schema"
                 title="Generate from schema"
-                desc="Define a graph model and data mapping automatically from tables and constraints."
+                desc="Define a graph model and data mapping automatically from datasets and constraints."
                 icon={<SchemaIcon />}
                 onPick={() => handlePick('schema')}
                 disabled={!sourceBound}
@@ -574,6 +913,16 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
             </div>
           </div>
         </div>
+      )}
+      {showImportModal && graphId && userId && importCatalogId && (
+        <RunImportModal
+          userId={userId}
+          graphId={graphId}
+          graphName={graphName || 'Untitled graph'}
+          catalogId={importCatalogId}
+          onClose={() => setShowImportModal(false)}
+          onRun={() => setShowImportModal(false)}
+        />
       )}
     </div>
   );
@@ -664,36 +1013,13 @@ function ManualIcon() {
 }
 
 function SourceIcon() {
-  // Stylised data-cloud / database glyph — same vocabulary as the
-  // canvas sidebar's "Data sources" header so the two surfaces feel
-  // like the same feature.
-  return (
-    <svg width="42" height="42" viewBox="0 0 42 42" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-      <ellipse cx="21" cy="13" rx="10" ry="3.5" />
-      <path d="M11 13v8c0 1.93 4.48 3.5 10 3.5s10-1.57 10-3.5v-8" />
-      <path d="M11 21v8c0 1.93 4.48 3.5 10 3.5s10-1.57 10-3.5v-8" />
-    </svg>
-  );
+  return <>{renderIconByName('data-cloud', 42, '#2d72d2')}</>;
 }
 
 function SchemaIcon() {
-  return (
-    <svg width="42" height="42" viewBox="0 0 42 42" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="9" y="11" width="24" height="20" rx="1.5" />
-      <line x1="9" y1="17" x2="33" y2="17" />
-      <line x1="9" y1="24" x2="33" y2="24" />
-      <line x1="17" y1="11" x2="17" y2="31" />
-      <line x1="25" y1="11" x2="25" y2="31" />
-    </svg>
-  );
+  return <>{renderIconByName('th', 42, '#43a047')}</>;
 }
 
 function AiIcon() {
-  return (
-    <svg width="42" height="42" viewBox="0 0 42 42" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 8l2.4 6 6 2.4-6 2.4L21 25l-2.4-6-6-2.4 6-2.4L21 8z" />
-      <path d="M31 28l1 2.6 2.6 1-2.6 1-1 2.6-1-2.6-2.6-1 2.6-1 1-2.6z" />
-      <path d="M11 27l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z" />
-    </svg>
-  );
+  return <img src="/logos/claude.svg" alt="Claude" width={42} height={42} />;
 }

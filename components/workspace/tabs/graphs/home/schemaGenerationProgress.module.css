@@ -1,0 +1,274 @@
+/* ════════════════════════════════════════════════════════════════════
+   Schema Generation Progress — visual clone of the Pair Generation
+   Progress UI used in `outputfolder/PairGenerationProgress`. Same
+   layout, same animations, same palette — just scoped under an `sgp`
+   prefix so there's zero collision and the pair generation stack
+   stays untouched.
+   ──────────────────────────────────────────────────────────────────
+   Why a separate module:
+     • Calcar pixel-a-pixel sin importar clases cross-module (CSS
+       modules hash class names per file → cross-module references
+       are fragile).
+     • Keep a single coherent "generation-in-progress" visual system
+       without coupling the graphs feature to the studio feature's
+       CSS file.
+     • Allow future divergence of either UI without ripple effects.
+   ════════════════════════════════════════════════════════════════════ */
+
+/* ── Root / centered container ─────────────────────────────────── */
+
+.sgpCenter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* Roomier card: more vertical breathing space top + bottom, more
+     horizontal gutter so long subtitles and phase labels don't hit
+     the edge, and a slightly wider cap so the stats row + breakdown
+     pills sit comfortably on one line even with longer numbers. */
+  padding: 56px 40px 52px;
+  text-align: center;
+  gap: 18px;
+  max-width: 560px;
+  width: 100%;
+  border-radius: 14px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: var(--ws-bg-elevated, #16161a);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+}
+
+/* ── Spinner ───────────────────────────────────────────────────── */
+
+.sgpSpinner {
+  width: 40px;
+  height: 40px;
+  border: 3px solid rgba(255, 255, 255, 0.06);
+  border-top-color: #2d72d2;
+  border-radius: 50%;
+  animation: sgpSpin 0.7s linear infinite;
+}
+
+@keyframes sgpSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Title / Subtitle ──────────────────────────────────────────── */
+
+.sgpTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: #e0e0e0;
+}
+
+.sgpSubtitle {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.35);
+  max-width: 360px;
+  line-height: 1.5;
+  /* Tabular numerals so the live counts in the subtitle don't
+     shimmy sideways when digits change between pipeline steps. */
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Progress bar ──────────────────────────────────────────────── */
+
+.sgpProgressBar {
+  width: 100%;
+  max-width: 380px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.sgpProgressFill {
+  height: 100%;
+  background: #2d72d2;
+  border-radius: 2px;
+  transition: width 0.5s ease;
+}
+
+.sgpProgressLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.25);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Phase indicators (dot list) ───────────────────────────────── */
+
+.sgpPhases {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+  max-width: 380px;
+  margin-top: 10px;
+}
+
+.sgpPhase {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.sgpPhaseDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.08);
+  transition: background 0.2s;
+}
+
+.sgpPhaseDotActive {
+  background: #2d72d2;
+  animation: sgpPulse 1.2s ease infinite;
+}
+
+.sgpPhaseDotDone {
+  background: #52c48d;
+}
+
+@keyframes sgpPulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(45, 114, 210, 0.3); }
+  50% { opacity: 0.6; box-shadow: 0 0 0 4px rgba(45, 114, 210, 0); }
+}
+
+.sgpPhaseLabel {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.2);
+  text-align: left;
+  flex: 1;
+  transition: color 0.15s;
+}
+
+.sgpPhaseLabelActive {
+  color: #e0e0e0;
+  font-weight: 500;
+}
+
+.sgpPhaseLabelDone {
+  color: #52c48d;
+}
+
+/* ── Success state — animated circle + checkmark ───────────────── */
+
+.sgpSuccessIcon {
+  width: 56px;
+  height: 56px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sgpSuccessCircleSvg {
+  position: absolute;
+}
+
+.sgpSuccessCircle {
+  animation: sgpCircleDraw 0.5s ease forwards;
+}
+
+@keyframes sgpCircleDraw {
+  to { stroke-dashoffset: 0; }
+}
+
+.sgpSuccessCheck {
+  opacity: 0;
+  animation: sgpCheckPop 0.3s ease 0.4s forwards;
+}
+
+@keyframes sgpCheckPop {
+  0% { opacity: 0; transform: scale(0.5); }
+  50% { opacity: 1; transform: scale(1.15); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+.sgpSuccessTitle {
+  font-size: 16px;
+  font-weight: 600;
+  color: #2d72d2;
+  margin-top: 12px;
+  opacity: 0;
+  animation: sgpFadeUp 0.3s ease 0.3s forwards;
+}
+
+@keyframes sgpFadeUp {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Success stats row (clone of .pgpSuccessStats) ─────────────── */
+
+.sgpSuccessStats {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  opacity: 0;
+  animation: sgpFadeUp 0.3s ease 0.6s forwards;
+}
+
+.sgpStat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0 20px;
+}
+
+.sgpStatValue {
+  font-size: 20px;
+  font-weight: 700;
+  color: #e0e0e0;
+  font-variant-numeric: tabular-nums;
+}
+
+.sgpStatLabel {
+  font-size: 10px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.25);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.sgpStatDivider {
+  width: 1px;
+  height: 28px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* ── Breakdown pills row (clone of difficultyBreakdown bar) ────── */
+
+.sgpBreakdown {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  opacity: 0;
+  animation: sgpFadeUp 0.3s ease 0.9s forwards;
+}
+
+.sgpBreakdownPill {
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sgpBreakdownDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.sgpSuccessTime {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.18);
+  opacity: 0;
+  animation: sgpFadeUp 0.3s ease 1.1s forwards;
+  font-variant-numeric: tabular-nums;
+}

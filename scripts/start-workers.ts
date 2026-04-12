@@ -104,6 +104,14 @@ import {
 
 
 // ============================================================================
+// GRAPH IMPORT WORKER
+// ============================================================================
+import {
+  startGraphImportWorker,
+  stopGraphImportWorker,
+} from '../lib/workers/graph-import-worker';
+
+// ============================================================================
 // POLLING SCHEDULER
 // ============================================================================
 import { startPollingScheduler, stopPollingScheduler } from '../lib/workers/polling/polling-scheduler';
@@ -172,6 +180,9 @@ const CONFIG = {
   // Training Status Worker (v9.0 — ON by default)
   ENABLE_TRAINING_STATUS: process.env.ENABLE_TRAINING_STATUS !== 'false',
 
+  // Graph Import Worker (ON by default)
+  ENABLE_GRAPH_IMPORT: process.env.ENABLE_GRAPH_IMPORT !== 'false',
+
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
   POLLING_SCHEDULER_CRON: process.env.POLLING_SCHEDULER_CRON || '* * * * *',
@@ -194,6 +205,7 @@ let reactiveEngineRunning = false;
 let studioDigestWorkerInstance: Worker | null = null;
 let studioPairWorkerInstance: Worker | null = null;
 let trainingStatusWorkerInstance: Worker | null = null;
+let graphImportWorkerInstance: Worker | null = null;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
@@ -316,6 +328,17 @@ async function startWorkers(): Promise<void> {
 
 
 
+    // ── GRAPH IMPORT WORKER ──
+    if (CONFIG.ENABLE_GRAPH_IMPORT) {
+      console.log('\n📦 Starting Graph Import Worker...');
+      try {
+        graphImportWorkerInstance = startGraphImportWorker();
+        workerLogger.info('Graph Import Worker started (schema → explorer pipeline)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start Graph Import Worker');
+      }
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
@@ -325,7 +348,8 @@ async function startWorkers(): Promise<void> {
       // + (positionResolutionRunning ? 1 : 0) // no borrar
       + (digitalTwinWorkerInstance ? 1 : 0)
       + (reactiveEngineRunning ? 1 : 0)
-      + (studioDigestWorkerInstance ? 1 : 0) + (studioPairWorkerInstance ? 1 : 0) + (trainingStatusWorkerInstance ? 1 : 0);
+      + (studioDigestWorkerInstance ? 1 : 0) + (studioPairWorkerInstance ? 1 : 0) + (trainingStatusWorkerInstance ? 1 : 0)
+      + (graphImportWorkerInstance ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
@@ -336,6 +360,7 @@ async function startWorkers(): Promise<void> {
       studioDigest: studioDigestWorkerInstance ? 1 : 0,
       studioPairs: studioPairWorkerInstance ? 1 : 0,
       trainingStatus: trainingStatusWorkerInstance ? 1 : 0,
+      graphImport: graphImportWorkerInstance ? 1 : 0,
       total: totalWorkers,
     }, 'All workers started successfully');
 
@@ -350,6 +375,7 @@ async function startWorkers(): Promise<void> {
           studioDigest: studioDigestWorkerInstance ? 'active' : 'disabled',
           studioPairs: studioPairWorkerInstance ? 'active' : 'disabled',
           trainingStatus: trainingStatusWorkerInstance ? 'active' : 'disabled',
+          graphImport: graphImportWorkerInstance ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, 'Workers heartbeat');
       }, CONFIG.STATUS_CHECK_INTERVAL_MS);
@@ -395,6 +421,14 @@ async function shutdown(): Promise<void> {
       await stopTrainingStatusWorker();
       trainingStatusWorkerInstance = null;
       workerLogger.info('Studio Training Status Worker stopped');
+    }
+
+    // Graph Import Worker
+    if (graphImportWorkerInstance) {
+      workerLogger.info('Shutting down Graph Import Worker...');
+      stopGraphImportWorker();
+      graphImportWorkerInstance = null;
+      workerLogger.info('Graph Import Worker stopped');
     }
 
     // Digital Twin Worker (v8.0)
@@ -488,6 +522,7 @@ console.log(`🔄 Reactive Engine:     ${CONFIG.ENABLE_REACTIVE ? '✅ (computed
 console.log(`\n🏋️  Studio Digest:       ${CONFIG.ENABLE_STUDIO_DIGEST ? '✅ (data analysis for purpose engine)' : '❌'}`);
 console.log(`🏋️  Studio Pairs:        ${CONFIG.ENABLE_STUDIO_PAIRS ? '✅ (training pair generation)' : '❌'}`);
 console.log(`🏋️  Training Status:     ${CONFIG.ENABLE_TRAINING_STATUS ? '✅ (fine-tuning job monitor, polls every 30s)' : '❌'}`);
+console.log(`📦 Graph Import:        ${CONFIG.ENABLE_GRAPH_IMPORT ? '✅ (schema → explorer pipeline)' : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');
 console.log(`\n⏰ Polling Scheduler: ${CONFIG.ENABLE_POLLING_SCHEDULER ? '✅' : '❌'}`);

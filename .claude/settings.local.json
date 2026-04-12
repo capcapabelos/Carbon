@@ -280,7 +280,12 @@
       "Bash(echo \"EXIT=$?\")",
       "Bash(find /c/storelyAI/supabase/migrations -name \"*.sql\" -type f -exec grep -l \"project_files\" {} \\\\;)",
       "Bash(grep -n \"user_credentials\\\\|credential.*=\\\\|NO.*DELETE\\\\|ON DELETE\" /c/storelyAI/supabase/migrations/*.sql)",
-      "Bash(grep -n \"export async function PUT\" /c/storelyAI/app/api/integrations/[service]/tables/route.ts)"
+      "Bash(grep -n \"export async function PUT\" /c/storelyAI/app/api/integrations/[service]/tables/route.ts)",
+      "WebFetch(domain:neo4j.com)",
+      "Bash(npm view:*)",
+      "Bash(find /c/storelyAI/components/workspace/tabs/graphs -name \"*.module.css\" -exec wc -l {} \\\\;)",
+      "Bash(grep -l \"graphs\\\\|credential\" /c/storelyAI/supabase/migrations/*)",
+      "Bash(grep -A 30 \"CREATE TABLE.*user_credentials\" /c/storelyAI/supabase/migrations/*)"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail",

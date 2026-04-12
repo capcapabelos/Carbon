@@ -39,13 +39,6 @@ export interface GraphSidebarProps {
   // Groups
   onExpandAll: () => void;
 
-  // Force layout
-  force: ForceSettings;
-  onForceChange: (next: ForceSettings) => void;
-  onForceRandomize: () => void;
-  onForceRun: () => void;
-  forceLastRunMs: number | null;
-
   // Read-only stats
   nodeCount: number;
 }
@@ -61,15 +54,8 @@ export default function GraphSidebar({
   maxLayer,
   onMinLayerChange,
   onExpandAll,
-  force,
-  onForceChange,
-  onForceRandomize,
-  onForceRun,
-  forceLastRunMs,
   nodeCount,
 }: GraphSidebarProps) {
-  const setForce = (patch: Partial<ForceSettings>) =>
-    onForceChange({ ...force, ...patch });
 
   return (
     <aside
@@ -172,64 +158,6 @@ export default function GraphSidebar({
           </button>
         </section>
 
-        {/* ── Force layout ─────────────────────────────────────── */}
-        <section className={styles.section}>
-          <div className={styles.sectionHead}>
-            <h3 className={styles.sectionTitle}>Force layout</h3>
-          </div>
-          <p className={styles.sectionHint}>
-            Spring-electrical layout. Tweaks re-run automatically (debounced
-            100 ms) so you can dial it in live.
-          </p>
-
-          <Slider
-            label="Charge"
-            value={force.charge}
-            min={0.5}
-            max={50}
-            step={0.5}
-            onChange={(v) => setForce({ charge: v })}
-          />
-          <Slider
-            label="Elasticity"
-            value={force.elasticity}
-            min={0}
-            max={1}
-            step={0.01}
-            onChange={(v) => setForce({ elasticity: v })}
-          />
-          <Slider
-            label="Gravity"
-            value={force.gravity}
-            min={0.005}
-            max={0.15}
-            step={0.005}
-            onChange={(v) => setForce({ gravity: v })}
-          />
-
-          <div className={styles.buttonRow}>
-            <button
-              type="button"
-              className={styles.actionBtn}
-              onClick={onForceRandomize}
-            >
-              Randomize
-            </button>
-            <button
-              type="button"
-              className={`${styles.actionBtn} ${styles.actionBtnPrimary}`}
-              onClick={onForceRun}
-            >
-              Run
-            </button>
-          </div>
-
-          {forceLastRunMs != null && (
-            <div className={styles.runMeta}>
-              done in {(forceLastRunMs / 1000).toFixed(2)}s
-            </div>
-          )}
-        </section>
       </div>
     </aside>
   );

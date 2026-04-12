@@ -245,6 +245,84 @@
   line-height: 1.5;
 }
 
+/* ── Explore section ── */
+
+.exploreSection {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.exploreTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ws-text, #e6e6e8);
+}
+
+/* ── Import jobs section ── */
+
+.jobsSection {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.jobsHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.jobsTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ws-text, #e6e6e8);
+}
+
+.jobsBadge {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary, #8a8a92);
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  padding: 3px 10px;
+  border-radius: 10px;
+  letter-spacing: 0.01em;
+}
+
+/* ── Secondary button (outline) ── */
+
+.btnSecondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 1px solid var(--ws-border-strong, rgba(255, 255, 255, 0.18));
+  background: transparent;
+  color: var(--ws-text-secondary, #c8c8cd);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  margin-top: 4px;
+}
+
+.btnSecondary:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  border-color: var(--ws-border-strong, rgba(255, 255, 255, 0.24));
+  color: var(--ws-text, #e6e6e8);
+}
+
+.btnSecondary:active {
+  background: var(--ws-bg-active, rgba(255, 255, 255, 0.08));
+}
+
 /* ── Grid ── */
 
 .grid {
@@ -407,6 +485,55 @@
   color: var(--ws-text-secondary, #c8c8cd);
 }
 
+.windowMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-secondary, #c8c8cd);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  border-radius: 5px;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  transition: background 0.12s, color 0.12s;
+}
+
+.windowMenuItem:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  color: var(--ws-text, #e6e6e8);
+}
+
+.windowMenuItem:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.windowMenuItem:disabled:hover {
+  background: transparent;
+  color: var(--ws-text-secondary, #c8c8cd);
+}
+
+/* Tiny 13×13 spinner used inline in the menu while validation runs. */
+.spinner {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--ws-border, rgba(255, 255, 255, 0.12));
+  border-top-color: var(--ws-text-secondary, #c8c8cd);
+  border-radius: 50%;
+  animation: spin 0.65s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
 .windowMenuDanger {
   display: flex;
   align-items: center;
@@ -421,6 +548,7 @@
   border-radius: 5px;
   cursor: pointer;
   text-align: left;
+  width: 100%;
   transition: background 0.12s, color 0.12s;
 }
 
