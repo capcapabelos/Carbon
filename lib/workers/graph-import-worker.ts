@@ -124,18 +124,35 @@ async function processGraphImport(
   const runId: string = runRows[0].id;
 
   try {
-    // ── 2. Load the compiled catalog ────────────────────────────────
+    // ── 2. Resolve graphs.id from file_id ─────────────────────────
+    // The frontend passes `graphId` = project_files.id (the file_id),
+    // but graph_catalogs.graph_id references graphs.id (the satellite
+    // table). Resolve the real PK first, same as the catalog API does.
     job.updateProgress(10);
+
+    const { rows: graphIdRows } = await workerDb.query(
+      `SELECT id FROM graphs WHERE file_id = $1 AND user_id = $2`,
+      [graphId, userId],
+    );
+
+    if (graphIdRows.length === 0) {
+      throw new Error(`Graph row not found for file_id ${graphId}`);
+    }
+
+    const realGraphId: string = graphIdRows[0].id;
+
+    // ── 3. Load the compiled catalog ────────────────────────────────
+    job.updateProgress(15);
 
     const { rows: catalogRows } = await workerDb.query(
       `SELECT id, graph_id, version, status, compiled_at, diagnostics
        FROM graph_catalogs
        WHERE id = $1 AND graph_id = $2 AND user_id = $3`,
-      [catalogId, graphId, userId],
+      [catalogId, realGraphId, userId],
     );
 
     if (catalogRows.length === 0) {
-      throw new Error(`Catalog ${catalogId} not found for graph ${graphId}`);
+      throw new Error(`Catalog ${catalogId} not found for graph ${realGraphId} (file_id=${graphId})`);
     }
 
     const catalog = catalogRows[0];
@@ -146,19 +163,20 @@ async function processGraphImport(
       );
     }
 
-    // ── 3. Load node labels + properties ────────────────────────────
+    // ── 4. Load node labels + properties ────────────────────────────
     job.updateProgress(20);
 
     const { rows: nodeLabels } = await workerDb.query(
-      `SELECT nl.id, nl.canvas_node_id, nl.label, nl.dataset_id, nl.dataset_name,
+      `SELECT nl.id, nl.canvas_node_id, nl.label, nl.dataset_id,
               nl.id_columns,
               COALESCE(
                 json_agg(
                   json_build_object(
-                    'name', np.name, 'column', np.column_name,
+                    'name', np.property_name, 'column', np.column_name,
                     'dataType', np.data_type, 'isId', np.is_id,
                     'isNullable', np.is_nullable, 'isIndexed', np.is_indexed
                   )
+                  ORDER BY np.sort_order
                 ) FILTER (WHERE np.id IS NOT NULL),
                 '[]'::json
               ) AS properties
@@ -169,21 +187,25 @@ async function processGraphImport(
       [catalogId],
     );
 
-    // ── 4. Load edge labels + properties ────────────────────────────
+    // ── 5. Load edge labels + properties ────────────────────────────
     job.updateProgress(35);
+
+    // Build node label map for source/target resolution (same as API)
+    const nlMap = new Map<string, string>();
+    for (const nl of nodeLabels) nlMap.set(nl.id, nl.label);
 
     const { rows: edgeLabels } = await workerDb.query(
       `SELECT el.id, el.canvas_edge_id, el.label, el.dataset_id,
-              el.source_label_id, el.source_label,
-              el.target_label_id, el.target_label,
+              el.source_label_id, el.target_label_id,
               el.from_column, el.to_column, el.cardinality,
               COALESCE(
                 json_agg(
                   json_build_object(
-                    'name', ep.name, 'column', ep.column_name,
-                    'dataType', ep.data_type, 'isId', ep.is_id,
-                    'isNullable', ep.is_nullable, 'isIndexed', ep.is_indexed
+                    'name', ep.property_name, 'column', ep.column_name,
+                    'dataType', ep.data_type, 'isId', false,
+                    'isNullable', true, 'isIndexed', ep.is_indexed
                   )
+                  ORDER BY ep.sort_order
                 ) FILTER (WHERE ep.id IS NOT NULL),
                 '[]'::json
               ) AS properties
@@ -194,7 +216,13 @@ async function processGraphImport(
       [catalogId],
     );
 
-    // ── 5. Load canvas state + source metadata ──────────────────────
+    // Enrich edge labels with resolved source/target names
+    for (const el of edgeLabels) {
+      (el as any).source_label = nlMap.get(el.source_label_id) ?? '';
+      (el as any).target_label = nlMap.get(el.target_label_id) ?? '';
+    }
+
+    // ── 6. Load canvas state + source metadata ──────────────────────
     job.updateProgress(50);
 
     const { rows: graphRows } = await workerDb.query(
@@ -206,7 +234,7 @@ async function processGraphImport(
     const service = graphRows[0]?.service ?? null;
     const credentialId = graphRows[0]?.credential_id ?? null;
 
-    // ── 6. Count total properties ───────────────────────────────────
+    // ── 7. Count total properties ───────────────────────────────────
     const totalProperties =
       nodeLabels.reduce(
         (sum: number, nl: any) =>
@@ -219,7 +247,7 @@ async function processGraphImport(
         0,
       );
 
-    // ── 7. Upsert into graph_explorer (master map) ──────────────────
+    // ── 8. Upsert into graph_explorer (master map) ──────────────────
     // The unified table that aggregates all imported graph instances.
     // ON CONFLICT upserts so re-imports always reflect the latest
     // validated schema without creating duplicates.
@@ -265,7 +293,7 @@ async function processGraphImport(
       ],
     );
 
-    // ── 8. Update the run row → completed ───────────────────────────
+    // ── 9. Update the run row → completed ───────────────────────────
     job.updateProgress(90);
 
     const durationMs = Date.now() - t0;
