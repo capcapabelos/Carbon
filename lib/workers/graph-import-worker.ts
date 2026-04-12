@@ -300,7 +300,7 @@ async function processGraphImport(
 
     await workerDb.query(
       `UPDATE graph_import_runs
-       SET status       = 'completed',
+       SET status       = 'success',
            service      = $2,
            completed_at = NOW(),
            duration_ms  = $3,

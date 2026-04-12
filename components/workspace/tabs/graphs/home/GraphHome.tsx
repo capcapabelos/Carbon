@@ -32,6 +32,8 @@ import {
 import styles from './graphHome.module.css';
 import CreateGraphModal from './CreateGraphModal';
 import RunImportModal from './RunImportModal';
+import Image from 'next/image';
+import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
 import GraphPreview, {
   type GraphPreviewNode,
   type GraphPreviewEdge,
@@ -211,6 +213,25 @@ function rowToItem(row: RawGraphRow): GraphItem {
   };
 }
 
+/** Raw row from graph_import_runs. */
+interface ImportRun {
+  id: string;
+  graph_id: string;
+  graph_name: string;
+  catalog_id: string;
+  catalog_version: number | null;
+  service: string | null;
+  status: 'pending' | 'running' | 'success' | 'failed';
+  error: string | null;
+  node_label_count: number;
+  edge_label_count: number;
+  property_count: number;
+  duration_ms: number | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}
+
 type HomeTab = 'instances' | 'explore' | 'jobs';
 
 // ─────────────────────────────────────────────────────────────────
@@ -288,6 +309,9 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
   // `.windowRemoving`, then the row is spliced out of `graphs` once
   // the transition wraps so the grid reflow happens *after* the fade.
   const [removingIds, setRemovingIds] = useState<Set<string>>(() => new Set());
+  // Import jobs state
+  const [importRuns, setImportRuns] = useState<ImportRun[]>([]);
+  const [runsLoading, setRunsLoading] = useState(false);
 
   // ── Fetch every project_files row of type='graph' for this user ──
   useEffect(() => {
@@ -306,6 +330,25 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [userId]);
+
+  // ── Fetch import runs when jobs tab is active ──
+  useEffect(() => {
+    if (tab !== 'jobs' || !userId) return;
+    let cancelled = false;
+    setRunsLoading(true);
+    fetch(`/api/graphs/import?userId=${encodeURIComponent(userId)}`)
+      .then(r => r.json())
+      .then((data: { runs?: ImportRun[]; error?: string }) => {
+        if (cancelled) return;
+        if (data.error) throw new Error(data.error);
+        setImportRuns(data.runs || []);
+      })
+      .catch(err => {
+        if (!cancelled) console.warn('[GraphHome] Failed to load import runs', err);
+      })
+      .finally(() => { if (!cancelled) setRunsLoading(false); });
+    return () => { cancelled = true; };
+  }, [tab, userId]);
 
   const filtered = graphs.filter(g =>
     g.name.toLowerCase().includes(search.trim().toLowerCase()),
@@ -651,27 +694,51 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
             <div className={styles.jobsSection}>
               <div className={styles.jobsHeader}>
                 <h2 className={styles.jobsTitle}>Import jobs</h2>
-                <span className={styles.jobsBadge}>0 jobs</span>
-              </div>
-              <div className={styles.empty}>
-                <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke={GRAPH_ICON_COLOR} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 3v12" />
-                  <path d="M8 11l4 4 4-4" />
-                  <path d="M4 17v2a1 1 0 001 1h14a1 1 0 001-1v-2" />
-                </svg>
-                <span className={styles.emptyText}>No import jobs yet</span>
-                <span className={styles.emptyHint}>
-                  When you run an import from a graph instance, it will appear
-                  here so you can track its progress and history.
+                <span className={styles.jobsBadge}>
+                  {importRuns.length} job{importRuns.length !== 1 ? 's' : ''}
                 </span>
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  onClick={() => setTab('instances')}
-                >
-                  Go to Instances
-                </button>
               </div>
+
+              {runsLoading ? (
+                <div className={styles.empty}>
+                  <span className={styles.emptyText}>Loading jobs…</span>
+                </div>
+              ) : importRuns.length === 0 ? (
+                <div className={styles.empty}>
+                  <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke={GRAPH_ICON_COLOR} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 3v12" />
+                    <path d="M8 11l4 4 4-4" />
+                    <path d="M4 17v2a1 1 0 001 1h14a1 1 0 001-1v-2" />
+                  </svg>
+                  <span className={styles.emptyText}>No import jobs yet</span>
+                  <span className={styles.emptyHint}>
+                    When you run an import from a graph instance, it will appear
+                    here so you can track its progress and history.
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    onClick={() => setTab('instances')}
+                  >
+                    Go to Instances
+                  </button>
+                </div>
+              ) : (
+                <div className={styles.jobsList}>
+                  {/* ── Column headers ── */}
+                  <div className={styles.jobsColHeaders}>
+                    <span className={styles.jobsColStatus}>Status</span>
+                    <span className={styles.jobsColSource}>Data source</span>
+                    <span className={styles.jobsColInstance}>Instance</span>
+                    <span className={styles.jobsColSchema}>Schema</span>
+                    <span className={styles.jobsColDate}>Date</span>
+                    <span className={styles.jobsColDuration}>Duration</span>
+                  </div>
+                  {importRuns.map(run => (
+                    <ImportRunRow key={run.id} run={run} />
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -686,7 +753,7 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
           graphName={importTarget.name}
           catalogId={importTarget.catalogId}
           onClose={() => setImportTarget(null)}
-          onRun={() => setImportTarget(null)}
+          onRun={() => { setImportTarget(null); setTab('jobs'); }}
         />
       )}
 
@@ -868,6 +935,102 @@ function GraphCard({
           <span>{formatRelative(graph.updatedAt)}</span>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────
+// ImportRunRow — single import job row
+// ─────────────────────────────────────────────────────────────────
+
+const STATUS_META: Record<
+  ImportRun['status'],
+  { label: string; className: string }
+> = {
+  pending: { label: 'Pending', className: styles.statusPending },
+  running: { label: 'Running', className: styles.statusRunning },
+  success: { label: 'Success', className: styles.statusSuccess },
+  failed: { label: 'Failed', className: styles.statusFailed },
+};
+
+function ImportRunRow({ run }: { run: ImportRun }) {
+  const sm = STATUS_META[run.status] ?? STATUS_META.success;
+  const sourceDef = run.service
+    ? IntegrationRegistry.getById(run.service)
+    : null;
+  const sourceName = sourceDef?.name
+    ?? (run.service
+      ? run.service.charAt(0).toUpperCase() + run.service.slice(1)
+      : '—');
+  const sourceLogo = sourceDef?.logo ?? (run.service ? `/logos/${run.service}.svg` : null);
+
+  const dateStr = run.started_at || run.created_at;
+  const date = new Date(dateStr);
+  const formattedDate = date.toLocaleDateString(undefined, {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const formattedTime = date.toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const durationStr = run.duration_ms != null
+    ? run.duration_ms < 1000
+      ? `${run.duration_ms}ms`
+      : `${(run.duration_ms / 1000).toFixed(1)}s`
+    : '—';
+
+  return (
+    <div className={`${styles.jobRow} ${run.status === 'failed' ? styles.jobRowFailed : ''}`}>
+      {/* Status */}
+      <div className={styles.jobCellStatus}>
+        <span className={`${styles.statusDot} ${sm.className}`} />
+        <span className={styles.statusLabel}>{sm.label}</span>
+      </div>
+
+      {/* Data source */}
+      <div className={styles.jobCellSource}>
+        {sourceLogo && (
+          <span className={styles.jobSourceLogo}>
+            <Image src={sourceLogo} alt="" fill style={{ objectFit: 'contain' }} />
+          </span>
+        )}
+        <span className={styles.jobSourceName}>{sourceName}</span>
+      </div>
+
+      {/* Instance name */}
+      <div className={styles.jobCellInstance}>
+        <span className={styles.jobInstanceName}>{run.graph_name}</span>
+      </div>
+
+      {/* Schema stats */}
+      <div className={styles.jobCellSchema}>
+        <span>{run.node_label_count} nodes</span>
+        <span className={styles.metaDot}>·</span>
+        <span>{run.edge_label_count} edges</span>
+        <span className={styles.metaDot}>·</span>
+        <span>{run.property_count} props</span>
+      </div>
+
+      {/* Date */}
+      <div className={styles.jobCellDate}>
+        <span className={styles.jobDateMain}>{formattedDate}</span>
+        <span className={styles.jobDateSub}>{formattedTime}</span>
+      </div>
+
+      {/* Duration */}
+      <div className={styles.jobCellDuration}>
+        <span>{durationStr}</span>
+      </div>
+
+      {/* Error tooltip row */}
+      {run.status === 'failed' && run.error && (
+        <div className={styles.jobErrorRow}>
+          <span className={styles.jobErrorText}>{run.error}</span>
+        </div>
+      )}
     </div>
   );
 }

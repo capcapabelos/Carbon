@@ -12,7 +12,7 @@
 
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
 import { toast } from 'sonner';
@@ -88,6 +88,15 @@ export default function RunImportModal({
     return () => ctrl.abort();
   }, [userId, graphId]);
 
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Cleanup polling on unmount
+  useEffect(() => {
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, []);
+
   const handleRun = async () => {
     if (!catalogId) {
       onRun?.();
@@ -108,15 +117,42 @@ export default function RunImportModal({
         throw new Error(data.error || `HTTP ${res.status}`);
       }
 
-      toast.success('Import job queued', {
-        description: `Job ${data.jobId.slice(0, 16)}… is processing.`,
-      });
-      onRun?.();
+      // Poll until the job finishes
+      const jobId: string = data.jobId;
+      let pollCount = 0;
+      const MAX_POLLS = 40; // 40 × 1.5s = 60s max
+
+      pollRef.current = setInterval(async () => {
+        pollCount++;
+        if (pollCount > MAX_POLLS) {
+          // Timeout — navigate anyway so the user isn't stuck
+          if (pollRef.current) clearInterval(pollRef.current);
+          pollRef.current = null;
+          onRun?.();
+          return;
+        }
+        try {
+          const pollRes = await fetch(
+            `/api/graphs/import?userId=${encodeURIComponent(userId)}&jobId=${encodeURIComponent(jobId)}`,
+          );
+          const pollData = await pollRes.json();
+          const run = pollData.runs?.[0];
+          if (!run) return;
+
+          // Accept any terminal status
+          if (run.status !== 'pending' && run.status !== 'running') {
+            if (pollRef.current) clearInterval(pollRef.current);
+            pollRef.current = null;
+            onRun?.();
+          }
+        } catch {
+          // Silently retry on next interval
+        }
+      }, 1500);
     } catch (err: any) {
       toast.error('Failed to start import', {
         description: err?.message || 'Unknown error',
       });
-    } finally {
       setSubmitting(false);
     }
   };
@@ -179,7 +215,7 @@ export default function RunImportModal({
             disabled={loading || !source || submitting}
             onClick={handleRun}
           >
-            {submitting ? 'Running…' : 'Run'}
+            {submitting ? 'Importing…' : 'Run'}
           </button>
         </div>
       </div>

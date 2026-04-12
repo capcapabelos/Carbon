@@ -1,16 +1,52 @@
 // app/api/graphs/import/route.ts
 /**
- * POST /api/graphs/import
- *
- * Enqueues a graph import job. Called when the user clicks "Run" in the
- * RunImportModal after the schema has been validated successfully.
- *
- * Body: { userId, graphId, graphName, catalogId }
- * Returns: { jobId }
+ * POST /api/graphs/import  — Enqueue a graph import job.
+ * GET  /api/graphs/import?userId=...  — List import runs for a user.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { enqueueGraphImport } from '@/lib/workers/graph-import-worker';
+import supabaseAdmin from '@/lib/db/client';
+
+// ── GET — list import runs ──────────────────────────────────────
+
+export async function GET(req: NextRequest) {
+  const userId = req.nextUrl.searchParams.get('userId');
+  const jobId = req.nextUrl.searchParams.get('jobId');
+
+  if (!userId) {
+    return NextResponse.json(
+      { error: 'userId is required' },
+      { status: 400 },
+    );
+  }
+
+  let query = supabaseAdmin
+    .from('graph_import_runs')
+    .select(
+      'id, graph_id, graph_name, catalog_id, catalog_version, job_id, service, status, error, node_label_count, edge_label_count, property_count, duration_ms, started_at, completed_at, created_at',
+    )
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(100);
+
+  if (jobId) {
+    query = query.eq('job_id', jobId);
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  return NextResponse.json(
+    { runs: data ?? [] },
+    { headers: { 'Cache-Control': 'no-store' } },
+  );
+}
+
+// ── POST — enqueue import job ───────────────────────────────────
 
 export async function POST(req: NextRequest) {
   try {
