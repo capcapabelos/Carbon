@@ -289,7 +289,11 @@
       "WebFetch(domain:docs.tigergraph.com)",
       "WebFetch(domain:neo4j-contrib.github.io)",
       "WebFetch(domain:medium.com)",
-      "WebFetch(domain:cambridge-intelligence.com)"
+      "WebFetch(domain:cambridge-intelligence.com)",
+      "Bash(find /c/storelyAI -path /c/storelyAI/node_modules -prune -o -type f \\\\\\( -name \"*.ts\" -o -name \"*.sql\" \\\\\\) -exec grep -l \"dataset_rows\" {} \\\\;)",
+      "Bash(find /c/storelyAI/supabase -name \"*.sql\" -exec grep -l \"dataset_rows\" {} \\\\;)",
+      "Bash(grep -r \"FOREIGN KEY\\\\|REFERENCES\\\\|dataset_rows\" /c/storelyAI/supabase/migrations/*.sql)",
+      "Bash(find /c/storelyAI -path /c/storelyAI/node_modules -prune -o -type f -name \"*.ts\" -exec grep -l \"interface.*Dataset\\\\|type.*Dataset\" {} \\\\;)"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail",

@@ -1,0 +1,358 @@
+/* ═══════════════════════════════════════════════════════════════════
+   GraphExplorer — CSS Module
+   Schema-level graph explorer with NVL canvas + styled sidebar.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ws-bg, #111113);
+}
+
+/* ── Top nav ── */
+
+.topNav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.06));
+  flex-shrink: 0;
+  background: var(--ws-bg-elevated, #1a1a1f);
+  z-index: 10;
+}
+
+.topNavIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.backBtn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: none;
+  color: var(--ws-text-tertiary, #8a8a92);
+  cursor: pointer;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, color 0.12s;
+}
+
+.backBtn:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  color: var(--ws-text, #e6e6e8);
+}
+
+.topNavTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text, #e6e6e8);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topNavStats {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary, #8a8a92);
+  flex-shrink: 0;
+}
+
+.emptyCanvas {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 12px;
+  user-select: none;
+}
+
+.emptyCanvasText {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary, #8a8a92);
+}
+
+.emptyCanvasHint {
+  font-size: 12px;
+  color: var(--ws-text-quaternary, #6c6c74);
+}
+
+.expandingBadge {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 16px;
+  border-radius: 8px;
+  background: var(--ws-bg-elevated, #1a1a1f);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  color: var(--ws-text-secondary, #c8c8cd);
+  font-size: 12px;
+  font-weight: 500;
+  z-index: 14;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+}
+
+.buildBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: transparent;
+  color: var(--ws-text-tertiary, #8a8a92);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.buildBtn:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  color: var(--ws-text, #e6e6e8);
+}
+
+.buildBtnActive {
+  background: rgba(45, 114, 210, 0.12);
+  border-color: rgba(45, 114, 210, 0.3);
+  color: #2d72d2;
+}
+
+/* ── Canvas area ── */
+
+.canvasWrap {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+}
+
+/* NVL canvas surface — same pattern as GraphCanvas.
+   position:absolute + inset:0 lets NVL size its backing store
+   correctly. Do NOT force width/height on the inner canvas. */
+.surface {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--ws-text-tertiary, #8a8a92);
+  font-size: 14px;
+}
+
+
+/* ── Color sidebar ── */
+
+.colorSidebar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 240px;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--ws-border, rgba(255, 255, 255, 0.06));
+  background: var(--ws-bg-elevated, #1a1a1f);
+  overflow: hidden;
+  z-index: 16;
+  box-shadow: -4px 0 20px rgba(0, 0, 0, 0.08);
+  animation: colorSlideIn 0.18s ease;
+}
+
+@keyframes colorSlideIn {
+  from { transform: translateX(100%); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+.colorSidebarHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.06));
+  flex-shrink: 0;
+}
+
+.colorSidebarTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text, #e6e6e8);
+}
+
+.colorSidebarClose {
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: none;
+  color: var(--ws-text-tertiary, #8a8a92);
+  cursor: pointer;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, color 0.12s;
+}
+
+.colorSidebarClose:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  color: var(--ws-text, #e6e6e8);
+}
+
+.colorSidebarContent {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px;
+}
+
+.colorSidebarSection {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 14px;
+}
+
+.colorSidebarSectionTitle {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary, #8a8a92);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 4px 4px 6px;
+}
+
+.colorItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 4px;
+  border-radius: 6px;
+  transition: background 0.1s;
+}
+
+.colorItem:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.04));
+}
+
+.colorItemHidden {
+  opacity: 0.4;
+}
+
+.colorDot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: none;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+.colorDot:hover {
+  transform: scale(1.12);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.colorDotInactive {
+  opacity: 0.25;
+}
+
+.colorRelLine {
+  width: 24px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  border: none;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.colorRelLine:hover {
+  transform: scaleY(2);
+}
+
+.colorLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text, #e6e6e8);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.colorLabelInactive {
+  opacity: 0.35;
+}
+
+.colorMeta {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary, #8a8a92);
+  flex-shrink: 0;
+}
+
+.colorClearBtn {
+  width: 100%;
+  padding: 6px;
+  margin-top: 4px;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ws-text-tertiary, #8a8a92);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.12s;
+}
+
+.colorClearBtn:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+/* ── Sidebar toggle ── */
+
+.sidebarToggle {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: var(--ws-bg-elevated, #1a1a1f);
+  color: var(--ws-text-tertiary, #8a8a92);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 14;
+  transition: background 0.12s, color 0.12s;
+}
+
+.sidebarToggle:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  color: var(--ws-text, #e6e6e8);
+}

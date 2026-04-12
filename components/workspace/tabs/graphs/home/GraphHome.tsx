@@ -272,6 +272,8 @@ interface GraphHomeProps {
   onOpenGraph?: (graphId?: string, graphName?: string) => void;
   /** If set, the home opens on this tab instead of 'instances'. */
   initialTab?: 'instances' | 'explore' | 'jobs' | null;
+  /** Fires when the user clicks "Explore the graph". */
+  onOpenExplorer?: () => void;
 }
 
 // Exit animation duration — must match the .windowRemoving CSS
@@ -315,7 +317,7 @@ const VALIDATION_TOAST_STYLE: React.CSSProperties = {
   letterSpacing: '0.01em',
 };
 
-export default function GraphHome({ onOpenGraph, initialTab }: GraphHomeProps = {}) {
+export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: GraphHomeProps = {}) {
   const { userId } = useAuth();
   // trackRecent is sourced directly from the workspace ctx so opening
   // a graph card from the home grid pins it under the new `'graph'`
@@ -351,8 +353,6 @@ export default function GraphHome({ onOpenGraph, initialTab }: GraphHomeProps = 
   const [runsLoading, setRunsLoading] = useState(false);
   // Explorer state
   const [explorerCount, setExplorerCount] = useState(0);
-  const [schemaView, setSchemaView] = useState<SchemaView | null>(null);
-  const [schemaLoading, setSchemaLoading] = useState(false);
 
   // ── Fetch every project_files row of type='graph' for this user ──
   useEffect(() => {
@@ -384,21 +384,6 @@ export default function GraphHome({ onOpenGraph, initialTab }: GraphHomeProps = 
       .catch(() => {});
     return () => { cancelled = true; };
   }, [userId]);
-
-  // ── Fetch schema view when explore tab is active ──
-  useEffect(() => {
-    if (tab !== 'explore' || !userId || explorerCount === 0) return;
-    let cancelled = false;
-    setSchemaLoading(true);
-    fetch(`/api/graphs/explorer?userId=${encodeURIComponent(userId)}&view=schema`)
-      .then(r => r.json())
-      .then((data: { schema?: SchemaView }) => {
-        if (!cancelled) setSchemaView(data.schema ?? null);
-      })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setSchemaLoading(false); });
-    return () => { cancelled = true; };
-  }, [tab, userId, explorerCount]);
 
   // ── Fetch import runs when jobs tab is active ──
   // Auto-polls every 2s while any run is in a non-terminal state
@@ -770,117 +755,40 @@ export default function GraphHome({ onOpenGraph, initialTab }: GraphHomeProps = 
 
           {tab === 'explore' && (
             <div className={styles.exploreSection}>
+              <h2 className={styles.exploreTitle}>Graph Explorer</h2>
               {explorerCount === 0 ? (
-                <>
-                  <h2 className={styles.exploreTitle}>Graph Explorer</h2>
-                  <div className={styles.empty}>
-                    {renderIconByName('graph', 46, GRAPH_ICON_COLOR)}
-                    <span className={styles.emptyText}>No graph data yet</span>
-                    <span className={styles.emptyHint}>
-                      Import at least one graph instance to unlock the explorer.
-                    </span>
-                    <button
-                      type="button"
-                      className={styles.btnSecondary}
-                      onClick={() => setTab('instances')}
-                    >
-                      Go to Instances
-                    </button>
-                  </div>
-                </>
-              ) : schemaLoading || !schemaView ? (
-                <>
-                  <h2 className={styles.exploreTitle}>Graph Explorer</h2>
-                  <div className={styles.empty}>
-                    <span className={styles.emptyText}>Loading schema…</span>
-                  </div>
-                </>
+                <div className={styles.empty}>
+                  {renderIconByName('graph', 46, GRAPH_ICON_COLOR)}
+                  <span className={styles.emptyText}>No graph data yet</span>
+                  <span className={styles.emptyHint}>
+                    Import at least one graph instance to unlock the explorer.
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    onClick={() => setTab('instances')}
+                  >
+                    Go to Instances
+                  </button>
+                </div>
               ) : (
-                <>
-                  <div className={styles.exploreHeader}>
-                    <div>
-                      <h2 className={styles.exploreTitle}>Graph Explorer</h2>
-                      <p className={styles.exploreSub}>
-                        {schemaView.totalInstances} instance{schemaView.totalInstances !== 1 ? 's' : ''} merged
-                        — {schemaView.totalNodeLabels} node label{schemaView.totalNodeLabels !== 1 ? 's' : ''},
-                        {' '}{schemaView.totalEdgeLabels} edge label{schemaView.totalEdgeLabels !== 1 ? 's' : ''},
-                        {' '}{schemaView.totalProperties} properties
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* ── Schema-level cards ── */}
-                  <div className={styles.schemaGrid}>
-                    {/* Node labels */}
-                    {schemaView.nodeLabels.map(nl => (
-                      <div key={`n-${nl.label}`} className={styles.schemaCard}>
-                        <div className={styles.schemaCardHead}>
-                          <span className={styles.schemaNodeDot} />
-                          <span className={styles.schemaCardLabel}>{nl.label}</span>
-                          {nl.instanceCount > 1 && (
-                            <span className={styles.schemaCardBadge}>
-                              {nl.instanceCount} instances
-                            </span>
-                          )}
-                        </div>
-                        <div className={styles.schemaCardBody}>
-                          <div className={styles.schemaCardStats}>
-                            <span>{nl.properties.length} properties</span>
-                            <span className={styles.metaDot}>·</span>
-                            <span>{nl.idColumns.length} ID col{nl.idColumns.length !== 1 ? 's' : ''}</span>
-                            <span className={styles.metaDot}>·</span>
-                            <span>{nl.datasetIds.length} dataset{nl.datasetIds.length !== 1 ? 's' : ''}</span>
-                          </div>
-                          <div className={styles.schemaCardProps}>
-                            {nl.properties.slice(0, 6).map(p => (
-                              <span
-                                key={p.name}
-                                className={`${styles.schemaPropTag} ${p.isId ? styles.schemaPropId : ''}`}
-                              >
-                                {p.name}
-                                <span className={styles.schemaPropType}>{p.dataType}</span>
-                              </span>
-                            ))}
-                            {nl.properties.length > 6 && (
-                              <span className={styles.schemaPropMore}>
-                                +{nl.properties.length - 6}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-
-                    {/* Edge labels */}
-                    {schemaView.edgeLabels.map(el => (
-                      <div key={`e-${el.label}-${el.sourceLabel}-${el.targetLabel}`} className={`${styles.schemaCard} ${styles.schemaCardEdge}`}>
-                        <div className={styles.schemaCardHead}>
-                          <span className={styles.schemaEdgeDot} />
-                          <span className={styles.schemaCardLabel}>{el.label}</span>
-                          {el.instanceCount > 1 && (
-                            <span className={styles.schemaCardBadge}>
-                              {el.instanceCount} instances
-                            </span>
-                          )}
-                        </div>
-                        <div className={styles.schemaCardBody}>
-                          <div className={styles.schemaCardDirection}>
-                            <span>{el.sourceLabel}</span>
-                            <svg width="14" height="10" viewBox="0 0 14 10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M1 5h12M9 1l4 4-4 4" />
-                            </svg>
-                            <span>{el.targetLabel}</span>
-                          </div>
-                          <div className={styles.schemaCardStats}>
-                            <span>{el.properties.length} properties</span>
-                            <span className={styles.metaDot}>·</span>
-                            <span>{el.datasetIds.length} dataset{el.datasetIds.length !== 1 ? 's' : ''}</span>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </>
+                <div className={styles.exploreReady}>
+                  {renderIconByName('graph', 56, GRAPH_ICON_COLOR)}
+                  <span className={styles.exploreReadyText}>
+                    Your unified graph is ready
+                  </span>
+                  <span className={styles.exploreReadyHint}>
+                    {explorerCount} instance{explorerCount !== 1 ? 's have' : ' has'} been
+                    imported and merged into the master graph.
+                  </span>
+                  <button type="button" className={styles.btnExplore} onClick={onOpenExplorer}>
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="6.5" cy="6.5" r="5" />
+                      <path d="M14 14l-3.5-3.5" />
+                    </svg>
+                    Explore the graph
+                  </button>
+                </div>
               )}
             </div>
           )}

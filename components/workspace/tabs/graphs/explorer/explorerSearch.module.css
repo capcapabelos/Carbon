@@ -1,0 +1,319 @@
+/* ═══════════════════════════════════════════════════════════════════
+   ExplorerSearch — Faceted search (Neo4j Bloom style)
+   ═══════════════════════════════════════════════════════════════════ */
+
+.wrap {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 20;
+  width: 560px;
+  max-width: calc(100% - 300px);
+}
+
+/* ── Input bar ── */
+
+.inputBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 14px;
+  min-height: 46px;
+  border-radius: 12px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: var(--ws-bg-elevated, #1a1a1f);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+  cursor: text;
+  transition: border-color 0.12s;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.inputBar:focus-within {
+  border-color: rgba(45, 114, 210, 0.5);
+}
+
+.icon {
+  color: var(--ws-text-tertiary, #8a8a92);
+  flex-shrink: 0;
+}
+
+.input {
+  flex: 1;
+  border: none;
+  background: none;
+  outline: none;
+  color: var(--ws-text, #e6e6e8);
+  font-size: 14px;
+  font-family: inherit;
+  min-width: 80px;
+  height: 32px;
+}
+
+.input::placeholder {
+  color: var(--ws-text-quaternary, #6c6c74);
+}
+
+/* ── Chips (label / property badges) ── */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 6px;
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.08));
+  color: #111;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  height: 26px;
+}
+
+/* Property chip — darker bg since it has no label color */
+.chipProp {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ws-text, #e6e6e8);
+}
+
+/* Connector between chips */
+.chipConnector {
+  font-size: 11px;
+  color: var(--ws-text-quaternary, #6c6c74);
+  flex-shrink: 0;
+  padding: 0 2px;
+}
+
+.playBtn {
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 8px;
+  background: #238551;
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.12s, transform 0.1s;
+  margin-left: auto;
+}
+
+.playBtn:hover {
+  background: #1e7347;
+  transform: scale(1.04);
+}
+
+.playBtn:active {
+  background: #196a3e;
+  transform: scale(0.97);
+}
+
+.playBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.clearBtn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: none;
+  color: var(--ws-text-tertiary, #8a8a92);
+  cursor: pointer;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: color 0.12s;
+}
+
+.clearBtn:hover {
+  color: var(--ws-text, #e6e6e8);
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  border-top-color: var(--ws-text-tertiary, #8a8a92);
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Dropdown ── */
+
+.dropdown {
+  margin-top: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+  border-radius: 10px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: var(--ws-bg-elevated, #1a1a1f);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  padding: 6px;
+}
+
+.dropdownHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary, #8a8a92);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* ── Label items (step 1) ── */
+
+.labelItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  background: none;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.1s;
+}
+
+.labelItem:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+}
+
+.labelDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.labelName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text, #e6e6e8);
+}
+
+/* ── Property items (step 2) ── */
+
+.propItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  background: none;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.1s;
+}
+
+.propItem:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+}
+
+.propName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text, #e6e6e8);
+}
+
+.propType {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ws-text-quaternary, #6c6c74);
+}
+
+/* ── Result items (step 3) ── */
+
+.resultItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  background: none;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.1s;
+}
+
+.resultItem:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+}
+
+.resultDisplay {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ws-text, #e6e6e8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Value items (distinct values) ── */
+
+.valueItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  background: none;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.1s;
+}
+
+.valueItem:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+}
+
+.valueName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text, #e6e6e8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.valueCount {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ws-text-quaternary, #6c6c74);
+  flex-shrink: 0;
+}
+
+/* ── Empty ── */
+
+.noResults {
+  padding: 16px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--ws-text-tertiary, #8a8a92);
+}

@@ -1,0 +1,82 @@
+// app/api/graphs/explorer/search/route.ts
+/**
+ * GET /api/graphs/explorer/search
+ *   ?datasetId=...&column=...&value=...&label=...
+ *   &idColumns=[...]&properties=[...]&limit=20
+ *
+ * Faceted search: queries dataset_rows for a specific column value
+ * in a specific dataset. Returns nodes with display text.
+ */
+
+import { NextRequest, NextResponse } from 'next/server';
+import supabaseAdmin from '@/lib/db/client';
+
+const NO_CACHE = { 'Cache-Control': 'no-store' };
+
+export async function GET(req: NextRequest) {
+  const sp = req.nextUrl.searchParams;
+  const datasetId = sp.get('datasetId');
+  const column = sp.get('column');
+  const searchValue = sp.get('value');
+  const label = sp.get('label');
+  const limitParam = parseInt(sp.get('limit') ?? '', 10);
+  const limit = Math.min(Number.isFinite(limitParam) && limitParam > 0 ? limitParam : 20, 50);
+
+  let idColumns: string[] = [];
+  let properties: Array<{ name: string; column: string; dataType: string; isId: boolean }> = [];
+  try { idColumns = JSON.parse(sp.get('idColumns') ?? '[]'); } catch {}
+  try { properties = JSON.parse(sp.get('properties') ?? '[]'); } catch {}
+
+  if (!datasetId || !column || !searchValue || !label) {
+    return NextResponse.json({ results: [] }, { headers: NO_CACHE });
+  }
+
+  // Query dataset_rows where data->>column ILIKE %value%
+  const pattern = `%${searchValue}%`;
+  const { data: rows, error } = await supabaseAdmin
+    .from('dataset_rows')
+    .select('row_index, data')
+    .eq('dataset_id', datasetId)
+    .ilike(`data->>` + column, pattern)
+    .order('row_index', { ascending: true })
+    .limit(limit);
+
+  if (error || !rows) {
+    return NextResponse.json({ results: [] }, { headers: NO_CACHE });
+  }
+
+  const results = rows.map((row) => {
+    const data = (row.data ?? {}) as Record<string, unknown>;
+
+    // Build node ID
+    let nodeId: string;
+    if (idColumns.length > 0) {
+      const parts = idColumns.map((col: string) => String(data[col] ?? ''));
+      nodeId = `${label}:${parts.join(':')}`;
+    } else {
+      nodeId = `${label}:row:${row.row_index}`;
+    }
+
+    // Map schema properties
+    const props: Record<string, unknown> = {};
+    for (const p of properties) {
+      const col = p.column ?? p.name;
+      if (col in data) props[p.name] = data[col];
+    }
+
+    const display = String(
+      props.name ?? props.nombre ?? props.title ??
+      props.display_name ?? data[column] ?? Object.values(props)[0] ?? nodeId,
+    );
+
+    return {
+      id: nodeId,
+      label,
+      datasetId,
+      properties: props,
+      display,
+    };
+  });
+
+  return NextResponse.json({ results }, { headers: NO_CACHE });
+}
