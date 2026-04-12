@@ -67,6 +67,27 @@ export async function POST(req: NextRequest) {
       catalogId,
     });
 
+    // Create/upsert the run row immediately so the UI can show
+    // 'queued' before the worker even picks it up.
+    await supabaseAdmin.from('graph_import_runs').upsert(
+      {
+        user_id: userId,
+        graph_id: graphId,
+        graph_name: graphName,
+        catalog_id: catalogId,
+        job_id: jobId,
+        status: 'queued',
+        started_at: null,
+        completed_at: null,
+        error: null,
+        node_label_count: 0,
+        edge_label_count: 0,
+        property_count: 0,
+        duration_ms: null,
+      },
+      { onConflict: 'graph_id' },
+    );
+
     return NextResponse.json({ jobId });
   } catch (err: any) {
     console.error('[api/graphs/import] Error:', err);

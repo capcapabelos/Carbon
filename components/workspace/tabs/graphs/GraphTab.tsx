@@ -24,6 +24,7 @@ import GraphHome from './home/GraphHome';
 import GraphEmptyState from './home/GraphEmptyState';
 
 type GraphView = 'home' | 'graph';
+type HomeInitialTab = 'instances' | 'explore' | 'jobs';
 
 interface ActiveGraph {
   id: string;
@@ -52,6 +53,7 @@ export default function GraphTab({ deepState }: Props = {}) {
 
   const [view, setView] = useState<GraphView>('home');
   const [activeGraph, setActiveGraph] = useState<ActiveGraph | null>(null);
+  const [homeInitialTab, setHomeInitialTab] = useState<HomeInitialTab | null>(null);
 
   // ── React to incoming deep links ──
   // The guard ref now tracks `${graphId}@${navToken}` so the same
@@ -78,8 +80,12 @@ export default function GraphTab({ deepState }: Props = {}) {
         onBack={() => {
           setView('home');
           setActiveGraph(null);
-          // Clear the deep-state guard so navigating back to the same
-          // graph from outside re-opens it.
+          lastDeepKeyRef.current = null;
+        }}
+        onImportDone={() => {
+          setHomeInitialTab('jobs');
+          setView('home');
+          setActiveGraph(null);
           lastDeepKeyRef.current = null;
         }}
       />
@@ -88,7 +94,9 @@ export default function GraphTab({ deepState }: Props = {}) {
 
   return (
     <GraphHome
+      initialTab={homeInitialTab}
       onOpenGraph={(graphId, graphName) => {
+        setHomeInitialTab(null);
         setActiveGraph({
           id: graphId ?? '',
           name: graphName || 'Untitled graph',

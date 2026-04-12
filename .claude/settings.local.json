@@ -285,7 +285,11 @@
       "Bash(npm view:*)",
       "Bash(find /c/storelyAI/components/workspace/tabs/graphs -name \"*.module.css\" -exec wc -l {} \\\\;)",
       "Bash(grep -l \"graphs\\\\|credential\" /c/storelyAI/supabase/migrations/*)",
-      "Bash(grep -A 30 \"CREATE TABLE.*user_credentials\" /c/storelyAI/supabase/migrations/*)"
+      "Bash(grep -A 30 \"CREATE TABLE.*user_credentials\" /c/storelyAI/supabase/migrations/*)",
+      "WebFetch(domain:docs.tigergraph.com)",
+      "WebFetch(domain:neo4j-contrib.github.io)",
+      "WebFetch(domain:medium.com)",
+      "WebFetch(domain:cambridge-intelligence.com)"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail",

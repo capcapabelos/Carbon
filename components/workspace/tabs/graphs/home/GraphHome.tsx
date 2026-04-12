@@ -221,7 +221,7 @@ interface ImportRun {
   catalog_id: string;
   catalog_version: number | null;
   service: string | null;
-  status: 'pending' | 'running' | 'success' | 'failed';
+  status: 'queued' | 'pending' | 'running' | 'success' | 'failed';
   error: string | null;
   node_label_count: number;
   edge_label_count: number;
@@ -230,6 +230,35 @@ interface ImportRun {
   started_at: string | null;
   completed_at: string | null;
   created_at: string;
+}
+
+/** Schema-level merged view returned by /api/graphs/explorer?view=schema */
+interface SchemaNodeLabel {
+  label: string;
+  datasetIds: string[];
+  properties: Array<{ name: string; column: string; dataType: string; isId: boolean }>;
+  idColumns: string[];
+  sources: Array<{ graphId: string; graphName: string; service: string | null }>;
+  instanceCount: number;
+}
+
+interface SchemaEdgeLabel {
+  label: string;
+  sourceLabel: string;
+  targetLabel: string;
+  datasetIds: string[];
+  properties: Array<{ name: string; column: string; dataType: string }>;
+  sources: Array<{ graphId: string; graphName: string; service: string | null }>;
+  instanceCount: number;
+}
+
+interface SchemaView {
+  nodeLabels: SchemaNodeLabel[];
+  edgeLabels: SchemaEdgeLabel[];
+  totalInstances: number;
+  totalNodeLabels: number;
+  totalEdgeLabels: number;
+  totalProperties: number;
 }
 
 type HomeTab = 'instances' | 'explore' | 'jobs';
@@ -241,6 +270,8 @@ type HomeTab = 'instances' | 'explore' | 'jobs';
 interface GraphHomeProps {
   /** Fires when the user opens an existing graph or creates a new one. */
   onOpenGraph?: (graphId?: string, graphName?: string) => void;
+  /** If set, the home opens on this tab instead of 'instances'. */
+  initialTab?: 'instances' | 'explore' | 'jobs' | null;
 }
 
 // Exit animation duration — must match the .windowRemoving CSS
@@ -284,7 +315,7 @@ const VALIDATION_TOAST_STYLE: React.CSSProperties = {
   letterSpacing: '0.01em',
 };
 
-export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
+export default function GraphHome({ onOpenGraph, initialTab }: GraphHomeProps = {}) {
   const { userId } = useAuth();
   // trackRecent is sourced directly from the workspace ctx so opening
   // a graph card from the home grid pins it under the new `'graph'`
@@ -294,7 +325,13 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
   // user back in the right canvas when they click the recent.
   const { trackRecent } = useWorkspace();
   const [search, setSearch] = useState('');
-  const [tab, setTab] = useState<HomeTab>('instances');
+  const [tab, setTab] = useState<HomeTab>(initialTab || 'instances');
+
+  // Sync tab when initialTab changes (e.g. returning from canvas after import)
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
+
   const [graphs, setGraphs] = useState<GraphItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -312,6 +349,10 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
   // Import jobs state
   const [importRuns, setImportRuns] = useState<ImportRun[]>([]);
   const [runsLoading, setRunsLoading] = useState(false);
+  // Explorer state
+  const [explorerCount, setExplorerCount] = useState(0);
+  const [schemaView, setSchemaView] = useState<SchemaView | null>(null);
+  const [schemaLoading, setSchemaLoading] = useState(false);
 
   // ── Fetch every project_files row of type='graph' for this user ──
   useEffect(() => {
@@ -331,23 +372,80 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
     return () => { cancelled = true; };
   }, [userId]);
 
+  // ── Fetch explorer entry count on mount ──
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    fetch(`/api/graphs/explorer?userId=${encodeURIComponent(userId)}&count=true`)
+      .then(r => r.json())
+      .then((data: { count?: number }) => {
+        if (!cancelled) setExplorerCount(data.count ?? 0);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [userId]);
+
+  // ── Fetch schema view when explore tab is active ──
+  useEffect(() => {
+    if (tab !== 'explore' || !userId || explorerCount === 0) return;
+    let cancelled = false;
+    setSchemaLoading(true);
+    fetch(`/api/graphs/explorer?userId=${encodeURIComponent(userId)}&view=schema`)
+      .then(r => r.json())
+      .then((data: { schema?: SchemaView }) => {
+        if (!cancelled) setSchemaView(data.schema ?? null);
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setSchemaLoading(false); });
+    return () => { cancelled = true; };
+  }, [tab, userId, explorerCount]);
+
   // ── Fetch import runs when jobs tab is active ──
+  // Auto-polls every 2s while any run is in a non-terminal state
+  // (queued / running) so the user sees live progress. Stops polling
+  // once every run has settled (success / failed).
   useEffect(() => {
     if (tab !== 'jobs' || !userId) return;
     let cancelled = false;
-    setRunsLoading(true);
-    fetch(`/api/graphs/import?userId=${encodeURIComponent(userId)}`)
-      .then(r => r.json())
-      .then((data: { runs?: ImportRun[]; error?: string }) => {
-        if (cancelled) return;
-        if (data.error) throw new Error(data.error);
-        setImportRuns(data.runs || []);
-      })
-      .catch(err => {
-        if (!cancelled) console.warn('[GraphHome] Failed to load import runs', err);
-      })
-      .finally(() => { if (!cancelled) setRunsLoading(false); });
-    return () => { cancelled = true; };
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+
+    const fetchRuns = (isFirst: boolean) => {
+      if (isFirst) setRunsLoading(true);
+      fetch(`/api/graphs/import?userId=${encodeURIComponent(userId)}`)
+        .then(r => r.json())
+        .then((data: { runs?: ImportRun[]; error?: string }) => {
+          if (cancelled) return;
+          if (data.error) throw new Error(data.error);
+          const runs = data.runs || [];
+          setImportRuns(runs);
+
+          // If no active jobs remain, stop polling
+          const hasActive = runs.some(
+            r => r.status === 'queued' || r.status === 'running',
+          );
+          if (!hasActive && intervalId) {
+            clearInterval(intervalId);
+            intervalId = null;
+          }
+          // If active jobs appeared and we're not polling yet, start
+          if (hasActive && !intervalId && !cancelled) {
+            intervalId = setInterval(() => fetchRuns(false), 2000);
+          }
+        })
+        .catch(err => {
+          if (!cancelled) console.warn('[GraphHome] Failed to load import runs', err);
+        })
+        .finally(() => { if (!cancelled && isFirst) setRunsLoading(false); });
+    };
+
+    fetchRuns(true);
+    // Always start polling on mount — first fetch decides whether to keep it
+    intervalId = setInterval(() => fetchRuns(false), 2000);
+
+    return () => {
+      cancelled = true;
+      if (intervalId) clearInterval(intervalId);
+    };
   }, [tab, userId]);
 
   const filtered = graphs.filter(g =>
@@ -672,21 +770,118 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
 
           {tab === 'explore' && (
             <div className={styles.exploreSection}>
-              <h2 className={styles.exploreTitle}>Explore your graph</h2>
-              <div className={styles.empty}>
-                {renderIconByName('graph', 46, GRAPH_ICON_COLOR)}
-                <span className={styles.emptyText}>No graph data yet</span>
-                <span className={styles.emptyHint}>
-                  You can add data from instances using import.
-                </span>
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  onClick={() => setTab('instances')}
-                >
-                  Go to Instances
-                </button>
-              </div>
+              {explorerCount === 0 ? (
+                <>
+                  <h2 className={styles.exploreTitle}>Graph Explorer</h2>
+                  <div className={styles.empty}>
+                    {renderIconByName('graph', 46, GRAPH_ICON_COLOR)}
+                    <span className={styles.emptyText}>No graph data yet</span>
+                    <span className={styles.emptyHint}>
+                      Import at least one graph instance to unlock the explorer.
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      onClick={() => setTab('instances')}
+                    >
+                      Go to Instances
+                    </button>
+                  </div>
+                </>
+              ) : schemaLoading || !schemaView ? (
+                <>
+                  <h2 className={styles.exploreTitle}>Graph Explorer</h2>
+                  <div className={styles.empty}>
+                    <span className={styles.emptyText}>Loading schema…</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className={styles.exploreHeader}>
+                    <div>
+                      <h2 className={styles.exploreTitle}>Graph Explorer</h2>
+                      <p className={styles.exploreSub}>
+                        {schemaView.totalInstances} instance{schemaView.totalInstances !== 1 ? 's' : ''} merged
+                        — {schemaView.totalNodeLabels} node label{schemaView.totalNodeLabels !== 1 ? 's' : ''},
+                        {' '}{schemaView.totalEdgeLabels} edge label{schemaView.totalEdgeLabels !== 1 ? 's' : ''},
+                        {' '}{schemaView.totalProperties} properties
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* ── Schema-level cards ── */}
+                  <div className={styles.schemaGrid}>
+                    {/* Node labels */}
+                    {schemaView.nodeLabels.map(nl => (
+                      <div key={`n-${nl.label}`} className={styles.schemaCard}>
+                        <div className={styles.schemaCardHead}>
+                          <span className={styles.schemaNodeDot} />
+                          <span className={styles.schemaCardLabel}>{nl.label}</span>
+                          {nl.instanceCount > 1 && (
+                            <span className={styles.schemaCardBadge}>
+                              {nl.instanceCount} instances
+                            </span>
+                          )}
+                        </div>
+                        <div className={styles.schemaCardBody}>
+                          <div className={styles.schemaCardStats}>
+                            <span>{nl.properties.length} properties</span>
+                            <span className={styles.metaDot}>·</span>
+                            <span>{nl.idColumns.length} ID col{nl.idColumns.length !== 1 ? 's' : ''}</span>
+                            <span className={styles.metaDot}>·</span>
+                            <span>{nl.datasetIds.length} dataset{nl.datasetIds.length !== 1 ? 's' : ''}</span>
+                          </div>
+                          <div className={styles.schemaCardProps}>
+                            {nl.properties.slice(0, 6).map(p => (
+                              <span
+                                key={p.name}
+                                className={`${styles.schemaPropTag} ${p.isId ? styles.schemaPropId : ''}`}
+                              >
+                                {p.name}
+                                <span className={styles.schemaPropType}>{p.dataType}</span>
+                              </span>
+                            ))}
+                            {nl.properties.length > 6 && (
+                              <span className={styles.schemaPropMore}>
+                                +{nl.properties.length - 6}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Edge labels */}
+                    {schemaView.edgeLabels.map(el => (
+                      <div key={`e-${el.label}-${el.sourceLabel}-${el.targetLabel}`} className={`${styles.schemaCard} ${styles.schemaCardEdge}`}>
+                        <div className={styles.schemaCardHead}>
+                          <span className={styles.schemaEdgeDot} />
+                          <span className={styles.schemaCardLabel}>{el.label}</span>
+                          {el.instanceCount > 1 && (
+                            <span className={styles.schemaCardBadge}>
+                              {el.instanceCount} instances
+                            </span>
+                          )}
+                        </div>
+                        <div className={styles.schemaCardBody}>
+                          <div className={styles.schemaCardDirection}>
+                            <span>{el.sourceLabel}</span>
+                            <svg width="14" height="10" viewBox="0 0 14 10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M1 5h12M9 1l4 4-4 4" />
+                            </svg>
+                            <span>{el.targetLabel}</span>
+                          </div>
+                          <div className={styles.schemaCardStats}>
+                            <span>{el.properties.length} properties</span>
+                            <span className={styles.metaDot}>·</span>
+                            <span>{el.datasetIds.length} dataset{el.datasetIds.length !== 1 ? 's' : ''}</span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -753,7 +948,7 @@ export default function GraphHome({ onOpenGraph }: GraphHomeProps = {}) {
           graphName={importTarget.name}
           catalogId={importTarget.catalogId}
           onClose={() => setImportTarget(null)}
-          onRun={() => { setImportTarget(null); setTab('jobs'); }}
+          onRun={() => { setTab('jobs'); setImportTarget(null); }}
         />
       )}
 
@@ -947,6 +1142,7 @@ const STATUS_META: Record<
   ImportRun['status'],
   { label: string; className: string }
 > = {
+  queued: { label: 'Queued', className: styles.statusQueued },
   pending: { label: 'Pending', className: styles.statusPending },
   running: { label: 'Running', className: styles.statusRunning },
   success: { label: 'Success', className: styles.statusSuccess },

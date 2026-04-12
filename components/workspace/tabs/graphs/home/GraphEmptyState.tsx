@@ -64,6 +64,8 @@ interface Props {
   graphName?: string;
   /** Fires when the user wants to return to the home grid. */
   onBack?: () => void;
+  /** Fires after a successful import — navigates back to home jobs tab. */
+  onImportDone?: () => void;
 }
 
 /**
@@ -207,7 +209,7 @@ async function runAndPersistCatalogValidation(
   return outcome;
 }
 
-export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
+export default function GraphEmptyState({ graphId, graphName, onBack, onImportDone }: Props) {
   const { user } = useUser();
   const userId = user?.id;
 
@@ -921,7 +923,7 @@ export default function GraphEmptyState({ graphId, graphName, onBack }: Props) {
           graphName={graphName || 'Untitled graph'}
           catalogId={importCatalogId}
           onClose={() => setShowImportModal(false)}
-          onRun={() => setShowImportModal(false)}
+          onRun={() => { setShowImportModal(false); onImportDone?.(); }}
         />
       )}
     </div>

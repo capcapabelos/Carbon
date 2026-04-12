@@ -106,22 +106,39 @@ async function processGraphImport(
     `${LOG_PREFIX} Processing import`,
   );
 
-  // ── 1. Create the run row (status='running') ─────────────────────
-  // This is the FIRST write so the "Import jobs" tab can show the run
-  // immediately with a spinner. If the worker crashes, the row stays
-  // as 'running' — a future cleanup pass or the user can identify it.
+  // ── 1. Mark the run as 'running' ──────────────────────────────────
+  // The API already created/upserted the row with status='queued'.
+  // Now that the worker picked it up, flip to 'running' + set started_at.
   job.updateProgress(5);
 
   const { rows: runRows } = await workerDb.query(
-    `INSERT INTO graph_import_runs (
-       user_id, graph_id, graph_name, catalog_id,
-       job_id, status, started_at
-     ) VALUES ($1, $2, $3, $4, $5, 'running', NOW())
+    `UPDATE graph_import_runs
+     SET status     = 'running',
+         started_at = NOW(),
+         error      = NULL
+     WHERE graph_id = $1 AND job_id = $2
      RETURNING id`,
-    [userId, graphId, graphName, catalogId, job.id],
+    [graphId, job.id],
   );
 
-  const runId: string = runRows[0].id;
+  // Fallback: if the API row wasn't found (race condition / old job),
+  // insert it so the rest of the pipeline has a run ID to update.
+  let runId: string;
+  if (runRows.length > 0) {
+    runId = runRows[0].id;
+  } else {
+    const { rows: fallback } = await workerDb.query(
+      `INSERT INTO graph_import_runs (
+         user_id, graph_id, graph_name, catalog_id,
+         job_id, status, started_at
+       ) VALUES ($1, $2, $3, $4, $5, 'running', NOW())
+       ON CONFLICT (graph_id) DO UPDATE SET
+         status = 'running', started_at = NOW(), job_id = EXCLUDED.job_id
+       RETURNING id`,
+      [userId, graphId, graphName, catalogId, job.id],
+    );
+    runId = fallback[0].id;
+  }
 
   try {
     // ── 2. Resolve graphs.id from file_id ─────────────────────────
@@ -234,7 +251,18 @@ async function processGraphImport(
     const service = graphRows[0]?.service ?? null;
     const credentialId = graphRows[0]?.credential_id ?? null;
 
-    // ── 7. Count total properties ───────────────────────────────────
+    // ── 7. Stamp provenance on labels ─────────────────────────────
+    // Every label carries the instance it came from so the explorer
+    // can filter by source and the merge logic can track origins.
+    const provenance = { graphId, graphName, service };
+    for (const nl of nodeLabels) {
+      (nl as any)._source = provenance;
+    }
+    for (const el of edgeLabels) {
+      (el as any)._source = provenance;
+    }
+
+    // ── 8. Count total properties ───────────────────────────────────
     const totalProperties =
       nodeLabels.reduce(
         (sum: number, nl: any) =>
@@ -247,7 +275,7 @@ async function processGraphImport(
         0,
       );
 
-    // ── 8. Upsert into graph_explorer (master map) ──────────────────
+    // ── 9. Upsert into graph_explorer (master map) ──────────────────
     // The unified table that aggregates all imported graph instances.
     // ON CONFLICT upserts so re-imports always reflect the latest
     // validated schema without creating duplicates.
@@ -293,7 +321,7 @@ async function processGraphImport(
       ],
     );
 
-    // ── 9. Update the run row → completed ───────────────────────────
+    // ── 10. Update the run row → success ────────────────────────────
     job.updateProgress(90);
 
     const durationMs = Date.now() - t0;

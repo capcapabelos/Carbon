@@ -253,12 +253,219 @@
   gap: 16px;
 }
 
+.exploreHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
 .exploreTitle {
   margin: 0;
   font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.005em;
   color: var(--ws-text, #e6e6e8);
+}
+
+.exploreSub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--ws-text-tertiary, #8a8a92);
+}
+
+.btnExplore {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 6px;
+  border: none;
+  background: #2d72d2;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.12s, transform 0.1s;
+}
+
+.btnExplore:hover {
+  background: #2563b8;
+  transform: translateY(-1px);
+}
+
+.btnExplore:active {
+  background: #1e4f9a;
+  transform: translateY(0);
+}
+
+.exploreReady {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 48px 24px;
+  border: 1px dashed var(--ws-border-subtle, rgba(255, 255, 255, 0.08));
+  border-radius: 10px;
+  text-align: center;
+}
+
+.exploreReadyText {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ws-text, #e6e6e8);
+}
+
+.exploreReadyHint {
+  font-size: 13px;
+  color: var(--ws-text-tertiary, #8a8a92);
+  max-width: 340px;
+  line-height: 1.5;
+}
+
+/* ── Schema-level explorer cards ── */
+
+.schemaGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.schemaCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--ws-border-subtle, rgba(255, 255, 255, 0.06));
+  border-radius: 8px;
+  overflow: hidden;
+  transition: border-color 0.15s;
+}
+
+.schemaCard:hover {
+  border-color: var(--ws-border-strong, rgba(255, 255, 255, 0.14));
+}
+
+.schemaCardEdge {
+  border-left: 2px solid #f59e0b;
+}
+
+.schemaCardHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.025));
+  border-bottom: 1px solid var(--ws-border-subtle, rgba(255, 255, 255, 0.04));
+}
+
+.schemaNodeDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #2d72d2;
+  flex-shrink: 0;
+}
+
+.schemaEdgeDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: #f59e0b;
+  flex-shrink: 0;
+}
+
+.schemaCardLabel {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ws-text, #e6e6e8);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schemaCardBadge {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary, #8a8a92);
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  padding: 2px 8px;
+  border-radius: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.schemaCardBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.schemaCardStats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary, #8a8a92);
+}
+
+.schemaCardDirection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text-secondary, #c8c8cd);
+}
+
+.schemaCardDirection svg {
+  color: var(--ws-text-tertiary, #8a8a92);
+  flex-shrink: 0;
+}
+
+.schemaCardProps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.schemaPropTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.04));
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text-secondary, #c8c8cd);
+}
+
+.schemaPropId {
+  border: 1px solid rgba(45, 114, 210, 0.3);
+  background: rgba(45, 114, 210, 0.08);
+}
+
+.schemaPropType {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--ws-text-tertiary, #8a8a92);
+}
+
+.schemaPropMore {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary, #8a8a92);
 }
 
 /* ── Import jobs section ── */
@@ -357,6 +564,10 @@
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
+}
+
+.statusQueued {
+  background: #a78bfa;
 }
 
 .statusPending {
