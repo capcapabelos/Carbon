@@ -33,6 +33,8 @@ export interface FlowEdge {
   tx: number;
   /** Target endpoint y. */
   ty: number;
+  /** Per-edge color override — inherits from source artifact's paint color. */
+  color?: string;
 }
 
 interface Props {
@@ -67,10 +69,10 @@ interface Props {
 export default function FlowParticleLayer({
   enabled,
   edges,
-  particleSpacing = 55,
-  speed = 0.032,
+  particleSpacing = 70,
+  speed = 0.055,
   color = '#fb7185',
-  radius = 3.6,
+  radius = 5.2,
 }: Props) {
   // Animation phase in absolute canvas-distance units. Modded against a
   // generous constant so float precision never drifts. Each edge interprets
@@ -99,7 +101,7 @@ export default function FlowParticleLayer({
         const n = Math.max(1, Math.round(len / particleSpacing));
         const step = len / n;
         const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
-        return { id: e.id, sx: e.sx, sy: e.sy, dx, dy, len, n, step, angleDeg };
+        return { id: e.id, sx: e.sx, sy: e.sy, dx, dy, len, n, step, angleDeg, color: e.color };
       }),
     [edges, particleSpacing]
   );
@@ -130,8 +132,7 @@ export default function FlowParticleLayer({
               cy={y}
               rx={rx}
               ry={ry}
-              fill={color}
-              opacity={0.9}
+              fill={e.color || color}
               transform={`rotate(${e.angleDeg} ${x} ${y})`}
             />
           );

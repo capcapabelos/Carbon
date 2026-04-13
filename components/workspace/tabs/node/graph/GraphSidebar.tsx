@@ -15,6 +15,7 @@ import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/IntegrationsTab';
 import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
 import type { IntegrationDefinition } from '@/app/dashboard/integraciones/lib/registry';
+import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
 import type { GraphNode, GraphEdge, LineageNode, LineageEdge } from './GraphEditor';
 
 export type SidebarTab = 'overview' | 'selection';
@@ -89,7 +90,7 @@ const HIDDEN_KEYS = new Set([
 type ArtifactGroup = { type: LineageNode['type']; label: string; icon: string; color: string; hidden?: boolean };
 const ARTIFACT_TYPE_GROUPS: ArtifactGroup[] = [
   // Camino Z paleta — credential/sync match Project & Files
-  { type: 'credential',    label: 'Sources',        icon: 'database',     color: '#2d72d2' }, // blue
+  { type: 'credential',    label: 'Sources',        icon: 'data-cloud',   color: '#2d72d2' }, // blue
   { type: 'sync',          label: 'Syncs',          icon: 'data-sync',    color: '#E07B39' }, // amber
   { type: 'dataset',       label: 'Datasets',       icon: 'th',           color: '#2D8659' }, // green
   { type: 'mapping',       label: 'Mappings',       icon: 'property',     color: '#c2410c', hidden: true }, // orange
@@ -98,11 +99,11 @@ const ARTIFACT_TYPE_GROUPS: ArtifactGroup[] = [
   { type: 'training_run',  label: 'Training runs',  icon: 'learning',     color: '#8B5CF6' }, // purple
   { type: 'trained_model', label: 'Trained models', icon: 'model',        color: '#7C3AED' }, // deep purple
   { type: 'file',          label: 'Files',          icon: 'document',     color: '#78909C', hidden: true }, // gray
-  { type: 'graph',         label: 'Graphs',         icon: 'graph',        color: '#CF3F38', hidden: true }, // red
+  { type: 'graph',         label: 'Graphs',         icon: 'graph',        color: '#2d72d2' }, // blue
   { type: 'page',          label: 'Pages',          icon: 'page-layout',  color: '#F59E0B', hidden: true }, // amber
   { type: 'workflow',      label: 'Workflows',      icon: 'flow-branch',  color: '#EA580C', hidden: true }, // orange
   { type: 'dashboard',     label: 'Dashboards',     icon: 'presentation', color: '#2563EB', hidden: true }, // blue
-  { type: 'notebook',      label: 'Notebooks',      icon: 'manual',       color: '#845EF7' }, // violet
+  { type: 'notebook',      label: 'Notebooks',      icon: 'manual',       color: '#845EF7', hidden: true }, // violet
 ];
 
 const VISIBLE_ARTIFACT_GROUPS = ARTIFACT_TYPE_GROUPS.filter(g => !g.hidden);
@@ -538,6 +539,138 @@ function useSyncFileDetails(syncFileId: string | undefined, userId: string): {
   return { syncFile, loading, error };
 }
 
+/** Generic project_files detail hook — used for training_run, trained_model,
+ *  and graph artifacts. All three are rows in `project_files` fetched via
+ *  the same `files_by_ids` scope that useSyncFileDetails uses. */
+interface ProjectFileDetails {
+  id: string;
+  name: string;
+  type: string;
+  source_id: string | null;
+  metadata: Record<string, any> | null;
+  created_at: string | null;
+  updated_at: string | null;
+  project_id: string | null;
+}
+
+function useProjectFileDetails(fileId: string | undefined, userId: string): {
+  file: ProjectFileDetails | null;
+  loading: boolean;
+  error: string | null;
+} {
+  const [file, setFile] = useState<ProjectFileDetails | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fetchIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!fileId || !userId) {
+      setFile(null); setError(null); setLoading(false);
+      return;
+    }
+    const fId = fileId;
+    fetchIdRef.current = fId;
+    setLoading(true);
+    setError(null);
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/projects?scope=files_by_ids&userId=${encodeURIComponent(userId)}&ids=${encodeURIComponent(fId)}`
+        );
+        if (fetchIdRef.current !== fId) return;
+        if (!res.ok) { setError('Failed to load file'); return; }
+        const data = await res.json();
+        if (fetchIdRef.current !== fId) return;
+        const f = (data.files || [])[0];
+        if (!f) { setError('File not found'); return; }
+        setFile({
+          id: f.id,
+          name: f.name,
+          type: f.type,
+          source_id: f.source_id ?? null,
+          metadata: f.metadata ?? null,
+          created_at: f.created_at ?? null,
+          updated_at: f.updated_at ?? null,
+          project_id: f.project_id ?? null,
+        });
+      } catch {
+        if (fetchIdRef.current === fId) setError('Failed to load file');
+      } finally {
+        if (fetchIdRef.current === fId) setLoading(false);
+      }
+    })();
+  }, [fileId, userId]);
+
+  return { file, loading, error };
+}
+
+/** Fetches the `graphs` satellite row for a graph artifact. The satellite
+ *  holds the real canvas state (node/edge counts), bound credential, service,
+ *  start_mode, and the authoritative updated_at timestamp. */
+interface GraphRecord {
+  id: string;
+  file_id: string;
+  credential_id: string | null;
+  service: string | null;
+  start_mode: 'manual' | 'schema' | 'ai' | null;
+  state: { nodes?: any[]; edges?: any[]; viewport?: { x: number; y: number; zoom: number } } | null;
+  config: Record<string, any> | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+function useGraphDetails(fileId: string | undefined, userId: string): {
+  graph: GraphRecord | null;
+  loading: boolean;
+  error: string | null;
+} {
+  const [graph, setGraph] = useState<GraphRecord | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fetchIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!fileId || !userId) {
+      setGraph(null); setError(null); setLoading(false);
+      return;
+    }
+    const fId = fileId;
+    fetchIdRef.current = fId;
+    setLoading(true);
+    setError(null);
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/graphs?userId=${encodeURIComponent(userId)}&fileId=${encodeURIComponent(fId)}`
+        );
+        if (fetchIdRef.current !== fId) return;
+        if (!res.ok) { setError('Failed to load graph'); return; }
+        const data = await res.json();
+        if (fetchIdRef.current !== fId) return;
+        const g = data.graph;
+        if (!g) { setGraph(null); return; } // Not yet created — normal for fresh graphs
+        setGraph({
+          id: g.id,
+          file_id: g.file_id,
+          credential_id: g.credential_id ?? null,
+          service: g.service ?? null,
+          start_mode: g.start_mode ?? null,
+          state: g.state ?? null,
+          config: g.config ?? null,
+          created_at: g.created_at ?? null,
+          updated_at: g.updated_at ?? null,
+        });
+      } catch {
+        if (fetchIdRef.current === fId) setError('Failed to load graph');
+      } finally {
+        if (fetchIdRef.current === fId) setLoading(false);
+      }
+    })();
+  }, [fileId, userId]);
+
+  return { graph, loading, error };
+}
+
 /** Fetches a link_type by id via /api/model?scope=all_link_types (which already
  *  hydrates source_type + target_type with name/color/icon). The endpoint
  *  returns all link types for the user — we filter locally by id. */
@@ -823,6 +956,9 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
   const isCredential = node.type === 'credential';
   const isLinkType = node.type === 'link_type';
   const isSync = node.type === 'sync';
+  const isTrainingRun = node.type === 'training_run';
+  const isTrainedModel = node.type === 'trained_model';
+  const isGraph = node.type === 'graph';
   const objectTypeId = isObjectType ? (node.metadata?.objectTypeId as string | undefined) : undefined;
   // LineageNode ids are prefixed with `la-` (see GraphEditor.expandArtifact:1617).
   // The real source uuid is preserved in metadata._sourceItemId.
@@ -871,12 +1007,32 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
     useLinkTypeDetails(linkTypeId, userId);
   const { syncFile, loading: syncLoading, error: syncError } =
     useSyncFileDetails(syncFileId, userId);
+  // training_run / trained_model / graph — all project_files rows
+  const pfFileId = (isTrainingRun || isTrainedModel || isGraph)
+    ? (node.metadata?._sourceItemId as string | undefined)
+    : undefined;
+  const { file: pfFile, loading: pfLoading, error: pfError } =
+    useProjectFileDetails(pfFileId, userId);
+  // Graph satellite row — real canvas state, bound credential, start mode
+  const graphFileId = isGraph ? pfFileId : undefined;
+  const { graph: graphRecord, loading: graphLoading, error: graphError } =
+    useGraphDetails(graphFileId, userId);
+  // Location for project_files-based artifacts (training_run / trained_model / graph)
+  const { path: pfLocation, projectId: pfLocProjectId, parentFolderId: pfLocParentId } =
+    useFileLocation(pfFileId || null, userId);
   const { navigateTo } = useWorkspace();
   const openLocation = locationProjectId
     ? () => navigateTo({
         type: 'files',
         label: 'Files',
         deepState: { projectId: locationProjectId, ...(locationParentId ? { parentId: locationParentId } : {}) },
+      })
+    : null;
+  const openPfLocation = pfLocProjectId
+    ? () => navigateTo({
+        type: 'files',
+        label: 'Files',
+        deepState: { projectId: pfLocProjectId, ...(pfLocParentId ? { parentId: pfLocParentId } : {}) },
       })
     : null;
   const openInDataConnection = (credentialId && credServiceType)
@@ -987,16 +1143,16 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
     : null;
 
   const { icon: headerIcon, color: headerColor } = getLineageNodeDisplay(node);
+  // Normalize service identifier so FileTypeIcon can resolve the brand logo.
+  // Credential artifacts store it as service_type; FileTypeIcon expects service.
+  const credentialMeta = isCredential
+    ? { ...node.metadata, service: node.metadata?.service_type || node.metadata?.serviceType || node.metadata?.service }
+    : undefined;
 
   return (<>
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '16px 14px 10px' }}>
       <div style={{ width: 44, height: 44, borderRadius: 10, background: `${headerColor}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, border: `1px solid ${headerColor}33`, overflow: 'hidden' }}>
-        {isCredential && integration?.logo ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={integration.logo} alt={integration.name} style={{ width: 28, height: 28, objectFit: 'contain' }} />
-        ) : (
-          renderIconByName(headerIcon, 22, headerColor)
-        )}
+        <FileTypeIcon type={isCredential ? 'source' : node.type} metadata={credentialMeta || node.metadata} size={22} />
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.25 }}>
@@ -1100,6 +1256,15 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
     )}
     {isLinkType && linkTypeError && (
       <div style={{ padding: '8px 12px', fontSize: 11.5, color: '#dc2626' }}>{linkTypeError}</div>
+    )}
+    {(isTrainingRun || isTrainedModel || isGraph) && (pfLoading || (isGraph && graphLoading)) && (
+      <div style={{ padding: '12px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+        <div className={styles.spinner} style={{ width: 12, height: 12, borderWidth: 1.5 }} />
+        Loading {node.type.replace(/_/g, ' ')}…
+      </div>
+    )}
+    {(isTrainingRun || isTrainedModel || isGraph) && (pfError || (isGraph && graphError)) && (
+      <div style={{ padding: '8px 12px', fontSize: 11.5, color: '#dc2626' }}>{pfError || graphError}</div>
     )}
 
     <div style={{ flex: 1, overflowY: 'auto', padding: '4px 12px 12px' }}>
@@ -1596,6 +1761,127 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
         </>
       )}
 
+      {/* ── About (training_run / trained_model / graph) ──────── */}
+      {(isTrainingRun || isTrainedModel || isGraph) && !pfLoading && !pfError && (() => {
+        // Merge: API data (pfFile.metadata) wins, fall back to node.metadata
+        const m: Record<string, any> = { ...node.metadata, ...(pfFile?.metadata || {}) };
+        const rows: [string, string][] = [];
+
+        if (isTrainingRun) {
+          if (m.provider)    rows.push(['Provider', String(m.provider)]);
+          if (m.base_model)  rows.push(['Base model', String(m.base_model)]);
+          if (m.model_family) rows.push(['Family', String(m.model_family)]);
+          if (m.framework)   rows.push(['Framework', String(m.framework)]);
+          if (m.epochs != null)        rows.push(['Epochs', String(m.epochs)]);
+          if (m.batch_size != null)     rows.push(['Batch size', String(m.batch_size)]);
+          if (m.learning_rate != null)  rows.push(['Learning rate', String(m.learning_rate)]);
+          if (m.status && m.status !== 'queued') rows.push(['Status', String(m.status)]);
+          if (Array.isArray(m.data_sources)) rows.push(['Data sources', `${m.data_sources.length} dataset${m.data_sources.length === 1 ? '' : 's'}`]);
+        } else if (isTrainedModel) {
+          if (m.provider)    rows.push(['Provider', String(m.provider)]);
+          if (m.base_model)  rows.push(['Base model', String(m.base_model)]);
+          if (m.model_family) rows.push(['Family', String(m.model_family)]);
+          if (m.framework)   rows.push(['Framework', String(m.framework)]);
+          if (m.accuracy != null) rows.push(['Accuracy', typeof m.accuracy === 'number' ? `${(m.accuracy * 100).toFixed(1)}%` : String(m.accuracy)]);
+          if (m.loss != null)     rows.push(['Loss', String(m.loss)]);
+          if (m.model_type)  rows.push(['Model type', String(m.model_type)]);
+          if (m.version)     rows.push(['Version', String(m.version)]);
+          if (m.status && m.status !== 'queued') rows.push(['Status', String(m.status)]);
+        } else if (isGraph) {
+          // Rich data from the graphs satellite table
+          const gr = graphRecord;
+          const svc = gr?.service || m.service;
+          const nodeCount = gr?.state?.nodes?.length ?? 0;
+          const edgeCount = gr?.state?.edges?.length ?? 0;
+          if (svc) {
+            const svcLabel = IntegrationRegistry.getById(svc)?.name || prettifyService(svc);
+            rows.push(['Source', svcLabel]);
+          } else if (m.credential_id || gr?.credential_id) {
+            rows.push(['Source', 'Connected']);
+          }
+          if (gr?.start_mode) {
+            const modeLabels: Record<string, string> = { manual: 'Manual', schema: 'From schema', ai: 'AI-generated' };
+            rows.push(['Start mode', modeLabels[gr.start_mode] || gr.start_mode]);
+          }
+          if (nodeCount > 0 || edgeCount > 0) {
+            rows.push(['Canvas', `${nodeCount} node${nodeCount !== 1 ? 's' : ''} · ${edgeCount} edge${edgeCount !== 1 ? 's' : ''}`]);
+          }
+          if (m.description) rows.push(['Description', String(m.description)]);
+        }
+
+        // Common — use graphs.updated_at for graph artifacts (real last-edit timestamp)
+        rows.push(['Created', formatDate(pfFile?.created_at || m.created_at)]);
+        const realUpdated = isGraph
+          ? (graphRecord?.updated_at || pfFile?.updated_at || m.updated_at)
+          : (pfFile?.updated_at || m.updated_at);
+        if (realUpdated) rows.push(['Last edited', formatDate(realUpdated)]);
+
+        return (
+          <>
+            <CollapsibleHeader
+              label="About"
+              expanded={aboutExpanded}
+              onToggle={() => setAboutExpanded(p => !p)}
+            />
+            {aboutExpanded && (
+              <div style={{ paddingLeft: 14, paddingTop: 4 }}>
+                {rows.filter(([, v]) => v && v !== '—').map(([key, value]) => (
+                  <div key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                    <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>{key}</span>
+                    <span style={{ color: 'var(--ws-text-secondary, #57606a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'right', minWidth: 0 }}>
+                      {value}
+                    </span>
+                  </div>
+                ))}
+                {/* Location — deep-link into Project & Files */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                  <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Location</span>
+                  {pfLocation && openPfLocation ? (
+                    <button
+                      onClick={openPfLocation}
+                      title={`Open in Project & Files\n${pfLocation}`}
+                      style={{ display: 'block', minWidth: 0, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 11.5, color: '#2d72d2', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: 'rtl', textAlign: 'left' }}
+                      onMouseEnter={e => { e.currentTarget.style.textDecoration = 'underline'; }}
+                      onMouseLeave={e => { e.currentTarget.style.textDecoration = 'none'; }}
+                    >
+                      {pfLocation}
+                    </button>
+                  ) : (
+                    <span style={{ color: 'var(--ws-text-quaternary, #c9d1d9)' }}>—</span>
+                  )}
+                </div>
+                {(pfFile?.id || node.metadata?._sourceItemId) && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                    <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>RID</span>
+                    <button
+                      onClick={() => {
+                        const rid = pfFile?.id || String(node.metadata._sourceItemId);
+                        navigator.clipboard?.writeText(rid).then(() => {
+                          setRidCopied(true);
+                          setTimeout(() => setRidCopied(false), 1200);
+                        }).catch(() => {});
+                      }}
+                      title={ridCopied ? 'Copied!' : 'Copy RID'}
+                      style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '2px 6px', borderRadius: 4, border: '1px solid var(--ws-border, #e5e7eb)', background: ridCopied ? 'rgba(45,114,210,0.08)' : 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', fontFamily: 'inherit', minWidth: 0, maxWidth: '70%' }}
+                    >
+                      <span style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 10, color: 'var(--ws-text-secondary, #57606a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: 'rtl' }}>
+                        {pfFile?.id || String(node.metadata?._sourceItemId)}
+                      </span>
+                      <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke={ridCopied ? '#2d72d2' : 'currentColor'} strokeWidth="1.5" style={{ flexShrink: 0, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                        {ridCopied
+                          ? <path d="M3 8l3.5 3.5L13 5" />
+                          : <><rect x="5" y="5" width="8" height="8" rx="1.5" /><path d="M5 11H4a1 1 0 01-1-1V4a1 1 0 011-1h6a1 1 0 011 1v1" /></>
+                        }
+                      </svg>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        );
+      })()}
+
       {/* ── Connected on canvas (real-time, all artifact types) ──── */}
       <div style={{ marginTop: 10 }}>
         <CollapsibleHeader
@@ -1613,7 +1899,6 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
             )}
             {connections.map(({ isOutgoing, other }) => {
               const display = getLineageNodeDisplay(other);
-              const brandLogo = getCredentialLogo(other);
               return (
                 <div
                   key={`${isOutgoing ? 'out' : 'in'}-${other.id}`}
@@ -1625,11 +1910,8 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
                   <span title={isOutgoing ? 'Outgoing' : 'Incoming'} style={{ flexShrink: 0, color: 'var(--ws-text-tertiary, #8b949e)', fontSize: 12, fontWeight: 700 }}>
                     {isOutgoing ? '→' : '←'}
                   </span>
-                  <div style={{ width: 16, height: 16, borderRadius: 3, background: `${display.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
-                    {brandLogo
-                      // eslint-disable-next-line @next/next/no-img-element
-                      ? <img src={brandLogo} alt="" width={12} height={12} style={{ objectFit: 'contain' }} />
-                      : renderIconByName(display.icon, 10, display.color)}
+                  <div style={{ width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <FileTypeIcon type={other.type === 'credential' ? 'source' : other.type} metadata={other.type === 'credential' ? { ...other.metadata, service: other.metadata?.service_type || other.metadata?.serviceType || other.metadata?.service } : other.metadata} size={12} />
                   </div>
                   <span style={{ flex: 1, minWidth: 0, color: 'var(--ws-text, #1d1d1f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{other.name}</span>
                   <span style={{ flexShrink: 0, fontSize: 9, fontWeight: 600, color: display.color, textTransform: 'capitalize', letterSpacing: 0.2 }}>
@@ -1737,15 +2019,18 @@ export default function GraphSidebar({
             onSelectArtifact={onSelectArtifact}
           />
         ) : tab === 'selection' ? (
-          <div style={{ padding: '16px 4px', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)', lineHeight: 1.5 }}>
-            To see object details or styling controls, select objects on the graph
+          <div className={styles.sidebarEmpty}>
+            <div className={styles.sidebarEmptyIcon}>{renderIconByName('select', 56, '#8b8b96')}</div>
+            <span className={styles.sidebarEmptyText}>Select an item on the canvas to inspect it.</span>
           </div>
         ) : (
           <>
-            <button className={styles.sidebarAddBtn} onClick={onAddObject}>
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="6" /><path d="M8 5.5v5M5.5 8h5" /></svg>
-              Add object
-            </button>
+            {primaryNodes.length === 0 && lineageNodes.length === 0 && realEdges.length === 0 && pendingEdges.length === 0 && (
+              <div className={styles.sidebarEmpty}>
+                <div className={styles.sidebarEmptyIcon}>{renderIconByName('heatmap', 56, '#8b8b96')}</div>
+                <span className={styles.sidebarEmptyText}>No data yet. Add items to the canvas to start exploring.</span>
+              </div>
+            )}
 
             {primaryNodes.length > 0 && (
               <div className={styles.sidebarSection}>
@@ -1795,8 +2080,6 @@ export default function GraphSidebar({
                             <div style={{ paddingLeft: 14 }}>
                               {items.slice(0, 50).map(a => {
                                 const isSelected = selectedLineageId === a.id;
-                                const display = getLineageNodeDisplay(a);
-                                const brandLogo = getCredentialLogo(a);
                                 return (
                                   <div
                                     key={a.id}
@@ -1805,11 +2088,8 @@ export default function GraphSidebar({
                                     onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = 'var(--ws-bg-hover, #f8f9fa)'; }}
                                     onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
                                   >
-                                    <div style={{ width: 16, height: 16, borderRadius: 3, background: `${display.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
-                                      {brandLogo
-                                        // eslint-disable-next-line @next/next/no-img-element
-                                        ? <img src={brandLogo} alt="" width={12} height={12} style={{ objectFit: 'contain' }} />
-                                        : renderIconByName(display.icon, 10, display.color)}
+                                    <div style={{ width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                      <FileTypeIcon type={a.type === 'credential' ? 'source' : a.type} metadata={a.type === 'credential' ? { ...a.metadata, service: a.metadata?.service_type || a.metadata?.serviceType || a.metadata?.service } : a.metadata} size={12} />
                                     </div>
                                     <span style={{ flex: 1, minWidth: 0, color: 'var(--ws-text, #1d1d1f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
                                   </div>

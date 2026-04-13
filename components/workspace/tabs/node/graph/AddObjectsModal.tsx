@@ -69,6 +69,14 @@ export default function AddObjectsModal({ userId, onClose, onAdd }: Props) {
 
   const [searchQuery, setSearchQuery] = useState('');
 
+  // ── Object search + pagination ──
+  const [objectSearch, setObjectSearch] = useState('');
+  const [debouncedObjectSearch, setDebouncedObjectSearch] = useState('');
+  const [objectPage, setObjectPage] = useState(1);
+  const [objectTotal, setObjectTotal] = useState(0);
+  const [objectTotalPages, setObjectTotalPages] = useState(0);
+  const OBJECTS_PER_PAGE = 50;
+
   // ── Load object types ──
   useEffect(() => {
     (async () => {
@@ -96,24 +104,49 @@ export default function AddObjectsModal({ userId, onClose, onAdd }: Props) {
     })();
   }, [userId]);
 
-  // ── Load objects when type is selected ──
+  // ── Debounce object search ──
   useEffect(() => {
-    if (!selectedTypeId) { setObjects([]); return; }
-    setLoadingObjects(true);
+    const t = setTimeout(() => setDebouncedObjectSearch(objectSearch), 250);
+    return () => clearTimeout(t);
+  }, [objectSearch]);
+
+  // ── Reset page & search when type changes ──
+  useEffect(() => {
+    setObjectSearch('');
+    setDebouncedObjectSearch('');
+    setObjectPage(1);
     setSelectedObjectIds(new Set());
+  }, [selectedTypeId]);
+
+  // ── Reset page when search changes ──
+  useEffect(() => { setObjectPage(1); }, [debouncedObjectSearch]);
+
+  // ── Load objects (paginated + searchable) ──
+  useEffect(() => {
+    if (!selectedTypeId) { setObjects([]); setObjectTotal(0); setObjectTotalPages(0); return; }
+    setLoadingObjects(true);
     (async () => {
       try {
-        const res = await fetch(`/api/model/objects?objectTypeId=${selectedTypeId}&userId=${userId}&limit=200`);
+        const params = new URLSearchParams({
+          objectTypeId: selectedTypeId,
+          userId,
+          limit: String(OBJECTS_PER_PAGE),
+          page: String(objectPage),
+        });
+        if (debouncedObjectSearch.trim()) params.set('search', debouncedObjectSearch.trim());
+        const res = await fetch(`/api/model/objects?${params}`);
         if (!res.ok) { setObjects([]); return; }
         const data = await res.json();
         setObjects(data.objects || []);
+        setObjectTotal(data.total || 0);
+        setObjectTotalPages(data.totalPages || 0);
       } catch {
         setObjects([]);
       } finally {
         setLoadingObjects(false);
       }
     })();
-  }, [selectedTypeId, userId]);
+  }, [selectedTypeId, userId, objectPage, debouncedObjectSearch]);
 
   // ── Max object count (for bar width) ──
   const maxCount = useMemo(() => Math.max(1, ...objectTypes.map(t => t.objectCount)), [objectTypes]);
@@ -276,45 +309,91 @@ export default function AddObjectsModal({ userId, onClose, onAdd }: Props) {
               <div className={styles.modalRightEmpty}>
                 Select an object type to see its objects
               </div>
-            ) : loadingObjects ? (
-              <div className={styles.loadingCenter}>
-                <div className={styles.spinner} /> Loading objects…
-              </div>
-            ) : objects.length === 0 ? (
-              <div className={styles.modalRightEmpty}>
-                No objects found for this type
-              </div>
             ) : (
-              <div className={styles.modalRightList}>
-                {objects.map(obj => {
-                  const isObjSelected = selectedObjectIds.has(obj.id);
-                  const preview = getPreviewProps(obj);
-                  return (
-                    <div
-                      key={obj.id}
-                      className={`${styles.modalObjectRow} ${isObjSelected ? styles.modalObjectRowSelected : ''}`}
-                      onClick={() => toggleObject(obj.id)}
+              <>
+                {/* ── Object search ── */}
+                <div className={styles.modalObjectSearchBar}>
+                  <svg className={styles.modalObjectSearchIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.8">
+                    <circle cx="8" cy="8" r="5.5" /><path d="M12 12l4 4" />
+                  </svg>
+                  <input
+                    className={styles.modalObjectSearchInput}
+                    placeholder="Filter objects…"
+                    value={objectSearch}
+                    onChange={e => setObjectSearch(e.target.value)}
+                  />
+                  {objectSearch && (
+                    <button className={styles.modalObjectSearchClear} onClick={() => setObjectSearch('')}>
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+                    </button>
+                  )}
+                </div>
+
+                {loadingObjects ? (
+                  <div className={styles.loadingCenter}>
+                    <div className={styles.spinner} /> Loading objects…
+                  </div>
+                ) : objects.length === 0 ? (
+                  <div className={styles.modalRightEmpty}>
+                    {debouncedObjectSearch ? 'No matches' : 'No objects found for this type'}
+                  </div>
+                ) : (
+                  <div className={styles.modalRightList}>
+                    {objects.map(obj => {
+                      const isObjSelected = selectedObjectIds.has(obj.id);
+                      const preview = getPreviewProps(obj);
+                      return (
+                        <div
+                          key={obj.id}
+                          className={`${styles.modalObjectRow} ${isObjSelected ? styles.modalObjectRowSelected : ''}`}
+                          onClick={() => toggleObject(obj.id)}
+                        >
+                          <div className={styles.modalObjectIcon} style={{ background: `${selectedType?.color || '#2d72d2'}18` }}>
+                            {renderIconByName(selectedType?.icon || 'cube', 16, selectedType?.color || '#2d72d2')}
+                          </div>
+                          <div className={styles.modalObjectInfo}>
+                            <div className={styles.modalObjectName}>{obj.name || obj.primary_key}</div>
+                            <div className={styles.modalObjectType}>
+                              &quot;{selectedType?.name}&quot;
+                            </div>
+                            <div className={styles.modalObjectProps}>
+                              {preview.map(([k, v]) => (
+                                <span key={k}>
+                                  <span className={styles.modalObjectPropKey}>{k}:</span> {v}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* ── Pagination ── */}
+                {objectTotalPages > 1 && (
+                  <div className={styles.modalPagination}>
+                    <button
+                      className={styles.modalPageBtn}
+                      disabled={objectPage <= 1}
+                      onClick={() => setObjectPage(p => p - 1)}
                     >
-                      <div className={styles.modalObjectIcon} style={{ background: `${selectedType?.color || '#2d72d2'}18` }}>
-                        {renderIconByName(selectedType?.icon || 'cube', 16, selectedType?.color || '#2d72d2')}
-                      </div>
-                      <div className={styles.modalObjectInfo}>
-                        <div className={styles.modalObjectName}>{obj.name || obj.primary_key}</div>
-                        <div className={styles.modalObjectType}>
-                          &quot;{selectedType?.name}&quot;
-                        </div>
-                        <div className={styles.modalObjectProps}>
-                          {preview.map(([k, v]) => (
-                            <span key={k}>
-                              <span className={styles.modalObjectPropKey}>{k}:</span> {v}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M10 4l-4 4 4 4" /></svg>
+                    </button>
+                    <span className={styles.modalPageInfo}>
+                      {objectPage} / {objectTotalPages}
+                      <span className={styles.modalPageTotal}>{objectTotal.toLocaleString()} objects</span>
+                    </span>
+                    <button
+                      className={styles.modalPageBtn}
+                      disabled={objectPage >= objectTotalPages}
+                      onClick={() => setObjectPage(p => p + 1)}
+                    >
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg>
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

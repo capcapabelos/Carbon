@@ -190,8 +190,8 @@ export async function compileSchema(
         const elRow = await client.query<{ id: string }>(
           `INSERT INTO graph_edge_labels
              (catalog_id, canvas_edge_id, label, dataset_id,
-              source_label_id, target_label_id, from_column, to_column)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+              source_label_id, target_label_id, from_column, to_column, cardinality)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
            RETURNING id`,
           [
             catalogId,
@@ -202,6 +202,7 @@ export async function compileSchema(
             tgtLabelId,
             edge.nodeMapping.fromColumn,
             edge.nodeMapping.toColumn,
+            edge.cardinality || 'N:M',
           ],
         );
         if (!elRow.rows[0]) {

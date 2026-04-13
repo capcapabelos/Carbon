@@ -1,10 +1,13 @@
 // components/workspace/tabs/graphs/explorer/ExplorerSearch.tsx
 // ═══════════════════════════════════════════════════════════════════
-// Faceted search for Graph Explorer.
+// Faceted search for Graph Explorer — Neo4j Bloom-style patterns.
 //
-// Flow: click → pick label → pick property → type value → search.
-// Mirrors the Neo4j Bloom search UX: label badges with colours,
-// property drill-down, operator selection.
+// Unlimited chaining with per-node filters:
+//   Animal [weight:>50] — (any) → Diet [isCarnivore:true] — EATS → Food
+//
+// Modes:
+//   Simple:  Label → Property → Value  (single-node search)
+//   Pattern: Label [filter?] [→ Rel → Label [filter?]]* → Execute
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
@@ -22,223 +25,465 @@ export interface SearchResult {
   display: string;
 }
 
+export interface PatternResult {
+  nodes: SearchResult[];
+  edges: Array<{ id: string; label: string; sourceId: string; targetId: string }>;
+}
+
 export interface SchemaLabel {
   label: string;
   datasetId: string;
   idColumns: string[];
-  properties: Array<{ name: string; column: string; dataType: string; isId: boolean }>;
+  properties: Array<{
+    name: string;
+    column: string;
+    dataType: string;
+    isId: boolean;
+    isNullable?: boolean;
+    isIndexed?: boolean;
+  }>;
   color: string;
 }
 
-type Step = 'labels' | 'properties' | 'value';
+export interface SchemaEdgeLabel {
+  label: string;
+  sourceLabel: string;
+  targetLabel: string;
+  cardinality: string;
+}
+
+// ── Chip types ──────────────────────────────────────────────────
+
+interface NodeFilter { column: string; propName: string; value: string }
+interface ChipNode { kind: 'node'; label: SchemaLabel; filter?: NodeFilter }
+interface ChipRel  { kind: 'rel';  label: string | null }
+interface ChipPath { kind: 'path'; minDepth: number; maxDepth: number }
+type Chip = ChipNode | ChipRel | ChipPath;
+
+const DEPTH_OPTIONS = [
+  { min: 1, max: 2, label: '1..2 hops' },
+  { min: 1, max: 3, label: '1..3 hops' },
+  { min: 1, max: 4, label: '1..4 hops' },
+  { min: 1, max: 5, label: '1..5 hops' },
+  { min: 2, max: 3, label: '2..3 hops' },
+  { min: 2, max: 4, label: '2..4 hops' },
+  { min: 3, max: 5, label: '3..5 hops' },
+];
+
+type Step =
+  | 'labels'       // Pick a node label
+  | 'afterNode'    // Pick property (filter) or relationship (chain)
+  | 'relTarget'    // Pick target label after relationship
+  | 'pathTarget'   // Pick target label for variable-length path
+  | 'pathDepth'    // Pick depth range
+  | 'value';       // Enter filter value for current node
 
 interface Props {
-  /** Available labels with their properties and colours */
   labels: SchemaLabel[];
+  edgeLabels: SchemaEdgeLabel[];
+  userId: string;
   onSelect: (node: SearchResult) => void;
+  onPatternResult: (result: PatternResult) => void;
 }
 
 // ── Component ───────────────────────────────────────────────────
 
-export default function ExplorerSearch({ labels, onSelect }: Props) {
+export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, onPatternResult }: Props) {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<Step>('labels');
-  const [pickedLabel, setPickedLabel] = useState<SchemaLabel | null>(null);
-  const [pickedProp, setPickedProp] = useState<{ name: string; column: string; dataType: string } | null>(null);
-  const [value, setValue] = useState('');
+  const [chips, setChips] = useState<Chip[]>([]);
+  const [pendingRel, setPendingRel] = useState<string | null | undefined>(undefined);
+
+  // Temporary state while building a filter on the current node
+  const [filterProp, setFilterProp] = useState<{ name: string; column: string; dataType: string } | null>(null);
+  const [filterValue, setFilterValue] = useState('');
+
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const [noResults, setNoResults] = useState(false);
   const [filterText, setFilterText] = useState('');
+  const [distinctValues, setDistinctValues] = useState<Array<{ value: string; count: number }>>([]);
+  const [valuesLoading, setValuesLoading] = useState(false);
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
 
-  // Close on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, []);
 
-  // ── Reset flow ──────────────────────────────────────────────
+  useEffect(() => {
+    if (barRef.current) barRef.current.scrollLeft = barRef.current.scrollWidth;
+  }, [chips]);
+
+  // ── Derived ────────────────────────────────────────────────────
+
+  const lastNodeChip = useMemo(() => {
+    for (let i = chips.length - 1; i >= 0; i--) {
+      if (chips[i].kind === 'node') return chips[i] as ChipNode;
+    }
+    return null;
+  }, [chips]);
+
+  const nodeChips = useMemo(() => chips.filter((c) => c.kind === 'node') as ChipNode[], [chips]);
+
+  const availableRels = useMemo(() => {
+    if (!lastNodeChip) return [];
+    const lbl = lastNodeChip.label.label;
+    return edgeLabels.filter((el) => el.sourceLabel === lbl || el.targetLabel === lbl);
+  }, [lastNodeChip, edgeLabels]);
+
+  const targetLabels = useMemo(() => {
+    if (pendingRel === undefined || !lastNodeChip) return [];
+    if (pendingRel === null) return labels;
+    const lbl = lastNodeChip.label.label;
+    const targets = new Set<string>();
+    for (const el of edgeLabels) {
+      if (el.label !== pendingRel) continue;
+      if (el.sourceLabel === lbl) targets.add(el.targetLabel);
+      if (el.targetLabel === lbl) targets.add(el.sourceLabel);
+    }
+    return labels.filter((l) => targets.has(l.label));
+  }, [pendingRel, lastNodeChip, edgeLabels, labels]);
+
+  const q = filterText.toLowerCase().trim();
+  const filteredLabels = useMemo(() => q ? labels.filter((l) => l.label.toLowerCase().includes(q)) : labels, [labels, q]);
+  const filteredRels = useMemo(() => q ? availableRels.filter((r) => r.label.toLowerCase().includes(q)) : availableRels, [availableRels, q]);
+  const filteredTargets = useMemo(() => q ? targetLabels.filter((l) => l.label.toLowerCase().includes(q)) : targetLabels, [targetLabels, q]);
+  const filteredProps = useMemo(() => {
+    if (!lastNodeChip) return [];
+    // Hide property already used as filter on this node
+    const used = lastNodeChip.filter?.column;
+    const props = lastNodeChip.label.properties.filter((p) => p.column !== used);
+    return q ? props.filter((p) => p.name.toLowerCase().includes(q)) : props;
+  }, [lastNodeChip, q]);
+
+  const hasPath = chips.some((c) => c.kind === 'path');
+  const canExecute =
+    (nodeChips.length >= 2) ||
+    (nodeChips.length === 1 && nodeChips[0].filter != null) ||
+    (hasPath && nodeChips.length >= 1);
+
+  // ── Reset ──────────────────────────────────────────────────────
+
   const reset = useCallback(() => {
     setStep('labels');
-    setPickedLabel(null);
-    setPickedProp(null);
-    setValue('');
+    setChips([]);
+    setPendingRel(undefined);
+    setFilterProp(null);
+    setFilterValue('');
     setResults([]);
+    setNoResults(false);
     setFilterText('');
+    setDistinctValues([]);
   }, []);
 
-  // ── Pick a label ────────────────────────────────────────────
+  // ── Actions ────────────────────────────────────────────────────
+
   const handlePickLabel = useCallback((label: SchemaLabel) => {
-    setPickedLabel(label);
-    setPickedProp(null);
-    setValue('');
-    setResults([]);
+    setChips((prev) => [...prev, { kind: 'node', label }]);
+    setPendingRel(undefined);
+    setFilterProp(null);
+    setFilterValue('');
+    setNoResults(false);
     setFilterText('');
-    setStep('properties');
+    setStep('afterNode');
+    setTimeout(() => inputRef.current?.focus(), 50);
   }, []);
 
-  // Distinct values for the selected property
-  const [distinctValues, setDistinctValues] = useState<Array<{ value: string; count: number }>>([]);
-  const [valuesLoading, setValuesLoading] = useState(false);
+  const handlePickRel = useCallback((relLabel: string | null) => {
+    setChips((prev) => [...prev, { kind: 'rel', label: relLabel }]);
+    setPendingRel(relLabel);
+    setFilterText('');
+    setStep('relTarget');
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }, []);
 
-  // ── Pick a property ─────────────────────────────────────────
+  const handlePickTarget = useCallback((label: SchemaLabel) => {
+    setChips((prev) => [...prev, { kind: 'node', label }]);
+    setPendingRel(undefined);
+    setFilterText('');
+    setStep('afterNode');
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }, []);
+
+  // ── Path to... ─────────────────────────────────────────────────
+  const handleStartPath = useCallback(() => {
+    setFilterText('');
+    setStep('pathTarget');
+  }, []);
+
+  const handlePickPathTarget = useCallback((label: SchemaLabel) => {
+    // Temporarily store target as a node chip — will be finalized after depth pick
+    setChips((prev) => [...prev, { kind: 'path', minDepth: 1, maxDepth: 3 }, { kind: 'node', label }]);
+    setFilterText('');
+    setStep('pathDepth');
+  }, []);
+
+  const handlePickDepth = useCallback((min: number, max: number) => {
+    setChips((prev) => {
+      const next = [...prev];
+      // Find the path chip and update its depth
+      for (let i = next.length - 1; i >= 0; i--) {
+        if (next[i].kind === 'path') {
+          next[i] = { kind: 'path', minDepth: min, maxDepth: max };
+          break;
+        }
+      }
+      return next;
+    });
+    setFilterText('');
+    setStep('afterNode');
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }, []);
+
+  // Pick a property → go straight to value step
   const handlePickProp = useCallback((prop: { name: string; column: string; dataType: string }) => {
-    setPickedProp(prop);
-    setValue('');
-    setResults([]);
+    setFilterProp(prop);
+    setFilterValue('');
     setFilterText('');
     setStep('value');
     setTimeout(() => inputRef.current?.focus(), 50);
 
-    // Load distinct values for this column
-    if (!pickedLabel) return;
+    if (!lastNodeChip) return;
     setValuesLoading(true);
-    fetch(
-      `/api/graphs/explorer/values?datasetId=${encodeURIComponent(pickedLabel.datasetId)}&column=${encodeURIComponent(prop.column)}&limit=30`,
-    )
+    fetch(`/api/graphs/explorer/values?datasetId=${encodeURIComponent(lastNodeChip.label.datasetId)}&column=${encodeURIComponent(prop.column)}&limit=30`)
       .then((r) => r.json())
-      .then((data: { values?: Array<{ value: string; count: number }> }) => {
-        setDistinctValues(data.values ?? []);
-      })
+      .then((data: { values?: Array<{ value: string; count: number }> }) => setDistinctValues(data.values ?? []))
       .catch(() => setDistinctValues([]))
       .finally(() => setValuesLoading(false));
-  }, [pickedLabel]);
+  }, [lastNodeChip]);
 
-  // ── Pick a value from distinct list → just set the value ─────
-  const handlePickValue = useCallback(
-    (val: string) => {
-      setValue(val);
-    },
-    [],
-  );
+  // Confirm filter value → stamp it on the current node chip → back to afterNode
+  const confirmFilter = useCallback(() => {
+    if (!filterProp || !filterValue.trim()) return;
+    const filter: NodeFilter = { column: filterProp.column, propName: filterProp.name, value: filterValue.trim() };
+    setChips((prev) => {
+      const next = [...prev];
+      // Find last node chip and stamp the filter
+      for (let i = next.length - 1; i >= 0; i--) {
+        if (next[i].kind === 'node') {
+          next[i] = { ...next[i], filter } as ChipNode;
+          break;
+        }
+      }
+      return next;
+    });
+    setFilterProp(null);
+    setFilterValue('');
+    setDistinctValues([]);
+    setNoResults(false);
+    setStep('afterNode');
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }, [filterProp, filterValue]);
 
-  // ── Execute search → add ALL results to canvas ──────────────
+  // ── Execute ────────────────────────────────────────────────────
+
   const executeSearch = useCallback(async () => {
-    if (!pickedLabel || !pickedProp || !value.trim()) return;
+    if (nodeChips.length === 0) return;
     setLoading(true);
+    setNoResults(false);
     try {
-      const params = new URLSearchParams({
-        datasetId: pickedLabel.datasetId,
-        column: pickedProp.column,
-        value: value.trim(),
-        label: pickedLabel.label,
-        idColumns: JSON.stringify(pickedLabel.idColumns),
-        properties: JSON.stringify(pickedLabel.properties),
-        limit: '20',
-      });
-      const res = await fetch(`/api/graphs/explorer/search?${params}`);
-      const data = await res.json();
-      const found: SearchResult[] = data.results ?? [];
-      setResults(found);
+      if (nodeChips.length >= 2) {
+        // Build steps — detect path chips and build accordingly
+        const pathChip = chips.find((c) => c.kind === 'path') as ChipPath | undefined;
 
-      // Push all results to canvas
-      for (const r of found) onSelect(r);
+        let steps: any[];
+        if (pathChip && nodeChips.length === 2) {
+          // Variable-length path: single path step
+          const fromChip = nodeChips[0];
+          const toChip = nodeChips[1];
+          steps = [{
+            kind: 'path',
+            fromLabel: fromChip.label.label,
+            toLabel: toChip.label.label,
+            minDepth: pathChip.minDepth,
+            maxDepth: pathChip.maxDepth,
+            ...(fromChip.filter ? { fromFilter: { column: fromChip.filter.column, value: fromChip.filter.value } } : {}),
+            ...(toChip.filter ? { toFilter: { column: toChip.filter.column, value: toChip.filter.value } } : {}),
+          }];
+        } else {
+          // Regular pattern: node-rel-node chain
+          steps = chips.filter((c) => c.kind !== 'path').map((chip) => {
+            if (chip.kind === 'node') {
+              return {
+                kind: 'node',
+                label: chip.label.label,
+                ...(chip.filter ? { filter: { column: chip.filter.column, value: chip.filter.value } } : {}),
+              };
+            }
+            return { kind: 'rel', label: chip.label };
+          });
+        }
 
-      if (found.length > 0) {
-        reset();
-        setOpen(false);
+        const res = await fetch('/api/graphs/explorer/pattern', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, steps, limit: 30 }),
+        });
+        const data = await res.json();
+        if (data.nodes?.length > 0) {
+          onPatternResult({ nodes: data.nodes, edges: data.edges ?? [] });
+          reset(); setOpen(false);
+        } else {
+          setNoResults(true); setOpen(true);
+        }
+      } else if (nodeChips.length === 1) {
+        // Simple search — single node, optionally filtered
+        const label = nodeChips[0].label;
+        const f = nodeChips[0].filter;
+        const params = new URLSearchParams({
+          datasetId: label.datasetId,
+          label: label.label,
+          idColumns: JSON.stringify(label.idColumns),
+          properties: JSON.stringify(label.properties),
+          limit: '20',
+        });
+        if (f) { params.set('column', f.column); params.set('value', f.value); }
+        const res = await fetch(`/api/graphs/explorer/search?${params}`);
+        const data = await res.json();
+        const found: SearchResult[] = data.results ?? [];
+        if (found.length > 0) {
+          for (const r of found) onSelect(r);
+          reset(); setOpen(false);
+        } else {
+          setNoResults(true); setOpen(true);
+        }
       }
     } catch {
-      setResults([]);
+      setResults([]); setNoResults(true); setOpen(true);
     } finally {
       setLoading(false);
     }
-  }, [pickedLabel, pickedProp, value, onSelect, reset]);
+  }, [nodeChips, chips, userId, onSelect, onPatternResult, reset]);
 
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === 'Enter') executeSearch();
-      if (e.key === 'Escape') { reset(); setOpen(false); }
-      if (e.key === 'Backspace') {
-        const inputVal = step === 'value' ? value : filterText;
-        if (inputVal) return; // let browser handle normal delete
-        // Empty input — go back one step
-        if (step === 'value') {
-          setPickedProp(null);
-          setResults([]);
-          setDistinctValues([]);
-          setStep('properties');
-        } else if (step === 'properties') {
-          setPickedLabel(null);
-          setStep('labels');
-        }
+  // ── Keyboard ───────────────────────────────────────────────────
+
+  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      if (step === 'value' && filterProp && filterValue.trim()) {
+        // Confirm filter, don't execute
+        confirmFilter();
+      } else {
+        executeSearch();
       }
-    },
-    [executeSearch, reset, value, filterText, step],
-  );
+      return;
+    }
+    if (e.key === 'Escape') { reset(); setOpen(false); return; }
+    if (e.key === 'Backspace') {
+      const inputVal = step === 'value' ? filterValue : filterText;
+      if (inputVal) return;
+      if (step === 'value') {
+        setFilterProp(null); setFilterValue(''); setDistinctValues([]);
+        setStep('afterNode');
+      } else if (step === 'afterNode') {
+        // If last node has a filter, remove the filter first
+        const last = chips[chips.length - 1];
+        if (last?.kind === 'node' && (last as ChipNode).filter) {
+          setChips((prev) => {
+            const next = [...prev];
+            const idx = next.length - 1;
+            next[idx] = { kind: 'node', label: (next[idx] as ChipNode).label };
+            return next;
+          });
+          return;
+        }
+        // Otherwise remove last chip
+        setChips((prev) => prev.slice(0, -1));
+        setPendingRel(undefined);
+        setFilterText('');
+        if (chips.length <= 1) setStep('labels');
+        else {
+          const prev = chips[chips.length - 2];
+          setStep(prev?.kind === 'rel' ? 'relTarget' : 'afterNode');
+        }
+      } else if (step === 'relTarget') {
+        setChips((prev) => prev.slice(0, -1));
+        setPendingRel(undefined);
+        setFilterText('');
+        setStep('afterNode');
+      }
+    }
+  }, [executeSearch, confirmFilter, reset, filterValue, filterText, step, chips, filterProp]);
 
-  // ── Select a result ─────────────────────────────────────────
-  const handleSelectResult = useCallback(
-    (r: SearchResult) => {
-      onSelect(r);
-      reset();
-      setOpen(false);
-    },
-    [onSelect, reset],
-  );
+  const handleSelectResult = useCallback((r: SearchResult) => {
+    onSelect(r); reset(); setOpen(false);
+  }, [onSelect, reset]);
 
-  // ── Filtered labels/properties ──────────────────────────────
-  const filteredLabels = useMemo(() => {
-    if (!filterText.trim()) return labels;
-    const q = filterText.toLowerCase();
-    return labels.filter((l) => l.label.toLowerCase().includes(q));
-  }, [labels, filterText]);
+  // ── Render chips ───────────────────────────────────────────────
 
-  const filteredProps = useMemo(() => {
-    if (!pickedLabel) return [];
-    if (!filterText.trim()) return pickedLabel.properties;
-    const q = filterText.toLowerCase();
-    return pickedLabel.properties.filter((p) => p.name.toLowerCase().includes(q));
-  }, [pickedLabel, filterText]);
+  const renderChips = () => chips.map((chip, i) => {
+    if (chip.kind === 'node') {
+      const nc = chip as ChipNode;
+      return (
+        <span key={i} className={styles.chip} style={{ backgroundColor: nc.label.color }}>
+          {nc.label.label}
+          {nc.filter && (
+            <span className={styles.chipFilter}>
+              {nc.filter.propName}: {nc.filter.value}
+            </span>
+          )}
+        </span>
+      );
+    }
+    if (chip.kind === 'path') {
+      return (
+        <React.Fragment key={i}>
+          <span className={styles.chipConnector}>—</span>
+          <span className={`${styles.chip} ${styles.chipPath}`}>
+            *{chip.minDepth}..{chip.maxDepth}
+          </span>
+          <span className={styles.chipConnector}>→</span>
+        </React.Fragment>
+      );
+    }
+    return (
+      <React.Fragment key={i}>
+        <span className={styles.chipConnector}>—</span>
+        <span className={`${styles.chip} ${styles.chipRel}`}>
+          {chip.label ?? '(any)'}
+        </span>
+        <span className={styles.chipConnector}>→</span>
+      </React.Fragment>
+    );
+  });
 
-  const canExecute = step === 'value' && pickedLabel && pickedProp && value.trim().length > 0;
+  // ── Render ─────────────────────────────────────────────────────
 
   return (
     <div ref={wrapRef} className={styles.wrap}>
-      {/* ── Input bar ── */}
-      <div className={styles.inputBar} onClick={() => setOpen(true)}>
+      <div ref={barRef} className={styles.inputBar} onClick={() => setOpen(true)}>
         <svg className={styles.icon} width="15" height="15" viewBox="0 0 16 16" fill="none"
           stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
           <circle cx="6.5" cy="6.5" r="5" />
           <path d="M14 14l-3.5-3.5" />
         </svg>
 
-        {/* Label chip */}
-        {pickedLabel && (
-          <span className={styles.chip} style={{ backgroundColor: pickedLabel.color }}>
-            {pickedLabel.label}
-          </span>
+        {renderChips()}
+
+        {/* Active filter prop chip (while typing value) */}
+        {filterProp && step === 'value' && (
+          <span className={styles.chipProp}>{filterProp.name}:</span>
         )}
 
-        {/* Property chip */}
-        {pickedProp && (
-          <>
-            <span className={styles.chipProp}>
-              {pickedProp.name}:
-            </span>
-          </>
-        )}
-
-        {/* Single input — always the same element */}
         <input
           ref={inputRef}
           className={styles.input}
           type="text"
           placeholder={
             step === 'labels' ? 'Search nodes…'
-              : step === 'properties' ? 'Select a property…'
-              : 'value'
+              : step === 'afterNode' ? 'Relationship or property…'
+              : step === 'relTarget' ? 'Target node…'
+              : 'value (Enter to confirm)'
           }
-          value={step === 'value' ? value : filterText}
+          value={step === 'value' ? filterValue : filterText}
           onChange={(e) => {
-            if (step === 'value') setValue(e.target.value);
+            if (step === 'value') setFilterValue(e.target.value);
             else setFilterText(e.target.value);
           }}
           onKeyDown={handleKeyDown}
@@ -247,7 +492,7 @@ export default function ExplorerSearch({ labels, onSelect }: Props) {
 
         {loading && <span className={styles.spinner} />}
 
-        {(pickedLabel || pickedProp || value || filterText) && (
+        {chips.length > 0 && (
           <button type="button" className={styles.clearBtn} onClick={() => { reset(); setOpen(false); }}>
             <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
               <path d="M2 2l10 10M12 2L2 12" />
@@ -255,11 +500,10 @@ export default function ExplorerSearch({ labels, onSelect }: Props) {
           </button>
         )}
 
-        {/* Play button */}
         <button
           type="button"
           className={styles.playBtn}
-          disabled={!canExecute && !loading}
+          disabled={chips.length === 0}
           onClick={executeSearch}
           title="Run search"
         >
@@ -276,83 +520,152 @@ export default function ExplorerSearch({ labels, onSelect }: Props) {
       {/* ── Dropdown ── */}
       {open && (
         <div className={styles.dropdown}>
-          {/* Step 1: Labels */}
-          {step === 'labels' && (
+          {noResults && (
+            <div className={styles.noResultsBanner}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
+                <circle cx="8" cy="8" r="7" stroke="#e8a848" strokeWidth="1.5" />
+                <path d="M8 4.5v4" stroke="#e8a848" strokeWidth="1.5" strokeLinecap="round" />
+                <circle cx="8" cy="11.5" r="0.75" fill="#e8a848" />
+              </svg>
+              Sorry, we couldn&apos;t find any results.
+            </div>
+          )}
+
+          {/* Labels (initial or target) */}
+          {(step === 'labels' || step === 'relTarget') && (
             <>
-              <div className={styles.dropdownHeader}>Nodes</div>
-              {filteredLabels.map((l) => (
+              <div className={styles.dropdownHeader}>
+                {step === 'relTarget' ? 'Target node' : 'Nodes'}
+              </div>
+              {(step === 'relTarget' ? filteredTargets : filteredLabels).map((l) => (
                 <button key={l.label} type="button" className={styles.labelItem}
-                  onClick={() => handlePickLabel(l)}>
+                  onClick={() => step === 'relTarget' ? handlePickTarget(l) : handlePickLabel(l)}>
                   <span className={styles.labelDot} style={{ backgroundColor: l.color }} />
                   <span className={styles.labelName}>{l.label}</span>
                 </button>
               ))}
-              {filteredLabels.length === 0 && (
+              {(step === 'relTarget' ? filteredTargets : filteredLabels).length === 0 && (
                 <div className={styles.noResults}>No labels match</div>
               )}
             </>
           )}
 
-          {/* Step 2: Properties */}
-          {step === 'properties' && pickedLabel && (
+          {/* After node: properties + relationships */}
+          {step === 'afterNode' && lastNodeChip && (
             <>
               <div className={styles.dropdownHeader}>
-                <span className={styles.chip} style={{ backgroundColor: pickedLabel.color }}>
-                  {pickedLabel.label}
+                <span className={styles.chip} style={{ backgroundColor: lastNodeChip.label.color }}>
+                  {lastNodeChip.label.label}
                 </span>
                 Properties
               </div>
               {filteredProps.map((p) => (
-                <button key={p.name} type="button" className={styles.propItem}
-                  onClick={() => handlePickProp(p)}>
+                <button key={p.name} type="button" className={styles.propItem} onClick={() => handlePickProp(p)}>
                   <span className={styles.propName}>{p.name}</span>
                   <span className={styles.propType}>{p.dataType}</span>
                 </button>
               ))}
-              {filteredProps.length === 0 && (
-                <div className={styles.noResults}>No properties match</div>
+              {filteredProps.length === 0 && <div className={styles.noResults}>No properties match</div>}
+
+              {(availableRels.length > 0 || !q) && (
+                <>
+                  <div className={styles.dropdownHeader}>Relationships</div>
+                  {(!q || '(any)'.includes(q)) && (
+                    <button type="button" className={styles.labelItem} onClick={() => handlePickRel(null)}>
+                      <span className={styles.relLine} />
+                      <span className={styles.labelName} style={{ fontStyle: 'italic', opacity: 0.7 }}>(any)</span>
+                    </button>
+                  )}
+                  {filteredRels.map((r) => {
+                    const other = r.sourceLabel === lastNodeChip.label.label ? r.targetLabel : r.sourceLabel;
+                    const otherDef = labels.find((l) => l.label === other);
+                    return (
+                      <button key={`${r.label}::${r.sourceLabel}::${r.targetLabel}`} type="button" className={styles.labelItem}
+                        onClick={() => handlePickRel(r.label)}>
+                        <span className={styles.relLine} />
+                        <span className={styles.labelName}>{r.label}</span>
+                        <span className={styles.relTarget}>
+                          → {other}
+                          {otherDef && <span className={styles.labelDot} style={{ backgroundColor: otherDef.color, marginLeft: 4 }} />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </>
               )}
+
+              {/* Path to... */}
+              <div className={styles.dropdownHeader}>Traverse</div>
+              <button type="button" className={styles.labelItem} onClick={handleStartPath}>
+                <span className={styles.pathIcon}>*</span>
+                <span className={styles.labelName}>Path to…</span>
+                <span className={styles.relTarget}>variable-length</span>
+              </button>
             </>
           )}
 
-          {/* Step 3: Values + Results */}
-          {step === 'value' && results.length > 0 && (
+          {/* Path target — pick destination label */}
+          {step === 'pathTarget' && (
             <>
-              <div className={styles.dropdownHeader}>
-                Results · {results.length}
-              </div>
-              {results.map((r) => (
-                <button key={r.id} type="button" className={styles.resultItem}
-                  onClick={() => handleSelectResult(r)}>
-                  <span className={styles.labelDot} style={{ backgroundColor: pickedLabel?.color }} />
-                  <span className={styles.resultDisplay}>{r.display}</span>
+              <div className={styles.dropdownHeader}>Path destination</div>
+              {filteredLabels.map((l) => (
+                <button key={l.label} type="button" className={styles.labelItem}
+                  onClick={() => handlePickPathTarget(l)}>
+                  <span className={styles.labelDot} style={{ backgroundColor: l.color }} />
+                  <span className={styles.labelName}>{l.label}</span>
+                </button>
+              ))}
+              {filteredLabels.length === 0 && <div className={styles.noResults}>No labels match</div>}
+            </>
+          )}
+
+          {/* Path depth — pick range */}
+          {step === 'pathDepth' && (
+            <>
+              <div className={styles.dropdownHeader}>Max traversal depth</div>
+              {DEPTH_OPTIONS.map((d) => (
+                <button key={`${d.min}-${d.max}`} type="button" className={styles.propItem}
+                  onClick={() => handlePickDepth(d.min, d.max)}>
+                  <span className={styles.pathIcon}>*{d.min}..{d.max}</span>
+                  <span className={styles.propName}>{d.label}</span>
                 </button>
               ))}
             </>
           )}
 
-          {step === 'value' && results.length === 0 && !loading && (
+          {/* Value step — distinct values + type hint */}
+          {step === 'value' && (
             <>
-              {/* Distinct values for this property */}
               {valuesLoading ? (
                 <div className={styles.noResults}>Loading values…</div>
               ) : distinctValues.length > 0 ? (
                 <>
                   <div className={styles.dropdownHeader}>Values</div>
                   {distinctValues
-                    .filter((dv) => !value.trim() || dv.value.toLowerCase().includes(value.toLowerCase()))
+                    .filter((dv) => !filterValue.trim() || dv.value.toLowerCase().includes(filterValue.toLowerCase()))
                     .map((dv) => (
                       <button key={dv.value} type="button" className={styles.valueItem}
-                        onClick={() => handlePickValue(dv.value)}>
+                        onClick={() => { setFilterValue(dv.value); }}>
                         <span className={styles.valueName}>{dv.value}</span>
                         <span className={styles.valueCount}>{dv.count}</span>
                       </button>
                     ))}
                 </>
               ) : (
-                <div className={styles.noResults}>
-                  Type a value and press Enter
-                </div>
+                <div className={styles.noResults}>Type a value and press Enter to confirm filter</div>
+              )}
+
+              {/* Results for simple single-node search */}
+              {results.length > 0 && (
+                <>
+                  <div className={styles.dropdownHeader}>Results · {results.length}</div>
+                  {results.map((r) => (
+                    <button key={r.id} type="button" className={styles.resultItem} onClick={() => handleSelectResult(r)}>
+                      <span className={styles.labelDot} style={{ backgroundColor: lastNodeChip?.label.color }} />
+                      <span className={styles.resultDisplay}>{r.display}</span>
+                    </button>
+                  ))}
+                </>
               )}
             </>
           )}

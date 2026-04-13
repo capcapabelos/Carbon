@@ -215,6 +215,7 @@ async function processGraphImport(
       `SELECT el.id, el.canvas_edge_id, el.label, el.dataset_id,
               el.source_label_id, el.target_label_id,
               el.from_column, el.to_column,
+              COALESCE(el.cardinality, 'N:M') AS cardinality,
               COALESCE(
                 json_agg(
                   json_build_object(

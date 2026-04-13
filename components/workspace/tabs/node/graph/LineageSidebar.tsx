@@ -10,6 +10,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import styles from './graph.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
 import { SERVICE_ICON_MAP } from '@/lib/nodes/service-utils';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
@@ -86,7 +87,7 @@ const DS_COLOR = '#2D8659';
 /** File types that have a meaningful data lineage and can be pushed to canvas */
 const PUSHABLE_FILE_TYPES = new Set([
   'dataset', 'object_type', 'object', 'link_type',
-  'training_run', 'trained_model', 'notebook',
+  'training_run', 'trained_model', 'graph',
   // Camino Z: source files collapse to credential nodes on canvas; sync files
   // become first-class sync artifacts that sit between credential and dataset.
   'source', 'sync',
@@ -478,29 +479,30 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
                 {filteredItems.map(f => {
                   const cfg = FILE_TYPE_ICONS[f.type] || { bp: 'document', color: '#78909C' };
                   const pushable = PUSHABLE_FILE_TYPES.has(f.type);
-                  // Training runs / trained models with a provider use the model's icon
-                  const modelIcon = (f.type === 'training_run' || f.type === 'trained_model')
-                    ? resolveModelIcon(f.metadata?.provider, f.metadata?.base_model) : null;
                   return (
                     <button key={f.id} className={styles.lineageItemRow}
                       onClick={pushable ? () => onSelectItem?.({
                         type: 'file', id: f.id, name: f.name,
-                        icon: modelIcon || cfg.bp, color: cfg.color,
+                        icon: f.metadata?.icon || cfg.bp, color: f.metadata?.color || cfg.color,
                         meta: {
                           file_type: f.type,
                           project_id: f.project_id,
                           source_id: f.source_id,
                           provider: f.metadata?.provider,
                           base_model: f.metadata?.base_model,
-                          modelIcon,
-                          // Camino Z: source/sync files carry their integration's
-                          // service identifier in metadata.service. We propagate it
-                          // as `service_type` so the canvas card render can resolve
-                          // the real brand logo via IntegrationRegistry, AND so the
-                          // ArtifactPanel header (which already reads service_type)
-                          // lights up the brand chip without an extra fetch.
+                          model_family: f.metadata?.model_family,
+                          icon: f.metadata?.icon,
+                          color: f.metadata?.color,
                           ...((f.type === 'source' || f.type === 'sync') && f.metadata?.service
                             ? { service_type: f.metadata.service }
+                            : {}),
+                          // Lineage parent references — needed by probeDirections
+                          // metadata fallback when the relation cache hasn't loaded yet.
+                          ...(f.type === 'training_run' && f.metadata?.data_sources
+                            ? { data_sources: f.metadata.data_sources }
+                            : {}),
+                          ...(f.type === 'trained_model' && f.metadata?.training_run_id
+                            ? { training_run_id: f.metadata.training_run_id }
                             : {}),
                         }
                       }) : undefined}
@@ -508,11 +510,8 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
                       title={pushable ? undefined : 'Not yet supported as a lineage artifact'}
                       aria-disabled={!pushable}
                     >
-                      <div className={styles.lineageItemIcon} style={{ background: `${cfg.color}14` }}>
-                        {modelIcon
-                          ? <img src={modelIcon} alt={f.metadata?.provider || 'model'} width={16} height={16} style={{ borderRadius: 3 }} />
-                          : <FileIcon type={f.type} size={16} />
-                        }
+                      <div className={styles.lineageItemIcon} style={{ background: `${f.metadata?.color || cfg.color}14` }}>
+                        <FileTypeIcon type={f.type} metadata={f.metadata} size={16} />
                       </div>
                       <div className={styles.lineageItemInfo}>
                         <div className={styles.lineageItemName}>{f.name}</div>

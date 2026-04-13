@@ -293,7 +293,18 @@
       "Bash(find /c/storelyAI -path /c/storelyAI/node_modules -prune -o -type f \\\\\\( -name \"*.ts\" -o -name \"*.sql\" \\\\\\) -exec grep -l \"dataset_rows\" {} \\\\;)",
       "Bash(find /c/storelyAI/supabase -name \"*.sql\" -exec grep -l \"dataset_rows\" {} \\\\;)",
       "Bash(grep -r \"FOREIGN KEY\\\\|REFERENCES\\\\|dataset_rows\" /c/storelyAI/supabase/migrations/*.sql)",
-      "Bash(find /c/storelyAI -path /c/storelyAI/node_modules -prune -o -type f -name \"*.ts\" -exec grep -l \"interface.*Dataset\\\\|type.*Dataset\" {} \\\\;)"
+      "Bash(find /c/storelyAI -path /c/storelyAI/node_modules -prune -o -type f -name \"*.ts\" -exec grep -l \"interface.*Dataset\\\\|type.*Dataset\" {} \\\\;)",
+      "Bash(curl -s \"http://localhost:3000/api/data-lineage?scope=relation_index&userId=user_2xMkl6xIYndC18MxGMPaG1cxJFn\")",
+      "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('keys:', list\\(d.keys\\(\\)\\)\\); print\\('edges count:', len\\(d.get\\('edges',[]\\)\\)\\);  print\\('first 3 edges:', d.get\\('edges',[]\\)[:3]\\)\")",
+      "Bash(python3 -c ':*)",
+      "Bash(curl -s \"http://localhost:3000/api/projects?userId=user_2xMkl6xIYndC18MxGMPaG1cxJFn&scope=training_runs\")",
+      "Bash(curl -s \"http://localhost:3000/api/datasets?userId=user_2xMkl6xIYndC18MxGMPaG1cxJFn&limit=5\")",
+      "Bash(curl -s \"http://localhost:3000/api/projects?userId=user_2xMkl6xIYndC18MxGMPaG1cxJFn\")",
+      "Bash(grep -l \"graph_explorer\\\\|graph_import\" /c/storelyAI/supabase/migrations/*.sql)",
+      "Bash(find /c/storelyAI -path \"*/supabase/migrations/*.sql\" -type f -exec wc -l {} +)",
+      "Bash(find /c/storelyAI/supabase/migrations -name \"*.sql\" -exec grep -l \"graph_explorer\\\\|CREATE TABLE\" {} \\\\;)",
+      "Bash(grep -n \"cardinality\" /c/storelyAI/app/api/graphs/explorer/*.ts)",
+      "Bash(find /c/storelyAI/app/api/graphs -name \"*.ts\" -type f -exec grep -l \"graph_catalogs\\\\|graph_edge_labels\" {} \\\\;)"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail",

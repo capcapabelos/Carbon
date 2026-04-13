@@ -27,6 +27,7 @@ import { BP, renderIconByName } from '@/components/workspace/tabs/modelmanager/o
 import { ORPHAN_ORANGE } from '@/components/sources/OrphanIndicator';
 import { resolveColor, isCamoColor, getCamoRectSvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
+import { getModelIconPath } from '@/components/workspace/tabs/studio/modelIcons';
 import { resolveChevrons } from './lineage-relations';
 import { useAnnotationLayer, AnnotationSVGLayer, AnnotationOverlay, type AnnotationItem } from './AnnotationLayer';
 
@@ -137,7 +138,7 @@ export interface LineageEdge {
 //                                  relation_index API only emits this direct
 //                                  edge when no sync file claims the pair.
 const ONE_HOP_DOWN: Record<string, Set<string>> = {
-  credential:   new Set(['sync', 'dataset']),
+  credential:   new Set(['sync', 'dataset', 'graph']),
   sync:         new Set(['dataset']),
   dataset:      new Set(['mapping', 'object_type', 'training_run', 'file']),
   mapping:      new Set(['object_type']),
@@ -153,6 +154,7 @@ const ONE_HOP_UP: Record<string, Set<string>> = {
   training_run:  new Set(['dataset']),
   trained_model: new Set(['training_run']),
   file:          new Set(['dataset', 'object_type', 'link_type']),
+  graph:         new Set(['credential']),
 };
 
 interface GraphData {
@@ -496,7 +498,7 @@ function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart, o
 export const LINEAGE_TYPE_ACCENT: Record<string, string> = {
   credential: '#2d72d2', sync: '#E07B39', dataset: '#2D8659',
   mapping: '#c2410c', link_type: '#64748b', object_type: '#2d72d2',
-  file: '#78909C', graph: '#CF3F38', page: '#FBBF24', workflow: '#F59E0B',
+  file: '#78909C', graph: '#2d72d2', page: '#FBBF24', workflow: '#F59E0B',
   dashboard: '#2d72d2', notebook: '#845EF7', training_run: '#8B5CF6', trained_model: '#8B5CF6',
 };
 
@@ -510,7 +512,7 @@ export const LINEAGE_COLORS: Record<string, { bg: string; border: string; text: 
   link_type:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#64748b', icon: 'link' },
   object_type:{ bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'cube' },
   file:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#78909C', icon: 'document' },
-  graph:      { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#CF3F38', icon: 'data-lineage' },
+  graph:      { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'graph' },
   page:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#FBBF24', icon: 'document' },
   workflow:   { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#F59E0B', icon: 'flow-branch' },
   dashboard:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'page-layout' },
@@ -549,7 +551,23 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
   const scheme = LINEAGE_COLORS[node.type] || LINEAGE_COLORS.dataset;
   const typeAccent = LINEAGE_TYPE_ACCENT[node.type] || '#64748b';
   const icon = node.metadata?.icon || scheme.icon;
-  const modelIcon = node.metadata?.modelIcon as string | undefined; // e.g. '/icons/openaidark.svg'
+  // Training runs / trained models → resolve real model brand SVG via the
+  // same helper FileTypeIcon uses, so canvas cards match the sidebar icons.
+  // When the card is painted with a dark color, use the dark (white) variant
+  // so the logo stays visible — same logic as text turning white on painted cards.
+  const modelIcon = (node.type === 'training_run' || node.type === 'trained_model')
+    ? (getModelIconPath(
+        node.metadata?.model_family as string | undefined,
+        node.metadata?.provider as string | undefined,
+        node.metadata?.base_model as string | undefined,
+        !!(colorOverride && (() => {
+          const hex = (isCamoColor(colorOverride) ? resolveColor(colorOverride) : colorOverride).replace('#', '');
+          if (hex.length < 6) return true;
+          const r = parseInt(hex.substring(0, 2), 16), g = parseInt(hex.substring(2, 4), 16), b = parseInt(hex.substring(4, 6), 16);
+          return (r * 299 + g * 587 + b * 114) / 1000 < 160;
+        })()), // dark painted bg → use white icon variant
+      ) || undefined)
+    : undefined;
   // Camino Z: render the real brand logo for credentials (postgres elephant,
   // mysql dolphin, etc.) instead of the generic BP database icon. The
   // service identifier is normalized as `service_type` across both pathways
@@ -588,16 +606,26 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
   else if (node.type === 'link_type') subtitle = node.metadata?.cardinality?.replace(/_/g, ' ') || '';
 
   // ── Colors: dimmed = painted keeps color but tenue, unpainted goes gray ──
+  // Determine if painted color is dark (needs white text) or light (keeps dark text).
+  const paintedIsDark = painted && (() => {
+    const hex = (paintedSolid || colorOverride || '').replace('#', '');
+    if (hex.length < 6) return true; // fallback: assume dark
+    const r = parseInt(hex.substring(0, 2), 16);
+    const g = parseInt(hex.substring(2, 4), 16);
+    const b = parseInt(hex.substring(4, 6), 16);
+    // Relative luminance (perceived brightness)
+    return (r * 299 + g * 587 + b * 114) / 1000 < 160;
+  })();
   const dim = dimmed && !isSelected;
   const dimPainted = dim && painted; // painted + dimmed = keep color, just lower opacity
   const dimUnpainted = dim && !painted; // unpainted + dimmed = gray
   const cardBg = dimUnpainted ? 'var(--ws-bg-elevated, #f3f4f6)' : (painted ? (paintedFill || colorOverride!) : scheme.bg);
-  const cardStroke = dimUnpainted ? 'var(--ws-border, #d1d5db)' : (painted ? (paintedSolid || colorOverride!) : (isSelected ? '#8b5cf6' : scheme.border));
+  const cardStroke = dimUnpainted ? 'var(--ws-border, #d1d5db)' : (painted ? 'rgba(140,140,140,0.45)' : (isSelected ? '#8b5cf6' : scheme.border));
   const pillBg = dimUnpainted ? '#9ca3af' : (painted ? (paintedFill || colorOverride!) : typeAccent);
-  const pillText = '#fff';
-  const iconColor = dimUnpainted ? '#9ca3af' : (painted ? 'white' : typeAccent);
-  const nameColor = dimUnpainted ? '#9ca3af' : (painted ? 'white' : 'var(--ws-text, #1d1d1f)');
-  const subtitleColor = dimUnpainted ? '#b0b7c3' : (painted ? 'rgba(255,255,255,0.7)' : 'var(--ws-text-tertiary, #8b949e)');
+  const pillText = painted && !paintedIsDark ? 'var(--ws-text, #1d1d1f)' : '#fff';
+  const iconColor = dimUnpainted ? '#9ca3af' : (painted ? (paintedIsDark ? 'white' : typeAccent) : typeAccent);
+  const nameColor = dimUnpainted ? '#9ca3af' : (painted ? (paintedIsDark ? 'white' : 'var(--ws-text, #1d1d1f)') : 'var(--ws-text, #1d1d1f)');
+  const subtitleColor = dimUnpainted ? '#b0b7c3' : (painted ? (paintedIsDark ? 'rgba(255,255,255,0.7)' : 'var(--ws-text-tertiary, #8b949e)') : 'var(--ws-text-tertiary, #8b949e)');
   // Dimmed artifacts get lower opacity
   const groupOpacity = dim ? 0.35 : 1;
 
@@ -720,6 +748,7 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
         />
         <rect x={-W / 2 + 8} y={-H / 2 - 8} width={typeLabel.length * 5.5 + 12} height={14} rx={3}
           fill={pillBg} opacity={0.85}
+          stroke="rgba(140,140,140,0.45)" strokeWidth={0.75}
         />
         <text x={-W / 2 + 8 + (typeLabel.length * 5.5 + 12) / 2} y={-H / 2 + 2} textAnchor="middle"
           fontSize={7} fontWeight={700} fill={pillText} fontFamily="inherit" letterSpacing={0.5}
@@ -787,7 +816,7 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
 // ── Lineage edge (different style from object link edges) ──
 
 // Uniform lineage edge color — all artifacts are equal citizens
-const LINEAGE_EDGE_COLOR = 'rgba(148,163,184,0.55)'; // neutral slate
+const LINEAGE_EDGE_COLOR = 'rgba(71,85,105,0.8)'; // robust slate
 
 /** Compute the point where a ray from center (cx,cy) toward (tx,ty) exits a rectangle of half-dims (hw,hh). */
 function rectEdgePoint(cx: number, cy: number, hw: number, hh: number, tx: number, ty: number): [number, number] {
@@ -816,22 +845,22 @@ function LineageEdgeElement({ edge, sourceNode, targetNode, isGraphNode, dimmed,
   const tgtHW = isGraphNode === 'target' ? 100 : 90;
   const tgtHH = isGraphNode === 'target' ? 30 : 22;
 
-  const GAP = 4; // small gap so arrow doesn't touch the card
-  const [sx, sy] = rectEdgePoint(srcCx, srcCy, srcHW + GAP, srcHH + GAP, tgtCx, tgtCy);
-  const [tx, ty] = rectEdgePoint(tgtCx, tgtCy, tgtHW + GAP, tgtHH + GAP, srcCx, srcCy);
+  const [sx, sy] = rectEdgePoint(srcCx, srcCy, srcHW, srcHH, tgtCx, tgtCy);
+  const [tx, ty] = rectEdgePoint(tgtCx, tgtCy, tgtHW, tgtHH, srcCx, srcCy);
 
   const edgeColor = highlighted ? '#8b5cf6' : dimmed ? 'rgba(180,180,190,0.2)' : LINEAGE_EDGE_COLOR;
 
-  // Arrowhead
+  // Arrowhead — proportional to edge stroke for a robust, clean look
   const angle = Math.atan2(ty - sy, tx - sx);
-  const al = 8;
-  const ax1 = tx - al * Math.cos(angle - 0.4), ay1 = ty - al * Math.sin(angle - 0.4);
-  const ax2 = tx - al * Math.cos(angle + 0.4), ay2 = ty - al * Math.sin(angle + 0.4);
+  const al = 11;
+  const aw = 0.35; // half-angle in radians (~20°)
+  const ax1 = tx - al * Math.cos(angle - aw), ay1 = ty - al * Math.sin(angle - aw);
+  const ax2 = tx - al * Math.cos(angle + aw), ay2 = ty - al * Math.sin(angle + aw);
 
   return (
     <g>
-      <line x1={sx} y1={sy} x2={tx} y2={ty} stroke={edgeColor} strokeWidth={1.5} opacity={0.6} />
-      <polygon points={`${tx},${ty} ${ax1},${ay1} ${ax2},${ay2}`} fill={edgeColor} opacity={0.6} />
+      <line x1={sx} y1={sy} x2={tx} y2={ty} stroke={edgeColor} strokeWidth={2.4} />
+      <polygon points={`${tx},${ty} ${ax1},${ay1} ${ax2},${ay2}`} fill={edgeColor} />
     </g>
   );
 }
@@ -850,7 +879,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   const [graphName, setGraphName] = useState(graph.name);
   const [isEditingName, setIsEditingName] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('overview');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [lineageSidebarOpen, setLineageSidebarOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -903,6 +932,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   const [colorGroups, setColorGroups] = useState<ColorGroup[]>(graph.graph_data?.colorGroups || []);
   const [activeColorGroupId, setActiveColorGroupId] = useState<string | null>(null);
   const [highlightedGroupId, setHighlightedGroupId] = useState<string | null>(null);
+  const [colorPanelOpen, setColorPanelOpen] = useState(false);
 
   // Placement mode: user clicks canvas to drop pending items
   const [pendingPlacement, setPendingPlacement] = useState<GraphNode[] | null>(null);
@@ -970,10 +1000,16 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
       const GAP = 4;
       const [sx, sy] = rectEdgePoint(srcCx, srcCy, srcHW + GAP, srcHH + GAP, tgtCx, tgtCy);
       const [tx, ty] = rectEdgePoint(tgtCx, tgtCy, tgtHW + GAP, tgtHH + GAP, srcCx, srcCy);
-      out.push({ id: e.id, sx, sy, tx, ty });
+      // Inherit color from the source artifact's paint group
+      const srcColorKey = `lineage-${e.sourceId}`;
+      let edgeColor: string | undefined;
+      for (const g of colorGroups) {
+        if (g.nodeIds.includes(srcColorKey)) { edgeColor = g.color; break; }
+      }
+      out.push({ id: e.id, sx, sy, tx, ty, color: edgeColor });
     }
     return out;
-  }, [flowActive, lineageEdges, lineageNodes, lineageForNodeId, nodes, expandSelectionIds, selectedLineageId]);
+  }, [flowActive, lineageEdges, lineageNodes, lineageForNodeId, nodes, expandSelectionIds, selectedLineageId, colorGroups]);
 
   const selectedNode = nodes.find(n => n.id === selectedNodeId) || null;
 
@@ -1054,7 +1090,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     const nodesToCenter = finalNodes;
     requestAnimationFrame(() => {
       const canvas = canvasRef.current; if (!canvas || nodesToCenter.length === 0) return;
-      const rect = canvas.getBoundingClientRect(); const sidebarWidth = sidebarCollapsed ? 20 : 240; const availW = rect.width - sidebarWidth;
+      const rect = canvas.getBoundingClientRect(); const sidebarWidth = sidebarCollapsed ? 20 : 360; const availW = rect.width - sidebarWidth;
       const minX = Math.min(...nodesToCenter.map(n => n.x)); const maxX = Math.max(...nodesToCenter.map(n => n.x));
       const minY = Math.min(...nodesToCenter.map(n => n.y)); const maxY = Math.max(...nodesToCenter.map(n => n.y));
       const graphW = maxX - minX + 250; const graphH = maxY - minY + 250;
@@ -1115,7 +1151,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   useEffect(() => {
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
     // Skip initial render / empty state
-    if (nodes.length === 0 && edges.length === 0) return;
+    if (nodes.length === 0 && edges.length === 0 && lineageNodes.length === 0) return;
     autoSaveTimer.current = setTimeout(() => { doAutoSave(); }, 1500);
     return () => { if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current); };
   }, [nodes, edges, graphName, colorGroups, ann.items, lineageNodes]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1394,11 +1430,13 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     return buildRelationCache(j);
   }, [userId, buildRelationCache]);
 
-  // Pre-load on mount + when sidebar opens
+  // Pre-load on mount, when sidebar opens, or when artifacts exist
   useEffect(() => {
     if (relationCacheRef.current) return;
-    fetchRelationCache();
-  }, [lineageSidebarOpen, fetchRelationCache]);
+    if (lineageSidebarOpen || lineageNodes.length > 0) {
+      fetchRelationCache();
+    }
+  }, [lineageSidebarOpen, lineageNodes.length, fetchRelationCache]);
 
   /** Verify which directions an artifact actually has data for. Sets _hasLeft/_hasRight in metadata.
    *  Respects the 1-hop type filter so chevrons only show for valid next-hop types. */
@@ -1421,6 +1459,20 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         }
       }
     } catch {}
+    // Metadata-based fallback: some types carry their parent reference
+    // directly in metadata, so we can infer upstream even when the
+    // relation_index cache doesn't have the edge yet.
+    if (result._hasLeft === false) {
+      // Use ref to avoid stale closure — probeDirections is often called
+      // right after setLineageNodes, before the new state has committed.
+      const node = lineageNodesRef.current.find(n => n.id === nodeId);
+      const meta = node?.metadata;
+      if (meta) {
+        if (nodeType === 'trained_model' && meta.training_run_id) result._hasLeft = true;
+        else if (nodeType === 'training_run' && Array.isArray(meta.data_sources) && meta.data_sources.length > 0) result._hasLeft = true;
+        else if (nodeType === 'graph' && meta.credential_id) result._hasLeft = true;
+      }
+    }
     if (Object.keys(result).length > 0) {
       setLineageNodes(prev => prev.map(n => n.id === nodeId ? { ...n, metadata: { ...n.metadata, ...result } } : n));
     }
@@ -1527,19 +1579,12 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         }
       }
 
-      // 2. Cascade: remove edges of removed nodes, then sweep orphans
-      let sweeping = true;
-      while (sweeping) {
-        sweeping = false;
-        for (const e of currentEdges) {
-          if (!edgesToRemove.has(e.id) && (toRemove.has(e.sourceId) || toRemove.has(e.targetId))) {
-            edgesToRemove.add(e.id);
-          }
-        }
-        for (const n of lineageNodesRef.current) {
-          if (n.id === artifactId || !n.id.startsWith('la-') || toRemove.has(n.id)) continue;
-          const hasEdge = currentEdges.some(e => !edgesToRemove.has(e.id) && (e.sourceId === n.id || e.targetId === n.id));
-          if (!hasEdge) { toRemove.add(n.id); sweeping = true; }
+      // 2. Also remove edges that touch removed nodes (they're leaving the canvas)
+      //    but do NOT sweep unrelated orphans — nodes placed independently should
+      //    survive even if they temporarily lose all connections.
+      for (const e of currentEdges) {
+        if (!edgesToRemove.has(e.id) && (toRemove.has(e.sourceId) || toRemove.has(e.targetId))) {
+          edgesToRemove.add(e.id);
         }
       }
 
@@ -1603,6 +1648,21 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
               candidateIds.push(r);
             }
           }
+        }
+      }
+
+      // Metadata-based fallback: if cache has no edges for this artifact but
+      // the metadata carries a direct parent reference, synthesize a candidate.
+      if (candidateIds.length === 0 && direction === 'left') {
+        const meta = artifact.metadata;
+        if (artifact.type === 'trained_model' && meta?.training_run_id) {
+          candidateIds.push({ id: meta.training_run_id as string, type: 'training_run', rel: 'produces' });
+        } else if (artifact.type === 'training_run' && Array.isArray(meta?.data_sources)) {
+          for (const ds of meta.data_sources as { id: string }[]) {
+            if (ds.id) candidateIds.push({ id: ds.id, type: 'dataset', rel: 'feeds' });
+          }
+        } else if (artifact.type === 'graph' && meta?.credential_id) {
+          candidateIds.push({ id: meta.credential_id as string, type: 'credential', rel: 'feeds' });
         }
       }
 
@@ -1772,7 +1832,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Artifact types render as LineageArtifactElement, not the two-band card
-  const ARTIFACT_TYPES = new Set<string>(['data_source', 'dataset', 'file', 'object_type']);
+  const ARTIFACT_TYPES = new Set<string>(['data_source', 'dataset', 'file', 'object_type', 'training_run', 'trained_model', 'graph']);
 
   const handleLineageSelect = useCallback((item: LineageItemSelection) => {
     const canvas = canvasRef.current;
@@ -1807,7 +1867,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
       const wx = existingLineage.x ?? 0;
       const wy = existingLineage.y ?? 0;
       setSelectedLineageId(existingLineage.id);
-      const sidebarW = sidebarCollapsed ? 20 : 300;
+      const sidebarW = sidebarCollapsed ? 20 : 360;
       const availW = rect.width - sidebarW;
       setZoom(targetZoom);
       setViewOffset({ x: sidebarW + availW / 2 - wx * targetZoom, y: rect.height / 2 - wy * targetZoom });
@@ -1843,6 +1903,9 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
           item.type === 'data_source' ? 'credential'
         : item.type === 'dataset' ? 'dataset'
         : item.type === 'object_type' ? 'object_type'
+        : item.type === 'training_run' ? 'training_run'
+        : item.type === 'trained_model' ? 'trained_model'
+        : item.type === 'graph' ? 'graph'
         : isSourceFile ? 'credential'
         : fileType === 'sync' ? 'sync'
         : ((fileType as LineageNode['type']) || 'file');
@@ -1879,7 +1942,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     }
 
     // Animate camera toward the new node
-    const sidebarW = sidebarCollapsed ? 20 : 300;
+    const sidebarW = sidebarCollapsed ? 20 : 360;
     const availW = rect.width - sidebarW;
     const ofsX = sidebarW + availW / 2 - wx * targetZoom;
     const ofsY = rect.height / 2 - wy * targetZoom;
@@ -1924,7 +1987,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
       if (canvas) {
         const rect = canvas.getBoundingClientRect();
         const targetZoom = 2.2;
-        const sidebarW = sidebarCollapsed ? 20 : 300;
+        const sidebarW = sidebarCollapsed ? 20 : 360;
         const availW = rect.width - sidebarW;
         setZoom(targetZoom);
         setViewOffset({
@@ -2320,7 +2383,46 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     return null;
   }, [colorGroups]);
 
-  const isEmpty = nodes.length === 0;
+  // ── Fit view: compute bounding box of all nodes + artifacts, animate to fit ──
+  const handleFitView = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const allPositions = [
+      ...nodes.map(n => ({ x: n.x, y: n.y })),
+      ...lineageNodes.filter(n => n.x != null).map(n => ({ x: n.x!, y: n.y! })),
+    ];
+    if (allPositions.length === 0) { setViewOffset({ x: 0, y: 0 }); setZoom(1); return; }
+    const minX = Math.min(...allPositions.map(p => p.x));
+    const maxX = Math.max(...allPositions.map(p => p.x));
+    const minY = Math.min(...allPositions.map(p => p.y));
+    const maxY = Math.max(...allPositions.map(p => p.y));
+    const PAD = 200;
+    const graphW = maxX - minX + PAD;
+    const graphH = maxY - minY + PAD;
+    const graphCx = (minX + maxX) / 2;
+    const graphCy = (minY + maxY) / 2;
+    const rect = canvas.getBoundingClientRect();
+    const sidebarW = sidebarCollapsed ? 20 : 360;
+    const availW = rect.width - sidebarW;
+    const fitZoom = Math.max(0.25, Math.min(1.8, availW / graphW, rect.height / graphH));
+    const targetX = sidebarW + availW / 2 - graphCx * fitZoom;
+    const targetY = rect.height / 2 - graphCy * fitZoom;
+    // Animate
+    const startZoom = zoom, startX = viewOffset.x, startY = viewOffset.y;
+    const DURATION = 400;
+    const t0 = performance.now();
+    const ease = (t: number) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    const step = (now: number) => {
+      const t = Math.min((now - t0) / DURATION, 1);
+      const e = ease(t);
+      setZoom(startZoom + (fitZoom - startZoom) * e);
+      setViewOffset({ x: startX + (targetX - startX) * e, y: startY + (targetY - startY) * e });
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }, [nodes, lineageNodes, sidebarCollapsed, zoom, viewOffset]);
+
+  const isEmpty = nodes.length === 0 && lineageNodes.length === 0;
   const nodeMap = new Map<string, GraphNode>(); nodes.forEach(n => nodeMap.set(n.id, n));
   const visibleNodes = linksVisible ? nodes : nodes.filter(n => !n.isDiscovered && !n.isPending);
   const primaryNodes = visibleNodes.filter(n => !n.isPending);
@@ -2343,13 +2445,10 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         </button>
         <div style={{ width: 1, height: 20, background: 'var(--ws-border, #e5e7eb)', flexShrink: 0 }} />
         {isEditingName ? (<input className={styles.topBarNameInput} value={graphName} onChange={e => setGraphName(e.target.value)} onBlur={() => setIsEditingName(false)} onKeyDown={e => { if (e.key === 'Enter') setIsEditingName(false); }} autoFocus />) : (<span className={styles.topBarName} onDoubleClick={() => setIsEditingName(true)}>{graphName}</span>)}
-        <span className={styles.topBarBreadcrumb}>New graph* …</span>
         <div className={styles.topBarRight}>
-          <div><div className={styles.topBarDataLabel}>default</div><div className={styles.topBarDataValue}>· Latest Data</div></div>
           {autoSaveStatus === 'saving' && (<span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 500 }}><div className={styles.spinner} style={{ width: 12, height: 12, borderWidth: 1.5 }} />Saving…</span>)}
           {autoSaveStatus === 'saved' && (<span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#34d399', fontWeight: 500 }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 8l3.5 3.5L13 5" /></svg>Saved</span>)}
           {autoSaveStatus === 'error' && (<span style={{ fontSize: 11, color: '#ef4444', fontWeight: 500 }}>Save failed</span>)}
-          <button className={styles.topBarSettingsBtn}><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="2.5" /><path d="M13.5 8a5.5 5.5 0 11-11 0 5.5 5.5 0 0111 0z" /></svg></button>
         </div>
       </div>
 
@@ -2381,10 +2480,10 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
 
         <div ref={canvasRef} className={styles.canvas} onContextMenu={ann.canvasHandlers.onContextMenu || (e => { if (!(e.target as HTMLElement).closest('g')) { e.preventDefault(); setContextMenu(null); setArtifactContextMenu(null); } })} onMouseMove={pendingPlacement ? handlePlacementMouseMove : ann.canvasHandlers.onMouseMove} onMouseDown={ann.canvasHandlers.onMouseDown} onClick={pendingPlacement ? handlePlacementClick : ann.canvasHandlers.onClick} style={(pendingPlacement || ann.active) ? { cursor: ann.canvasHandlers.cursor || 'crosshair' } : undefined}>
           {/* Selection bridge: prefer the auto-selection set from artifact expansion (multi); fall back to single-select. */}
-          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} selectedCount={expandSelectionIds?.size ?? (selectedNodeId ? 1 : 0)} onLayout={handleLayout} shifted={isAnyLineageActive} onLineage={() => setLineageSidebarOpen(p => !p)} lineageActive={lineageSidebarOpen} onAnnotate={ann.toggle} annotateActive={ann.pickerOpen || ann.active} onFlow={toggleFlow} flowActive={flowActive} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={() => setSidebarCollapsed(p => !p)} />
+          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} selectedCount={expandSelectionIds?.size ?? (selectedNodeId ? 1 : 0)} onLayout={handleLayout} shifted={isAnyLineageActive} onLineage={() => setLineageSidebarOpen(p => !p)} lineageActive={lineageSidebarOpen} onAnnotate={ann.toggle} annotateActive={ann.pickerOpen || ann.active} onFlow={toggleFlow} flowActive={flowActive} onColor={() => setColorPanelOpen(p => !p)} colorActive={colorPanelOpen} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={() => setSidebarCollapsed(p => !p)} />
           {isLoadingLinks && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Discovering links…</div>)}
           {loadingLineage && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Loading data lineage…</div>)}
-          {isEmpty && !pendingPlacement && !ann.active ? (<div className={styles.canvasEmpty}>This graph is empty,<button className={styles.canvasEmptyLink} onClick={() => setShowAddModal(true)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5"><circle cx="8" cy="8" r="6" /><path d="M8 5.5v5M5.5 8h5" /></svg>add objects</button>to get started.</div>) : (
+          {isEmpty && !pendingPlacement && !ann.active ? (<div className={styles.canvasEmpty}><div className={styles.canvasEmptyIcon}>{renderIconByName('data-lineage', 64, '#8b8b96')}</div><p className={styles.canvasEmptyPhrase}><button className={styles.canvasEmptyLink} onClick={() => setShowAddModal(true)}>Add objects</button> or <button className={styles.canvasEmptyLink} onClick={() => setLineageSidebarOpen(true)}>add artifacts</button> to get started.</p></div>) : (
             <svg ref={svgRef} width="100%" height="100%" style={{ position: 'absolute', top: 0, left: 0, cursor: (pendingPlacement || ann.active) ? (ann.canvasHandlers.cursor || 'crosshair') : isPanning ? 'grabbing' : 'grab', userSelect: 'none', WebkitUserSelect: 'none', pointerEvents: (pendingPlacement || ann.active) ? 'none' : 'auto' }} onMouseDown={pendingPlacement ? undefined : handleCanvasPanStart} onClick={pendingPlacement ? undefined : () => { if (didPanRef.current) { didPanRef.current = false; return; } setSelectedNodeId(null); setSelectedLineageId(null); setExpandSelectionIds(null); setContextMenu(null); setArtifactContextMenu(null); setHighlightedGroupId(null); ann.deselect(); }}>
               <CamoPatternDefs />
               <g transform={`translate(${viewOffset.x}, ${viewOffset.y}) scale(${zoom})`} style={cameraAnimating ? { transition: 'transform 0.4s cubic-bezier(0.4, 0, 0.2, 1)' } : undefined}>
@@ -2545,8 +2644,8 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
               <span style={{ color: 'var(--ws-text-tertiary, #8b949e)' }}>to cancel</span>
             </div>
           )}
-          {/* Color Group Editor — visible when any node is in lineage mode */}
-          {isAnyLineageActive && (
+          {/* Color Group Editor — visible via toolbar toggle or legacy lineage mode */}
+          {(colorPanelOpen || isAnyLineageActive) && (
             <ColorGroupEditor
               groups={colorGroups}
               onChange={setColorGroups}
@@ -2571,14 +2670,11 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
               </div>
             );
           })()}
-          <div className={styles.rightTabs}>{([{ id: 'model_config' as RightTab, label: 'Model config' }, { id: 'simulation' as RightTab, label: 'Simulation' }, { id: 'search_around' as RightTab, label: 'Search Around' }]).map(t => (<button key={t.id} className={`${styles.rightTab} ${rightTab === t.id ? styles.rightTabActive : ''}`} onClick={() => setRightTab(rightTab === t.id ? null : t.id)}>{t.label}</button>))}</div>
           <div className={styles.zoomControls}>
-            <button className={styles.zoomBtn} title="Fit" onClick={() => { setViewOffset({ x: 0, y: 0 }); setZoom(1); }}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 6V3a1 1 0 011-1h3M10 2h3a1 1 0 011 1v3M14 10v3a1 1 0 01-1 1h-3M6 14H3a1 1 0 01-1-1v-3" /></svg></button>
-            <button className={styles.zoomBtn} title="Zoom in" onClick={() => setZoom(z => Math.min(3, z + 0.15))}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3M7 5v4M5 7h4" /></svg></button>
-            <button className={styles.zoomBtn} title="Zoom out" onClick={() => setZoom(z => Math.max(0.2, z - 0.15))}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3M5 7h4" /></svg></button>
+            <button className={styles.zoomBtn} title="Fit" onClick={handleFitView}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 6V3a1 1 0 011-1h3M10 2h3a1 1 0 011 1v3M14 10v3a1 1 0 01-1 1h-3M6 14H3a1 1 0 01-1-1v-3" /></svg></button>
+            <button className={styles.zoomBtn} title="Zoom in" disabled={zoom >= 3} onClick={() => { const canvas = canvasRef.current; if (!canvas) return; const rect = canvas.getBoundingClientRect(); const sW = sidebarCollapsed ? 20 : 360; const cx = sW + (rect.width - sW) / 2; const cy = rect.height / 2; const z = zoomRef.current; if (z >= 3) return; const vo = viewOffsetRef.current; const worldX = (cx - vo.x) / z; const worldY = (cy - vo.y) / z; const nz = Math.min(3, z * 1.25); setZoom(nz); setViewOffset({ x: cx - worldX * nz, y: cy - worldY * nz }); }}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3M7 5v4M5 7h4" /></svg></button>
+            <button className={styles.zoomBtn} title="Zoom out" disabled={zoom <= 0.2} onClick={() => { const canvas = canvasRef.current; if (!canvas) return; const rect = canvas.getBoundingClientRect(); const sW = sidebarCollapsed ? 20 : 360; const cx = sW + (rect.width - sW) / 2; const cy = rect.height / 2; const z = zoomRef.current; if (z <= 0.2) return; const vo = viewOffsetRef.current; const worldX = (cx - vo.x) / z; const worldY = (cy - vo.y) / z; const nz = Math.max(0.2, z * 0.8); setZoom(nz); setViewOffset({ x: cx - worldX * nz, y: cy - worldY * nz }); }}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3M5 7h4" /></svg></button>
           </div>
-          <div className={styles.timelineLabel}>Timeline</div>
-          <div className={styles.seriesLabel}>Series</div>
         </div>
 
         <LineageSidebar open={lineageSidebarOpen} onClose={() => setLineageSidebarOpen(false)} userId={userId} onSelectItem={handleLineageSelect} />

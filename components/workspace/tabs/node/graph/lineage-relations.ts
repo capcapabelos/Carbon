@@ -47,7 +47,7 @@ export function resolveChevrons(
   const metaR = meta?._hasRight;
 
   return {
-    left: hasEdgeLeft || metaL === true || (metaL !== false && hasRelLeft),
-    right: hasEdgeRight || metaR === true || (metaR !== false && hasRelRight),
+    left: hasEdgeLeft || metaL === true || hasRelLeft,
+    right: hasEdgeRight || metaR === true || hasRelRight,
   };
 }

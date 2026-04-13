@@ -63,9 +63,15 @@ export async function GET(request: NextRequest) {
         // project_files: include 'source' + 'sync' so Camino Z files become first-class lineage citizens
         supabaseAdmin.from('project_files').select('id, type, source_id, metadata, project_id, created_at')
           .eq('user_id', userId)
-          .in('type', ['dataset', 'object_type', 'object', 'link_type', 'training_run', 'trained_model', 'notebook', 'source', 'sync'])
+          .in('type', ['dataset', 'object_type', 'object', 'link_type', 'training_run', 'trained_model', 'notebook', 'source', 'sync', 'graph'])
           .eq('trash_status', 'active'),
       ]);
+      // graphs satellite table: credential_id lives here, linked via file_id.
+      // Separate query so a missing/empty table doesn't break the core edges.
+      const graphsRes = await supabaseAdmin
+        .from('graphs').select('file_id, credential_id').eq('user_id', userId)
+        .then(r => r)
+        .catch(() => ({ data: null, error: true }));
 
       // Build universal edge list: [{ from: id, fromType, to: id, toType, relation }]
       const edges: { from: string; fromType: string; to: string; toType: string; rel: string }[] = [];
@@ -205,22 +211,33 @@ export async function GET(request: NextRequest) {
         else if (pf.type === 'object_type') edges.push({ from: pf.source_id, fromType: 'object_type', to: pf.id, toType: 'file', rel: 'filed_as' });
         else if (pf.type === 'link_type') edges.push({ from: pf.source_id, fromType: 'link_type', to: pf.id, toType: 'file', rel: 'filed_as' });
       }
-      // training_runs & trained_models in same project → connect to datasets in that project
-      const projectDatasets = new Map<string, string[]>(); // projectId → datasetFileIds
+      // training_run → dataset: metadata.data_sources[] holds the dataset IDs
+      // trained_model → training_run: metadata.training_run_id
       for (const pf of (pfRes.data || [])) {
-        if (pf.type === 'dataset' && pf.source_id && pf.project_id) {
-          if (!projectDatasets.has(pf.project_id)) projectDatasets.set(pf.project_id, []);
-          projectDatasets.get(pf.project_id)!.push(pf.source_id);
-        }
-      }
-      for (const pf of (pfRes.data || [])) {
-        if (pf.type === 'training_run' && pf.project_id) {
-          for (const dsId of (projectDatasets.get(pf.project_id) || [])) {
-            edges.push({ from: dsId, fromType: 'dataset', to: pf.id, toType: 'training_run', rel: 'feeds' });
+        if (pf.type === 'training_run') {
+          const dataSources = pf.metadata?.data_sources as { id: string }[] | undefined;
+          if (Array.isArray(dataSources)) {
+            for (const ds of dataSources) {
+              if (ds.id) edges.push({ from: ds.id, fromType: 'dataset', to: pf.id, toType: 'training_run', rel: 'feeds' });
+            }
           }
         }
         if (pf.type === 'trained_model' && pf.metadata?.training_run_id) {
           edges.push({ from: pf.metadata.training_run_id, fromType: 'training_run', to: pf.id, toType: 'trained_model', rel: 'produces' });
+        }
+      }
+      // graph → credential: credential_id lives in the `graphs` satellite table,
+      // linked via file_id → project_files.id. Build a lookup and emit edges.
+      const graphCredMap = new Map<string, string>(); // file_id → credential_id
+      for (const g of (graphsRes.data || [])) {
+        if (g.file_id && g.credential_id) graphCredMap.set(g.file_id, g.credential_id);
+      }
+      for (const pf of (pfRes.data || [])) {
+        if (pf.type === 'graph') {
+          const credId = graphCredMap.get(pf.id);
+          if (credId) {
+            edges.push({ from: credId, fromType: 'credential', to: pf.id, toType: 'graph', rel: 'feeds' });
+          }
         }
       }
 

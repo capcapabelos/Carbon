@@ -29,6 +29,8 @@ interface MergedNodeLabel {
     column: string;
     dataType: string;
     isId: boolean;
+    isNullable: boolean;
+    isIndexed: boolean;
   }>;
   /** ID columns (union across instances) */
   idColumns: string[];
@@ -43,11 +45,15 @@ interface MergedEdgeLabel {
   label: string;
   sourceLabel: string;
   targetLabel: string;
+  cardinality: string;
   datasetIds: string[];
   properties: Array<{
     name: string;
     column: string;
     dataType: string;
+    isId: boolean;
+    isNullable: boolean;
+    isIndexed: boolean;
   }>;
   sources: SourceRef[];
   instanceCount: number;
@@ -121,6 +127,8 @@ function buildSchemaView(entries: any[]): SchemaView {
             column: p.column,
             dataType: p.dataType,
             isId: !!p.isId,
+            isNullable: p.isNullable ?? true,
+            isIndexed: !!p.isIndexed,
           });
         }
       }
@@ -139,6 +147,7 @@ function buildSchemaView(entries: any[]): SchemaView {
           label: el.label,
           sourceLabel: srcLabel,
           targetLabel: tgtLabel,
+          cardinality: el.cardinality ?? 'N:M',
           datasetIds: [],
           properties: [],
           sources: [],
@@ -164,6 +173,9 @@ function buildSchemaView(entries: any[]): SchemaView {
             name: p.name,
             column: p.column,
             dataType: p.dataType,
+            isId: !!p.isId,
+            isNullable: p.isNullable ?? true,
+            isIndexed: !!p.isIndexed,
           });
         }
       }

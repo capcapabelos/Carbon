@@ -9,7 +9,7 @@
 
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { InteractiveNvlWrapper } from '@neo4j-nvl/react';
 import type { default as NVLClass } from '@neo4j-nvl/base';
 import type {
@@ -24,7 +24,11 @@ import {
 } from '@/components/workspace/tabs/twin/TwinStyleEditor';
 import type { NodeLabelStyle, RelTypeStyle } from '@/components/workspace/tabs/twin/hooks/useTwinGraph';
 import ExplorerSidebar from './ExplorerSidebar';
-import ExplorerSearch, { type SearchResult, type SchemaLabel } from './ExplorerSearch';
+import ExplorerSearch, { type SearchResult, type SchemaLabel, type SchemaEdgeLabel, type PatternResult } from './ExplorerSearch';
+import NodeContextMenu from './NodeContextMenu';
+import NodeInspector, { type SchemaProperty } from './NodeInspector';
+import EdgeContextMenu from './EdgeContextMenu';
+import EdgeInspector, { type EdgeSchemaProperty } from './EdgeInspector';
 import styles from './graphExplorer.module.css';
 
 // ── Constants ───────────────────────────────────────────────────
@@ -37,6 +41,8 @@ const PASTEL_PALETTE = [
   '#7ecce6', '#f0a0a8', '#c4d888', '#7ec8b8', '#e8a868',
   '#f0a0d0', '#a8d0e0', '#d8c898', '#b8d8a0', '#d0b8d8',
 ];
+
+const AUTOSAVE_DELAY = 2000;
 
 // ── Types ───────────────────────────────────────────────────────
 
@@ -69,6 +75,7 @@ export default function GraphExplorer({ userId, onBack }: Props) {
 
   // Schema — loaded on mount for the faceted search
   const [schemaLabels, setSchemaLabels] = useState<SchemaLabel[]>([]);
+  const [schemaEdgeLabels, setSchemaEdgeLabels] = useState<SchemaEdgeLabel[]>([]);
 
   // Canvas state — grows incrementally via search + expand
   const [canvasNodes, setCanvasNodes] = useState<Map<string, CanvasNode>>(() => new Map());
@@ -79,16 +86,82 @@ export default function GraphExplorer({ userId, onBack }: Props) {
   const [labelStyles, setLabelStyles] = useState<Map<string, NodeLabelStyle>>(() => new Map());
   const [relStyles, setRelStyles] = useState<Map<string, RelTypeStyle>>(() => new Map());
 
+  // Persisted positions — rehidrated from DB, updated on drag/layout
+  const [positions, setPositions] = useState<Record<string, { x: number; y: number; pinned?: boolean }>>({});
+
+  // Node context menu + inspector
+  const [ctxMenu, setCtxMenu] = useState<{ nodeId: string; x: number; y: number } | null>(null);
+  const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null);
+
+  // Edge context menu + inspector
+  const [edgeCtxMenu, setEdgeCtxMenu] = useState<{ edgeId: string; x: number; y: number } | null>(null);
+  const [inspectedEdgeId, setInspectedEdgeId] = useState<string | null>(null);
+
   // Style editor popups
   const [nodeEditor, setNodeEditor] = useState<{ label: string; rect: DOMRect } | null>(null);
   const [relEditor, setRelEditor] = useState<{ relType: string; rect: DOMRect } | null>(null);
 
-  // ── Load schema for search facets ───────────────────────────
+  // Guards: skip autosave while hydrating
+  const hydrated = useRef(false);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // ── Auto-save helper ───────────────────────────────────────
+  const scheduleSave = useCallback(() => {
+    if (!hydrated.current) return;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      // Read positions from NVL if available
+      let pos = positions;
+      try {
+        const nvl = nvlRef.current;
+        if (nvl) {
+          const updated: Record<string, { x: number; y: number; pinned?: boolean }> = {};
+          for (const id of canvasNodes.keys()) {
+            const p = (nvl as any).getNodePosition?.(id);
+            if (p) updated[id] = { x: p.x, y: p.y, pinned: p.pinned ?? false };
+          }
+          if (Object.keys(updated).length > 0) pos = updated;
+        }
+      } catch {}
+
+      const nodesObj: Record<string, CanvasNode> = {};
+      canvasNodes.forEach((v, k) => { nodesObj[k] = v; });
+      const edgesObj: Record<string, CanvasEdge> = {};
+      canvasEdges.forEach((v, k) => { edgesObj[k] = v; });
+      const labelStylesObj: Record<string, NodeLabelStyle> = {};
+      labelStyles.forEach((v, k) => { labelStylesObj[k] = v; });
+      const relStylesObj: Record<string, RelTypeStyle> = {};
+      relStyles.forEach((v, k) => { relStylesObj[k] = v; });
+
+      fetch('/api/graphs/explorer/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          nodes: nodesObj,
+          edges: edgesObj,
+          positions: pos,
+          labelStyles: labelStylesObj,
+          relStyles: relStylesObj,
+        }),
+      }).catch(() => {});
+    }, AUTOSAVE_DELAY);
+  }, [userId, canvasNodes, canvasEdges, positions, labelStyles, relStyles]);
+
+  // Trigger autosave when canvas state changes
+  useEffect(() => {
+    scheduleSave();
+    return () => { if (saveTimer.current) clearTimeout(saveTimer.current); };
+  }, [scheduleSave]);
+
+  // ── Load schema + hydrate canvas on mount ──────────────────
   useEffect(() => {
     let cancelled = false;
+
+    // Load schema
     fetch(`/api/graphs/explorer?userId=${encodeURIComponent(userId)}&view=schema`)
       .then((r) => r.json())
-      .then((data: { schema?: { nodeLabels: any[] } }) => {
+      .then((data: { schema?: { nodeLabels: any[]; edgeLabels: any[] } }) => {
         if (cancelled || !data.schema) return;
         const labels: SchemaLabel[] = data.schema.nodeLabels.map(
           (nl: any, i: number) => ({
@@ -100,8 +173,49 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           }),
         );
         setSchemaLabels(labels);
+
+        const edges: SchemaEdgeLabel[] = (data.schema.edgeLabels ?? []).map((el: any) => ({
+          label: el.label,
+          sourceLabel: el.sourceLabel,
+          targetLabel: el.targetLabel,
+          cardinality: el.cardinality ?? 'N:M',
+        }));
+        setSchemaEdgeLabels(edges);
       })
       .catch(() => {});
+
+    // Hydrate saved canvas
+    fetch(`/api/graphs/explorer/config?userId=${encodeURIComponent(userId)}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (cancelled) return;
+        const savedNodes = data.nodes ?? {};
+        const savedEdges = data.edges ?? {};
+        const savedPositions = data.positions ?? {};
+        const savedLabelStyles = data.labelStyles ?? {};
+        const savedRelStyles = data.relStyles ?? {};
+
+        if (Object.keys(savedNodes).length > 0) {
+          setCanvasNodes(new Map(Object.entries(savedNodes)));
+        }
+        if (Object.keys(savedEdges).length > 0) {
+          setCanvasEdges(new Map(Object.entries(savedEdges)));
+        }
+        if (Object.keys(savedPositions).length > 0) {
+          setPositions(savedPositions);
+        }
+        if (Object.keys(savedLabelStyles).length > 0) {
+          setLabelStyles(new Map(Object.entries(savedLabelStyles)) as Map<string, NodeLabelStyle>);
+        }
+        if (Object.keys(savedRelStyles).length > 0) {
+          setRelStyles(new Map(Object.entries(savedRelStyles)) as Map<string, RelTypeStyle>);
+        }
+
+        // Mark hydration complete — autosave can start
+        hydrated.current = true;
+      })
+      .catch(() => { hydrated.current = true; });
+
     return () => { cancelled = true; };
   }, [userId]);
 
@@ -142,6 +256,36 @@ export default function GraphExplorer({ userId, onBack }: Props) {
 
     // Also expand this node's neighbours immediately
     expandNode(result.id, result.label, result.datasetId, result.properties);
+  }, []);
+
+  // ── Add pattern results (nodes + edges) to canvas ──────────
+  const handlePatternResult = useCallback((result: PatternResult) => {
+    if (result.nodes.length > 0) {
+      setCanvasNodes((prev) => {
+        const next = new Map(prev);
+        for (const n of result.nodes) {
+          if (!next.has(n.id)) {
+            next.set(n.id, {
+              id: n.id,
+              label: n.label,
+              datasetId: n.datasetId,
+              properties: n.properties,
+              display: n.display ?? String(Object.values(n.properties)[0] ?? n.id),
+            });
+          }
+        }
+        return next;
+      });
+    }
+    if (result.edges.length > 0) {
+      setCanvasEdges((prev) => {
+        const next = new Map(prev);
+        for (const e of result.edges) {
+          if (!next.has(e.id)) next.set(e.id, e);
+        }
+        return next;
+      });
+    }
   }, []);
 
   // ── Expand neighbours ───────────────────────────────────────
@@ -188,13 +332,17 @@ export default function GraphExplorer({ userId, onBack }: Props) {
 
   // ── Build NVL nodes ─────────────────────────────────────────
   const nvlNodes: NvlNode[] = useMemo(() => {
-    return [...canvasNodes.values()].map((cn) => ({
-      id: cn.id,
-      size: NODE_SIZE,
-      color: labelColorMap.get(cn.label) ?? PASTEL_PALETTE[0],
-      caption: cn.display,
-    } as NvlNode));
-  }, [canvasNodes, labelColorMap]);
+    return [...canvasNodes.values()].map((cn) => {
+      const pos = positions[cn.id];
+      return {
+        id: cn.id,
+        size: NODE_SIZE,
+        color: labelColorMap.get(cn.label) ?? PASTEL_PALETTE[0],
+        caption: '',
+        ...(pos ? { x: pos.x, y: pos.y, pinned: pos.pinned ?? true } : {}),
+      } as NvlNode;
+    });
+  }, [canvasNodes, labelColorMap, positions]);
 
   // ── Build NVL rels ──────────────────────────────────────────
   const nvlRels: NvlRelationship[] = useMemo(() => {
@@ -255,12 +403,203 @@ export default function GraphExplorer({ userId, onBack }: Props) {
     setRelEditor(null);
   }, []);
 
+  // ── Context menu actions ────────────────────────────────────
+  const ctxNode = ctxMenu ? canvasNodes.get(ctxMenu.nodeId) ?? null : null;
+
+  const handleCtxInspect = useCallback(() => {
+    if (ctxMenu) setInspectedNodeId(ctxMenu.nodeId);
+  }, [ctxMenu]);
+
+  const handleCtxExpandNeighbours = useCallback(() => {
+    if (!ctxNode) return;
+    expandNode(ctxNode.id, ctxNode.label, ctxNode.datasetId, ctxNode.properties);
+  }, [ctxNode, expandNode]);
+
+  const handleCtxCollapseNeighbours = useCallback(() => {
+    if (!ctxMenu) return;
+    const nodeId = ctxMenu.nodeId;
+    const neighbourIds = new Set<string>();
+    for (const e of canvasEdges.values()) {
+      if (e.sourceId === nodeId) neighbourIds.add(e.targetId);
+      if (e.targetId === nodeId) neighbourIds.add(e.sourceId);
+    }
+    // Keep neighbours that have other connections
+    const keep = new Set<string>();
+    for (const e of canvasEdges.values()) {
+      if (e.sourceId !== nodeId && e.targetId !== nodeId) {
+        if (neighbourIds.has(e.sourceId)) keep.add(e.sourceId);
+        if (neighbourIds.has(e.targetId)) keep.add(e.targetId);
+      }
+    }
+    const toRemove = new Set([...neighbourIds].filter((id) => !keep.has(id)));
+    setCanvasNodes((prev) => {
+      const next = new Map(prev);
+      for (const id of toRemove) next.delete(id);
+      return next;
+    });
+    setCanvasEdges((prev) => {
+      const next = new Map(prev);
+      for (const [eid, e] of prev) {
+        if (toRemove.has(e.sourceId) || toRemove.has(e.targetId)) next.delete(eid);
+      }
+      return next;
+    });
+  }, [ctxMenu, canvasEdges]);
+
+  const handleCtxShortestPath = useCallback(() => {
+    // Placeholder — requires second-node selection modal
+  }, []);
+
+  const handleCtxSelectRelated = useCallback(() => {
+    if (!ctxMenu) return;
+    const nodeId = ctxMenu.nodeId;
+    const related = new Set<string>();
+    for (const e of canvasEdges.values()) {
+      if (e.sourceId === nodeId) related.add(e.targetId);
+      if (e.targetId === nodeId) related.add(e.sourceId);
+    }
+    try { nvlRef.current?.fit([nodeId, ...related]); } catch {}
+  }, [ctxMenu, canvasEdges]);
+
+  const handleCtxSelectSameLabel = useCallback(() => {
+    if (!ctxNode) return;
+    const ids: string[] = [];
+    for (const n of canvasNodes.values()) {
+      if (n.label === ctxNode.label) ids.push(n.id);
+    }
+    try { nvlRef.current?.fit(ids); } catch {}
+  }, [ctxNode, canvasNodes]);
+
+  const handleCtxPin = useCallback(() => {
+    if (!ctxMenu) return;
+    setPositions((prev) => ({
+      ...prev,
+      [ctxMenu.nodeId]: { ...prev[ctxMenu.nodeId], pinned: true },
+    }));
+  }, [ctxMenu]);
+
+  const handleCtxUnpin = useCallback(() => {
+    if (!ctxMenu) return;
+    setPositions((prev) => ({
+      ...prev,
+      [ctxMenu.nodeId]: { ...prev[ctxMenu.nodeId], pinned: false },
+    }));
+  }, [ctxMenu]);
+
+  const handleCtxFitToNode = useCallback(() => {
+    if (!ctxMenu) return;
+    try { nvlRef.current?.fit([ctxMenu.nodeId]); } catch {}
+  }, [ctxMenu]);
+
+  const handleCtxCopyNodeId = useCallback(() => {
+    if (!ctxMenu) return;
+    navigator.clipboard.writeText(ctxMenu.nodeId).catch(() => {});
+  }, [ctxMenu]);
+
+  const handleCtxDismiss = useCallback(() => {
+    if (!ctxMenu) return;
+    const nodeId = ctxMenu.nodeId;
+    if (inspectedNodeId === nodeId) setInspectedNodeId(null);
+    setCanvasNodes((prev) => { const n = new Map(prev); n.delete(nodeId); return n; });
+    setCanvasEdges((prev) => {
+      const n = new Map(prev);
+      for (const [eid, e] of prev) {
+        if (e.sourceId === nodeId || e.targetId === nodeId) n.delete(eid);
+      }
+      return n;
+    });
+  }, [ctxMenu, inspectedNodeId]);
+
+  const handleCtxDelete = useCallback(() => {
+    handleCtxDismiss();
+  }, [handleCtxDismiss]);
+
+  // Inspector derived data
+  const inspectedNode = inspectedNodeId ? canvasNodes.get(inspectedNodeId) ?? null : null;
+  const inspectedSchemaProps: SchemaProperty[] = useMemo(() => {
+    if (!inspectedNode) return [];
+    const sl = schemaLabels.find((s) => s.label === inspectedNode.label);
+    return (sl?.properties ?? []) as SchemaProperty[];
+  }, [inspectedNode, schemaLabels]);
+  const inspectedEdgeCount = useMemo(() => {
+    if (!inspectedNodeId) return 0;
+    let count = 0;
+    for (const e of canvasEdges.values()) {
+      if (e.sourceId === inspectedNodeId || e.targetId === inspectedNodeId) count++;
+    }
+    return count;
+  }, [inspectedNodeId, canvasEdges]);
+
+  // ── Edge context menu actions ──────────────────────────────
+  const edgeCtxEdge = edgeCtxMenu ? canvasEdges.get(edgeCtxMenu.edgeId) ?? null : null;
+
+  const handleEdgeCtxInspect = useCallback(() => {
+    if (edgeCtxMenu) {
+      setInspectedEdgeId(edgeCtxMenu.edgeId);
+      setInspectedNodeId(null); // close node inspector if open
+    }
+  }, [edgeCtxMenu]);
+
+  const handleEdgeCtxFit = useCallback(() => {
+    if (!edgeCtxEdge) return;
+    try { nvlRef.current?.fit([edgeCtxEdge.sourceId, edgeCtxEdge.targetId]); } catch {}
+  }, [edgeCtxEdge]);
+
+  const handleEdgeCtxDelete = useCallback(() => {
+    if (!edgeCtxMenu) return;
+    if (inspectedEdgeId === edgeCtxMenu.edgeId) setInspectedEdgeId(null);
+    setCanvasEdges((prev) => { const n = new Map(prev); n.delete(edgeCtxMenu.edgeId); return n; });
+  }, [edgeCtxMenu, inspectedEdgeId]);
+
+  // Edge inspector derived data
+  const inspectedEdge = inspectedEdgeId ? canvasEdges.get(inspectedEdgeId) ?? null : null;
+  const inspectedEdgeSource = inspectedEdge ? canvasNodes.get(inspectedEdge.sourceId) ?? null : null;
+  const inspectedEdgeTarget = inspectedEdge ? canvasNodes.get(inspectedEdge.targetId) ?? null : null;
+  const inspectedEdgeSchemaProps: EdgeSchemaProperty[] = useMemo(() => {
+    if (!inspectedEdge) return [];
+    const el = schemaEdgeLabels.find((e) => e.label === inspectedEdge.label);
+    if (!el) return [];
+    // Edge properties come from the schema merge — look in raw schema data
+    // For now return empty; will be populated when edge properties flow through
+    return [];
+  }, [inspectedEdge, schemaEdgeLabels]);
+  const inspectedEdgeCardinality = useMemo(() => {
+    if (!inspectedEdge) return 'N:M';
+    const el = schemaEdgeLabels.find((e) => e.label === inspectedEdge.label);
+    return el?.cardinality ?? 'N:M';
+  }, [inspectedEdge, schemaEdgeLabels]);
+
+  // ── Capture positions from NVL ──────────────────────────────
+  const capturePositions = useCallback(() => {
+    try {
+      const nvl = nvlRef.current;
+      if (!nvl) return;
+      const updated: Record<string, { x: number; y: number; pinned?: boolean }> = {};
+      for (const id of canvasNodes.keys()) {
+        const p = (nvl as any).getNodePosition?.(id);
+        if (p) updated[id] = { x: p.x, y: p.y, pinned: p.pinned ?? false };
+      }
+      if (Object.keys(updated).length > 0) setPositions(updated);
+    } catch {}
+  }, [canvasNodes]);
+
   // ── NVL interaction ─────────────────────────────────────────
   const mouseCallbacks: MouseEventCallbacks = useMemo(() => ({
     onPan: true,
     onZoom: true,
     onDrag: (nodes: NvlNode[]) => {
       for (const n of nodes) n.pinned = true;
+      capturePositions();
+    },
+    onNodeRightClick: (node: NvlNode, _hits: any, evt: any) => {
+      evt.preventDefault?.();
+      setEdgeCtxMenu(null);
+      setCtxMenu({ nodeId: node.id, x: evt.clientX, y: evt.clientY });
+    },
+    onRelationshipRightClick: (rel: any, _hits: any, evt: any) => {
+      evt.preventDefault?.();
+      setCtxMenu(null);
+      setEdgeCtxMenu({ edgeId: rel.id, x: evt.clientX, y: evt.clientY });
     },
     onNodeDoubleClick: (node: NvlNode) => {
       const cn = canvasNodes.get(node.id);
@@ -268,7 +607,7 @@ export default function GraphExplorer({ userId, onBack }: Props) {
         expandNode(cn.id, cn.label, cn.datasetId, cn.properties);
       }
     },
-  }), [canvasNodes, expanding, expandNode]);
+  }), [canvasNodes, expanding, expandNode, capturePositions]);
 
   // Fit when nodes change
   const prevCount = useRef(0);
@@ -314,10 +653,13 @@ export default function GraphExplorer({ userId, onBack }: Props) {
             ...sl,
             color: labelColorMap.get(sl.label) ?? sl.color,
           }))}
+          edgeLabels={schemaEdgeLabels}
+          userId={userId}
           onSelect={handleSearchSelect}
+          onPatternResult={handlePatternResult}
         />
 
-        <div className={styles.surface}>
+        <div className={styles.surface} onContextMenu={(e) => e.preventDefault()}>
           {canvasNodes.size === 0 ? (
             <div className={styles.emptyCanvas}>
               {renderIconByName('graph', 48, 'rgba(255,255,255,0.08)')}
@@ -344,7 +686,7 @@ export default function GraphExplorer({ userId, onBack }: Props) {
                 relationshipThreshold: 0.55,
               }}
               mouseEventCallbacks={mouseCallbacks}
-              nvlCallbacks={{ onLayoutDone: () => {} }}
+              nvlCallbacks={{ onLayoutDone: capturePositions }}
             />
           )}
         </div>
@@ -419,11 +761,81 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           </div>
         )}
 
+        {/* ── Node inspector panel ── */}
+        {inspectedNode && (
+          <NodeInspector
+            node={inspectedNode}
+            schemaProperties={inspectedSchemaProps}
+            color={labelColorMap.get(inspectedNode.label) ?? PASTEL_PALETTE[0]}
+            edgeCount={inspectedEdgeCount}
+            onClose={() => setInspectedNodeId(null)}
+          />
+        )}
+
+        {/* ── Edge inspector panel ── */}
+        {inspectedEdge && inspectedEdgeSource && inspectedEdgeTarget && (
+          <EdgeInspector
+            edge={inspectedEdge}
+            source={{
+              label: inspectedEdgeSource.label,
+              display: inspectedEdgeSource.display,
+              color: labelColorMap.get(inspectedEdgeSource.label) ?? PASTEL_PALETTE[0],
+              properties: inspectedEdgeSource.properties,
+            }}
+            target={{
+              label: inspectedEdgeTarget.label,
+              display: inspectedEdgeTarget.display,
+              color: labelColorMap.get(inspectedEdgeTarget.label) ?? PASTEL_PALETTE[0],
+              properties: inspectedEdgeTarget.properties,
+            }}
+            cardinality={inspectedEdgeCardinality}
+            schemaProperties={inspectedEdgeSchemaProps}
+            onClose={() => setInspectedEdgeId(null)}
+          />
+        )}
+
         {/* ── Config sidebar ── */}
         {configSidebarOpen && (
           <ExplorerSidebar onClose={() => setConfigSidebarOpen(false)} />
         )}
       </div>
+
+      {/* ── Node context menu ── */}
+      {ctxMenu && ctxNode && (
+        <NodeContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          nodeLabel={ctxNode.label}
+          onInspect={handleCtxInspect}
+          onExpandNeighbours={handleCtxExpandNeighbours}
+          onCollapseNeighbours={handleCtxCollapseNeighbours}
+          onShortestPath={handleCtxShortestPath}
+          onSelectRelated={handleCtxSelectRelated}
+          onSelectSameLabel={handleCtxSelectSameLabel}
+          onPin={handleCtxPin}
+          onUnpin={handleCtxUnpin}
+          onFitToNode={handleCtxFitToNode}
+          onCopyNodeId={handleCtxCopyNodeId}
+          onDismiss={handleCtxDismiss}
+          onDelete={handleCtxDelete}
+          onClose={() => setCtxMenu(null)}
+        />
+      )}
+
+      {/* ── Edge context menu ── */}
+      {edgeCtxMenu && edgeCtxEdge && (
+        <EdgeContextMenu
+          x={edgeCtxMenu.x}
+          y={edgeCtxMenu.y}
+          edgeLabel={edgeCtxEdge.label}
+          sourceLabel={canvasNodes.get(edgeCtxEdge.sourceId)?.label ?? ''}
+          targetLabel={canvasNodes.get(edgeCtxEdge.targetId)?.label ?? ''}
+          onInspect={handleEdgeCtxInspect}
+          onFitToEdge={handleEdgeCtxFit}
+          onDelete={handleEdgeCtxDelete}
+          onClose={() => setEdgeCtxMenu(null)}
+        />
+      )}
 
       {/* ── Style editor popups ── */}
       {nodeEditor && (

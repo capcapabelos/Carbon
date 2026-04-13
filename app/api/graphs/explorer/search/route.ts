@@ -27,19 +27,23 @@ export async function GET(req: NextRequest) {
   try { idColumns = JSON.parse(sp.get('idColumns') ?? '[]'); } catch {}
   try { properties = JSON.parse(sp.get('properties') ?? '[]'); } catch {}
 
-  if (!datasetId || !column || !searchValue || !label) {
+  if (!datasetId || !label) {
     return NextResponse.json({ results: [] }, { headers: NO_CACHE });
   }
 
-  // Query dataset_rows where data->>column ILIKE %value%
-  const pattern = `%${searchValue}%`;
-  const { data: rows, error } = await supabaseAdmin
+  // Query dataset_rows — optionally filtered by column ILIKE
+  let query = supabaseAdmin
     .from('dataset_rows')
     .select('row_index, data')
     .eq('dataset_id', datasetId)
-    .ilike(`data->>` + column, pattern)
     .order('row_index', { ascending: true })
     .limit(limit);
+
+  if (column && searchValue) {
+    query = query.ilike(`data->>` + column, `%${searchValue}%`);
+  }
+
+  const { data: rows, error } = await query;
 
   if (error || !rows) {
     return NextResponse.json({ results: [] }, { headers: NO_CACHE });
@@ -66,7 +70,7 @@ export async function GET(req: NextRequest) {
 
     const display = String(
       props.name ?? props.nombre ?? props.title ??
-      props.display_name ?? data[column] ?? Object.values(props)[0] ?? nodeId,
+      props.display_name ?? (column ? data[column] : undefined) ?? Object.values(props)[0] ?? nodeId,
     );
 
     return {
