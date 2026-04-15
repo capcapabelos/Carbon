@@ -213,11 +213,32 @@ body[data-theme='dark'] {
 // COMPONENT
 // ============================================================================
 
+// When the navbar is rendered on the marketing domain (node-web.com),
+// Clerk's frontend API isn't reachable because that domain isn't the
+// registered Application domain of the instance. Calling useUser() there
+// would hang on `isLoaded=false` forever and the skeleton would never
+// resolve. We detect the landing host client-side and, when we're on it,
+// point Log In / Get Started straight at the app origin without ever
+// consulting Clerk. On the app domain the old signed-in UX (Dashboard +
+// Log Out) keeps working unchanged.
+const APP_ORIGIN = 'https://www.nodeworkspace.com';
+
+function isLandingHost(hostname: string): boolean {
+  return hostname === 'node-web.com' || hostname === 'www.node-web.com';
+}
+
 export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
   const router = useRouter()
   const { user, isLoaded } = useUser()
   const [menuOpen, setMenuOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
+  const [isLanding, setIsLanding] = useState(false)
+
+  useEffect(() => {
+    // Only runs client-side; the server render assumes app-domain behaviour
+    // (safe, because the skeleton that shows on server is the same for both).
+    setIsLanding(isLandingHost(window.location.hostname));
+  }, [])
 
   useEffect(() => {
     const h = () => setScrolled(window.scrollY > 20)
@@ -299,7 +320,44 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
 
           {/* Desktop Nav */}
           <nav className="nb-nav" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            {isLoaded && user ? (
+            {isLanding ? (
+              // ── Marketing domain — bypass Clerk (it can't reach us here). ──
+              // Both buttons navigate absolutely to the app origin.
+              <>
+                <a
+                  className="nb-nav-item"
+                  href={`${APP_ORIGIN}/sign-in`}
+                  style={{
+                    position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    height: 44, padding: '0 16px', background: 'transparent',
+                    borderRadius: 'var(--nb-radius)', color: 'var(--nb-text2)',
+                    fontFamily: 'inherit', fontSize: '0.95rem', fontWeight: 500,
+                    letterSpacing: '0.01em', textDecoration: 'none',
+                  }}
+                >
+                  Log In
+                </a>
+                <a
+                  className="nb-cta"
+                  href={`${APP_ORIGIN}/sign-up`}
+                  style={{
+                    position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    gap: 8, height: 48, padding: '0 24px',
+                    background: 'var(--nb-cta-bg)', textDecoration: 'none',
+                    borderRadius: 'var(--nb-radius)', color: '#fff',
+                    fontFamily: 'inherit', fontSize: '0.9rem', fontWeight: 600,
+                    letterSpacing: '0.02em', overflow: 'hidden',
+                  }}
+                >
+                  <span style={{ position: 'relative', zIndex: 1 }}>Get Started</span>
+                  <svg className="nb-cta-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+                    style={{ width: 16, height: 16 }}>
+                    <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5"
+                      strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </a>
+              </>
+            ) : isLoaded && user ? (
               <>
                 <button
                   className="nb-nav-item"
@@ -427,7 +485,47 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
         }}
       >
         <div style={{ display: 'flex', flexDirection: 'column', padding: 6 }}>
-          {isLoaded && user ? (
+          {isLanding ? (
+            // ── Marketing domain mobile — absolute links to app origin. ──
+            <>
+              <a
+                className="nb-mob-item"
+                href={`${APP_ORIGIN}/sign-in`}
+                onClick={() => setMenuOpen(false)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 14,
+                  width: '100%', padding: '12px 18px', background: 'transparent',
+                  borderRadius: 12, color: 'var(--nb-text)',
+                  fontFamily: 'inherit', fontSize: '1.05rem', fontWeight: 500,
+                  textAlign: 'left', textDecoration: 'none',
+                }}
+              >
+                <svg viewBox="0 0 24 24" fill="none" style={{ width: 22, height: 22, flexShrink: 0, opacity: 0.7 }}>
+                  <path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"
+                    stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                Log In
+              </a>
+              <a
+                className="nb-mob-cta"
+                href={`${APP_ORIGIN}/sign-up`}
+                onClick={() => setMenuOpen(false)}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+                  width: '100%', marginTop: 6, padding: '12px 16px',
+                  background: 'var(--nb-cta-bg)', textDecoration: 'none',
+                  borderRadius: 12, color: '#fff',
+                  fontFamily: 'inherit', fontSize: '1rem', fontWeight: 600,
+                }}
+              >
+                Get Started
+                <svg viewBox="0 0 16 16" fill="none" style={{ width: 16, height: 16 }}>
+                  <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5"
+                    strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </a>
+            </>
+          ) : isLoaded && user ? (
             <>
               <button
                 className="nb-mob-item"
