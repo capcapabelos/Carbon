@@ -7,11 +7,12 @@ const nextConfig: NextConfig = {
     images: {
         remotePatterns: [
             { protocol: "https", hostname: DALL_E_IMAGE_HOST },
-            { protocol: "https", hostname: SUPABASE_HOST }, 
+            { protocol: "https", hostname: SUPABASE_HOST },
             { protocol: "https", hostname: "cdn.shopify.com" },
             { protocol: "https", hostname: "*.clerk.accounts.dev" },
             { protocol: "https", hostname: "*.clerk.com" },
-            { protocol: "https", hostname: "clerk.storely.ai" },
+            { protocol: "https", hostname: "clerk.nodeworkspace.com" },
+            { protocol: "https", hostname: "accounts.nodeworkspace.com" },
             { protocol: "https", hostname: "i.ytimg.com" },
             { protocol: "https", hostname: "yt3.ggpht.com" },
             { protocol: "https", hostname: "i.vimeocdn.com" },
@@ -38,13 +39,26 @@ const nextConfig: NextConfig = {
     },
 
     async headers() {
+        // Clerk custom-domain hosts for this instance. The Frontend API lives
+        // at `clerk.nodeworkspace.com` (loads clerk-js bundle + handles auth
+        // XHRs), the hosted Account Portal at `accounts.nodeworkspace.com`.
+        // `*.clerk.accounts.dev` covers the dev instance (preview deploys),
+        // `*.clerk.services` covers Clerk's backend infra (email assets, etc).
+        const CLERK_HOSTS = [
+            "https://clerk.nodeworkspace.com",
+            "https://accounts.nodeworkspace.com",
+            "https://*.clerk.accounts.dev",
+            "https://*.clerk.com",
+            "https://*.clerk.services",
+        ].join(" ");
+
         const csp = [
             "default-src 'self';",
-            "script-src 'self' 'unsafe-inline' https://apis.google.com https://www.googleapis.com https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://cdn.jsdelivr.net " + (process.env.NODE_ENV === "development" ? "'unsafe-eval'" : "") + ";",
-            `connect-src 'self' https://${SUPABASE_HOST} https://www.googleapis.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://drive.google.com https://accounts.google.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com https://demotiles.maplibre.org https://cdn.jsdelivr.net;`,
-            "frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://docs.google.com https://*.googleusercontent.com https://www.youtube.com https://youtube.com;",
+            `script-src 'self' 'unsafe-inline' https://apis.google.com https://www.googleapis.com https://cdn.shopify.com ${CLERK_HOSTS} https://cdn.jsdelivr.net ` + (process.env.NODE_ENV === "development" ? "'unsafe-eval'" : "") + ";",
+            `connect-src 'self' https://${SUPABASE_HOST} https://www.googleapis.com ${CLERK_HOSTS} https://drive.google.com https://accounts.google.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com https://demotiles.maplibre.org https://cdn.jsdelivr.net;`,
+            `frame-src 'self' ${CLERK_HOSTS} https://docs.google.com https://*.googleusercontent.com https://www.youtube.com https://youtube.com;`,
             "frame-ancestors https://admin.shopify.com https://*.myshopify.com;",
-            `img-src 'self' data: blob: https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://${DALL_E_IMAGE_HOST} https://${SUPABASE_HOST} https://i.ytimg.com https://yt3.ggpht.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com;`,
+            `img-src 'self' data: blob: https://cdn.shopify.com ${CLERK_HOSTS} https://${DALL_E_IMAGE_HOST} https://${SUPABASE_HOST} https://i.ytimg.com https://yt3.ggpht.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com;`,
             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net;",
             "font-src 'self' https://cdn.jsdelivr.net;",
             "object-src 'none';",
