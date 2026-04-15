@@ -36,6 +36,7 @@
 
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
+import { extractWorkspaceSlug } from '@/lib/workspace/url';
 
 // ── Routes public to anyone (no Clerk session required) ──────────────
 const isPublicRoute = createRouteMatcher([
@@ -117,6 +118,18 @@ export default clerkMiddleware(async (auth, req) => {
   // Auth gate
   if (!isPublicRoute(req)) {
     await auth.protect();
+  }
+
+  // Inject the workspace slug (if the request is on a per-org subdomain)
+  // so server code can read it from the request headers via
+  // `headers().get('x-workspace-slug')` without re-parsing the host.
+  // RESERVED_SUBDOMAINS (www, clerk, accounts, etc.) return null and the
+  // header is omitted.
+  const slug = extractWorkspaceSlug(host);
+  if (slug) {
+    const res = NextResponse.next();
+    res.headers.set('x-workspace-slug', slug);
+    return res;
   }
 
   return NextResponse.next();

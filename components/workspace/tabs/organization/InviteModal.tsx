@@ -95,12 +95,13 @@ export default function InviteModal({ organization, onClose, onInvited }: Props)
       });
 
       // Success: tell the parent to revalidate the pending-invites list
-      // and show a brief confirmation before closing.
+      // and show a brief confirmation before closing. Slightly longer
+      // delay so the spam-folder hint stays visible long enough to read.
       onInvited();
       setSentTo(trimmed);
       setTimeout(() => {
         onClose();
-      }, 1800);
+      }, 3500);
     } catch (err: any) {
       const msg = err?.errors?.[0]?.message || err?.message || 'Failed to send invitation';
       setError(msg);
@@ -114,7 +115,8 @@ export default function InviteModal({ organization, onClose, onInvited }: Props)
     <div className={styles.modalBackdrop} onClick={onClose}>
       <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
         {sentTo ? (
-          // Brief success state — modal auto-closes after ~1.8s.
+          // Brief success state — modal auto-closes after ~3s. Slightly longer
+          // than before so the spam-folder hint has time to register.
           <div className={styles.modalBody} style={{ padding: '32px 24px', textAlign: 'center' }}>
             <div
               style={{
@@ -129,8 +131,19 @@ export default function InviteModal({ organization, onClose, onInvited }: Props)
             <div style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 4 }}>
               Invitation sent
             </div>
-            <div style={{ fontSize: 12.5, color: 'var(--ws-text-tertiary)' }}>
+            <div style={{ fontSize: 12.5, color: 'var(--ws-text-tertiary)', marginBottom: 12 }}>
               An email with the invite link is on its way to <strong>{sentTo}</strong>.
+            </div>
+            <div
+              style={{
+                fontSize: 11.5, color: 'var(--ws-text-tertiary)', lineHeight: 1.55,
+                padding: '10px 12px', background: 'var(--ws-bg-subtle)',
+                border: '1px solid var(--ws-border)', borderRadius: 4, textAlign: 'left',
+              }}
+            >
+              <strong style={{ color: 'var(--ws-text-secondary)' }}>Doesn't see it?</strong> Ask
+              them to check Spam / Promotions. If still missing, copy the link manually from the
+              <strong> Invitations</strong> tab.
             </div>
           </div>
         ) : (

@@ -776,7 +776,7 @@ function ToolRail({
         <Btn icon={MessageCircleQuestion} label="Ask Ciro" color={C.ciro} onClick={onOpenAskCiro} />
         {isLoaded && isSignedIn && (
           <div style={{ marginTop: 6, padding: expanded ? '4px 12px' : '4px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ borderRadius: '50%', padding: 2, background: 'rgba(255,255,255,0.06)', flexShrink: 0 }}><UserButton afterSignOutUrl="/sign-in" /></div>
+            <div style={{ borderRadius: '50%', padding: 2, background: 'rgba(255,255,255,0.06)', flexShrink: 0 }}><UserButton afterSignOutUrl="https://www.nodeworkspace.com/sign-in" /></div>
             {expanded && <span style={{ fontSize: 11.5, fontWeight: 450, color: 'rgba(255,255,255,0.4)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Account</span>}
           </div>
         )}
@@ -819,6 +819,34 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const { darkMode, toggleDarkMode } = useDarkMode();
   const { user: clerkUser } = useUser();
   const clerkUserId = clerkUser?.id || '';
+
+  // ── Per-workspace subdomain enforcement ──────────────────────────
+  // The active org's slug must live on `<slug>.nodeworkspace.com`. If
+  // the user lands on `www.` (after sign-in) or on the wrong subdomain
+  // (after switching orgs in <UserButton />'s OrganizationSwitcher),
+  // navigate to the correct subdomain. Dev / localhost / preview hosts
+  // collapse to a no-op via getWorkspaceUrl.
+  const { organization: activeOrgFromClerk } = useOrganization();
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const orgSlug = activeOrgFromClerk?.slug;
+    if (!orgSlug) return; // No active org — stay (probably picking one).
+
+    // Lazy-load to avoid pulling the helper into the SSR bundle path that
+    // wouldn't use it anyway.
+    import('@/lib/workspace/url').then(({ extractWorkspaceSlug, getWorkspaceUrl }) => {
+      const currentHostSlug = extractWorkspaceSlug(window.location.hostname);
+      if (currentHostSlug === orgSlug) return; // Already on the right subdomain.
+
+      const target = getWorkspaceUrl(
+        orgSlug,
+        window.location.pathname + window.location.search,
+      );
+      // If target equals current href (dev mode collapse), don't loop.
+      if (target === window.location.href) return;
+      window.location.replace(target);
+    });
+  }, [activeOrgFromClerk?.slug]);
 
   // ── ALWAYS start with HOME_VIEW to match server render ──
   // Session restore happens in useEffect to avoid hydration mismatch
