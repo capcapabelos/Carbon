@@ -15,8 +15,9 @@
 
 'use client';
 
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useOrganization, useOrganizationList, useUser } from '@clerk/nextjs';
+import { Pencil, Check, X, Loader2 } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import styles from './organization.module.css';
 import MembersSection from './MembersSection';
@@ -100,7 +101,11 @@ export default function OrganizationTab({ deepState }: { deepState?: Organizatio
       </div>
 
       {/* ── Hero ── */}
-      <OrgHero organization={organization} memberCount={organization.membersCount ?? 0} />
+      <OrgHero
+        organization={organization}
+        memberCount={organization.membersCount ?? 0}
+        canEdit={isAdmin}
+      />
 
       {/* ── Section body ── */}
       <div className={styles.body}>
@@ -116,11 +121,83 @@ export default function OrganizationTab({ deepState }: { deepState?: Organizatio
 // ORG HERO (active org card)
 // ============================================================================
 
-function OrgHero({ organization, memberCount }: { organization: any; memberCount: number }) {
+function OrgHero({
+  organization,
+  memberCount,
+  canEdit,
+}: {
+  organization: any;
+  memberCount: number;
+  canEdit: boolean;
+}) {
   const initials = useMemo(() => {
     const name: string = organization?.name ?? '';
     return name.split(' ').map((w: string) => w[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || 'W';
   }, [organization?.name]);
+
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<string>(organization.name ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  // Keep draft in sync when org changes externally (e.g. switched workspace).
+  useEffect(() => {
+    if (!editing) setDraft(organization.name ?? '');
+  }, [organization.name, editing]);
+
+  // Autofocus input on entering edit mode.
+  useEffect(() => {
+    if (editing) inputRef.current?.focus();
+  }, [editing]);
+
+  const beginEdit = useCallback(() => {
+    if (!canEdit || busy) return;
+    setDraft(organization.name ?? '');
+    setError(null);
+    setEditing(true);
+  }, [canEdit, busy, organization.name]);
+
+  const cancelEdit = useCallback(() => {
+    if (busy) return;
+    setEditing(false);
+    setError(null);
+    setDraft(organization.name ?? '');
+  }, [busy, organization.name]);
+
+  const commit = useCallback(async () => {
+    const next = draft.trim();
+    if (!next) { setError('Name is required'); return; }
+    if (next === organization.name) { setEditing(false); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/organization', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: next }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(body?.message || body?.error || `Rename failed (${res.status})`);
+      }
+      // Clerk's local cache of the organization is stale — pull the fresh
+      // name + slug so the UI reflects reality without a full page reload.
+      if (typeof organization.reload === 'function') {
+        await organization.reload();
+      }
+      setEditing(false);
+    } catch (e: any) {
+      setError(e?.message || 'Rename failed');
+    } finally {
+      setBusy(false);
+    }
+  }, [draft, organization]);
+
+  const onKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') { e.preventDefault(); commit(); }
+    else if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
+  }, [commit, cancelEdit]);
 
   return (
     <div className={styles.hero}>
@@ -130,7 +207,84 @@ function OrgHero({ organization, memberCount }: { organization: any; memberCount
         <div className={styles.heroLogo}>{initials}</div>
       )}
       <div className={styles.heroInfo}>
-        <div className={styles.heroTitle}>{organization.name}</div>
+        {editing ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 28 }}>
+            <input
+              ref={inputRef}
+              type="text"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={onKeyDown}
+              disabled={busy}
+              maxLength={80}
+              style={{
+                fontSize: 18,
+                fontWeight: 600,
+                color: 'var(--ws-text)',
+                background: 'var(--ws-bg)',
+                border: '1px solid var(--ws-border-strong)',
+                borderRadius: 4,
+                padding: '4px 8px',
+                outline: 'none',
+                minWidth: 220,
+                fontFamily: 'inherit',
+              }}
+            />
+            <button
+              onClick={commit}
+              disabled={busy || !draft.trim()}
+              aria-label="Save name"
+              title="Save"
+              style={iconBtnStyle(busy)}
+            >
+              {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+            </button>
+            <button
+              onClick={cancelEdit}
+              disabled={busy}
+              aria-label="Cancel"
+              title="Cancel"
+              style={iconBtnStyle(busy)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className={styles.heroTitle}>{organization.name}</div>
+            {canEdit && (
+              <button
+                onClick={beginEdit}
+                aria-label="Rename organization"
+                title="Rename organization"
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  padding: 4,
+                  borderRadius: 4,
+                  color: 'var(--ws-text-tertiary)',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  transition: 'color .15s, background .15s',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.color = 'var(--ws-text)';
+                  e.currentTarget.style.background = 'var(--ws-bg-subtle)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.color = 'var(--ws-text-tertiary)';
+                  e.currentTarget.style.background = 'transparent';
+                }}
+              >
+                <Pencil size={13} />
+              </button>
+            )}
+          </div>
+        )}
+        {error && (
+          <div style={{ fontSize: 11.5, color: '#e5484d', marginTop: 2 }}>{error}</div>
+        )}
         <div className={styles.heroMeta}>
           <span className={styles.heroMetaItem}>
             <Ico name="people" size={13} color="currentColor" />
@@ -146,6 +300,22 @@ function OrgHero({ organization, memberCount }: { organization: any; memberCount
       </div>
     </div>
   );
+}
+
+function iconBtnStyle(busy: boolean): React.CSSProperties {
+  return {
+    width: 26,
+    height: 26,
+    borderRadius: 4,
+    border: '1px solid var(--ws-border)',
+    background: 'var(--ws-bg)',
+    color: 'var(--ws-text-secondary)',
+    cursor: busy ? 'not-allowed' : 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    opacity: busy ? 0.6 : 1,
+  };
 }
 
 // ============================================================================

@@ -92,11 +92,11 @@ const NEBULA_COLORS = [
 // CONFIG
 // ============================================================================
 
-const STAR_COUNT = 350
-const FILAMENT_COUNT = 120
-const NEBULA_COUNT = 5
+const STAR_COUNT = 180
+const FILAMENT_COUNT = 55
+const NEBULA_COUNT = 4
 const SKY_CEILING = 0.45 // particles only in top 45% of canvas
-const FILAMENT_CONNECTION_DIST = 120
+const FILAMENT_CONNECTION_DIST = 100
 
 // ============================================================================
 // EMBEDDED KEYFRAMES
@@ -164,16 +164,16 @@ export default function NewHero() {
       x: rand(0, width),
       y: rand(0, skyH),
       z: Math.random(),
-      size: rand(0.3, 2.5),
-      baseAlpha: rand(0.15, 0.85),
-      twinkleSpeed: rand(0.5, 3),
+      size: rand(0.25, 1.7),
+      baseAlpha: rand(0.08, 0.5),
+      twinkleSpeed: rand(0.3, 2),
       twinklePhase: rand(0, Math.PI * 2),
       color: pick(STAR_COLORS),
     }))
 
     // --- Generate Filament Nodes ---
     // Cluster-based: nodes orbit around cluster centers
-    const clusterCenters = Array.from({ length: 6 }, () => ({
+    const clusterCenters = Array.from({ length: 4 }, () => ({
       x: rand(width * 0.05, width * 0.95),
       y: rand(skyH * 0.05, skyH * 0.85),
     }))
@@ -190,8 +190,8 @@ export default function NewHero() {
           y: center.y + Math.sin(angle) * dist,
           vx: rand(-0.02, 0.02),
           vy: rand(-0.015, 0.015),
-          size: rand(0.8, 2.2),
-          alpha: rand(0.1, 0.4),
+          size: rand(0.6, 1.6),
+          alpha: rand(0.05, 0.2),
           color: pick(FILAMENT_COLORS),
           life: rand(0, 1000),
           maxLife: rand(800, 2000),
@@ -206,9 +206,9 @@ export default function NewHero() {
       () => ({
         x: rand(width * 0.05, width * 0.85),
         y: rand(skyH * 0.1, skyH * 0.7),
-        radius: rand(60, 180),
+        radius: rand(80, 200),
         color: pick(NEBULA_COLORS),
-        alpha: rand(0.015, 0.045),
+        alpha: rand(0.008, 0.022),
         pulseSpeed: rand(0.3, 0.8),
         pulsePhase: rand(0, Math.PI * 2),
       })
@@ -216,23 +216,23 @@ export default function NewHero() {
 
     // --- Shooting Stars ---
     let shootingStars: ShootingStar[] = []
-    let nextShoot = rand(3000, 7000)
+    let nextShoot = rand(9000, 16000)
     let shootTimer = 0
 
     const spawnShootingStar = () => {
       const startX = rand(width * 0.1, width * 0.9)
       const startY = rand(0, skyH * 0.2)
       const angle = rand(Math.PI * 0.7, Math.PI * 0.85) // diagonal left, never vertical
-      const speed = rand(6, 12)
+      const speed = rand(5, 9)
       shootingStars.push({
         x: startX,
         y: startY,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
-        length: rand(80, 160),
+        length: rand(70, 130),
         alpha: 1,
         life: 0,
-        maxLife: rand(40, 80),
+        maxLife: rand(45, 85),
         trail: [],
       })
     }
@@ -332,7 +332,7 @@ export default function NewHero() {
       }
 
       // ---- FILAMENT CONNECTIONS (galactic web) ----
-      ctx.lineWidth = 0.6
+      ctx.lineWidth = 0.4
       for (let i = 0; i < filaments.length; i++) {
         const a = filaments[i]
         for (let j = i + 1; j < filaments.length; j++) {
@@ -343,9 +343,9 @@ export default function NewHero() {
           if (dist < FILAMENT_CONNECTION_DIST && a.cluster === b.cluster) {
             const lineAlpha =
               (1 - dist / FILAMENT_CONNECTION_DIST) *
-              0.24 *
+              0.18 *
               Math.min(a.alpha, b.alpha) *
-              3
+              2.2
             ctx.strokeStyle = `rgba(${a.color.r},${a.color.g},${a.color.b},${lineAlpha})`
             ctx.beginPath()
             ctx.moveTo(a.x, a.y)
@@ -372,8 +372,8 @@ export default function NewHero() {
         if (f.y > skyH + 20) f.y = -20
 
         // Pulsing alpha
-        const pulse = Math.sin(time * 0.03 + f.life * 0.01) * 0.5 + 0.5
-        const alpha = f.alpha * (0.5 + pulse * 0.5)
+        const pulse = Math.sin(time * 0.025 + f.life * 0.01) * 0.5 + 0.5
+        const alpha = f.alpha * (0.55 + pulse * 0.45)
 
         // Glow
         const grad = ctx.createRadialGradient(
@@ -382,15 +382,15 @@ export default function NewHero() {
           0,
           f.x,
           f.y,
-          f.size * 4
+          f.size * 3
         )
         grad.addColorStop(
           0,
-          `rgba(${f.color.r},${f.color.g},${f.color.b},${alpha})`
+          `rgba(${f.color.r},${f.color.g},${f.color.b},${alpha * 0.75})`
         )
         grad.addColorStop(
           0.4,
-          `rgba(${f.color.r},${f.color.g},${f.color.b},${alpha * 0.3})`
+          `rgba(${f.color.r},${f.color.g},${f.color.b},${alpha * 0.2})`
         )
         grad.addColorStop(
           1,
@@ -398,21 +398,21 @@ export default function NewHero() {
         )
         ctx.fillStyle = grad
         ctx.beginPath()
-        ctx.arc(f.x, f.y, f.size * 4, 0, Math.PI * 2)
+        ctx.arc(f.x, f.y, f.size * 3, 0, Math.PI * 2)
         ctx.fill()
 
         // Core
-        ctx.fillStyle = `rgba(${Math.min(255, f.color.r + 80)},${Math.min(255, f.color.g + 80)},${Math.min(255, f.color.b + 80)},${alpha * 0.8})`
+        ctx.fillStyle = `rgba(${Math.min(255, f.color.r + 60)},${Math.min(255, f.color.g + 60)},${Math.min(255, f.color.b + 60)},${alpha * 0.65})`
         ctx.beginPath()
-        ctx.arc(f.x, f.y, f.size * 0.6, 0, Math.PI * 2)
+        ctx.arc(f.x, f.y, f.size * 0.5, 0, Math.PI * 2)
         ctx.fill()
       }
 
       // ---- STARS (multi-layer depth) ----
       for (const s of stars) {
         const twinkle =
-          Math.sin(time * 0.04 * s.twinkleSpeed + s.twinklePhase) * 0.5 + 0.5
-        const alpha = s.baseAlpha * (0.4 + twinkle * 0.6)
+          Math.sin(time * 0.03 * s.twinkleSpeed + s.twinklePhase) * 0.5 + 0.5
+        const alpha = s.baseAlpha * (0.45 + twinkle * 0.55)
         const depthScale = 0.3 + s.z * 0.7
 
         const drawX = s.x
@@ -420,18 +420,18 @@ export default function NewHero() {
         const drawSize = s.size * depthScale
 
         // Glow for larger/brighter stars
-        if (drawSize > 1.2 && alpha > 0.4) {
+        if (drawSize > 1.1 && alpha > 0.3) {
           const glowGrad = ctx.createRadialGradient(
             drawX,
             drawY,
             0,
             drawX,
             drawY,
-            drawSize * 5
+            drawSize * 3.8
           )
           glowGrad.addColorStop(
             0,
-            `rgba(${s.color.r},${s.color.g},${s.color.b},${alpha * 0.25})`
+            `rgba(${s.color.r},${s.color.g},${s.color.b},${alpha * 0.14})`
           )
           glowGrad.addColorStop(
             1,
@@ -439,7 +439,7 @@ export default function NewHero() {
           )
           ctx.fillStyle = glowGrad
           ctx.beginPath()
-          ctx.arc(drawX, drawY, drawSize * 5, 0, Math.PI * 2)
+          ctx.arc(drawX, drawY, drawSize * 3.8, 0, Math.PI * 2)
           ctx.fill()
         }
 
@@ -449,11 +449,11 @@ export default function NewHero() {
         ctx.arc(drawX, drawY, drawSize, 0, Math.PI * 2)
         ctx.fill()
 
-        // Cross-spike for brightest stars
-        if (drawSize > 1.8 && alpha > 0.6) {
-          ctx.strokeStyle = `rgba(${s.color.r},${s.color.g},${s.color.b},${alpha * 0.2})`
-          ctx.lineWidth = 0.5
-          const spikeLen = drawSize * 4
+        // Cross-spike for brightest stars (rare, delicate)
+        if (drawSize > 1.4 && alpha > 0.55) {
+          ctx.strokeStyle = `rgba(${s.color.r},${s.color.g},${s.color.b},${alpha * 0.1})`
+          ctx.lineWidth = 0.4
+          const spikeLen = drawSize * 3
           ctx.beginPath()
           ctx.moveTo(drawX - spikeLen, drawY)
           ctx.lineTo(drawX + spikeLen, drawY)
@@ -470,7 +470,7 @@ export default function NewHero() {
       if (shootTimer > nextShoot / 16.67) {
         spawnShootingStar()
         shootTimer = 0
-        nextShoot = rand(4000, 9000)
+        nextShoot = rand(10000, 18000)
       }
 
       for (let i = shootingStars.length - 1; i >= 0; i--) {
@@ -481,16 +481,17 @@ export default function NewHero() {
 
         // Trail
         ss.trail.unshift({ x: ss.x, y: ss.y, alpha: 1 })
-        if (ss.trail.length > 25) ss.trail.pop()
+        if (ss.trail.length > 20) ss.trail.pop()
 
         const progress = ss.life / ss.maxLife
-        ss.alpha = progress < 0.1 ? progress / 0.1 : 1 - (progress - 0.1) / 0.9
+        ss.alpha =
+          (progress < 0.1 ? progress / 0.1 : 1 - (progress - 0.1) / 0.9) * 0.75
 
         // Draw trail
         for (let t = 0; t < ss.trail.length; t++) {
           const tp = ss.trail[t]
-          const trailAlpha = ss.alpha * (1 - t / ss.trail.length) * 0.6
-          const trailSize = lerp(1.5, 0.2, t / ss.trail.length)
+          const trailAlpha = ss.alpha * (1 - t / ss.trail.length) * 0.45
+          const trailSize = lerp(1.1, 0.15, t / ss.trail.length)
           ctx.fillStyle = `rgba(255,255,255,${trailAlpha})`
           ctx.beginPath()
           ctx.arc(tp.x, tp.y, trailSize, 0, Math.PI * 2)
@@ -504,14 +505,14 @@ export default function NewHero() {
           0,
           ss.x,
           ss.y,
-          6
+          4.5
         )
-        headGrad.addColorStop(0, `rgba(255,255,255,${ss.alpha})`)
-        headGrad.addColorStop(0.3, `rgba(200,230,255,${ss.alpha * 0.5})`)
+        headGrad.addColorStop(0, `rgba(255,255,255,${ss.alpha * 0.9})`)
+        headGrad.addColorStop(0.3, `rgba(200,230,255,${ss.alpha * 0.35})`)
         headGrad.addColorStop(1, `rgba(150,200,255,0)`)
         ctx.fillStyle = headGrad
         ctx.beginPath()
-        ctx.arc(ss.x, ss.y, 6, 0, Math.PI * 2)
+        ctx.arc(ss.x, ss.y, 4.5, 0, Math.PI * 2)
         ctx.fill()
 
         if (ss.life > ss.maxLife) {
