@@ -68,7 +68,7 @@ function LinkCanvasPickerModal({ userId, objectName, onClose, onSelect, onCreate
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch(`/api/node/graphs?userId=${userId}`);
+        const res = await fetch(`/api/node/graphs`);
         if (res.ok) {
           const data = await res.json();
           setGraphs((data.graphs || []).map((g: any) => ({
@@ -185,9 +185,9 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
   const loadObject = useCallback(async () => {
     setLoading(true);
     try {
-      const objRes = await fetch(`/api/model/objects?objectTypeId=${objectTypeId}&userId=${userId}&objectId=${objectId}`);
+      const objRes = await fetch(`/api/model/objects?objectTypeId=${objectTypeId}&objectId=${objectId}`);
       if (objRes.ok) { const data = await objRes.json(); if (data.object) { const props = data.object.properties || {}; const nk = Object.keys(props).find(k => k.toLowerCase() === 'name' || k.toLowerCase() === 'title'); if (nk && (!props[nk] || props[nk] === '')) props[nk] = data.object.name; setRawProperties(props); } }
-      const propsRes = await fetch(`/api/model?objectTypeId=${objectTypeId}&userId=${userId}&include=properties`);
+      const propsRes = await fetch(`/api/model?objectTypeId=${objectTypeId}&include=properties`);
       if (propsRes.ok) { const data = await propsRes.json(); setTypeProperties(data.properties || []); }
     } catch (err) { console.error('[ObjectView] Load error:', err); }
     finally { setLoading(false); }
@@ -196,7 +196,7 @@ export default function ObjectView({ objectId, objectName, objectTypeName, objec
   const loadLinks = useCallback(async () => {
     setLinksLoading(true);
     try {
-      const res = await fetch(`/api/model/objects/links?objectId=${objectId}&userId=${userId}`);
+      const res = await fetch(`/api/model/objects/links?objectId=${objectId}`);
       if (!res.ok) return; const data = await res.json();
       setLinks((data.links || []).map((l: any) => ({ id: l.id, direction: l.direction === 'outgoing' ? 'out' as const : 'in' as const, linkTypeName: l.linkTypeName || '—', linkTypeId: l.linkTypeId || '', relatedName: l.otherObjectName || '—', relatedId: l.otherObjectId || '', relatedTypeName: l.otherTypeName || '—', relatedTypeId: l.otherTypeId || '', relatedTypeColor: l.otherTypeColor || '#2d72d2', relatedProperties: l.otherProperties || {} })));
     } catch (err) { console.error('[ObjectView] Links error:', err); }

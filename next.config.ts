@@ -22,7 +22,7 @@ const nextConfig: NextConfig = {
         "https://plaintive-nonsubliminally-keli.ngrok-free.dev",
     ],
 
-    serverExternalPackages: ["pdf-parse", "mammoth", "mermaid"],
+    serverExternalPackages: ["pdf-parse", "mammoth", "mermaid", "kuzu"],
 
     webpack: (config) => {
         config.module.rules.push({

@@ -1119,7 +1119,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         const res = await fetch('/api/node/graphs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, name: graphName, graph_data: graphDataPayload }),
+          body: JSON.stringify({ name: graphName, graph_data: graphDataPayload }),
         });
         if (res.ok) {
           const data = await res.json();
@@ -1135,7 +1135,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         const res = await fetch('/api/node/graphs', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, id: gid, updates: { name: graphName, graph_data: graphDataPayload } }),
+          body: JSON.stringify({ id: gid, updates: { name: graphName, graph_data: graphDataPayload } }),
         });
         if (res.ok) {
           onSave({ ...graph, id: gid, name: graphName, graph_data: graphDataPayload });
@@ -1299,7 +1299,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     const discoveredEdges: GraphEdge[] = []; const discoveredNodes: GraphNode[] = []; const edgeSet = new Set<string>();
     const missingLinkedObjects = new Map<string, { objectId: string; objectName: string; typeName: string; typeId: string; typeColor: string; typeIcon: string; properties: Record<string, any> }>();
     try {
-      const linkPromises = objectIds.map(objId => fetch(`/api/model/objects/links?objectId=${objId}&userId=${userId}`).then(r => r.ok ? r.json() : { links: [], pendingLinks: [] }).catch(() => ({ links: [], pendingLinks: [] })));
+      const linkPromises = objectIds.map(objId => fetch(`/api/model/objects/links?objectId=${objId}`).then(r => r.ok ? r.json() : { links: [], pendingLinks: [] }).catch(() => ({ links: [], pendingLinks: [] })));
       const results = await Promise.all(linkPromises);
       for (let ri = 0; ri < results.length; ri++) {
         const thisObjectId = objectIds[ri]; const thisNode = nodeByObjectId.get(thisObjectId); if (!thisNode) continue;
@@ -1425,7 +1425,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
 
   const fetchRelationCache = useCallback(async () => {
     if (relationCacheRef.current) return relationCacheRef.current;
-    const r = await fetch(`/api/data-lineage?scope=relation_index&userId=${encodeURIComponent(userId)}`);
+    const r = await fetch(`/api/data-lineage?scope=relation_index)}`);
     const j = r.ok ? await r.json() : { datasetCredentials: [], datasetObjectTypes: [] };
     return buildRelationCache(j);
   }, [userId, buildRelationCache]);
@@ -1682,25 +1682,25 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         for (const c of needDetails) { if (!byType.has(c.type)) byType.set(c.type, []); byType.get(c.type)!.push(c.id); }
         const fetches: Promise<void>[] = [];
         if (byType.has('dataset')) {
-          fetches.push(fetch(`/api/datasets?userId=${encodeURIComponent(userId)}&limit=500`).then(r => r.ok ? r.json() : { datasets: [] }).then(j => {
+          fetches.push(fetch(`/api/datasets)}&limit=500`).then(r => r.ok ? r.json() : { datasets: [] }).then(j => {
             const ids = new Set(byType.get('dataset'));
             for (const ds of (j.datasets || [])) { if (ids?.has(ds.id)) detailMap.set(ds.id, { name: ds.display_name || ds.name, metadata: { service: ds.service, rowCount: ds.row_count, columnCount: ds.column_count, credential_id: ds.credential_id, status: ds.status, _sourceItemId: ds.id } }); }
           }).catch(() => {}));
         }
         if (byType.has('credential')) {
-          fetches.push(fetch('/api/credentials', { headers: { 'X-User-Id': userId } }).then(r => r.ok ? r.json() : { data: [] }).then(j => {
+          fetches.push(fetch('/api/credentials', { }).then(r => r.ok ? r.json() : { data: [] }).then(j => {
             const ids = new Set(byType.get('credential'));
             for (const c of (j.data || [])) { if (ids?.has(c.id)) detailMap.set(c.id, { name: c.service_type, metadata: { service_type: c.service_type, _sourceItemId: c.id } }); }
           }).catch(() => {}));
         }
         if (byType.has('object_type')) {
-          fetches.push(fetch(`/api/model?userId=${encodeURIComponent(userId)}`).then(r => r.ok ? r.json() : { objectTypes: [] }).then(j => {
+          fetches.push(fetch(`/api/model)}`).then(r => r.ok ? r.json() : { objectTypes: [] }).then(j => {
             const ids = new Set(byType.get('object_type'));
             for (const ot of (j.objectTypes || [])) { if (ids?.has(ot.id)) detailMap.set(ot.id, { name: ot.name, metadata: { objectTypeId: ot.id, color: ot.color, icon: ot.icon, _sourceItemId: ot.id } }); }
           }).catch(() => {}));
         }
         if (byType.has('link_type')) {
-          fetches.push(fetch(`/api/model?userId=${encodeURIComponent(userId)}&scope=all_link_types`).then(r => r.ok ? r.json() : { linkTypes: [] }).then(j => {
+          fetches.push(fetch(`/api/model)}&scope=all_link_types`).then(r => r.ok ? r.json() : { linkTypes: [] }).then(j => {
             const ids = new Set(byType.get('link_type'));
             for (const lt of (j.linkTypes || [])) { if (ids?.has(lt.id)) detailMap.set(lt.id, { name: lt.display_name || lt.name, metadata: { _sourceItemId: lt.id } }); }
           }).catch(() => {}));

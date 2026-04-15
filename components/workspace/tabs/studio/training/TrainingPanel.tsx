@@ -180,7 +180,7 @@ export default function TrainingPanel({ userId, trainingRunId, metadata, onStatu
     const poll = async () => {
       try {
         const res = await fetch(
-          `/api/studio/train?userId=${userId}&trainingRunId=${trainingRunId}`
+          `/api/studio/train?trainingRunId=${trainingRunId}`
         );
         if (!res.ok) return;
         const data = await res.json();
@@ -291,7 +291,7 @@ export default function TrainingPanel({ userId, trainingRunId, metadata, onStatu
     setIsCancelling(true);
     try {
       const res = await fetch(
-        `/api/studio/train?userId=${userId}&trainingRunId=${trainingRunId}&apiKey=${encodeURIComponent(apiKey || '')}`,
+        `/api/studio/train?trainingRunId=${trainingRunId}&apiKey=${encodeURIComponent(apiKey || '')}`,
         { method: 'DELETE' },
       );
       if (res.ok) {

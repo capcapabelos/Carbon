@@ -1,9 +1,14 @@
 /**
  * Canvas Workflow Execution Worker
- * v1.0 — Processes scheduled canvas workflow executions via BullMQ.
+ * v2.0 — workspace paradigm. Service-role reads now filter by `workspace_id`
+ * (RLS bypass demands explicit tenancy). Column rename: canvas_workflows.user_id
+ * is now `created_by` (kept for audit only — workspace_id is the tenancy key).
  *
  * Reads workflow graph from `canvas_workflows`, executes nodes server-side
  * using the executor registry, and emits realtime events for live animations.
+ *
+ * Note on userId: still threaded through executors and Redis SSE channels
+ * (`rt:${userId}`). Workspace-aware credential selection is a follow-up.
  */
 
 import { Worker, Job } from 'bullmq';
@@ -97,6 +102,7 @@ async function executeNode(
   node: SerializedNode,
   inputData: any[],
   userId: string,
+  workspaceId: string,
 ): Promise<{ success: boolean; data?: any[]; error?: string; executionTime: number }> {
   const startTime = Date.now();
   const nodeName = node.data?.nodeName || node.data?.label || node.id;
@@ -145,7 +151,11 @@ async function executeNode(
 
   const executor = getExecutor(normalizedType)!;
 
-  // Resolve credentials
+  // Resolve credentials.
+  // NOTE: credential lookup is still per-user — workspace-aware credential
+  // selection is a planned follow-up. workspaceId is accepted here for future
+  // use and to keep the call signature consistent across the pipeline.
+  void workspaceId;
   const credMapping = resolveCredentialMapping(normalizedType);
   let credentials = await getUserCredentials(userId, credMapping.serviceType, credMapping.credentialType);
 
@@ -204,20 +214,30 @@ async function executeNode(
 // ============================================================================
 
 async function processCanvasExecution(job: Job<CanvasExecutionJobData>): Promise<void> {
-  const { workflowId, userId } = job.data;
+  const { workflowId, userId, workspaceId } = job.data;
   const executionId = `exec_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-  workerLogger.info({ workflowId, executionId }, `${LOG_PREFIX} Starting execution`);
+  workerLogger.info({ workflowId, executionId, workspaceId }, `${LOG_PREFIX} Starting execution`);
 
-  // 1. Load workflow
+  if (!workspaceId) {
+    workerLogger.error(
+      { workflowId, jobId: job.id },
+      `${LOG_PREFIX} Job missing workspaceId — refusing to run (tenancy guard)`,
+    );
+    return;
+  }
+
+  // 1. Load workflow — service-role bypasses RLS, so we filter by workspace_id
+  // explicitly to enforce tenancy.
   const { data: workflow, error: fetchError } = await supabaseAdmin
     .from('canvas_workflows')
     .select('*')
     .eq('id', workflowId)
+    .eq('workspace_id', workspaceId)
     .single();
 
   if (fetchError || !workflow) {
-    workerLogger.error({ workflowId, fetchError }, `${LOG_PREFIX} Workflow not found`);
+    workerLogger.error({ workflowId, workspaceId, fetchError }, `${LOG_PREFIX} Workflow not found`);
     await emitRealtimeEvent(userId, 'workflow:execution-error', {
       workflowId, executionId, error: 'Workflow not found',
     });
@@ -291,7 +311,7 @@ async function processCanvasExecution(job: Job<CanvasExecutionJobData>): Promise
     await new Promise((r) => setTimeout(r, 300));
 
     // Execute
-    const result = await executeNode(node, lastOutputData, userId);
+    const result = await executeNode(node, lastOutputData, userId, workspaceId);
 
     if (result.success && result.data) {
       successCount++;
@@ -354,7 +374,7 @@ async function processCanvasExecution(job: Job<CanvasExecutionJobData>): Promise
     });
   }
 
-  // 6. Update workflow meta
+  // 6. Update workflow meta — scoped by workspace_id under service role.
   const meta = workflow.meta || {};
   await supabaseAdmin
     .from('canvas_workflows')
@@ -371,7 +391,8 @@ async function processCanvasExecution(job: Job<CanvasExecutionJobData>): Promise
         },
       },
     })
-    .eq('id', workflowId);
+    .eq('id', workflowId)
+    .eq('workspace_id', workspaceId);
 
   workerLogger.info(
     { workflowId, executionId, success: !hasError, totalTime, successCount },

@@ -63,7 +63,7 @@ export default function MapPrimaryKeyModal({
     (async () => {
       setLoading(true);
       try {
-        const res = await fetch(`/api/model/schema?datasetId=${datasetId}&userId=${userId}`);
+        const res = await fetch(`/api/model/schema?datasetId=${datasetId}`);
         if (!res.ok) return;
         const data = await res.json();
         setColumns(data.columns || []);

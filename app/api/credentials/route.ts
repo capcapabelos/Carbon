@@ -3,12 +3,8 @@
 // API para gestionar credenciales de usuario (CRUD)
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+import { supabaseRLS as supabase } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ============================================================================
 // GET: Obtener credenciales del usuario
@@ -16,14 +12,9 @@ const supabase = createClient(
 
 export async function GET(req: NextRequest) {
   try {
-    const userId = req.headers.get('X-User-Id');
-    
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'User ID required' },
-        { status: 401 }
-      );
-    }
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
     const { searchParams } = new URL(req.url);
     const serviceType = searchParams.get('serviceType');
@@ -38,7 +29,7 @@ export async function GET(req: NextRequest) {
     let query = supabase
       .from('user_credentials')
       .select(selectFields)
-      .eq('user_id', userId);
+      ;
 
     if (serviceType) {
       query = query.eq('service_type', serviceType);
@@ -79,14 +70,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = req.headers.get('X-User-Id');
-    
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'User ID required' },
-        { status: 401 }
-      );
-    }
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
     const body = await req.json();
     const { serviceType, credentialType, credentials } = body;
@@ -109,13 +95,14 @@ export async function POST(req: NextRequest) {
     const { data, error } = await supabase
       .from('user_credentials')
       .upsert({
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         service_type: serviceType,
         credential_type: credentialType,
         encrypted_data: credentials,
         updated_at: new Date().toISOString(),
       }, {
-        onConflict: 'user_id,service_type,credential_type',
+        onConflict: 'created_by,service_type,credential_type',
       })
       .select('id, service_type, credential_type, created_at, updated_at')
       .single();
@@ -148,14 +135,9 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const userId = req.headers.get('X-User-Id');
-    
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'User ID required' },
-        { status: 401 }
-      );
-    }
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
     const { searchParams } = new URL(req.url);
     const serviceType = searchParams.get('serviceType');
@@ -171,7 +153,7 @@ export async function DELETE(req: NextRequest) {
     let query = supabase
       .from('user_credentials')
       .delete()
-      .eq('user_id', userId)
+      
       .eq('service_type', serviceType);
 
     // If credentialType is provided, filter by it; otherwise delete ALL for this service

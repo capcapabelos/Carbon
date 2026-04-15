@@ -201,8 +201,8 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
     setError(null);
     try {
       const [otRes, objRes] = await Promise.all([
-        fetch(`/api/model?objectTypeId=${objectTypeId}&userId=${userId}`),
-        fetch(`/api/model/objects?objectTypeId=${objectTypeId}&userId=${userId}&limit=1`),
+        fetch(`/api/model?objectTypeId=${objectTypeId}`),
+        fetch(`/api/model/objects?objectTypeId=${objectTypeId}&limit=1`),
       ]);
       if (!otRes.ok) throw new Error('Failed to load object type');
       const otData = await otRes.json();
@@ -247,7 +247,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
 
   const refreshObjectCount = useCallback(async () => {
     try {
-      const res = await fetch(`/api/model/objects?objectTypeId=${objectTypeId}&userId=${userId}&limit=1`);
+      const res = await fetch(`/api/model/objects?objectTypeId=${objectTypeId}&limit=1`);
       if (res.ok) {
         const data = await res.json();
         setObjectCount(data.total || 0);

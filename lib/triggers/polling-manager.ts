@@ -2,11 +2,14 @@
 // ============================================================================
 // Polling Manager — schedules and manages recurring poll jobs for triggers
 // Uses BullMQ repeatable jobs, same pattern as schedule-manager
+//
+// v2.0 — workspace paradigm. Job payloads carry `workspaceId`, and repeat
+// keys are namespaced per-workspace so workflows in different tenants
+// sharing the same id cannot collide.
 // ============================================================================
 
 import { Queue } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
-import type { ActivatedTriggerMeta } from './types';
 
 // ============================================================================
 // QUEUE
@@ -37,11 +40,18 @@ function getPollingQueue(): Queue {
 
 export interface PollingJobData {
   workflowId: string;
+  /** Audit + per-user credential lookup. */
   userId: string;
+  /** Tenancy filter for service-role queries on canvas_workflows. */
+  workspaceId: string;
   triggerNodeId: string;
   serviceType: string;
   adapterName: string;
   nodeParams: Record<string, any>;
+}
+
+function pollingJobName(workspaceId: string, workflowId: string): string {
+  return `poll_${workspaceId}_${workflowId}`;
 }
 
 /**
@@ -51,6 +61,7 @@ export interface PollingJobData {
 export async function activatePolling(
   workflowId: string,
   userId: string,
+  workspaceId: string,
   triggerNode: any,
   serviceType: string,
   adapterName: string,
@@ -62,18 +73,20 @@ export async function activatePolling(
   const jobData: PollingJobData = {
     workflowId,
     userId,
+    workspaceId,
     triggerNodeId: triggerNode.id,
     serviceType,
     adapterName,
     nodeParams,
   };
 
-  const jobId = `poll_${workflowId}`;
+  const jobId = pollingJobName(workspaceId, workflowId);
+  const legacyJobId = `poll_${workflowId}`; // pre-v2 naming
 
-  // Remove any existing repeatable for this workflow
+  // Remove any existing repeatable for this workflow (current + legacy keys)
   const existing = await queue.getRepeatableJobs();
   for (const job of existing) {
-    if (job.id === jobId) {
+    if (job.id === jobId || job.id === legacyJobId) {
       await queue.removeRepeatableByKey(job.key);
     }
   }
@@ -91,13 +104,17 @@ export async function activatePolling(
 // DEACTIVATE POLLING
 // ============================================================================
 
-export async function deactivatePolling(workflowId: string): Promise<void> {
+export async function deactivatePolling(
+  workflowId: string,
+  workspaceId?: string,
+): Promise<void> {
   const queue = getPollingQueue();
-  const jobId = `poll_${workflowId}`;
+  const jobId = workspaceId ? pollingJobName(workspaceId, workflowId) : null;
+  const legacyJobId = `poll_${workflowId}`;
 
   const repeatables = await queue.getRepeatableJobs();
   for (const job of repeatables) {
-    if (job.id === jobId) {
+    if ((jobId && job.id === jobId) || job.id === legacyJobId) {
       await queue.removeRepeatableByKey(job.key);
     }
   }

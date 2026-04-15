@@ -1,8 +1,18 @@
-// app/api/dashboards/query/route.ts — v2.0
+// app/api/dashboards/query/route.ts — v3.0 (workspace migration)
 /**
  * Dashboard Widget Query Engine — Hybrid Model
  *
  * POST /api/dashboards/query
+ *
+ * v3.0: Clerk Organizations + RLS
+ *   - Replaces `body.userId` with `requirePermission('view')` driven by
+ *     the Clerk session JWT.
+ *   - Dataset catalog / resolution go through `supabaseRLS` — only
+ *     datasets visible to the caller's workspace are resolvable, so the
+ *     downstream raw SQL execution (which runs through the read-only
+ *     pool) is gated by a workspace-scoped visibility check.
+ *   - `supabaseAdmin` is dropped: this route never does cross-tenant FK
+ *     resolution.
  *
  * Two dataset modes:
  *
@@ -24,7 +34,7 @@
  *   Widget aggregation applied in-memory (no SQL for Neo4j results).
  *
  * Body: {
- *   userId, datasetId?,
+ *   datasetId?,
  *   // For reference datasets:
  *   sourceId?, fieldX?, fieldY?, fieldColor?, aggregation?, filters?, mode?,
  *   // For query datasets:
@@ -35,7 +45,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
 
 // ============================================================================
@@ -66,8 +77,6 @@ interface WidgetFilter {
 }
 
 interface QueryRequest {
-  userId: string;
-
   // ── Reference-based dataset (direct source) ──
   sourceId?: string;
   sourceType?: 'dataset';
@@ -113,12 +122,13 @@ function isNumericType(colType: string): boolean {
 // REFERENCE MODE: resolve sourceId → dataset, build aggregation SQL
 // ============================================================================
 
-async function resolveDataset(userId: string, sourceId: string): Promise<DatasetSchema | null> {
-  const { data, error } = await supabaseAdmin
+async function resolveDataset(sourceId: string): Promise<DatasetSchema | null> {
+  // RLS enforces workspace visibility — if the caller can't see this
+  // dataset, the lookup returns null and the route will 404.
+  const { data, error } = await supabaseRLS
     .from('datasets')
     .select('id, name, display_name, schema')
     .eq('id', sourceId)
-    .eq('user_id', userId)
     .maybeSingle();
 
   if (error || !data) return null;
@@ -240,7 +250,6 @@ function buildReferenceQuery(
  * For SQL query-based datasets: proxy to sql-editor/execute then aggregate in-memory
  */
 async function executeQueryDataset(
-  userId: string,
   query: string,
   language: 'sql' | 'cypher',
   req: QueryRequest,
@@ -250,13 +259,13 @@ async function executeQueryDataset(
     return { rows: [], error: 'Cypher queries are no longer supported. Use SQL instead.' };
   }
 
-  // SQL — resolve and execute directly via Supabase (no internal HTTP)
+  // SQL — resolve and execute directly via Supabase (no internal HTTP).
+  // RLS filters the catalog to datasets visible in the current workspace.
   try {
     // Build catalog
-    const { data: dsData } = await supabaseAdmin
+    const { data: dsData } = await supabaseRLS
       .from('datasets')
       .select('id, name, display_name, schema')
-      .eq('user_id', userId)
       .order('updated_at', { ascending: false })
       .limit(500);
 
@@ -453,19 +462,18 @@ async function executeSql(sql: string, params: any[]): Promise<{ rows: any[]; er
 export async function POST(request: NextRequest) {
   const start = Date.now();
 
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
   try {
     const body: QueryRequest = await request.json();
-    const { userId, sourceId, datasetQuery, datasetLanguage } = body;
-
-    if (!userId) {
-      return NextResponse.json({ success: false, error: 'userId is required' }, { status: 400 });
-    }
+    const { sourceId, datasetQuery, datasetLanguage } = body;
 
     // ══════════════════════════════════════════════════════════════
     // PATH A: Query-based dataset (embedded SQL/Cypher)
     // ══════════════════════════════════════════════════════════════
     if (datasetQuery && datasetLanguage) {
-      const { rows, error } = await executeQueryDataset(userId, datasetQuery, datasetLanguage, body);
+      const { rows, error } = await executeQueryDataset(datasetQuery, datasetLanguage, body);
       const execTime = Date.now() - start;
 
       if (error) {
@@ -488,7 +496,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Either sourceId or datasetQuery is required' }, { status: 400 });
     }
 
-    const dataset = await resolveDataset(userId, sourceId);
+    const dataset = await resolveDataset(sourceId);
     if (!dataset) {
       return NextResponse.json({ success: false, error: `Dataset not found (sourceId: ${sourceId})` }, { status: 404 });
     }

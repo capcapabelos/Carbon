@@ -44,7 +44,7 @@ export default function LinkTypesSection({ userId }: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/model?userId=${userId}&scope=all_link_types`);
+      const res = await fetch(`/api/model?scope=all_link_types`);
       if (!res.ok) throw new Error('Failed');
       const data = await res.json();
       setLinks(data.linkTypes || []);

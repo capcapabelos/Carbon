@@ -156,7 +156,7 @@ export default function ModelTab() {
     if (!userId) return;
     setIsLoading(true);
     try {
-      const res = await fetch(`/api/model?userId=${userId}`);
+      const res = await fetch(`/api/model`);
       if (!res.ok) return;
       const text = await res.text();
       if (text.startsWith('<!') || text.startsWith('<html')) return;
@@ -214,7 +214,7 @@ export default function ModelTab() {
 
   const handleDeleteObjectType = useCallback(async (id: string) => {
     try {
-      const res = await fetch(`/api/model?userId=${userId}&id=${id}&resource=object_type`, { method: 'DELETE' });
+      const res = await fetch(`/api/model?id=${id}&resource=object_type`, { method: 'DELETE' });
       if (res.ok) setObjectTypes(prev => prev.filter(o => o.id !== id));
     } catch (err) { console.error('[ModelTab] Delete error:', err); }
   }, [userId]);

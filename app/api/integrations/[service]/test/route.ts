@@ -10,6 +10,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ============================================================================
 // TEST FUNCTIONS
@@ -213,6 +214,9 @@ export async function POST(
   context: { params: Promise<{ service: string }> }
 ) {
   try {
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+
     const { service } = await context.params;
     const testFn = TEST_FUNCTIONS[service];
 

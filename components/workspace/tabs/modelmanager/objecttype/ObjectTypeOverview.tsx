@@ -247,8 +247,8 @@ export default function ObjectTypeOverview({
   const handleDelete = useCallback(async () => {
     setDeleting(true);
     try {
-      try { await fetch(`/api/model/objects/links?userId=${userId}&objectTypeId=${objectType.id}&scope=pending`, { method: 'DELETE' }); } catch {}
-      const res = await fetch(`/api/model?userId=${userId}&id=${objectType.id}`, { method: 'DELETE' });
+      try { await fetch(`/api/model/objects/links?objectTypeId=${objectType.id}&scope=pending`, { method: 'DELETE' }); } catch {}
+      const res = await fetch(`/api/model?id=${objectType.id}`, { method: 'DELETE' });
       if (res.ok) {
         toast.success(`"${objectType.name}" deleted successfully`, {
           description: `${objectCount} object${objectCount !== 1 ? 's' : ''}, ${properties.length} properties, and ${linkTypes.length} link type${linkTypes.length !== 1 ? 's' : ''} removed.`,

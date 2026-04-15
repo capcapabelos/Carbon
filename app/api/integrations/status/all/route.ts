@@ -11,12 +11,8 @@
  */
 
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+import { requirePermission } from '@/lib/graphs/auth';
+import { supabaseRLS as supabase } from '@/lib/db/supabase-rls';
 
 // ============================================================================
 // SERVICE DEFINITIONS
@@ -65,17 +61,11 @@ interface IntegrationStatusResponse {
 // ROUTE HANDLER
 // ============================================================================
 
-export async function GET(request: Request) {
+export async function GET(_request: Request) {
   try {
-    const { searchParams } = new URL(request.url);
-    const userId = searchParams.get('userId');
-
-    if (!userId) {
-      return NextResponse.json(
-        { message: 'User ID is required' },
-        { status: 400 }
-      );
-    }
+    const ctx = await requirePermission('view');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
     // Inicializar todos como disconnected
     const allStatuses: Record<string, IntegrationStatusResponse> = {};
@@ -100,7 +90,7 @@ export async function GET(request: Request) {
     const { data: oauthConnections, error: oauthError } = await supabase
       .from('api_connections')
       .select('*')
-      .eq('user_id', userId)
+      .eq('created_by', userId)
       .in('service_type', dbServiceTypes);
 
     if (oauthError) {
@@ -133,7 +123,7 @@ export async function GET(request: Request) {
     const { data: credentials, error: credError } = await supabase
       .from('user_credentials')
       .select('*')
-      .eq('user_id', userId)
+      .eq('created_by', userId)
       .in('service_type', CREDENTIAL_SERVICES);
 
     if (credError) {

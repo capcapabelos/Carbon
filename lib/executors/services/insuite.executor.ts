@@ -32,8 +32,7 @@ async function internalFetch(
   const opts: RequestInit = {
     method,
     headers: {
-      'Content-Type': 'application/json',
-      'X-User-Id': userId,
+      'Content-Type': 'application/json'
     },
   };
 

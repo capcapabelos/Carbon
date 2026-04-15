@@ -61,7 +61,7 @@ export function useWorkflowExecutionStream(options: WorkflowExecutionStreamOptio
       eventSourceRef.current = null;
     }
 
-    const url = `/api/canvas-workflows/execution-stream?userId=${encodeURIComponent(userId)}&workflowId=${encodeURIComponent(workflowId)}`;
+    const url = `/api/canvas-workflows/execution-stream)}&workflowId=${encodeURIComponent(workflowId)}`;
     const es = new EventSource(url);
     eventSourceRef.current = es;
 

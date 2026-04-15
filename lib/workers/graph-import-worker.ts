@@ -32,12 +32,16 @@ import { Worker, Job, Queue } from 'bullmq';
 import { getRedisConnection, createRedisConnection } from '@/lib/queues/redis';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
+import { publishKuzuInvalidation } from '@/lib/graphs/kuzu-invalidator';
 
 // ============================================================================
 // TYPES
 // ============================================================================
 
 export interface GraphImportJobData {
+  /** Workspace tenant — required for INSERT into workspace-scoped tables. */
+  workspaceId: string;
+  /** Clerk user_id of who triggered the import — recorded as `created_by` for audit. */
   userId: string;
   graphId: string;
   graphName: string;
@@ -98,7 +102,7 @@ export async function enqueueGraphImport(
 async function processGraphImport(
   job: Job<GraphImportJobData>,
 ): Promise<GraphImportResult> {
-  const { userId, graphId, graphName, catalogId } = job.data;
+  const { userId, workspaceId, graphId, graphName, catalogId } = job.data;
   const t0 = Date.now();
 
   workerLogger.info(
@@ -129,13 +133,13 @@ async function processGraphImport(
   } else {
     const { rows: fallback } = await workerDb.query(
       `INSERT INTO graph_import_runs (
-         user_id, graph_id, graph_name, catalog_id,
+         workspace_id, created_by, graph_id, graph_name, catalog_id,
          job_id, status, started_at
-       ) VALUES ($1, $2, $3, $4, $5, 'running', NOW())
+       ) VALUES ($1, $2, $3, $4, $5, $6, 'running', NOW())
        ON CONFLICT (graph_id) DO UPDATE SET
          status = 'running', started_at = NOW(), job_id = EXCLUDED.job_id
        RETURNING id`,
-      [userId, graphId, graphName, catalogId, job.id],
+      [workspaceId, userId, graphId, graphName, catalogId, job.id],
     );
     runId = fallback[0].id;
   }
@@ -147,9 +151,12 @@ async function processGraphImport(
     // table). Resolve the real PK first, same as the catalog API does.
     job.updateProgress(10);
 
+    // workspace_id check ensures the worker only resolves graphs belonging
+    // to the active workspace; service_role bypasses RLS so we filter
+    // explicitly here.
     const { rows: graphIdRows } = await workerDb.query(
-      `SELECT id FROM graphs WHERE file_id = $1 AND user_id = $2`,
-      [graphId, userId],
+      `SELECT id FROM graphs WHERE file_id = $1 AND workspace_id = $2`,
+      [graphId, workspaceId],
     );
 
     if (graphIdRows.length === 0) {
@@ -164,8 +171,8 @@ async function processGraphImport(
     const { rows: catalogRows } = await workerDb.query(
       `SELECT id, graph_id, version, status, compiled_at, diagnostics
        FROM graph_catalogs
-       WHERE id = $1 AND graph_id = $2 AND user_id = $3`,
-      [catalogId, realGraphId, userId],
+       WHERE id = $1 AND graph_id = $2 AND workspace_id = $3`,
+      [catalogId, realGraphId, workspaceId],
     );
 
     if (catalogRows.length === 0) {
@@ -284,12 +291,12 @@ async function processGraphImport(
 
     await workerDb.query(
       `INSERT INTO graph_explorer (
-         graph_id, user_id, catalog_id, catalog_version,
+         graph_id, workspace_id, created_by, catalog_id, catalog_version,
          graph_name, service, credential_id,
          node_labels, edge_labels, canvas_state,
          node_label_count, edge_label_count, property_count,
          imported_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW())
        ON CONFLICT (graph_id)
        DO UPDATE SET
          catalog_id       = EXCLUDED.catalog_id,
@@ -307,6 +314,7 @@ async function processGraphImport(
          updated_at       = NOW()`,
       [
         graphId,
+        workspaceId,
         userId,
         catalogId,
         catalog.version,
@@ -350,6 +358,14 @@ async function processGraphImport(
     );
 
     job.updateProgress(100);
+
+    // Notify the kuzu-service to evict any cached hydration of this
+    // graph. Best-effort — if the service isn't running, the publish
+    // is a no-op (no subscribers).
+    await publishKuzuInvalidation(graphId, {
+      reason: 'import_completed',
+      catalogVersion: catalog.version,
+    });
 
     workerLogger.info(
       {

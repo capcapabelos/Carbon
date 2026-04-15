@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRedisConnection } from '@/lib/queues/redis';
 import crypto from 'crypto';
+import { requirePermission } from '@/lib/graphs/auth';
 import type { AgentRequest, AgentCanvasState } from '@/lib/canvas/agent/agent-protocol.types';
 
 // ─── Provider Endpoints ───────────────────────────────────────────────────────
@@ -301,6 +302,12 @@ async function accumulateSSEResponse(upstreamResponse: Response): Promise<string
 // ─── POST Handler ─────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
+  // Workspace-gate the agent — it spends customer API credits and must
+  // not be callable anonymously. 'write' because it produces canvas
+  // actions the user is expected to apply.
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+
   try {
     const body: AgentRequest = await req.json();
     const {

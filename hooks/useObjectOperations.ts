@@ -104,7 +104,7 @@ async function apiCall(
     method,
     headers: {
       'Content-Type': 'application/json',
-      ...(userId ? { 'X-User-Id': userId } : {}),
+      ...(userId ? { } : {}),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });

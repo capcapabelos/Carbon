@@ -23,7 +23,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 
@@ -192,12 +193,16 @@ function parseExcel(buffer: ArrayBuffer): Record<string, any>[] {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { userId, fileId, projectId } = body;
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
-    if (!userId || !fileId) {
+    const body = await request.json();
+    const { fileId, projectId } = body;
+
+    if (!fileId) {
       return NextResponse.json(
-        { error: 'userId and fileId are required' },
+        { error: 'fileId is required' },
         { status: 400 },
       );
     }
@@ -207,7 +212,7 @@ export async function POST(request: NextRequest) {
       .from('project_files')
       .select('*')
       .eq('id', fileId)
-      .eq('user_id', userId)
+      
       .single();
 
     if (fileErr || !fileRecord) {
@@ -222,7 +227,7 @@ export async function POST(request: NextRequest) {
       .from('datasets')
       .select('id')
       .eq('file_id', fileId)
-      .eq('user_id', userId)
+      
       .maybeSingle();
 
     if (existingDs) {
@@ -331,7 +336,8 @@ export async function POST(request: NextRequest) {
     const { data: dataset, error: dsErr } = await supabaseAdmin
       .from('datasets')
       .insert({
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         project_id: resolvedProjectId,
         file_id: fileId,
         credential_id: null,

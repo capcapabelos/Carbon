@@ -1,4 +1,22 @@
+// app/api/integrations/microsoft/callback/route.ts
+/**
+ * Microsoft / Outlook OAuth callback.
+ *
+ * The connect route in `../connect/route.ts` encodes the caller's identity
+ * and active workspace into the `state` query param as a base64url JSON
+ * blob: `{ u: userId, w: workspaceId, t: timestamp }`. We read it back
+ * here to bind the resulting `api_connections` row to the correct
+ * workspace — without this, a user that belongs to multiple workspaces
+ * couldn't tell Clerk which one they were connecting FROM.
+ *
+ * We also re-verify the user's active Clerk session: the state alone
+ * isn't trusted for identity (could be replayed from logs). Clerk's
+ * cookie rides along during the browser redirect from Microsoft back
+ * to us, so `auth()` resolves normally here.
+ */
+
 import { NextResponse } from 'next/server';
+import { auth } from '@clerk/nextjs/server';
 import supabaseAdmin from '@/lib/db/client';
 
 if (!process.env.NEXT_PUBLIC_BASE_URL) throw new Error('Missing NEXT_PUBLIC_BASE_URL');
@@ -10,68 +28,134 @@ const TOKEN_ENDPOINT = 'https://login.microsoftonline.com/common/oauth2/v2.0/tok
 
 const SCOPES = ['Mail.ReadWrite', 'Calendars.ReadWrite', 'User.Read', 'Mail.Send', 'offline_access'];
 
+// ── State helpers ─────────────────────────────────────────────────
+
+interface OAuthState {
+  u: string; // userId
+  w: string; // workspaceId
+  t: number; // issued-at millis
+}
+
+function decodeState(raw: string | null): OAuthState | null {
+  if (!raw) return null;
+  try {
+    const json = Buffer.from(raw, 'base64url').toString('utf8');
+    const parsed = JSON.parse(json);
+    if (typeof parsed?.u !== 'string' || typeof parsed?.w !== 'string') return null;
+    // Reject states older than 10 minutes — Microsoft normally finishes the
+    // consent screen in seconds, so an ancient state is either replay or
+    // the user walked away and we shouldn't trust it.
+    if (typeof parsed.t === 'number' && Date.now() - parsed.t > 10 * 60_000) return null;
+    return parsed as OAuthState;
+  } catch {
+    return null;
+  }
+}
+
+function redirectErr(request: Request, reason: string, workspaceId?: string | null): NextResponse {
+  const url = new URL('/dashboard/settings', request.url);
+  url.searchParams.set('tab', 'connections');
+  url.searchParams.set('error', reason);
+  if (workspaceId) url.searchParams.set('workspaceId', workspaceId);
+  return NextResponse.redirect(url);
+}
+
+// ── Handler ──────────────────────────────────────────────────────
+
 export async function GET(request: Request) {
-    let userId: string | null = null;
-    const { searchParams } = new URL(request.url);
-    const code = searchParams.get('code');
-    const errorFromMicrosoft = searchParams.get('error');
-    userId = searchParams.get('state');
+  const { searchParams } = new URL(request.url);
+  const code = searchParams.get('code');
+  const errorFromMicrosoft = searchParams.get('error');
+  const state = decodeState(searchParams.get('state'));
 
-    try {
-        if (errorFromMicrosoft) {
-            return NextResponse.redirect(new URL(`/dashboard/settings?error=${errorFromMicrosoft}&tab=connections`, request.url));
-        }
+  // Microsoft-side error (user denied consent, etc.)
+  if (errorFromMicrosoft) {
+    return redirectErr(request, errorFromMicrosoft, state?.w);
+  }
 
-        if (!code || !userId) {
-            return NextResponse.redirect(new URL('/dashboard/settings?error=missing_data&tab=connections', request.url));
-        }
+  if (!code || !state) {
+    return redirectErr(request, 'missing_data', state?.w);
+  }
 
-        // Intercambio de tokens
-        const response = await fetch(TOKEN_ENDPOINT, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({
-                client_id: process.env.OUTLOOK_CLIENT_ID!,
-                client_secret: process.env.OUTLOOK_CLIENT_SECRET!,
-                code: code,
-                redirect_uri: OUTLOOK_REDIRECT_URI,
-                grant_type: 'authorization_code',
-                scope: SCOPES.join(' '),
-            }).toString(),
-        });
+  // Identity: trust the current Clerk session over the state, and require
+  // they match — otherwise someone could replay a stolen state blob from a
+  // different user.
+  const { userId: sessionUserId } = await auth();
+  if (!sessionUserId || sessionUserId !== state.u) {
+    return redirectErr(request, 'identity_mismatch', state.w);
+  }
 
-        const tokens = await response.json();
-        if (!response.ok) throw new Error(tokens.error_description || 'Token exchange failed');
+  // Verify the user is still a member of the workspace they started the
+  // flow in. Service-role read bypasses RLS; we check membership manually.
+  const { data: membership } = await supabaseAdmin
+    .from('workspace_members')
+    .select('role')
+    .eq('workspace_id', state.w)
+    .eq('user_id', sessionUserId)
+    .maybeSingle();
 
-        const expiryDate = new Date(Date.now() + tokens.expires_in * 1000);
+  if (!membership) {
+    return redirectErr(request, 'not_a_member', state.w);
+  }
 
-        // Guardar conexión exitosa
-        await supabaseAdmin.from('api_connections').upsert({
-            user_id: userId,
-            service_type: 'outlook',
-            connection_status: 'connected',
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token || null,
-            expires_at: expiryDate.toISOString(),
-            updated_at: new Date().toISOString(),
-        }, { onConflict: 'user_id,service_type' });
+  try {
+    // Token exchange with Microsoft.
+    const response = await fetch(TOKEN_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: process.env.OUTLOOK_CLIENT_ID!,
+        client_secret: process.env.OUTLOOK_CLIENT_SECRET!,
+        code,
+        redirect_uri: OUTLOOK_REDIRECT_URI,
+        grant_type: 'authorization_code',
+        scope: SCOPES.join(' '),
+      }).toString(),
+    });
 
-        // Disparar suscripción de Webhooks (Fire and Forget)
-        const subscribeUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/microsoft/webhooks/subscribe`;
-        fetch(subscribeUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId })
-        }).catch(err => console.error('Webhook subscription failed:', err));
+    const tokens = await response.json();
+    if (!response.ok) throw new Error(tokens.error_description || 'Token exchange failed');
 
-        return NextResponse.redirect(new URL('/dashboard/settings?outlook_connected=true&tab=connections', request.url));
+    const expiryDate = new Date(Date.now() + tokens.expires_in * 1000);
 
-    } catch (error: any) {
-        if (userId) {
-            await supabaseAdmin.from('api_connections').upsert({
-                user_id: userId, service_type: 'outlook', connection_status: 'error', updated_at: new Date().toISOString(),
-            }, { onConflict: 'user_id,service_type' });
-        }
-        return NextResponse.redirect(new URL(`/dashboard/settings?error=${encodeURIComponent(error.message)}&tab=connections`, request.url));
-    }
+    await supabaseAdmin.from('api_connections').upsert(
+      {
+        workspace_id: state.w,
+        created_by: sessionUserId,
+        service_type: 'outlook',
+        connection_status: 'connected',
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token || null,
+        expires_at: expiryDate.toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'workspace_id,created_by,service_type' },
+    );
+
+    // Fire-and-forget webhook subscription.
+    const subscribeUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/microsoft/webhooks/subscribe`;
+    fetch(subscribeUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: sessionUserId, workspaceId: state.w }),
+    }).catch((err) => console.error('Webhook subscription failed:', err));
+
+    const success = new URL('/dashboard/settings', request.url);
+    success.searchParams.set('tab', 'connections');
+    success.searchParams.set('outlook_connected', 'true');
+    return NextResponse.redirect(success);
+  } catch (error: any) {
+    // Record the failure so the UI can surface it.
+    await supabaseAdmin.from('api_connections').upsert(
+      {
+        workspace_id: state.w,
+        created_by: sessionUserId,
+        service_type: 'outlook',
+        connection_status: 'error',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'workspace_id,created_by,service_type' },
+    );
+    return redirectErr(request, encodeURIComponent(error?.message || 'oauth_failed'), state.w);
+  }
 }

@@ -27,7 +27,7 @@ export async function getUserCredentials(
     let query = supabase
       .from('user_credentials')
       .select('encrypted_data')
-      .eq('user_id', userId)
+      .eq('created_by', userId)
       .eq('service_type', serviceType);
 
     if (credentialType) {

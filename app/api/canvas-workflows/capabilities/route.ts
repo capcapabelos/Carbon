@@ -1,26 +1,20 @@
 // app/api/canvas-workflows/capabilities/route.ts
 // Capability Organism API — with diagnostic error handling
+// v2.0 — workspace paradigm: gated with requirePermission('view') so
+// strangers cannot probe internal Neo4j / indexer state.
 
 import { NextRequest, NextResponse } from 'next/server';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ── POST: Index all capabilities ──
-export async function POST(req: NextRequest) {
-  const diagnostics: string[] = [];
-  
-  try {
-    // Step 0: Auth — try Clerk, but don't block if middleware isn't configured for this route
-    try {
-      const { auth } = await import('@clerk/nextjs/server');
-      const { userId } = await auth();
-      if (userId) {
-        diagnostics.push(`✅ Auth OK (${userId.slice(0, 8)}...)`);
-      } else {
-        diagnostics.push('⚠️ Auth: no userId (proceeding anyway — admin endpoint)');
-      }
-    } catch (e: any) {
-      diagnostics.push(`⚠️ Auth skipped: ${e.message?.slice(0, 80)}`);
-    }
+export async function POST(_req: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
 
+  const diagnostics: string[] = [`✅ Auth OK (${userId.slice(0, 8)}...)`];
+
+  try {
     // Step 1: Can we import neo4j?
     let neo4jModule: any;
     try {
@@ -46,14 +40,13 @@ export async function POST(req: NextRequest) {
       const nodesModule = await import('@/lib/nodes');
       allNodes = nodesModule.allNodes || nodesModule.appNodes || [];
       diagnostics.push(`✅ Nodes imported: ${allNodes.length} nodes`);
-      
+
       if (allNodes.length === 0) {
         diagnostics.push('⚠️ allNodes is empty — checking appNodes fallback');
         allNodes = nodesModule.appNodes || [];
         diagnostics.push(`   appNodes: ${allNodes.length}`);
       }
-      
-      // Show first 5 node names
+
       const sampleNames = allNodes.slice(0, 5).map((n: any) => n?.name || 'unnamed');
       diagnostics.push(`   Sample: ${sampleNames.join(', ')}`);
     } catch (e: any) {
@@ -95,13 +88,13 @@ export async function POST(req: NextRequest) {
     try {
       const result = await indexerModule.indexCapabilities();
       diagnostics.push(`✅ Indexing complete: ${result.domains} domains, ${result.nodes} nodes, ${result.actions} actions (${result.durationMs}ms)`);
-      
+
       return NextResponse.json({ ok: true, diagnostics, ...result });
     } catch (e: any) {
       diagnostics.push(`❌ indexCapabilities failed: ${e.message}`);
-      return NextResponse.json({ 
-        error: 'indexing failed', 
-        diagnostics, 
+      return NextResponse.json({
+        error: 'indexing failed',
+        diagnostics,
         detail: e.message,
         stack: e.stack?.split('\n').slice(0, 8),
       }, { status: 500 });
@@ -109,9 +102,9 @@ export async function POST(req: NextRequest) {
 
   } catch (e: any) {
     diagnostics.push(`❌ Unexpected error: ${e.message}`);
-    return NextResponse.json({ 
-      error: 'unexpected', 
-      diagnostics, 
+    return NextResponse.json({
+      error: 'unexpected',
+      diagnostics,
       detail: e.message,
       stack: e.stack?.split('\n').slice(0, 8),
     }, { status: 500 });
@@ -120,11 +113,8 @@ export async function POST(req: NextRequest) {
 
 // ── GET: Stats, Discovery, or Domain query ──
 export async function GET(req: NextRequest) {
-  // Auth optional for this admin/diagnostic endpoint
-  try {
-    const { auth } = await import('@clerk/nextjs/server');
-    await auth();
-  } catch { /* proceed without auth */ }
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
 
   const { searchParams } = new URL(req.url);
   const discover = searchParams.get('discover');
@@ -156,8 +146,8 @@ export async function GET(req: NextRequest) {
     const stats = await indexerModule.getCapabilityStats();
     return NextResponse.json({ ok: true, ...stats });
   } catch (err: any) {
-    return NextResponse.json({ 
-      error: err.message, 
+    return NextResponse.json({
+      error: err.message,
       stack: err.stack?.split('\n').slice(0, 5),
     }, { status: 500 });
   }

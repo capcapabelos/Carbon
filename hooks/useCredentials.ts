@@ -86,9 +86,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
       }
 
       const response = await fetch(`/api/credentials?${params.toString()}`, {
-        headers: {
-          'X-User-Id': userId,
-        },
+        
       });
 
       const result = await response.json();
@@ -130,8 +128,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
       const response = await fetch('/api/credentials', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'X-User-Id': userId,
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({
           serviceType: resolvedSvc,
@@ -231,7 +228,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
 
       const response = await fetch(`/api/credentials?${params.toString()}`, {
         method: 'DELETE',
-        headers: { 'X-User-Id': userId },
+        
       });
 
       const result = await response.json();
@@ -296,7 +293,7 @@ export function useCredentials(options: UseCredentialsOptions = {}): UseCredenti
       });
 
       const response = await fetch(`/api/credentials?${params.toString()}`, {
-        headers: { 'X-User-Id': userId },
+        
       });
 
       const result = await response.json();

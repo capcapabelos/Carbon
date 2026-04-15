@@ -10,7 +10,7 @@
 // - Removed Health and Compare tabs
 //
 // v2.0 preserved:
-// - READS FROM: GET /api/datasets?userId=X&datasetId=Z&rows=true
+// - READS FROM: GET /api/datasets?datasetId=Z&rows=true
 // - Dataset schema from datasets.schema, rows from dataset_rows.data
 
 'use client';
@@ -303,7 +303,7 @@ export default function DatasetDetailView({
         const cursor = cursors[page] ?? null;
         const cursorParam = cursor !== null ? `&afterIndex=${cursor}` : '';
         const resp = await fetch(
-          `/api/datasets?userId=${userId}&datasetId=${resolvedDatasetId}&rows=true&pageSize=${PREVIEW_PAGE_SIZE}${cursorParam}`
+          `/api/datasets?datasetId=${resolvedDatasetId}&rows=true&pageSize=${PREVIEW_PAGE_SIZE}${cursorParam}`
         );
         if (!resp.ok) throw new Error(`API error ${resp.status}`);
         const data = await resp.json();
@@ -358,7 +358,7 @@ export default function DatasetDetailView({
     let cancelled = false;
     (async () => {
       try {
-        const resp = await fetch(`/api/datasets?userId=${userId}&datasetId=${resolvedDatasetId}`);
+        const resp = await fetch(`/api/datasets?datasetId=${resolvedDatasetId}`);
         if (!resp.ok || cancelled) return;
         const data = await resp.json();
         if (data.dataset) setDsRecord(data.dataset);

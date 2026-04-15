@@ -19,12 +19,20 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 export async function POST(request: NextRequest) {
   try {
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+
     const body = await request.json();
     const { action } = body;
+    // Override any client-supplied userId/workspaceId with the verified
+    // session identity. Sub-handlers receive a body whose ids we trust.
+    body.userId = ctx.userId;
+    body.workspaceId = ctx.workspaceId;
 
     switch (action) {
       case 'upsert_rows':
@@ -53,7 +61,7 @@ export async function POST(request: NextRequest) {
 
 async function handleUpsertRows(body: any): Promise<NextResponse> {
   const {
-    userId, credentialId, service, datasetName, datasetId, projectId, folderId,
+    userId, workspaceId, credentialId, service, datasetName, datasetId, projectId, folderId,
     schema, rows, displayName, metadata,
   } = body;
 
@@ -72,7 +80,7 @@ async function handleUpsertRows(body: any): Promise<NextResponse> {
       .from('datasets')
       .select('*')
       .eq('id', datasetId)
-      .eq('user_id', userId)
+      
       .single();
 
     dataset = existing;
@@ -83,7 +91,7 @@ async function handleUpsertRows(body: any): Promise<NextResponse> {
     const { data: existing } = await supabaseAdmin
       .from('datasets')
       .select('*')
-      .eq('user_id', userId)
+      
       .eq('credential_id', credentialId)
       .eq('name', datasetName)
       .single();
@@ -104,7 +112,8 @@ async function handleUpsertRows(body: any): Promise<NextResponse> {
       .from('project_files')
       .insert({
         project_id: projectId,
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         parent_id: folderId,
         name: datasetName,
         type: 'dataset',
@@ -122,7 +131,8 @@ async function handleUpsertRows(body: any): Promise<NextResponse> {
     const { data: newDs, error: dsErr } = await supabaseAdmin
       .from('datasets')
       .insert({
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         project_id: projectId,
         file_id: file.id,
         credential_id: credentialId || null,

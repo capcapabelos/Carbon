@@ -79,7 +79,7 @@ export async function findOrphanCandidates(
     .select(
       'id, name, file_id, project_id, credential_id, status, sync_file_id, storage_backend, updated_at',
     )
-    .eq('user_id', userId)
+    .eq('created_by', userId)
     .eq('service', serviceType)
     .in('name', names.slice(0, 500))
     .order('updated_at', { ascending: false });
@@ -97,7 +97,7 @@ export async function findOrphanCandidates(
   const { data: liveCreds } = await supabaseAdmin
     .from('user_credentials')
     .select('id')
-    .eq('user_id', userId);
+    .eq('created_by', userId);
   const liveCredentialIds = new Set<string>(
     (liveCreds ?? []).map((c: any) => c.id as string),
   );
@@ -163,7 +163,7 @@ export async function enrichDatasetsWithOrphanFlag<
   const { data: liveCreds } = await supabaseAdmin
     .from('user_credentials')
     .select('id')
-    .eq('user_id', userId);
+    .eq('created_by', userId);
   const liveCredentialIds = new Set<string>(
     (liveCreds ?? []).map((c: any) => c.id as string),
   );

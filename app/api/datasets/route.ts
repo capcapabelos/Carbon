@@ -26,7 +26,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import {
   findOrphanCandidates,
   enrichDatasetsWithOrphanFlag,
@@ -53,12 +54,11 @@ const MAX_LIST_LIMIT = 1000;
 // ============================================================================
 
 export async function GET(request: NextRequest) {
-  const sp = request.nextUrl.searchParams;
-  const userId = sp.get('userId');
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
 
-  if (!userId) {
-    return NextResponse.json({ error: 'userId required' }, { status: 400 });
-  }
+  const sp = request.nextUrl.searchParams;
 
   const datasetId = sp.get('datasetId');
   const projectId = sp.get('projectId');
@@ -177,7 +177,7 @@ export async function GET(request: NextRequest) {
       .from('datasets')
       .select('*')
       .eq('id', datasetId)
-      .eq('user_id', userId)
+      
       .single();
 
     if (error || !dataset) {
@@ -264,7 +264,7 @@ export async function GET(request: NextRequest) {
       .from('datasets')
       .select('*')
       .eq('file_id', fileId)
-      .eq('user_id', userId)
+      
       .single();
 
     if (error || !dataset) {
@@ -296,7 +296,7 @@ export async function GET(request: NextRequest) {
       'id, name, display_name, service, status, row_count, column_count, size_bytes, last_sync_at, schema, foreign_keys, created_at, updated_at, file_id, project_id, credential_id, sync_schedule',
       { count: 'exact' },
     )
-    .eq('user_id', userId)
+    
     .order('updated_at', { ascending: false });
 
   if (projectId) query = query.eq('project_id', projectId);
@@ -338,14 +338,18 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+
     const body = await request.json();
     const {
-      userId, projectId, folderId, credentialId, service, name, displayName, schema,
+      projectId, folderId, credentialId, service, name, displayName, schema,
     } = body;
 
-    if (!userId || !projectId || !name) {
+    if (!projectId || !name) {
       return NextResponse.json({
-        error: 'userId, projectId, name required',
+        error: 'projectId, name required',
       }, { status: 400 });
     }
 
@@ -355,7 +359,8 @@ export async function POST(request: NextRequest) {
       .from('project_files')
       .insert({
         project_id: projectId,
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         parent_id: folderId || null,
         name,
         type: 'dataset',
@@ -372,7 +377,8 @@ export async function POST(request: NextRequest) {
     const { data: dataset, error: dsErr } = await supabaseAdmin
       .from('datasets')
       .insert({
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         project_id: projectId,
         file_id: file.id,
         credential_id: credentialId || null,
@@ -402,10 +408,14 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const { userId, datasetId } = await request.json();
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
-    if (!userId || !datasetId) {
-      return NextResponse.json({ error: 'userId, datasetId required' }, { status: 400 });
+    const { datasetId } = await request.json();
+
+    if (!datasetId) {
+      return NextResponse.json({ error: 'datasetId required' }, { status: 400 });
     }
 
     // Verify ownership
@@ -413,7 +423,7 @@ export async function DELETE(request: NextRequest) {
       .from('datasets')
       .select('id, file_id')
       .eq('id', datasetId)
-      .eq('user_id', userId)
+      
       .single();
 
     if (dsErr || !dataset) {

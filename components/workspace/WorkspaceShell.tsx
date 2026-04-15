@@ -72,7 +72,7 @@ import React, {
   createContext, useContext, useState, useCallback, useMemo,
   useEffect, useRef, type ReactNode,
 } from 'react';
-import { useUser, UserButton } from '@clerk/nextjs';
+import { useUser, UserButton, useOrganization } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import {
   Home, Search, Brain, Bell, Moon, Sun, Settings, X,
@@ -98,6 +98,7 @@ const DashboardTab      = dynamic(() => import('./tabs/dashboards/DashboardTab')
 const SqlEditorTab      = dynamic(() => import('./tabs/editor/SqlEditorTab'),         { loading: () => <ViewLoader />, ssr: false });
 const PageTab           = dynamic(() => import('./tabs/pages/PageTab'),               { loading: () => <ViewLoader />, ssr: false });
 const DatasetTab        = dynamic(() => import('./tabs/datasets/DatasetTab'),         { loading: () => <ViewLoader />, ssr: false });
+const OrganizationTab   = dynamic(() => import('./tabs/organization/OrganizationTab'), { loading: () => <ViewLoader />, ssr: false });
 
 import GlobalSearchModal from './GlobalSearchModal';
 import ApplicationsModal, { type AppDefinition } from './tabs/applications/ApplicationsTab';
@@ -183,7 +184,7 @@ export type TabType =
   | 'home' | 'object' | 'explorer' | 'graph'
   | 'analysis' | 'workflows' | 'integrations' | 'ai-studio'
   | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards'
-  | 'sql-editor' | 'pages' | 'datasets';
+  | 'sql-editor' | 'pages' | 'datasets' | 'organization';
 
 export interface WorkspaceTab {
   id: string;
@@ -251,6 +252,7 @@ interface WorkspaceContextType {
   openDashboards: () => void;
   openPages: () => void;
   openDatasets: () => void;
+  openOrganization: () => void;
   openGlobalSearch: () => void;
   activePanel: PanelType;
   setActivePanel: (panel: PanelType) => void;
@@ -325,6 +327,7 @@ const C: Record<string, string> = {
   dashboards: '#2d72d2',
   pages: '#FBBF24',
   datasets: '#2D8659',
+  organization: '#8B5CF6',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -336,6 +339,7 @@ const VIEW_ICONS: Record<TabType, any> = {
   'sql-editor': Layers,
   pages: Layers,
   datasets: Database,
+  organization: Layers,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -349,6 +353,7 @@ const VIEW_LABELS: Record<TabType, string> = {
   'sql-editor': 'SQL Editor',
   pages: 'Pages',
   datasets: 'Datasets',
+  organization: 'Organization',
 };
 
 // ============================================================================
@@ -548,7 +553,7 @@ function AppSidebarEntry({ label, active, color, expanded, isFav, customIcon, on
       onMouseLeave={() => setH(false)}
       style={{
         position: 'relative', display: 'flex', alignItems: 'center', gap: '11px',
-        width: railExpanded ? 'calc(100% - 12px)' : '38px', height: '38px',
+        width: railExpanded ? 'calc(100% - 12px)' : '38px', height: '30px',
         borderRadius: '10px', border: 'none', cursor: 'pointer', outline: 'none',
         padding: railExpanded ? '0 12px' : '0px', fontFamily: 'inherit',
         justifyContent: railExpanded ? 'flex-start' : 'center',
@@ -602,7 +607,7 @@ function ToolRail({
   onOpenFiles, onOpenModel, onOpenHome,
   onOpenGraph, onOpenWorkflows, onOpenIntegrations,
   onOpenTwin, onOpenStudio, onOpenDashboards,
-  onOpenPages, onOpenDatasets,
+  onOpenPages, onOpenDatasets, onOpenOrganization,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
   onOpenAppsModal, onOpenApp,
   onToggleFavorite,
@@ -622,6 +627,7 @@ function ToolRail({
   onOpenDashboards: () => void;
   onOpenPages: () => void;
   onOpenDatasets: () => void;
+  onOpenOrganization: () => void;
   onToggleRecents: () => void;
   onOpenGlobalSearch: () => void;
   onOpenAskCiro: () => void;
@@ -727,6 +733,7 @@ function ToolRail({
         {/* ── Fixed: Files (always visible, like Palantir's "Files") ── */}
         <Label text="Files" />
         <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} customIcon={<BpIcon name="folder-open" size={18} color={currentView.type === 'files' ? C.files : undefined} />} />
+        <Btn label="Organization" active={currentView.type === 'organization'} color={C.organization} onClick={onOpenOrganization} customIcon={<BpIcon name="people" size={18} color={currentView.type === 'organization' ? C.organization : undefined} />} />
         {/* ── Applications button (3×3 grid icon) ── */}
         <Btn label="Applications" active={false} color="#8E8E93" onClick={onOpenAppsModal} customIcon={<BpIcon name="layout-grid" size={18} />} />
         <Div />
@@ -829,33 +836,49 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const railW = railExpanded ? RAIL_EXPANDED : RAIL_COLLAPSED;
 
   // ── Recents persistence: DB (source of truth) + localStorage (instant cache) ──
-  // Both paths run their payload through migrateRecents so deprecated
-  // items (legacy Twin) are stripped before they ever hit the flyout.
-  const recentsLoaded = useRef(false);
+  // Scoped PER-WORKSPACE. Each workspace the caller belongs to keeps its
+  // own recents list; switching org via OrganizationSwitcher re-triggers
+  // the effect because `activeOrgId` changes. The privacy model (server-
+  // side RLS) further guarantees each user only ever sees their own rows,
+  // even within the same workspace.
+  //
+  // Both paths run payload through migrateRecents so deprecated items
+  // (legacy Twin) are stripped before they ever hit the flyout.
+  const { organization: activeOrg } = useOrganization();
+  const activeOrgId = activeOrg?.id ?? 'personal';
+  const recentsStorageKey = `ws_recents_${activeOrgId}`;
+
   useEffect(() => {
-    if (!clerkUserId || recentsLoaded.current) return;
-    recentsLoaded.current = true;
-    // Show cached recents instantly, then hydrate from DB
+    if (!clerkUserId) return;
+    // One-shot cleanup of the legacy unscoped key so the first render
+    // after upgrade doesn't flash another workspace's recents.
+    try { localStorage.removeItem('ws_recents'); } catch {}
+
+    // Instant paint from per-workspace cache.
     try {
-      const cached = localStorage.getItem('ws_recents');
-      if (cached) setRecents(migrateRecents(JSON.parse(cached)));
-    } catch {}
+      const cached = localStorage.getItem(recentsStorageKey);
+      setRecents(cached ? migrateRecents(JSON.parse(cached)) : []);
+    } catch { setRecents([]); }
+
+    // Then hydrate from DB. Skip if we're in personal (no-org) mode —
+    // /api/recents requires an active workspace.
+    if (activeOrgId === 'personal') return;
     (async () => {
       try {
-        const res = await fetch(`/api/recents?userId=${encodeURIComponent(clerkUserId)}`);
+        const res = await fetch('/api/recents');
         if (res.ok) {
           const { data } = await res.json();
-          if (data?.length) {
-            const migrated = migrateRecents(data);
-            setRecents(migrated);
-            try { localStorage.setItem('ws_recents', JSON.stringify(migrated)); } catch {}
-          }
+          const migrated = migrateRecents(data ?? []);
+          setRecents(migrated);
+          try { localStorage.setItem(recentsStorageKey, JSON.stringify(migrated)); } catch {}
         }
       } catch {}
     })();
-  }, [clerkUserId]);
-  // Sync localStorage cache whenever recents change (instant for next page load)
-  useEffect(() => { try { localStorage.setItem('ws_recents', JSON.stringify(recents)); } catch {} }, [recents]);
+  }, [clerkUserId, activeOrgId, recentsStorageKey]);
+  // Sync localStorage cache whenever recents change (instant for next page load).
+  useEffect(() => {
+    try { localStorage.setItem(recentsStorageKey, JSON.stringify(recents)); } catch {}
+  }, [recents, recentsStorageKey]);
   // Load favorites from localStorage
   useEffect(() => { setFavorites(loadFavorites()); }, []);
 
@@ -971,15 +994,16 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
       const filtered = prev.filter(r => r.key !== item.key);
       return [full, ...filtered].slice(0, 30);
     });
-    // Fire-and-forget persist to DB
-    if (clerkUserId) {
+    // Fire-and-forget persist to DB. Skip in personal (no-org) mode —
+    // /api/recents requires a workspace context via requirePermission.
+    if (clerkUserId && activeOrgId !== 'personal') {
       fetch('/api/recents', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: clerkUserId, item: full }),
+        body: JSON.stringify({ item: full }),
       }).catch(() => {});
     }
-  }, [clerkUserId]);
+  }, [clerkUserId, activeOrgId]);
 
   const openObject = useCallback((oid: string, name: string, tn?: string, tc?: string) => {
     navigateTo({ type: 'object', label: name, objectId: oid, objectName: name, typeName: tn, typeColor: tc || '#06B6D4', color: tc || '#06B6D4' });
@@ -1012,6 +1036,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openSqlEditor    = useCallback(() => navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' }), [navigateTo]);
   const openPages        = useCallback(() => navigateTo({ id: 'pages', type: 'pages', label: 'Pages' }), [navigateTo]);
   const openDatasets     = useCallback(() => navigateTo({ id: 'datasets', type: 'datasets', label: 'Datasets' }), [navigateTo]);
+  const openOrganization = useCallback(() => navigateTo({ id: 'organization', type: 'organization', label: 'Organization' }), [navigateTo]);
   const openHome = useCallback(() => {
   setCurrentView({ ...HOME_VIEW });
   setActivePanel(null);
@@ -1057,14 +1082,14 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   const value = useMemo<WorkspaceContextType>(() => ({
     currentView, navigateTo, trackRecent, recents,
-    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets,
+    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization,
     openGlobalSearch, activePanel, setActivePanel, togglePanel, railExpanded, setRailExpanded,
     openTab: navigateTo, tabs: [currentView], activeTabId: currentView.id,
     setActiveTab: () => {}, closeTab: () => openHome(),
     closeOtherTabs: () => {}, closeAllTabs: () => openHome(),
     pinTab: () => {}, unpinTab: () => {},
     updateTab: (id: string, u: Partial<WorkspaceTab>) => { setCurrentView(prev => prev.id === id ? { ...prev, ...u } : prev); },
-  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openGlobalSearch, activePanel, togglePanel, railExpanded, openHome]);
+  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openGlobalSearch, activePanel, togglePanel, railExpanded, openHome]);
 
   const hasPanel = activePanel !== null;
 
@@ -1072,7 +1097,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
         <div style={{ marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? PANEL_W : 0 }}>
           <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
@@ -1090,6 +1115,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'sql-editor'   && <SqlEditorTab />}
             {currentView.type === 'pages'        && <PageTab />}
             {currentView.type === 'datasets'     && <DatasetTab deepState={currentView.deepState} />}
+            {currentView.type === 'organization' && <OrganizationTab deepState={currentView.deepState} />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>
                 <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Brain size={28} style={{ color: C['ai-studio'] }} /></div>

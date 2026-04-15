@@ -140,7 +140,7 @@ export function useProjectAgent(options: UseProjectAgentOptions): UseProjectAgen
       // API uses scope=training_runs, returns { runs: [...] }
       const res = await fetch(
         `/api/projects?userId=${userId}&scope=training_runs`,
-        { headers: { 'X-User-Id': userId } }
+        { }
       );
 
       if (!res.ok) throw new Error(`Failed to fetch: ${res.status}`);

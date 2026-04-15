@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { getAccessTokenForService } from '@/lib/oauth/tokenService'; 
+import { getAccessTokenForService } from '@/lib/oauth/tokenService';
+import { requirePermission } from '@/lib/graphs/auth';
 
 const GRAPH_API_LIST_MAIL = 'https://graph.microsoft.com/v1.0/me/messages';
 
@@ -7,14 +8,13 @@ const GRAPH_API_LIST_MAIL = 'https://graph.microsoft.com/v1.0/me/messages';
  * Endpoint para listar los últimos correos, filtrando opcionalmente por estado.
  */
 export async function GET(request: Request) {
+    const ctx = await requirePermission('view');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+
     const { searchParams } = new URL(request.url);
-    const userId = searchParams.get('userId');
     const filter = searchParams.get('filter') || 'isRead eq false'; // Por defecto: no leídos
     const top = searchParams.get('top') || '5'; // Por defecto: 5
-
-    if (!userId) {
-        return NextResponse.json({ message: 'User ID is required.' }, { status: 400 });
-    }
 
     const { accessToken, error: tokenError } = await getAccessTokenForService(userId, 'outlook');
     

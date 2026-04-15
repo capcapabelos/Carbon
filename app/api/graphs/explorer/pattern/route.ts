@@ -20,7 +20,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 const DEFAULT_LIMIT = 30;
@@ -109,10 +110,10 @@ function pickDisplay(props: Record<string, unknown>, fallback: string): string {
 
 /** Load merged node/edge label definitions from graph_explorer. */
 async function loadSchema(userId: string) {
-  const { data: entries, error } = await supabaseAdmin
+  const { data: entries, error } = await supabaseRLS
     .from('graph_explorer')
     .select('node_labels, edge_labels')
-    .eq('user_id', userId);
+    ;
 
   if (error || !entries) return { nodeLabelMap: new Map<string, NodeLabelDef>(), edgeLabelList: [] as EdgeLabelDef[] };
 
@@ -157,7 +158,7 @@ async function loadNodes(
   limit: number,
   filter?: PatternFilter,
 ): Promise<{ nodes: DataNode[]; pkIndex: Map<string, string>; rowData: Map<string, Record<string, unknown>> }> {
-  let query = supabaseAdmin
+  let query = supabaseRLS
     .from('dataset_rows')
     .select('row_index, data')
     .eq('dataset_id', def.datasetId)
@@ -227,7 +228,7 @@ async function resolveEdges(
 
   if (edgeDef.datasetId && edgeDef.fromColumn && edgeDef.toColumn) {
     // ── Join table — works in both directions ──
-    const { data: edgeRows } = await supabaseAdmin
+    const { data: edgeRows } = await supabaseRLS
       .from('dataset_rows')
       .select('data')
       .eq('dataset_id', edgeDef.datasetId)
@@ -416,16 +417,19 @@ async function traversePath(
 // ── Handler ─────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   const body = await req.json();
-  const { userId, steps, limit: limitParam } = body as {
-    userId?: string;
+  const { steps, limit: limitParam } = body as {
     steps?: PatternStep[];
     limit?: number;
   };
 
-  if (!userId || !steps || steps.length === 0) {
+  if (!steps || steps.length === 0) {
     return NextResponse.json(
-      { error: 'userId and steps required' },
+      { error: 'bad_request', message: 'steps required' },
       { status: 400 },
     );
   }

@@ -98,7 +98,7 @@ export default function SyncPanel({
     (async () => {
       try {
         const resp = await fetch(
-          `/api/datasets?scope=orphan_match&userId=${encodeURIComponent(userId)}` +
+          `/api/datasets?scope=orphan_match)}` +
           `&service=${encodeURIComponent(service)}&names=${encodeURIComponent(names)}`,
         );
         if (!resp.ok || cancelled) return;

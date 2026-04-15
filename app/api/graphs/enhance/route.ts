@@ -17,18 +17,20 @@ import {
   enhanceGraphWithAI,
   applyAiEnhancement,
 } from '@/lib/graphs/enhance-with-ai';
+import { requirePermission } from '@/lib/graphs/auth';
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { userId, credentialId } = body as {
-      userId?: string;
-      credentialId?: string;
-    };
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
-    if (!userId || !credentialId) {
+    const body = await req.json();
+    const { credentialId } = body as { credentialId?: string };
+
+    if (!credentialId) {
       return NextResponse.json(
-        { error: 'userId and credentialId are required' },
+        { error: 'bad_request', message: 'credentialId is required' },
         { status: 400 },
       );
     }

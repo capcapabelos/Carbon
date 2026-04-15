@@ -1,20 +1,20 @@
-// app/api/studio/train/route.ts
+// app/api/studio/train/route.ts — v2.0 (workspace migration)
 /**
  * Training Orchestrator API — Start, monitor, and manage real fine-tuning jobs
  *
  * POST /api/studio/train
- *   Body: { userId, trainingRunId, apiKey, config? }
+ *   Body: { trainingRunId, apiKey, config? }
  *   → Exports active pairs as JSONL
  *   → Uploads to provider (OpenAI / Vertex / Together)
  *   → Creates fine-tuning job
  *   → Saves external job ID in training run metadata
  *   → Returns { externalJobId, provider, estimatedCost }
  *
- * GET /api/studio/train?userId=X&trainingRunId=Y
+ * GET /api/studio/train?trainingRunId=Y
  *   → Polls external job status from provider
  *   → Returns normalized { status, progress, metrics, fineTunedModelId }
  *
- * DELETE /api/studio/train?userId=X&trainingRunId=Y
+ * DELETE /api/studio/train?trainingRunId=Y
  *   → Cancels the external fine-tuning job
  *
  * SECURITY:
@@ -22,10 +22,17 @@
  *   - Each user provides their own provider API key
  *   - Keys are used only for the duration of the request
  *   - We never log or persist API keys
+ *
+ * v2.0: Clerk Organizations + RLS
+ *   - Auth via requirePermission; userId/workspaceId come from the Clerk session.
+ *   - project_files and training_pairs accessed through supabaseRLS — tenancy
+ *     enforced by Postgres RLS. Redundant `.eq('user_id', userId)` filters removed.
+ *   - BullMQ poll payload now includes workspaceId for downstream workers.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import {
   getProvider,
   resolveProviderName,
@@ -41,15 +48,19 @@ import { cacheApiKey, enqueuePollSingle } from '@/lib/workers/studio/training-st
 // ============================================================================
 
 export async function POST(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   let body: any;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { userId, trainingRunId, apiKey, config } = body;
+  const { trainingRunId, apiKey, config } = body;
 
-  if (!userId || !trainingRunId) {
-    return NextResponse.json({ error: 'userId and trainingRunId required' }, { status: 400 });
+  if (!trainingRunId) {
+    return NextResponse.json({ error: 'trainingRunId required' }, { status: 400 });
   }
 
   if (!apiKey) {
@@ -57,12 +68,11 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    // ── 1. Fetch training run metadata ──
-    const { data: run, error: runErr } = await supabaseAdmin
+    // ── 1. Fetch training run metadata (RLS-scoped) ──
+    const { data: run, error: runErr } = await supabaseRLS
       .from('project_files')
       .select('id, name, metadata')
       .eq('id', trainingRunId)
-      .eq('user_id', userId)
       .eq('type', 'training_run')
       .single();
 
@@ -84,12 +94,11 @@ export async function POST(request: NextRequest) {
     const providerName = resolveProviderName(meta.provider || 'openai');
     const provider = getProvider(providerName);
 
-    // ── 3. Export active pairs as JSONL ──
-    const { data: pairs, error: pairsErr } = await supabaseAdmin
+    // ── 3. Export active pairs as JSONL (RLS-scoped) ──
+    const { data: pairs, error: pairsErr } = await supabaseRLS
       .from('training_pairs')
       .select('messages')
       .eq('training_run_id', trainingRunId)
-      .eq('user_id', userId)
       .eq('status', 'active')
       .order('pair_index');
 
@@ -184,6 +193,7 @@ export async function POST(request: NextRequest) {
       completedAt: null,
       metrics: null,
       error: null,
+      workspaceId,
     };
 
     const updatedMeta = {
@@ -194,17 +204,18 @@ export async function POST(request: NextRequest) {
       started_at: meta.started_at || new Date().toISOString(),
     };
 
-    await supabaseAdmin
+    await supabaseRLS
       .from('project_files')
       .update({ metadata: updatedMeta, updated_at: new Date().toISOString() })
-      .eq('id', trainingRunId)
-      .eq('user_id', userId);
+      .eq('id', trainingRunId);
 
     // Cache API key for the status polling worker (encrypted, 24h TTL)
     await cacheApiKey(trainingRunId, apiKey);
 
-    // Trigger an immediate first poll (don't wait for the 30s schedule)
-    await enqueuePollSingle(trainingRunId, userId).catch(() => {});
+    // Trigger an immediate first poll (don't wait for the 30s schedule).
+    // Worker uses trainingRunId + userId to look up the run; workspaceId
+    // is stamped in metadata for any downstream INSERTs.
+    await enqueuePollSingle(trainingRunId, userId, workspaceId).catch(() => {});
 
     console.log(`[Train] Started ${providerName} job ${jobResult.externalJobId} for run ${trainingRunId} (${pairs.length} pairs, ~$${costEstimate.estimatedCostUsd})`);
 
@@ -229,22 +240,23 @@ export async function POST(request: NextRequest) {
 // ============================================================================
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
   const sp = request.nextUrl.searchParams;
-  const userId = sp.get('userId');
   const trainingRunId = sp.get('trainingRunId');
   const apiKey = sp.get('apiKey'); // passed as query param for polling
 
-  if (!userId || !trainingRunId) {
-    return NextResponse.json({ error: 'userId and trainingRunId required' }, { status: 400 });
+  if (!trainingRunId) {
+    return NextResponse.json({ error: 'trainingRunId required' }, { status: 400 });
   }
 
   try {
-    // Fetch training run
-    const { data: run, error } = await supabaseAdmin
+    // Fetch training run (RLS-scoped)
+    const { data: run, error } = await supabaseRLS
       .from('project_files')
       .select('metadata')
       .eq('id', trainingRunId)
-      .eq('user_id', userId)
       .single();
 
     if (error || !run) {
@@ -315,11 +327,10 @@ export async function GET(request: NextRequest) {
         } : {}),
       };
 
-      await supabaseAdmin
+      await supabaseRLS
         .from('project_files')
         .update({ metadata: updatedMeta, updated_at: new Date().toISOString() })
-        .eq('id', trainingRunId)
-        .eq('user_id', userId);
+        .eq('id', trainingRunId);
     }
 
     return NextResponse.json({
@@ -351,21 +362,22 @@ export async function GET(request: NextRequest) {
 // ============================================================================
 
 export async function DELETE(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+
   const sp = request.nextUrl.searchParams;
-  const userId = sp.get('userId');
   const trainingRunId = sp.get('trainingRunId');
   const apiKey = sp.get('apiKey');
 
-  if (!userId || !trainingRunId || !apiKey) {
-    return NextResponse.json({ error: 'userId, trainingRunId, and apiKey required' }, { status: 400 });
+  if (!trainingRunId || !apiKey) {
+    return NextResponse.json({ error: 'trainingRunId and apiKey required' }, { status: 400 });
   }
 
   try {
-    const { data: run, error } = await supabaseAdmin
+    const { data: run, error } = await supabaseRLS
       .from('project_files')
       .select('metadata')
       .eq('id', trainingRunId)
-      .eq('user_id', userId)
       .single();
 
     if (error || !run) {
@@ -392,11 +404,10 @@ export async function DELETE(request: NextRequest) {
         },
       };
 
-      await supabaseAdmin
+      await supabaseRLS
         .from('project_files')
         .update({ metadata: updatedMeta, updated_at: new Date().toISOString() })
-        .eq('id', trainingRunId)
-        .eq('user_id', userId);
+        .eq('id', trainingRunId);
     }
 
     return NextResponse.json({

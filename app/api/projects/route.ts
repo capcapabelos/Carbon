@@ -1,26 +1,37 @@
-// app/api/projects/route.ts
+// app/api/projects/route.ts — v2.0 (workspace migration)
 /**
  * Projects API — Full Compass filesystem CRUD
  *
- * GET  /api/projects?userId=X                                    → list all projects
- * GET  /api/projects?userId=X&projectId=Y                        → project + root files
- * GET  /api/projects?userId=X&projectId=Y&parentId=Z             → files in folder
- * GET  /api/projects?userId=X&projectId=Y&filter=trashed         → trashed files
- * GET  /api/projects?userId=X&projectId=Y&filter=pinned          → pinned files
- * GET  /api/projects?userId=X&projectId=Y&filter=autosaved       → autosaved files
- * GET  /api/projects?userId=X&projectId=Y&filter=file_ref        → file references
- * GET  /api/projects?userId=X&projectId=Y&filter=ext_ref         → external references
- * GET  /api/projects?userId=X&scope=my_files                     → all files created by user
- * GET  /api/projects?userId=X&scope=training_runs                → all training runs across projects
- * POST /api/projects                                             → create project or file
- * PUT  /api/projects                                             → update project or file
- * DELETE /api/projects?userId=X&id=Y&type=project|file           → soft delete (trash)
- * DELETE /api/projects?userId=X&id=Y&type=file&permanent=true    → permanent delete
+ * v2.0: Clerk Organizations + RLS (post user_projects migration 20260427/28)
+ *   - `user_projects.workspace_id` is NOT NULL; `user_id` renamed to `created_by`.
+ *   - `user_projects`, `project_files`, `datasets`, `object_types`, `objects`,
+ *     `link_types`, `object_links`, `dataset_rows`, `dataset_transactions` are
+ *     all RLS-enforced. Reads/writes go through `supabaseRLS`.
+ *   - `requirePermission('view' | 'write')` replaces `?userId=` threading.
+ *   - Redundant `.eq('user_id', …)` / `.eq('created_by', …)` filters dropped —
+ *     tenancy is enforced at the DB layer.
+ *   - `supabaseAdmin` is no longer used here (no cross-tenant ops required).
+ *
+ * GET  /api/projects                                               → list all projects
+ * GET  /api/projects?projectId=Y                                   → project + root files
+ * GET  /api/projects?projectId=Y&parentId=Z                        → files in folder
+ * GET  /api/projects?projectId=Y&filter=trashed                    → trashed files
+ * GET  /api/projects?projectId=Y&filter=pinned                     → pinned files
+ * GET  /api/projects?projectId=Y&filter=autosaved                  → autosaved files
+ * GET  /api/projects?projectId=Y&filter=file_ref                   → file references
+ * GET  /api/projects?projectId=Y&filter=ext_ref                    → external references
+ * GET  /api/projects?scope=my_files                                → all files in workspace
+ * GET  /api/projects?scope=training_runs                           → all training runs
+ * POST /api/projects                                               → create project or file
+ * PUT  /api/projects                                               → update project or file
+ * DELETE /api/projects?id=Y&type=project|file                      → soft delete (trash)
+ * DELETE /api/projects?id=Y&type=file&permanent=true               → permanent delete
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { enrichDatasetsWithOrphanFlag } from '@/lib/datasets/orphan-rebirth';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ── Enrich object_type / object files with icon & color from object_types ──
 async function enrichObjectFiles(files: any[]) {
@@ -32,7 +43,7 @@ async function enrichObjectFiles(files: any[]) {
     f.source_id || f.metadata?.objectTypeId || f.metadata?.object_type_id
   ).filter(Boolean))];
   if (otIds.length === 0) return;
-  const { data: otRows } = await supabaseAdmin
+  const { data: otRows } = await supabaseRLS
     .from('object_types').select('id, icon, color').in('id', otIds);
   if (!otRows || otRows.length === 0) return;
   const otMap = new Map(otRows.map((r: any) => [r.id, r]));
@@ -52,7 +63,7 @@ async function enrichLinkTypeFiles(files: any[]) {
   if (linkFiles.length === 0) return;
   const ltIds = [...new Set(linkFiles.map((f: any) => f.source_id).filter(Boolean))];
   if (ltIds.length === 0) return;
-  const { data: ltRows } = await supabaseAdmin
+  const { data: ltRows } = await supabaseRLS
     .from('link_types')
     .select('id, source_type_id, target_type_id, source_type:object_types!link_types_source_type_id_fkey(name), target_type:object_types!link_types_target_type_id_fkey(name)')
     .in('id', ltIds);
@@ -73,16 +84,15 @@ async function enrichLinkTypeFiles(files: any[]) {
 // ============================================================================
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
+
   const sp = request.nextUrl.searchParams;
-  const userId = sp.get('userId');
   const projectId = sp.get('projectId');
   const parentId = sp.get('parentId');
   const filter = sp.get('filter'); // trashed | pinned | autosaved | file_ref | ext_ref
   const scope = sp.get('scope');   // my_files | shared | training_runs
-
-  if (!userId) {
-    return NextResponse.json({ error: 'userId required' }, { status: 400 });
-  }
 
   // ── Scope: file_path — build the breadcrumb /space/project/folder/.../file.name ──
   // Walks project_files.parent_id from a fileId up to the root, then prepends
@@ -101,11 +111,10 @@ export async function GET(request: NextRequest) {
     let parentFolderId: string | null = null;
     let isFirstHop = true;
     for (let depth = 0; depth < 16 && currentId; depth++) {
-      const result: { data: { id: string; name: string; parent_id: string | null; project_id: string | null } | null; error: any } = await supabaseAdmin
+      const result: { data: { id: string; name: string; parent_id: string | null; project_id: string | null } | null; error: any } = await supabaseRLS
         .from('project_files')
         .select('id, name, parent_id, project_id')
         .eq('id', currentId)
-        .eq('user_id', userId)
         .single();
       if (result.error || !result.data) break;
       segments.unshift(result.data.name);
@@ -120,11 +129,10 @@ export async function GET(request: NextRequest) {
     let projectName: string | null = null;
     let space: string | null = null;
     if (projectId) {
-      const { data: proj } = await supabaseAdmin
+      const { data: proj } = await supabaseRLS
         .from('user_projects')
         .select('name, space')
         .eq('id', projectId)
-        .eq('user_id', userId)
         .single();
       projectName = proj?.name || null;
       space = proj?.space || null;
@@ -145,10 +153,9 @@ export async function GET(request: NextRequest) {
     if (!credentialId) {
       return NextResponse.json({ error: 'credentialId required' }, { status: 400 });
     }
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('project_files')
       .select('*')
-      .eq('user_id', userId)
       .eq('type', 'source')
       .eq('source_id', credentialId)
       .eq('trash_status', 'active')
@@ -169,10 +176,9 @@ export async function GET(request: NextRequest) {
   // next to sources whose filesystem entry has been soft-deleted but
   // whose credential is still alive. Returns { credentialIds: string[] }.
   if (scope === 'trashed_source_credentials') {
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('project_files')
       .select('source_id')
-      .eq('user_id', userId)
       .eq('type', 'source')
       .eq('trash_status', 'trashed')
       .not('source_id', 'is', null);
@@ -197,10 +203,9 @@ export async function GET(request: NextRequest) {
   // Returns { fileIds: string[] }.
   if (scope === 'orphaned_dataset_files') {
     try {
-      const { data: rows, error } = await supabaseAdmin
+      const { data: rows, error } = await supabaseRLS
         .from('datasets')
         .select('file_id, status, credential_id')
-        .eq('user_id', userId)
         .not('file_id', 'is', null);
       if (error) {
         console.error('[Projects API] orphaned_dataset_files error:', error.message);
@@ -222,10 +227,9 @@ export async function GET(request: NextRequest) {
   // without having to issue one request per credential. Single round trip.
   // Returns { counts: { [credentialId]: number } }.
   if (scope === 'sync_counts') {
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('project_files')
       .select('source_id')
-      .eq('user_id', userId)
       .eq('type', 'sync')
       .eq('trash_status', 'active')
       .not('source_id', 'is', null);
@@ -250,10 +254,9 @@ export async function GET(request: NextRequest) {
     if (!credentialId) {
       return NextResponse.json({ error: 'credentialId required' }, { status: 400 });
     }
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('project_files')
       .select('*, user_projects!inner(name, space)')
-      .eq('user_id', userId)
       .eq('type', 'sync')
       .eq('source_id', credentialId)
       .eq('trash_status', 'active')
@@ -269,7 +272,7 @@ export async function GET(request: NextRequest) {
   // ── Scope: files_by_ids — bulk lookup of project_files rows by id list ──
   // Used by GraphEditor.expandArtifact to hydrate metadata for candidate
   // artifacts during expansion (training_run, trained_model, notebook, sync,
-  // etc.). Idempotent, scoped to the requesting user. Returns { files: [] }.
+  // etc.). Idempotent, scoped by RLS. Returns { files: [] }.
   if (scope === 'files_by_ids') {
     const idsParam = sp.get('ids') || '';
     const ids = idsParam.split(',').map(s => s.trim()).filter(Boolean);
@@ -278,10 +281,9 @@ export async function GET(request: NextRequest) {
     }
     // Hard cap to keep query bounded — callers should batch if they need more.
     const safeIds = ids.slice(0, 500);
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('project_files')
       .select('id, name, type, project_id, parent_id, source_id, metadata, created_at, updated_at')
-      .eq('user_id', userId)
       .in('id', safeIds)
       .eq('trash_status', 'active');
 
@@ -304,10 +306,9 @@ export async function GET(request: NextRequest) {
     if (!credentialId) {
       return NextResponse.json({ error: 'credentialId required' }, { status: 400 });
     }
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('project_files')
       .select('id, name, project_id, parent_id, source_id, metadata, created_at, updated_at')
-      .eq('user_id', userId)
       .eq('type', 'dataset')
       .eq('source_id', credentialId)
       .eq('trash_status', 'active')
@@ -324,10 +325,9 @@ export async function GET(request: NextRequest) {
   if (scope === 'training_runs') {
     const statusFilter = sp.get('status'); // queued | training | ready | failed
 
-    let query = supabaseAdmin
+    let query = supabaseRLS
       .from('project_files')
       .select('*, user_projects!inner(name, space)')
-      .eq('user_id', userId)
       .eq('trash_status', 'active')
       .eq('type', 'training_run')
       .order('updated_at', { ascending: false });
@@ -348,7 +348,7 @@ export async function GET(request: NextRequest) {
   }
 
   // ── Scope: "graphs" — all twin graphs (project_files of type 'graph') ──
-  // Used by the Twin home view to list every graph the user owns across
+  // Used by the Twin home view to list every graph in the workspace across
   // projects. The 'graph' type is reserved for Twin items as of the
   // paradigm shift; the legacy NodeTab editor's graphs share the type
   // for now (no migration), but this scope returns them all the same
@@ -368,12 +368,11 @@ export async function GET(request: NextRequest) {
     // while graphs are sketching-scale. When graphs grow, denormalise
     // node/edge counts into columns on the graphs table and select
     // those instead.
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('project_files')
       .select(
         'id, name, type, project_id, parent_id, source_id, metadata, created_at, updated_at, graphs(state, updated_at)',
       )
-      .eq('user_id', userId)
       .eq('type', 'graph')
       .eq('trash_status', 'active')
       .order('updated_at', { ascending: false })
@@ -386,12 +385,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ graphs: data || [] });
   }
 
-  // ── Scope: "Your files" — all files created by user across projects ──
+  // ── Scope: "Your files" — all files in the workspace across projects ──
   if (scope === 'my_files') {
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('project_files')
       .select('*, user_projects!inner(name, space)')
-      .eq('user_id', userId)
       .eq('trash_status', 'active')
       .order('updated_at', { ascending: false })
       .limit(100);
@@ -411,18 +409,16 @@ export async function GET(request: NextRequest) {
 
     if (!q.trim()) {
       // Empty query → return recent items across all types
-      const { data: recentProjects } = await supabaseAdmin
+      const { data: recentProjects } = await supabaseRLS
         .from('user_projects')
         .select('id, name, description, space, updated_at')
-        .eq('user_id', userId)
         .eq('trash_status', 'active')
         .order('updated_at', { ascending: false })
         .limit(5);
 
-      const { data: recentFiles } = await supabaseAdmin
+      const { data: recentFiles } = await supabaseRLS
         .from('project_files')
         .select('id, name, type, parent_id, project_id, source_id, metadata, updated_at, user_projects!inner(name, space)')
-        .eq('user_id', userId)
         .eq('trash_status', 'active')
         .order('updated_at', { ascending: false })
         .limit(15);
@@ -466,34 +462,30 @@ export async function GET(request: NextRequest) {
       { data: matchedObjectTypes },
       { data: matchedObjects },
     ] = await Promise.all([
-      supabaseAdmin
+      supabaseRLS
         .from('user_projects')
         .select('id, name, description, space, updated_at')
-        .eq('user_id', userId)
         .eq('trash_status', 'active')
         .ilike('name', searchTerm)
         .order('updated_at', { ascending: false })
         .limit(10),
-      supabaseAdmin
+      supabaseRLS
         .from('project_files')
         .select('id, name, type, parent_id, project_id, source_id, metadata, updated_at, user_projects!inner(name, space)')
-        .eq('user_id', userId)
         .eq('trash_status', 'active')
         .ilike('name', searchTerm)
         .order('updated_at', { ascending: false })
         .limit(20),
-      supabaseAdmin
+      supabaseRLS
         .from('object_types')
         .select('id, name, color, icon, status, updated_at')
-        .eq('user_id', userId)
         .neq('status', 'archived')
         .ilike('name', searchTerm)
         .order('name')
         .limit(10),
-      supabaseAdmin
+      supabaseRLS
         .from('objects')
         .select('id, name, object_type_id, updated_at, object_types!inner(name, color, icon)')
-        .eq('user_id', userId)
         .neq('status', 'archived')
         .ilike('name', searchTerm)
         .order('name')
@@ -563,10 +555,9 @@ export async function GET(request: NextRequest) {
 
   // ── List all projects ──
   if (!projectId) {
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('user_projects')
       .select('*')
-      .eq('user_id', userId)
       .eq('trash_status', 'active')
       .order('updated_at', { ascending: false });
 
@@ -578,11 +569,12 @@ export async function GET(request: NextRequest) {
   }
 
   // ── Get project ──
-  const { data: project, error: projErr } = await supabaseAdmin
+  // RLS hides rows outside the workspace — collapse "not found" / "not yours"
+  // into a single 404 (security via obscurity: don't leak existence).
+  const { data: project, error: projErr } = await supabaseRLS
     .from('user_projects')
     .select('*')
     .eq('id', projectId)
-    .eq('user_id', userId)
     .single();
 
   if (projErr || !project) {
@@ -590,11 +582,10 @@ export async function GET(request: NextRequest) {
   }
 
   // ── Build files query based on filter ──
-  let filesQuery = supabaseAdmin
+  let filesQuery = supabaseRLS
     .from('project_files')
     .select('*')
-    .eq('project_id', projectId)
-    .eq('user_id', userId);
+    .eq('project_id', projectId);
 
   switch (filter) {
     case 'trashed':
@@ -655,14 +646,14 @@ export async function GET(request: NextRequest) {
   if (files && files.length > 0) await enrichObjectFiles(files); await enrichLinkTypeFiles(files);
 
   // Count total active files in project
-  const { count } = await supabaseAdmin
+  const { count } = await supabaseRLS
     .from('project_files')
     .select('id', { count: 'exact', head: true })
     .eq('project_id', projectId)
     .eq('trash_status', 'active');
 
   // Count pinned separately for the badge
-  const { count: pinnedCount } = await supabaseAdmin
+  const { count: pinnedCount } = await supabaseRLS
     .from('project_files')
     .select('id', { count: 'exact', head: true })
     .eq('project_id', projectId)
@@ -670,7 +661,7 @@ export async function GET(request: NextRequest) {
     .eq('pinned', true);
 
   // Count trashed for badge
-  const { count: trashedCount } = await supabaseAdmin
+  const { count: trashedCount } = await supabaseRLS
     .from('project_files')
     .select('id', { count: 'exact', head: true })
     .eq('project_id', projectId)
@@ -680,7 +671,7 @@ export async function GET(request: NextRequest) {
   let folderName: string | null = null;
    let folderParentId: string | null = null;
    if (parentId) {
-    const { data: parentFolder } = await supabaseAdmin
+    const { data: parentFolder } = await supabaseRLS
        .from('project_files')
        .select('name, parent_id')
       .eq('id', parentId)
@@ -705,16 +696,16 @@ export async function GET(request: NextRequest) {
 // ============================================================================
 
 export async function POST(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   let body: any;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { userId, type } = body;
-  if (!userId) {
-    console.error('[Projects API] POST missing userId');
-    return NextResponse.json({ error: 'userId required' }, { status: 400 });
-  }
+  const { type } = body;
 
   // ── Create project ──
   if (type === 'project') {
@@ -723,10 +714,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'name required' }, { status: 400 });
     }
 
-    const { data, error } = await supabaseAdmin
+    // user_projects is workspace-scoped (migration 20260427/28):
+    //   workspace_id NOT NULL, created_by TEXT (formerly user_id). RLS
+    //   enforces the tenant boundary — we set both columns on INSERT.
+    const { data, error } = await supabaseRLS
       .from('user_projects')
       .insert({
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         name: name.trim(),
         description: description || '',
         portfolio: portfolio || '',
@@ -754,11 +749,12 @@ const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'ob
     return NextResponse.json({ error: `Invalid fileType. Must be: ${validTypes.join(', ')}` }, { status: 400 });
   }
 
-  const { data, error } = await supabaseAdmin
+  const { data, error } = await supabaseRLS
     .from('project_files')
     .insert({
       project_id: projectId,
-      user_id: userId,
+      workspace_id: workspaceId,
+      created_by: userId,
       parent_id: parentId || null,
       name: name.trim(),
       type: fileType,
@@ -783,16 +779,22 @@ const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'ob
 // ============================================================================
 
 export async function PUT(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   let body: any;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { userId, id, type, updates } = body;
-  if (!userId || !id || !updates) {
-    return NextResponse.json({ error: 'userId, id, and updates required' }, { status: 400 });
+  const { id, type, updates } = body;
+  if (!id || !updates) {
+    return NextResponse.json({ error: 'id and updates required' }, { status: 400 });
   }
 
+  // Both tables are RLS-enforced — dynamic table name is safe: RLS
+  // prevents cross-workspace updates even via dynamic routing.
   const table = type === 'project' ? 'user_projects' : 'project_files';
 
   const safeFields: Record<string, any> = {};
@@ -815,11 +817,10 @@ export async function PUT(request: NextRequest) {
     type === 'file'
     && safeFields.parent_id !== undefined
   ) {
-    const { data: existing } = await supabaseAdmin
+    const { data: existing } = await supabaseRLS
       .from('project_files')
       .select('type, project_id, metadata')
       .eq('id', id)
-      .eq('user_id', userId)
       .single();
 
     if (existing?.type === 'sync') {
@@ -833,17 +834,16 @@ export async function PUT(request: NextRequest) {
         const segments: string[] = [];
         let cursor: string | null = newParentId;
         for (let depth = 0; depth < 16 && cursor; depth++) {
-          const result: { data: { name: string; parent_id: string | null } | null } = await supabaseAdmin
+          const result: { data: { name: string; parent_id: string | null } | null } = await supabaseRLS
             .from('project_files')
             .select('name, parent_id')
             .eq('id', cursor)
-            .eq('user_id', userId)
             .single();
           if (!result.data) break;
           segments.unshift(result.data.name);
           cursor = result.data.parent_id || null;
         }
-        const { data: proj } = await supabaseAdmin
+        const { data: proj } = await supabaseRLS
           .from('user_projects')
           .select('name')
           .eq('id', existing.project_id)
@@ -854,7 +854,7 @@ export async function PUT(request: NextRequest) {
           : `/${segments.join('/')}`;
       } else {
         // Moved to project root
-        const { data: proj } = await supabaseAdmin
+        const { data: proj } = await supabaseRLS
           .from('user_projects')
           .select('name')
           .eq('id', existing.project_id)
@@ -885,11 +885,10 @@ export async function PUT(request: NextRequest) {
     }
   }
 
-  const { data, error } = await supabaseAdmin
+  const { data, error } = await supabaseRLS
     .from(table)
     .update(safeFields)
     .eq('id', id)
-    .eq('user_id', userId)
     .select()
     .single();
 
@@ -899,7 +898,7 @@ export async function PUT(request: NextRequest) {
 
   // If restoring from trash (trash_status changed to 'active'), also restore associated datasets
   if (type === 'file' && safeFields.trash_status === 'active') {
-    await supabaseAdmin
+    await supabaseRLS
       .from('datasets')
       .update({ status: 'active' })
       .eq('file_id', id);
@@ -913,14 +912,17 @@ export async function PUT(request: NextRequest) {
 // ============================================================================
 
 export async function DELETE(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   const sp = request.nextUrl.searchParams;
-  const userId = sp.get('userId');
   const id = sp.get('id');
   const type = sp.get('type');
   const permanent = sp.get('permanent') === 'true';
 
-  if (!userId || !id || !type) {
-    return NextResponse.json({ error: 'userId, id, and type required' }, { status: 400 });
+  if (!id || !type) {
+    return NextResponse.json({ error: 'id and type required' }, { status: 400 });
   }
 
   const table = type === 'project' ? 'user_projects' : 'project_files';
@@ -928,7 +930,7 @@ export async function DELETE(request: NextRequest) {
   if (permanent) {
     // Hard delete — permanently remove + cascade to datasets
     // 1. Delete associated dataset_rows and datasets if this is a dataset file
-    const { data: linkedDatasets } = await supabaseAdmin
+    const { data: linkedDatasets } = await supabaseRLS
       .from('datasets')
       .select('id')
       .eq('file_id', id);
@@ -937,50 +939,48 @@ export async function DELETE(request: NextRequest) {
       const datasetIds = linkedDatasets.map(d => d.id);
       // Delete rows first
       for (const dsId of datasetIds) {
-        await supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', dsId);
-        await supabaseAdmin.from('dataset_transactions').delete().eq('dataset_id', dsId);
+        await supabaseRLS.from('dataset_rows').delete().eq('dataset_id', dsId);
+        await supabaseRLS.from('dataset_transactions').delete().eq('dataset_id', dsId);
       }
       // Delete datasets
-      await supabaseAdmin.from('datasets').delete().in('id', datasetIds);
+      await supabaseRLS.from('datasets').delete().in('id', datasetIds);
       console.log(`[Projects API] Cascade-deleted ${datasetIds.length} datasets for file ${id}`);
     }
 
     // 2. If it's a folder, also delete children recursively
     if (type === 'file') {
       // Get all child files (for folders)
-      const { data: children } = await supabaseAdmin
+      const { data: children } = await supabaseRLS
         .from('project_files')
         .select('id')
-        .eq('parent_id', id)
-        .eq('user_id', userId);
+        .eq('parent_id', id);
 
       if (children && children.length > 0) {
         for (const child of children) {
           // Cascade-delete child datasets
-          const { data: childDs } = await supabaseAdmin
+          const { data: childDs } = await supabaseRLS
             .from('datasets')
             .select('id')
             .eq('file_id', child.id);
 
           if (childDs && childDs.length > 0) {
             for (const ds of childDs) {
-              await supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', ds.id);
-              await supabaseAdmin.from('dataset_transactions').delete().eq('dataset_id', ds.id);
+              await supabaseRLS.from('dataset_rows').delete().eq('dataset_id', ds.id);
+              await supabaseRLS.from('dataset_transactions').delete().eq('dataset_id', ds.id);
             }
-            await supabaseAdmin.from('datasets').delete().in('id', childDs.map(d => d.id));
+            await supabaseRLS.from('datasets').delete().in('id', childDs.map(d => d.id));
           }
         }
         // Delete all children files
-        await supabaseAdmin.from('project_files').delete().in('id', children.map(c => c.id));
+        await supabaseRLS.from('project_files').delete().in('id', children.map(c => c.id));
       }
     }
 
     // 3. Delete the file/project itself
-    const { error } = await supabaseAdmin
+    const { error } = await supabaseRLS
       .from(table)
       .delete()
-      .eq('id', id)
-      .eq('user_id', userId);
+      .eq('id', id);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
@@ -990,11 +990,10 @@ export async function DELETE(request: NextRequest) {
 
   // Soft delete — move to trash (cascade to children if folder)
   const now = new Date().toISOString();
-  const { error } = await supabaseAdmin
+  const { error } = await supabaseRLS
     .from(table)
     .update({ trash_status: 'trashed', trashed_at: now })
-    .eq('id', id)
-    .eq('user_id', userId);
+    .eq('id', id);
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -1002,7 +1001,7 @@ export async function DELETE(request: NextRequest) {
 
   // Also mark associated datasets as trashed (soft — reversible)
   if (type === 'file') {
-    await supabaseAdmin
+    await supabaseRLS
       .from('datasets')
       .update({ status: 'trashed' })
       .eq('file_id', id);
@@ -1010,22 +1009,20 @@ export async function DELETE(request: NextRequest) {
 
   // Cascade: also trash children if it's a folder
   if (type === 'file') {
-    const { data: children } = await supabaseAdmin
+    const { data: children } = await supabaseRLS
       .from('project_files')
       .select('id')
-      .eq('parent_id', id)
-      .eq('user_id', userId);
+      .eq('parent_id', id);
 
-    await supabaseAdmin
+    await supabaseRLS
       .from('project_files')
       .update({ trash_status: 'trashed', trashed_at: now })
-      .eq('parent_id', id)
-      .eq('user_id', userId);
+      .eq('parent_id', id);
 
     // Also trash datasets of children
     if (children && children.length > 0) {
       for (const child of children) {
-        await supabaseAdmin
+        await supabaseRLS
           .from('datasets')
           .update({ status: 'trashed' })
           .eq('file_id', child.id);

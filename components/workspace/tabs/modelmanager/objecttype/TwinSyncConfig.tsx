@@ -61,7 +61,7 @@ export default function TwinSyncConfig({
     (async () => {
       try {
         // Check if the object type exists and has objects — fully native Supabase
-        const res = await fetch(`/api/model?objectTypeId=${objectType.id}&userId=${userId}`);
+        const res = await fetch(`/api/model?objectTypeId=${objectType.id}`);
         if (cancelled) return;
         if (!res.ok) { setTwinStatus('error'); return; }
         const data = await res.json();

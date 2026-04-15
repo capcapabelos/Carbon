@@ -11,12 +11,12 @@
  *   - Description text at top explaining data source options
  *
  * Data sources:
- *   1. Datasets        → GET /api/dashboards/data?userId=X&source=dataset
- *   2. Object Types    → GET /api/dashboards/data?userId=X&source=object_type
- *   3. Objects         → GET /api/dashboards/data?userId=X&source=objects&objectTypeId=Y
- *   4. Link Types      → GET /api/dashboards/data?userId=X&source=link_type
- *   5. Knowledge       → GET /api/dashboards/data?userId=X&source=knowledge
- *   6. Twin Graph      → GET /api/dashboards/data?userId=X&source=twin_graph
+ *   1. Datasets        → GET /api/dashboards/data?source=dataset
+ *   2. Object Types    → GET /api/dashboards/data?source=object_type
+ *   3. Objects         → GET /api/dashboards/data?source=objects&objectTypeId=Y
+ *   4. Link Types      → GET /api/dashboards/data?source=link_type
+ *   5. Knowledge       → GET /api/dashboards/data?source=knowledge
+ *   6. Twin Graph      → GET /api/dashboards/data?source=twin_graph
  */
 
 'use client';
@@ -138,7 +138,7 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
     if (!userId) return;
     setIsLoading(true);
     try {
-      let url = `/api/dashboards/data?userId=${userId}&source=${cat}`;
+      let url = `/api/dashboards/data?source=${cat}`;
       if (cat === 'objects' && selectedObjectTypeId) url += `&objectTypeId=${selectedObjectTypeId}`;
       const resp = await fetch(url);
       if (!resp.ok) throw new Error('Failed');
@@ -150,7 +150,7 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
         case 'objects': setObjects(data.items || []); break;
         case 'knowledge': {
           // Fetch tree view: folders + nested snippets
-          const treeResp = await fetch(`/api/dashboards/data?userId=${userId}&source=knowledge_tree`);
+          const treeResp = await fetch(`/api/dashboards/data?source=knowledge_tree`);
           if (treeResp.ok) {
             const treeData = await treeResp.json();
             setKnowledgeFolders(treeData.folders || []);

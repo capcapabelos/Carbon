@@ -304,7 +304,12 @@
       "Bash(find /c/storelyAI -path \"*/supabase/migrations/*.sql\" -type f -exec wc -l {} +)",
       "Bash(find /c/storelyAI/supabase/migrations -name \"*.sql\" -exec grep -l \"graph_explorer\\\\|CREATE TABLE\" {} \\\\;)",
       "Bash(grep -n \"cardinality\" /c/storelyAI/app/api/graphs/explorer/*.ts)",
-      "Bash(find /c/storelyAI/app/api/graphs -name \"*.ts\" -type f -exec grep -l \"graph_catalogs\\\\|graph_edge_labels\" {} \\\\;)"
+      "Bash(find /c/storelyAI/app/api/graphs -name \"*.ts\" -type f -exec grep -l \"graph_catalogs\\\\|graph_edge_labels\" {} \\\\;)",
+      "Bash(ls -la /c/storelyAI/lib/workers/graph*)",
+      "WebFetch(domain:docs.kuzudb.com)",
+      "Bash(grep -r \"dataset_rows\\\\|table schema\\\\|CREATE TABLE\" /c/storelyAI/lib/db/*.ts)",
+      "Bash(cat /c/storelyAI/.github/workflows/*.yml)",
+      "Bash(cat /c/storelyAI/supabase/migrations/*.sql)"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail",

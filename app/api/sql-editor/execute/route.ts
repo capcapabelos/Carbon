@@ -155,7 +155,7 @@ async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogE
   const { data, error } = await supabaseAdmin
     .from('datasets')
     .select('id, name, display_name, schema')
-    .eq('user_id', userId)
+    .eq('created_by', userId)
     .order('updated_at', { ascending: false })
     .limit(500);
 
@@ -315,7 +315,7 @@ async function executeExternal(
     .from('user_credentials')
     .select('*')
     .eq('id', connectionId)
-    .eq('user_id', userId)
+    .eq('created_by', userId)
     .single();
 
   if (credErr || !cred) {

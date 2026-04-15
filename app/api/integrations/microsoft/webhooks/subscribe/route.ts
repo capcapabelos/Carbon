@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/logger/token-db';
 import { getAccessTokenForService } from '@/lib/oauth/tokenService';
+import { requirePermission } from '@/lib/graphs/auth';
 
 const GRAPH_SUBSCRIPTION_URL = 'https://graph.microsoft.com/v1.0/subscriptions';
 // Usamos 2800 minutos (aprox 46 horas) para estar seguros dentro del límite de 4230 min
@@ -8,12 +9,10 @@ const MAX_SUBSCRIPTION_MINUTES = 2800;
 
 const OUTLOOK_RESOURCES = ['/me/messages', '/me/events'];
 
-export async function POST(request: Request) {
-    const { userId } = await request.json();
-
-    if (!userId) {
-        return NextResponse.json({ message: 'User ID is required' }, { status: 400 });
-    }
+export async function POST(_request: Request) {
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
     let successCount = 0;
     let failureMessages = [];
@@ -34,7 +33,9 @@ export async function POST(request: Request) {
             const clientState = `${userId}-${Math.random().toString(36).substring(2)}`;
             // Calculamos la fecha de expiración
             const expirationDateTime = new Date(Date.now() + MAX_SUBSCRIPTION_MINUTES * 60 * 1000).toISOString();
-            const notificationUrl = `https://www.storely.ai/api/integrations/microsoft/webhooks/listener`;
+            const base = process.env.NEXT_PUBLIC_BASE_URL;
+            if (!base) throw new Error('NEXT_PUBLIC_BASE_URL is not set — cannot register Microsoft webhooks');
+            const notificationUrl = `${base.replace(/\/+$/, '')}/api/integrations/microsoft/webhooks/listener`;
 
             const subscriptionPayload = {
                 changeType: 'created,updated,deleted',

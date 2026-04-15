@@ -20,15 +20,20 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 export async function PUT(request: NextRequest) {
   try {
-    const { userId, datasetId, rowIndex, data } = await request.json();
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
-    if (!userId || !datasetId || rowIndex == null || !data) {
+    const { datasetId, rowIndex, data } = await request.json();
+
+    if (!datasetId || rowIndex == null || !data) {
       return NextResponse.json(
-        { error: 'userId, datasetId, rowIndex, data required' },
+        { error: 'datasetId, rowIndex, data required' },
         { status: 400 },
       );
     }
@@ -38,7 +43,7 @@ export async function PUT(request: NextRequest) {
       .from('datasets')
       .select('id')
       .eq('id', datasetId)
-      .eq('user_id', userId)
+      
       .single();
 
     if (dsErr || !dataset) {
@@ -96,11 +101,15 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const { userId, datasetId, rowIndex } = await request.json();
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
-    if (!userId || !datasetId || rowIndex == null) {
+    const { datasetId, rowIndex } = await request.json();
+
+    if (!datasetId || rowIndex == null) {
       return NextResponse.json(
-        { error: 'userId, datasetId, rowIndex required' },
+        { error: 'datasetId, rowIndex required' },
         { status: 400 },
       );
     }
@@ -110,7 +119,7 @@ export async function DELETE(request: NextRequest) {
       .from('datasets')
       .select('id, row_count')
       .eq('id', datasetId)
-      .eq('user_id', userId)
+      
       .single();
 
     if (dsErr || !dataset) {
@@ -151,7 +160,7 @@ export async function DELETE(request: NextRequest) {
             .from('objects')
             .select('id', { count: 'exact', head: true })
             .eq('object_type_id', typeId)
-            .eq('user_id', userId)
+            
             .eq('status', 'active');
 
           await supabaseAdmin

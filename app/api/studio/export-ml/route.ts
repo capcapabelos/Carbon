@@ -1,29 +1,34 @@
-// app/api/studio/export-ml/route.ts
+// app/api/studio/export-ml/route.ts — v2 (workspace migration)
 /**
  * Classical ML Model Export API
  *
- * GET /api/studio/export-ml?trainingRunId=X&userId=Y&format=json|csv
+ * GET /api/studio/export-ml?trainingRunId=X&format=json|csv
  *   → Returns model config, metrics, and feature importance as a downloadable file
+ *
+ * v2: Clerk Organizations + RLS — auth via requirePermission, training-run
+ * visibility enforced by RLS on project_files.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
   const sp = request.nextUrl.searchParams;
-  const userId = sp.get('userId');
   const trainingRunId = sp.get('trainingRunId');
   const format = sp.get('format') || 'json';
 
-  if (!userId || !trainingRunId) {
-    return NextResponse.json({ error: 'userId and trainingRunId required' }, { status: 400 });
+  if (!trainingRunId) {
+    return NextResponse.json({ error: 'trainingRunId required' }, { status: 400 });
   }
 
-  const { data: run, error } = await supabaseAdmin
+  const { data: run, error } = await supabaseRLS
     .from('project_files')
     .select('name, metadata')
     .eq('id', trainingRunId)
-    .eq('user_id', userId)
     .single();
 
   if (error || !run) {

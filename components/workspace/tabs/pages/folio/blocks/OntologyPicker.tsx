@@ -82,7 +82,7 @@ export default function OntologyPicker({ userId, onSelect, onClose }: OntologyPi
   const fetchObjectTypes = useCallback(async () => {
     setLoadingTypes(true);
     try {
-      const res = await fetch(`/api/model?userId=${userId}&scope=types`);
+      const res = await fetch(`/api/model?scope=types`);
       if (!res.ok) { setObjectTypes([]); return; }
       const data = await res.json();
       setObjectTypes((data.objectTypes || data.types || []).map((t: any) => ({
@@ -106,7 +106,7 @@ export default function OntologyPicker({ userId, onSelect, onClose }: OntologyPi
     setLoadingObjects(true);
     setObjects([]);
     try {
-      const res = await fetch(`/api/model/objects?userId=${userId}&objectTypeId=${typeId}&limit=50`);
+      const res = await fetch(`/api/model/objects?objectTypeId=${typeId}&limit=50`);
       if (!res.ok) { setObjects([]); return; }
       const data = await res.json();
       setObjects((data.objects || []).map((o: any) => ({

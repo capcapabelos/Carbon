@@ -155,7 +155,7 @@ ${featureCols.slice(0, 4).map(c => `      "${c}": <value>`).join(',\n')}${featur
 
   const handleExport = useCallback(async (format: string) => {
     try {
-      const res = await fetch(`/api/studio/export-ml?trainingRunId=${trainingRunId}&userId=${userId}&format=${format}`);
+      const res = await fetch(`/api/studio/export-ml?trainingRunId=${trainingRunId}&format=${format}`);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         alert(err.error || 'Export failed');

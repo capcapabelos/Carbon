@@ -123,7 +123,7 @@ async function getTwinProjectId(userId: string): Promise<string | null> {
   const { data } = await supabaseAdmin
     .from('user_projects')
     .select('id')
-    .eq('user_id', userId)
+    .eq('created_by', userId)
     .ilike('name', '%Digital Twin%')
     .order('created_at', { ascending: true })
     .limit(1)
@@ -158,7 +158,7 @@ async function processJob(job: Job<DigitalTwinJobData>): Promise<void> {
     const { count: typeCount } = await supabaseAdmin
       .from('object_types')
       .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId)
+      .eq('created_by', userId)
       .neq('status', 'archived');
 
     if (!typeCount || typeCount === 0) {
@@ -340,7 +340,7 @@ async function buildFingerprint(userId: string, supabaseAdmin: any): Promise<str
   const { data: types } = await supabaseAdmin
     .from('object_types')
     .select('id, object_count, updated_at')
-    .eq('user_id', userId)
+    .eq('created_by', userId)
     .neq('status', 'archived')
     .order('id');
 
@@ -360,7 +360,7 @@ async function getPreviousFingerprint(userId: string, supabaseAdmin: any): Promi
   const { data } = await supabaseAdmin
     .from('user_projects')
     .select('metadata')
-    .eq('user_id', userId)
+    .eq('created_by', userId)
     .ilike('name', '%Digital Twin%')
     .limit(1)
     .single();
@@ -384,7 +384,7 @@ async function persistTwinState(userId: string, supabaseAdmin: any, state: {
     const { data: project } = await supabaseAdmin
       .from('user_projects')
       .select('id, metadata')
-      .eq('user_id', userId)
+      .eq('created_by', userId)
       .ilike('name', '%Digital Twin%')
       .limit(1)
       .single();

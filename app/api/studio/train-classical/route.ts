@@ -1,9 +1,9 @@
-// app/api/studio/train-classical/route.ts
+// app/api/studio/train-classical/route.ts — v2.0 (workspace migration)
 /**
  * Classical ML Training API — Full pipeline.
  *
  * POST /api/studio/train-classical
- *   Body: { userId, trainingRunId }
+ *   Body: { trainingRunId }
  *
  * Pipeline:
  *   1. Fetch dataset rows from Supabase
@@ -13,10 +13,16 @@
  *   5. Serialize best model for fast predictions
  *   6. Compute explainability (correlation matrix, class balance)
  *   7. Save everything to training run metadata
+ *
+ * v2.0: Clerk Organizations + RLS
+ *   - Auth via requirePermission('write'); no body.userId.
+ *   - project_files and dataset_rows read/written through supabaseRLS —
+ *     tenancy enforced by Postgres RLS policies.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import { profileDataset } from '@/lib/training/data-profiler';
 import { PreprocessingPipeline } from '@/lib/training/preprocessing';
 import { runAutoML, runClusteringAutoML } from '@/lib/training/automl';
@@ -24,19 +30,21 @@ import { serializeModel } from '@/lib/training/model-store';
 import { computeCorrelationMatrix, computeClassBalance } from '@/lib/training/explainability';
 
 export async function POST(request: NextRequest) {
-  try {
-    const { userId, trainingRunId } = await request.json();
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
 
-    if (!userId || !trainingRunId) {
-      return NextResponse.json({ error: 'userId and trainingRunId required' }, { status: 400 });
+  try {
+    const { trainingRunId } = await request.json();
+
+    if (!trainingRunId) {
+      return NextResponse.json({ error: 'trainingRunId required' }, { status: 400 });
     }
 
-    // 1. Fetch the training run
-    const { data: run, error: runErr } = await supabaseAdmin
+    // 1. Fetch the training run (RLS-scoped)
+    const { data: run, error: runErr } = await supabaseRLS
       .from('project_files')
       .select('id, metadata')
       .eq('id', trainingRunId)
-      .eq('user_id', userId)
       .single();
 
     if (runErr || !run) {
@@ -57,12 +65,12 @@ export async function POST(request: NextRequest) {
     const algorithm = meta.base_model || 'random-forest';
 
     // 2. Update status
-    await supabaseAdmin.from('project_files').update({
+    await supabaseRLS.from('project_files').update({
       metadata: { ...meta, status: 'training', started_at: new Date().toISOString(), training_job: { status: 'running' } },
     }).eq('id', trainingRunId);
 
-    // 3. Fetch dataset rows
-    const { data: rowData, error: rowErr } = await supabaseAdmin
+    // 3. Fetch dataset rows (RLS-scoped)
+    const { data: rowData, error: rowErr } = await supabaseRLS
       .from('dataset_rows')
       .select('row_index, data')
       .eq('dataset_id', datasetId)
@@ -189,7 +197,7 @@ export async function POST(request: NextRequest) {
         },
       };
 
-      await supabaseAdmin.from('project_files')
+      await supabaseRLS.from('project_files')
         .update({ metadata: updatedMeta })
         .eq('id', trainingRunId);
 
@@ -212,7 +220,7 @@ export async function POST(request: NextRequest) {
 }
 
 async function markFailed(runId: string, meta: any, error: string) {
-  await supabaseAdmin.from('project_files').update({
+  await supabaseRLS.from('project_files').update({
     metadata: { ...meta, status: 'failed', training_job: { status: 'failed', error } },
   }).eq('id', runId);
 }

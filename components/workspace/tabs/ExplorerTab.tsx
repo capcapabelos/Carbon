@@ -96,7 +96,7 @@ function useExplorerData(userId: string | undefined, query: string, typeFilters:
       params.set('offset', String(page * PAGE_SIZE));
 
       const res = await fetch(`/api/data-map/objects?${params.toString()}`, {
-        headers: { 'X-User-Id': userId },
+        
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
@@ -121,7 +121,7 @@ function useOntologyTypes(userId: string | undefined) {
   useEffect(() => {
     if (!userId) return;
     fetch('/api/data-map/graph?ontology=true', {
-      headers: { 'X-User-Id': userId },
+      
     })
       .then(r => r.json())
       .then(j => {

@@ -167,7 +167,12 @@ function SourceIcon({ serviceType, size = 16 }: { serviceType: string; size?: nu
 // ─────────────────────────────────────────────────────────────────
 
 export interface LineageItemSelection {
-  type: 'object_type' | 'dataset' | 'data_source' | 'file';
+  // The sidebar itself emits the first four; GraphEditor also accepts rows
+  // pushed in from other surfaces (Projects browser, Training tab, Graph
+  // Home) that carry these extra artefact types, so the union is wider
+  // than what this sidebar's own pickers emit.
+  type: 'object_type' | 'dataset' | 'data_source' | 'file'
+      | 'training_run' | 'trained_model' | 'graph';
   id: string;
   name: string;
   icon: string;
@@ -218,7 +223,7 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     if (!userId) return;
     setLoadingDatasets(true);
     try {
-      const res = await fetch(`/api/datasets?userId=${encodeURIComponent(userId)}&limit=500`);
+      const res = await fetch(`/api/datasets)}&limit=500`);
       if (res.ok) {
         const json = await res.json();
         setDatasets(json.datasets || []);
@@ -235,7 +240,7 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     if (!userId) return;
     setLoadingOT(true);
     try {
-      const res = await fetch(`/api/model?userId=${encodeURIComponent(userId)}`);
+      const res = await fetch(`/api/model)}`);
       if (!res.ok) return;
       const text = await res.text();
       if (text.startsWith('<!') || text.startsWith('<html')) return;
@@ -261,7 +266,7 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     if (!userId) return;
     setLoadingCreds(true);
     try {
-      const res = await fetch('/api/credentials', { headers: { 'X-User-Id': userId } });
+      const res = await fetch('/api/credentials', { });
       if (res.ok) {
         const json = await res.json();
         setCredentials(json.data || []);

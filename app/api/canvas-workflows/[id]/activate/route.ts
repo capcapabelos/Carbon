@@ -3,10 +3,16 @@
  * DELETE /api/canvas-workflows/[id]/activate — Deactivate workflow trigger
  *
  * Supports: Schedule, Webhook (third-party), Generic Webhook, Manual (no-op)
+ *
+ * v2.0 — workspace paradigm (Clerk org + RLS).
+ *   Workflow reads/writes go through supabaseRLS (workspace-scoped).
+ *   The schedule/polling/webhook managers still receive userId for queue
+ *   key construction + service-role writes inside their own boundary.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import {
   activateSchedule,
   deactivateSchedule,
@@ -26,20 +32,18 @@ type RouteParams = { params: Promise<{ id: string }> };
 // ============================================================================
 
 export async function POST(request: NextRequest, { params }: RouteParams) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   try {
     const { id: workflowId } = await params;
-    const userId = request.headers.get('X-User-Id');
 
-    if (!userId) {
-      return NextResponse.json({ success: false, error: 'Missing X-User-Id header' }, { status: 401 });
-    }
-
-    // Load workflow
-    const { data: workflow, error } = await supabaseAdmin
+    // Load workflow under RLS — hidden outside workspace → 404
+    const { data: workflow, error } = await supabaseRLS
       .from('canvas_workflows')
       .select('*')
       .eq('id', workflowId)
-      .eq('user_id', userId)
       .single();
 
     if (error || !workflow) {
@@ -72,9 +76,9 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     switch (triggerType) {
       // ── SCHEDULE TRIGGER ──
       case 'schedule': {
-        const { jobKey, repeatConfig } = await activateSchedule(workflowId, userId, triggerNode);
+        const { jobKey, repeatConfig } = await activateSchedule(workflowId, userId, workspaceId, triggerNode);
 
-        await supabaseAdmin
+        await supabaseRLS
           .from('canvas_workflows')
           .update({
             is_active: true,
@@ -93,13 +97,13 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
       // ── WEBHOOK TRIGGER (third-party: GitHub, Slack, Shopify, etc.) ──
       case 'webhook': {
-        const result = await activateWebhookTrigger(workflowId, userId, triggerNode);
+        const result = await activateWebhookTrigger(workflowId, userId, workspaceId, triggerNode);
 
         if (!result.success) {
           return NextResponse.json({ success: false, error: result.error }, { status: 400 });
         }
 
-        await supabaseAdmin
+        await supabaseRLS
           .from('canvas_workflows')
           .update({
             is_active: true,
@@ -127,7 +131,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         const nodeParams = triggerNode.data?.parameters || triggerNode.data?.params || {};
         const webhookPath = nodeParams.path || '';
 
-        await supabaseAdmin
+        await supabaseRLS
           .from('canvas_workflows')
           .update({
             is_active: true,
@@ -167,7 +171,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
         const intervalMs = adapter.pollingInterval || 180_000; // default 3min
         const { jobKey, intervalMs: actualInterval } = await activatePolling(
-          workflowId, userId, triggerNode,
+          workflowId, userId, workspaceId, triggerNode,
           adapter.serviceType, adapter.name, intervalMs,
         );
 
@@ -180,7 +184,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           activatedAt: new Date().toISOString(),
         };
 
-        await supabaseAdmin
+        await supabaseRLS
           .from('canvas_workflows')
           .update({
             is_active: true,
@@ -221,20 +225,17 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 // ============================================================================
 
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   try {
     const { id: workflowId } = await params;
-    const userId = request.headers.get('X-User-Id');
 
-    if (!userId) {
-      return NextResponse.json({ success: false, error: 'Missing X-User-Id header' }, { status: 401 });
-    }
-
-    // Load workflow
-    const { data: workflow, error } = await supabaseAdmin
+    const { data: workflow, error } = await supabaseRLS
       .from('canvas_workflows')
-      .select('id, user_id, is_active, meta')
+      .select('id, is_active, meta')
       .eq('id', workflowId)
-      .eq('user_id', userId)
       .single();
 
     if (error || !workflow) {
@@ -252,20 +253,20 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
 
     switch (triggerType) {
       case 'schedule': {
-        await deactivateSchedule(workflowId);
+        await deactivateSchedule(workflowId, workspaceId);
         break;
       }
 
       case 'webhook': {
         const triggerMeta = meta.trigger_meta as ActivatedTriggerMeta | undefined;
         if (triggerMeta) {
-          await deactivateWebhookTrigger(userId, triggerMeta);
+          await deactivateWebhookTrigger(userId, workspaceId, triggerMeta);
         }
         break;
       }
 
       case 'polling': {
-        await deactivatePolling(workflowId);
+        await deactivatePolling(workflowId, workspaceId);
         break;
       }
 
@@ -276,7 +277,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     }
 
     // Update workflow status
-    await supabaseAdmin
+    await supabaseRLS
       .from('canvas_workflows')
       .update({
         is_active: false,
@@ -296,3 +297,4 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }
 }
+

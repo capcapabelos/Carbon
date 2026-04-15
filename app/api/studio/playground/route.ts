@@ -1,6 +1,12 @@
-// app/api/studio/playground/route.ts
+// app/api/studio/playground/route.ts — v2 (workspace migration)
+//
+// v2: Clerk Organizations — auth via requirePermission('write'). No DB
+// writes; only Redis reads for cached API keys. The permission gate
+// ensures only authenticated workspace members can invoke completions.
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getRedisConnection } from '@/lib/queues/redis';
+import { requirePermission } from '@/lib/graphs/auth';
 import crypto from 'crypto';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -10,7 +16,6 @@ interface PlaygroundRequest {
   modelId: string;         // fine-tuned model ID (or base model API string)
   provider: 'openai' | 'google' | 'together';
   trainingRunId?: string;  // used to retrieve cached API key from Redis
-  userId?: string;
   apiKey?: string;         // optional — if not provided, resolved from Redis
   temperature?: number;
   maxTokens?: number;
@@ -154,6 +159,9 @@ async function resolveApiKey(body: PlaygroundRequest): Promise<string | null> {
 // ─── POST handler ─────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+
   try {
     const body: PlaygroundRequest = await req.json();
     const {

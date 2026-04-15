@@ -9,11 +9,15 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission, requireDataset } from '@/lib/graphs/auth';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
 export async function GET(req: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
   const sp = req.nextUrl.searchParams;
   const datasetId = sp.get('datasetId');
   const column = sp.get('column');
@@ -28,8 +32,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ values: [] }, { headers: NO_CACHE });
   }
 
+  // Critical: validate dataset ownership — this endpoint reads
+  // dataset_rows without any other guard.
+  const owned = await requireDataset(ctx.userId, datasetId);
+  if (!owned.ok) return owned.response;
+
   // Fetch a sample of rows and extract distinct values for this column
-  let query = supabaseAdmin
+  let query = supabaseRLS
     .from('dataset_rows')
     .select('data')
     .eq('dataset_id', datasetId)

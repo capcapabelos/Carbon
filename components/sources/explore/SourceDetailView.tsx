@@ -667,7 +667,7 @@ export default function SourceDetailView({
     if (!service) return;
     try {
       const resp = await fetch(
-        `/api/datasets?userId=${encodeURIComponent(userId)}&service=${encodeURIComponent(service)}&limit=500`
+        `/api/datasets)}&service=${encodeURIComponent(service)}&limit=500`
       );
       if (!resp.ok) return;
       const data = await resp.json();

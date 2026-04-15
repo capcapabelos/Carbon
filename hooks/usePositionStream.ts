@@ -100,8 +100,8 @@ export function usePositionStream(opts: UsePositionStreamOptions): UsePositionSt
       if (!mountedRef.current) return;
       try {
         const url = objectTypeId
-          ? `/api/model/objects/positions?objectTypeId=${objectTypeId}&userId=${userId}`
-          : `/api/model/objects/positions?userId=${userId}`;
+          ? `/api/model/objects/positions?objectTypeId=${objectTypeId}`
+          : `/api/model/objects/positions`;
         const res = await fetch(url);
         if (!res.ok) return;
         const { frames = [] } = await res.json();

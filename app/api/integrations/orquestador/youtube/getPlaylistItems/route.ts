@@ -3,16 +3,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getYouTubeCredentials } from '@/lib/canvas/helper/credentials';
 
+import { requirePermission } from '@/lib/graphs/auth';
 const YOUTUBE_API = 'https://www.googleapis.com/youtube/v3';
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = req.headers.get('X-User-Id');
-    if (!userId) {
-      return NextResponse.json({ success: false, error: 'User ID required' }, { status: 401 });
-    }
-
-    const creds = await getYouTubeCredentials(userId);
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+const creds = await getYouTubeCredentials(userId);
     if (!creds?.accessToken) {
       return NextResponse.json({ success: false, error: 'YouTube credentials not configured' }, { status: 401 });
     }

@@ -147,7 +147,7 @@ export async function loadGraph(
   options: RequestOptions = {},
 ): Promise<GraphRow | null> {
   const url =
-    `/api/graphs?userId=${encodeURIComponent(userId)}` +
+    `/api/graphs)}` +
     `&fileId=${encodeURIComponent(fileId)}`;
 
   const res = await fetch(url, {

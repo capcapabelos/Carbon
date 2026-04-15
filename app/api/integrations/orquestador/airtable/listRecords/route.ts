@@ -2,14 +2,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAirtableCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
+import { requirePermission } from '@/lib/graphs/auth';
 const AIRTABLE_API = 'https://api.airtable.com/v0';
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = req.headers.get('X-User-Id');
-    if (!userId) return NextResponse.json({ success: false, error: 'User ID required' }, { status: 401 });
-
-    const { baseId, tableId, maxRecords, view, formula, sort } = await req.json();
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+const { baseId, tableId, maxRecords, view, formula, sort } = await req.json();
     if (!baseId || !tableId) return NextResponse.json({ success: false, error: 'baseId and tableId required' }, { status: 400 });
 
     const credentials = await getAirtableCredentials(userId, 'access_token');

@@ -1,8 +1,10 @@
 // app/api/canvas-workflows/route.ts
 // API Route for creating and listing canvas workflows
+// v2.0 — workspace paradigm (Clerk org + RLS)
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import type {
   CanvasWorkflowDB,
   CreateWorkflowRequest,
@@ -10,42 +12,24 @@ import type {
 } from '@/lib/canvas/types';
 import { dbToFrontend, generateVersionId } from '@/lib/canvas/types';
 
-// Supabase admin client (bypasses RLS)
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-    },
-  }
-);
-
 /**
  * GET /api/canvas-workflows
- * List workflows for a user with optional filters
+ * List workflows for the current workspace with optional filters.
+ * RLS restricts rows to the caller's active workspace automatically.
  *
  * Query params:
  *   folderId — filter workflows belonging to a specific project_files folder
  */
 export async function GET(request: NextRequest) {
-  try {
-    // Get user ID from header (set by frontend)
-    const userId = request.headers.get('X-User-Id');
-    
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'User ID is required' },
-        { status: 401 }
-      );
-    }
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
 
+  try {
     // Parse query parameters
     const { searchParams } = new URL(request.url);
     const filters: WorkflowListFilters = {
       search: searchParams.get('search') || undefined,
-      isArchived: searchParams.get('isArchived') === 'true' ? true : 
+      isArchived: searchParams.get('isArchived') === 'true' ? true :
                   searchParams.get('isArchived') === 'false' ? false : undefined,
       isActive: searchParams.get('isActive') === 'true' ? true :
                 searchParams.get('isActive') === 'false' ? false : undefined,
@@ -53,46 +37,41 @@ export async function GET(request: NextRequest) {
       offset: parseInt(searchParams.get('offset') || '0', 10),
       sortBy: (searchParams.get('sortBy') as WorkflowListFilters['sortBy']) || 'updatedAt',
       sortOrder: (searchParams.get('sortOrder') as WorkflowListFilters['sortOrder']) || 'desc',
-      // ── Folder filter (v11) ──
       folderId: searchParams.get('folderId') || undefined,
     };
 
-    // Build query
-    let query = supabaseAdmin
+    // RLS on canvas_workflows filters by workspace automatically — no
+    // need for .eq('user_id', ...) / .eq('created_by', ...).
+    let query = supabaseRLS
       .from('canvas_workflows')
-      .select('*', { count: 'exact' })
-      .eq('user_id', userId);
+      .select('*', { count: 'exact' });
 
-    // ── Folder filter ──
     if (filters.folderId) {
       query = query.eq('folder_id', filters.folderId);
     }
 
-    // Apply filters
     if (filters.isArchived !== undefined) {
       query = query.eq('is_archived', filters.isArchived);
     } else {
       // Default: exclude archived
       query = query.eq('is_archived', false);
     }
-    
+
     if (filters.isActive !== undefined) {
       query = query.eq('is_active', filters.isActive);
     }
-    
+
     if (filters.search) {
       query = query.ilike('name', `%${filters.search}%`);
     }
 
-    // Apply sorting
-    const sortColumn = filters.sortBy === 'name' ? 'name' : 
+    const sortColumn = filters.sortBy === 'name' ? 'name' :
                        filters.sortBy === 'createdAt' ? 'created_at' : 'updated_at';
     query = query.order(sortColumn, { ascending: filters.sortOrder === 'asc' });
 
-    // Apply pagination
     query = query.range(
-      filters.offset!, 
-      filters.offset! + filters.limit! - 1
+      filters.offset!,
+      filters.offset! + filters.limit! - 1,
     );
 
     const { data, error, count } = await query;
@@ -101,30 +80,28 @@ export async function GET(request: NextRequest) {
       console.error('[GET /api/canvas-workflows] Error:', error);
       return NextResponse.json(
         { success: false, error: error.message },
-        { status: 500 }
+        { status: 500 },
       );
     }
 
-    // Convert to frontend format
     const workflows = (data || []).map((w: CanvasWorkflowDB) => dbToFrontend(w));
 
     // ── Resolve project_id for each folder_id ──
-    // folder_id in canvas_workflows references a project_files row (the folder).
-    // The frontend needs project_id to create project_file mirrors for new sheets.
+    // project_files is already RLS-migrated, so supabaseRLS is safe here.
     const uniqueFolderIds = [...new Set(
-      (data || []).map((w: CanvasWorkflowDB) => w.folder_id).filter(Boolean)
+      (data || []).map((w: CanvasWorkflowDB) => w.folder_id).filter(Boolean),
     )] as string[];
 
     if (uniqueFolderIds.length > 0) {
       try {
-        const { data: folders } = await supabaseAdmin
+        const { data: folders } = await supabaseRLS
           .from('project_files')
           .select('id, project_id')
           .in('id', uniqueFolderIds);
 
         if (folders && folders.length > 0) {
           const folderProjectMap = new Map(
-            folders.map((f: any) => [f.id, f.project_id])
+            folders.map((f: any) => [f.id, f.project_id]),
           );
           for (const wf of workflows) {
             if (wf.folderId && folderProjectMap.has(wf.folderId)) {
@@ -133,7 +110,6 @@ export async function GET(request: NextRequest) {
           }
         }
       } catch (err) {
-        // Non-blocking — workflows still load, just without projectId
         console.warn('[GET /api/canvas-workflows] Could not resolve project_ids:', err);
       }
     }
@@ -148,7 +124,7 @@ export async function GET(request: NextRequest) {
     console.error('[GET /api/canvas-workflows] Unexpected error:', error);
     return NextResponse.json(
       { success: false, error: error.message || 'Internal server error' },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
@@ -161,37 +137,26 @@ export async function GET(request: NextRequest) {
  *   1. Create project_files entry (type='workflow', parent_id=folderId)
  *   2. Create canvas_workflow with file_id pointing to that file
  *   3. Update project_files.source_id = workflow.id
- *
- * When folderId/projectId are NOT provided, creates a standalone workflow
- * (backward compatible).
  */
 export async function POST(request: NextRequest) {
-  try {
-    // Get user ID from header
-    const userId = request.headers.get('X-User-Id');
-    
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'User ID is required' },
-        { status: 401 }
-      );
-    }
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
 
-    // Parse request body
+  try {
     const body: CreateWorkflowRequest = await request.json();
 
-    // Validate required fields
     if (!body.nodes || !Array.isArray(body.nodes)) {
       return NextResponse.json(
         { success: false, error: 'nodes must be an array' },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
     if (!body.connections || typeof body.connections !== 'object') {
       return NextResponse.json(
         { success: false, error: 'connections must be an object' },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -201,18 +166,19 @@ export async function POST(request: NextRequest) {
 
     // ── Step 1: Create project_file if folder context is provided ──
     if (body.folderId && body.projectId) {
-      const { data: file, error: fileErr } = await supabaseAdmin
+      const { data: file, error: fileErr } = await supabaseRLS
         .from('project_files')
         .insert({
           project_id: body.projectId,
-          user_id: userId,
+          workspace_id: workspaceId,
+          created_by: userId,
           parent_id: body.folderId,
           name: workflowName,
           type: 'workflow',
           source_id: '', // updated in step 3
           metadata: { is_canvas_workflow: true },
           ref_type: 'canvas_sheet',
-        })
+        } as any)
         .select()
         .single();
 
@@ -220,7 +186,7 @@ export async function POST(request: NextRequest) {
         console.error('[POST /api/canvas-workflows] File creation error:', fileErr);
         return NextResponse.json(
           { success: false, error: `Failed to create project file: ${fileErr.message}` },
-          { status: 500 }
+          { status: 500 },
         );
       }
 
@@ -228,8 +194,11 @@ export async function POST(request: NextRequest) {
     }
 
     // ── Step 2: Create canvas_workflow ──
-    const workflowData: Partial<CanvasWorkflowDB> = {
-      user_id: userId,
+    // workspace_id + created_by are required by RLS. Columns renamed: the
+    // old `user_id` is now `created_by`.
+    const workflowData = {
+      workspace_id: workspaceId,
+      created_by: userId,
       name: workflowName,
       description: body.description || null,
       nodes: body.nodes,
@@ -246,9 +215,9 @@ export async function POST(request: NextRequest) {
       file_id: fileId,
     };
 
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('canvas_workflows')
-      .insert(workflowData)
+      .insert(workflowData as any)
       .select()
       .single();
 
@@ -256,23 +225,22 @@ export async function POST(request: NextRequest) {
       console.error('[POST /api/canvas-workflows] Workflow creation error:', error);
       // Rollback: delete the project_file if we created one
       if (fileId) {
-        await supabaseAdmin.from('project_files').delete().eq('id', fileId);
+        await supabaseRLS.from('project_files').delete().eq('id', fileId);
       }
       return NextResponse.json(
         { success: false, error: error.message },
-        { status: 500 }
+        { status: 500 },
       );
     }
 
     // ── Step 3: Update project_file.source_id with workflow ID ──
     if (fileId) {
-      await supabaseAdmin
+      await supabaseRLS
         .from('project_files')
         .update({ source_id: data.id })
         .eq('id', fileId);
     }
 
-    // Convert to frontend format
     const workflow = dbToFrontend(data as CanvasWorkflowDB);
 
     return NextResponse.json({
@@ -286,7 +254,8 @@ export async function POST(request: NextRequest) {
     console.error('[POST /api/canvas-workflows] Unexpected error:', error);
     return NextResponse.json(
       { success: false, error: error.message || 'Internal server error' },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
+

@@ -1,16 +1,12 @@
 // app/api/integrations/[service]/connect/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import { Queue } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import crypto from 'crypto';
-
-// Supabase admin (para guardar credenciales, NO para auth)
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+import { requirePermission } from '@/lib/graphs/auth';
+// RLS-aware client — Postgres enforces tenant isolation per Clerk JWT.
+import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 
 interface ServiceConfig {
   name: string;
@@ -444,9 +440,12 @@ export async function POST(
       );
     }
 
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+
     const body = await request.json();
     const {
-      userId,
       credentials,
       sourceName,
       projectId,
@@ -458,9 +457,9 @@ export async function POST(
       projectName,
     } = body;
 
-    if (!userId) {
+    if (!projectId) {
       return NextResponse.json(
-        { success: false, error: 'User ID is required' },
+        { success: false, error: 'projectId is required' },
         { status: 400 }
       );
     }
@@ -493,12 +492,13 @@ export async function POST(
     const { data: credential, error: dbError } = await supabaseAdmin
       .from('user_credentials')
       .upsert({
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         service_type: service,
         credential_type: config.credentialType,
         encrypted_data: encryptedData,
         updated_at: new Date().toISOString(),
-      }, { onConflict: 'user_id,service_type' })
+      }, { onConflict: 'created_by,service_type' })
       .select('id')
       .single();
 
@@ -520,7 +520,8 @@ export async function POST(
           .from('project_files')
           .insert({
             project_id: projectId,
-            user_id: userId,
+            workspace_id: workspaceId,
+            created_by: userId,
             parent_id: parentFolderId || null,
             name: String(sourceName).trim(),
             type: 'source',

@@ -49,7 +49,7 @@ export default function ObjectTypeDatasources({ objectType, properties, userId, 
   const loadDatasets = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/model?objectTypeId=${objectType.id}&userId=${userId}`);
+      const res = await fetch(`/api/model?objectTypeId=${objectType.id}`);
       if (!res.ok) return;
       const data = await res.json();
       setDatasets(data.datasets || []);

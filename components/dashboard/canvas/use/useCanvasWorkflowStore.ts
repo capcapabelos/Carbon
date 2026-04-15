@@ -86,8 +86,7 @@ const API_BASE = '/api/canvas-workflows';
  
 async function getHeaders(userId: string): Promise<HeadersInit> {
   return {
-    'Content-Type': 'application/json',
-    'X-User-Id': userId,
+    'Content-Type': 'application/json'
   };
 }
  

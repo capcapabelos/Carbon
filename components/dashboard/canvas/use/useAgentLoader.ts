@@ -89,7 +89,7 @@ export function useAgentLoader(options: UseAgentLoaderOptions): UseAgentLoaderRe
         `type=training_run&` +
         `userId=${userId}`,
         {
-          headers: { 'X-User-Id': userId },
+          
         }
       );
 

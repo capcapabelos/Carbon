@@ -182,10 +182,18 @@ export async function startPollingSchedule(): Promise<void> {
 /**
  * Enqueue a one-shot poll for a specific training run.
  * Useful for immediate status check after starting a job.
+ *
+ * workspaceId is accepted for forward-compat — poll-single operates entirely
+ * on project_files.metadata (no INSERTs), but we pass it through so future
+ * downstream jobs can stamp workspace context if needed.
  */
-export async function enqueuePollSingle(trainingRunId: string, userId: string): Promise<void> {
+export async function enqueuePollSingle(
+  trainingRunId: string,
+  userId: string,
+  workspaceId?: string,
+): Promise<void> {
   const queue = getTrainingStatusQueue();
-  await queue.add('poll-single', { trainingRunId, userId }, {
+  await queue.add('poll-single', { trainingRunId, userId, workspaceId }, {
     removeOnComplete: true,
     removeOnFail: { age: 300 },
     attempts: 2,
@@ -218,7 +226,7 @@ async function processJob(job: Job): Promise<{
 
   // poll-all: find all active training runs and poll each
   const { rows: activeRuns } = await workerDb.query(`
-    SELECT id, user_id, metadata
+    SELECT id, created_by, metadata
     FROM project_files
     WHERE type = 'training_run'
       AND trash_status = 'active'
@@ -235,7 +243,7 @@ async function processJob(job: Job): Promise<{
   for (const run of activeRuns) {
     result.polled++;
     try {
-      const status = await pollTrainingRun(run.id, run.user_id);
+      const status = await pollTrainingRun(run.id, run.created_by);
       if (status === 'updated') result.updated++;
       else if (status === 'completed') result.completed++;
       else if (status === 'failed') result.failed++;
@@ -264,7 +272,7 @@ async function pollTrainingRun(
 ): Promise<'updated' | 'completed' | 'failed' | 'skipped' | 'no_key'> {
   // Fetch current metadata
   const { rows: [run] } = await workerDb.query(
-    `SELECT metadata FROM project_files WHERE id = $1 AND user_id = $2`,
+    `SELECT metadata FROM project_files WHERE id = $1 AND created_by = $2`,
     [trainingRunId, userId],
   );
 
@@ -305,7 +313,7 @@ async function pollTrainingRun(
     };
     await workerDb.query(
       `UPDATE project_files SET metadata = jsonb_set(metadata, '{training_job}', $1::jsonb), updated_at = NOW()
-       WHERE id = $2 AND user_id = $3`,
+       WHERE id = $2 AND created_by = $3`,
       [JSON.stringify(updatedJob), trainingRunId, userId],
     );
     return 'failed';
@@ -354,7 +362,7 @@ async function pollTrainingRun(
   // Write to DB
   await workerDb.query(
     `UPDATE project_files SET metadata = $1::jsonb, updated_at = NOW()
-     WHERE id = $2 AND user_id = $3`,
+     WHERE id = $2 AND created_by = $3`,
     [JSON.stringify(updatedMeta), trainingRunId, userId],
   );
 

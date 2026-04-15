@@ -226,7 +226,7 @@ export default function WorkflowsTab() {
     setIsLoading(true);
     try {
       const res = await fetch('/api/canvas-workflows?limit=500&sortBy=updatedAt&sortOrder=desc', {
-        headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+        headers: { 'Content-Type': 'application/json'},
       });
       const result = await res.json();
       if (result.success && result.data) {
@@ -286,7 +286,7 @@ export default function WorkflowsTab() {
     setIsFolderLoading(true);
     try {
       const res = await fetch(`/api/canvas-workflows?limit=100&folderId=${folderId}&sortBy=updatedAt&sortOrder=desc`, {
-        headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+        headers: { 'Content-Type': 'application/json'},
       });
       const result = await res.json();
       if (result.success && result.data) {
@@ -326,7 +326,7 @@ export default function WorkflowsTab() {
     deepConsumed.current = key; pendingDeep.current = null;
     (async () => {
       try {
-        const res = await fetch(`/api/canvas-workflows/${ds.workflowId}`, { headers: { 'X-User-Id': userId } });
+        const res = await fetch(`/api/canvas-workflows/${ds.workflowId}`, { });
         const r = await res.json(); if (!r.success) throw new Error(r.error);
         const w = r.data;
         setActiveWorkflow({ id: w.id, name: w.name, description: w.description, isActive: w.isActive, isArchived: w.isArchived, createdAt: w.createdAt, updatedAt: w.updatedAt, nodeCount: w.nodes?.length || 0, folderId: w.folderId });
@@ -406,7 +406,7 @@ export default function WorkflowsTab() {
       // Single call — backend handles dual insert (project_file + canvas_workflow)
       const res = await fetch('/api/canvas-workflows', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+        headers: { 'Content-Type': 'application/json'},
         body: JSON.stringify({
           name: defaultName,
           nodes: [],
@@ -457,7 +457,7 @@ export default function WorkflowsTab() {
       // 1. Update canvas_workflow name
       await fetch(`/api/canvas-workflows/${sheetId}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+        headers: { 'Content-Type': 'application/json'},
         body: JSON.stringify({ name: finalName }),
       });
 
@@ -540,7 +540,7 @@ export default function WorkflowsTab() {
     if (!userId) return;
     try {
       // Archive the canvas_workflow
-      await fetch(`/api/canvas-workflows/${wf.id}`, { method: 'DELETE', headers: { 'X-User-Id': userId } });
+      await fetch(`/api/canvas-workflows/${wf.id}`, { method: 'DELETE', });
 
       // Also trash the mirrored project_file (linked via source_id by backend)
       if (activeFolder?.projectId) {

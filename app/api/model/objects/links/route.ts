@@ -1,5 +1,16 @@
-// app/api/model/objects/links/route.ts — v2.2
+// app/api/model/objects/links/route.ts — v3.0 (workspace migration)
 /**
+ * v3.0: Clerk Organizations + RLS (Phase 1.3)
+ *   - Replaces `?userId=` / body.userId with `requirePermission('view'|'write')`.
+ *   - object_links / object_pending_links / link_types / objects are read/written
+ *     through supabaseRLS — workspace membership enforces row visibility.
+ *   - INSERT semantics:
+ *       · object_links:          workspace_id + user_id (legacy) + created_by (provenance tag)
+ *       · object_pending_links:  workspace_id + created_by (= userId; column was renamed)
+ *       · link_types:            workspace_id + created_by (= userId; column was renamed)
+ *   - App-level `.eq('user_id', userId)` / `.eq('created_by', userId)` filters removed.
+ *   - supabaseAdmin is no longer needed here — all tables involved are tenant-scoped.
+ *
  * v2.2: Two-path sync
  *   - POST: netSync.linksChanged(userId, sourceTypeId, targetTypeId, linkTypeName)
  *   - PUT resolve: netSync.linksChanged(userId, sourceTypeId, targetTypeId)
@@ -7,12 +18,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ============================================================================
 // HELPER: Resolve object type IDs from object IDs
@@ -22,7 +29,7 @@ async function resolveObjectTypeIds(
   sourceObjectId: string,
   targetObjectId: string,
 ): Promise<{ sourceTypeId: string | null; targetTypeId: string | null }> {
-  const { data } = await supabaseAdmin
+  const { data } = await supabaseRLS
     .from('objects')
     .select('id, object_type_id')
     .in('id', [sourceObjectId, targetObjectId]);
@@ -39,7 +46,7 @@ async function resolveObjectTypeIds(
 // ============================================================================
 
 async function getLinkTypeName(linkTypeId: string): Promise<string> {
-  const { data } = await supabaseAdmin
+  const { data } = await supabaseRLS
     .from('link_types')
     .select('name')
     .eq('id', linkTypeId)
@@ -52,30 +59,27 @@ async function getLinkTypeName(linkTypeId: string): Promise<string> {
 // ============================================================================
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
+
   const { searchParams } = new URL(request.url);
   const objectId = searchParams.get('objectId');
-  const userId = searchParams.get('userId');
   const objectTypeId = searchParams.get('objectTypeId');
   const scope = searchParams.get('scope');
-
-  if (!userId) {
-    return NextResponse.json({ error: 'userId required' }, { status: 400 });
-  }
 
   try {
     // ── Scope: pending_count ──
     if (scope === 'pending_count' && objectTypeId) {
-      const { count: outgoing } = await supabaseAdmin
+      const { count: outgoing } = await supabaseRLS
         .from('object_pending_links')
         .select('*', { count: 'exact', head: true })
         .eq('source_type_id', objectTypeId)
-        .eq('user_id', userId)
         .eq('status', 'pending');
 
-      const { count: incoming } = await supabaseAdmin
+      const { count: incoming } = await supabaseRLS
         .from('object_pending_links')
         .select('*', { count: 'exact', head: true })
-        .eq('user_id', userId)
         .eq('status', 'pending')
         .or(`target_type_id.eq.${objectTypeId}`);
 
@@ -84,10 +88,10 @@ export async function GET(request: NextRequest) {
 
     // ── Scope: all pending for a type ──
     if (scope === 'pending' && objectTypeId) {
-      const { data: pendingLinks, error } = await supabaseAdmin
+      const { data: pendingLinks, error } = await supabaseRLS
         .from('object_pending_links')
         .select(`id, source_object_id, source_type_id, target_type_name, target_object_name, target_type_id, target_object_id, relationship, confidence, source_context, ai_reasoning, status, created_at`)
-        .eq('user_id', userId).eq('status', 'pending')
+        .eq('status', 'pending')
         .or(`source_type_id.eq.${objectTypeId}`)
         .order('created_at', { ascending: false });
       if (error) throw error;
@@ -98,16 +102,16 @@ export async function GET(request: NextRequest) {
     // ── Main: links for a specific object ──
     if (!objectId) return NextResponse.json({ error: 'objectId required' }, { status: 400 });
 
-    const { data: outgoingLinks, error: outErr } = await supabaseAdmin
+    const { data: outgoingLinks, error: outErr } = await supabaseRLS
       .from('object_links')
       .select(`id, link_type_id, source_object_id, target_object_id, confidence, properties, created_at, created_by, link_types!inner (id, name, display_name, cardinality, source_type_id, target_type_id)`)
-      .eq('source_object_id', objectId).eq('user_id', userId);
+      .eq('source_object_id', objectId);
     if (outErr) throw outErr;
 
-    const { data: incomingLinks, error: inErr } = await supabaseAdmin
+    const { data: incomingLinks, error: inErr } = await supabaseRLS
       .from('object_links')
       .select(`id, link_type_id, source_object_id, target_object_id, confidence, properties, created_at, created_by, link_types!inner (id, name, display_name, cardinality, source_type_id, target_type_id)`)
-      .eq('target_object_id', objectId).eq('user_id', userId);
+      .eq('target_object_id', objectId);
     if (inErr) throw inErr;
 
     const allLinks = [...(outgoingLinks || []), ...(incomingLinks || [])];
@@ -116,7 +120,7 @@ export async function GET(request: NextRequest) {
 
     const objectNameMap = new Map<string, { name: string; typeName: string; typeId: string; typeColor: string; typeIcon: string; properties: Record<string, any> }>();
     if (objectIds.size > 0) {
-      const { data: objData } = await supabaseAdmin
+      const { data: objData } = await supabaseRLS
         .from('objects').select('id, name, properties, object_type_id, object_types!inner(name, color, icon)')
         .in('id', Array.from(objectIds));
       for (const obj of objData || []) {
@@ -140,8 +144,8 @@ export async function GET(request: NextRequest) {
       };
     });
 
-    const { data: pendingOut } = await supabaseAdmin.from('object_pending_links').select('*').eq('source_object_id', objectId).eq('user_id', userId).eq('status', 'pending').order('created_at', { ascending: false });
-    const { data: pendingIn } = await supabaseAdmin.from('object_pending_links').select('*').eq('target_object_id', objectId).eq('user_id', userId).eq('status', 'pending').order('created_at', { ascending: false });
+    const { data: pendingOut } = await supabaseRLS.from('object_pending_links').select('*').eq('source_object_id', objectId).eq('status', 'pending').order('created_at', { ascending: false });
+    const { data: pendingIn } = await supabaseRLS.from('object_pending_links').select('*').eq('target_object_id', objectId).eq('status', 'pending').order('created_at', { ascending: false });
 
     const pendingLinks = [...(pendingOut || []), ...(pendingIn || [])].map(pl => ({
       id: pl.id, direction: pl.source_object_id === objectId ? 'outgoing' : 'incoming',
@@ -168,21 +172,33 @@ export async function GET(request: NextRequest) {
 // ============================================================================
 
 export async function POST(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   let body: any;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { linkTypeId, sourceObjectId, targetObjectId, userId, confidence } = body;
+  const { linkTypeId, sourceObjectId, targetObjectId, confidence } = body;
 
-  if (!linkTypeId || !sourceObjectId || !targetObjectId || !userId) {
-    return NextResponse.json({ error: 'linkTypeId, sourceObjectId, targetObjectId, and userId required' }, { status: 400 });
+  if (!linkTypeId || !sourceObjectId || !targetObjectId) {
+    return NextResponse.json({ error: 'linkTypeId, sourceObjectId, targetObjectId required' }, { status: 400 });
   }
 
   try {
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('object_links')
-      .insert({ link_type_id: linkTypeId, source_object_id: sourceObjectId, target_object_id: targetObjectId, user_id: userId, confidence: confidence || 1.0, created_by: 'manual' })
+      .insert({
+        workspace_id: workspaceId,
+        user_id: userId, // legacy
+        link_type_id: linkTypeId,
+        source_object_id: sourceObjectId,
+        target_object_id: targetObjectId,
+        confidence: confidence || 1.0,
+        created_by: 'manual',
+      })
       .select().single();
 
     if (error) {
@@ -208,22 +224,26 @@ export async function POST(request: NextRequest) {
 // ============================================================================
 
 export async function PUT(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   let body: any;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { pendingLinkId, action, targetObjectId, userId } = body;
+  const { pendingLinkId, action, targetObjectId } = body;
 
-  if (!pendingLinkId || !action || !userId) {
-    return NextResponse.json({ error: 'pendingLinkId, action, and userId required' }, { status: 400 });
+  if (!pendingLinkId || !action) {
+    return NextResponse.json({ error: 'pendingLinkId and action required' }, { status: 400 });
   }
 
   try {
     if (action === 'reject') {
-      const { error } = await supabaseAdmin.from('object_pending_links')
+      const { error } = await supabaseRLS.from('object_pending_links')
         .update({ status: 'rejected', resolved_at: new Date().toISOString(), resolved_by: 'user' })
-        .eq('id', pendingLinkId).eq('user_id', userId);
+        .eq('id', pendingLinkId);
       if (error) throw error;
       return NextResponse.json({ status: 'rejected' });
     }
@@ -231,10 +251,10 @@ export async function PUT(request: NextRequest) {
     if (action === 'resolve') {
       if (!targetObjectId) return NextResponse.json({ error: 'targetObjectId required for resolve action' }, { status: 400 });
 
-      const { data: pl, error: plErr } = await supabaseAdmin.from('object_pending_links').select('*').eq('id', pendingLinkId).eq('user_id', userId).single();
+      const { data: pl, error: plErr } = await supabaseRLS.from('object_pending_links').select('*').eq('id', pendingLinkId).single();
       if (plErr || !pl) return NextResponse.json({ error: 'Pending link not found' }, { status: 404 });
 
-      const { data: targetObj } = await supabaseAdmin.from('objects').select('id, object_type_id').eq('id', targetObjectId).single();
+      const { data: targetObj } = await supabaseRLS.from('objects').select('id, object_type_id').eq('id', targetObjectId).single();
       if (!targetObj) return NextResponse.json({ error: 'Target object not found' }, { status: 404 });
 
       const sourceTypeId = pl.source_type_id;
@@ -244,21 +264,31 @@ export async function PUT(request: NextRequest) {
       let linkTypeId: string | null = null;
       const relName = (pl.relationship || 'related_to').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 
-      const { data: exactLt } = await supabaseAdmin.from('link_types').select('id').eq('user_id', userId).ilike('name', relName)
+      const { data: exactLt } = await supabaseRLS.from('link_types').select('id').ilike('name', relName)
         .or(`and(source_type_id.eq.${sourceTypeId},target_type_id.eq.${targetTypeId}),and(source_type_id.eq.${targetTypeId},target_type_id.eq.${sourceTypeId})`)
         .limit(1).maybeSingle();
 
       if (exactLt) {
         linkTypeId = exactLt.id;
       } else {
-        const { data: anyLt } = await supabaseAdmin.from('link_types').select('id').eq('user_id', userId)
+        const { data: anyLt } = await supabaseRLS.from('link_types').select('id')
           .or(`and(source_type_id.eq.${sourceTypeId},target_type_id.eq.${targetTypeId}),and(source_type_id.eq.${targetTypeId},target_type_id.eq.${sourceTypeId})`)
           .limit(1).maybeSingle();
 
         if (anyLt) { linkTypeId = anyLt.id; }
         else {
-          const { data: newLt, error: ltErr } = await supabaseAdmin.from('link_types')
-            .insert({ user_id: userId, name: relName, display_name: pl.relationship || 'related_to', source_type_id: sourceTypeId, target_type_id: targetTypeId, cardinality: 'many_to_one', auto_detected: true, status: 'active' })
+          const { data: newLt, error: ltErr } = await supabaseRLS.from('link_types')
+            .insert({
+              workspace_id: workspaceId,
+              created_by: userId,
+              name: relName,
+              display_name: pl.relationship || 'related_to',
+              source_type_id: sourceTypeId,
+              target_type_id: targetTypeId,
+              cardinality: 'many_to_one',
+              auto_detected: true,
+              status: 'active',
+            })
             .select('id').single();
           if (ltErr) console.error('[Links API] Failed to auto-create link type:', ltErr);
           else linkTypeId = newLt.id;
@@ -266,14 +296,22 @@ export async function PUT(request: NextRequest) {
       }
 
       if (linkTypeId) {
-        const { error: linkErr } = await supabaseAdmin.from('object_links')
-          .upsert({ link_type_id: linkTypeId, source_object_id: pl.source_object_id, target_object_id: targetObjectId, user_id: userId, confidence: pl.confidence || 0.9, created_by: 'user-resolve' }, { onConflict: 'link_type_id,source_object_id,target_object_id' });
+        const { error: linkErr } = await supabaseRLS.from('object_links')
+          .upsert({
+            workspace_id: workspaceId,
+            user_id: userId, // legacy
+            link_type_id: linkTypeId,
+            source_object_id: pl.source_object_id,
+            target_object_id: targetObjectId,
+            confidence: pl.confidence || 0.9,
+            created_by: 'user-resolve',
+          }, { onConflict: 'link_type_id,source_object_id,target_object_id' });
         if (linkErr) console.error('[Links API] Failed to create object_link:', linkErr);
       }
 
-      const { error: updateErr } = await supabaseAdmin.from('object_pending_links')
+      const { error: updateErr } = await supabaseRLS.from('object_pending_links')
         .update({ status: 'resolved', target_object_id: targetObjectId, target_type_id: targetTypeId, resolved_at: new Date().toISOString(), resolved_by: 'user' })
-        .eq('id', pendingLinkId).eq('user_id', userId);
+        .eq('id', pendingLinkId);
       if (updateErr) throw updateErr;
 
       return NextResponse.json({ status: 'resolved', targetObjectId, linkTypeId });
@@ -292,12 +330,14 @@ export async function PUT(request: NextRequest) {
 // ============================================================================
 
 export async function DELETE(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+
   const { searchParams } = new URL(request.url);
   const id = searchParams.get('id');
-  const userId = searchParams.get('userId');
   const isPending = searchParams.get('pending') === 'true';
 
-  if (!id || !userId) return NextResponse.json({ error: 'id and userId required' }, { status: 400 });
+  if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 });
 
   try {
     // ── v2.2: Pre-fetch link data for hot path context ──
@@ -306,10 +346,10 @@ export async function DELETE(request: NextRequest) {
     let linkTypeName: string = 'related_to';
 
     if (!isPending) {
-      const { data: linkData } = await supabaseAdmin
+      const { data: linkData } = await supabaseRLS
         .from('object_links')
         .select('source_object_id, target_object_id, link_type_id')
-        .eq('id', id).eq('user_id', userId).maybeSingle();
+        .eq('id', id).maybeSingle();
 
       if (linkData) {
         const [typeIds, ltName] = await Promise.all([
@@ -324,10 +364,10 @@ export async function DELETE(request: NextRequest) {
 
     // Execute delete
     if (isPending) {
-      const { error } = await supabaseAdmin.from('object_pending_links').delete().eq('id', id).eq('user_id', userId);
+      const { error } = await supabaseRLS.from('object_pending_links').delete().eq('id', id);
       if (error) throw error;
     } else {
-      const { error } = await supabaseAdmin.from('object_links').delete().eq('id', id).eq('user_id', userId);
+      const { error } = await supabaseRLS.from('object_links').delete().eq('id', id);
       if (error) throw error;
     }
 
@@ -343,11 +383,11 @@ export async function DELETE(request: NextRequest) {
 // HELPERS
 // ============================================================================
 
-async function enrichPendingLinks(pendingLinks: any[], userId: string) {
+async function enrichPendingLinks(pendingLinks: any[], _userId: string) {
   const sourceIds = [...new Set(pendingLinks.map(pl => pl.source_object_id))];
   if (sourceIds.length === 0) return pendingLinks;
 
-  const { data: sourceObjs } = await supabaseAdmin.from('objects')
+  const { data: sourceObjs } = await supabaseRLS.from('objects')
     .select('id, name, object_type_id, object_types!inner(name)').in('id', sourceIds);
 
   const sourceMap = new Map<string, { name: string; typeName: string }>();

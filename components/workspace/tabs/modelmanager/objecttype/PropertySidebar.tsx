@@ -90,7 +90,7 @@ export default function PropertySidebar({
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch(`/api/model?objectTypeId=${objectTypeId}&userId=${userId}`);
+        const res = await fetch(`/api/model?objectTypeId=${objectTypeId}`);
         if (!res.ok) return;
         const data = await res.json();
         setLinkedDatasets(data.datasets || []);
@@ -155,7 +155,7 @@ export default function PropertySidebar({
       setShowPKModal(true);
       for (const ds of linkedDatasets) {
         setDsColumnsLoading(prev => new Set(prev).add(ds.dataset_id));
-        fetch(`/api/model/schema?datasetId=${ds.dataset_id}&userId=${userId}`)
+        fetch(`/api/model/schema?datasetId=${ds.dataset_id}`)
           .then(r => r.ok ? r.json() : null)
           .then(data => {
             if (data?.columns) {

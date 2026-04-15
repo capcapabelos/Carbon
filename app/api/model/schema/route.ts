@@ -1,8 +1,8 @@
-// app/api/model/schema/route.ts
+// app/api/model/schema/route.ts — v5.0 (workspace migration)
 /**
- * Dataset Schema API — v4
+ * Dataset Schema API — v5
  *
- * GET /api/model/schema?datasetId=xxx&userId=yyy
+ * GET /api/model/schema?datasetId=xxx
  *
  * Returns column names, inferred types, and sample values by reading
  * actual dataset_rows. Handles multiple ID resolution strategies:
@@ -12,11 +12,15 @@
  *   C) datasetId matches datasets.file_id      → external file reference
  *   D) datasetId matches datasets.credential_id → credential-based lookup
  *
- * REAL TABLE SCHEMA:
- *   datasets: id, user_id, project_id, file_id, credential_id, service,
- *             name, display_name, schema, row_count, size_bytes,
- *             column_count, status, content_type, ...
- *   (NO source_id column)
+ * v5.0: Clerk Organizations + RLS (Phase 1.3)
+ *   - Replaces `?userId=` with `requirePermission('view')` driven by the
+ *     Clerk session JWT.
+ *   - Tenant-scoped lookups on `datasets` and `project_files` run through
+ *     `supabaseRLS`; Postgres RLS filters by workspace membership.
+ *   - `supabaseAdmin` is retained only for `dataset_rows` /
+ *     `dataset_transactions` reads. Those tables cascade tenancy through
+ *     their parent dataset which we already authorized by reading it via
+ *     RLS; using admin here avoids per-row JWT overhead on large previews.
  *
  * v4 FIXES:
  *   - Removed all references to datasets.source_id (column doesn't exist)
@@ -27,6 +31,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ─────────────────────────────────────────────────────────────────
 // Types
@@ -51,9 +57,11 @@ interface ColumnResult {
 // ─────────────────────────────────────────────────────────────────
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
   const { searchParams } = new URL(request.url);
   const datasetId = searchParams.get('datasetId');
-  const userId = searchParams.get('userId');
   const includeRows = searchParams.get('includeRows') === 'true';
   // Camino Z: optional pagination params for the rows preview. Bounded so a
   // misbehaving caller can't accidentally fetch millions of rows in one shot.
@@ -73,8 +81,9 @@ export async function GET(request: NextRequest) {
     let resolvedDatasetId = datasetId;
 
     // ── Strategy A: Direct lookup by datasets.id ──
+    // RLS filters by workspace membership — rows outside the tenant are hidden.
     {
-      const { data: ds } = await supabaseAdmin
+      const { data: ds } = await supabaseRLS
         .from('datasets')
         .select('id, name, schema, service')
         .eq('id', datasetId)
@@ -89,7 +98,7 @@ export async function GET(request: NextRequest) {
     // project_files.source_id often stores the credential_id, NOT datasets.id
     // So we resolve via dataset name from project_file metadata or name match
     if (!dataset) {
-      const { data: pf } = await supabaseAdmin
+      const { data: pf } = await supabaseRLS
         .from('project_files')
         .select('id, name, source_id, metadata')
         .eq('id', datasetId)
@@ -101,7 +110,7 @@ export async function GET(request: NextRequest) {
         // B1: metadata has an explicit dataset_id
         const embeddedDatasetId = meta?.datasetId || meta?.dataset_id;
         if (embeddedDatasetId) {
-          const { data: ds2 } = await supabaseAdmin
+          const { data: ds2 } = await supabaseRLS
             .from('datasets')
             .select('id, name, schema, service')
             .eq('id', embeddedDatasetId)
@@ -115,7 +124,7 @@ export async function GET(request: NextRequest) {
 
         // B2: Match by dataset_name in metadata
         if (!dataset && meta?.dataset_name) {
-          const { data: ds3 } = await supabaseAdmin
+          const { data: ds3 } = await supabaseRLS
             .from('datasets')
             .select('id, name, schema, service')
             .eq('name', meta.dataset_name)
@@ -130,7 +139,7 @@ export async function GET(request: NextRequest) {
 
         // B3: Match by project_file.name = datasets.name
         if (!dataset) {
-          const { data: ds4 } = await supabaseAdmin
+          const { data: ds4 } = await supabaseRLS
             .from('datasets')
             .select('id, name, schema, service')
             .eq('name', pf.name)
@@ -145,7 +154,7 @@ export async function GET(request: NextRequest) {
 
         // B4: pf.source_id might be a datasets.id directly (some integrations)
         if (!dataset && pf.source_id) {
-          const { data: ds5 } = await supabaseAdmin
+          const { data: ds5 } = await supabaseRLS
             .from('datasets')
             .select('id, name, schema, service')
             .eq('id', pf.source_id)
@@ -159,7 +168,7 @@ export async function GET(request: NextRequest) {
 
         // B5: pf.source_id might be a credential_id → find dataset by credential
         if (!dataset && pf.source_id) {
-          const { data: ds6 } = await supabaseAdmin
+          const { data: ds6 } = await supabaseRLS
             .from('datasets')
             .select('id, name, schema, service')
             .eq('credential_id', pf.source_id)
@@ -187,7 +196,7 @@ export async function GET(request: NextRequest) {
 
     // ── Strategy C: datasetId matches datasets.file_id ──
     if (!dataset) {
-      const { data: dsByFile } = await supabaseAdmin
+      const { data: dsByFile } = await supabaseRLS
         .from('datasets')
         .select('id, name, schema, service')
         .eq('file_id', datasetId)
@@ -202,7 +211,7 @@ export async function GET(request: NextRequest) {
 
     // ── Strategy D: datasetId matches datasets.credential_id ──
     if (!dataset) {
-      const { data: dsByCred } = await supabaseAdmin
+      const { data: dsByCred } = await supabaseRLS
         .from('datasets')
         .select('id, name, schema, service')
         .eq('credential_id', datasetId)
@@ -220,6 +229,10 @@ export async function GET(request: NextRequest) {
     }
 
     // ── Read sample rows ──
+    // At this point the dataset was fetched through RLS, so we know the caller
+    // is authorized to see it. dataset_rows cascades tenancy through the parent
+    // dataset; we use supabaseAdmin here to avoid per-row JWT overhead on the
+    // potentially-large row fetches below.
     const sampleRows = await fetchSampleRows(resolvedDatasetId);
 
     if (!sampleRows || sampleRows.length === 0) {
@@ -264,6 +277,9 @@ export async function GET(request: NextRequest) {
 /**
  * Fetch sample rows from dataset_rows.
  * Tries with latest transaction first, then without.
+ *
+ * Uses supabaseAdmin: tenancy for these rows is already enforced by the
+ * parent-dataset visibility check (see GET handler comment).
  */
 async function fetchSampleRows(datasetId: string): Promise<{ data: any }[] | null> {
   // Get latest transaction

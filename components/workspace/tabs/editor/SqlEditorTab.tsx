@@ -441,7 +441,7 @@ export default function SqlEditorTab() {
   const fetchSchema = useCallback(async () => {
     setSchemaLoading(true);
     try {
-      const dsResp = await fetch(`/api/datasets?userId=${userId}&limit=200`);
+      const dsResp = await fetch(`/api/datasets?limit=200`);
       const dsData = dsResp.ok ? await dsResp.json() : { datasets: [] };
       const datasetItems: SchemaItem[] = (dsData.datasets || []).map((ds: any) => ({
         name: ds.display_name || ds.name,
@@ -450,7 +450,7 @@ export default function SqlEditorTab() {
         meta: { id: ds.id, rowCount: ds.row_count, service: ds.service },
       }));
 
-      const otResp = await fetch(`/api/model?userId=${userId}&action=list`);
+      const otResp = await fetch(`/api/model?action=list`);
       const otData = otResp.ok ? await otResp.json() : { objectTypes: [] };
       const objectItems: SchemaItem[] = (otData.objectTypes || []).map((ot: any) => ({
         name: ot.name || ot.display_name,

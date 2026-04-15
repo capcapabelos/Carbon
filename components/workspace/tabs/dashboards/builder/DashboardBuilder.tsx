@@ -247,7 +247,7 @@ function KnowledgeSidebarFolder({ src, previewSourceId, userId, onSelect, onSele
     if (!expanded || loaded || !userId) return;
     (async () => {
       try {
-        const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=knowledge&parentId=${src.id}`);
+        const resp = await fetch(`/api/dashboards/data?source=knowledge&parentId=${src.id}`);
         if (resp.ok) {
           const data = await resp.json();
           setSnippets((data.items || []).filter((i: any) => i.type === 'knowledge'));
@@ -331,13 +331,13 @@ function KnowledgePreviewPane({ source, userId }: { source: AttachedSource; user
     (async () => {
       try {
         if (isFolder) {
-          const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=knowledge&parentId=${source.id}`);
+          const resp = await fetch(`/api/dashboards/data?source=knowledge&parentId=${source.id}`);
           if (resp.ok) {
             const data = await resp.json();
             if (!cancelled) setChildSnippets(data.items || []);
           }
         } else {
-          const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=knowledge_preview&id=${source.id}`);
+          const resp = await fetch(`/api/dashboards/data?source=knowledge_preview&id=${source.id}`);
           if (resp.ok) {
             const data = await resp.json();
             if (!cancelled) setSnippetData(data);
@@ -873,7 +873,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
     (async () => {
       try {
-        const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=object_type`);
+        const resp = await fetch(`/api/dashboards/data?source=object_type`);
         if (!resp.ok) return;
         const data = await resp.json();
         const freshTypes = new Map<string, { icon: string; color: string }>();
@@ -1118,7 +1118,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
       try {
         if (previewSource.type === 'dataset') {
           const resp = await fetch(
-            `/api/datasets?userId=${userId}&datasetId=${previewSource.id}&rows=true&page=${previewPage}&pageSize=${PREVIEW_PAGE_SIZE}`
+            `/api/datasets?datasetId=${previewSource.id}&rows=true&page=${previewPage}&pageSize=${PREVIEW_PAGE_SIZE}`
           );
           if (resp.ok) {
             const data = await resp.json();

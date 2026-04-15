@@ -29,6 +29,7 @@ import { workerLogger } from '@/lib/logger';
 
 export interface DigestJobData {
   userId: string;
+  workspaceId: string; // Workspace context — threaded through for any downstream INSERTs under RLS
   sources: Array<{
     id: string;
     name: string;
@@ -87,7 +88,7 @@ async function digestDataset(
 ): Promise<string> {
   // Get row count
   const { rows: [meta] } = await workerDb.query(
-    `SELECT row_count, schema FROM datasets WHERE id = $1 AND user_id = $2`,
+    `SELECT row_count, schema FROM datasets WHERE id = $1 AND created_by = $2`,
     [datasetId, userId],
   );
 
@@ -306,7 +307,7 @@ async function digestKnowledge(
     `SELECT id, name, type, metadata,
        (SELECT count(*) FROM project_files c WHERE c.parent_id = p.id AND c.trash_status = 'active') AS child_count
      FROM project_files p
-     WHERE p.id = ANY($1) AND p.user_id = $2`,
+     WHERE p.id = ANY($1) AND p.created_by = $2`,
     [ids, userId],
   );
 

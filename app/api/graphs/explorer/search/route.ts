@@ -9,11 +9,15 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission, requireDataset } from '@/lib/graphs/auth';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
 export async function GET(req: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
   const sp = req.nextUrl.searchParams;
   const datasetId = sp.get('datasetId');
   const column = sp.get('column');
@@ -31,8 +35,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ results: [] }, { headers: NO_CACHE });
   }
 
+  // Critical: this route reads dataset_rows. Without validating dataset
+  // ownership any authenticated user could read any other user's data
+  // by guessing the datasetId.
+  const owned = await requireDataset(ctx.userId, datasetId);
+  if (!owned.ok) return owned.response;
+
   // Query dataset_rows — optionally filtered by column ILIKE
-  let query = supabaseAdmin
+  let query = supabaseRLS
     .from('dataset_rows')
     .select('row_index, data')
     .eq('dataset_id', datasetId)

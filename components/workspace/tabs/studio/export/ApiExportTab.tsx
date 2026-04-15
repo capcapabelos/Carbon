@@ -229,7 +229,7 @@ export default function ApiExportTab({
       // Save to project folder
       await handleExportArtifact('jsonl');
       // Also trigger browser download
-      const url = `/api/studio/pairs?userId=${userId}&trainingRunId=${trainingRunId}&format=jsonl`;
+      const url = `/api/studio/pairs?trainingRunId=${trainingRunId}&format=jsonl`;
       const res = await fetch(url);
       if (res.ok) {
         const blob = await res.blob();

@@ -3,16 +3,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
+import { requirePermission } from '@/lib/graphs/auth';
 const GRAPH_API_VERSION = 'v18.0';
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = req.headers.get('X-User-Id');
-    if (!userId) {
-      return NextResponse.json({ success: false, error: 'User ID required' }, { status: 401 });
-    }
-
-    const { post_id } = await req.json();
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+const { post_id } = await req.json();
 
     if (!post_id) {
       return NextResponse.json({ success: false, error: 'post_id is required' }, { status: 400 });

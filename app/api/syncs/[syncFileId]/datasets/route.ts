@@ -16,18 +16,22 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 export async function GET(
-  request: NextRequest,
+  _request: NextRequest,
   { params }: { params: Promise<{ syncFileId: string }> },
 ) {
-  const { syncFileId } = await params;
-  const userId = request.nextUrl.searchParams.get('userId');
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
 
-  if (!syncFileId || !userId) {
+  const { syncFileId } = await params;
+
+  if (!syncFileId) {
     return NextResponse.json(
-      { error: 'syncFileId (path) and userId (query) required' },
+      { error: 'syncFileId (path) required' },
       { status: 400 }
     );
   }
@@ -35,7 +39,7 @@ export async function GET(
   const { data, error } = await supabaseAdmin
     .from('datasets')
     .select('id, name, display_name, schema, column_count, row_count, size_bytes, last_sync_at, status, sync_error, file_id, created_at')
-    .eq('user_id', userId)
+    
     .eq('sync_file_id', syncFileId)
     .order('name', { ascending: true });
 

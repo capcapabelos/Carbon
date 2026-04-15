@@ -4,6 +4,11 @@
  * and manages the lifecycle of repeatable jobs.
  *
  * Uses the `canvas-workflow-execution` queue.
+ *
+ * v2.0 — workspace paradigm. Job payloads now carry `workspaceId` so
+ * the worker can filter `canvas_workflows` by tenant under service-role.
+ * BullMQ repeat keys are namespaced per-workspace to prevent collisions
+ * across tenants that may share workflow ids.
  */
 
 import { getCanvasWorkflowExecutionQueue } from '@/lib/queues/definitions';
@@ -22,8 +27,14 @@ export interface ScheduleRepeatConfig {
 
 export interface CanvasExecutionJobData {
   workflowId: string;
+  /** Audit / Redis SSE channel key (`rt:${userId}`) — kept per-user. */
   userId: string;
+  /** Tenancy filter for service-role reads (canvas_workflows.workspace_id). */
+  workspaceId: string;
   executionId: string;
+  /** Optional inline trigger payload (used by polling/webhook enqueuers). */
+  triggerData?: any;
+  triggerSource?: string;
 }
 
 interface TriggerIntervalEntry {
@@ -114,12 +125,21 @@ export function triggerParamsToBullMQRepeat(triggerNode: any): ScheduleRepeatCon
 // ============================================================================
 
 /**
+ * Workspace-namespaced job name for a canvas workflow schedule.
+ * Different workspaces sharing the same numeric workflow id cannot collide.
+ */
+function scheduleJobName(workspaceId: string, workflowId: string): string {
+  return `schedule-${workspaceId}-${workflowId}`;
+}
+
+/**
  * Creates a BullMQ repeatable job for a canvas workflow.
  * Returns the job key for later removal.
  */
 export async function activateSchedule(
   workflowId: string,
   userId: string,
+  workspaceId: string,
   triggerNode: any,
 ): Promise<{ jobKey: string; repeatConfig: ScheduleRepeatConfig }> {
   const repeatConfig = triggerParamsToBullMQRepeat(triggerNode);
@@ -128,7 +148,7 @@ export async function activateSchedule(
   }
 
   const queue = getCanvasWorkflowExecutionQueue();
-  const jobName = `schedule-${workflowId}`;
+  const jobName = scheduleJobName(workspaceId, workflowId);
 
   const repeatOpts: any = {};
   if (repeatConfig.pattern) {
@@ -142,6 +162,7 @@ export async function activateSchedule(
     {
       workflowId,
       userId,
+      workspaceId,
       executionId: '', // filled at runtime by the worker
     } satisfies CanvasExecutionJobData,
     {
@@ -153,7 +174,7 @@ export async function activateSchedule(
   const jobKey = job.repeatJobKey || jobName;
 
   workerLogger.info(
-    { workflowId, userId, repeatConfig, jobKey },
+    { workflowId, userId, workspaceId, repeatConfig, jobKey },
     '🟢 [SCHEDULE] Repeatable job created',
   );
 
@@ -162,22 +183,40 @@ export async function activateSchedule(
 
 /**
  * Removes the repeatable job for a canvas workflow.
+ *
+ * Accepts an optional `workspaceId` to scope the lookup to one workspace.
+ * If omitted (legacy callers), falls back to matching by the workflowId
+ * suffix — kept defensive so old jobs created before this refactor still
+ * get cleaned up.
  */
-export async function deactivateSchedule(workflowId: string): Promise<void> {
+export async function deactivateSchedule(
+  workflowId: string,
+  workspaceId?: string,
+): Promise<void> {
   const queue = getCanvasWorkflowExecutionQueue();
-  const jobName = `schedule-${workflowId}`;
+  const targetName = workspaceId ? scheduleJobName(workspaceId, workflowId) : null;
+  const legacyName = `schedule-${workflowId}`; // pre-v2 naming
 
-  // Get all repeatable jobs and find ours
   const repeatableJobs = await queue.getRepeatableJobs();
-  const matching = repeatableJobs.filter((j) => j.name === jobName || j.key.includes(workflowId));
+  const matching = repeatableJobs.filter((j) =>
+    (targetName && j.name === targetName) ||
+    j.name === legacyName ||
+    j.key.includes(workflowId),
+  );
 
   for (const job of matching) {
     await queue.removeRepeatableByKey(job.key);
-    workerLogger.info({ workflowId, key: job.key }, '🔴 [SCHEDULE] Repeatable job removed');
+    workerLogger.info(
+      { workflowId, workspaceId, key: job.key },
+      '🔴 [SCHEDULE] Repeatable job removed',
+    );
   }
 
   if (matching.length === 0) {
-    workerLogger.warn({ workflowId }, '⚠️ [SCHEDULE] No repeatable job found to remove');
+    workerLogger.warn(
+      { workflowId, workspaceId },
+      '⚠️ [SCHEDULE] No repeatable job found to remove',
+    );
   }
 }
 
@@ -187,8 +226,9 @@ export async function deactivateSchedule(workflowId: string): Promise<void> {
 export async function updateSchedule(
   workflowId: string,
   userId: string,
+  workspaceId: string,
   triggerNode: any,
 ): Promise<{ jobKey: string; repeatConfig: ScheduleRepeatConfig }> {
-  await deactivateSchedule(workflowId);
-  return activateSchedule(workflowId, userId, triggerNode);
+  await deactivateSchedule(workflowId, workspaceId);
+  return activateSchedule(workflowId, userId, workspaceId, triggerNode);
 }

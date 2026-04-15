@@ -13,6 +13,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { compileCypher } from '@/lib/graphs/cypher-compiler';
 import styles from './explorerSearch.module.css';
 
 // ── Types ───────────────────────────────────────────────────────
@@ -50,6 +51,9 @@ export interface SchemaEdgeLabel {
   sourceLabel: string;
   targetLabel: string;
   cardinality: string;
+  datasetId?: string | null;
+  fromColumn?: string | null;
+  toColumn?: string | null;
 }
 
 // ── Chip types ──────────────────────────────────────────────────
@@ -289,78 +293,107 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
     setLoading(true);
     setNoResults(false);
     try {
-      if (nodeChips.length >= 2) {
-        // Build steps — detect path chips and build accordingly
-        const pathChip = chips.find((c) => c.kind === 'path') as ChipPath | undefined;
+      // Serialize chips with full schema metadata for server-side routing
+      const queryChips = chips.map((c) => {
+        if (c.kind === 'node') return {
+          kind: 'node' as const,
+          label: c.label.label,
+          datasetId: c.label.datasetId,
+          idColumns: c.label.idColumns,
+          properties: c.label.properties,
+          filter: c.filter,
+        };
+        if (c.kind === 'path') return { kind: 'path' as const, minDepth: c.minDepth, maxDepth: c.maxDepth };
+        return { kind: 'rel' as const, label: c.label };
+      });
 
-        let steps: any[];
-        if (pathChip && nodeChips.length === 2) {
-          // Variable-length path: single path step
-          const fromChip = nodeChips[0];
-          const toChip = nodeChips[1];
-          steps = [{
-            kind: 'path',
-            fromLabel: fromChip.label.label,
-            toLabel: toChip.label.label,
-            minDepth: pathChip.minDepth,
-            maxDepth: pathChip.maxDepth,
-            ...(fromChip.filter ? { fromFilter: { column: fromChip.filter.column, value: fromChip.filter.value } } : {}),
-            ...(toChip.filter ? { toFilter: { column: toChip.filter.column, value: toChip.filter.value } } : {}),
-          }];
-        } else {
-          // Regular pattern: node-rel-node chain
-          steps = chips.filter((c) => c.kind !== 'path').map((chip) => {
-            if (chip.kind === 'node') {
-              return {
-                kind: 'node',
-                label: chip.label.label,
-                ...(chip.filter ? { filter: { column: chip.filter.column, value: chip.filter.value } } : {}),
-              };
-            }
-            return { kind: 'rel', label: chip.label };
+      const queryEdges = edgeLabels.map((el) => ({
+        label: el.label,
+        sourceLabel: el.sourceLabel,
+        targetLabel: el.targetLabel,
+        datasetId: el.datasetId ?? null,
+        fromColumn: el.fromColumn ?? null,
+        toColumn: el.toColumn ?? null,
+      }));
+
+      const res = await fetch('/api/graphs/explorer/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, chips: queryChips, edgeLabels: queryEdges, limit: 30 }),
+      });
+      const data = await res.json();
+
+      if (data.error) {
+        // Fallback: compile to Cypher → KuZu direct
+        const compilerChips = chips.map((c) => {
+          if (c.kind === 'node') return { kind: 'node' as const, label: c.label.label, filter: c.filter };
+          if (c.kind === 'path') return { kind: 'path' as const, minDepth: c.minDepth, maxDepth: c.maxDepth };
+          return { kind: 'rel' as const, label: c.label };
+        });
+        const cypher = compileCypher(compilerChips, 30);
+
+        if (cypher) {
+          const cypherRes = await fetch('/api/graphs/explorer/cypher', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId, cypher }),
           });
+          const cypherData = await cypherRes.json();
+
+          if (!cypherData.error && (cypherData.nodes?.length > 0)) {
+            const nodes: SearchResult[] = cypherData.nodes.map((n: any) => ({
+              id: n.id, label: n.label, datasetId: '', properties: n.properties ?? {}, display: n.display ?? n.id,
+            }));
+            onPatternResult({ nodes, edges: cypherData.edges ?? [] });
+            reset(); setOpen(false);
+            return;
+          }
         }
 
-        const res = await fetch('/api/graphs/explorer/pattern', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, steps, limit: 30 }),
-        });
-        const data = await res.json();
-        if (data.nodes?.length > 0) {
-          onPatternResult({ nodes: data.nodes, edges: data.edges ?? [] });
-          reset(); setOpen(false);
-        } else {
-          setNoResults(true); setOpen(true);
+        // Final fallback: legacy search for single-node
+        if (nodeChips.length === 1) {
+          const label = nodeChips[0].label;
+          const f = nodeChips[0].filter;
+          const params = new URLSearchParams({
+            datasetId: label.datasetId, label: label.label,
+            idColumns: JSON.stringify(label.idColumns), properties: JSON.stringify(label.properties),
+            limit: '20',
+          });
+          if (f) { params.set('column', f.column); params.set('value', f.value); }
+          const fallbackRes = await fetch(`/api/graphs/explorer/search?${params}`);
+          const fallbackData = await fallbackRes.json();
+          const found: SearchResult[] = fallbackData.results ?? [];
+          if (found.length > 0) {
+            for (const r of found) onSelect(r);
+            reset(); setOpen(false);
+            return;
+          }
         }
-      } else if (nodeChips.length === 1) {
-        // Simple search — single node, optionally filtered
-        const label = nodeChips[0].label;
-        const f = nodeChips[0].filter;
-        const params = new URLSearchParams({
-          datasetId: label.datasetId,
-          label: label.label,
-          idColumns: JSON.stringify(label.idColumns),
-          properties: JSON.stringify(label.properties),
-          limit: '20',
-        });
-        if (f) { params.set('column', f.column); params.set('value', f.value); }
-        const res = await fetch(`/api/graphs/explorer/search?${params}`);
-        const data = await res.json();
-        const found: SearchResult[] = data.results ?? [];
-        if (found.length > 0) {
-          for (const r of found) onSelect(r);
-          reset(); setOpen(false);
-        } else {
-          setNoResults(true); setOpen(true);
-        }
+
+        setNoResults(true); setOpen(true);
+        return;
+      }
+
+      const nodes: SearchResult[] = (data.nodes ?? []).map((n: any) => ({
+        id: n.id,
+        label: n.label,
+        datasetId: n.datasetId ?? '',
+        properties: n.properties ?? {},
+        display: n.display ?? n.id,
+      }));
+
+      if (nodes.length > 0) {
+        onPatternResult({ nodes, edges: data.edges ?? [] });
+        reset(); setOpen(false);
+      } else {
+        setNoResults(true); setOpen(true);
       }
     } catch {
-      setResults([]); setNoResults(true); setOpen(true);
+      setNoResults(true); setOpen(true);
     } finally {
       setLoading(false);
     }
-  }, [nodeChips, chips, userId, onSelect, onPatternResult, reset]);
+  }, [nodeChips, chips, edgeLabels, userId, onSelect, onPatternResult, reset]);
 
   // ── Keyboard ───────────────────────────────────────────────────
 

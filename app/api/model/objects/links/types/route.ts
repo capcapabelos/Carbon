@@ -1,35 +1,38 @@
 // app/api/model/objects/links/types/route.ts
 /**
- * Link Types API — Find or create link_types
+ * Link Types API — Find or create link_types.
  *
- * GET ?userId=X&sourceTypeId=Y&targetTypeId=Z&name=abc
- *   → Find matching link_type between two object types
+ * GET ?objectTypeId=X
+ *   → List every link_type involving that object type (as source OR target).
  *
- * POST { userId, name, displayName, sourceTypeId, targetTypeId, cardinality }
- *   → Create a new link_type
+ * GET ?sourceTypeId=Y&targetTypeId=Z[&name=abc]
+ *   → Resolve the specific link_type that connects the two types.
+ *
+ * POST { name, displayName, sourceTypeId, targetTypeId, cardinality }
+ *   → Create a new link_type in the active workspace (idempotent on name).
+ *
+ * Tenancy is enforced by Postgres RLS via `link_types.workspace_id`.
+ * Callers never send `userId`; it's inferred from the Clerk session.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
   const { searchParams } = new URL(request.url);
-  const userId = searchParams.get('userId');
   const sourceTypeId = searchParams.get('sourceTypeId');
   const targetTypeId = searchParams.get('targetTypeId');
   const name = searchParams.get('name');
-
   const objectTypeId = searchParams.get('objectTypeId');
 
-  // ── List all link types involving a given object type (source OR target) ──
-  if (userId && objectTypeId && !sourceTypeId && !targetTypeId) {
+  // ── List every link type involving a given object type ──
+  if (objectTypeId && !sourceTypeId && !targetTypeId) {
     try {
-      const { data, error } = await supabaseAdmin
+      const { data, error } = await supabaseRLS
         .from('link_types')
         .select(`
           id, name, display_name, description, cardinality, foreign_key_column,
@@ -38,7 +41,6 @@ export async function GET(request: NextRequest) {
           source_type:object_types!link_types_source_type_id_fkey(id, name, color, icon),
           target_type:object_types!link_types_target_type_id_fkey(id, name, color, icon)
         `)
-        .eq('user_id', userId)
         .neq('status', 'archived')
         .or(`source_type_id.eq.${objectTypeId},target_type_id.eq.${objectTypeId}`)
         .order('display_name');
@@ -65,32 +67,30 @@ export async function GET(request: NextRequest) {
   }
 
   // ── Find specific link type between two object types ──
-  if (!userId || !sourceTypeId || !targetTypeId) {
-    return NextResponse.json({ error: 'userId, sourceTypeId, targetTypeId required' }, { status: 400 });
+  if (!sourceTypeId || !targetTypeId) {
+    return NextResponse.json(
+      { error: 'sourceTypeId and targetTypeId required' },
+      { status: 400 },
+    );
   }
 
   try {
-    let query = supabaseAdmin
+    let query = supabaseRLS
       .from('link_types')
       .select('id, name, display_name, cardinality')
-      .eq('user_id', userId)
       .or(
         `and(source_type_id.eq.${sourceTypeId},target_type_id.eq.${targetTypeId}),` +
-        `and(source_type_id.eq.${targetTypeId},target_type_id.eq.${sourceTypeId})`
+        `and(source_type_id.eq.${targetTypeId},target_type_id.eq.${sourceTypeId})`,
       );
 
-    if (name) {
-      query = query.ilike('name', name);
-    }
+    if (name) query = query.ilike('name', name);
 
     const { data, error } = await query.limit(1).maybeSingle();
     if (error) throw error;
 
-    if (data) {
-      return NextResponse.json({ linkTypeId: data.id, linkType: data });
-    }
-
-    return NextResponse.json({ linkTypeId: null });
+    return NextResponse.json(
+      data ? { linkTypeId: data.id, linkType: data } : { linkTypeId: null },
+    );
   } catch (err: any) {
     console.error('[LinkTypes API] GET error:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });
@@ -98,30 +98,33 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   let body: any;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { userId, name, displayName, sourceTypeId, targetTypeId, cardinality } = body;
+  const { name, displayName, sourceTypeId, targetTypeId, cardinality } = body;
 
-  if (!userId || !name || !sourceTypeId || !targetTypeId) {
+  if (!name || !sourceTypeId || !targetTypeId) {
     return NextResponse.json(
-      { error: 'userId, name, sourceTypeId, targetTypeId required' },
+      { error: 'name, sourceTypeId, targetTypeId required' },
       { status: 400 },
     );
   }
 
   try {
     // Check if already exists (avoid duplicates)
-    const { data: existing } = await supabaseAdmin
+    const { data: existing } = await supabaseRLS
       .from('link_types')
       .select('id')
-      .eq('user_id', userId)
       .ilike('name', name)
       .or(
         `and(source_type_id.eq.${sourceTypeId},target_type_id.eq.${targetTypeId}),` +
-        `and(source_type_id.eq.${targetTypeId},target_type_id.eq.${sourceTypeId})`
+        `and(source_type_id.eq.${targetTypeId},target_type_id.eq.${sourceTypeId})`,
       )
       .limit(1)
       .maybeSingle();
@@ -130,10 +133,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ linkType: existing, id: existing.id });
     }
 
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('link_types')
       .insert({
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         name: name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''),
         display_name: displayName || name,
         source_type_id: sourceTypeId,

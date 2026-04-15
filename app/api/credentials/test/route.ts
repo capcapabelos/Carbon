@@ -4,6 +4,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { testCredentials, hasTester, getAvailableServices } from '@/lib/nodes/credentials/testers';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ============================================================================
 // POST: Testear credenciales
@@ -11,6 +12,9 @@ import { testCredentials, hasTester, getAvailableServices } from '@/lib/nodes/cr
 
 export async function POST(req: NextRequest) {
   try {
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+
     const body = await req.json();
     const { serviceType, credentialType, credentials } = body;
 

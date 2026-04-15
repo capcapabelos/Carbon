@@ -1,0 +1,478 @@
+/* ═══════════════════════════════════════════════════════════════════
+   GraphQuery — Cypher query editor
+   ═══════════════════════════════════════════════════════════════════ */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 0;
+  flex: 1;
+  min-height: 0;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ws-text, #e6e6e8);
+}
+
+/* ── Mode switch: Cypher | AI ── */
+
+.modeSwitch {
+  display: flex;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 1px;
+}
+
+.modeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--ws-text-tertiary, #8a8a92);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.modeBtn:hover { color: var(--ws-text-secondary, #c8c8cd); background: rgba(255, 255, 255, 0.04); }
+.modeBtnActive {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ws-text, #e6e6e8);
+  font-weight: 600;
+}
+
+.badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: 20px;
+  background: rgba(160, 100, 220, 0.12);
+  color: #b48ae0;
+  letter-spacing: 0.03em;
+}
+
+/* ── AI bar (generated Cypher + explanation) ── */
+
+.aiBar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: rgba(160, 100, 220, 0.06);
+  border: 1px solid rgba(160, 100, 220, 0.15);
+}
+
+.aiBarTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.aiBarExplanation {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text-secondary, #c8c8cd);
+  flex: 1;
+}
+
+.aiBarConfidence {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  flex-shrink: 0;
+}
+.aiConf_high   { background: rgba(45, 134, 89, 0.12); color: #68b88e; }
+.aiConf_medium { background: rgba(232, 168, 72, 0.12); color: #e8a848; }
+.aiConf_low    { background: rgba(229, 62, 62, 0.10);  color: #e06060; }
+
+.aiBarCypher {
+  font-size: 12px;
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  color: #b48ae0;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── Editor area ── */
+
+.editorWrap {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: var(--ws-bg-elevated, #1a1a1f);
+  overflow: hidden;
+}
+
+.editorToolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.06));
+}
+
+.editorLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary, #8a8a92);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.runBtn {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  border: none;
+  border-radius: 6px;
+  background: #238551;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.runBtn:hover { background: #1e7347; }
+.runBtn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.clearBtn {
+  padding: 6px 12px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  border-radius: 6px;
+  background: none;
+  color: var(--ws-text-tertiary, #8a8a92);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.clearBtn:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ws-text, #e6e6e8);
+}
+
+.textarea {
+  width: 100%;
+  min-height: 120px;
+  padding: 14px 16px;
+  border: none;
+  background: none;
+  color: var(--ws-text, #e6e6e8);
+  font-size: 13px;
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+.textarea::placeholder {
+  color: var(--ws-text-quaternary, #6c6c74);
+}
+
+/* ── Results area ── */
+
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.resultsMeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary, #8a8a92);
+}
+
+.resultsMetaBadge {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.resultsMetaNodes {
+  background: rgba(45, 134, 89, 0.12);
+  color: #68b88e;
+}
+.resultsMetaEdges {
+  background: rgba(45, 114, 210, 0.12);
+  color: #5b9bf0;
+}
+.resultsMetaTime {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ws-text-tertiary, #8a8a92);
+}
+
+.resultsTable {
+  border-radius: 8px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: var(--ws-bg-elevated, #1a1a1f);
+  overflow: auto;
+  max-height: 400px;
+}
+
+/* ── NVL canvas output ── */
+
+.canvasWrap {
+  border-radius: 10px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: var(--ws-bg, #111113);
+  overflow: hidden;
+  min-height: 340px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.canvasInner {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+/* NVL needs absolute wrapper for pixel dimensions */
+.canvasInner > div {
+  position: absolute !important;
+  inset: 0;
+}
+
+/* ── Node card (expandable) ── */
+
+.nodeCard {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+.nodeCard:last-child { border-bottom: none; }
+
+.nodeCardHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 14px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: background 0.1s;
+}
+.nodeCardHeader:hover { background: rgba(255, 255, 255, 0.03); }
+
+.resultsRowDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.06);
+}
+
+.nodeCardLabel {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.nodeCardDisplay {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ws-text, #e6e6e8);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodeCardChevron {
+  flex-shrink: 0;
+  color: var(--ws-text-quaternary, #6c6c74);
+  transition: transform 0.15s ease;
+}
+
+.nodeCardBody {
+  padding: 0 14px 10px 33px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.nodeCardProp {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  transition: background 0.1s;
+}
+.nodeCardProp:hover { background: rgba(255, 255, 255, 0.025); }
+
+.nodeCardKey {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary, #8a8a92);
+  min-width: 90px;
+  flex-shrink: 0;
+}
+
+.nodeCardVal {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ws-text, #e6e6e8);
+  word-break: break-word;
+  line-height: 1.45;
+}
+
+/* ── Edge rows ── */
+
+.edgesSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.edgesHeader {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ws-text-tertiary, #8a8a92);
+  padding: 0 2px;
+}
+
+.edgeRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  font-size: 12px;
+}
+.edgeRow:last-child { border-bottom: none; }
+
+.edgeRowLine {
+  width: 16px;
+  height: 2px;
+  background: var(--ws-text-quaternary, #6c6c74);
+  border-radius: 1px;
+  flex-shrink: 0;
+}
+
+.edgeRowLabel {
+  font-weight: 600;
+  color: var(--ws-text-secondary, #c8c8cd);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+
+.edgeRowPath {
+  color: var(--ws-text-tertiary, #8a8a92);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Error ── */
+
+.error {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: rgba(229, 62, 62, 0.08);
+  border: 1px solid rgba(229, 62, 62, 0.18);
+  color: #e53e3e;
+  font-size: 12.5px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+/* ── Empty ── */
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 40px 20px;
+  text-align: center;
+}
+.emptyText {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary, #8a8a92);
+}
+.emptyHint {
+  font-size: 12px;
+  color: var(--ws-text-quaternary, #6c6c74);
+  max-width: 400px;
+  line-height: 1.6;
+}
+.emptyExamples {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  width: 100%;
+  max-width: 480px;
+}
+.exampleBtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+  background: none;
+  color: var(--ws-text, #e6e6e8);
+  font-size: 12px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.exampleBtn:hover {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(160, 100, 220, 0.3);
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }

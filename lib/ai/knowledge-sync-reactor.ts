@@ -302,7 +302,7 @@ async function refreshObjectCounts(userId: string): Promise<void> {
     const { data: types } = await supabaseAdmin
       .from('object_types')
       .select('id')
-      .eq('user_id', userId)
+      .eq('created_by', userId)
       .neq('status', 'archived');
 
     for (const t of (types || [])) {
@@ -388,7 +388,7 @@ async function resolveProjectId(userId: string): Promise<string | null> {
   const { data } = await supabaseAdmin
     .from('user_projects')
     .select('id')
-    .eq('user_id', userId)
+    .eq('created_by', userId)
     .ilike('name', '%Digital Twin%')
     .order('created_at', { ascending: true })
     .limit(1)

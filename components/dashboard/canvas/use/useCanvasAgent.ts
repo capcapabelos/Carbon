@@ -166,8 +166,7 @@ export function useCanvasAgent(options: UseCanvasAgentOptions): UseCanvasAgentRe
             const response = await fetch(`/api/canvas-workflows/${targetSheetId}`, {
               method: 'PATCH',
               headers: {
-                'Content-Type': 'application/json',
-                'X-User-Id': userId,
+                'Content-Type': 'application/json'
               },
               body: JSON.stringify({
                 nodes: params.nodes,
@@ -270,8 +269,7 @@ export function useCanvasAgent(options: UseCanvasAgentOptions): UseCanvasAgentRe
           const response = await fetch('/api/canvas-workflows', {
             method: 'POST',
             headers: {
-              'Content-Type': 'application/json',
-              'X-User-Id': userId,
+              'Content-Type': 'application/json'
             },
             body: JSON.stringify({
               name: params.name,

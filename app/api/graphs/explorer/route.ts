@@ -1,12 +1,13 @@
 // app/api/graphs/explorer/route.ts
 /**
- * GET /api/graphs/explorer?userId=...&count=true   — Count explorer entries.
- * GET /api/graphs/explorer?userId=...&view=schema  — Merged schema-level view.
- * GET /api/graphs/explorer?userId=...              — List raw explorer entries.
+ * GET /api/graphs/explorer?count=true   — Count explorer entries.
+ * GET /api/graphs/explorer?view=schema  — Merged schema-level view.
+ * GET /api/graphs/explorer
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
@@ -46,6 +47,9 @@ interface MergedEdgeLabel {
   sourceLabel: string;
   targetLabel: string;
   cardinality: string;
+  datasetId: string | null;
+  fromColumn: string | null;
+  toColumn: string | null;
   datasetIds: string[];
   properties: Array<{
     name: string;
@@ -148,6 +152,9 @@ function buildSchemaView(entries: any[]): SchemaView {
           sourceLabel: srcLabel,
           targetLabel: tgtLabel,
           cardinality: el.cardinality ?? 'N:M',
+          datasetId: el.dataset_id ?? null,
+          fromColumn: el.from_column ?? null,
+          toColumn: el.to_column ?? null,
           datasetIds: [],
           properties: [],
           sources: [],
@@ -206,20 +213,19 @@ function buildSchemaView(entries: any[]): SchemaView {
 // ── Handler ─────────────────────────────────────────────────────
 
 export async function GET(req: NextRequest) {
-  const userId = req.nextUrl.searchParams.get('userId');
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   const countOnly = req.nextUrl.searchParams.get('count') === 'true';
   const view = req.nextUrl.searchParams.get('view');
 
-  if (!userId) {
-    return NextResponse.json({ error: 'userId is required' }, { status: 400 });
-  }
-
   // ── Count only ──
   if (countOnly) {
-    const { count, error } = await supabaseAdmin
+    const { count, error } = await supabaseRLS
       .from('graph_explorer')
       .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId);
+      ;
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
@@ -229,10 +235,10 @@ export async function GET(req: NextRequest) {
   }
 
   // ── Fetch all entries ──
-  const { data, error } = await supabaseAdmin
+  const { data, error } = await supabaseRLS
     .from('graph_explorer')
     .select('*')
-    .eq('user_id', userId)
+    
     .order('imported_at', { ascending: false });
 
   if (error) {

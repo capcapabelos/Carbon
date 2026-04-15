@@ -1056,7 +1056,7 @@ async function buildTwinIntelligence(userId: string): Promise<TwinIntelligence> 
     supabaseAdmin
       .from('object_types')
       .select('*')
-      .eq('user_id', userId)
+      .eq('created_by', userId)
       .neq('status', 'archived'),
 
     // 2. Link types with source/target ObjectType names via foreign keys
@@ -2692,7 +2692,7 @@ async function reconcileAndPersist(userId: string, projectId: string, plan: Plan
   const { default: supabaseAdmin } = await import('@/lib/db/client');
   const result: TwinScaffoldResult = { foldersCreated: 0, foldersUpdated: 0, snippetsCreated: 0, snippetsUpdated: 0, itemsMarkedStale: 0, totalItems: 0, structure: [], durationMs: 0 };
 
-  const { data: existing } = await supabaseAdmin.from('project_files').select('id, name, type, parent_id, graph_node_id, graph_label, auto_managed, trash_status, metadata, twin_gen').eq('project_id', projectId).eq('user_id', userId).eq('trash_status', 'active').eq('auto_managed', true);
+  const { data: existing } = await supabaseAdmin.from('project_files').select('id, name, type, parent_id, graph_node_id, graph_label, auto_managed, trash_status, metadata, twin_gen').eq('project_id', projectId).eq('created_by', userId).eq('trash_status', 'active').eq('auto_managed', true);
   const existingItems = existing || [];
 
   const folderByName = new Map<string, any>();

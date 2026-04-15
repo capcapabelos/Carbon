@@ -1,9 +1,20 @@
-// app/api/dashboards/data/route.ts — v1.0
+// app/api/dashboards/data/route.ts — v2.0 (workspace migration)
 /**
  * Unified Data Source API for Dashboard Builder
  *
  * Single endpoint that fans out to existing tables/APIs:
- *   GET /api/dashboards/data?userId=X&source=<type>[&params]
+ *   GET /api/dashboards/data?source=<type>[&params]
+ *
+ * v2.0: Clerk Organizations + RLS
+ *   - Replaces `?userId=` with `requirePermission('view')` driven by the
+ *     Clerk session JWT.
+ *   - Tenant-scoped tables (datasets, objects, object_types, link_types,
+ *     object_links, user_projects, project_files) now go through
+ *     `supabaseRLS`. App-level `.eq('user_id', userId)` /
+ *     `.eq('created_by', userId)` filters are gone — RLS enforces tenancy.
+ *   - `supabaseAdmin` is dropped here: every table this route touches has
+ *     workspace-aware RLS active, and there is no cross-tenant FK
+ *     resolution to do.
  *
  * Sources:
  *   dataset       → Supabase: datasets table
@@ -16,26 +27,22 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import { enrichDatasetsWithOrphanFlag } from '@/lib/datasets/orphan-rebirth';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
 
 // ============================================================================
 // GET
 // ============================================================================
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
+
   const { searchParams } = new URL(request.url);
-  const userId = searchParams.get('userId');
   const source = searchParams.get('source');
 
-  if (!userId) {
-    return NextResponse.json({ error: 'userId required' }, { status: 400 });
-  }
   if (!source) {
     return NextResponse.json({ error: 'source required (dataset|object_type|objects|link_type|object_links|knowledge|twin_graph)' }, { status: 400 });
   }
@@ -54,10 +61,9 @@ export async function GET(request: NextRequest) {
         // below. The previous filter silently dropped every orphan from
         // the picker — that was the cause of the missing warning icons
         // in DataSourcePanel and DashboardBuilder.
-        const { data, error } = await supabase
+        const { data, error } = await supabaseRLS
           .from('datasets')
           .select('id, name, display_name, service, credential_id, row_count, column_count, schema, status, content_type, storage_backend, updated_at')
-          .eq('user_id', userId)
           .neq('status', 'archived')
           .order('updated_at', { ascending: false })
           .limit(limit);
@@ -75,10 +81,9 @@ export async function GET(request: NextRequest) {
       // OBJECT TYPES
       // ──────────────────────────────────────────────────────────────────
       case 'object_type': {
-        const { data, error } = await supabase
+        const { data, error } = await supabaseRLS
           .from('object_types')
           .select('id, name, plural_name, description, icon, color, dataset_id, dataset_name, record_count, property_count, status, primary_key_column, title_column')
-          .eq('user_id', userId)
           .eq('status', 'active')
           .order('name');
 
@@ -95,10 +100,9 @@ export async function GET(request: NextRequest) {
           return NextResponse.json({ error: 'objectTypeId required for objects source' }, { status: 400 });
         }
         const limit = parseInt(searchParams.get('limit') || '100', 10);
-        const { data, error } = await supabase
+        const { data, error } = await supabaseRLS
           .from('objects')
           .select('id, name, primary_key, properties, status, created_at')
-          .eq('user_id', userId)
           .eq('object_type_id', objectTypeId)
           .eq('status', 'active')
           .order('name')
@@ -112,10 +116,9 @@ export async function GET(request: NextRequest) {
       // LINK TYPES (with joined source/target type names)
       // ──────────────────────────────────────────────────────────────────
       case 'link_type': {
-        const { data: links, error } = await supabase
+        const { data: links, error } = await supabaseRLS
           .from('link_types')
           .select('id, name, display_name, description, source_type_id, target_type_id, cardinality, status')
-          .eq('user_id', userId)
           .eq('status', 'active')
           .order('name');
 
@@ -128,7 +131,7 @@ export async function GET(request: NextRequest) {
 
         let typeMap: Record<string, string> = {};
         if (idArr.length > 0) {
-          const { data: types } = await supabase
+          const { data: types } = await supabaseRLS
             .from('object_types')
             .select('id, name')
             .in('id', idArr);
@@ -152,10 +155,9 @@ export async function GET(request: NextRequest) {
         if (!objectId) {
           return NextResponse.json({ error: 'objectId required for object_links source' }, { status: 400 });
         }
-        const { data, error } = await supabase
+        const { data, error } = await supabaseRLS
           .from('object_links')
           .select('id, link_type_id, source_object_id, target_object_id, properties, confidence, created_at')
-          .eq('user_id', userId)
           .or(`source_object_id.eq.${objectId},target_object_id.eq.${objectId}`)
           .limit(200);
 
@@ -170,10 +172,9 @@ export async function GET(request: NextRequest) {
         const parentId = searchParams.get('parentId');
 
         // Find the twin project
-        const { data: projects } = await supabase
+        const { data: projects } = await supabaseRLS
           .from('user_projects')
           .select('id, name')
-          .eq('user_id', userId)
           .ilike('name', '%Digital Twin%')
           .limit(1);
 
@@ -183,11 +184,10 @@ export async function GET(request: NextRequest) {
         }
 
         // List folders/files — include metadata for snippet content + graph_label
-        let query = supabase
+        let query = supabaseRLS
           .from('project_files')
           .select('id, name, type, parent_id, size_bytes, auto_managed, metadata, graph_node_id, graph_label, sort_order, pinned, created_at, updated_at')
           .eq('project_id', twinProject.id)
-          .eq('user_id', userId)
           .neq('trash_status', 'trashed')
           .order('sort_order', { ascending: true })
           .order('type', { ascending: true })
@@ -207,7 +207,7 @@ export async function GET(request: NextRequest) {
         const folderIds = folders.map(f => f.id);
         let childCounts: Record<string, number> = {};
         if (folderIds.length > 0) {
-          const { data: children } = await supabase
+          const { data: children } = await supabaseRLS
             .from('project_files')
             .select('parent_id')
             .in('parent_id', folderIds)
@@ -229,10 +229,9 @@ export async function GET(request: NextRequest) {
       // KNOWLEDGE TREE — folders with nested snippets (for sidebar tree view)
       // ──────────────────────────────────────────────────────────────────
       case 'knowledge_tree': {
-        const { data: projects } = await supabase
+        const { data: projects } = await supabaseRLS
           .from('user_projects')
           .select('id, name')
-          .eq('user_id', userId)
           .ilike('name', '%Digital Twin%')
           .limit(1);
 
@@ -242,11 +241,10 @@ export async function GET(request: NextRequest) {
         }
 
         // Get all folders
-        const { data: allFolders } = await supabase
+        const { data: allFolders } = await supabaseRLS
           .from('project_files')
           .select('id, name, type, parent_id, metadata, graph_node_id, graph_label, sort_order')
           .eq('project_id', twinProject.id)
-          .eq('user_id', userId)
           .eq('type', 'folder')
           .eq('auto_managed', true)
           .neq('trash_status', 'trashed')
@@ -254,11 +252,10 @@ export async function GET(request: NextRequest) {
           .order('name');
 
         // Get all snippets
-        const { data: allSnippets } = await supabase
+        const { data: allSnippets } = await supabaseRLS
           .from('project_files')
           .select('id, name, type, parent_id, metadata, graph_node_id, graph_label, sort_order, pinned')
           .eq('project_id', twinProject.id)
-          .eq('user_id', userId)
           .eq('type', 'knowledge')
           .eq('auto_managed', true)
           .neq('trash_status', 'trashed')
@@ -306,11 +303,10 @@ export async function GET(request: NextRequest) {
           return NextResponse.json({ error: 'id required' }, { status: 400 });
         }
 
-        const { data: snippet, error: sErr } = await supabase
+        const { data: snippet, error: sErr } = await supabaseRLS
           .from('project_files')
           .select('id, name, type, parent_id, metadata, graph_node_id, graph_label')
           .eq('id', snippetId)
-          .eq('user_id', userId)
           .maybeSingle();
 
         if (sErr || !snippet) {
@@ -344,7 +340,7 @@ export async function GET(request: NextRequest) {
         // the twin endpoint
         try {
           const baseUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000';
-          const resp = await fetch(`${baseUrl}/api/model/twin?userId=${userId}&scope=stats`, {
+          const resp = await fetch(`${baseUrl}/api/model/twin?scope=stats`, {
             headers: { 'Content-Type': 'application/json' },
           });
           if (resp.ok) {
@@ -373,11 +369,10 @@ export async function GET(request: NextRequest) {
         // ── Dataset preview: query the dynamic table behind the dataset ──
         if (previewType === 'dataset') {
           // 1. Get dataset metadata to find storage_path / table name
-          const { data: ds, error: dsErr } = await supabase
+          const { data: ds, error: dsErr } = await supabaseRLS
             .from('datasets')
             .select('id, name, storage_path, storage_backend, schema')
             .eq('id', id)
-            .eq('user_id', userId)
             .maybeSingle();
 
           if (dsErr || !ds) {
@@ -390,7 +385,7 @@ export async function GET(request: NextRequest) {
 
           try {
             // Try to query the dynamic dataset table
-            const { data: rows, error: rowErr } = await supabase
+            const { data: rows, error: rowErr } = await supabaseRLS
               .from(tableName)
               .select('*')
               .limit(limit);
@@ -422,7 +417,7 @@ export async function GET(request: NextRequest) {
 
           if (objectTypeId) {
             // Get properties schema first
-            const { data: propDefs } = await supabase
+            const { data: propDefs } = await supabaseRLS
               .from('object_type_properties')
               .select('column_name, display_name, data_type')
               .eq('object_type_id', objectTypeId)
@@ -433,11 +428,10 @@ export async function GET(request: NextRequest) {
             const colKeys = (propDefs || []).map((p: any) => p.column_name);
 
             // Fetch actual objects
-            const { data: objs, error: objErr } = await supabase
+            const { data: objs, error: objErr } = await supabaseRLS
               .from('objects')
               .select('id, name, primary_key, properties')
               .eq('object_type_id', objectTypeId)
-              .eq('user_id', userId)
               .eq('status', 'active')
               .order('name')
               .limit(limit);
@@ -458,11 +452,10 @@ export async function GET(request: NextRequest) {
 
           if (objectId) {
             // Single object — return its properties as a single-row table
-            const { data: obj } = await supabase
+            const { data: obj } = await supabaseRLS
               .from('objects')
               .select('id, name, primary_key, properties')
               .eq('id', objectId)
-              .eq('user_id', userId)
               .maybeSingle();
 
             if (!obj) return NextResponse.json({ rows: [], columns: [] });
@@ -483,10 +476,9 @@ export async function GET(request: NextRequest) {
       // DASHBOARDS — all dashboard files across user's projects
       // ──────────────────────────────────────────────────────────────────
       case 'dashboards': {
-        const { data, error } = await supabase
+        const { data, error } = await supabaseRLS
           .from('project_files')
           .select('id, project_id, name, type, metadata, pinned, created_at, updated_at')
-          .eq('user_id', userId)
           .eq('type', 'dashboard')
           .neq('trash_status', 'trashed')
           .order('updated_at', { ascending: false })

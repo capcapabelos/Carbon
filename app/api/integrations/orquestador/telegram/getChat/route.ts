@@ -3,16 +3,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
+import { requirePermission } from '@/lib/graphs/auth';
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = req.headers.get('X-User-Id');
-    if (!userId) {
-      return NextResponse.json({ success: false, error: 'User ID required' }, { status: 401 });
-    }
-
-    const body = await req.json();
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+const body = await req.json();
     const { chat_id } = body;
 
     if (!chat_id) {

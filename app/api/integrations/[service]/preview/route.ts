@@ -6,13 +6,9 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
-
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+import { requirePermission } from '@/lib/graphs/auth';
+import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 
 // ============================================================================
 // DECRYPTION
@@ -618,18 +614,17 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ service: string }> }
 ) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   const { service } = await params;
   const credentialId = request.nextUrl.searchParams.get('credentialId');
-  const userId = request.nextUrl.searchParams.get('userId');
   const tableName = request.nextUrl.searchParams.get('table');
   const schemaName = request.nextUrl.searchParams.get('schema') || 'public';
   const limit = Math.min(parseInt(request.nextUrl.searchParams.get('limit') || '100'), 500);
   const offset = Math.max(parseInt(request.nextUrl.searchParams.get('offset') || '0'), 0);
   const cursor = request.nextUrl.searchParams.get('cursor');
-
-  if (!userId) {
-    return NextResponse.json({ error: 'userId is required' }, { status: 400 });
-  }
 
   // ── Credential services (databases + excel + azure): use user_credentials ──
   if (!credentialId || !tableName) {
@@ -643,7 +638,7 @@ export async function GET(
     .from('user_credentials')
     .select('id, encrypted_data')
     .eq('id', credentialId)
-    .eq('user_id', userId)
+    
     .eq('service_type', service)
     .single();
 

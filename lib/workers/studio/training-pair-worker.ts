@@ -40,6 +40,7 @@ import { adaptPurpose, type FullPurpose, type PipelineConfig } from './purpose-a
 
 export interface PairGenerationJobData {
   userId: string;
+  workspaceId: string;               // Workspace context (stamped on INSERTs under RLS)
   trainingRunId: string;
   purposes: Array<FullPurpose>;      // Now receives the FULL purpose object
   dataSources: Array<{
@@ -131,7 +132,7 @@ async function sampleDatasetRows(
   userId: string, datasetId: string, maxSample: number,
 ): Promise<{ rows: Array<{ rowIndex: number; data: Record<string, any> }>; totalCount: number }> {
   const { rows: [meta] } = await workerDb.query(
-    `SELECT row_count FROM datasets WHERE id = $1 AND user_id = $2`, [datasetId, userId],
+    `SELECT row_count FROM datasets WHERE id = $1 AND created_by = $2`, [datasetId, userId],
   );
   const total = meta?.row_count || 0;
   if (total === 0) return { rows: [], totalCount: 0 };
@@ -181,8 +182,8 @@ async function sampleKnowledgeContent(
   userId: string, itemId: string, itemType: string, max: number,
 ): Promise<Array<Record<string, any>>> {
   const query = itemType === 'folder'
-    ? `SELECT name, metadata FROM project_files WHERE parent_id = $1 AND user_id = $2 AND trash_status = 'active' ORDER BY name LIMIT $3`
-    : `SELECT name, metadata FROM project_files WHERE id = $1 AND user_id = $2 LIMIT $3`;
+    ? `SELECT name, metadata FROM project_files WHERE parent_id = $1 AND created_by = $2 AND trash_status = 'active' ORDER BY name LIMIT $3`
+    : `SELECT name, metadata FROM project_files WHERE id = $1 AND created_by = $2 LIMIT $3`;
   const { rows } = await workerDb.query(query, [itemId, userId, max]);
   return rows.map((r: any) => ({
     name: r.name,
@@ -226,7 +227,7 @@ async function collectSampleData(
 // ============================================================================
 
 async function writePairsBatch(
-  userId: string, runId: string, purposeId: string,
+  userId: string, workspaceId: string, runId: string, purposeId: string,
   pairs: GeneratedPair[], sourceType: string, sourceId: string, startIdx: number,
 ): Promise<number> {
   if (pairs.length === 0) return 0;
@@ -238,10 +239,10 @@ async function writePairsBatch(
   for (let i = 0; i < pairs.length; i++) {
     const p = pairs[i];
     placeholders.push(
-      `($${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++})`
+      `($${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++},$${idx++})`
     );
     values.push(
-      runId, userId, purposeId, startIdx + i,
+      runId, workspaceId, userId, purposeId, startIdx + i,
       JSON.stringify(p.messages), sourceType, sourceId,
       p.sourceRowIds || null, p.qualityScore, p.tokenEstimate,
       JSON.stringify({
@@ -255,7 +256,7 @@ async function writePairsBatch(
 
   await workerDb.query(
     `INSERT INTO training_pairs
-       (training_run_id, user_id, purpose_id, pair_index, messages,
+       (training_run_id, workspace_id, created_by, purpose_id, pair_index, messages,
         source_type, source_id, source_row_ids, quality_score, token_count, metadata)
      VALUES ${placeholders.join(',')}`,
     values,
@@ -268,13 +269,13 @@ async function updateRunStatus(
   extra?: Record<string, any>,
 ): Promise<void> {
   const { rows: [run] } = await workerDb.query(
-    `SELECT metadata FROM project_files WHERE id=$1 AND user_id=$2`,
+    `SELECT metadata FROM project_files WHERE id=$1 AND created_by=$2`,
     [runId, userId],
   );
   if (!run) return;
   const md = run.metadata || {};
   await workerDb.query(
-    `UPDATE project_files SET metadata=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3`,
+    `UPDATE project_files SET metadata=$1, updated_at=NOW() WHERE id=$2 AND created_by=$3`,
     [JSON.stringify({
       ...md, status, progress,
       ...(status === 'training' && !md.started_at ? { started_at: new Date().toISOString() } : {}),
@@ -319,7 +320,7 @@ async function runStep<T>(
 // ============================================================================
 
 async function processJob(job: Job<PairGenerationJobData>): Promise<PairGenerationResult> {
-  const { userId, trainingRunId, purposes, dataSources, config } = job.data;
+  const { userId, workspaceId, trainingRunId, purposes, dataSources, config } = job.data;
   const startTime = Date.now();
 
   const pipelineSteps: PipelineStepLog[] = [];
@@ -556,7 +557,7 @@ async function processJob(job: Job<PairGenerationJobData>): Promise<PairGenerati
 
     // ── Persist ──
     const written = await writePairsBatch(
-      userId, trainingRunId, purpose.id, allPairs,
+      userId, workspaceId, trainingRunId, purpose.id, allPairs,
       dataSources[0]?.sourceType || 'dataset',
       dataSources[0]?.id || '',
       globalIndex,

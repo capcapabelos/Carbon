@@ -13,6 +13,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUserCredentials } from '@/lib/canvas/helper/credentials';
 import { resolveCredentialMapping } from '@/lib/executors/utils/credential-map';
 import { normalizeNodeType } from '@/lib/executors/registry';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ============================================================================
 // TYPES
@@ -190,13 +191,9 @@ const METHOD_REGISTRY: Record<string, Record<string, LoaderFn>> = {
 export async function POST(request: NextRequest) {
   try {
     // 1. Auth
-    const userId = request.headers.get('X-User-Id');
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'Authentication required' },
-        { status: 401 }
-      );
-    }
+    const ctx = await requirePermission('view');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
     // 2. Parse body
     const body: LoadOptionsPayload = await request.json();

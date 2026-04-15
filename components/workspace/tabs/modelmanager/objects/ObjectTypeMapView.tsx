@@ -289,7 +289,7 @@ export default function ObjectTypeMapView({
     (async () => {
       setLoading(true);
       try {
-        const res = await fetch(`/api/model/objects?objectTypeId=${objectTypeId}&userId=${userId}&limit=500`);
+        const res = await fetch(`/api/model/objects?objectTypeId=${objectTypeId}&limit=500`);
         if (!res.ok) return;
         const data = await res.json();
         const mapped: MapEntity[] = [];

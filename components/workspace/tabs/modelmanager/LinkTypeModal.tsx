@@ -59,7 +59,7 @@ export default function LinkTypeModal({ linkType, linkCount, userId, onClose }: 
     // Fetch link count if not provided
     (async () => {
       try {
-        const res = await fetch(`/api/model?userId=${userId}&scope=all_link_types`);
+        const res = await fetch(`/api/model?scope=all_link_types`);
         if (res.ok) {
           const data = await res.json();
           const found = (data.linkTypes || []).find((lt: any) => lt.id === linkType.id);

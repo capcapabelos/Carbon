@@ -206,7 +206,7 @@ export function AgentChatPanel({ agent, agentConfig, onClose, darkMode = true }:
   useEffect(() => {
     if (!agentConfig.trainingRunId) return;
     setKeyStatus('checking');
-    fetch(`/api/studio/playground/key-status?trainingRunId=${agentConfig.trainingRunId}&userId=check`)
+    fetch(`/api/studio/playground/key-status?trainingRunId=${agentConfig.trainingRunId}`)
       .then(r => r.json())
       .then(data => setKeyStatus(data.hasKey ? 'active' : 'missing'))
       .catch(() => setKeyStatus('missing'));

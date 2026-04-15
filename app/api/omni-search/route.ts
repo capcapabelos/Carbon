@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
       supabaseAdmin
         .from('object_types')
         .select('id, name, plural_name, color, icon, status')
-        .eq('user_id', userId)
+        .eq('created_by', userId)
         .neq('status', 'archived')
         .ilike('name', pattern)
         .order('name')
@@ -58,7 +58,7 @@ export async function GET(request: NextRequest) {
       supabaseAdmin
         .from('project_files')
         .select('id, name, type, project_id, parent_id, metadata, url')
-        .eq('user_id', userId)
+        .eq('created_by', userId)
         .eq('trash_status', 'active')
         .ilike('name', pattern)
         .order('name')

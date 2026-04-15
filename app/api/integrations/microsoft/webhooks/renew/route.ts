@@ -3,9 +3,18 @@ import supabaseAdmin from '@/lib/db/client';
 import { getAccessTokenForService } from '@/lib/oauth/tokenService';
 
 const GRAPH_URL = 'https://graph.microsoft.com/v1.0/subscriptions';
-const RENEWAL_MINUTES = 2800; 
-// IMPORTANTE: Asegúrate de que esta URL use 'www'
-const NOTIFICATION_URL = `https://www.storely.ai/api/integrations/microsoft/webhooks/listener`;
+const RENEWAL_MINUTES = 2800;
+
+// Public URL Microsoft Graph calls with webhook notifications. Driven by
+// NEXT_PUBLIC_BASE_URL so the same code works across environments
+// (dev tunnel, staging, production) without editing the file.
+function getNotificationUrl(): string {
+  const base = process.env.NEXT_PUBLIC_BASE_URL;
+  if (!base) {
+    throw new Error('NEXT_PUBLIC_BASE_URL is not set — cannot register Microsoft webhooks');
+  }
+  return `${base.replace(/\/+$/, '')}/api/integrations/microsoft/webhooks/listener`;
+}
 
 export async function POST(request: Request) {
     const authHeader = request.headers.get('authorization');
@@ -48,7 +57,7 @@ export async function POST(request: Request) {
                         headers: { 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             changeType: 'created,updated,deleted',
-                            notificationUrl: NOTIFICATION_URL,
+                            notificationUrl: getNotificationUrl(),
                             resource: sub.resource,
                             expirationDateTime: newExp,
                             clientState: sub.client_state

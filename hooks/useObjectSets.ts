@@ -46,7 +46,7 @@ export function useObjectSets(userId: string | undefined) {
 
     try {
       const res = await fetch('/api/data-map/explorer/object-sets', {
-        headers: { 'X-User-Id': userId },
+        
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.error);
@@ -76,8 +76,7 @@ export function useObjectSets(userId: string | undefined) {
       const res = await fetch('/api/data-map/explorer/object-sets', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'X-User-Id': userId,
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify(params),
       });
@@ -107,8 +106,7 @@ export function useObjectSets(userId: string | undefined) {
       const res = await fetch('/api/data-map/explorer/object-sets', {
         method: 'PATCH',
         headers: {
-          'Content-Type': 'application/json',
-          'X-User-Id': userId,
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({ id, ...updates }),
       });
@@ -134,7 +132,7 @@ export function useObjectSets(userId: string | undefined) {
     try {
       const res = await fetch(`/api/data-map/explorer/object-sets?id=${id}`, {
         method: 'DELETE',
-        headers: { 'X-User-Id': userId },
+        
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.error);

@@ -76,7 +76,7 @@ export default function ColumnMapping({ objectType, properties, userId, onProper
     (async () => {
       setLoading(true);
       try {
-        const res = await fetch(`/api/model?objectTypeId=${objectType.id}&userId=${userId}`);
+        const res = await fetch(`/api/model?objectTypeId=${objectType.id}`);
         if (!res.ok) return;
         const data = await res.json();
         setDatasets(data.datasets || []);
@@ -92,7 +92,7 @@ export default function ColumnMapping({ objectType, properties, userId, onProper
       setDatasetColumns(prev => new Map(prev).set(ds.dataset_id, { columns: [], loading: true }));
       (async () => {
         try {
-          const res = await fetch(`/api/model/schema?datasetId=${ds.dataset_id}&userId=${userId}`);
+          const res = await fetch(`/api/model/schema?datasetId=${ds.dataset_id}`);
           if (!res.ok) return;
           const data = await res.json();
           setDatasetColumns(prev => new Map(prev).set(ds.dataset_id, { columns: data.columns || [], loading: false }));

@@ -156,7 +156,7 @@ export default function DataSourceSelector({ userId, selected, onSelectionChange
     if (isLoaded || isLoading) return;
     setIsLoading(true);
     try {
-      const r = await fetch(`/api/datasets?userId=${userId}&limit=200`);
+      const r = await fetch(`/api/datasets?limit=200`);
       if (r.ok) {
         const d = await r.json();
         setDatasets((d.datasets || []).filter((ds: any) => ds.status !== 'trashed'));

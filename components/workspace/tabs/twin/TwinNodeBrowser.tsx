@@ -61,14 +61,14 @@ interface Props {
 // ═══════════════════════════════════════════════════
 
 async function fetchObjectTypes(userId: string): Promise<any[]> {
-  const res = await fetch(`/api/model?userId=${userId}`);
+  const res = await fetch(`/api/model`);
   if (!res.ok) return [];
   const data = await res.json();
   return data.objectTypes || [];
 }
 
 async function fetchLinkTypes(userId: string): Promise<any[]> {
-  const res = await fetch(`/api/model?userId=${userId}&scope=all_link_types`);
+  const res = await fetch(`/api/model?scope=all_link_types`);
   if (!res.ok) return [];
   const data = await res.json();
   return data.linkTypes || [];

@@ -20,10 +20,15 @@ async function handleWebhook(request: NextRequest, { params }: RouteParams) {
 
     // Find the workflow that has a webhook node with this path
     // canvas_workflows.nodes is a JSONB array; we search for nodes
-    // whose parameters.path matches the incoming webhookPath
+    // whose parameters.path matches the incoming webhookPath.
+    //
+    // NOTE: column rename — `user_id` → `created_by`. Workspace tenancy
+    // lives on `workspace_id` (NOT NULL since 20260425); we select both
+    // so downstream code can keep the per-user audit field and the
+    // workspace key for any future tenant-scoped enqueue.
     const { data: workflows, error } = await supabaseAdmin
       .from('canvas_workflows')
-      .select('id, user_id, nodes, edges, is_active')
+      .select('id, created_by, workspace_id, nodes, edges, is_active')
       .eq('is_active', true);
 
     if (error) {
@@ -103,12 +108,15 @@ async function handleWebhook(request: NextRequest, { params }: RouteParams) {
       nodeId: matchedNode.id,
     };
 
-    // Store the webhook event for the workflow execution engine to pick up
+    // Store the webhook event for the workflow execution engine to pick up.
+    // matchedWorkflow.created_by is the legacy author (was `user_id` before
+    // the 20260425 column rename); webhook_events.user_id still expects
+    // that audit value.
     await supabaseAdmin
       .from('webhook_events')
       .insert({
         workflow_id: matchedWorkflow.id,
-        user_id: matchedWorkflow.user_id,
+        user_id: matchedWorkflow.created_by,
         node_id: matchedNode.id,
         webhook_path: webhookPath,
         event_data: webhookEvent,

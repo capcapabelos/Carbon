@@ -1,28 +1,28 @@
-// app/api/studio/export/route.ts
+// app/api/studio/export/route.ts — v2.0 (workspace migration)
 /**
  * Training Export API — Generate and save artifacts to the run's output folder
  *
  * POST /api/studio/export
- *   Body: { userId, trainingRunId, artifactType, language? }
+ *   Body: { trainingRunId, artifactType, language? }
  *   artifactType: 'jsonl' | 'metrics' | 'prompt' | 'snippet'
  *   language: 'curl' | 'python' | 'node' (only for snippet)
  *
  * Flow:
- *   1. Read the training run's metadata from project_files
+ *   1. Read the training run's metadata from project_files (RLS-scoped)
  *   2. Read the output_folder (projectId + folderId) from metadata
  *   3. Generate the artifact content based on artifactType
  *   4. Save as a new project_file inside the output folder
  *   5. Return the saved file record
  *
- * Artifacts are saved with type='file' and metadata containing:
- *   - artifact_type: the type of export
- *   - training_run_id: link back to the run
- *   - content: the actual artifact content (for text-based artifacts)
- *   - generated_at: timestamp
+ * v2.0: Clerk Organizations + RLS
+ *   - Auth via requirePermission; userId/workspaceId come from the Clerk session.
+ *   - project_files + training_pairs accessed through supabaseRLS.
+ *   - INSERTs on project_files stamp workspace_id + created_by.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -30,7 +30,6 @@ type ArtifactType = 'jsonl' | 'metrics' | 'prompt' | 'snippet';
 type SnippetLang = 'curl' | 'python' | 'node';
 
 interface ExportRequest {
-  userId: string;
   trainingRunId: string;
   artifactType: ArtifactType;
   language?: SnippetLang;
@@ -78,12 +77,11 @@ function getEnvVarName(provider?: string): string {
 
 // ─── Artifact generators ──────────────────────────────────────────────────────
 
-async function generateJsonlContent(userId: string, trainingRunId: string): Promise<string> {
-  const { data, error } = await supabaseAdmin
+async function generateJsonlContent(trainingRunId: string): Promise<string> {
+  const { data, error } = await supabaseRLS
     .from('training_pairs')
     .select('messages')
     .eq('training_run_id', trainingRunId)
-    .eq('user_id', userId)
     .eq('status', 'active')
     .order('pair_index');
 
@@ -226,14 +224,18 @@ function getMimeType(artifactType: ArtifactType, lang?: SnippetLang): string {
 // ─── POST handler ─────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   try {
     const body: ExportRequest = await req.json();
-    const { userId, trainingRunId, artifactType, language = 'curl' } = body;
+    const { trainingRunId, artifactType, language = 'curl' } = body;
 
     // ── Validation ──
-    if (!userId || !trainingRunId || !artifactType) {
+    if (!trainingRunId || !artifactType) {
       return NextResponse.json(
-        { error: 'userId, trainingRunId, and artifactType required' },
+        { error: 'trainingRunId and artifactType required' },
         { status: 400 }
       );
     }
@@ -246,12 +248,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // ── Fetch the training run ──
-    const { data: run, error: runErr } = await supabaseAdmin
+    // ── Fetch the training run (RLS-scoped) ──
+    const { data: run, error: runErr } = await supabaseRLS
       .from('project_files')
       .select('id, name, metadata')
       .eq('id', trainingRunId)
-      .eq('user_id', userId)
       .eq('type', 'training_run')
       .single();
 
@@ -273,7 +274,7 @@ export async function POST(req: NextRequest) {
     let content: string;
     switch (artifactType) {
       case 'jsonl':
-        content = await generateJsonlContent(userId, trainingRunId);
+        content = await generateJsonlContent(trainingRunId);
         break;
       case 'metrics':
         content = generateMetricsContent(meta, run.name);
@@ -289,18 +290,17 @@ export async function POST(req: NextRequest) {
     // ── Check for existing artifact with same name (upsert logic) ──
     const fileName = getFileName(run.name, artifactType, language);
 
-    const { data: existing } = await supabaseAdmin
+    const { data: existing } = await supabaseRLS
       .from('project_files')
       .select('id')
       .eq('parent_id', outputFolder.folderId)
-      .eq('user_id', userId)
       .eq('name', fileName)
       .eq('trash_status', 'active')
       .maybeSingle();
 
     if (existing) {
       // Update existing artifact
-      const { data: updated, error: updateErr } = await supabaseAdmin
+      const { data: updated, error: updateErr } = await supabaseRLS
         .from('project_files')
         .update({
           metadata: {
@@ -316,7 +316,6 @@ export async function POST(req: NextRequest) {
           size_bytes: Buffer.byteLength(content, 'utf8'),
         })
         .eq('id', existing.id)
-        .eq('user_id', userId)
         .select()
         .single();
 
@@ -333,11 +332,12 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Create new artifact file ──
-    const { data: file, error: fileErr } = await supabaseAdmin
+    const { data: file, error: fileErr } = await supabaseRLS
       .from('project_files')
       .insert({
         project_id: outputFolder.projectId,
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         parent_id: outputFolder.folderId,
         name: fileName,
         type: 'file',

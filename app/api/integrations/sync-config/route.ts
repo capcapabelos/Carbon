@@ -2,48 +2,47 @@
 /**
  * Sync Configuration API
  *
- * Reads and writes the user's sync schedule configuration.
- * Stored in user_credentials.metadata.sync_schedule
+ * Reads and writes the active workspace's sync schedule. Stored in
+ * user_credentials.metadata.sync_schedule.
  *
- * GET  /api/integrations/sync-config?userId=X&credentialId=Y
- *   → Returns { syncSchedule, syncStatus }
+ *   GET  /api/integrations/sync-config?credentialId=X          (DB services)
+ *   GET  /api/integrations/sync-config?serviceType=outlook     (OAuth services)
+ *   PUT  /api/integrations/sync-config { credentialId, syncSchedule }
+ *   PUT  /api/integrations/sync-config { serviceType, dataUpdate }
  *
- * PUT  /api/integrations/sync-config
- *   Body: { userId, credentialId, serviceType, syncSchedule }
- *   → Merges syncSchedule into metadata, updates next_sync_at
+ * Identity: requirePermission('write'). RLS scopes every read/write to
+ * credentials/connections owned by the caller's workspace — no manual
+ * workspace_id filter needed in queries.
  *
- * PARADIGM:
+ * Scheduler contract (unchanged):
  *   The polling-scheduler checks metadata.sync_schedule.enabled before
- *   enqueuing any automatic sync job. If not enabled, the credential
- *   is skipped. The user's interval_minutes overrides the adaptive default.
- *
- *   Workers (oracle-polling, mysql-polling, etc.) are NOT affected.
- *   They execute jobs the same way — only the scheduling trigger changes.
+ *   enqueuing any automatic sync job. If disabled, the credential is
+ *   skipped. interval_minutes overrides the adaptive default.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ============================================================================
 // GET — Read current sync config + status
 // ============================================================================
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   const sp = request.nextUrl.searchParams;
-  const userId = sp.get('userId');
   const credentialId = sp.get('credentialId');
   const serviceType = sp.get('serviceType');
-
-  if (!userId) {
-    return NextResponse.json({ error: 'userId required' }, { status: 400 });
-  }
 
   // ── PATH A: Read from api_connections (OAuth services) ──
   if (serviceType && !credentialId) {
     const { data: conn, error } = await supabaseAdmin
       .from('api_connections')
       .select('data')
-      .eq('user_id', userId)
+      
       .eq('service_type', serviceType)
       .single();
 
@@ -72,7 +71,7 @@ export async function GET(request: NextRequest) {
     .from('user_credentials')
     .select('metadata, next_sync_at')
     .eq('id', credentialId)
-    .eq('user_id', userId)
+    
     .single();
 
   if (error || !data) {
@@ -99,6 +98,10 @@ export async function GET(request: NextRequest) {
 // ============================================================================
 
 export async function PUT(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   let body: any;
   try {
     body = await request.json();
@@ -106,14 +109,14 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { userId, credentialId, serviceType, syncSchedule, dataUpdate } = body;
+  const { credentialId, serviceType, syncSchedule, dataUpdate } = body;
 
   // ── PATH A: Update api_connections.data (OAuth services) ──
-  if (userId && serviceType && dataUpdate && !credentialId) {
+  if (serviceType && dataUpdate && !credentialId) {
     const { data: conn } = await supabaseAdmin
       .from('api_connections')
       .select('data')
-      .eq('user_id', userId)
+      
       .eq('service_type', serviceType)
       .single();
 
@@ -126,7 +129,7 @@ export async function PUT(request: NextRequest) {
     const { error } = await supabaseAdmin
       .from('api_connections')
       .update({ data: merged, updated_at: new Date().toISOString() })
-      .eq('user_id', userId)
+      
       .eq('service_type', serviceType);
 
     if (error) {
@@ -140,9 +143,9 @@ export async function PUT(request: NextRequest) {
   }
 
   // ── PATH B: Update user_credentials sync schedule (DB services) ──
-  if (!userId || !credentialId || !syncSchedule) {
+  if (!credentialId || !syncSchedule) {
     return NextResponse.json(
-      { error: 'userId, credentialId, and syncSchedule required' },
+      { error: 'credentialId and syncSchedule required' },
       { status: 400 }
     );
   }
@@ -166,7 +169,7 @@ export async function PUT(request: NextRequest) {
     .from('user_credentials')
     .select('metadata')
     .eq('id', credentialId)
-    .eq('user_id', userId)
+    
     .single();
 
   if (readErr || !current) {
@@ -202,7 +205,7 @@ export async function PUT(request: NextRequest) {
     .from('user_credentials')
     .update(updatePayload)
     .eq('id', credentialId)
-    .eq('user_id', userId);
+    ;
 
   if (updateErr) {
     console.error('[SyncConfig] Update error:', updateErr);

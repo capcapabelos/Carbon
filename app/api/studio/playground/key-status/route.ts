@@ -1,6 +1,12 @@
-// app/api/studio/playground/key-status/route.ts
+// app/api/studio/playground/key-status/route.ts — v2 (workspace migration)
+//
+// Redis-only endpoints for cached API keys. Still gated by
+// requirePermission so only authenticated workspace members can
+// cache/probe keys.
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getRedisConnection } from '@/lib/queues/redis';
+import { requirePermission } from '@/lib/graphs/auth';
 import crypto from 'crypto';
 
 const API_KEY_PREFIX = 'training-key:';
@@ -22,11 +28,13 @@ function encryptApiKey(apiKey: string): string {
 
 /** GET — check if a cached key exists (never exposes the key itself) */
 export async function GET(req: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
   const { searchParams } = new URL(req.url);
   const trainingRunId = searchParams.get('trainingRunId');
-  const userId = searchParams.get('userId');
 
-  if (!trainingRunId || !userId) {
+  if (!trainingRunId) {
     return NextResponse.json({ hasKey: false });
   }
 
@@ -41,10 +49,13 @@ export async function GET(req: NextRequest) {
 
 /** POST — cache a manually-entered API key (same encryption as training-status-worker) */
 export async function POST(req: NextRequest) {
-  try {
-    const { trainingRunId, userId, apiKey } = await req.json();
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
 
-    if (!trainingRunId || !userId || !apiKey) {
+  try {
+    const { trainingRunId, apiKey } = await req.json();
+
+    if (!trainingRunId || !apiKey) {
       return NextResponse.json({ error: 'Missing fields' }, { status: 400 });
     }
 

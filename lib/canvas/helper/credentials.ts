@@ -206,7 +206,7 @@ export async function getUserCredentials(
       const { data } = await supabase
         .from('user_credentials')
         .select('encrypted_data')
-        .eq('user_id', userId)
+        .eq('created_by', userId)
         .eq('service_type', svc)
         .eq('credential_type', credentialType)
         .single();
@@ -220,7 +220,7 @@ export async function getUserCredentials(
     const { data } = await supabase
       .from('user_credentials')
       .select('encrypted_data')
-      .eq('user_id', userId)
+      .eq('created_by', userId)
       .eq('service_type', svc)
       .limit(1)
       .single();

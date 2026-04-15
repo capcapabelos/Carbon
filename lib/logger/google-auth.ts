@@ -24,7 +24,7 @@ export async function ensureCalendarTokensAreValid(userId: string): Promise<{ ac
     const { data: connectionData, error: fetchError } = await supabaseAdmin
         .from('api_connections')
         .select('access_token, refresh_token, expires_at, profile_email') // Añadimos profile_email aquí también
-        .eq('user_id', userId)
+        .eq('created_by', userId)
         .eq('service_type', serviceType)
         .single();
 
@@ -73,7 +73,7 @@ export async function ensureCalendarTokensAreValid(userId: string): Promise<{ ac
                     error: null,
                     updated_at: new Date().toISOString(),
                 })
-                .eq('user_id', userId)
+                .eq('created_by', userId)
                 .eq('service_type', serviceType);
 
             if (updateError) {
@@ -94,7 +94,7 @@ export async function ensureCalendarTokensAreValid(userId: string): Promise<{ ac
                     error: errorMessage,
                     updated_at: new Date().toISOString(),
                 })
-                .eq('user_id', userId)
+                .eq('created_by', userId)
                 .eq('service_type', serviceType);
 
             throw new Error(`Failed to refresh ${serviceType} access token for user ${userId}. Please try reconnecting.`);

@@ -1,6 +1,6 @@
 // app/api/graphs/explorer/data/route.ts
 /**
- * GET /api/graphs/explorer/data?userId=...&limit=...
+ * GET /api/graphs/explorer/data?limit=...
  *
  * Loads real data nodes from dataset_rows + resolved edges.
  * Conservative approach: loads a sample per label, resolves edges,
@@ -10,7 +10,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 const DEFAULT_LIMIT = 15;
@@ -54,22 +55,21 @@ function buildNodeId(
 // ── Handler ─────────────────────────────────────────────────────
 
 export async function GET(req: NextRequest) {
-  const userId = req.nextUrl.searchParams.get('userId');
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   const limitParam = parseInt(req.nextUrl.searchParams.get('limit') ?? '', 10);
   const limit = Math.min(
     Number.isFinite(limitParam) && limitParam > 0 ? limitParam : DEFAULT_LIMIT,
     MAX_LIMIT,
   );
 
-  if (!userId) {
-    return NextResponse.json({ error: 'userId is required' }, { status: 400 });
-  }
-
   // ── 1. Load explorer entries ──────────────────────────────────
-  const { data: entries, error: entriesErr } = await supabaseAdmin
+  const { data: entries, error: entriesErr } = await supabaseRLS
     .from('graph_explorer')
     .select('graph_id, node_labels, edge_labels')
-    .eq('user_id', userId);
+    ;
 
   if (entriesErr) {
     return NextResponse.json({ error: entriesErr.message }, { status: 500 });
@@ -131,7 +131,7 @@ export async function GET(req: NextRequest) {
 
   const uniqueDatasetIds = [...new Set([...nodeLabelMap.values()].map((nl) => nl.datasetId))];
 
-  const { data: datasetMeta } = await supabaseAdmin
+  const { data: datasetMeta } = await supabaseRLS
     .from('datasets')
     .select('id, row_count')
     .in('id', uniqueDatasetIds);
@@ -144,7 +144,7 @@ export async function GET(req: NextRequest) {
   for (const nl of nodeLabelMap.values()) {
     const totalRows = rowCountMap.get(nl.datasetId) ?? 0;
 
-    const { data: rows } = await supabaseAdmin
+    const { data: rows } = await supabaseRLS
       .from('dataset_rows')
       .select('row_index, data')
       .eq('dataset_id', nl.datasetId)
@@ -202,7 +202,7 @@ export async function GET(req: NextRequest) {
     if (el.datasetId && el.fromColumn && el.toColumn) {
       // ── Join table: edge has its own dataset ──
       // Each row contains fromColumn → source PK, toColumn → target PK
-      const { data: edgeRows } = await supabaseAdmin
+      const { data: edgeRows } = await supabaseRLS
         .from('dataset_rows')
         .select('data')
         .eq('dataset_id', el.datasetId)

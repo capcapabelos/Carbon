@@ -1,12 +1,8 @@
 // app/api/integrations/[service]/disconnect/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+import { requirePermission } from '@/lib/graphs/auth';
+import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 
 // ============================================================================
 // CANONICAL SOURCES (the 8 registered in app/dashboard/integraciones/lib/registry.ts)
@@ -56,7 +52,7 @@ async function cleanupDataSignals(service: CanonicalSource, userId: string): Pro
     const { data: signals } = await supabaseAdmin
       .from('data_signals')
       .select('id')
-      .eq('user_id', userId)
+      
       .like('source_id', `${service}:${userId}:%`);
 
     if (!signals || signals.length === 0) return 0;
@@ -167,7 +163,7 @@ async function orphanSourceArtifacts(
       const { data: dsFileRows, error } = await supabaseAdmin
         .from('project_files')
         .select('id')
-        .eq('user_id', userId)
+        
         .eq('type', 'dataset')
         .eq('trash_status', 'active')
         .in('source_id', deletedCredentialIds);
@@ -201,7 +197,7 @@ async function orphanSourceArtifacts(
       const { data: candidateRows, error: selErr } = await supabaseAdmin
         .from('datasets')
         .select('id, status')
-        .eq('user_id', userId)
+        
         .in('credential_id', deletedCredentialIds);
 
       if (selErr) {
@@ -238,7 +234,7 @@ async function orphanSourceArtifacts(
       const { data: syncRows, error } = await supabaseAdmin
         .from('project_files')
         .select('id')
-        .eq('user_id', userId)
+        
         .eq('type', 'sync')
         .eq('trash_status', 'active')
         .in('source_id', deletedCredentialIds);
@@ -265,7 +261,7 @@ async function orphanSourceArtifacts(
       const { data: removed, error } = await supabaseAdmin
         .from('project_files')
         .delete()
-        .eq('user_id', userId)
+        
         .eq('type', 'source')
         .in('source_id', deletedCredentialIds)
         .select('id');
@@ -303,20 +299,14 @@ export async function DELETE(
       );
     }
 
-    let userId: string | null = null;
-    try {
-      const body = await request.json();
-      userId = body.userId;
-    } catch {
-      userId = request.nextUrl.searchParams.get('userId');
-    }
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'User ID is required' },
-        { status: 400 }
-      );
-    }
+    // Body may be empty; we only consumed it to be backwards-compatible
+    // with old callers. Any userId in body is ignored — session is the
+    // source of truth.
+    try { await request.json(); } catch { /* ok if empty */ }
 
     // All 8 canonical sources store their credential in `user_credentials`.
     // (None of them are OAuth — Outlook/Calendar use their own per-service routes.)
@@ -328,7 +318,7 @@ export async function DELETE(
     const { data: credRows, error: selectError } = await supabaseAdmin
       .from('user_credentials')
       .select('id')
-      .eq('user_id', userId)
+      
       .eq('service_type', service);
 
     if (selectError) {
@@ -344,7 +334,7 @@ export async function DELETE(
     const { error: deleteError } = await supabaseAdmin
       .from('user_credentials')
       .delete()
-      .eq('user_id', userId)
+      
       .eq('service_type', service);
 
     if (deleteError) {

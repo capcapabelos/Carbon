@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
+import { requirePermission } from '@/lib/graphs/auth';
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -19,7 +20,7 @@ async function getUserDiscordCredentials(userId: string) {
   const { data, error } = await supabase
     .from('user_credentials')
     .select('encrypted_data')
-    .eq('user_id', userId)
+    .eq('created_by', userId)
     .eq('service_type', 'discord')
     .eq('credential_type', 'bot_token')
     .single();
@@ -37,16 +38,10 @@ async function getUserDiscordCredentials(userId: string) {
 
 export async function GET(req: NextRequest) {
   try {
-    const userId = req.headers.get('X-User-Id');
-    
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'User ID required' },
-        { status: 401 }
-      );
-    }
-
-    const credentials = await getUserDiscordCredentials(userId);
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+const credentials = await getUserDiscordCredentials(userId);
     const token = credentials?.botToken;
 
     if (!token) {

@@ -6,7 +6,7 @@
  * report that the UI can render inline and the compiler can persist.
  */
 
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { normalizeDbType } from '@/lib/types/base-types';
 import type {
   SchemaExtractionResult,
@@ -63,10 +63,10 @@ export async function validateSchema(
   const datasetsById = new Map<string, DatasetMeta>();
 
   if (datasetIds.size > 0) {
-    const { data } = await supabaseAdmin
+    const { data } = await supabaseRLS
       .from('datasets')
       .select('id, name, row_count, schema')
-      .eq('user_id', userId)
+      .eq('created_by', userId)
       .in('id', [...datasetIds]);
 
     for (const d of data ?? []) {

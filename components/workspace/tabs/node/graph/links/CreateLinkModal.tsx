@@ -156,7 +156,7 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
   const loadLinkTypes = useCallback(async () => {
     setLoadingLinkTypes(true);
     try {
-      const res = await fetch(`/api/model/objects/links/types?userId=${userId}&objectTypeId=${sourceNode.objectTypeId}`);
+      const res = await fetch(`/api/model/objects/links/types?objectTypeId=${sourceNode.objectTypeId}`);
       if (!res.ok) { setLinkTypes([]); return; }
       const data = await res.json();
       setLinkTypes(data.linkTypes || []);
@@ -216,7 +216,7 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
     setLoadingObjects(true);
     (async () => {
       try {
-        const res = await fetch(`/api/model/objects?objectTypeId=${selectedLinkType.targetTypeId}&userId=${userId}&limit=200`);
+        const res = await fetch(`/api/model/objects?objectTypeId=${selectedLinkType.targetTypeId}&limit=200`);
         if (!res.ok) { setObjects([]); return; }
         const data = await res.json();
         setObjects(data.objects || []);

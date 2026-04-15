@@ -142,7 +142,7 @@ export default function NodeTab() {
     if (!userId) return;
     setIsLoading(true);
     try {
-      const res = await fetch(`/api/node/graphs?userId=${userId}`);
+      const res = await fetch(`/api/node/graphs`);
       if (res.ok) { const data = await res.json(); setGraphs(data.graphs || []); }
     } catch (err) { console.error('[NodeTab] Failed to load graphs:', err); }
     finally { setIsLoading(false); }
@@ -213,7 +213,7 @@ export default function NodeTab() {
     if (ds.graphId) {
       (async () => {
         try {
-          const res = await fetch(`/api/node/graphs?userId=${userId}&id=${ds.graphId}`);
+          const res = await fetch(`/api/node/graphs?id=${ds.graphId}`);
           if (!res.ok) throw new Error('Graph not found');
           const data = await res.json();
           const graph = data.graph || data.graphs?.[0];

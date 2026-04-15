@@ -2,13 +2,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
+import { requirePermission } from '@/lib/graphs/auth';
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
 export async function POST(req: NextRequest) {
-  const userId = req.headers.get('X-User-Id');
-  if (!userId) return NextResponse.json({ status: 'error', message: 'User ID missing' }, { status: 401 });
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
 
-  const { data: creds } = await supabase.from('user_credentials').select('encrypted_data').eq('user_id', userId).eq('service_type', 'github').single();
+
+  const { data: creds } = await supabase.from('user_credentials').select('encrypted_data').eq('created_by', userId).eq('service_type', 'github').single();
   if (!creds?.encrypted_data?.accessToken) return NextResponse.json({ status: 'error', message: 'GitHub credentials not configured' }, { status: 401 });
 
   const { owner, repository, state, labels, limit } = await req.json();

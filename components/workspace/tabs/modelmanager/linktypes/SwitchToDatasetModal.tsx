@@ -41,7 +41,7 @@ export default function SwitchToDatasetModal({ userId, sourceName, targetName, s
       setLoading(true);
       try {
         const dsId = dataset.sourceId || dataset.id;
-        const res = await fetch(`/api/model/schema?datasetId=${dsId}&userId=${userId}`);
+        const res = await fetch(`/api/model/schema?datasetId=${dsId}`);
         if (!res.ok) return;
         const data = await res.json();
         setColumns((data.columns || []).map((c: any) => ({

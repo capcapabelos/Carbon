@@ -220,14 +220,14 @@ export default function ExploreSource({
 
       // Fallback: check local datasets (for already-synced data)
       if (credentialId) {
-        const resp = await fetch(`/api/datasets?userId=${userId}&credentialId=${credentialId}`);
+        const resp = await fetch(`/api/datasets?credentialId=${credentialId}`);
         if (resp.ok) {
           const data = await resp.json();
           const match = (data.datasets || []).find((d: any) =>
             d.name === resource.name || d.name === resource.path
           );
           if (match) {
-            const rowResp = await fetch(`/api/datasets?userId=${userId}&datasetId=${match.id}&rows=true&pageSize=100`);
+            const rowResp = await fetch(`/api/datasets?datasetId=${match.id}&rows=true&pageSize=100`);
             if (rowResp.ok) {
               const rowData = await rowResp.json();
               const schemaArr = rowData.dataset?.schema || [];

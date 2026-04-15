@@ -149,7 +149,7 @@ export function useRealtimeStream(options: RealtimeStreamOptions = {}): Realtime
       const res = await fetch('/api/data-map/stream/token', {
         method: 'POST',
         credentials: 'include',
-        headers: userId ? { 'X-User-Id': userId } : undefined,
+        headers: userId ? { } : undefined,
       });
 
       if (!res.ok) {

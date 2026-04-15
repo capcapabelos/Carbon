@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 // Asumimos que tienes los helpers de token para obtener un token válido
-import { getAccessTokenForService } from '@/lib/oauth/tokenService'; 
+import { getAccessTokenForService } from '@/lib/oauth/tokenService';
+import { requirePermission } from '@/lib/graphs/auth';
 
 const GRAPH_API_SENDMAIL = 'https://graph.microsoft.com/v1.0/me/sendMail';
 
@@ -8,10 +9,14 @@ const GRAPH_API_SENDMAIL = 'https://graph.microsoft.com/v1.0/me/sendMail';
  * Endpoint para enviar un correo electrónico usando la cuenta de Outlook del usuario.
  */
 export async function POST(request: Request) {
-    const { userId, to, subject, body } = await request.json();
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
-    if (!userId || !to || !subject || !body) {
-        return NextResponse.json({ message: 'Missing required parameters: userId, to, subject, body.' }, { status: 400 });
+    const { to, subject, body } = await request.json();
+
+    if (!to || !subject || !body) {
+        return NextResponse.json({ message: 'Missing required parameters: to, subject, body.' }, { status: 400 });
     }
 
     // 1. Obtener un Access Token válido (JIT Refresh)

@@ -10,7 +10,7 @@
  *   - state  (JSONB — content: nodes, edges, viewport, …)
  *
  * Endpoints:
- *   GET   /api/graphs?userId=X&fileId=Y   → load graph row (or null)
+ *   GET   /api/graphs?fileId=Y   → load graph row (or null)
  *   PATCH /api/graphs                     → upsert (creates row on first call)
  *
  * Why PATCH/upsert (not POST then PUT):
@@ -29,30 +29,32 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ============================================================================
 // GET — load the graphs row for a given project_files.id
 // ============================================================================
 
 export async function GET(request: NextRequest) {
-  const sp = request.nextUrl.searchParams;
-  const userId = sp.get('userId');
-  const fileId = sp.get('fileId');
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
 
-  if (!userId || !fileId) {
+  const fileId = request.nextUrl.searchParams.get('fileId');
+  if (!fileId) {
     return NextResponse.json(
-      { error: 'userId and fileId are required' },
+      { error: 'bad_request', message: 'fileId is required' },
       { status: 400 },
     );
   }
 
   // maybeSingle() — first open of a graph won't have a row yet, and that
   // is NOT an error. Treat null as "no persisted state" and return 200.
-  const { data, error } = await supabaseAdmin
+  const { data, error } = await supabaseRLS
     .from('graphs')
     .select('*')
-    .eq('user_id', userId)
+    
     .eq('file_id', fileId)
     .maybeSingle();
 
@@ -76,9 +78,12 @@ export async function GET(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+
     const body = await request.json();
     const {
-      userId,
       fileId,
       credentialId,
       service,
@@ -86,7 +91,6 @@ export async function PATCH(request: NextRequest) {
       config,
       state,
     }: {
-      userId?: string;
       fileId?: string;
       credentialId?: string | null;
       service?: string | null;
@@ -95,9 +99,9 @@ export async function PATCH(request: NextRequest) {
       state?: Record<string, unknown>;
     } = body || {};
 
-    if (!userId || !fileId) {
+    if (!fileId) {
       return NextResponse.json(
-        { error: 'userId and fileId are required' },
+        { error: 'bad_request', message: 'fileId is required' },
         { status: 400 },
       );
     }
@@ -122,9 +126,9 @@ export async function PATCH(request: NextRequest) {
     //   2. It also doubles as a defence-in-depth check that the file
     //      actually exists, belongs to this user, and is a graph (the FK
     //      catches existence but not ownership / type).
-    const { data: fileRow, error: fileErr } = await supabaseAdmin
+    const { data: fileRow, error: fileErr } = await supabaseRLS
       .from('project_files')
-      .select('id, user_id, project_id, type')
+      .select('id, created_by, project_id, type')
       .eq('id', fileId)
       .maybeSingle();
 
@@ -134,7 +138,7 @@ export async function PATCH(request: NextRequest) {
     if (!fileRow) {
       return NextResponse.json({ error: 'Graph file not found' }, { status: 404 });
     }
-    if (fileRow.user_id !== userId) {
+    if (fileRow.created_by !== userId) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
     if (fileRow.type !== 'graph') {
@@ -150,9 +154,9 @@ export async function PATCH(request: NextRequest) {
     // credential to their own graph. Skip when null (= explicit
     // clear) and when undefined (= field not in this PATCH).
     if (credentialId) {
-      const { data: cred, error: credErr } = await supabaseAdmin
+      const { data: cred, error: credErr } = await supabaseRLS
         .from('user_credentials')
-        .select('id, user_id')
+        .select('id, created_by')
         .eq('id', credentialId)
         .maybeSingle();
 
@@ -165,7 +169,7 @@ export async function PATCH(request: NextRequest) {
           { status: 400 },
         );
       }
-      if (cred.user_id !== userId) {
+      if (cred.created_by !== userId) {
         return NextResponse.json(
           { error: 'Forbidden — credential not owned by this user' },
           { status: 403 },
@@ -179,7 +183,8 @@ export async function PATCH(request: NextRequest) {
     // other columns (config / state / credential_id …) untouched on
     // existing rows. That's the partial-update guarantee.
     const payload: Record<string, unknown> = {
-      user_id: userId,
+      workspace_id: workspaceId,
+      created_by: userId,
       file_id: fileId,
       project_id: fileRow.project_id,
     };
@@ -189,7 +194,7 @@ export async function PATCH(request: NextRequest) {
     if (config !== undefined) payload.config = config;
     if (state !== undefined) payload.state = state;
 
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('graphs')
       .upsert(payload, { onConflict: 'file_id' })
       .select()

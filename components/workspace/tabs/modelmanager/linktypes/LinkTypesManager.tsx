@@ -26,7 +26,7 @@ export default function LinkTypesManager({ userId, onCountChange, onSelectLinkTy
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/model?userId=${userId}&scope=all_link_types`);
+      const res = await fetch(`/api/model?scope=all_link_types`);
       if (!res.ok) return;
       const data = await res.json();
       const lt = data.linkTypes || [];

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { getAccessTokenForService } from '@/lib/oauth/tokenService'; 
+import { getAccessTokenForService } from '@/lib/oauth/tokenService';
+import { requirePermission } from '@/lib/graphs/auth';
 
 const GRAPH_API_CREATE_EVENT = 'https://graph.microsoft.com/v1.0/me/events';
 
@@ -7,11 +8,15 @@ const GRAPH_API_CREATE_EVENT = 'https://graph.microsoft.com/v1.0/me/events';
  * Endpoint para crear un evento de calendario usando la cuenta de Outlook del usuario.
  */
 export async function POST(request: Request) {
-    // startDateTime y endDateTime deben venir en formato ISO 8601 (ej: 2025-10-15T09:00:00)
-    const { userId, subject, content, startDateTime, endDateTime, attendees } = await request.json();
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
-    if (!userId || !subject || !startDateTime || !endDateTime) {
-        return NextResponse.json({ message: 'Missing required parameters: userId, subject, startDateTime, endDateTime.' }, { status: 400 });
+    // startDateTime y endDateTime deben venir en formato ISO 8601 (ej: 2025-10-15T09:00:00)
+    const { subject, content, startDateTime, endDateTime, attendees } = await request.json();
+
+    if (!subject || !startDateTime || !endDateTime) {
+        return NextResponse.json({ message: 'Missing required parameters: subject, startDateTime, endDateTime.' }, { status: 400 });
     }
 
     const { accessToken, error: tokenError } = await getAccessTokenForService(userId, 'outlook');

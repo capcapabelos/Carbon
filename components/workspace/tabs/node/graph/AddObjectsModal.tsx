@@ -82,7 +82,7 @@ export default function AddObjectsModal({ userId, onClose, onAdd }: Props) {
     (async () => {
       setLoadingTypes(true);
       try {
-        const res = await fetch(`/api/model?userId=${userId}`);
+        const res = await fetch(`/api/model`);
         if (!res.ok) return;
         const text = await res.text();
         if (text.startsWith('<!') || text.startsWith('<html')) return;

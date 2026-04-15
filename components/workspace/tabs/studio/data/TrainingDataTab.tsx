@@ -11,8 +11,8 @@
  *   ■ Auto-review: quality threshold slider for bulk approve/exclude
  *
  * Data flow:
- *   GET /api/studio/pairs?userId=X&trainingRunId=Y&page=0&pageSize=50&...
- *   GET /api/studio/pairs?userId=X&trainingRunId=Y&stats=true
+ *   GET /api/studio/pairs?trainingRunId=Y&page=0&pageSize=50&...
+ *   GET /api/studio/pairs?trainingRunId=Y&stats=true
  *   PUT /api/studio/pairs { userId, pairId, updates }
  *   DELETE /api/studio/pairs?scope=low_quality&threshold=0.3
  */
@@ -299,7 +299,7 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
   const fetchStats = useCallback(async () => {
     setIsLoadingStats(true);
     try {
-      const res = await fetch(`/api/studio/pairs?userId=${userId}&trainingRunId=${trainingRunId}&stats=true`);
+      const res = await fetch(`/api/studio/pairs?trainingRunId=${trainingRunId}&stats=true`);
       if (!res.ok) throw new Error('Failed');
       const data = await res.json();
       setStats(data);
@@ -480,7 +480,7 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
   const handleAutoReview = useCallback(async () => {
     try {
       const res = await fetch(
-        `/api/studio/pairs?userId=${userId}&trainingRunId=${trainingRunId}&scope=low_quality&threshold=${autoReviewThreshold}`,
+        `/api/studio/pairs?trainingRunId=${trainingRunId}&scope=low_quality&threshold=${autoReviewThreshold}`,
         { method: 'DELETE' },
       );
       if (!res.ok) throw new Error('Failed');
@@ -497,7 +497,7 @@ export default function TrainingDataTab({ userId, trainingRunId, purposes, runNa
   // ── Export JSONL ──
   const handleExport = useCallback(async () => {
     try {
-      const url = `/api/studio/pairs?userId=${userId}&trainingRunId=${trainingRunId}&format=jsonl`;
+      const url = `/api/studio/pairs?trainingRunId=${trainingRunId}&format=jsonl`;
       const res = await fetch(url);
       if (!res.ok) throw new Error('Export failed');
       const blob = await res.blob();

@@ -159,7 +159,7 @@ export default function GraphExplorer({ userId, onBack }: Props) {
     let cancelled = false;
 
     // Load schema
-    fetch(`/api/graphs/explorer?userId=${encodeURIComponent(userId)}&view=schema`)
+    fetch(`/api/graphs/explorer)}&view=schema`)
       .then((r) => r.json())
       .then((data: { schema?: { nodeLabels: any[]; edgeLabels: any[] } }) => {
         if (cancelled || !data.schema) return;
@@ -179,13 +179,16 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           sourceLabel: el.sourceLabel,
           targetLabel: el.targetLabel,
           cardinality: el.cardinality ?? 'N:M',
+          datasetId: el.datasetId ?? null,
+          fromColumn: el.fromColumn ?? null,
+          toColumn: el.toColumn ?? null,
         }));
         setSchemaEdgeLabels(edges);
       })
       .catch(() => {});
 
     // Hydrate saved canvas
-    fetch(`/api/graphs/explorer/config?userId=${encodeURIComponent(userId)}`)
+    fetch(`/api/graphs/explorer/config)}`)
       .then((r) => r.json())
       .then((data) => {
         if (cancelled) return;
@@ -294,7 +297,7 @@ export default function GraphExplorer({ userId, onBack }: Props) {
       setExpanding(nodeId);
       try {
         const res = await fetch(
-          `/api/graphs/explorer/expand?userId=${encodeURIComponent(userId)}&nodeId=${encodeURIComponent(nodeId)}&label=${encodeURIComponent(label)}&datasetId=${encodeURIComponent(datasetId)}&properties=${encodeURIComponent(JSON.stringify(properties))}`,
+          `/api/graphs/explorer/expand)}&nodeId=${encodeURIComponent(nodeId)}&label=${encodeURIComponent(label)}&datasetId=${encodeURIComponent(datasetId)}&properties=${encodeURIComponent(JSON.stringify(properties))}`,
         );
         const data = await res.json();
 

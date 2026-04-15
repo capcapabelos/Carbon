@@ -50,7 +50,7 @@ export default function ObjectTypesSection({ userId, onSelect, onRefresh }: Prop
   const loadTypes = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/model?userId=${userId}&includeArchived=${showArchived}`);
+      const res = await fetch(`/api/model?includeArchived=${showArchived}`);
       if (!res.ok) throw new Error('Failed to load');
       const data = await res.json();
       setTypes(data.objectTypes || []);
@@ -118,7 +118,7 @@ export default function ObjectTypesSection({ userId, onSelect, onRefresh }: Prop
   const handleDelete = async (id: string) => {
     if (!confirm('Permanently delete this object type and all its objects?')) return;
     try {
-      await fetch(`/api/model?userId=${userId}&id=${id}&resource=object_type`, { method: 'DELETE' });
+      await fetch(`/api/model?id=${id}&resource=object_type`, { method: 'DELETE' });
       setTypes(prev => prev.filter(t => t.id !== id));
       onRefresh();
     } catch (err) {

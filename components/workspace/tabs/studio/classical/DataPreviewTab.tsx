@@ -121,7 +121,7 @@ export default function DataPreviewTab({ userId, metadata }: DataPreviewTabProps
     setError(null);
     try {
       const res = await fetch(
-        `/api/datasets?datasetId=${dataSource.id}&userId=${userId}&rows=true&page=${pageToLoad}&pageSize=${PREVIEW_PAGE_SIZE}`
+        `/api/datasets?datasetId=${dataSource.id}&rows=true&page=${pageToLoad}&pageSize=${PREVIEW_PAGE_SIZE}`
       );
       if (!res.ok) throw new Error('Failed to load data');
       const data = await res.json();

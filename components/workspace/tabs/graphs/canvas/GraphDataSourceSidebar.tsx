@@ -329,7 +329,7 @@ export default function GraphDataSourceSidebar({
     setDatasetsError(null);
 
     fetch(
-      `/api/datasets?userId=${encodeURIComponent(userId)}&credentialId=${encodeURIComponent(
+      `/api/datasets)}&credentialId=${encodeURIComponent(
         selected.credentialId,
       )}`,
     )

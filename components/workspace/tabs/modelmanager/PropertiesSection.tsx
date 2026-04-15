@@ -31,7 +31,7 @@ export default function PropertiesSection({ userId }: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/model?userId=${userId}&scope=all_properties`);
+      const res = await fetch(`/api/model?scope=all_properties`);
       if (!res.ok) throw new Error('Failed');
       const data = await res.json();
       setProperties(data.properties || []);

@@ -679,7 +679,7 @@ function CanvasBodyInner({
       if (isWorkflowActive) {
         await fetch(`/api/canvas-workflows/${currentWorkflowId}/activate`, {
           method: 'DELETE',
-          headers: { 'X-User-Id': userId },
+          
         });
         setIsWorkflowActive(false);
         toast.success('Workflow deactivated');
@@ -688,7 +688,7 @@ function CanvasBodyInner({
         if (isDirty) await saveWorkflow(true);
         const res = await fetch(`/api/canvas-workflows/${currentWorkflowId}/activate`, {
           method: 'POST',
-          headers: { 'X-User-Id': userId },
+          
         });
         const data = await res.json();
         if (data.success) {
@@ -944,7 +944,7 @@ function CanvasBodyInner({
       
       const response = await fetch(`/api/canvas-workflows/${currentWorkflowId}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+        headers: { 'Content-Type': 'application/json'},
         body: JSON.stringify({ nodes: serializedNodes, connections }),
       });
       
@@ -1402,7 +1402,7 @@ function CanvasBodyInner({
         } else {
           setInitStatus('loading');
           const response = await fetch('/api/canvas-workflows?limit=1&sortBy=updatedAt&sortOrder=desc', {
-            headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+            headers: { 'Content-Type': 'application/json'},
           });
           const result = await response.json();
           

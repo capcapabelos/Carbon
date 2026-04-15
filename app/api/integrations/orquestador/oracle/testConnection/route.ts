@@ -2,12 +2,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getOracleCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
+import { requirePermission } from '@/lib/graphs/auth';
 export async function POST(req: NextRequest) {
   try {
-    const userId = req.headers.get('X-User-Id');
-    if (!userId) return NextResponse.json({ success: false, error: 'User ID required' }, { status: 401 });
-
-    const credentials = await getOracleCredentials(userId);
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+const credentials = await getOracleCredentials(userId);
     const validation = validateCredentials(credentials, ['user', 'password', 'connectionString']);
     if (!validation.valid) return NextResponse.json({ success: false, error: `Missing: ${validation.missing.join(', ')}` }, { status: 401 });
 

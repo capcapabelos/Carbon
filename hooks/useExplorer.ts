@@ -160,8 +160,7 @@ export function useExplorer(userId: string | undefined) {
       const res = await fetch('/api/data-map/explorer', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'X-User-Id': userId,
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify(body),
         signal: abortRef.current.signal,

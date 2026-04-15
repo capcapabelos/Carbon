@@ -129,7 +129,7 @@ export async function downloadTwinGraph(
   let otQuery = supabaseAdmin
     .from('object_types')
     .select('*')
-    .eq('user_id', userId)
+    .eq('created_by', userId)
     .neq('status', 'archived');
   if (isScoped) otQuery = otQuery.in('id', typeIds!);
 

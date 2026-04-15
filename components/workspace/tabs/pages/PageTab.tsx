@@ -147,7 +147,7 @@ export default function PageTab() {
       (async () => {
         let metadata: Record<string, any> = {};
         try {
-          const res = await fetch(`/api/pages/save?fileId=${ds.pageFileId}&userId=${userId}`);
+          const res = await fetch(`/api/pages/save?fileId=${ds.pageFileId}`);
           if (res.ok) {
             const data = await res.json();
             metadata = data.file?.metadata || {};
@@ -363,7 +363,7 @@ export default function PageTab() {
   const fetchPageContent = useCallback(async (fileId: string): Promise<Record<string, any>> => {
     try {
       // Use the projects API to get the file with its metadata
-      const res = await fetch(`/api/pages/save?fileId=${fileId}&userId=${userId}`);
+      const res = await fetch(`/api/pages/save?fileId=${fileId}`);
       if (res.ok) {
         const data = await res.json();
         return data.file?.metadata || {};
@@ -426,7 +426,6 @@ export default function PageTab() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fileId: openDoc.id,
-          userId,
           content,
         }),
       });

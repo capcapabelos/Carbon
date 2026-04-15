@@ -222,7 +222,7 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
     setIsLoadingColumns(true);
     try {
       const source = selectedData[0];
-      const resp = await fetch(`/api/datasets?userId=${userId}&limit=200`);
+      const resp = await fetch(`/api/datasets?limit=200`);
       if (resp.ok) {
         const data = await resp.json();
         const ds = (data.datasets || []).find((d: any) => d.id === source.id);

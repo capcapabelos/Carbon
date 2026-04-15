@@ -1,37 +1,44 @@
-// app/api/studio/predict/route.ts
+// app/api/studio/predict/route.ts — v2 (workspace migration)
 /**
  * Classical ML Prediction API
  *
  * POST /api/studio/predict
- *   Body: { userId, trainingRunId, data: { col1: val1, ... } }
+ *   Body: { trainingRunId, data: { col1: val1, ... } }
  *   → Loads serialized model from metadata (with LRU cache)
  *   → Preprocesses input using saved pipeline
  *   → Returns prediction + optional label + per-feature explanations
+ *
+ * v2: Clerk Organizations + RLS — auth via requirePermission, training-run
+ * visibility enforced by RLS on project_files (workspace_id + created_by).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import { deserializeModel, getCachedModel, cacheModel } from '@/lib/training/model-store';
 import type { SerializedModel } from '@/lib/training/model-store';
 
 export async function POST(request: NextRequest) {
-  try {
-    const { userId, trainingRunId, data } = await request.json();
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
 
-    if (!userId || !trainingRunId || !data) {
-      return NextResponse.json({ error: 'userId, trainingRunId, and data required' }, { status: 400 });
+  try {
+    const { trainingRunId, data } = await request.json();
+
+    if (!trainingRunId || !data) {
+      return NextResponse.json({ error: 'trainingRunId and data required' }, { status: 400 });
     }
 
     // 1. Check cache
     let cached: any = getCachedModel(trainingRunId);
 
     if (!cached) {
-      // 2. Fetch training run metadata
-      const { data: run, error } = await supabaseAdmin
+      // 2. Fetch training run metadata — RLS scopes project_files to the
+      //    active workspace, so no explicit created_by/user_id filter.
+      const { data: run, error } = await supabaseRLS
         .from('project_files')
         .select('metadata')
         .eq('id', trainingRunId)
-        .eq('user_id', userId)
         .single();
 
       if (error || !run) {

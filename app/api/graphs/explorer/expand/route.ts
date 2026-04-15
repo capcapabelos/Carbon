@@ -1,13 +1,14 @@
 // app/api/graphs/explorer/expand/route.ts
 /**
- * GET /api/graphs/explorer/expand?userId=...&nodeId=...&label=...&datasetId=...&properties=...
+ * GET /api/graphs/explorer/expand?nodeId=...&label=...&datasetId=...&properties=...
  *
  * Expands a node's neighbours: finds all edges connected to this
  * node and returns the connected nodes + edges.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 const EXPAND_LIMIT = 15;
@@ -28,23 +29,25 @@ interface ExpandedEdge {
 }
 
 export async function GET(req: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   const sp = req.nextUrl.searchParams;
-  const userId = sp.get('userId');
   const nodeId = sp.get('nodeId');
   const label = sp.get('label');
-  const datasetId = sp.get('datasetId');
   let properties: Record<string, unknown> = {};
   try { properties = JSON.parse(sp.get('properties') ?? '{}'); } catch {}
 
-  if (!userId || !nodeId || !label) {
+  if (!nodeId || !label) {
     return NextResponse.json({ nodes: [], edges: [] }, { headers: NO_CACHE });
   }
 
   // ── 1. Load explorer entries to get edge definitions ──────────
-  const { data: entries } = await supabaseAdmin
+  const { data: entries } = await supabaseRLS
     .from('graph_explorer')
     .select('node_labels, edge_labels')
-    .eq('user_id', userId);
+    ;
 
   if (!entries || entries.length === 0) {
     return NextResponse.json({ nodes: [], edges: [] }, { headers: NO_CACHE });
@@ -139,7 +142,7 @@ export async function GET(req: NextRequest) {
       if (!matchValue) continue;
 
       // Query join table for rows that reference this node
-      const { data: edgeRows } = await supabaseAdmin
+      const { data: edgeRows } = await supabaseRLS
         .from('dataset_rows')
         .select('data')
         .eq('dataset_id', el.datasetId)
@@ -159,7 +162,7 @@ export async function GET(req: NextRequest) {
       // Load other-side nodes
       if (otherPkVals.size > 0 && otherDef.idColumns.length > 0) {
         const pkCol = otherDef.idColumns[0];
-        const { data: otherRows } = await supabaseAdmin
+        const { data: otherRows } = await supabaseRLS
           .from('dataset_rows')
           .select('data')
           .eq('dataset_id', otherDef.datasetId)
@@ -227,7 +230,7 @@ export async function GET(req: NextRequest) {
 
         // Load target node by PK
         const pkCol = otherDef.idColumns[0];
-        const { data: tgtRows } = await supabaseAdmin
+        const { data: tgtRows } = await supabaseRLS
           .from('dataset_rows')
           .select('data')
           .eq('dataset_id', otherDef.datasetId)
@@ -271,7 +274,7 @@ export async function GET(req: NextRequest) {
         for (const [, v] of pkValues) { thisPk = v; break; }
         if (!thisPk) continue;
 
-        const { data: srcRows } = await supabaseAdmin
+        const { data: srcRows } = await supabaseRLS
           .from('dataset_rows')
           .select('data')
           .eq('dataset_id', sourceDef.datasetId)

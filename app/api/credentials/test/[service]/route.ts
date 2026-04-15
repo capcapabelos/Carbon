@@ -4,6 +4,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { testCredentials, hasTester, getAvailableServices } from '@/lib/nodes/credentials/testers';
+import { requirePermission } from '@/lib/graphs/auth';
 
 interface RouteParams {
   params: Promise<{
@@ -17,6 +18,9 @@ interface RouteParams {
 
 export async function POST(req: NextRequest, { params }: RouteParams) {
   try {
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+
     const { service } = await params;
     
     // Verificar si el servicio tiene tester

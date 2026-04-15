@@ -1,4 +1,4 @@
-// app/api/studio/pairs/route.ts — v5.0 (FullPurpose pipeline)
+// app/api/studio/pairs/route.ts — v6.0 (workspace migration)
 /**
  * Training Pair Generation API
  *
@@ -6,19 +6,25 @@
  *   Receives the FULL purpose objects (not truncated 6-field versions)
  *   and enqueues a pair generation job in BullMQ.
  *
- *   The v3 route truncated purposes to { id, title, taskType, systemPrompt,
- *   inputTemplate, outputFormat } — losing tags, description, confidence,
- *   relevantSources. This route sends EVERYTHING.
+ * GET /api/studio/pairs?jobId=X
+ *   Poll job status from the BullMQ queue.
  *
- * GET /api/studio/pairs?userId=X&trainingRunId=Y
- *   Returns generated pairs for a training run.
+ * GET /api/studio/pairs?trainingRunId=Y
+ *   Returns generated pairs for a training run (RLS-scoped).
  *
- * GET /api/studio/pairs?userId=X&trainingRunId=Y&stats=true
+ * GET /api/studio/pairs?trainingRunId=Y&stats=true
  *   Returns pair generation statistics without the full pair data.
+ *
+ * v6.0: Clerk Organizations + RLS
+ *   - Auth via requirePermission; userId/workspaceId come from the Clerk session.
+ *   - training_pairs and project_files accessed through supabaseRLS.
+ *   - BullMQ job payload now includes workspaceId so the worker can stamp
+ *     INSERTs with tenant context.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import { enqueuePairGeneration, type PairGenerationJobData } from '@/lib/workers/studio/training-pair-worker';
 import type { FullPurpose } from '@/lib/workers/studio/purpose-adapter';
 
@@ -78,6 +84,10 @@ function validateDataSource(raw: any, index: number): { valid: boolean; error?: 
 // ============================================================================
 
 export async function POST(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   let body: any;
   try {
     body = await request.json();
@@ -85,12 +95,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
   }
 
-  const { userId, trainingRunId, purposes, dataSources, config } = body;
+  const { trainingRunId, purposes, dataSources, config } = body;
 
   // ── Required fields ──
-  if (!userId || typeof userId !== 'string') {
-    return NextResponse.json({ error: 'userId (string) required' }, { status: 400 });
-  }
   if (!trainingRunId || typeof trainingRunId !== 'string') {
     return NextResponse.json({ error: 'trainingRunId (string) required' }, { status: 400 });
   }
@@ -102,7 +109,6 @@ export async function POST(request: NextRequest) {
   }
 
   // ── Validate and normalize purposes ──
-  // This is where we STOP truncating. Every field survives.
   const validatedPurposes: FullPurpose[] = [];
   const validationErrors: string[] = [];
 
@@ -130,12 +136,11 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // ── Verify the training run exists and belongs to the user ──
-  const { data: run, error: runError } = await supabaseAdmin
+  // ── Verify the training run exists + is visible under RLS ──
+  const { data: run, error: runError } = await supabaseRLS
     .from('project_files')
     .select('id, metadata')
     .eq('id', trainingRunId)
-    .eq('user_id', userId)
     .single();
 
   if (runError || !run) {
@@ -144,9 +149,10 @@ export async function POST(request: NextRequest) {
     }, { status: 404 });
   }
 
-  // ── Build the job data — FullPurpose objects, not truncated ──
+  // ── Build the job data — FullPurpose objects + workspace context ──
   const jobData: PairGenerationJobData = {
     userId,
+    workspaceId,
     trainingRunId,
     purposes: validatedPurposes,
     dataSources: dataSources.map((ds: any) => ({
@@ -175,7 +181,7 @@ export async function POST(request: NextRequest) {
 
     // Update run status to 'queued'
     const meta = run.metadata || {};
-    await supabaseAdmin
+    await supabaseRLS
       .from('project_files')
       .update({
         metadata: {
@@ -208,8 +214,7 @@ export async function POST(request: NextRequest) {
         },
         updated_at: new Date().toISOString(),
       })
-      .eq('id', trainingRunId)
-      .eq('user_id', userId);
+      .eq('id', trainingRunId);
 
     console.log(`[Pairs] Enqueued job ${jobId} for run ${trainingRunId}: ${validatedPurposes.length} purposes, ${dataSources.length} sources`);
 
@@ -240,9 +245,12 @@ export async function POST(request: NextRequest) {
 // ============================================================================
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
+
   const sp = request.nextUrl.searchParams;
   const jobId = sp.get('jobId');
-  const userId = sp.get('userId');
   const trainingRunId = sp.get('trainingRunId');
   const statsOnly = sp.get('stats') === 'true';
   const purposeId = sp.get('purposeId');
@@ -298,14 +306,14 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // ── Standard query mode — requires userId + trainingRunId ──
-  if (!userId || !trainingRunId) {
-    return NextResponse.json({ error: 'userId and trainingRunId required' }, { status: 400 });
+  // ── Standard query mode — requires trainingRunId ──
+  if (!trainingRunId) {
+    return NextResponse.json({ error: 'trainingRunId required' }, { status: 400 });
   }
 
   // ── Stats mode: return counts and quality metrics ──
   if (statsOnly) {
-    const { data: stats, error } = await supabaseAdmin
+    const { data: stats, error } = await supabaseRLS
       .rpc('get_training_pair_stats', {
         p_training_run_id: trainingRunId,
         p_user_id: userId,
@@ -314,11 +322,10 @@ export async function GET(request: NextRequest) {
 
     // Fallback if RPC doesn't exist
     if (error) {
-      const { data: pairs, error: countError } = await supabaseAdmin
+      const { data: pairs, error: countError } = await supabaseRLS
         .from('training_pairs')
         .select('quality_score, token_count, metadata', { count: 'exact' })
-        .eq('training_run_id', trainingRunId)
-        .eq('user_id', userId);
+        .eq('training_run_id', trainingRunId);
 
       if (countError) {
         return NextResponse.json({ error: countError.message }, { status: 500 });
@@ -354,11 +361,10 @@ export async function GET(request: NextRequest) {
   }
 
   // ── Full pairs mode ──
-  let query = supabaseAdmin
+  let query = supabaseRLS
     .from('training_pairs')
     .select('*', { count: 'exact' })
     .eq('training_run_id', trainingRunId)
-    .eq('user_id', userId)
     .order('pair_index', { ascending: true })
     .range(offset, offset + limit - 1);
 

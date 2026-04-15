@@ -27,7 +27,7 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
         const { data: connection, error: fetchError } = await supabaseAdmin
             .from('api_connections')
             .select('access_token, refresh_token, expires_at') 
-            .eq('user_id', userId)
+            .eq('created_by', userId)
             .eq('service_type', serviceType)
             .maybeSingle();
 
@@ -83,7 +83,7 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
         const { error: updateError } = await supabaseAdmin
             .from('api_connections')
             .update(updatePayload)
-            .eq('user_id', userId)
+            .eq('created_by', userId)
             .eq('service_type', serviceType);
 
         if (updateError) {
@@ -116,7 +116,7 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
         const { error: dbLogError } = await supabaseAdmin
             .from('api_connections')
             .update(errorData)
-            .eq('user_id', userId)
+            .eq('created_by', userId)
             .eq('service_type', serviceType);
         
         if (dbLogError) {

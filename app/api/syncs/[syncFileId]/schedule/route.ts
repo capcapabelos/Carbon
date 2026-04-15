@@ -35,7 +35,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 type Unit = 'minutes' | 'hours' | 'days' | 'weeks' | 'months';
 
@@ -138,6 +139,10 @@ export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ syncFileId: string }> },
 ) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   const { syncFileId } = await params;
   if (!syncFileId) {
     return NextResponse.json({ error: 'syncFileId required' }, { status: 400 });
@@ -150,9 +155,9 @@ export async function PUT(
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { userId, schedule } = body as { userId?: string; schedule?: SchedulePayload };
-  if (!userId || !schedule) {
-    return NextResponse.json({ error: 'userId and schedule required' }, { status: 400 });
+  const { schedule } = body as { schedule?: SchedulePayload };
+  if (!schedule) {
+    return NextResponse.json({ error: 'schedule required' }, { status: 400 });
   }
   if (typeof schedule.enabled !== 'boolean' || typeof schedule.interval !== 'number' || !schedule.unit) {
     return NextResponse.json({ error: 'schedule must have { enabled, interval, unit }' }, { status: 400 });
@@ -161,7 +166,7 @@ export async function PUT(
   // ── 1. Verify the sync file belongs to the user and is active ──
   const { data: syncFile, error: lookupErr } = await supabaseAdmin
     .from('project_files')
-    .select('id, user_id, type, trash_status, metadata')
+    .select('id, created_by, type, trash_status, metadata')
     .eq('id', syncFileId)
     .single();
 
@@ -171,7 +176,7 @@ export async function PUT(
   if (syncFile.type !== 'sync' || syncFile.trash_status !== 'active') {
     return NextResponse.json({ error: 'Not an active sync file' }, { status: 400 });
   }
-  if (syncFile.user_id !== userId) {
+  if (syncFile.created_by !== userId) {
     return NextResponse.json({ error: 'Sync file does not belong to user' }, { status: 403 });
   }
 
@@ -207,7 +212,7 @@ export async function PUT(
     .from('project_files')
     .update({ metadata: updatedMeta })
     .eq('id', syncFileId)
-    .eq('user_id', userId);
+    ;
 
   if (updateErr) {
     return NextResponse.json({ error: updateErr.message }, { status: 500 });

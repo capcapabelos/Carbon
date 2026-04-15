@@ -11,15 +11,20 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 export async function PATCH(request: NextRequest) {
   try {
-    const { userId, credentialId, metadataUpdate } = await request.json();
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
-    if (!userId || !credentialId || !metadataUpdate) {
+    const { credentialId, metadataUpdate } = await request.json();
+
+    if (!credentialId || !metadataUpdate) {
       return NextResponse.json(
-        { error: 'userId, credentialId, and metadataUpdate required' },
+        { error: 'credentialId and metadataUpdate required' },
         { status: 400 }
       );
     }
@@ -29,7 +34,7 @@ export async function PATCH(request: NextRequest) {
       .from('user_credentials')
       .select('metadata')
       .eq('id', credentialId)
-      .eq('user_id', userId)
+      
       .single();
 
     if (readErr || !current) {
@@ -46,7 +51,7 @@ export async function PATCH(request: NextRequest) {
       .from('user_credentials')
       .update({ metadata: merged, updated_at: new Date().toISOString() })
       .eq('id', credentialId)
-      .eq('user_id', userId);
+      ;
 
     if (updateErr) {
       return NextResponse.json({ error: updateErr.message }, { status: 500 });

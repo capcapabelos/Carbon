@@ -1,7 +1,15 @@
-// app/api/model/objects/positions/route.ts
+// app/api/model/objects/positions/route.ts — v2.0 (workspace migration)
 /**
  * Position Frames API — Generic Real-time Position Ingestion
- * 
+ *
+ * v2.0: Clerk Organizations + RLS (Phase 1.3)
+ *   - Replaces `userId` query/body with `requirePermission('view'|'write')`.
+ *   - `object_position_history` is read/written through supabaseRLS. The
+ *     legacy `user_id` UUID column (from pre-Clerk Supabase Auth) is no
+ *     longer set on INSERT and is no longer used as a filter — tenancy is
+ *     enforced by `workspace_id` + `object_id` membership under RLS.
+ *   - Redis keys are unchanged (still scoped by objectTypeId/objectId).
+ *
  * ARCHITECTURE:
  * External System (GPS, IoT, webhook) → POST /api/model/objects/positions
  *   → Normalize via adapter → Store in Redis (live) + Supabase (history)
@@ -12,13 +20,13 @@
  *   Body: { frames: PositionFrame[] } — direct frames
  *     OR: { adapter: 'ais_vessel' | 'opensky' | ..., payload: {...} } — auto-normalize
  *
- * GET /api/model/objects/positions?objectTypeId=X&userId=Y[&since=timestamp]
+ * GET /api/model/objects/positions?objectTypeId=X[&since=timestamp]
  *   → Returns latest position frames for all objects in a type
  *
- * GET /api/model/objects/positions?objectId=X&userId=Y&history=true[&limit=100]
+ * GET /api/model/objects/positions?objectId=X&history=true[&limit=100]
  *   → Returns position history (trail) for a single object
  *
- * DELETE /api/model/objects/positions?objectTypeId=X&userId=Y
+ * DELETE /api/model/objects/positions?objectTypeId=X
  *   → Clear all live frames for a type
  * ══════════════════════════════════════════════════════════════════
  *
@@ -41,18 +49,15 @@
  *   TTL: 300s (5 min) — positions expire if not refreshed
  *
  * SUPABASE TABLE: object_position_history
- *   id, object_id, object_type_id, user_id, lat, lng, altitude,
+ *   id, object_id, object_type_id, workspace_id, lat, lng, altitude,
  *   speed, heading, metadata, timestamp, created_at
+ *   NOTE: legacy `user_id` column is NOT populated post-v2.0.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import Redis from 'ioredis';
-
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ════════════════════════════════════════════════════════════════════
 // TYPES
@@ -108,13 +113,12 @@ const REDIS_PREFIX = 'positions';
 // ════════════════════════════════════════════════════════════════════
 
 export async function POST(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { workspaceId } = ctx;
+
   try {
     const body = await request.json();
-    const userId = body.userId;
-
-    if (!userId) {
-      return NextResponse.json({ error: 'userId required' }, { status: 400 });
-    }
 
     let frames: PositionFrame[] = [];
 
@@ -148,10 +152,12 @@ export async function POST(request: NextRequest) {
     await pipeline.exec();
 
     // ── Store in Supabase (history) — batch insert, non-blocking ──
+    // NOTE: legacy `user_id` UUID column is intentionally NOT set.
+    // Tenancy is enforced via workspace_id + object_id under RLS.
     const historyRows = frames.map(f => ({
+      workspace_id: workspaceId,
       object_id: f.objectId,
       object_type_id: f.objectTypeId,
-      user_id: userId,
       lat: f.lat,
       lng: f.lng,
       altitude: f.altitude || null,
@@ -162,7 +168,7 @@ export async function POST(request: NextRequest) {
     }));
 
     // Fire-and-forget — don't block the response
-    supabaseAdmin
+    supabaseRLS
       .from('object_position_history')
       .insert(historyRows)
       .then(({ error }) => {
@@ -185,26 +191,23 @@ export async function POST(request: NextRequest) {
 // ════════════════════════════════════════════════════════════════════
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
   const { searchParams } = new URL(request.url);
-  const userId = searchParams.get('userId');
   const objectTypeId = searchParams.get('objectTypeId');
   const objectId = searchParams.get('objectId');
   const history = searchParams.get('history') === 'true';
   const since = searchParams.get('since');
   const limit = Math.min(parseInt(searchParams.get('limit') || '200', 10), 1000);
 
-  if (!userId) {
-    return NextResponse.json({ error: 'userId required' }, { status: 400 });
-  }
-
   try {
     // ── History for single object ──
     if (objectId && history) {
-      const { data, error } = await supabaseAdmin
+      const { data, error } = await supabaseRLS
         .from('object_position_history')
         .select('lat, lng, altitude, speed, heading, metadata, timestamp')
         .eq('object_id', objectId)
-        .eq('user_id', userId)
         .order('timestamp', { ascending: true })
         .limit(limit);
 
@@ -253,12 +256,14 @@ export async function GET(request: NextRequest) {
 // ════════════════════════════════════════════════════════════════════
 
 export async function DELETE(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+
   const { searchParams } = new URL(request.url);
   const objectTypeId = searchParams.get('objectTypeId');
-  const userId = searchParams.get('userId');
 
-  if (!objectTypeId || !userId) {
-    return NextResponse.json({ error: 'objectTypeId and userId required' }, { status: 400 });
+  if (!objectTypeId) {
+    return NextResponse.json({ error: 'objectTypeId required' }, { status: 400 });
   }
 
   try {

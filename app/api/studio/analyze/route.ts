@@ -1,9 +1,9 @@
-// app/api/studio/analyze/route.ts
+// app/api/studio/analyze/route.ts — v2 (workspace migration)
 /**
  * Studio Analyze API — Digest generation + polling
  *
  * POST /api/studio/analyze
- *   Body: { userId, sources: SelectedDataSource[] }
+ *   Body: { sources: SelectedDataSource[] }
  *   → Enqueues digest job, returns { digestId, status: 'processing' }
  *   → OR if sources are small enough, runs synchronously and returns result
  *
@@ -17,11 +17,17 @@
  *   - ≤3 sources, all twin/knowledge → synchronous (instant, no BullMQ)
  *   - >3 sources or any datasets → async via BullMQ worker
  *   This keeps the UI snappy for simple cases while handling heavy loads.
+ *
+ * v2: Clerk Organizations + RLS — auth via requirePermission; userId now
+ * comes from session. `workspaceId` is forwarded to the BullMQ worker so
+ * downstream INSERTs into tenant-scoped tables (training_purposes,
+ * training_pairs) carry workspace context.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { enqueueDigestJob, getDigestQueue } from '@/lib/workers/studio/digest-worker';
 import type { DigestJobData } from '@/lib/workers/studio/digest-worker';
+import { requirePermission } from '@/lib/graphs/auth';
 import crypto from 'crypto';
 
 // ============================================================================
@@ -29,6 +35,10 @@ import crypto from 'crypto';
 // ============================================================================
 
 export async function POST(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   let body: any;
   try {
     body = await request.json();
@@ -36,11 +46,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { userId, sources } = body;
-
-  if (!userId) {
-    return NextResponse.json({ error: 'userId required' }, { status: 400 });
-  }
+  const { sources } = body;
 
   if (!sources || !Array.isArray(sources) || sources.length === 0) {
     return NextResponse.json({ error: 'sources array required (non-empty)' }, { status: 400 });
@@ -64,6 +70,7 @@ export async function POST(request: NextRequest) {
 
   const jobData: DigestJobData = {
     userId,
+    workspaceId,
     sources: sources.map((s: any) => ({
       id: s.id,
       name: s.name || 'Unknown',
@@ -120,6 +127,9 @@ export async function POST(request: NextRequest) {
 // ============================================================================
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
   const sp = request.nextUrl.searchParams;
   const digestId = sp.get('digestId');
 
@@ -253,6 +263,10 @@ async function runSyncDigest(
   }
 
   // ── Knowledge ──
+  // project_files is RLS-scoped at the worker-pool level via user_id (legacy
+  // column); workspace RLS visibility is enforced at the API entry above. The
+  // worker-pool query retains user_id scoping since it runs under a service
+  // connection outside the request's Clerk JWT context.
   if (knowledgeSources.length > 0) {
     try {
       const { default: workerDb } = await import('@/lib/db/worker-pool');

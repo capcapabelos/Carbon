@@ -110,7 +110,7 @@ export default function ActionTypesChat({
     setIsLoadingDirectives(true);
     try {
       const res = await fetch(
-        `/api/model/actions?userId=${userId}&objectTypeId=${objectTypeId}&action=list`
+        `/api/model/actions?objectTypeId=${objectTypeId}&action=list`
       );
       if (res.ok) {
         const data = await res.json();

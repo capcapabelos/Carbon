@@ -1,6 +1,6 @@
 // app/api/graphs/explorer/config/route.ts
 /**
- * GET  /api/graphs/explorer/config?userId=...  — Load canvas state.
+ * GET  /api/graphs/explorer/config
  * PUT  /api/graphs/explorer/config              — Upsert canvas state.
  *
  * Single row per user in `explorer_config`. The PUT body is the full
@@ -9,23 +9,22 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
 // ── GET — load ─────────────────────────────────────────────────
 
-export async function GET(req: NextRequest) {
-  const userId = req.nextUrl.searchParams.get('userId');
+export async function GET(_req: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
 
-  if (!userId) {
-    return NextResponse.json({ error: 'userId is required' }, { status: 400 });
-  }
-
-  const { data, error } = await supabaseAdmin
+  const { data, error } = await supabaseRLS
     .from('explorer_config')
     .select('nodes, edges, positions, label_styles, rel_styles, updated_at')
-    .eq('user_id', userId)
+    
     .maybeSingle();
 
   if (error) {
@@ -56,25 +55,26 @@ export async function GET(req: NextRequest) {
 // ── PUT — upsert ───────────────────────────────────────────────
 
 export async function PUT(req: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   const body = await req.json();
-  const { userId, nodes, edges, positions, labelStyles, relStyles } = body;
+  const { nodes, edges, positions, labelStyles, relStyles } = body;
 
-  if (!userId) {
-    return NextResponse.json({ error: 'userId is required' }, { status: 400 });
-  }
-
-  const { error } = await supabaseAdmin
+  const { error } = await supabaseRLS
     .from('explorer_config')
     .upsert(
       {
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         nodes: nodes ?? {},
         edges: edges ?? {},
         positions: positions ?? {},
         label_styles: labelStyles ?? {},
         rel_styles: relStyles ?? {},
       },
-      { onConflict: 'user_id' },
+      { onConflict: 'created_by' },
     );
 
   if (error) {

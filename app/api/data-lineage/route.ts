@@ -1,4 +1,4 @@
-// app/api/lineage/route.ts
+// app/api/data-lineage/route.ts — v2.0 (workspace migration)
 // ═══════════════════════════════════════════════════════════════════
 // Data Lineage Resolution API
 //
@@ -6,17 +6,25 @@
 // Returns nodes (artifacts) and edges (connections) flowing from
 // credentials (leftmost) through datasets to object types (rightmost).
 //
-// GET ?objectTypeId=X&userId=Y  → lineage for an object type
-// GET ?objectId=X&userId=Y      → lineage for a specific object.
+// GET ?objectTypeId=X  → lineage for an object type
+// GET ?objectId=X      → lineage for a specific object.
+// GET ?scope=relation_index    → global edge map for the canvas
+// GET ?scope=by_dataset&datasetId=…  → reverse lookup
+//
+// v2.0 notes:
+//   - Auth via requirePermission('view') — userId/workspaceId come from
+//     the Clerk JWT. `?userId=` query param is gone.
+//   - All reads go through supabaseRLS; Postgres RLS is the tenancy
+//     boundary (no more `.eq('user_id', userId)` / `.eq('created_by', …)`
+//     sprinkled throughout — the workspace JWT filters rows for us).
+//   - `link_types.user_id` was renamed to `created_by` in migration
+//     20260421; since RLS covers it we drop the filter entirely.
+//   - Read-only analytics: supabaseAdmin is no longer needed.
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ── Types ──
 
@@ -39,39 +47,45 @@ interface LineageEdge {
 // ── GET handler ──
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
+
   const { searchParams } = new URL(request.url);
-  const userId = searchParams.get('userId');
   const objectTypeId = searchParams.get('objectTypeId');
   const objectId = searchParams.get('objectId');
   const scope = searchParams.get('scope');
 
-  if (!userId) {
-    return NextResponse.json({ error: 'userId required' }, { status: 400 });
-  }
-
   try {
-    // ── Global relation index: ALL relationships between ALL artifact types for this user ──
+    // ── Global relation index: ALL relationships between ALL artifact types for this workspace ──
     if (scope === 'relation_index') {
       const [dsRes, otdRes, ltRes, pfRes] = await Promise.all([
         // credential ↔ dataset — `sync_file_id` is the canonical owner
         // pointer used by the sync→dataset edge dedup below.
-        supabaseAdmin.from('datasets').select('id, name, credential_id, sync_file_id').eq('user_id', userId),
+        supabaseRLS.from('datasets').select('id, name, credential_id, sync_file_id'),
         // dataset ↔ object_type
-        supabaseAdmin.from('object_type_datasets').select('dataset_id, object_type_id'),
-        // object_type ↔ link_type
-        supabaseAdmin.from('link_types').select('id, source_type_id, target_type_id').eq('user_id', userId).neq('status', 'archived'),
+        supabaseRLS.from('object_type_datasets').select('dataset_id, object_type_id'),
+        // object_type ↔ link_type (RLS scopes to workspace; no created_by filter needed)
+        supabaseRLS.from('link_types').select('id, source_type_id, target_type_id').neq('status', 'archived'),
         // project_files: include 'source' + 'sync' so Camino Z files become first-class lineage citizens
-        supabaseAdmin.from('project_files').select('id, type, source_id, metadata, project_id, created_at')
-          .eq('user_id', userId)
+        supabaseRLS.from('project_files').select('id, type, source_id, metadata, project_id, created_at')
           .in('type', ['dataset', 'object_type', 'object', 'link_type', 'training_run', 'trained_model', 'notebook', 'source', 'sync', 'graph'])
           .eq('trash_status', 'active'),
       ]);
+
       // graphs satellite table: credential_id lives here, linked via file_id.
       // Separate query so a missing/empty table doesn't break the core edges.
-      const graphsRes = await supabaseAdmin
-        .from('graphs').select('file_id, credential_id').eq('user_id', userId)
-        .then(r => r)
-        .catch(() => ({ data: null, error: true }));
+      // Supabase query thenables aren't real Promises (no .catch), so we
+      // await + try/catch to fall back to an empty result on error.
+      let graphsData: Array<{ file_id: string | null; credential_id: string | null }> = [];
+      try {
+        const { data, error } = await supabaseRLS
+          .from('graphs')
+          .select('file_id, credential_id');
+        if (!error && data) graphsData = data as any;
+      } catch {
+        graphsData = [];
+      }
 
       // Build universal edge list: [{ from: id, fromType, to: id, toType, relation }]
       const edges: { from: string; fromType: string; to: string; toType: string; rel: string }[] = [];
@@ -215,21 +229,21 @@ export async function GET(request: NextRequest) {
       // trained_model → training_run: metadata.training_run_id
       for (const pf of (pfRes.data || [])) {
         if (pf.type === 'training_run') {
-          const dataSources = pf.metadata?.data_sources as { id: string }[] | undefined;
+          const dataSources = (pf.metadata as any)?.data_sources as { id: string }[] | undefined;
           if (Array.isArray(dataSources)) {
             for (const ds of dataSources) {
               if (ds.id) edges.push({ from: ds.id, fromType: 'dataset', to: pf.id, toType: 'training_run', rel: 'feeds' });
             }
           }
         }
-        if (pf.type === 'trained_model' && pf.metadata?.training_run_id) {
-          edges.push({ from: pf.metadata.training_run_id, fromType: 'training_run', to: pf.id, toType: 'trained_model', rel: 'produces' });
+        if (pf.type === 'trained_model' && (pf.metadata as any)?.training_run_id) {
+          edges.push({ from: (pf.metadata as any).training_run_id, fromType: 'training_run', to: pf.id, toType: 'trained_model', rel: 'produces' });
         }
       }
       // graph → credential: credential_id lives in the `graphs` satellite table,
       // linked via file_id → project_files.id. Build a lookup and emit edges.
       const graphCredMap = new Map<string, string>(); // file_id → credential_id
-      for (const g of (graphsRes.data || [])) {
+      for (const g of graphsData) {
         if (g.file_id && g.credential_id) graphCredMap.set(g.file_id, g.credential_id);
       }
       for (const pf of (pfRes.data || [])) {
@@ -259,7 +273,7 @@ export async function GET(request: NextRequest) {
       const datasetId = searchParams.get('datasetId');
       if (!datasetId) return NextResponse.json({ error: 'datasetId required' }, { status: 400 });
 
-      const { data: links } = await supabaseAdmin
+      const { data: links } = await supabaseRLS
         .from('object_type_datasets')
         .select('object_type_id, key_column, dataset_name, source_service')
         .eq('dataset_id', datasetId);
@@ -267,11 +281,10 @@ export async function GET(request: NextRequest) {
       if (!links || links.length === 0) return NextResponse.json({ objectTypes: [] });
 
       const otIds = links.map(l => l.object_type_id);
-      const { data: ots } = await supabaseAdmin
+      const { data: ots } = await supabaseRLS
         .from('object_types')
         .select('id, name, color, icon, status')
         .in('id', otIds)
-        .eq('user_id', userId)
         .neq('status', 'archived');
 
       return NextResponse.json({
@@ -286,7 +299,7 @@ export async function GET(request: NextRequest) {
     let focusedObjectMeta: Record<string, any> | null = null;
 
     if (objectId && !objectTypeId) {
-      const { data: obj } = await supabaseAdmin
+      const { data: obj } = await supabaseRLS
         .from('objects')
         .select('id, name, primary_key, object_type_id, source_dataset_ids, dataset_row_id, created_by')
         .eq('id', objectId)
@@ -321,11 +334,10 @@ export async function GET(request: NextRequest) {
 
     // ── 1. Fetch the object type ──
 
-    const { data: objectType, error: otErr } = await supabaseAdmin
+    const { data: objectType, error: otErr } = await supabaseRLS
       .from('object_types')
       .select('id, name, plural_name, color, icon, primary_key_column, title_column, status, source_service, user_id')
       .eq('id', resolvedTypeId)
-      .eq('user_id', userId)
       .maybeSingle();
 
     if (otErr) {
@@ -356,7 +368,7 @@ export async function GET(request: NextRequest) {
 
     // ── 2. Fetch backing datasets ──
 
-    const { data: backingDatasets } = await supabaseAdmin
+    const { data: backingDatasets } = await supabaseRLS
       .from('object_type_datasets')
       .select('dataset_id, key_column, dataset_name, source_service')
       .eq('object_type_id', resolvedTypeId);
@@ -364,9 +376,9 @@ export async function GET(request: NextRequest) {
     const datasetIds = (backingDatasets || []).map(d => d.dataset_id).filter(Boolean);
 
     // Fetch full dataset info
-    let datasetsMap = new Map<string, any>();
+    const datasetsMap = new Map<string, any>();
     if (datasetIds.length > 0) {
-      const { data: datasets } = await supabaseAdmin
+      const { data: datasets } = await supabaseRLS
         .from('datasets')
         .select('id, name, display_name, service, credential_id, row_count, column_count, size_bytes, last_sync_at, schema, file_id, project_id')
         .in('id', datasetIds);
@@ -378,7 +390,7 @@ export async function GET(request: NextRequest) {
 
     // ── 3. Fetch properties to build mapping nodes ──
 
-    const { data: properties } = await supabaseAdmin
+    const { data: properties } = await supabaseRLS
       .from('object_type_properties')
       .select('id, column_name, display_name, data_type, source_dataset_id, role')
       .eq('object_type_id', resolvedTypeId)
@@ -475,7 +487,7 @@ export async function GET(request: NextRequest) {
     // ── 5. Fetch recent sync transactions per dataset ──
 
     if (datasetIds.length > 0) {
-      const { data: transactions } = await supabaseAdmin
+      const { data: transactions } = await supabaseRLS
         .from('dataset_transactions')
         .select('id, dataset_id, type, status, row_count, created_at, committed_at, metadata')
         .in('dataset_id', datasetIds)
@@ -522,7 +534,7 @@ export async function GET(request: NextRequest) {
     // ── 6. Fetch credentials ──
 
     if (credentialIds.size > 0) {
-      const { data: credentials } = await supabaseAdmin
+      const { data: credentials } = await supabaseRLS
         .from('user_credentials')
         .select('id, service_type, credential_type, created_at, metadata')
         .in('id', Array.from(credentialIds));
@@ -539,7 +551,7 @@ export async function GET(request: NextRequest) {
             serviceType: cred.service_type,
             credentialType: cred.credential_type,
             createdAt: cred.created_at,
-            syncSchedule: cred.metadata?.sync_schedule || null,
+            syncSchedule: (cred.metadata as any)?.sync_schedule || null,
           },
         });
 
@@ -558,8 +570,10 @@ export async function GET(request: NextRequest) {
     }
 
     // ── 7. Fetch link types involving this object type ──
+    // RLS scopes to workspace; no created_by filter needed. (link_types.user_id
+    // was renamed to created_by in migration 20260421.)
 
-    const { data: linkTypes } = await supabaseAdmin
+    const { data: linkTypes } = await supabaseRLS
       .from('link_types')
       .select(`
         id, name, display_name, cardinality, foreign_key_column, metadata, status,
@@ -567,13 +581,12 @@ export async function GET(request: NextRequest) {
         source_type:object_types!link_types_source_type_id_fkey(id, name, color, icon),
         target_type:object_types!link_types_target_type_id_fkey(id, name, color, icon)
       `)
-      .eq('user_id', userId)
       .neq('status', 'archived')
       .or(`source_type_id.eq.${resolvedTypeId},target_type_id.eq.${resolvedTypeId}`);
 
     for (const lt of (linkTypes || [])) {
       // Skip reverse link types (those whose metadata.reverse_link_id exists)
-      if (lt.metadata?.reverse_link_id && lt.source_type_id !== resolvedTypeId) continue;
+      if ((lt.metadata as any)?.reverse_link_id && lt.source_type_id !== resolvedTypeId) continue;
 
       const ltNodeId = `lt-${lt.id}`;
       const otherTypeId = lt.source_type_id === resolvedTypeId ? lt.target_type_id : lt.source_type_id;
@@ -588,7 +601,7 @@ export async function GET(request: NextRequest) {
           linkTypeId: lt.id,
           cardinality: lt.cardinality,
           foreignKeyColumn: lt.foreign_key_column,
-          joinMethod: lt.metadata?.join_method || 'fk',
+          joinMethod: (lt.metadata as any)?.join_method || 'fk',
         },
       });
 

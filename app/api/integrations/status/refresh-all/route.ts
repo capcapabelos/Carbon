@@ -100,7 +100,7 @@ export async function GET() {
 
             const { data: userConnections, error: userConnectionsError } = await supabase.from('api_connections')
                 .select('*')
-                .eq('user_id', userId)
+                .eq('created_by', userId)
                 .in('service_type', SERVICE_TYPES);
 
             if (userConnectionsError) continue;

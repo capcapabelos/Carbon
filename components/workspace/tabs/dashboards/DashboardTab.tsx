@@ -83,7 +83,7 @@ async function saveDashboardToDb(userId: string, dash: Dashboard, parentId?: str
 
 async function loadDashboardsFromDb(userId: string): Promise<Dashboard[]> {
   try {
-    const resp = await fetch(`/api/dashboards/data?userId=${userId}&source=dashboards`);
+    const resp = await fetch(`/api/dashboards/data?source=dashboards`);
     if (!resp.ok) return [];
     const data = await resp.json();
     return (data.items || []).map((f: any) => ({

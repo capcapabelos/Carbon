@@ -80,7 +80,7 @@ export function useSearchAround(
       }
 
       const res = await fetch(`/api/data-map/explorer/search-around?${params}`, {
-        headers: { 'X-User-Id': userId },
+        
       });
 
       if (!res.ok) throw new Error(`Failed: ${res.status}`);

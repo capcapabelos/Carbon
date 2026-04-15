@@ -1,39 +1,41 @@
-// app/api/model/objects/route.ts — v3.4
+// app/api/model/objects/route.ts — v4.0 (workspace migration)
 /**
+ * v4.0: Clerk Organizations + RLS (Phase 1.3)
+ *   - Replaces `?userId=` / body.userId with `requirePermission('view'|'write')`
+ *     driven by the Clerk session JWT.
+ *   - Tenant-scoped tables (objects, objects_resolved, object_types,
+ *     object_type_properties, object_links, object_pending_links, datasets,
+ *     project_files) are now read/written via `supabaseRLS`. Row visibility
+ *     is enforced by Postgres RLS — app-level `.eq('user_id', userId)` /
+ *     `.eq('created_by', userId)` filters are gone.
+ *   - INSERTs on `objects` keep both `user_id` (legacy) and `created_by`
+ *     (provenance tag) and ADD `workspace_id`.
+ *   - `supabaseAdmin` is retained only for cross-tenant FK resolution
+ *     (resolveDatasetId → datasets / project_files lookups that may span
+ *     workspaces and already carry their own tenancy constraints).
+ *
  * v3.4: PUT handler now triggers incremental Neo4j sync
- *   - After updating properties/name/status in Supabase, calls
- *     incrementalObjectUpsert() for O(1) Neo4j sync of the changed object.
- *   - No full sync. No warm-path trigger. Just a targeted MERGE of the
- *     single :Object node — same pattern used by the net-sync-listener.
- *   - Falls back gracefully: if incremental sync fails, the Supabase
- *     update still succeeds (Neo4j catches up on next full sync).
- *
- * v3.3: Hard delete — objects are physically deleted (was soft delete/archive)
- *   - DELETE now removes rows from objects table (fires PG trigger → twin sync)
- *   - object_links are cascade-deleted before objects
- *
- * v3.2: Two-path sync — hot path (instant Neo4j) + warm path (AI when threshold met)
- *   - POST: netSync.objectsChanged(userId, objectTypeId, count)
- *   - DELETE: netSync.objectsDeleted(userId, objectTypeId, count)
+ * v3.3: Hard delete — objects are physically deleted
+ * v3.2: Two-path sync — hot path (instant Neo4j) + warm path (AI)
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import { generatePrimaryKey } from '@/lib/utils/primary-key';
-
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
 
 // ============================================================================
 // GET
 // ============================================================================
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
+
   const { searchParams } = new URL(request.url);
   const objectTypeId = searchParams.get('objectTypeId');
-  const userId = searchParams.get('userId');
   const objectId = searchParams.get('objectId');
   const search = searchParams.get('search') || '';
   // Keyset cursor — composite (name, id) so we can break ties on duplicate
@@ -46,17 +48,16 @@ export async function GET(request: NextRequest) {
   const limit = Math.min(parseInt(searchParams.get('limit') || '50', 10), 200);
   const offset = (page - 1) * limit;
 
-  if (!userId) return NextResponse.json({ error: 'userId required' }, { status: 400 });
-
   try {
     if (objectId) {
       // Use resolved view for single object — merges dataset_row.data + property_overrides
-      const { data: obj, error } = await supabaseAdmin
-        .from('objects_resolved').select('*').eq('id', objectId).eq('user_id', userId).single();
+      // RLS on objects_resolved (via objects) scopes to the caller's workspace.
+      const { data: obj, error } = await supabaseRLS
+        .from('objects_resolved').select('*').eq('id', objectId).single();
       if (error || !obj) {
         // Fallback to raw objects table if view fails
-        const { data: rawObj, error: rawErr } = await supabaseAdmin
-          .from('objects').select('*').eq('id', objectId).eq('user_id', userId).single();
+        const { data: rawObj, error: rawErr } = await supabaseRLS
+          .from('objects').select('*').eq('id', objectId).single();
         if (rawErr || !rawObj) return NextResponse.json({ error: 'Object not found' }, { status: 404 });
         return NextResponse.json({ object: rawObj });
       }
@@ -69,9 +70,8 @@ export async function GET(request: NextRequest) {
     // Resolved view merges dataset_row.data + property_overrides.
     // We always order by (name, id) so the keyset cursor is well-defined.
     // count: 'estimated' uses pg_class.reltuples — O(1) regardless of size.
-    let query = supabaseAdmin
+    let query = supabaseRLS
       .from('objects_resolved').select('*', { count: 'estimated' })
-      .eq('user_id', userId)
       .neq('status', 'archived')
       .order('name', { ascending: true })
       .order('id', { ascending: true })
@@ -109,9 +109,8 @@ export async function GET(request: NextRequest) {
 
     if (error) {
       // Fallback to raw `objects` table if the view fails. Same logic.
-      let fallback = supabaseAdmin
+      let fallback = supabaseRLS
         .from('objects').select('*', { count: 'estimated' })
-        .eq('user_id', userId)
         .neq('status', 'archived')
         .order('name', { ascending: true })
         .order('id', { ascending: true })
@@ -171,18 +170,22 @@ export async function GET(request: NextRequest) {
 // ============================================================================
 
 export async function POST(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   let body: any;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { objectTypeId, userId } = body;
-  if (!objectTypeId || !userId) {
-    return NextResponse.json({ error: 'objectTypeId and userId required' }, { status: 400 });
+  const { objectTypeId } = body;
+  if (!objectTypeId) {
+    return NextResponse.json({ error: 'objectTypeId required' }, { status: 400 });
   }
 
   try {
-    if (body.bulk === true) return handleBulkCreate(body);
+    if (body.bulk === true) return handleBulkCreate(body, userId, workspaceId);
 
     const items: Array<{ name: string; properties: Record<string, any> }> =
       body.objects || [{ name: body.name, properties: body.properties || {} }];
@@ -198,10 +201,12 @@ export async function POST(request: NextRequest) {
       const primaryKey = generatePrimaryKey(item.name);
       if (!primaryKey) { errors.push(`Could not generate key for "${item.name}"`); continue; }
 
-      const { data, error } = await supabaseAdmin
+      const { data, error } = await supabaseRLS
         .from('objects')
         .upsert({
-          object_type_id: objectTypeId, user_id: userId,
+          object_type_id: objectTypeId,
+          workspace_id: workspaceId,
+          user_id: userId, // legacy
           name: item.name.trim(), primary_key: primaryKey,
           properties: item.properties || {},
           source_dataset_ids: body.datasetIds || [],
@@ -216,7 +221,6 @@ export async function POST(request: NextRequest) {
 
     if (created.length > 0) {
       await updateObjectCount(objectTypeId);
-
     }
 
     return NextResponse.json({ created, errors, total: created.length }, { status: created.length > 0 ? 201 : 400 });
@@ -230,20 +234,22 @@ export async function POST(request: NextRequest) {
 // BULK CREATE
 // ============================================================================
 
-async function handleBulkCreate(body: any) {
-  const { objectTypeId, userId, datasetId, nameColumn, excludedColumns, createdBy, saveLocation } = body;
+async function handleBulkCreate(body: any, userId: string, workspaceId: string) {
+  const { objectTypeId, datasetId, nameColumn, excludedColumns, createdBy, saveLocation } = body;
 
   if (!datasetId) return NextResponse.json({ error: 'datasetId required for bulk mode' }, { status: 400 });
   if (!nameColumn) return NextResponse.json({ error: 'nameColumn required for bulk mode' }, { status: 400 });
 
-  const resolvedDatasetId = await resolveDatasetId(datasetId, userId);
+  const resolvedDatasetId = await resolveDatasetId(datasetId);
   if (!resolvedDatasetId) return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
 
-  const { data: objectType } = await supabaseAdmin
+  const { data: objectType } = await supabaseRLS
     .from('object_types').select('name, color, icon, primary_key_column, title_column').eq('id', objectTypeId).single();
 
-  // Read rows WITH their IDs so we can create references (new paradigm)
-  const { data: rows, error: rowsErr } = await supabaseAdmin
+  // Read rows WITH their IDs so we can create references (new paradigm).
+  // dataset_rows is scoped via its parent dataset — RLS on datasets +
+  // dataset_rows policy handles tenant isolation.
+  const { data: rows, error: rowsErr } = await supabaseRLS
     .from('dataset_rows').select('id, data')
     .eq('dataset_id', resolvedDatasetId)
     .order('created_at', { ascending: true })
@@ -258,7 +264,7 @@ async function handleBulkCreate(body: any) {
   }
 
   // Ensure dataset is linked to object type (N:M) — ignore FK errors if dataset was deleted mid-operation
-  await supabaseAdmin.from('object_type_datasets').upsert({
+  await supabaseRLS.from('object_type_datasets').upsert({
     object_type_id: objectTypeId, dataset_id: resolvedDatasetId,
     role: 'primary', dataset_name: rows[0]?.data?.[nameColumn] ? null : null,
     priority: 0,
@@ -267,8 +273,9 @@ async function handleBulkCreate(body: any) {
   // Create output folder in project_files if saveLocation provided
   let outputFolderId: string | null = null;
   if (saveLocation?.projectId && saveLocation?.folderName) {
-    const { data: folder } = await supabaseAdmin.from('project_files').insert({
-      project_id: saveLocation.projectId, user_id: userId,
+    const { data: folder } = await supabaseRLS.from('project_files').insert({
+      workspace_id: workspaceId, created_by: userId,
+      project_id: saveLocation.projectId,
       parent_id: saveLocation.folderId || null,
       name: saveLocation.folderName, type: 'folder', url: '', source_id: '',
       metadata: { autoCreated: true, objectTypeId },
@@ -305,10 +312,12 @@ async function handleBulkCreate(body: any) {
     if (!primaryKey) { skipped.push(`Could not generate key for "${finalName}"`); continue; }
 
     // New paradigm: object references the dataset row, properties come from the resolved view
-    const { data: obj, error } = await supabaseAdmin
+    const { data: obj, error } = await supabaseRLS
       .from('objects')
       .upsert({
-        object_type_id: objectTypeId, user_id: userId,
+        object_type_id: objectTypeId,
+        workspace_id: workspaceId,
+        user_id: userId, // legacy
         name: finalName.substring(0, 200), primary_key: primaryKey.substring(0, 200),
         dataset_row_id: row.id, // Reference to the source row
         properties: {}, // Empty — resolved view merges dataset_row.data
@@ -330,9 +339,10 @@ async function handleBulkCreate(body: any) {
     const batchSize = 100;
     for (let i = 0; i < created.length; i += batchSize) {
       const chunk = created.slice(i, i + batchSize);
-      await supabaseAdmin.from('project_files').insert(
+      await supabaseRLS.from('project_files').insert(
         chunk.map((obj: any) => ({
-          project_id: targetProjectId, user_id: userId,
+          workspace_id: workspaceId, created_by: userId,
+          project_id: targetProjectId,
           parent_id: parentId, name: obj.name, type: 'object',
           url: '', source_id: obj.id,
           metadata: {
@@ -362,12 +372,21 @@ async function handleBulkCreate(body: any) {
 
 async function updateObjectCount(objectTypeId: string) {
   try {
-    const { count } = await supabaseAdmin.from('objects').select('id', { count: 'estimated', head: true }).eq('object_type_id', objectTypeId).neq('status', 'archived');
-    await supabaseAdmin.from('object_types').update({ object_count: count || 0 }).eq('id', objectTypeId);
+    // RLS-aware: both tables are tenant-scoped and visible to the caller.
+    const { count } = await supabaseRLS.from('objects').select('id', { count: 'estimated', head: true }).eq('object_type_id', objectTypeId).neq('status', 'archived');
+    await supabaseRLS.from('object_types').update({ object_count: count || 0 }).eq('id', objectTypeId);
   } catch (err) { console.error('[Objects API] updateObjectCount error:', err); }
 }
 
-async function resolveDatasetId(inputId: string, userId: string): Promise<string | null> {
+// ----------------------------------------------------------------------------
+// Uses supabaseAdmin on purpose: this helper accepts either a datasets.id, a
+// project_files.id, or something embedded in project_files.metadata. It runs
+// cross-key lookups where the incoming ID may not itself be scoped to the
+// current workspace (FK resolution, not data exposure). The subsequent write
+// into `objects` goes through the workspace-aware path which is what enforces
+// tenancy.
+// ----------------------------------------------------------------------------
+async function resolveDatasetId(inputId: string): Promise<string | null> {
   { const { data } = await supabaseAdmin.from('datasets').select('id').eq('id', inputId).maybeSingle(); if (data) return data.id; }
   { const { data: pf } = await supabaseAdmin.from('project_files').select('id, name, source_id, metadata').eq('id', inputId).maybeSingle();
     if (pf) {
@@ -413,13 +432,16 @@ function findFallbackName(data: Record<string, any>, skipColumn: string): string
 // ============================================================================
 
 export async function PUT(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+
   let body: any;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { id, userId } = body;
-  if (!id || !userId) return NextResponse.json({ error: 'id and userId required' }, { status: 400 });
+  const { id } = body;
+  if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 });
 
   try {
     const updates: Record<string, any> = { updated_at: new Date().toISOString() };
@@ -427,8 +449,8 @@ export async function PUT(request: NextRequest) {
     if (body.properties !== undefined) updates.properties = body.properties;
     if (body.status !== undefined) updates.status = body.status;
 
-    const { data, error } = await supabaseAdmin
-      .from('objects').update(updates).eq('id', id).eq('user_id', userId).select().single();
+    const { data, error } = await supabaseRLS
+      .from('objects').update(updates).eq('id', id).select().single();
     if (error) throw error;
 
     return NextResponse.json({ object: data });
@@ -449,22 +471,24 @@ export async function PUT(request: NextRequest) {
 // ============================================================================
 
 export async function DELETE(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+
   let body: any;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { userId } = body;
   const ids: string[] = body.ids || (body.id ? [body.id] : []);
-  if (ids.length === 0 || !userId) return NextResponse.json({ error: 'id(s) and userId required' }, { status: 400 });
+  if (ids.length === 0) return NextResponse.json({ error: 'id(s) required' }, { status: 400 });
 
   try {
-    // Step 1: Get object data BEFORE deleting (need object_type_ids for count update + sync)
-    const { data: objectData, error: fetchError } = await supabaseAdmin
+    // Step 1: Get object data BEFORE deleting (need object_type_ids for count update + sync).
+    // RLS scopes .in('id', ids) to only rows the caller can see.
+    const { data: objectData, error: fetchError } = await supabaseRLS
       .from('objects')
       .select('id, object_type_id')
-      .in('id', ids)
-      .eq('user_id', userId);
+      .in('id', ids);
     if (fetchError) throw fetchError;
     if (!objectData || objectData.length === 0) {
       return NextResponse.json({ error: 'No objects found' }, { status: 404 });
@@ -473,20 +497,18 @@ export async function DELETE(request: NextRequest) {
     const objectIds = objectData.map(d => d.id);
 
     // Step 2: Delete associated object_links (both directions)
-    await supabaseAdmin
+    await supabaseRLS
       .from('object_links')
       .delete()
-      .or(`source_object_id.in.(${objectIds.join(',')}),target_object_id.in.(${objectIds.join(',')})`)
-      .eq('user_id', userId);
+      .or(`source_object_id.in.(${objectIds.join(',')}),target_object_id.in.(${objectIds.join(',')})`);
 
     // Step 3: Hard delete the objects
     // This fires the PG trigger trg_objects_net_sync_delete which records
     // 'object_deleted' in net_mutations → pg_notify → listener → sync
-    const { error: deleteError } = await supabaseAdmin
+    const { error: deleteError } = await supabaseRLS
       .from('objects')
       .delete()
-      .in('id', objectIds)
-      .eq('user_id', userId);
+      .in('id', objectIds);
     if (deleteError) throw deleteError;
 
     // Step 4: Update object counts per type

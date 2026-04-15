@@ -1,45 +1,35 @@
 // app/api/model/twin/route.ts
 // ═══════════════════════════════════════════════════════════════════
-// Digital Twin API v12.0 — Native Supabase Engine
+// Digital Twin API v13.0 — Workspace-aware, Supabase-native
 // ═══════════════════════════════════════════════════════════════════
 //
-// v12.0 CHANGES (from v11.0):
+// v13.0 CHANGES (workspace migration):
 // ─────────────────────────────────────────────────────────────────
-// REMOVED:
-//   - All Neo4j dependencies (neo4jQuery, getNeo4jSession, neo4j-driver)
-//   - All Cypher query generation and execution
-//   - graph-analytics imports (simulateCascadeImpact, findShortestPath, getCommunityReport)
-//   - graph-extraction imports (clearAllExtracted)
-//   - graph-connections imports (discoverConnections)
-//   - incremental-sync import in update-properties
+//   - Every request flows through `requirePermission('view'|'write')`:
+//     GET → view, POST → write. No more `?userId=` or body.userId.
+//   - Tenant-scoped tables (object_types, objects, objects_resolved,
+//     object_links, link_types, object_type_properties,
+//     object_type_actions, object_type_datasets, project_files) are
+//     now read/written via `supabaseRLS`. Row visibility is enforced
+//     by Postgres RLS — app-level `.eq('user_id', userId)` /
+//     `.eq('created_by', userId)` filters removed.
+//   - `supabaseAdmin` kept only where we cannot route through RLS:
+//       * the `user_projects` helper (legacy table, pre-workspaces)
+//       * the `twin_cross_type_links` RPC (defined with SECURITY DEFINER
+//         that takes `p_user_id`, we pass the session userId)
+//       * the internal SQL query pool (text2sql / sql-query) which runs
+//         raw SQL with explicit user_id scoping baked into the prompt.
 //
-// CHANGED:
-//   - downloadTwinGraph now from lib/supabase/twin-graph-download
-//   - GET overview reads from Supabase (object_types + objects counts)
-//   - All analytics cases (metrics, communities, health, flow, risks)
-//     read directly from Supabase tables
-//   - twin-graph pagination uses Supabase instead of Cypher
-//   - instances case uses objects_resolved view
-//   - join-schema uses Supabase JOINs
-//   - schema-meta returns Supabase table metadata
-//   - cascade/path use in-memory BFS over object_links
-//   - clear deletes Supabase computed fields (no Neo4j cleanup)
-//
-// DEPRECATED:
-//   - query (Cypher passthrough) → returns deprecation notice
-//   - cypher-query → returns deprecation notice
-//   - text2cypher / text2cypher-fix → returns deprecation notice
-//   - embedding-stats → returns stub (no Neo4j embeddings)
-//
-// UNCHANGED:
-//   - weave, rebuild (enqueue Digital Twin pipeline)
-//   - scaffold-knowledge, knowledge-status, refresh-knowledge
-//   - TwinGraphDownload contract (frontend sees no difference)
+// v12.0 changes (preserved):
+//   - All Neo4j dependencies removed (see git history).
+//   - Supabase-native analytics cases (metrics, cascade, path, …).
+//   - twin-graph pagination reads from Supabase.
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
-import { auth } from '@clerk/nextjs/server';
 import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import { enqueueDigitalTwinJob } from '@/lib/workers/digital-twin';
 import { downloadTwinGraph } from '@/lib/supabase/twin-graph-download';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
@@ -58,11 +48,17 @@ const MAX_PAGE_SIZE = 200;
 // HELPERS
 // ============================================================================
 
+/**
+ * Resolve the caller's Digital Twin project. After migration 20260427/28,
+ * user_projects carries workspace_id + RLS; supabaseRLS filters by workspace
+ * automatically, and `created_by` narrows to the caller's own twin so each
+ * workspace member gets their personal Digital Twin project.
+ */
 async function getTwinProjectId(userId: string): Promise<string | null> {
-  const { data } = await supabaseAdmin
+  const { data } = await supabaseRLS
     .from('user_projects')
     .select('id')
-    .eq('user_id', userId)
+    .eq('created_by', userId)
     .ilike('name', '%Digital Twin%')
     .order('created_at', { ascending: true })
     .limit(1)
@@ -77,12 +73,13 @@ function toNum(val: any): number {
 }
 
 // ============================================================================
-// GET: Twin overview — v12.0: Supabase-native
+// GET: Twin overview — v13.0: Workspace-aware
 // ============================================================================
 
 export async function GET(req: NextRequest) {
-  const { userId } = await auth();
-  if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
 
   // ── v11.0: scaffold-status — lightweight generation polling ──
   const url = new URL(req.url);
@@ -111,28 +108,29 @@ export async function GET(req: NextRequest) {
       const projectId = await getTwinProjectId(userId);
       if (!projectId) return NextResponse.json({ stale: false, exists: false });
 
-      // Build fingerprint: max(updated_at) from object_types + link_types + total object count
+      // Build fingerprint: max(updated_at) from object_types + link_types + total object count.
+      // RLS scopes all four queries to the current workspace automatically.
       const [otResult, ltResult, objCountResult, lastScaffoldResult] = await Promise.all([
-        supabaseAdmin.from('object_types').select('updated_at').eq('user_id', userId).neq('status', 'archived').order('updated_at', { ascending: false }).limit(1).single(),
-        supabaseAdmin.from('link_types').select('updated_at').eq('user_id', userId).eq('status', 'active').order('updated_at', { ascending: false }).limit(1).single(),
-        supabaseAdmin.from('objects').select('id', { count: 'exact', head: true }).eq('user_id', userId).neq('status', 'archived'),
-        supabaseAdmin.from('project_files').select('updated_at').eq('project_id', projectId).eq('user_id', userId).eq('auto_managed', true).eq('trash_status', 'active').order('updated_at', { ascending: false }).limit(1).single(),
+        supabaseRLS.from('object_types').select('updated_at').neq('status', 'archived').order('updated_at', { ascending: false }).limit(1).single(),
+        supabaseRLS.from('link_types').select('updated_at').eq('status', 'active').order('updated_at', { ascending: false }).limit(1).single(),
+        supabaseRLS.from('objects').select('id', { count: 'exact', head: true }).neq('status', 'archived'),
+        supabaseRLS.from('project_files').select('updated_at').eq('project_id', projectId).eq('auto_managed', true).eq('trash_status', 'active').order('updated_at', { ascending: false }).limit(1).single(),
       ]);
 
       const dataFingerprint = `${otResult.data?.updated_at || ''}|${ltResult.data?.updated_at || ''}|${objCountResult.count || 0}`;
       const lastScaffoldAt = lastScaffoldResult.data?.updated_at || null;
 
       // Check if any knowledge exists at all
-      const { count: knowledgeCount } = await supabaseAdmin.from('project_files').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('user_id', userId).eq('auto_managed', true).eq('trash_status', 'active');
+      const { count: knowledgeCount } = await supabaseRLS.from('project_files').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('auto_managed', true).eq('trash_status', 'active');
       const exists = (knowledgeCount || 0) > 0;
 
       // Count actual object_types
-      const { count: otCount } = await supabaseAdmin.from('object_types').select('id', { count: 'exact', head: true }).eq('user_id', userId).neq('status', 'archived');
+      const { count: otCount } = await supabaseRLS.from('object_types').select('id', { count: 'exact', head: true }).neq('status', 'archived');
 
       // Check ALL Overview snippets for content staleness
-      const { data: overviewSnippets } = await supabaseAdmin.from('project_files')
+      const { data: overviewSnippets } = await supabaseRLS.from('project_files')
         .select('id, metadata')
-        .eq('project_id', projectId).eq('user_id', userId)
+        .eq('project_id', projectId)
         .eq('auto_managed', true).eq('trash_status', 'active')
         .eq('name', 'Twin Overview').eq('type', 'knowledge');
       // Any overview snippet whose body doesn't match current type count → stale
@@ -176,11 +174,10 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // Fetch object types with counts
-    const { data: objectTypes } = await supabaseAdmin
+    // Fetch object types with counts (RLS → workspace-scoped)
+    const { data: objectTypes } = await supabaseRLS
       .from('object_types')
       .select('id, name, object_count, status')
-      .eq('user_id', userId)
       .neq('status', 'archived');
 
     const types = objectTypes || [];
@@ -189,17 +186,15 @@ export async function GET(req: NextRequest) {
     const typeCount = types.length;
     const totalObjects = types.reduce((s, t) => s + toNum(t.object_count), 0);
 
-    // Count links
-    const { count: totalLinks } = await supabaseAdmin
+    // Count links (RLS → workspace-scoped)
+    const { count: totalLinks } = await supabaseRLS
       .from('object_links')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId);
+      .select('id', { count: 'exact', head: true });
 
-    // Count link types
-    const { count: backboneEdges } = await supabaseAdmin
+    // Count link types (RLS → workspace-scoped)
+    const { count: backboneEdges } = await supabaseRLS
       .from('link_types')
       .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId)
       .eq('status', 'active');
 
     const alive = typeCount > 0;
@@ -257,8 +252,9 @@ export async function GET(req: NextRequest) {
 // ============================================================================
 
 export async function POST(req: NextRequest) {
-  const { userId } = await auth();
-  if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
 
   try {
     let body: any;
@@ -308,11 +304,11 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ exists: false, active: 0, stale: 0, folders: 0, snippets: 0, lastUpdated: null, lastTwinGen: null });
           }
 
-          const { count: activeCount } = await supabaseAdmin.from('project_files').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('user_id', userId).eq('trash_status', 'active').eq('auto_managed', true);
-          const { count: trashedCount } = await supabaseAdmin.from('project_files').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('user_id', userId).eq('trash_status', 'trashed').eq('auto_managed', true);
-          const { count: folderCount } = await supabaseAdmin.from('project_files').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('user_id', userId).eq('trash_status', 'active').eq('auto_managed', true).eq('type', 'folder');
-          const { count: snippetCount } = await supabaseAdmin.from('project_files').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('user_id', userId).eq('trash_status', 'active').eq('type', 'knowledge');
-          const { data: latestItem } = await supabaseAdmin.from('project_files').select('updated_at, twin_gen').eq('project_id', projectId).eq('user_id', userId).eq('trash_status', 'active').eq('auto_managed', true).order('updated_at', { ascending: false }).limit(1).single();
+          const { count: activeCount } = await supabaseRLS.from('project_files').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('trash_status', 'active').eq('auto_managed', true);
+          const { count: trashedCount } = await supabaseRLS.from('project_files').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('trash_status', 'trashed').eq('auto_managed', true);
+          const { count: folderCount } = await supabaseRLS.from('project_files').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('trash_status', 'active').eq('auto_managed', true).eq('type', 'folder');
+          const { count: snippetCount } = await supabaseRLS.from('project_files').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('trash_status', 'active').eq('type', 'knowledge');
+          const { data: latestItem } = await supabaseRLS.from('project_files').select('updated_at, twin_gen').eq('project_id', projectId).eq('trash_status', 'active').eq('auto_managed', true).order('updated_at', { ascending: false }).limit(1).single();
 
           return NextResponse.json({
             exists: (activeCount || 0) > 0, active: activeCount || 0, stale: trashedCount || 0,
@@ -358,36 +354,34 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
-      // GRAPH — v12.0: Supabase-native
+      // GRAPH — v13.0: Workspace-aware, RLS-scoped
       // ════════════════════════════════════════════════════════════
 
       case 'graph': {
         const includeInstances = body.includeInstances === true;
 
         // ObjectTypes
-        const { data: otRows } = await supabaseAdmin
+        const { data: otRows } = await supabaseRLS
           .from('object_types')
           .select('id, name, plural_name, description, source_service, object_count, icon, color, status, primary_key_column, title_column')
-          .eq('user_id', userId)
           .neq('status', 'archived');
 
         const objectTypes = otRows || [];
 
-        // Properties
-        const { data: propRows } = await supabaseAdmin
+        // Properties (cascade via object_types RLS)
+        const { data: propRows } = await supabaseRLS
           .from('object_type_properties')
           .select('id, object_type_id, column_name, display_name, data_type, role, enabled')
           .in('object_type_id', objectTypes.map(ot => ot.id));
 
         // LinkTypes
-        const { data: ltRows } = await supabaseAdmin
+        const { data: ltRows } = await supabaseRLS
           .from('link_types')
           .select('id, name, display_name, source_type_id, target_type_id, cardinality, foreign_key_column')
-          .eq('user_id', userId)
           .eq('status', 'active');
 
         // DataSources
-        const { data: dsRows } = await supabaseAdmin
+        const { data: dsRows } = await supabaseRLS
           .from('object_type_datasets')
           .select('id, object_type_id, dataset_name, source_service')
           .in('object_type_id', objectTypes.map(ot => ot.id));
@@ -459,11 +453,10 @@ export async function POST(req: NextRequest) {
         // Instance nodes + edges
         if (includeInstances) {
           for (const ot of objectTypes) {
-            const { data: objRows } = await supabaseAdmin
+            const { data: objRows } = await supabaseRLS
               .from('objects_resolved')
               .select('id, name, object_type_id, primary_key, confidence, properties')
               .eq('object_type_id', ot.id)
-              .eq('user_id', userId)
               .eq('status', 'active')
               .limit(50);
 
@@ -486,10 +479,9 @@ export async function POST(req: NextRequest) {
           }
 
           // LINKED_TO edges
-          const { data: linkRows } = await supabaseAdmin
+          const { data: linkRows } = await supabaseRLS
             .from('object_links')
             .select('source_object_id, target_object_id, link_type_id, confidence')
-            .eq('user_id', userId)
             .limit(1000);
 
           for (const link of (linkRows || [])) {
@@ -518,7 +510,7 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
-      // TWIN-GRAPH — v12.0: Native Supabase engine
+      // TWIN-GRAPH — v13.0: Workspace-aware
       // ════════════════════════════════════════════════════════════
 
       case 'twin-graph': {
@@ -536,20 +528,18 @@ export async function POST(req: NextRequest) {
           return NextResponse.json(twinGraph);
         }
 
-        // Paginated: fetch type IDs for this page
-        const { count: totalTypes } = await supabaseAdmin
+        // Paginated: fetch type IDs for this page (RLS → workspace-scoped)
+        const { count: totalTypes } = await supabaseRLS
           .from('object_types')
           .select('id', { count: 'exact', head: true })
-          .eq('user_id', userId)
           .neq('status', 'archived');
 
         const totalPages = Math.ceil((totalTypes || 0) / pageSize);
         const offset = (page - 1) * pageSize;
 
-        const { data: pageTypes } = await supabaseAdmin
+        const { data: pageTypes } = await supabaseRLS
           .from('object_types')
           .select('id')
-          .eq('user_id', userId)
           .neq('status', 'archived')
           .order('object_count', { ascending: false })
           .range(offset, offset + pageSize - 1);
@@ -570,7 +560,7 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
-      // INSTANCES — v12.0: Supabase objects_resolved
+      // INSTANCES — v13.0: Workspace-aware
       // ════════════════════════════════════════════════════════════
 
       case 'instances': {
@@ -581,18 +571,16 @@ export async function POST(req: NextRequest) {
         const ps = Math.min(Math.max(1, parseInt(instPageSize, 10) || 50), MAX_PAGE_SIZE);
         const offset = (pg - 1) * ps;
 
-        const { count: totalInstances } = await supabaseAdmin
+        const { count: totalInstances } = await supabaseRLS
           .from('objects')
           .select('id', { count: 'exact', head: true })
           .eq('object_type_id', objectTypeId)
-          .eq('user_id', userId)
           .eq('status', 'active');
 
-        let query = supabaseAdmin
+        let query = supabaseRLS
           .from('objects_resolved')
           .select('id, name, primary_key, confidence, properties')
           .eq('object_type_id', objectTypeId)
-          .eq('user_id', userId)
           .eq('status', 'active')
           .order('name', { ascending: true })
           .range(offset, offset + ps - 1);
@@ -601,11 +589,10 @@ export async function POST(req: NextRequest) {
 
         // Fallback to raw objects if view fails
         if (error || !instances) {
-          const fallback = await supabaseAdmin
+          const fallback = await supabaseRLS
             .from('objects')
             .select('id, name, primary_key, confidence, properties, property_overrides')
             .eq('object_type_id', objectTypeId)
-            .eq('user_id', userId)
             .eq('status', 'active')
             .order('name', { ascending: true })
             .range(offset, offset + ps - 1);
@@ -632,14 +619,13 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
-      // METRICS — v12.0: Supabase-native
+      // METRICS — v13.0: Workspace-aware
       // ════════════════════════════════════════════════════════════
 
       case 'metrics': {
-        const { data: types } = await supabaseAdmin
+        const { data: types } = await supabaseRLS
           .from('object_types')
           .select('id, name, object_count')
-          .eq('user_id', userId)
           .neq('status', 'archived')
           .order('object_count', { ascending: false, nullsFirst: false });
 
@@ -674,7 +660,7 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
-      // CASCADE — v12.0: In-memory BFS over link_types
+      // CASCADE — v13.0: In-memory BFS over link_types (RLS-scoped)
       // ════════════════════════════════════════════════════════════
 
       case 'cascade': {
@@ -683,11 +669,10 @@ export async function POST(req: NextRequest) {
 
         const hops = Math.min(maxHops || 5, 10);
 
-        // Load all link types for user
-        const { data: ltRows } = await supabaseAdmin
+        // Load all link types for workspace
+        const { data: ltRows } = await supabaseRLS
           .from('link_types')
           .select('source_type_id, target_type_id, name, display_name')
-          .eq('user_id', userId)
           .eq('status', 'active');
 
         // Build adjacency list
@@ -707,10 +692,9 @@ export async function POST(req: NextRequest) {
         visited.add(sourceTypeId);
 
         // Load type names
-        const { data: allTypes } = await supabaseAdmin
+        const { data: allTypes } = await supabaseRLS
           .from('object_types')
           .select('id, name')
-          .eq('user_id', userId)
           .neq('status', 'archived');
         const nameMap = new Map((allTypes || []).map(t => [t.id, t.name]));
 
@@ -733,17 +717,16 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
-      // PATH — v12.0: In-memory BFS over link_types
+      // PATH — v13.0: In-memory BFS over link_types (RLS-scoped)
       // ════════════════════════════════════════════════════════════
 
       case 'path': {
         const { fromId, toId } = body;
         if (!fromId || !toId) return NextResponse.json({ error: 'fromId and toId are required' }, { status: 400 });
 
-        const { data: ltRows } = await supabaseAdmin
+        const { data: ltRows } = await supabaseRLS
           .from('link_types')
           .select('source_type_id, target_type_id')
-          .eq('user_id', userId)
           .eq('status', 'active');
 
         // Build bidirectional adjacency
@@ -787,7 +770,7 @@ export async function POST(req: NextRequest) {
 
         // Load names
         if (path.length > 0) {
-          const { data: types } = await supabaseAdmin
+          const { data: types } = await supabaseRLS
             .from('object_types')
             .select('id, name')
             .in('id', path);
@@ -805,23 +788,22 @@ export async function POST(req: NextRequest) {
       }
 
       // ════════════════════════════════════════════════════════════
-      // CONNECTIONS — v12.0: Supabase-native (link_types only)
+      // CONNECTIONS — v13.0: Workspace-aware (link_types only)
       // Inferred connections (INFERRED_FK, SHARED_KEY, etc.) are
       // computed by the DT pipeline and will be stored in Supabase
       // in a future phase. For now, return structural connections.
       // ════════════════════════════════════════════════════════════
 
       case 'connections': {
-        const { data: ltRows } = await supabaseAdmin
+        const { data: ltRows } = await supabaseRLS
           .from('link_types')
           .select('id, name, display_name, source_type_id, target_type_id, cardinality, foreign_key_column')
-          .eq('user_id', userId)
           .eq('status', 'active');
 
         // Load type names
         const typeIds = new Set<string>();
         for (const lt of (ltRows || [])) { typeIds.add(lt.source_type_id); typeIds.add(lt.target_type_id); }
-        const { data: types } = await supabaseAdmin
+        const { data: types } = await supabaseRLS
           .from('object_types')
           .select('id, name')
           .in('id', [...typeIds]);
@@ -860,6 +842,11 @@ export async function POST(req: NextRequest) {
 
       // ════════════════════════════════════════════════════════════
       // SQL-QUERY — v13.0: Native SQL execution against Twin tables
+      //
+      // Runs raw SQL through a read-only pool with service-role-level
+      // access. Tenant scoping is enforced at the prompt level: the
+      // caller's userId is auto-bound as $userId and must appear in
+      // the generated WHERE clauses (enforced by text2sql templates).
       // ════════════════════════════════════════════════════════════
 
       case 'sql-query': {
@@ -1001,18 +988,18 @@ export async function POST(req: NextRequest) {
             }
 
             if (nodes.size > 0 && edges.length > 0) {
-              // Enrich nodes with ObjectType colors + names
+              // Enrich nodes with ObjectType colors + names (RLS-scoped)
               const nodeIds = [...nodes.keys()];
               if (nodeIds.length > 0) {
                 try {
-                  const { data: objRows } = await supabaseAdmin
+                  const { data: objRows } = await supabaseRLS
                     .from('objects')
                     .select('id, object_type_id')
                     .in('id', nodeIds);
                   if (objRows) {
                     const otIds = [...new Set(objRows.map(o => o.object_type_id).filter(Boolean))];
                     const { data: otRows } = otIds.length > 0
-                      ? await supabaseAdmin.from('object_types').select('id, color, name').in('id', otIds)
+                      ? await supabaseRLS.from('object_types').select('id, color, name').in('id', otIds)
                       : { data: [] };
                     const otMap = new Map((otRows || []).map(ot => [ot.id, ot]));
                     for (const obj of objRows) {
@@ -1059,18 +1046,16 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: 'question is required' }, { status: 400 });
         }
 
-        // Fetch schema context
-        const { data: otData } = await supabaseAdmin
+        // Fetch schema context (RLS-scoped)
+        const { data: otData } = await supabaseRLS
           .from('object_types')
           .select('name, object_count')
-          .eq('user_id', userId)
           .neq('status', 'archived');
-        const { data: ltData } = await supabaseAdmin
+        const { data: ltData } = await supabaseRLS
           .from('link_types')
           .select('name, display_name, source_type_id, target_type_id, cardinality')
-          .eq('user_id', userId)
           .eq('status', 'active');
-        const { data: propData } = await supabaseAdmin
+        const { data: propData } = await supabaseRLS
           .from('object_type_properties')
           .select('display_name, column_name, data_type, object_types!inner(name)')
           .in('object_type_id', (otData || []).map((t: any) => t.id) || []);
@@ -1201,23 +1186,22 @@ Fix the SQL query.` }],
       }
 
       // ════════════════════════════════════════════════════════════
-      // SCHEMA-META — v12.0: Supabase table metadata
+      // SCHEMA-META — v13.0: Workspace-aware table metadata
       // ════════════════════════════════════════════════════════════
 
       case 'schema-meta': {
         // Return schema info: legacy fields + SQL table DDL for autocompletion
         const labels = ['User', 'ObjectType', 'Object', 'Property', 'LinkPattern', 'DataSource'];
 
-        // Fetch user's OT IDs
-        const { data: userOts } = await supabaseAdmin
+        // Fetch workspace's OT IDs (RLS-scoped)
+        const { data: userOts } = await supabaseRLS
           .from('object_types')
           .select('id, name')
-          .eq('user_id', userId)
           .neq('status', 'archived');
         const otIds = (userOts || []).map(t => t.id);
 
-        // Property keys from object_type_properties
-        const { data: props } = await supabaseAdmin
+        // Property keys from object_type_properties (RLS cascade via object_types)
+        const { data: props } = await supabaseRLS
           .from('object_type_properties')
           .select('column_name, display_name, data_type, object_type_id')
           .in('object_type_id', otIds.length > 0 ? otIds : ['__none__']);
@@ -1295,20 +1279,21 @@ Fix the SQL query.` }],
       }
 
       // ════════════════════════════════════════════════════════════
-      // JOIN-SCHEMA — v12.0: Supabase-native
+      // JOIN-SCHEMA — v13.0: Workspace-aware
       // ════════════════════════════════════════════════════════════
 
       case 'join-schema': {
-        // Step 1: All ObjectTypes
-        const { data: types } = await supabaseAdmin
+        // Step 1: All ObjectTypes (RLS-scoped)
+        const { data: types } = await supabaseRLS
           .from('object_types')
           .select('id, name, object_count')
-          .eq('user_id', userId)
           .neq('status', 'archived')
           .order('name');
 
-        // Step 2: Cross-type link counts from object_links
-        // Join object_links with objects to get type IDs
+        // Step 2: Cross-type link counts from object_links.
+        // The RPC is SECURITY DEFINER — it takes the caller's userId as a
+        // parameter and enforces scoping inside the function body, so we
+        // invoke it via supabaseAdmin (no RLS indirection needed).
         let linkStats: any[] | null = null;
         try {
           const { data } = await supabaseAdmin.rpc('twin_cross_type_links', { p_user_id: userId });
@@ -1341,11 +1326,10 @@ Fix the SQL query.` }],
             });
           }
         } else {
-          // Fallback: use link_types as structural connections
-          const { data: ltRows } = await supabaseAdmin
+          // Fallback: use link_types as structural connections (RLS-scoped)
+          const { data: ltRows } = await supabaseRLS
             .from('link_types')
             .select('source_type_id, target_type_id, display_name')
-            .eq('user_id', userId)
             .eq('status', 'active');
 
           for (const lt of (ltRows || [])) {
@@ -1366,7 +1350,7 @@ Fix the SQL query.` }],
       }
 
       // ════════════════════════════════════════════════════════════
-      // UPDATE-PROPERTIES — v12.0: Supabase only (no Neo4j sync)
+      // UPDATE-PROPERTIES — v13.0: Workspace-aware mutation
       // ════════════════════════════════════════════════════════════
 
       case 'update-properties': {
@@ -1389,10 +1373,10 @@ Fix the SQL query.` }],
 
           for (const objId of objectIds) {
             try {
-              // 1. Read current object
-              const { data: obj, error: readErr } = await supabaseAdmin
+              // 1. Read current object (RLS → only visible if in caller's workspace)
+              const { data: obj, error: readErr } = await supabaseRLS
                 .from('objects').select('id, object_type_id, properties, name')
-                .eq('id', objId).eq('user_id', userId).single();
+                .eq('id', objId).single();
               if (readErr || !obj) {
                 results.push({ id: objId, ok: false, error: 'Not found' });
                 continue;
@@ -1413,9 +1397,9 @@ Fix the SQL query.` }],
                 updates.primary_key = generatePrimaryKey(nameUpdate);
               }
 
-              // 3. Write to Supabase
-              const { error: writeErr } = await supabaseAdmin
-                .from('objects').update(updates).eq('id', objId).eq('user_id', userId);
+              // 3. Write to Supabase (RLS enforces tenant-scoped UPDATE)
+              const { error: writeErr } = await supabaseRLS
+                .from('objects').update(updates).eq('id', objId);
               if (writeErr) {
                 results.push({ id: objId, ok: false, error: writeErr.message });
                 continue;

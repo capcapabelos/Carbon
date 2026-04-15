@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getShopifyCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
+import { requirePermission } from '@/lib/graphs/auth';
 const API_VERSION = '2024-07';
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = req.headers.get('X-User-Id');
-    if (!userId) return NextResponse.json({ success: false, error: 'User ID required' }, { status: 401 });
-
-    const { orderId } = await req.json();
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+const { orderId } = await req.json();
     if (!orderId) return NextResponse.json({ success: false, error: 'orderId required' }, { status: 400 });
 
     const credentials = await getShopifyCredentials(userId, 'accessToken');

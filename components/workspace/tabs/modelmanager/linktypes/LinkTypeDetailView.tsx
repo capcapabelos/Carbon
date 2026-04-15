@@ -147,7 +147,7 @@ function OtSelector({ value, options, onChange, color, disabledFn, userId }: {
     setDetailLoading(true);
     (async () => {
       try {
-        const res = await fetch(`/api/model?objectTypeId=${otId}&userId=${userId}`);
+        const res = await fetch(`/api/model?objectTypeId=${otId}`);
         if (!res.ok || fetchIdRef.current !== otId) return;
         const data = await res.json();
         if (fetchIdRef.current !== otId) return;
@@ -399,7 +399,7 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
     if (!reverseOf) return;
     (async () => {
       try {
-        const res = await fetch(`/api/model?scope=link_type_by_id&linkTypeId=${reverseOf}&userId=${userId}`);
+        const res = await fetch(`/api/model?scope=link_type_by_id&linkTypeId=${reverseOf}`);
         if (!res.ok) return;
         const data = await res.json();
         const fwdBackingId = data.linkType?.metadata?.backing_object_type_id;
@@ -420,7 +420,7 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch(`/api/model?userId=${userId}`);
+        const res = await fetch(`/api/model`);
         if (!res.ok) return;
         const data = await res.json();
         setAllTypes((data.objectTypes || []).map((ot: any) => ({
@@ -438,7 +438,7 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
     if (!sourceTypeId) return;
     (async () => {
       try {
-        const res = await fetch(`/api/model?objectTypeId=${sourceTypeId}&userId=${userId}`);
+        const res = await fetch(`/api/model?objectTypeId=${sourceTypeId}`);
         if (!res.ok) return;
         const data = await res.json();
         setSourceProps((data.properties || []).map((p: any) => ({
@@ -454,7 +454,7 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
     if (!targetTypeId) return;
     (async () => {
       try {
-        const res = await fetch(`/api/model?objectTypeId=${targetTypeId}&userId=${userId}`);
+        const res = await fetch(`/api/model?objectTypeId=${targetTypeId}`);
         if (!res.ok) return;
         const data = await res.json();
         setTargetProps((data.properties || []).map((p: any) => ({
@@ -480,7 +480,7 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
       // Fetch from API if not in allTypes yet
       (async () => {
         try {
-          const otRes = await fetch(`/api/model?objectTypeId=${backingTypeId}&userId=${userId}`);
+          const otRes = await fetch(`/api/model?objectTypeId=${backingTypeId}`);
           if (otRes.ok) {
             const otData = await otRes.json();
             const ot = otData.objectType;
@@ -492,7 +492,7 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
     // Load all link types (for FK refs display and validation)
     (async () => {
       try {
-        const ltRes = await fetch(`/api/model?scope=all_link_types&userId=${userId}`);
+        const ltRes = await fetch(`/api/model?scope=all_link_types`);
         if (ltRes.ok) {
           const ltData = await ltRes.json();
           const lts = ltData.linkTypes || [];

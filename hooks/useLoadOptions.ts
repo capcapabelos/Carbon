@@ -53,8 +53,7 @@ export function useLoadOptions({
       const res = await fetch('/api/integrations/load-options', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'X-User-Id': userId,
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({
           nodeType,

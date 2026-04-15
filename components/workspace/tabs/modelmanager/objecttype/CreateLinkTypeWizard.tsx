@@ -386,7 +386,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch(`/api/model?userId=${userId}`);
+        const res = await fetch(`/api/model`);
         if (!res.ok) return;
         const data = await res.json();
         setAllTypes((data.objectTypes || []).map((ot: any) => ({
@@ -408,7 +408,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch(`/api/model?objectTypeId=${sourceObjectType.id}&userId=${userId}`);
+        const res = await fetch(`/api/model?objectTypeId=${sourceObjectType.id}`);
         if (!res.ok) return;
         const data = await res.json();
         setSourceProps((data.properties || []).map((p: any) => ({
@@ -425,7 +425,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch(`/api/model?scope=all_link_types&userId=${userId}`);
+        const res = await fetch(`/api/model?scope=all_link_types`);
         if (!res.ok) return;
         const data = await res.json();
         const names = new Set<string>();
@@ -456,8 +456,8 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
     (async () => {
       try {
         const [ltRes, propsRes] = await Promise.all([
-          fetch(`/api/model?scope=all_link_types&userId=${userId}`),
-          fetch(`/api/model?objectTypeId=${targetTypeId}&userId=${userId}`),
+          fetch(`/api/model?scope=all_link_types`),
+          fetch(`/api/model?objectTypeId=${targetTypeId}`),
         ]);
         const names = new Set<string>();
         if (ltRes.ok) {
@@ -490,7 +490,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
     if (relType !== 'backing_object') return;
     (async () => {
       try {
-        const res = await fetch(`/api/model?scope=all_link_types&userId=${userId}`);
+        const res = await fetch(`/api/model?scope=all_link_types`);
         if (!res.ok) return;
         const data = await res.json();
         const lts = data.linkTypes || [];
@@ -523,7 +523,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
     if (!targetTypeId) { setTargetProps([]); return; }
     (async () => {
       try {
-        const res = await fetch(`/api/model?objectTypeId=${targetTypeId}&userId=${userId}`);
+        const res = await fetch(`/api/model?objectTypeId=${targetTypeId}`);
         if (!res.ok) return;
         const data = await res.json();
         setTargetProps((data.properties || []).map((p: any) => ({
@@ -545,7 +545,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
     (async () => {
       try {
         const res = await fetch(
-          `/api/model?scope=analyze_fk&userId=${userId}&objectTypeId=${sourceObjectType.id}&fkColumn=${encodeURIComponent(fkColumn)}`
+          `/api/model?scope=analyze_fk&objectTypeId=${sourceObjectType.id}&fkColumn=${encodeURIComponent(fkColumn)}`
         );
         if (!res.ok) return;
         const data = await res.json();
@@ -570,7 +570,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
       setLoadingJoinCols(true);
       try {
         const dsId = joinDataset.sourceId || joinDataset.id;
-        const res = await fetch(`/api/model/schema?datasetId=${dsId}&userId=${userId}`);
+        const res = await fetch(`/api/model/schema?datasetId=${dsId}`);
         if (!res.ok) return;
         const data = await res.json();
         setJoinColumns((data.columns || []).map((c: any) => ({

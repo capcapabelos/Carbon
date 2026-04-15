@@ -310,6 +310,17 @@ function buildIndexDdl(idx: DesiredIndex): string | null {
     console.warn(`[schema-compiler] Skipping index ${idx.name}: unsafe column name "${idx.column}"`);
     return null;
   }
+
+  // Property indexes use GIN trigram for efficient ILIKE '%val%' searches.
+  // ID and FK indexes use B-tree for exact match (= ANY(...)).
+  if (idx.purpose === 'property') {
+    return (
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${quoteIdent(idx.name)} ` +
+      `ON dataset_rows USING gin ((data->>'${escSql(idx.column)}') gin_trgm_ops) ` +
+      `WHERE dataset_id = '${idx.datasetId}'`
+    );
+  }
+
   return (
     `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${quoteIdent(idx.name)} ` +
     `ON dataset_rows ((data->>'${escSql(idx.column)}')) ` +

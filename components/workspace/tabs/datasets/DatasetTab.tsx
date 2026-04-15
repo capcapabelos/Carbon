@@ -863,7 +863,7 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
     if (!userId) return;
     setLoadingList(true);
     try {
-      const res = await fetch(`/api/datasets?userId=${encodeURIComponent(userId)}&limit=500`);
+      const res = await fetch(`/api/datasets)}&limit=500`);
       if (res.ok) {
         const json = await res.json();
         const list: DatasetRecord[] = json.datasets || [];
@@ -1033,7 +1033,7 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
             // If cloning, copy rows from source to new dataset
             if (cloneSource) {
               try {
-                const srcRows = await fetch(`/api/datasets?userId=${encodeURIComponent(userId)}&datasetId=${cloneSource.id}&rows=true&pageSize=50000`);
+                const srcRows = await fetch(`/api/datasets)}&datasetId=${cloneSource.id}&rows=true&pageSize=50000`);
                 if (srcRows.ok) {
                   const { rows: srcData } = await srcRows.json();
                   if (srcData && srcData.length > 0) {

@@ -30,12 +30,19 @@ function getWebhookBaseUrl(): string {
 export async function activateWebhookTrigger(
   workflowId: string,
   userId: string,
+  workspaceId: string,
   triggerNode: any,
 ): Promise<{
   success: boolean;
   triggerMeta?: ActivatedTriggerMeta;
   error?: string;
 }> {
+  // workspaceId is accepted for symmetry with other trigger activators and
+  // future workspace-aware credential / webhook routing. Currently the
+  // webhook receiver dispatches by `path` and per-workflow lookup, so no
+  // direct use here yet.
+  void workspaceId;
+
   const nodeName = triggerNode.data?.nodeName || '';
   const adapter = getTriggerAdapter(nodeName);
 
@@ -96,8 +103,10 @@ export async function activateWebhookTrigger(
 
 export async function deactivateWebhookTrigger(
   userId: string,
+  workspaceId: string,
   triggerMeta: ActivatedTriggerMeta,
 ): Promise<{ success: boolean; error?: string }> {
+  void workspaceId; // reserved for future workspace-aware credential routing
   const adapter = getTriggerAdapter(triggerMeta.adapterName);
 
   if (!adapter || !adapter.unregisterWebhook) {

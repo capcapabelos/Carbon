@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
+import { requirePermission } from '@/lib/graphs/auth';
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -19,7 +20,7 @@ async function getUserDiscordCredentials(userId: string) {
   const { data, error } = await supabase
     .from('user_credentials')
     .select('encrypted_data')
-    .eq('user_id', userId)
+    .eq('created_by', userId)
     .eq('service_type', 'discord')
     .eq('credential_type', 'bot_token')
     .single();
@@ -37,16 +38,10 @@ async function getUserDiscordCredentials(userId: string) {
 
 export async function GET(req: NextRequest) {
   try {
-    const userId = req.headers.get('X-User-Id');
-    
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'User ID required' },
-        { status: 401 }
-      );
-    }
-
-    const { searchParams } = new URL(req.url);
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+const { searchParams } = new URL(req.url);
     const channelId = searchParams.get('channelId');
     const limit = searchParams.get('limit') || '50';
     const messageId = searchParams.get('messageId'); // Para obtener un mensaje específico
@@ -124,16 +119,10 @@ export async function GET(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const userId = req.headers.get('X-User-Id');
-    
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'User ID required' },
-        { status: 401 }
-      );
-    }
-
-    const { searchParams } = new URL(req.url);
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+const { searchParams } = new URL(req.url);
     const channelId = searchParams.get('channelId');
     const messageId = searchParams.get('messageId');
 

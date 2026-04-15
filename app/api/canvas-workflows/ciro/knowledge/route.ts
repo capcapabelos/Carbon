@@ -1,11 +1,14 @@
 // app/api/canvas-workflows/ciro/knowledge/route.ts
 // Ciro Knowledge Chat — SSE streaming with Claude Sonnet
 // Tools: render_chart, render_map for rich data visualizations
+//
+// v2.0 — workspace paradigm. project_files is RLS-migrated, so all snippet
+// reads go through supabaseRLS and respect workspace boundaries.
 
 import { NextRequest } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
-import { supabaseAdmin } from '@/lib/db/client';
-import { auth } from '@clerk/nextjs/server';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -80,15 +83,15 @@ const TOOLS: Anthropic.Tool[] = [
 ];
 
 // ============================================================================
-// CONTEXT BUILDER — reads snippet + Neo4j data
+// CONTEXT BUILDER — reads snippet + Neo4j data (RLS-scoped)
 // ============================================================================
 
-async function buildContext(snippetId: string, projectId: string, userId: string): Promise<string> {
+async function buildContext(snippetId: string, projectId: string): Promise<string> {
   const parts: string[] = [];
 
-  // Fetch snippet from Supabase
+  // Fetch snippet from Supabase (project_files is RLS-aware)
   try {
-    const { data: snippet } = await supabaseAdmin
+    const { data: snippet } = await supabaseRLS
       .from('project_files')
       .select('name, metadata, type')
       .eq('id', snippetId)
@@ -125,7 +128,7 @@ async function buildContext(snippetId: string, projectId: string, userId: string
 
   // Fetch sibling snippets for broader context
   try {
-    const { data: siblings } = await supabaseAdmin
+    const { data: siblings } = await supabaseRLS
       .from('project_files')
       .select('name, metadata')
       .eq('project_id', projectId)
@@ -182,10 +185,9 @@ function sseEvent(type: string, payload: Record<string, any>): string {
 // ============================================================================
 
 export async function POST(request: NextRequest) {
-  const { userId } = await auth();
-  if (!userId) {
-    return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 });
-  }
+  // Knowledge chat reads tenant data + spends inference budget → 'write'.
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
 
   let body: any;
   try { body = await request.json(); } catch {
@@ -198,8 +200,8 @@ export async function POST(request: NextRequest) {
     return new Response(JSON.stringify({ error: 'question, snippetId, and projectId are required' }), { status: 400 });
   }
 
-  // Build context from the snippet + sibling knowledge
-  const context = await buildContext(snippetId, projectId, userId);
+  // Build context from the snippet + sibling knowledge (RLS-filtered)
+  const context = await buildContext(snippetId, projectId);
   const systemPrompt = buildSystemPrompt(context);
 
   // Build messages array
@@ -219,7 +221,7 @@ export async function POST(request: NextRequest) {
         let outputTokens = 0;
 
         // Initial call
-        let response = await anthropic.messages.create({
+        const response = await anthropic.messages.create({
           model: 'claude-sonnet-4-20250514',
           max_tokens: 4096,
           system: systemPrompt,
@@ -229,7 +231,7 @@ export async function POST(request: NextRequest) {
         });
 
         let fullText = '';
-        let toolUseBlocks: any[] = [];
+        const toolUseBlocks: any[] = [];
 
         for await (const event of response) {
           if (event.type === 'content_block_delta') {

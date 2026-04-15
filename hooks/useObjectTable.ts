@@ -276,7 +276,7 @@ export function useObjectTable({
 
       const res = await fetch('/api/data-map/explorer', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+        headers: { 'Content-Type': 'application/json'},
         body: JSON.stringify(body),
         signal: controller.signal,
       });
@@ -394,14 +394,14 @@ export function useObjectTable({
         // Update property
         await fetch(`/api/data-map/objects/${rowId}/properties`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+          headers: { 'Content-Type': 'application/json'},
           body: JSON.stringify({ key: col.propertyKey, value }),
         });
       } else if (columnId === 'name' || columnId === 'description') {
         // Update object field
         await fetch(`/api/data-map/objects/${rowId}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+          headers: { 'Content-Type': 'application/json'},
           body: JSON.stringify({ [columnId]: value }),
         });
       } else {
@@ -429,7 +429,7 @@ export function useObjectTable({
       await Promise.all(ids.map(id =>
         fetch(`/api/data-map/objects/${id}`, {
           method: 'DELETE',
-          headers: { 'X-User-Id': userId },
+          
         })
       ));
       setRows(prev => prev.filter(r => !ids.includes(r.id)));
@@ -443,7 +443,7 @@ export function useObjectTable({
       await Promise.all(ids.map(id =>
         fetch(`/api/data-map/objects/${id}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+          headers: { 'Content-Type': 'application/json'},
           body: JSON.stringify({ add_tag: tag }),
         })
       ));
@@ -457,7 +457,7 @@ export function useObjectTable({
       await Promise.all(ids.map(id =>
         fetch(`/api/data-map/objects/${id}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+          headers: { 'Content-Type': 'application/json'},
           body: JSON.stringify({ type_id: newTypeId }),
         })
       ));

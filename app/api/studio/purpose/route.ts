@@ -1,4 +1,4 @@
-// app/api/studio/purpose/route.ts — v2.0
+// app/api/studio/purpose/route.ts — v2.1 (workspace migration)
 /**
  * Studio Purpose Engine — Capa 2
  *
@@ -7,23 +7,30 @@
  *   → Calls LLM with the compact digest (~2-4KB)
  *   → Returns structured purpose suggestions as JSON
  *
- * GET /api/studio/purpose?userId=X&trainingRunId=Y
+ * GET /api/studio/purpose?trainingRunId=Y
  *   → Returns purposes for a training run from training_purposes table
  *
  * PUT /api/studio/purpose
- *   Body: { userId, purposeId, updates: { title?, system_prompt?, input_template?, output_format?, task_type? } }
+ *   Body: { purposeId, updates: { title?, system_prompt?, input_template?, output_format?, task_type? } }
  *   → Update a single purpose (for human editing)
  *   → Persists to training_purposes table
  *   → Syncs changes back to project_files metadata
  *
- * POST /api/studio/purpose/persist
- *   Body: { userId, trainingRunId, purposes: [...] }
+ * POST /api/studio/purpose (action=persist)
+ *   Body: { action: 'persist', trainingRunId, purposes: [...] }
  *   → Bulk insert purposes into training_purposes table
  *   → Called once when training run is created
+ *
+ * v2.1: Clerk Organizations + RLS
+ *   - Auth via requirePermission('view'|'write'); no more `?userId=` / body.userId.
+ *   - training_purposes + project_files accessed via supabaseRLS — tenancy
+ *     enforced by Postgres RLS. Column `user_id` on training_purposes was
+ *     renamed to `created_by`; INSERTs also set `workspace_id`.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ============================================================================
 // TYPES
@@ -55,32 +62,33 @@ interface PurposeResponse {
 // ============================================================================
 
 export async function GET(request: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
+
   const sp = request.nextUrl.searchParams;
-  const userId = sp.get('userId');
   const trainingRunId = sp.get('trainingRunId');
 
-  if (!userId || !trainingRunId) {
-    return NextResponse.json({ error: 'userId and trainingRunId required' }, { status: 400 });
+  if (!trainingRunId) {
+    return NextResponse.json({ error: 'trainingRunId required' }, { status: 400 });
   }
 
-  // Try training_purposes table first
-  const { data: tablePurposes, error } = await supabaseAdmin
+  // Try training_purposes table first — RLS scopes to the active workspace.
+  const { data: tablePurposes, error } = await supabaseRLS
     .from('training_purposes')
     .select('*')
     .eq('training_run_id', trainingRunId)
-    .eq('user_id', userId)
     .order('sort_order', { ascending: true });
 
   if (!error && tablePurposes && tablePurposes.length > 0) {
     return NextResponse.json({ purposes: tablePurposes, source: 'table' });
   }
 
-  // Fallback: read from project_files metadata
-  const { data: run } = await supabaseAdmin
+  // Fallback: read from project_files metadata (RLS enforces visibility).
+  const { data: run } = await supabaseRLS
     .from('project_files')
     .select('metadata')
     .eq('id', trainingRunId)
-    .eq('user_id', userId)
     .single();
 
   const metaPurposes = run?.metadata?.purposes || [];
@@ -89,7 +97,7 @@ export async function GET(request: NextRequest) {
     purposes: metaPurposes.map((p: any, i: number) => ({
       id: p.id || `purpose_${i}`,
       training_run_id: trainingRunId,
-      user_id: userId,
+      created_by: userId,
       title: p.title || '',
       description: p.description || '',
       task_type: p.taskType || p.task_type || 'generation',
@@ -113,15 +121,18 @@ export async function GET(request: NextRequest) {
 // ============================================================================
 
 export async function PUT(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+
   let body: any;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { userId, purposeId, trainingRunId, updates } = body;
+  const { purposeId, trainingRunId, updates } = body;
 
-  if (!userId || !purposeId || !updates) {
-    return NextResponse.json({ error: 'userId, purposeId, and updates required' }, { status: 400 });
+  if (!purposeId || !updates) {
+    return NextResponse.json({ error: 'purposeId and updates required' }, { status: 400 });
   }
 
   // Allowed fields for update
@@ -141,21 +152,19 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: 'No valid fields to update' }, { status: 400 });
   }
 
-  // Check if the purpose exists in training_purposes table
-  const { data: existing } = await supabaseAdmin
+  // Check if the purpose exists in training_purposes table (RLS-scoped).
+  const { data: existing } = await supabaseRLS
     .from('training_purposes')
     .select('id')
     .eq('id', purposeId)
-    .eq('user_id', userId)
     .single();
 
   if (existing) {
     // Update in training_purposes table
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('training_purposes')
       .update(safe)
       .eq('id', purposeId)
-      .eq('user_id', userId)
       .select()
       .single();
 
@@ -165,7 +174,7 @@ export async function PUT(request: NextRequest) {
 
     // Sync back to project_files metadata
     if (trainingRunId) {
-      await syncPurposeToMetadata(userId, trainingRunId, data);
+      await syncPurposeToMetadata(trainingRunId, data);
     }
 
     return NextResponse.json({ purpose: data });
@@ -176,11 +185,10 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: 'trainingRunId required when purpose not in table' }, { status: 400 });
   }
 
-  const { data: run } = await supabaseAdmin
+  const { data: run } = await supabaseRLS
     .from('project_files')
     .select('metadata')
     .eq('id', trainingRunId)
-    .eq('user_id', userId)
     .single();
 
   if (!run) {
@@ -207,11 +215,10 @@ export async function PUT(request: NextRequest) {
   purposes[idx] = { ...purposes[idx], ...camelUpdates };
   meta.purposes = purposes;
 
-  const { error: updateErr } = await supabaseAdmin
+  const { error: updateErr } = await supabaseRLS
     .from('project_files')
     .update({ metadata: meta })
-    .eq('id', trainingRunId)
-    .eq('user_id', userId);
+    .eq('id', trainingRunId);
 
   if (updateErr) {
     return NextResponse.json({ error: updateErr.message }, { status: 500 });
@@ -221,13 +228,12 @@ export async function PUT(request: NextRequest) {
 }
 
 // ── Helper: sync a purpose record back to project_files metadata ──
-async function syncPurposeToMetadata(userId: string, trainingRunId: string, purpose: any) {
+async function syncPurposeToMetadata(trainingRunId: string, purpose: any) {
   try {
-    const { data: run } = await supabaseAdmin
+    const { data: run } = await supabaseRLS
       .from('project_files')
       .select('metadata')
       .eq('id', trainingRunId)
-      .eq('user_id', userId)
       .single();
 
     if (!run) return;
@@ -254,11 +260,10 @@ async function syncPurposeToMetadata(userId: string, trainingRunId: string, purp
 
     meta.purposes = purposes;
 
-    await supabaseAdmin
+    await supabaseRLS
       .from('project_files')
       .update({ metadata: meta })
-      .eq('id', trainingRunId)
-      .eq('user_id', userId);
+      .eq('id', trainingRunId);
   } catch (err) {
     console.error('[Purpose] Sync to metadata failed:', err);
   }
@@ -269,6 +274,10 @@ async function syncPurposeToMetadata(userId: string, trainingRunId: string, purp
 // ============================================================================
 
 export async function POST(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   let body: any;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
@@ -276,24 +285,24 @@ export async function POST(request: NextRequest) {
 
   // ── Persist mode: save purposes to training_purposes table ──
   if (body.action === 'persist') {
-    const { userId, trainingRunId, purposes } = body;
+    const { trainingRunId, purposes } = body;
 
-    if (!userId || !trainingRunId || !purposes || !Array.isArray(purposes)) {
-      return NextResponse.json({ error: 'userId, trainingRunId, purposes[] required' }, { status: 400 });
+    if (!trainingRunId || !purposes || !Array.isArray(purposes)) {
+      return NextResponse.json({ error: 'trainingRunId, purposes[] required' }, { status: 400 });
     }
 
-    // Delete existing purposes for this run (replace all)
-    await supabaseAdmin
+    // Delete existing purposes for this run (replace all). RLS scopes this.
+    await supabaseRLS
       .from('training_purposes')
       .delete()
-      .eq('training_run_id', trainingRunId)
-      .eq('user_id', userId);
+      .eq('training_run_id', trainingRunId);
 
-    // Insert new purposes
+    // Insert new purposes — column renamed user_id → created_by, add workspace_id.
     const rows = purposes.map((p: any, i: number) => ({
       id: p.id || undefined, // Let DB generate if not provided
       training_run_id: trainingRunId,
-      user_id: userId,
+      workspace_id: workspaceId,
+      created_by: userId,
       title: p.title || '',
       description: p.description || '',
       task_type: p.taskType || p.task_type || 'generation',
@@ -309,7 +318,7 @@ export async function POST(request: NextRequest) {
       sort_order: i,
     }));
 
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('training_purposes')
       .insert(rows)
       .select();

@@ -1,13 +1,17 @@
 /**
- * GET /api/canvas-workflows/execution-stream?userId=X&workflowId=Y
+ * GET /api/canvas-workflows/execution-stream?workflowId=Y
  *
  * Server-Sent Events stream for workflow execution updates.
- * Subscribes to the user's Redis realtime channel and forwards
+ * Subscribes to the current user's Redis realtime channel and forwards
  * workflow:* events matching the given workflowId.
+ *
+ * v2.0 — workspace paradigm: userId is derived from the Clerk session
+ * via requirePermission('view'). The old `?userId=` query param is gone.
  */
 
 import { NextRequest } from 'next/server';
 import Redis from 'ioredis';
+import { requirePermission } from '@/lib/graphs/auth';
 
 const HEARTBEAT_INTERVAL = 15_000;
 const MAX_DURATION = 30 * 60_000; // 30 minutes
@@ -16,12 +20,16 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
+  // Gate the SSE connection with workspace auth (view-level).
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
+
   const { searchParams } = new URL(request.url);
-  const userId = searchParams.get('userId');
   const workflowId = searchParams.get('workflowId');
 
-  if (!userId || !workflowId) {
-    return new Response('Missing userId or workflowId', { status: 400 });
+  if (!workflowId) {
+    return new Response('Missing workflowId', { status: 400 });
   }
 
   const redisUrl = process.env.REDIS_URL;

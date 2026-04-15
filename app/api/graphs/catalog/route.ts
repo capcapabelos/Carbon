@@ -6,10 +6,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { extractSchema } from '@/lib/graphs/schema-extractor';
 import { validateSchema } from '@/lib/graphs/schema-validator';
 import { compileSchema } from '@/lib/graphs/schema-compiler';
+import { requirePermission } from '@/lib/graphs/auth';
 import type { GraphState } from '@/lib/graphs/persistence';
 import type { CatalogStatus, CompiledCatalog } from '@/lib/graphs/catalog-types';
 
@@ -18,23 +19,24 @@ import type { CatalogStatus, CompiledCatalog } from '@/lib/graphs/catalog-types'
 // ============================================================================
 
 export async function GET(request: NextRequest) {
-  const sp = request.nextUrl.searchParams;
-  const graphId = sp.get('graphId');
-  const userId = sp.get('userId');
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
 
-  if (!graphId || !userId) {
+  const graphId = request.nextUrl.searchParams.get('graphId');
+  if (!graphId) {
     return NextResponse.json(
-      { error: 'graphId and userId are required' },
+      { error: 'bad_request', message: 'graphId is required' },
       { status: 400 },
     );
   }
 
   // Resolve the real graphs.id from file_id first
-  const graphRes = await supabaseAdmin
+  const graphRes = await supabaseRLS
     .from('graphs')
     .select('id')
     .eq('file_id', graphId)
-    .eq('user_id', userId)
+    
     .maybeSingle();
 
   if (graphRes.error) {
@@ -47,11 +49,11 @@ export async function GET(request: NextRequest) {
   const realGraphId = graphRes.data.id;
 
   // Now fetch catalog using the real graphs.id
-  const catalogRes = await supabaseAdmin
+  const catalogRes = await supabaseRLS
     .from('graph_catalogs')
     .select('*')
     .eq('graph_id', realGraphId)
-    .eq('user_id', userId)
+    
     .maybeSingle();
 
   if (catalogRes.error) {
@@ -68,7 +70,7 @@ export async function GET(request: NextRequest) {
   const row = catalogRes.data;
 
   // Fetch node labels + properties
-  const nodeLabelsRes = await supabaseAdmin
+  const nodeLabelsRes = await supabaseRLS
     .from('graph_node_labels')
     .select(`
       id, canvas_node_id, label, dataset_id, id_columns,
@@ -88,7 +90,7 @@ export async function GET(request: NextRequest) {
   const nodeLabels = nodeLabelsRes.data;
 
   // Fetch edge labels + properties
-  const edgeLabelsRes = await supabaseAdmin
+  const edgeLabelsRes = await supabaseRLS
     .from('graph_edge_labels')
     .select(`
       id, canvas_edge_id, label, dataset_id,
@@ -175,27 +177,31 @@ export async function GET(request: NextRequest) {
 // ============================================================================
 
 export async function POST(request: NextRequest) {
-  let body: { graphId?: string; userId?: string; action?: string };
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
+  let body: { graphId?: string; action?: string };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { graphId, userId, action } = body;
-  if (!graphId || !userId) {
+  const { graphId, action } = body;
+  if (!graphId) {
     return NextResponse.json(
-      { error: 'graphId and userId are required' },
+      { error: 'bad_request', message: 'graphId is required' },
       { status: 400 },
     );
   }
 
   // Ownership check + load state
-  const { data: graph, error } = await supabaseAdmin
+  const { data: graph, error } = await supabaseRLS
     .from('graphs')
-    .select('id, state, user_id')
+    .select('id, state, created_by')
     .eq('file_id', graphId)
-    .eq('user_id', userId)
+    
     .maybeSingle();
 
   if (error) {

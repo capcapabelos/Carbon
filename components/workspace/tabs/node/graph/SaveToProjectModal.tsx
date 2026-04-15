@@ -60,7 +60,7 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
         const gRes = await fetch('/api/node/graphs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, name: fileName.trim(), graph_data: graphData }),
+          body: JSON.stringify({ name: fileName.trim(), graph_data: graphData }),
         });
         if (!gRes.ok) throw new Error('Failed to create graph');
         const gData = await gRes.json();

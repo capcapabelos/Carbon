@@ -161,7 +161,7 @@ export default function PlaygroundTab({
     (async () => {
       try {
         const res = await fetch(
-          `/api/studio/playground/key-status?trainingRunId=${trainingRunId}&userId=${userId}`
+          `/api/studio/playground/key-status?trainingRunId=${trainingRunId}`
         );
         if (!res.ok) throw new Error();
         const data = await res.json();

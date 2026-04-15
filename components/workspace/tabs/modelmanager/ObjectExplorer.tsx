@@ -118,7 +118,7 @@ export default function ObjectExplorer({
     (async () => {
       setTypeObjectsLoading(true);
       try {
-        const res = await fetch(`/api/model/objects?objectTypeId=${filterTypeId}&userId=${userId}&limit=50`);
+        const res = await fetch(`/api/model/objects?objectTypeId=${filterTypeId}&limit=50`);
         if (res.ok && !cancelled) {
           const data = await res.json();
           const typeName = selectedType?.name || '';

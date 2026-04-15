@@ -10,22 +10,31 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+// Storage admin operations (createBucket / listBuckets) require the
+// service role — Storage policies are managed separately. We keep the
+// admin client for those, and use supabaseRLS for project_files writes
+// so RLS enforces tenant isolation at the DB layer.
 import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 const BUCKET = 'project-files';
 
 export async function POST(request: NextRequest) {
   try {
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+
     const formData = await request.formData();
 
-    const userId = formData.get('userId') as string;
     const projectId = formData.get('projectId') as string;
     const parentId = (formData.get('parentId') as string) || null;
     const file = formData.get('file') as File;
 
-    if (!userId || !projectId || !file) {
+    if (!projectId || !file) {
       return NextResponse.json(
-        { error: 'userId, projectId, and file are required' },
+        { error: 'projectId and file are required' },
         { status: 400 }
       );
     }
@@ -67,12 +76,13 @@ export async function POST(request: NextRequest) {
 
     const publicUrl = urlData?.publicUrl || '';
 
-    // ── Create project_files record ──
-    const { data: fileRecord, error: dbError } = await supabaseAdmin
+    // ── Create project_files record (RLS-scoped: WITH CHECK enforces user_id = session) ──
+    const { data: fileRecord, error: dbError } = await supabaseRLS
       .from('project_files')
       .insert({
         project_id: projectId,
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         parent_id: parentId || null,
         name: fileName,
         type: 'file',

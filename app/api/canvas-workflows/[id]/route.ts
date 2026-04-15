@@ -1,29 +1,19 @@
 // app/api/canvas-workflows/[id]/route.ts
 // API Route for single workflow operations (GET, PATCH, DELETE)
+// v2.0 — workspace paradigm (Clerk org + RLS)
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import type {
   CanvasWorkflowDB,
   UpdateWorkflowRequest,
 } from '@/lib/canvas/types';
-import { 
-  dbToFrontend, 
-  generateVersionId, 
-  hasVersionConflict 
+import {
+  dbToFrontend,
+  generateVersionId,
+  hasVersionConflict,
 } from '@/lib/canvas/types';
-
-// Supabase admin client
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-    },
-  }
-);
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -31,39 +21,34 @@ interface RouteParams {
 
 /**
  * GET /api/canvas-workflows/[id]
- * Get a single workflow by ID
+ * Get a single workflow by ID (RLS-scoped to the caller's workspace).
  */
 export async function GET(request: NextRequest, { params }: RouteParams) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
   try {
     const { id } = await params;
-    const userId = request.headers.get('X-User-Id');
-    
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'User ID is required' },
-        { status: 401 }
-      );
-    }
 
-    // Fetch workflow
-    const { data, error } = await supabaseAdmin
+    // RLS on canvas_workflows → row invisible outside workspace → single()
+    // returns PGRST116 which we translate to 404.
+    const { data, error } = await supabaseRLS
       .from('canvas_workflows')
       .select('*')
       .eq('id', id)
-      .eq('user_id', userId)
       .single();
 
     if (error) {
       if (error.code === 'PGRST116') {
         return NextResponse.json(
           { success: false, error: 'Workflow not found' },
-          { status: 404 }
+          { status: 404 },
         );
       }
       console.error('[GET /api/canvas-workflows/[id]] Error:', error);
       return NextResponse.json(
         { success: false, error: error.message },
-        { status: 500 }
+        { status: 500 },
       );
     }
 
@@ -79,44 +64,37 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     console.error('[GET /api/canvas-workflows/[id]] Unexpected error:', error);
     return NextResponse.json(
       { success: false, error: error.message || 'Internal server error' },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
 
 /**
  * PATCH /api/canvas-workflows/[id]
- * Update a workflow
+ * Update a workflow (RLS enforces workspace ownership).
  */
 export async function PATCH(request: NextRequest, { params }: RouteParams) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+
   try {
     const { id } = await params;
-    const userId = request.headers.get('X-User-Id');
     const forceSave = request.nextUrl.searchParams.get('forceSave') === 'true';
-    
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'User ID is required' },
-        { status: 401 }
-      );
-    }
 
-    // Parse request body
     const body: UpdateWorkflowRequest = await request.json();
 
-    // Fetch current workflow
-    const { data: currentWorkflow, error: fetchError } = await supabaseAdmin
+    // Fetch current workflow under RLS — invisibility == 404
+    const { data: currentWorkflow, error: fetchError } = await supabaseRLS
       .from('canvas_workflows')
       .select('*')
       .eq('id', id)
-      .eq('user_id', userId)
       .single();
 
     if (fetchError) {
       if (fetchError.code === 'PGRST116') {
         return NextResponse.json(
           { success: false, error: 'Workflow not found' },
-          { status: 404 }
+          { status: 404 },
         );
       }
       throw fetchError;
@@ -126,28 +104,27 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     if (!forceSave && body.expectedVersionId) {
       if (hasVersionConflict(body.expectedVersionId, currentWorkflow.version_id)) {
         return NextResponse.json(
-          { 
-            success: false, 
+          {
+            success: false,
             error: 'Version conflict: The workflow has been modified. Please refresh and try again.',
             code: 'VERSION_CONFLICT',
             currentVersionId: currentWorkflow.version_id,
           },
-          { status: 409 }
+          { status: 409 },
         );
       }
     }
 
     // Determine if we need a new version ID
-    const nodesChanged = body.nodes !== undefined && 
+    const nodesChanged = body.nodes !== undefined &&
       JSON.stringify(body.nodes) !== JSON.stringify(currentWorkflow.nodes);
-    const connectionsChanged = body.connections !== undefined && 
+    const connectionsChanged = body.connections !== undefined &&
       JSON.stringify(body.connections) !== JSON.stringify(currentWorkflow.connections);
-    
-    const newVersionId = (nodesChanged || connectionsChanged) 
-      ? generateVersionId() 
+
+    const newVersionId = (nodesChanged || connectionsChanged)
+      ? generateVersionId()
       : currentWorkflow.version_id;
 
-    // Build update data
     const updateData: Partial<CanvasWorkflowDB> = {
       version_id: newVersionId,
     };
@@ -163,12 +140,10 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     if (body.isActive !== undefined) updateData.is_active = body.isActive;
     if (body.isArchived !== undefined) updateData.is_archived = body.isArchived;
 
-    // Update workflow
-    const { data: updatedWorkflow, error: updateError } = await supabaseAdmin
+    const { data: updatedWorkflow, error: updateError } = await supabaseRLS
       .from('canvas_workflows')
       .update(updateData)
       .eq('id', id)
-      .eq('user_id', userId)
       .select()
       .single();
 
@@ -176,7 +151,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       console.error('[PATCH /api/canvas-workflows/[id]] Error:', updateError);
       return NextResponse.json(
         { success: false, error: updateError.message },
-        { status: 500 }
+        { status: 500 },
       );
     }
 
@@ -192,40 +167,34 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     console.error('[PATCH /api/canvas-workflows/[id]] Unexpected error:', error);
     return NextResponse.json(
       { success: false, error: error.message || 'Internal server error' },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
 
 /**
  * DELETE /api/canvas-workflows/[id]
- * Delete a workflow (soft delete by default, permanent with ?permanent=true)
+ * Delete a workflow (soft delete by default, permanent with ?permanent=true).
+ * RLS enforces workspace ownership on both the existence check and the write.
  */
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+
   try {
     const { id } = await params;
-    const userId = request.headers.get('X-User-Id');
     const permanent = request.nextUrl.searchParams.get('permanent') === 'true';
-    
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'User ID is required' },
-        { status: 401 }
-      );
-    }
 
-    // Check if workflow exists
-    const { data: existing, error: checkError } = await supabaseAdmin
+    const { data: existing, error: checkError } = await supabaseRLS
       .from('canvas_workflows')
       .select('id, is_archived')
       .eq('id', id)
-      .eq('user_id', userId)
       .single();
 
     if (checkError || !existing) {
       return NextResponse.json(
         { success: false, error: 'Workflow not found' },
-        { status: 404 }
+        { status: 404 },
       );
     }
 
@@ -234,21 +203,20 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       if (!existing.is_archived) {
         return NextResponse.json(
           { success: false, error: 'Workflow must be archived before permanent deletion' },
-          { status: 400 }
+          { status: 400 },
         );
       }
 
-      const { error: deleteError } = await supabaseAdmin
+      const { error: deleteError } = await supabaseRLS
         .from('canvas_workflows')
         .delete()
-        .eq('id', id)
-        .eq('user_id', userId);
+        .eq('id', id);
 
       if (deleteError) {
         console.error('[DELETE /api/canvas-workflows/[id]] Error:', deleteError);
         return NextResponse.json(
           { success: false, error: deleteError.message },
-          { status: 500 }
+          { status: 500 },
         );
       }
 
@@ -259,14 +227,13 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
 
     } else {
       // Soft delete (archive)
-      const { data: archivedWorkflow, error: archiveError } = await supabaseAdmin
+      const { data: archivedWorkflow, error: archiveError } = await supabaseRLS
         .from('canvas_workflows')
-        .update({ 
+        .update({
           is_archived: true,
           is_active: false,
         })
         .eq('id', id)
-        .eq('user_id', userId)
         .select()
         .single();
 
@@ -274,7 +241,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
         console.error('[DELETE /api/canvas-workflows/[id]] Error:', archiveError);
         return NextResponse.json(
           { success: false, error: archiveError.message },
-          { status: 500 }
+          { status: 500 },
         );
       }
 
@@ -291,7 +258,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     console.error('[DELETE /api/canvas-workflows/[id]] Unexpected error:', error);
     return NextResponse.json(
       { success: false, error: error.message || 'Internal server error' },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

@@ -238,10 +238,10 @@ function useObjectTypeDetails(objectTypeId: string | undefined, userId: string, 
     (async () => {
       try {
         const requests: Promise<Response>[] = [
-          fetch(`/api/model?objectTypeId=${otId}&userId=${userId}`),
+          fetch(`/api/model?objectTypeId=${otId}`),
         ];
         if (withObjects) {
-          requests.push(fetch(`/api/model/objects?objectTypeId=${otId}&userId=${userId}&limit=50`));
+          requests.push(fetch(`/api/model/objects?objectTypeId=${otId}&limit=50`));
         }
         const responses = await Promise.all(requests);
         if (fetchIdRef.current !== otId) return;
@@ -311,7 +311,7 @@ function useDatasetDetails(datasetId: string | undefined, userId: string): {
     setError(null);
     (async () => {
       try {
-        const res = await fetch(`/api/datasets?datasetId=${dsId}&userId=${userId}`);
+        const res = await fetch(`/api/datasets?datasetId=${dsId}`);
         if (fetchIdRef.current !== dsId) return;
         if (!res.ok) { setError('Failed to load dataset'); return; }
         const data = await res.json();
@@ -445,7 +445,7 @@ function useCredentialDetails(credentialId: string | undefined, serviceType: str
         const url = serviceType
           ? `/api/credentials?serviceType=${encodeURIComponent(serviceType)}`
           : `/api/credentials`;
-        const res = await fetch(url, { headers: { 'X-User-Id': userId } });
+        const res = await fetch(url, { });
         if (fetchIdRef.current !== cId) return;
         if (!res.ok) { setError('Failed to load credential'); return; }
         const json = await res.json();
@@ -641,7 +641,7 @@ function useGraphDetails(fileId: string | undefined, userId: string): {
     (async () => {
       try {
         const res = await fetch(
-          `/api/graphs?userId=${encodeURIComponent(userId)}&fileId=${encodeURIComponent(fId)}`
+          `/api/graphs)}&fileId=${encodeURIComponent(fId)}`
         );
         if (fetchIdRef.current !== fId) return;
         if (!res.ok) { setError('Failed to load graph'); return; }
@@ -695,7 +695,7 @@ function useLinkTypeDetails(linkTypeId: string | undefined, userId: string): {
     setError(null);
     (async () => {
       try {
-        const res = await fetch(`/api/model?scope=all_link_types&userId=${encodeURIComponent(userId)}`);
+        const res = await fetch(`/api/model?scope=all_link_types)}`);
         if (fetchIdRef.current !== ltId) return;
         if (!res.ok) { setError('Failed to load link type'); return; }
         const json = await res.json();

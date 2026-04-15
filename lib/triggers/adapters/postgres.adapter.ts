@@ -59,8 +59,7 @@ export const postgresTriggerAdapter: TriggerAdapter = {
       const res = await fetch(`${getInternalUrl()}/api/integrations/execute`, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'X-User-Id': credentials._userId || 'system',
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({
           nodeType: 'postgres',

@@ -499,7 +499,7 @@ export async function handleCronRequest(): Promise<{ success: boolean; stats: an
 
 export async function triggerDiscovery(userId: string, credentialId: string): Promise<string> {
   const { data: cred } = await supabaseAdmin.from('user_credentials').select('service_type')
-    .eq('id', credentialId).eq('user_id', userId).single();
+    .eq('id', credentialId).eq('created_by', userId).single();
   if (!cred) throw new Error('Credential not found');
   const queueName = SERVICE_QUEUE_MAP[cred.service_type];
   if (!queueName) throw new Error(`No queue for: ${cred.service_type}`);
@@ -538,7 +538,7 @@ export async function triggerFullSync(userId: string, syncFileId: string): Promi
     .from('user_credentials')
     .select('service_type')
     .eq('id', credentialId)
-    .eq('user_id', userId)
+    .eq('created_by', userId)
     .single();
   if (!cred) throw new Error('Credential not found');
 

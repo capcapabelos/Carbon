@@ -38,6 +38,7 @@ import GraphPreview, {
   type GraphPreviewNode,
   type GraphPreviewEdge,
 } from './GraphPreview';
+import GraphQuery from './GraphQuery';
 
 // Brand colour for every graph icon — matches the saved project_files
 // row's metadata.color.
@@ -261,7 +262,7 @@ interface SchemaView {
   totalProperties: number;
 }
 
-type HomeTab = 'instances' | 'explore' | 'jobs';
+type HomeTab = 'instances' | 'explore' | 'query' | 'jobs';
 
 // ─────────────────────────────────────────────────────────────────
 // GraphHome — top-level view
@@ -271,7 +272,7 @@ interface GraphHomeProps {
   /** Fires when the user opens an existing graph or creates a new one. */
   onOpenGraph?: (graphId?: string, graphName?: string) => void;
   /** If set, the home opens on this tab instead of 'instances'. */
-  initialTab?: 'instances' | 'explore' | 'jobs' | null;
+  initialTab?: HomeTab | null;
   /** Fires when the user clicks "Explore the graph". */
   onOpenExplorer?: () => void;
 }
@@ -376,7 +377,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: G
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
-    fetch(`/api/graphs/explorer?userId=${encodeURIComponent(userId)}&count=true`)
+    fetch(`/api/graphs/explorer)}&count=true`)
       .then(r => r.json())
       .then((data: { count?: number }) => {
         if (!cancelled) setExplorerCount(data.count ?? 0);
@@ -396,7 +397,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: G
 
     const fetchRuns = (isFirst: boolean) => {
       if (isFirst) setRunsLoading(true);
-      fetch(`/api/graphs/import?userId=${encodeURIComponent(userId)}`)
+      fetch(`/api/graphs/import)}`)
         .then(r => r.json())
         .then((data: { runs?: ImportRun[]; error?: string }) => {
           if (cancelled) return;
@@ -675,7 +676,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: G
 
           {/* ── Tabs ── */}
           <div className={styles.tabs}>
-            {(['instances', 'explore', 'jobs'] as HomeTab[]).map(t => (
+            {(['instances', 'explore', 'query', 'jobs'] as HomeTab[]).map(t => (
               <button
                 key={t}
                 type="button"
@@ -791,6 +792,10 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: G
                 </div>
               )}
             </div>
+          )}
+
+          {tab === 'query' && userId && (
+            <GraphQuery userId={userId} />
           )}
 
           {tab === 'jobs' && (
@@ -1146,6 +1151,7 @@ function ImportRunRow({ run }: { run: ImportRun }) {
 const TAB_LABELS: Record<HomeTab, string> = {
   instances: 'Instances',
   explore: 'Explore',
+  query: 'Query',
   jobs: 'Import jobs',
 };
 

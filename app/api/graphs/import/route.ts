@@ -1,32 +1,29 @@
 // app/api/graphs/import/route.ts
 /**
  * POST /api/graphs/import  — Enqueue a graph import job.
- * GET  /api/graphs/import?userId=...  — List import runs for a user.
+ * GET  /api/graphs/import
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { enqueueGraphImport } from '@/lib/workers/graph-import-worker';
-import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ── GET — list import runs ──────────────────────────────────────
 
 export async function GET(req: NextRequest) {
-  const userId = req.nextUrl.searchParams.get('userId');
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   const jobId = req.nextUrl.searchParams.get('jobId');
 
-  if (!userId) {
-    return NextResponse.json(
-      { error: 'userId is required' },
-      { status: 400 },
-    );
-  }
-
-  let query = supabaseAdmin
+  let query = supabaseRLS
     .from('graph_import_runs')
     .select(
       'id, graph_id, graph_name, catalog_id, catalog_version, job_id, service, status, error, node_label_count, edge_label_count, property_count, duration_ms, started_at, completed_at, created_at',
     )
-    .eq('user_id', userId)
+    
     .order('created_at', { ascending: false })
     .limit(100);
 
@@ -50,28 +47,38 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { userId, graphId, graphName, catalogId } = body;
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
-    if (!userId || !graphId || !graphName || !catalogId) {
+    const body = await req.json();
+    const { graphId, graphName, catalogId } = body;
+
+    if (!graphId || !graphName || !catalogId) {
       return NextResponse.json(
-        { error: 'Missing required fields: userId, graphId, graphName, catalogId' },
+        { error: 'bad_request', message: 'Missing required fields: graphId, graphName, catalogId' },
         { status: 400 },
       );
     }
 
     const jobId = await enqueueGraphImport({
       userId,
+      workspaceId,
       graphId,
       graphName,
       catalogId,
     });
 
+    // Cache invalidation is now published by the worker on success
+    // (lib/graphs/kuzu-invalidator.ts). Evicting at enqueue would
+    // race ahead of the actual data write and produce a stale window.
+
     // Create/upsert the run row immediately so the UI can show
     // 'queued' before the worker even picks it up.
-    await supabaseAdmin.from('graph_import_runs').upsert(
+    await supabaseRLS.from('graph_import_runs').upsert(
       {
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         graph_id: graphId,
         graph_name: graphName,
         catalog_id: catalogId,

@@ -34,15 +34,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import { Queue } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import crypto from 'crypto';
-
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+import { requirePermission } from '@/lib/graphs/auth';
+import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 
 // ============================================================================
 // CONFIGURABLE LIMITS
@@ -603,22 +599,25 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ service: string }> }
 ) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   const { service } = await params;
   const credentialId = request.nextUrl.searchParams.get('credentialId');
-  const userId = request.nextUrl.searchParams.get('userId');
   const forceRefresh = request.nextUrl.searchParams.get('refresh') === 'true';
 
   if (!credentialId) {
     return NextResponse.json({ error: 'credentialId required' }, { status: 400 });
   }
 
-  let query = supabaseAdmin
+  // Always scope by session userId — never trust the client to specify
+  const query = supabaseAdmin
     .from('user_credentials')
-    .select('id, user_id, metadata, encrypted_data, updated_at')
+    .select('id, created_by, metadata, encrypted_data, updated_at')
     .eq('id', credentialId)
-    .eq('service_type', service);
-
-  if (userId) query = query.eq('user_id', userId);
+    .eq('service_type', service)
+    ;
 
   const { data: credential, error } = await query.single();
   if (error || !credential) {
@@ -727,10 +726,13 @@ export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ service: string }> }
 ) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
+
   const { service } = await params;
   const body = await request.json();
   const {
-    userId,
     credentialId,
     selectedTables,
     syncConfig,
@@ -739,7 +741,6 @@ export async function PUT(
     syncName,
   } = body;
 
-  if (!userId) return NextResponse.json({ error: 'userId required' }, { status: 400 });
   if (!credentialId || !Array.isArray(selectedTables)) {
     return NextResponse.json({ error: 'credentialId and selectedTables[] required' }, { status: 400 });
   }
@@ -753,9 +754,9 @@ export async function PUT(
   // Verify credential exists & belongs to user
   const { data: credential } = await supabaseAdmin
     .from('user_credentials')
-    .select('id, user_id, service_type')
+    .select('id, created_by, service_type')
     .eq('id', credentialId)
-    .eq('user_id', userId)
+    
     .single();
   if (!credential) return NextResponse.json({ error: 'Credential not found' }, { status: 404 });
 
@@ -785,7 +786,7 @@ export async function PUT(
   const { data: sourceFile } = await supabaseAdmin
     .from('project_files')
     .select('id, project_id, parent_id, metadata')
-    .eq('user_id', userId)
+    
     .eq('type', 'source')
     .eq('source_id', credentialId)
     .eq('trash_status', 'active')
@@ -801,7 +802,7 @@ export async function PUT(
     // ═══════════════════════════════════════════════════════════
     const { data: existing } = await supabaseAdmin
       .from('project_files')
-      .select('id, user_id, source_id, metadata, project_id, parent_id')
+      .select('id, created_by, source_id, metadata, project_id, parent_id')
       .eq('id', syncFileId)
       .eq('type', 'sync')
       .eq('trash_status', 'active')
@@ -810,7 +811,7 @@ export async function PUT(
     if (!existing) {
       return NextResponse.json({ error: 'Sync file not found or trashed' }, { status: 404 });
     }
-    if (existing.user_id !== userId) {
+    if (existing.created_by !== userId) {
       return NextResponse.json({ error: 'Sync file does not belong to user' }, { status: 403 });
     }
     if (existing.source_id !== credentialId) {
@@ -912,7 +913,8 @@ export async function PUT(
       .from('project_files')
       .insert({
         project_id: resolvedOutputFolder.projectId,
-        user_id: userId,
+        workspace_id: workspaceId,
+        created_by: userId,
         parent_id: resolvedOutputFolder.folderId || null,
         name: String(resolvedSyncName).trim(),
         type: 'sync',

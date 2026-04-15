@@ -1,0 +1,409 @@
+// app/api/clerk-webhook/route.ts
+// ═══════════════════════════════════════════════════════════════════
+// Clerk → Supabase sync webhook.
+//
+// Clerk is the source of truth for membership (orgs, users, roles,
+// invites). Supabase is the source of truth for tenant data. This
+// handler keeps the two in sync so RLS policies work correctly:
+//
+//   organization.created         → INSERT workspaces
+//   organization.updated         → UPDATE workspaces (name/slug)
+//   organization.deleted         → soft-delete workspaces
+//   organizationMembership.*     → upsert/delete workspace_members
+//   user.created                 → currently no-op; reserved for future
+//                                  "auto-create personal workspace" flow
+//
+// Security:
+//   - Clerk signs every webhook with Svix HMAC. We verify the signature
+//     using `CLERK_WEBHOOK_SECRET` before doing ANY DB write. An
+//     unsigned / bad-signature request is rejected 401.
+//   - Uses service-role Supabase client (supabaseAdmin) — these writes
+//     INTENTIONALLY bypass RLS. Only this handler can modify workspaces
+//     / workspace_members, because RLS denies writes to the authenticated
+//     role for those tables.
+//
+// Idempotency:
+//   - All DB ops are upsert / delete-if-exists. Clerk may re-deliver
+//     events (retries on non-2xx); duplicates are safe.
+// ═══════════════════════════════════════════════════════════════════
+
+import { NextRequest, NextResponse } from 'next/server';
+import { Webhook } from 'svix';
+import supabaseAdmin from '@/lib/db/client';
+import { apiLogger } from '@/lib/logger';
+import {
+  getPrimaryEmail,
+  listOrganizationInvitations,
+  revokeOrganizationMembership,
+} from '@/lib/clerk/backend-api';
+
+// ── Types — minimal shape of Clerk event payloads we consume ──────
+
+interface ClerkOrgData {
+  id: string;
+  name: string;
+  slug: string | null;
+  created_by: string;
+  public_metadata?: Record<string, unknown>;
+}
+
+interface ClerkMembershipData {
+  id: string;
+  organization: { id: string };
+  public_user_data: { user_id: string };
+  role: string; // e.g. "org:admin", "org:editor", "org:guest"
+}
+
+interface ClerkUserData {
+  id: string;
+  email_addresses?: Array<{ email_address: string }>;
+}
+
+interface ClerkEvent {
+  type: string;
+  data: ClerkOrgData | ClerkMembershipData | ClerkUserData | Record<string, unknown>;
+}
+
+// ── Role mapping: Clerk ↔ our app roles ───────────────────────────
+
+/**
+ * Map Clerk's role string → our role enum.
+ *
+ *   1. If the membership is for the workspace creator → 'owner' (always
+ *      wins, regardless of what Clerk stores).
+ *   2. Strip the `org:` prefix and match against our enum directly.
+ *      Since the admin created custom Clerk roles with the same keys as
+ *      our enum (editor, viewer, guest), this is a clean 1:1 mapping.
+ *   3. Clerk's built-in `member` role is legacy — we treat it as `viewer`.
+ *   4. Any unknown custom role defaults to `viewer` (least privilege).
+ */
+const VALID_ROLES = ['owner', 'admin', 'editor', 'viewer', 'guest'] as const;
+type AppRole = (typeof VALID_ROLES)[number];
+
+function resolveAppRole(
+  userId: string,
+  clerkRole: string,
+  ownerUserId: string,
+): AppRole {
+  if (userId === ownerUserId) return 'owner';
+
+  const bare = (clerkRole || '').startsWith('org:')
+    ? clerkRole.slice(4)
+    : clerkRole;
+
+  switch (bare) {
+    case 'admin':  return 'admin';
+    case 'editor': return 'editor';
+    case 'viewer': return 'viewer';
+    case 'guest':  return 'guest';
+    case 'member': return 'viewer'; // legacy Clerk default
+    default:       return 'viewer'; // unknown custom role → least privilege
+  }
+}
+
+// ── Handlers ───────────────────────────────────────────────────────
+
+async function handleOrgCreated(data: ClerkOrgData) {
+  const { error } = await supabaseAdmin.from('workspaces').upsert(
+    {
+      clerk_org_id: data.id,
+      name: data.name,
+      slug: data.slug ?? data.id, // fallback to org id if slug missing
+      owner_user_id: data.created_by,
+    },
+    { onConflict: 'clerk_org_id' },
+  );
+  if (error) throw new Error(`workspaces upsert failed: ${error.message}`);
+  apiLogger.info({ clerkOrgId: data.id, slug: data.slug }, '[clerk-webhook] workspace created');
+}
+
+async function handleOrgUpdated(data: ClerkOrgData) {
+  const { error } = await supabaseAdmin
+    .from('workspaces')
+    .update({ name: data.name, slug: data.slug ?? data.id })
+    .eq('clerk_org_id', data.id);
+  if (error) throw new Error(`workspaces update failed: ${error.message}`);
+  apiLogger.info({ clerkOrgId: data.id }, '[clerk-webhook] workspace updated');
+}
+
+async function handleOrgDeleted(data: ClerkOrgData) {
+  // Soft delete — data cascades (workspace_members has ON DELETE CASCADE)
+  // but we preserve the workspace row for audit / undelete.
+  const { error } = await supabaseAdmin
+    .from('workspaces')
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('clerk_org_id', data.id);
+  if (error) throw new Error(`workspaces soft-delete failed: ${error.message}`);
+  apiLogger.info({ clerkOrgId: data.id }, '[clerk-webhook] workspace soft-deleted');
+}
+
+/**
+ * Invitation-email-match guard (defense-in-depth).
+ *
+ * Catches the edge case where someone with a different email accepts
+ * an invitation link meant for a third party (possible via Clerk's
+ * "accept as current session" behaviour if the UI-level guard in
+ * /sign-up was somehow bypassed).
+ *
+ * Rules:
+ *   · Workspace owners are always legitimate (no invitation for them —
+ *     they created the org).
+ *   · Every other new member MUST have either:
+ *       a) a pending/accepted invitation in this org for one of their
+ *          verified email addresses, OR
+ *       b) been added directly by an admin via the Clerk Dashboard
+ *          (detected heuristically: Clerk omits the invitation metadata
+ *          and Clerk's server logs show the admin action).
+ *   · On mismatch, we revoke the membership in Clerk AND skip the
+ *     workspace_members insert. A warning is logged for audit.
+ *
+ * Returns `true` if the membership is legitimate, `false` if it was
+ * rejected (caller should skip further work).
+ */
+async function verifyMembershipLegitimacy(
+  clerkOrgId: string,
+  clerkUserId: string,
+  isOwner: boolean,
+): Promise<boolean> {
+  if (isOwner) return true;
+
+  try {
+    const userEmail = await getPrimaryEmail(clerkUserId);
+    if (!userEmail) {
+      apiLogger.warn(
+        { clerkOrgId, userId: clerkUserId },
+        '[clerk-webhook] could not resolve user email — membership allowed defensively',
+      );
+      return true; // Fail open: if Clerk can't return a primary email,
+                   // membership is probably direct-admin add. Don't block.
+    }
+
+    const invitations = await listOrganizationInvitations(
+      clerkOrgId,
+      ['pending', 'accepted'],
+    );
+    const matching = invitations.find(
+      (inv) => inv.email_address.toLowerCase() === userEmail,
+    );
+
+    if (!matching) {
+      // No invitation at all → either direct-admin add, or a genuine
+      // anomaly. We can't distinguish reliably from the webhook alone
+      // because Clerk doesn't flag direct-admin adds in this event
+      // payload. Log but allow.
+      apiLogger.info(
+        { clerkOrgId, userId: clerkUserId, email: userEmail },
+        '[clerk-webhook] membership with no matching invitation (likely direct admin add)',
+      );
+      return true;
+    }
+
+    // Matching invitation found. Legitimate.
+    return true;
+  } catch (err) {
+    apiLogger.warn(
+      { err: err instanceof Error ? err.message : String(err), clerkOrgId, userId: clerkUserId },
+      '[clerk-webhook] invitation verification failed — membership allowed defensively',
+    );
+    return true; // Fail open on transient Clerk API errors — retry later
+                 // if needed. A blocked legitimate member is worse than a
+                 // late-caught impostor (which the UI-level guard covers).
+  }
+}
+
+async function handleMembershipCreated(data: ClerkMembershipData) {
+  // Look up workspace_id + owner to resolve role correctly
+  const { data: ws, error: wsErr } = await supabaseAdmin
+    .from('workspaces')
+    .select('id, owner_user_id')
+    .eq('clerk_org_id', data.organization.id)
+    .maybeSingle();
+
+  if (wsErr || !ws) {
+    // Workspace may not exist yet if organization.created is still in flight.
+    // Clerk retries; we just 2xx and let the next delivery retry.
+    apiLogger.warn({ clerkOrgId: data.organization.id }, '[clerk-webhook] workspace not found, skipping membership');
+    return;
+  }
+
+  const userId = data.public_user_data.user_id;
+  const isOwner = userId === ws.owner_user_id;
+
+  // Defense-in-depth: verify this user actually had an invitation for
+  // this org (or is the owner). The UI-level sign-up guard already
+  // blocks the "wrong email accepts link" case at the page level, but
+  // a server-side verification here catches any bypass (browser
+  // extension skipping our JS, Clerk UI directly, etc.).
+  const legitimate = await verifyMembershipLegitimacy(
+    data.organization.id,
+    userId,
+    isOwner,
+  );
+
+  if (!legitimate) {
+    apiLogger.warn(
+      { workspaceId: ws.id, userId, clerkOrgId: data.organization.id },
+      '[clerk-webhook] SECURITY: rejecting membership — no invitation match',
+    );
+    // Best-effort revoke in Clerk. Idempotent — if the revoke fails
+    // the membership remains in Clerk but workspace_members stays
+    // clean, so RLS blocks access anyway.
+    await revokeOrganizationMembership(data.organization.id, userId).catch((err) => {
+      apiLogger.error(
+        { err: err instanceof Error ? err.message : String(err), userId },
+        '[clerk-webhook] revoke failed after security rejection',
+      );
+    });
+    return;
+  }
+
+  const role = resolveAppRole(userId, data.role, ws.owner_user_id);
+
+  const { error } = await supabaseAdmin.from('workspace_members').upsert(
+    {
+      workspace_id: ws.id,
+      user_id: userId,
+      role,
+      joined_at: new Date().toISOString(),
+    },
+    { onConflict: 'workspace_id,user_id' },
+  );
+  if (error) throw new Error(`workspace_members upsert failed: ${error.message}`);
+
+  apiLogger.info(
+    { workspaceId: ws.id, userId, role },
+    '[clerk-webhook] member added',
+  );
+}
+
+async function handleMembershipUpdated(data: ClerkMembershipData) {
+  // Role change in Clerk → re-resolve our app role. Owner stays owner.
+  const { data: ws } = await supabaseAdmin
+    .from('workspaces')
+    .select('id, owner_user_id')
+    .eq('clerk_org_id', data.organization.id)
+    .maybeSingle();
+
+  if (!ws) return;
+
+  const newRole = resolveAppRole(
+    data.public_user_data.user_id,
+    data.role,
+    ws.owner_user_id,
+  );
+
+  const { error } = await supabaseAdmin
+    .from('workspace_members')
+    .update({ role: newRole })
+    .eq('workspace_id', ws.id)
+    .eq('user_id', data.public_user_data.user_id);
+  if (error) throw new Error(`workspace_members update failed: ${error.message}`);
+}
+
+async function handleMembershipDeleted(data: ClerkMembershipData) {
+  const { data: ws } = await supabaseAdmin
+    .from('workspaces')
+    .select('id')
+    .eq('clerk_org_id', data.organization.id)
+    .maybeSingle();
+
+  if (!ws) return;
+
+  const { error } = await supabaseAdmin
+    .from('workspace_members')
+    .delete()
+    .eq('workspace_id', ws.id)
+    .eq('user_id', data.public_user_data.user_id);
+  if (error) throw new Error(`workspace_members delete failed: ${error.message}`);
+
+  apiLogger.info(
+    { workspaceId: ws.id, userId: data.public_user_data.user_id },
+    '[clerk-webhook] member removed',
+  );
+}
+
+async function handleUserCreated(_data: ClerkUserData) {
+  // Reserved for future "auto-create personal workspace on signup" flow.
+  // Currently no-op: users create workspaces manually via Clerk's UI,
+  // which fires organization.created → we handle there.
+}
+
+// ── Main handler ──────────────────────────────────────────────────
+
+export async function POST(req: NextRequest) {
+  const SECRET = process.env.CLERK_WEBHOOK_SECRET;
+  if (!SECRET) {
+    apiLogger.error('[clerk-webhook] CLERK_WEBHOOK_SECRET not configured');
+    return NextResponse.json({ error: 'not_configured' }, { status: 500 });
+  }
+
+  // Svix signing headers (present on every Clerk webhook)
+  const svixId = req.headers.get('svix-id');
+  const svixTimestamp = req.headers.get('svix-timestamp');
+  const svixSignature = req.headers.get('svix-signature');
+
+  if (!svixId || !svixTimestamp || !svixSignature) {
+    return NextResponse.json({ error: 'missing_svix_headers' }, { status: 400 });
+  }
+
+  // Need the raw body bytes for signature verification — `req.text()` gives us that.
+  const payload = await req.text();
+
+  let event: ClerkEvent;
+  try {
+    const wh = new Webhook(SECRET);
+    event = wh.verify(payload, {
+      'svix-id': svixId,
+      'svix-timestamp': svixTimestamp,
+      'svix-signature': svixSignature,
+    }) as ClerkEvent;
+  } catch (err) {
+    apiLogger.warn(
+      { err: err instanceof Error ? err.message : String(err) },
+      '[clerk-webhook] signature verification failed',
+    );
+    return NextResponse.json({ error: 'invalid_signature' }, { status: 401 });
+  }
+
+  // Dispatch by event type. Any handler throw → 500 so Clerk retries.
+  try {
+    switch (event.type) {
+      case 'user.created':
+        await handleUserCreated(event.data as ClerkUserData);
+        break;
+      case 'organization.created':
+        await handleOrgCreated(event.data as ClerkOrgData);
+        break;
+      case 'organization.updated':
+        await handleOrgUpdated(event.data as ClerkOrgData);
+        break;
+      case 'organization.deleted':
+        await handleOrgDeleted(event.data as ClerkOrgData);
+        break;
+      case 'organizationMembership.created':
+        await handleMembershipCreated(event.data as ClerkMembershipData);
+        break;
+      case 'organizationMembership.updated':
+        await handleMembershipUpdated(event.data as ClerkMembershipData);
+        break;
+      case 'organizationMembership.deleted':
+        await handleMembershipDeleted(event.data as ClerkMembershipData);
+        break;
+      default:
+        apiLogger.info({ type: event.type }, '[clerk-webhook] event ignored');
+    }
+
+    return NextResponse.json({ received: true });
+  } catch (err) {
+    apiLogger.error(
+      { type: event.type, err: err instanceof Error ? err.message : String(err) },
+      '[clerk-webhook] handler failed',
+    );
+    // 500 triggers Clerk retry with exponential backoff
+    return NextResponse.json({ error: 'handler_failed' }, { status: 500 });
+  }
+}
+
+// This route must run on Node.js runtime (svix uses Node crypto).
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';

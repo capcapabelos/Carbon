@@ -1,28 +1,40 @@
 // ═══════════════════════════════════════════════════════════════════
-// app/api/model/actions/route.ts
+// app/api/model/actions/route.ts — v2.0 (workspace migration)
 // ═══════════════════════════════════════════════════════════════════
 // API endpoint for Action Type directives.
 //
+// v2.0: Clerk Organizations + RLS (Phase 1.3)
+//   - `userId` is no longer read from the query string or body; it
+//     comes from `requirePermission()` which validates the Clerk
+//     session + workspace membership.
+//   - Object type context (object_types, object_type_properties,
+//     link_types, objects) is read via `supabaseRLS` — RLS filters
+//     by workspace automatically, so explicit `user_id` / `created_by`
+//     filters are dropped.
+//   - `action_types` remains on `supabaseAdmin` because its tenancy
+//     column (legacy `user_id TEXT`) has not been migrated to the
+//     workspace model yet. Row isolation is enforced by explicit
+//     `.eq('user_id', userId)` filters derived from the verified ctx.
+//
 // Actions:
-//   GET  ?action=list&userId=...&objectTypeId=...
+//   GET  ?action=list&objectTypeId=...
 //     → Returns saved action types for this object type
 //
-//   POST { action: 'chat', userId, objectTypeId, messages }
+//   POST { action: 'chat', objectTypeId, messages }
 //     → Sends conversation to Claude Sonnet 4.5 with full object type
 //       context. AI helps user define operational directives.
 //
-//   POST { action: 'save-directive', userId, objectTypeId, directive }
+//   POST { action: 'save-directive', objectTypeId, directive }
 //     → Persists an accepted directive to action_types table
 //
-//   DELETE ?userId=...&id=...
+//   DELETE ?id=...
 //     → Deletes a specific action type directive
-//
-// Table: action_types
-// Client: supabaseAdmin (service role, bypasses RLS)
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/db/client';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 import Anthropic from '@anthropic-ai/sdk';
 
 // ============================================================================
@@ -37,17 +49,23 @@ const MAX_TOKENS = 4_096;
 // ============================================================================
 
 export async function GET(req: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
+
   const { searchParams } = new URL(req.url);
-  const userId = searchParams.get('userId');
   const objectTypeId = searchParams.get('objectTypeId');
   const action = searchParams.get('action') || 'list';
 
-  if (!userId || !objectTypeId) {
-    return NextResponse.json({ error: 'Missing userId or objectTypeId' }, { status: 400 });
+  if (!objectTypeId) {
+    return NextResponse.json({ error: 'Missing objectTypeId' }, { status: 400 });
   }
 
   if (action === 'list') {
     try {
+      // action_types: legacy user_id (TEXT) — not yet workspace-migrated.
+      // Scope by the verified session userId; use supabaseAdmin because
+      // RLS policies on this table are not enabled.
       const { data, error } = await supabaseAdmin
         .from('action_types')
         .select('id, name, intent, status, trigger_conditions, capabilities, data_scope, constraints, created_at, updated_at')
@@ -88,20 +106,24 @@ export async function GET(req: NextRequest) {
 // ============================================================================
 
 export async function POST(req: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
+
   try {
     const body = await req.json();
-    const { action, userId, objectTypeId } = body;
+    const { action, objectTypeId } = body;
 
-    if (!userId || !objectTypeId) {
-      return NextResponse.json({ error: 'Missing userId or objectTypeId' }, { status: 400 });
+    if (!objectTypeId) {
+      return NextResponse.json({ error: 'Missing objectTypeId' }, { status: 400 });
     }
 
     if (action === 'chat') {
-      return handleChat(body);
+      return handleChat({ userId, objectTypeId, messages: body.messages });
     }
 
     if (action === 'save-directive') {
-      return handleSaveDirective(body);
+      return handleSaveDirective({ userId, objectTypeId, directive: body.directive });
     }
 
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
@@ -117,12 +139,15 @@ export async function POST(req: NextRequest) {
 // ============================================================================
 
 export async function DELETE(req: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
+
   const { searchParams } = new URL(req.url);
-  const userId = searchParams.get('userId');
   const id = searchParams.get('id');
 
-  if (!userId || !id) {
-    return NextResponse.json({ error: 'Missing userId or id' }, { status: 400 });
+  if (!id) {
+    return NextResponse.json({ error: 'Missing id' }, { status: 400 });
   }
 
   try {
@@ -153,7 +178,7 @@ async function handleChat(body: {
   const { userId, objectTypeId, messages } = body;
 
   // ── Load context ──
-  const context = await loadObjectTypeContext(userId, objectTypeId);
+  const context = await loadObjectTypeContext(objectTypeId);
 
   if (!context) {
     return NextResponse.json({
@@ -291,31 +316,28 @@ interface ObjectTypeContext {
 }
 
 async function loadObjectTypeContext(
-  userId: string,
   objectTypeId: string,
 ): Promise<ObjectTypeContext | null> {
-  // Load object type
-  const { data: ot, error: otErr } = await supabaseAdmin
+  // Load object type — RLS scopes to caller's workspace.
+  const { data: ot, error: otErr } = await supabaseRLS
     .from('object_types')
     .select('name, plural_name, description')
     .eq('id', objectTypeId)
-    .eq('user_id', userId)
     .single();
 
   if (otErr || !ot) return null;
 
-  // Load properties
-  const { data: props } = await supabaseAdmin
+  // Load properties — cascade tenancy via object_types RLS.
+  const { data: props } = await supabaseRLS
     .from('object_type_properties')
     .select('column_name, display_name, data_type, role')
     .eq('object_type_id', objectTypeId)
     .order('sort_order', { ascending: true });
 
-  // Load link types
-  const { data: linksRaw } = await supabaseAdmin
+  // Load link types — RLS-scoped.
+  const { data: linksRaw } = await supabaseRLS
     .from('link_types')
     .select('name, display_name, source_type_id, target_type_id')
-    .eq('user_id', userId)
     .or(`source_type_id.eq.${objectTypeId},target_type_id.eq.${objectTypeId}`);
 
   // Resolve type names for links
@@ -327,7 +349,7 @@ async function loadObjectTypeContext(
       typeIds.add(l.target_type_id);
     }
 
-    const { data: typeNames } = await supabaseAdmin
+    const { data: typeNames } = await supabaseRLS
       .from('object_types')
       .select('id, name')
       .in('id', Array.from(typeIds));
@@ -344,20 +366,18 @@ async function loadObjectTypeContext(
     }
   }
 
-  // Count objects
-  const { count } = await supabaseAdmin
+  // Count objects — RLS-scoped.
+  const { count } = await supabaseRLS
     .from('objects')
     .select('id', { count: 'exact', head: true })
     .eq('object_type_id', objectTypeId)
-    .eq('user_id', userId)
     .eq('status', 'active');
 
-  // Sample objects
-  const { data: samples } = await supabaseAdmin
+  // Sample objects — RLS-scoped.
+  const { data: samples } = await supabaseRLS
     .from('objects')
     .select('name, properties')
     .eq('object_type_id', objectTypeId)
-    .eq('user_id', userId)
     .eq('status', 'active')
     .limit(5);
 

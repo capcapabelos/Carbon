@@ -175,7 +175,7 @@ export default function AutoDetectWizard({ onClose, onComplete, userId }: AutoDe
           const poll = async () => {
             try {
               const statusRes = await fetch(
-                `/api/model/auto-detect?jobId=${encodeURIComponent(jobId)}&userId=${encodeURIComponent(userId)}`
+                `/api/model/auto-detect?jobId=${encodeURIComponent(jobId)})}`
               );
               const statusData = await statusRes.json();
 

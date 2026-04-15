@@ -4,21 +4,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllPendingSummaries, getPendingSummary } from '@/lib/canvas/helper/mutation-ledger';
 import { evaluate } from '@/lib/canvas/helper/warm-triggers';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ============================================================================
 // POST — Evaluate warm path (no Neo4j sync)
 // ============================================================================
 
 export async function POST(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
+
   let body: any;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { userId, objectTypeId } = body;
-  if (!userId) {
-    return NextResponse.json({ error: 'userId required' }, { status: 400 });
-  }
+  const { objectTypeId } = body;
 
   try {
     if (objectTypeId) {
@@ -65,13 +67,12 @@ export async function POST(request: NextRequest) {
 // ============================================================================
 
 export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const userId = searchParams.get('userId');
-  const objectTypeId = searchParams.get('objectTypeId');
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+  const { userId } = ctx;
 
-  if (!userId) {
-    return NextResponse.json({ error: 'userId required' }, { status: 400 });
-  }
+  const { searchParams } = new URL(request.url);
+  const objectTypeId = searchParams.get('objectTypeId');
 
   try {
     if (objectTypeId) {

@@ -16,6 +16,7 @@ import { getExecutor, hasExecutor, normalizeNodeType, listExecutors } from '@/li
 import { getUserCredentials } from '@/lib/canvas/helper/credentials';
 import { resolveCredentialMapping } from '@/lib/executors/utils/credential-map';
 import type { ExecutePayload } from '@/lib/executors/types';
+import { requirePermission } from '@/lib/graphs/auth';
 
 // ============================================================================
 // POST /api/integrations/execute
@@ -24,13 +25,9 @@ import type { ExecutePayload } from '@/lib/executors/types';
 export async function POST(request: NextRequest) {
   try {
     // 1. ── Auth ──
-    const userId = request.headers.get('X-User-Id');
-    if (!userId) {
-      return NextResponse.json(
-        { success: false, error: 'Authentication required (X-User-Id header missing)' },
-        { status: 401 }
-      );
-    }
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
 
     // 2. ── Parse body ──
     const body: ExecutePayload = await request.json();

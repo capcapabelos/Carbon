@@ -1,9 +1,11 @@
 // app/api/canvas-workflows/ciro/chats/route.ts
 // Ciro conversation persistence — CRUD against ciro_conversations table
+// v2.0 — workspace paradigm (Clerk org + RLS). Columns renamed: the legacy
+// `user_id` column is now `created_by`, and every row carries `workspace_id`.
 
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/db/client';
-import { auth } from '@clerk/nextjs/server';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,21 +14,20 @@ export const dynamic = 'force-dynamic';
 // ============================================================================
 
 export async function GET(request: NextRequest) {
-  const { userId } = await auth();
-  if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
 
   const { searchParams } = new URL(request.url);
   const chatId = searchParams.get('chatId');
   const projectId = searchParams.get('projectId');
   const limit = parseInt(searchParams.get('limit') || '20', 10);
 
-  // Load a specific chat by ID
+  // Load a specific chat by ID — RLS filters by workspace.
   if (chatId) {
-    const { data, error } = await supabaseAdmin
+    const { data, error } = await supabaseRLS
       .from('ciro_conversations')
       .select('*')
       .eq('id', chatId)
-      .eq('user_id', userId)
       .single();
 
     if (error || !data) {
@@ -55,10 +56,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'projectId required' }, { status: 400 });
   }
 
-  const { data, error } = await supabaseAdmin
+  const { data, error } = await supabaseRLS
     .from('ciro_conversations')
     .select('id, snippet_id, snippet_name, folder_name, category, title, message_count, updated_at')
-    .eq('user_id', userId)
     .eq('project_id', projectId)
     .order('updated_at', { ascending: false })
     .limit(limit);
@@ -86,8 +86,9 @@ export async function GET(request: NextRequest) {
 // ============================================================================
 
 export async function POST(request: NextRequest) {
-  const { userId } = await auth();
-  if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+  const { userId, workspaceId } = ctx;
 
   let body: any;
   try { body = await request.json(); } catch {
@@ -112,9 +113,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'projectId and snippetId required' }, { status: 400 });
   }
 
-  // Update existing chat
+  // Update existing chat — RLS gates access to own-workspace rows.
   if (chatId) {
-    const { error } = await supabaseAdmin
+    const { error } = await supabaseRLS
       .from('ciro_conversations')
       .update({
         title,
@@ -124,8 +125,7 @@ export async function POST(request: NextRequest) {
         total_output_tokens: totalOutputTokens || 0,
         updated_at: new Date().toISOString(),
       })
-      .eq('id', chatId)
-      .eq('user_id', userId);
+      .eq('id', chatId);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
@@ -134,11 +134,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ chatId });
   }
 
-  // Create new chat
-  const { data, error } = await supabaseAdmin
+  // Create new chat — must include workspace_id + created_by for RLS.
+  const { data, error } = await supabaseRLS
     .from('ciro_conversations')
     .insert({
-      user_id: userId,
+      workspace_id: workspaceId,
+      created_by: userId,
       project_id: projectId,
       snippet_id: snippetId,
       snippet_name: snippetName || '',

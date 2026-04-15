@@ -234,8 +234,7 @@ export function useNodeExecution(): UseNodeExecutionReturn {
       const response = await fetch('/api/integrations/execute', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'X-User-Id': userId,
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({
           nodeType,
