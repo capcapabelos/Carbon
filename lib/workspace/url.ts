@@ -1,78 +1,46 @@
 // lib/workspace/url.ts
 /**
- * Single source of truth for building per-workspace URLs.
+ * URL helpers for the app surface.
  *
- * In production, every workspace lives at `<slug>.nodeworkspace.com`
- * (Slack-style branded subdomain). In dev / Vercel preview / localhost
- * we collapse to the current host so the team can iterate without
- * touching `/etc/hosts` or DNS.
+ * We serve the entire app from a single hostname (`www.nodeworkspace.com`).
+ * The active workspace is resolved from the Clerk session — it is NOT
+ * encoded in the host or in the URL path today. Per-workspace deep links
+ * (`/w/<slug>/...`) may be added as a future rewrite layer; when that
+ * happens, update `getWorkspaceUrl` to prepend `/w/<slug>` and keep the
+ * rest of the call sites unchanged.
  */
 
 const APP_DOMAIN = 'nodeworkspace.com';
 
-// Subdomains reserved for infrastructure / non-workspace surfaces.
-// A request to one of these is NEVER treated as a workspace slug.
-export const RESERVED_SUBDOMAINS: ReadonlySet<string> = new Set([
-  'www',
-  'app',
-  'clerk',
-  'accounts',
-  'clkmail',
-  'clk._domainkey',
-  'clk2._domainkey',
-]);
-
 /**
- * Extract a workspace slug from a Host header.
+ * Build a shareable deep link for a workspace.
  *
- *   www.nodeworkspace.com           → null  (app root, not a workspace)
- *   acme.nodeworkspace.com          → "acme"
- *   bigcorp.nodeworkspace.com       → "bigcorp"
- *   clerk.nodeworkspace.com         → null  (reserved)
- *   localhost:3000                  → null
- *   <preview>.vercel.app            → null
+ *   getWorkspaceUrl('acme')              → '/w/acme'
+ *   getWorkspaceUrl('acme', '/settings') → '/w/acme'   (path hint currently
+ *                                                       ignored — the deep
+ *                                                       link always lands on
+ *                                                       /dashboard after
+ *                                                       switching org)
+ *
+ * The returned path hits `app/w/[slug]/page.tsx`, which validates membership,
+ * switches the active Clerk org, and redirects to `/dashboard`. Everyday
+ * navigation stays on `/dashboard/*` — `/w/<slug>` is reserved for links
+ * shared between users (invitations, notifications, "copy workspace link").
+ *
+ * The `path` argument is accepted for forward compatibility. If we ever add
+ * per-section deep links (`/w/acme/graphs`, etc.) this is the call site that
+ * will start honouring it.
  */
-export function extractWorkspaceSlug(host: string | null | undefined): string | null {
-  if (!host) return null;
-  const lowered = host.toLowerCase().split(':')[0]; // strip port
-
-  // Only host names that actually live under nodeworkspace.com qualify.
-  if (!lowered.endsWith(`.${APP_DOMAIN}`) || lowered === APP_DOMAIN) return null;
-
-  const sub = lowered.slice(0, -1 * (`.${APP_DOMAIN}`.length));
-  if (!sub) return null;
-  if (RESERVED_SUBDOMAINS.has(sub)) return null;
-
-  // Reject anything that doesn't look like a slug (Clerk slugs are
-  // [a-z0-9-], lowercase). Defends against weird hosts that match the
-  // suffix but aren't real slugs (e.g. `foo.bar.nodeworkspace.com`).
-  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(sub)) return null;
-
-  return sub;
+export function getWorkspaceUrl(slug: string, _path: string = '/dashboard'): string {
+  return `/w/${slug}`;
 }
 
-/**
- * Build the full URL for a workspace's surface.
- *
- *   getWorkspaceUrl('acme', '/dashboard')
- *     → https://acme.nodeworkspace.com/dashboard
- *
- * On localhost / preview, falls back to the current origin so the same
- * code works without subdomain DNS in dev.
- */
-export function getWorkspaceUrl(slug: string, path: string = '/dashboard'): string {
-  const safePath = path.startsWith('/') ? path : `/${path}`;
-
-  // Server-side or non-browser context — always emit production URL.
+/** Absolute share URL — hostname + `/w/<slug>`. Use for email / chat / copy-link. */
+export function getWorkspaceShareUrl(slug: string): string {
   if (typeof window === 'undefined') {
-    return `https://${slug}.${APP_DOMAIN}${safePath}`;
+    return `https://www.${APP_DOMAIN}/w/${slug}`;
   }
-
   const { hostname, protocol, port } = window.location;
-
-  // Dev / preview: stay on the current origin (we can't do real subdomain
-  // routing without DNS). The active workspace is still scoped via Clerk's
-  // session, so functionally identical.
   if (
     hostname === 'localhost'
     || hostname.endsWith('.localhost')
@@ -80,11 +48,9 @@ export function getWorkspaceUrl(slug: string, path: string = '/dashboard'): stri
     || !hostname.endsWith(APP_DOMAIN)
   ) {
     const portPart = port ? `:${port}` : '';
-    return `${protocol}//${hostname}${portPart}${safePath}`;
+    return `${protocol}//${hostname}${portPart}/w/${slug}`;
   }
-
-  // Production — branded subdomain.
-  return `https://${slug}.${APP_DOMAIN}${safePath}`;
+  return `https://www.${APP_DOMAIN}/w/${slug}`;
 }
 
 /**

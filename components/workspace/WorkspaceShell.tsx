@@ -820,34 +820,6 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const { user: clerkUser } = useUser();
   const clerkUserId = clerkUser?.id || '';
 
-  // ── Per-workspace subdomain enforcement ──────────────────────────
-  // The active org's slug must live on `<slug>.nodeworkspace.com`. If
-  // the user lands on `www.` (after sign-in) or on the wrong subdomain
-  // (after switching orgs in <UserButton />'s OrganizationSwitcher),
-  // navigate to the correct subdomain. Dev / localhost / preview hosts
-  // collapse to a no-op via getWorkspaceUrl.
-  const { organization: activeOrgFromClerk } = useOrganization();
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const orgSlug = activeOrgFromClerk?.slug;
-    if (!orgSlug) return; // No active org — stay (probably picking one).
-
-    // Lazy-load to avoid pulling the helper into the SSR bundle path that
-    // wouldn't use it anyway.
-    import('@/lib/workspace/url').then(({ extractWorkspaceSlug, getWorkspaceUrl }) => {
-      const currentHostSlug = extractWorkspaceSlug(window.location.hostname);
-      if (currentHostSlug === orgSlug) return; // Already on the right subdomain.
-
-      const target = getWorkspaceUrl(
-        orgSlug,
-        window.location.pathname + window.location.search,
-      );
-      // If target equals current href (dev mode collapse), don't loop.
-      if (target === window.location.href) return;
-      window.location.replace(target);
-    });
-  }, [activeOrgFromClerk?.slug]);
-
   // ── ALWAYS start with HOME_VIEW to match server render ──
   // Session restore happens in useEffect to avoid hydration mismatch
   const [currentView, setCurrentView] = useState<WorkspaceTab>(HOME_VIEW);
