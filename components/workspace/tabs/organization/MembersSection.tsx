@@ -73,13 +73,13 @@ export default function MembersSection({ organization, isAdmin, currentUserId }:
         <div>
           <div className={styles.sectionTitle}>Members</div>
           <div className={styles.sectionSubtitle}>
-            People with access to this organization. Admins can generate invitation links, change roles, and remove members.
+            People with access to this organization. Admins can invite members by email, change roles, and remove members.
           </div>
         </div>
         {isAdmin && (
           <button className={styles.primaryBtn} onClick={() => setShowInvite(true)}>
-            <Ico name="link" size={13} color="currentColor" />
-            Generate invite link
+            <Ico name="new-person" size={13} color="currentColor" />
+            Invite member
           </button>
         )}
       </div>

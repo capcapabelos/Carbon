@@ -123,14 +123,15 @@ export default function InvitationsSection({ organization, isAdmin }: Props) {
         <div>
           <div className={styles.sectionTitle}>Pending invitations</div>
           <div className={styles.sectionSubtitle}>
-            Personal invitation links that have been generated but not yet redeemed.
-            Each link is bound to one email + role. Links expire after 30 days.
+            Invitations that have been sent but not yet redeemed. Each link is bound to
+            one email + role. Links expire after 30 days. If an invitee says they never
+            received the email, use <strong>Copy link</strong> to share it manually.
           </div>
         </div>
         {isAdmin && (
           <button className={styles.primaryBtn} onClick={() => setShowInvite(true)}>
-            <Ico name="link" size={13} color="currentColor" />
-            Generate link
+            <Ico name="envelope" size={13} color="currentColor" />
+            Send invitation
           </button>
         )}
       </div>
