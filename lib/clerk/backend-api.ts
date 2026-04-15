@@ -198,3 +198,35 @@ export async function revokeOrganizationMembership(
     { method: 'DELETE' },
   );
 }
+
+// ── Organization mutation ───────────────────────────────────────────
+
+export interface ClerkOrganization {
+  id: string;
+  name: string;
+  slug: string;
+  created_by: string;
+  public_metadata?: Record<string, unknown>;
+}
+
+/**
+ * PATCH an organization. Used by the webhook to normalize auto-generated
+ * slugs (strip Snowflake suffix) so per-workspace subdomains stay short
+ * and human-readable.
+ *
+ * Throws `ClerkApiError` on failure. Callers that care about slug
+ * collisions should match on `status === 422` with a message mentioning
+ * `slug` + `taken/exist`.
+ */
+export async function updateOrganization(
+  organizationId: string,
+  input: { slug?: string; name?: string; public_metadata?: Record<string, unknown> },
+): Promise<ClerkOrganization> {
+  return clerkFetch<ClerkOrganization>(
+    `/organizations/${encodeURIComponent(organizationId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    },
+  );
+}
