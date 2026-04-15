@@ -2,10 +2,11 @@
 /**
  * PATCH /api/organization — rename the active organization.
  *
- * Renames the Clerk org (authoritative source for name + slug) and keeps
- * `workspaces` in sync. Regenerates the slug from the new name using the
- * same logic as the `organization.created` webhook — no trailing Snowflake
- * suffix, same `[a-z0-9-]` charset, collision retry with `-2`, `-3`…
+ * Renames the Clerk org (authoritative for name) and keeps `workspaces`
+ * in sync. This Clerk instance has org slugs disabled, so the slug is
+ * generated locally from the new name and persisted only in Supabase —
+ * same `[a-z0-9-]` charset, collision retry with `-2`, `-3`… against the
+ * `workspaces.slug` column.
  *
  * Authorization:
  *   Caller MUST be an admin of the active organization. `org:admin` is the
@@ -77,36 +78,33 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  // ── PATCH Clerk with name + slug, retry on slug collision ────────
-  let finalSlug: string | null = null;
-  let patched: { id: string; name: string; slug: string } | null = null;
-  let lastError: unknown = null;
-
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const candidate = attempt === 0 ? baseSlug : `${baseSlug}-${attempt + 1}`;
-    try {
-      patched = await updateOrganization(orgId, { name, slug: candidate });
-      finalSlug = patched.slug;
-      break;
-    } catch (err) {
-      lastError = err;
-      const status = (err as { status?: number })?.status;
-      const msg = (err as { message?: string })?.message ?? String(err);
-      const isSlugCollision =
-        status === 422 && /slug/i.test(msg) && /(taken|exist|conflict|unique)/i.test(msg);
-      if (!isSlugCollision) break; // non-collision error → bail
-      // else try next variant
-    }
-  }
-
-  if (!patched || !finalSlug) {
-    const status = (lastError as { status?: number })?.status;
-    const msg = (lastError as { message?: string })?.message ?? 'Clerk update failed';
+  // ── PATCH Clerk with name only ───────────────────────────────────
+  // This Clerk instance has org slugs disabled, so the slug field is
+  // rejected. We own the slug in `workspaces` and resolve uniqueness there.
+  let patched: { id: string; name: string; slug: string };
+  try {
+    patched = await updateOrganization(orgId, { name });
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
+    const msg = (err as { message?: string })?.message ?? 'Clerk update failed';
     apiLogger.warn({ orgId, userId, err: msg, status }, '[api/organization] rename failed');
     return NextResponse.json(
       { error: 'update_failed', message: msg },
       { status: status && status >= 400 && status < 600 ? status : 500 },
     );
+  }
+
+  // ── Resolve a unique slug against Supabase ───────────────────────
+  let finalSlug = baseSlug;
+  for (let attempt = 1; attempt < 10; attempt++) {
+    const { data: conflict } = await supabaseAdmin
+      .from('workspaces')
+      .select('clerk_org_id')
+      .eq('slug', finalSlug)
+      .neq('clerk_org_id', orgId)
+      .maybeSingle();
+    if (!conflict) break;
+    finalSlug = `${baseSlug}-${attempt + 1}`;
   }
 
   // ── Write-through to Supabase so the response is self-consistent ──
