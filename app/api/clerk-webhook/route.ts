@@ -175,9 +175,12 @@ async function handleOrgCreated(data: ClerkOrgData) {
 }
 
 async function handleOrgUpdated(data: ClerkOrgData) {
+  // Slugs are disabled on this Clerk instance — `data.slug` is the frozen
+  // legacy value and must NOT overwrite the authoritative slug we store in
+  // Supabase (owned and written by PATCH /api/organization). Sync name only.
   const { error } = await supabaseAdmin
     .from('workspaces')
-    .update({ name: data.name, slug: data.slug ?? data.id })
+    .update({ name: data.name })
     .eq('clerk_org_id', data.id);
   if (error) throw new Error(`workspaces update failed: ${error.message}`);
   apiLogger.info({ clerkOrgId: data.id }, '[clerk-webhook] workspace updated');
