@@ -223,7 +223,7 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     if (!userId) return;
     setLoadingDatasets(true);
     try {
-      const res = await fetch(`/api/datasets)}&limit=500`);
+      const res = await fetch(`/api/datasets?limit=500`);
       if (res.ok) {
         const json = await res.json();
         setDatasets(json.datasets || []);
@@ -240,7 +240,7 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     if (!userId) return;
     setLoadingOT(true);
     try {
-      const res = await fetch(`/api/model)}`);
+      const res = await fetch(`/api/model?`);
       if (!res.ok) return;
       const text = await res.text();
       if (text.startsWith('<!') || text.startsWith('<html')) return;

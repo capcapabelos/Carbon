@@ -29,7 +29,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { enrichDatasetsWithOrphanFlag } from '@/lib/datasets/orphan-rebirth';
 import { requirePermission } from '@/lib/graphs/auth';
 
@@ -84,6 +84,10 @@ async function enrichLinkTypeFiles(files: any[]) {
 // ============================================================================
 
 export async function GET(request: NextRequest) {
+  return withRLSContext(() => handleGET(request));
+}
+
+async function handleGET(request: NextRequest) {
   const ctx = await requirePermission('view');
   if (!ctx.ok) return ctx.response;
   const { userId } = ctx;
@@ -696,6 +700,10 @@ export async function GET(request: NextRequest) {
 // ============================================================================
 
 export async function POST(request: NextRequest) {
+  return withRLSContext(() => handlePOST(request));
+}
+
+async function handlePOST(request: NextRequest) {
   const ctx = await requirePermission('write');
   if (!ctx.ok) return ctx.response;
   const { userId, workspaceId } = ctx;
@@ -779,6 +787,10 @@ const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'ob
 // ============================================================================
 
 export async function PUT(request: NextRequest) {
+  return withRLSContext(() => handlePUT(request));
+}
+
+async function handlePUT(request: NextRequest) {
   const ctx = await requirePermission('write');
   if (!ctx.ok) return ctx.response;
   const { userId, workspaceId } = ctx;
@@ -912,6 +924,10 @@ export async function PUT(request: NextRequest) {
 // ============================================================================
 
 export async function DELETE(request: NextRequest) {
+  return withRLSContext(() => handleDELETE(request));
+}
+
+async function handleDELETE(request: NextRequest) {
   const ctx = await requirePermission('write');
   if (!ctx.ok) return ctx.response;
   const { userId, workspaceId } = ctx;

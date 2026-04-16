@@ -43,6 +43,8 @@ import styles from '../dashboards.module.css';
 import type { DashboardDataset, DatasetColumn, PlanNode, QueryHistoryEntry } from './types';
 import { inferRole, uid } from './types';
 import PaginationFooter from '@/components/workspace/shared/PaginationFooter';
+import TypeBadge from '@/components/workspace/shared/TypeBadge';
+import { inferType, normalizeDbType } from '@/lib/types/base-types';
 
 // ============================================================================
 // PROPS
@@ -399,7 +401,7 @@ export default function DatasetEditorPanel({
       // Use preview rows if available (from DashboardBuilder's fetch)
       if (previewRows && previewRows.length > 0) {
         setResultRows(previewRows);
-        setResultColumns(previewColumns?.map(c => c.name) || Object.keys(previewRows[0] || {}));
+        setResultColumns(previewColumns?.map(c => c.name) || Object.keys(previewRows[0] || {}).filter(k => k !== '_row_index'));
       } else {
         setResultRows([]);
         setResultColumns([]);
@@ -595,6 +597,33 @@ export default function DatasetEditorPanel({
       if (abortRef.current) abortRef.current.abort();
     };
   }, []);
+
+  // ── Column canonical types ──
+  // Resolve each column to a canonical base type from the platform's closed
+  // list (lib/types/base-types). Prefers the raw DB type carried in
+  // `previewColumns` (reference datasets + backing object-type schemas) and
+  // falls back to value inference for query results. Reused by the result
+  // table header, the Schema tab, and the schema info line — all sharing the
+  // same icon + colour as the Datasets tab via <TypeBadge/>.
+  const columnTypeMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (previewColumns) {
+      for (const c of previewColumns) {
+        if (c?.name) map.set(c.name, normalizeDbType(c.type || ''));
+      }
+    }
+    for (const col of resultColumns) {
+      if (map.has(col)) continue;
+      const samples: any[] = [];
+      for (const r of resultRows) {
+        if (samples.length >= 20) break;
+        const v = r[col];
+        if (v != null) samples.push(v);
+      }
+      map.set(col, inferType(samples));
+    }
+    return map;
+  }, [previewColumns, resultColumns, resultRows]);
 
   // ── Schema info line ──
   const schemaInfo = useMemo(() => {
@@ -968,31 +997,26 @@ export default function DatasetEditorPanel({
               <PlanTree node={planData} />
             </div>
           ) : resultTab === 'schema' && resultColumns.length > 0 ? (
-            /* Schema tab */
+            /* Schema tab — base types come from the shared closed list used
+               everywhere else (Datasets tab, Model Manager, Row Editor). */
             <table className={styles.previewTable}>
               <thead>
                 <tr>
                   <th className={styles.previewTh}>#</th>
                   <th className={styles.previewTh}>Column</th>
                   <th className={styles.previewTh}>Type</th>
-                  <th className={styles.previewTh}>Role</th>
                 </tr>
               </thead>
               <tbody>
                 {resultColumns.map((col, i) => {
-                  const sample = resultRows.find(r => r[col] != null)?.[col];
-                  let type = 'STRING';
-                  if (typeof sample === 'number') type = Number.isInteger(sample) ? 'INTEGER' : 'NUMERIC';
-                  else if (typeof sample === 'boolean') type = 'BOOLEAN';
-                  else if (typeof sample === 'string' && /^\d{4}-\d{2}-\d{2}/.test(sample)) type = 'DATETIME';
-                  const role = inferRole(type);
-                  const roleIcon = role === 'measure' ? '📐' : role === 'temporal' ? '📅' : '🏷️';
+                  const canonical = columnTypeMap.get(col) || 'String';
                   return (
                     <tr key={col} className={styles.previewTr}>
                       <td className={styles.previewTd} style={{ color: 'var(--ws-text-quaternary)', textAlign: 'center', width: 40 }}>{i + 1}</td>
                       <td className={styles.previewTd} style={{ fontWeight: 600 }}>{col}</td>
-                      <td className={styles.previewTd} style={{ fontFamily: "'SF Mono', monospace", fontSize: 11, textTransform: 'uppercase', color: 'var(--ws-text-tertiary)' }}>{type}</td>
-                      <td className={styles.previewTd}><span style={{ fontSize: 11 }}>{roleIcon} {role}</span></td>
+                      <td className={styles.previewTd}>
+                        <TypeBadge type={canonical} compact={false} />
+                      </td>
                     </tr>
                   );
                 })}
@@ -1005,13 +1029,15 @@ export default function DatasetEditorPanel({
                 <tr>
                   <th className={styles.previewTh}>#</th>
                   {resultColumns.map(col => {
-                    const sample = resultRows.find(r => r[col] != null)?.[col];
-                    const isNum = typeof sample === 'number';
-                    const roleIcon = isNum ? '📐' : '🏷️';
+                    const canonical = columnTypeMap.get(col) || 'String';
                     return (
                       <th key={col} className={styles.previewTh}>
-                        <span style={{ marginRight: 4, fontSize: 10 }}>{roleIcon}</span>
-                        {col}
+                        <span style={{
+                          display: 'inline-flex', alignItems: 'center', gap: 6,
+                        }}>
+                          <TypeBadge type={canonical} />
+                          {col}
+                        </span>
                       </th>
                     );
                   })}
@@ -1019,14 +1045,19 @@ export default function DatasetEditorPanel({
               </thead>
               <tbody>
                 {resultRows.slice(0, 500).map((row, i) => {
-                  // Camino Z: when paginating, show GLOBAL row number across pages
-                  // (1-100 page 1, 101-200 page 2, …) so the user always knows
-                  // where they are in the dataset.
-                  const globalRowNum = previewPagination
-                    ? previewPagination.page * previewPagination.pageSize + i + 1
-                    : i + 1;
+                  // Keyset pagination: prefer the authoritative `_row_index`
+                  // attached by the fetcher (stable across page moves, matches
+                  // the dataset's source-of-truth ordinal). Fall back to the
+                  // offset arithmetic only for rows produced locally by the
+                  // SQL/Cypher editor where no index exists.
+                  const rowIndex = typeof row._row_index === 'number' ? row._row_index : null;
+                  const globalRowNum = rowIndex != null
+                    ? rowIndex + 1
+                    : previewPagination
+                      ? previewPagination.page * previewPagination.pageSize + i + 1
+                      : i + 1;
                   return (
-                  <tr key={i} className={styles.previewTr}>
+                  <tr key={rowIndex ?? i} className={styles.previewTr}>
                     <td className={styles.previewTd} style={{ color: 'var(--ws-text-quaternary)', textAlign: 'center', width: 40 }}>{globalRowNum}</td>
                     {resultColumns.map(col => {
                       const val = row[col];

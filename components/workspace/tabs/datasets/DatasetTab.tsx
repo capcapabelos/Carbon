@@ -18,8 +18,8 @@ import {
   Check, Loader2, PanelRightClose, AlertCircle,
   ChevronsUpDown,
 } from 'lucide-react';
-import { renderDataTypeIcon, renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
-import { getTypeMeta, normalizeDbType } from '@/lib/types/base-types';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import TypeBadge from '@/components/workspace/shared/TypeBadge';
 import type { OnMount } from '@monaco-editor/react';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { useUser } from '@clerk/nextjs';
@@ -75,24 +75,6 @@ interface DatasetRow {
 // ============================================================================
 // TYPE CONFIG
 // ============================================================================
-
-const ICON_SIZE: Record<string, number> = {
-  numerical: 22,
-};
-const DEFAULT_ICON_SIZE = 14;
-
-function TypeBadge({ type }: { type: string }) {
-  const canonical = normalizeDbType(type);
-  const meta = getTypeMeta(canonical);
-  const size = ICON_SIZE[meta.icon] ?? DEFAULT_ICON_SIZE;
-  const label = canonical.length > 6 ? canonical.slice(0, 5) : canonical;
-  return (
-    <span className={s.typeBadge} style={{ color: meta.color }} title={type}>
-      {renderDataTypeIcon(canonical, size)}
-      {label}
-    </span>
-  );
-}
 
 // ============================================================================
 // UTILS
@@ -863,7 +845,7 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
     if (!userId) return;
     setLoadingList(true);
     try {
-      const res = await fetch(`/api/datasets)}&limit=500`);
+      const res = await fetch(`/api/datasets?limit=500`);
       if (res.ok) {
         const json = await res.json();
         const list: DatasetRecord[] = json.datasets || [];
@@ -1033,7 +1015,7 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
             // If cloning, copy rows from source to new dataset
             if (cloneSource) {
               try {
-                const srcRows = await fetch(`/api/datasets)}&datasetId=${cloneSource.id}&rows=true&pageSize=50000`);
+                const srcRows = await fetch(`/api/datasets?&datasetId=${cloneSource.id}&rows=true&pageSize=50000`);
                 if (srcRows.ok) {
                   const { rows: srcData } = await srcRows.json();
                   if (srcData && srcData.length > 0) {

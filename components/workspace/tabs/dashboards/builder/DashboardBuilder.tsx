@@ -833,9 +833,10 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(null);
   const selectedDataset = useMemo(() => datasets.find(d => d.id === selectedDatasetId) || null, [datasets, selectedDatasetId]);
 
-  // Auto-sync: ensure every attachedSource of type 'dataset' has a reference dataset.
-  // Only updates local state — does NOT call updateDash to avoid setState-during-render.
-  // The dashboard will persist datasets on next user-triggered save.
+  // Auto-sync: ensure every attachedSource that resolves to tabular data has
+  // a reference dataset. Includes `dataset` sources and `object_type` sources
+  // whose backing dataset is known (meta.dataset_id) — schema comes from the
+  // backing dataset, not the twin.
   const syncedRef = useRef(false);
   useEffect(() => {
     if (syncedRef.current) return;
@@ -843,9 +844,12 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
     setDatasets(prev => {
       const existingSourceIds = new Set(prev.filter(d => d.sourceId).map(d => d.sourceId));
-      const missing = attachedSources.filter(src =>
-        src.type === 'dataset' && !existingSourceIds.has(src.id)
-      );
+      const missing = attachedSources.filter(src => {
+        if (existingSourceIds.has(src.id)) return false;
+        if (src.type === 'dataset') return true;
+        if (src.type === 'object_type' && src.meta?.dataset_id) return true;
+        return false;
+      });
       if (missing.length === 0) return prev;
 
       return [...prev, ...missing.map(src => ({
@@ -862,8 +866,9 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Refresh attached source metadata (icon, color) from the server on mount
-  // so that changes made in Model Manager are reflected in the sidebar
+  // Refresh attached source metadata (icon, color, backing dataset schema)
+  // from the server on mount so Model Manager edits (and any schema drift on
+  // the backing dataset) are reflected here.
   useEffect(() => {
     if (!userId || attachedSources.length === 0) return;
     const objectTypeSources = attachedSources.filter(s =>
@@ -876,18 +881,44 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
         const resp = await fetch(`/api/dashboards/data?source=object_type`);
         if (!resp.ok) return;
         const data = await resp.json();
-        const freshTypes = new Map<string, { icon: string; color: string }>();
-        for (const ot of (data.items || [])) {
-          freshTypes.set(ot.id, { icon: ot.icon, color: ot.color });
-        }
+        const freshTypes = new Map<string, any>();
+        for (const ot of (data.items || [])) freshTypes.set(ot.id, ot);
 
         let changed = false;
         const updated = attachedSources.map(src => {
           const fresh = freshTypes.get(src.id);
           if (!fresh) return src;
-          if (src.meta?.icon === fresh.icon && src.meta?.color === fresh.color) return src;
+
+          const freshFields: SourceField[] = (fresh.dataset_schema || []).map((col: any) => {
+            const key = col.name || col.column_name;
+            const dt = col.data_type || col.type || 'text';
+            return {
+              key, name: key,
+              displayName: col.display_name || key,
+              dataType: dt,
+              role: inferRole(dt),
+            };
+          });
+
+          const nextMeta = {
+            ...src.meta,
+            icon: fresh.icon, color: fresh.color,
+            dataset_id: fresh.dataset_id || null,
+            dataset_name: fresh.dataset_name || null,
+            dataset_status: fresh.dataset_status || null,
+          };
+
+          const metaChanged =
+            src.meta?.icon !== nextMeta.icon ||
+            src.meta?.color !== nextMeta.color ||
+            src.meta?.dataset_id !== nextMeta.dataset_id;
+          const fieldsChanged =
+            src.fields.length !== freshFields.length ||
+            src.fields.some((f, i) => f.name !== freshFields[i]?.name || f.dataType !== freshFields[i]?.dataType);
+
+          if (!metaChanged && !fieldsChanged) return src;
           changed = true;
-          return { ...src, meta: { ...src.meta, icon: fresh.icon, color: fresh.color } };
+          return { ...src, meta: nextMeta, fields: freshFields };
         });
 
         if (changed) setAttachedSources(updated);
@@ -1021,13 +1052,29 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     const src = attachedSources.find(s => s.id === id);
     if (!src) { setSelectedDatasetId(null); return; }
 
-    // For object_type sources: check if already has a Cypher query dataset, else create one
+    // For object_type sources: prefer a reference dataset backed by the real
+    // dataset (schema from dataset, not twin). Only fall back to a Cypher
+    // template when the object_type has no backing dataset_id.
     if (src.type === 'object_type') {
+      const existingRef = datasets.find(d => d.type === 'reference' && d.sourceId === id);
+      if (existingRef) { setSelectedDatasetId(existingRef.id); return; }
+
+      if (src.meta?.dataset_id) {
+        const refDs = createRefDataset(src);
+        const next = [...datasets, refDs];
+        setDatasets(next);
+        setSelectedDatasetId(refDs.id);
+        queueMicrotask(() => {
+          updateDash({ ...dash, datasets: next, updatedAt: new Date().toISOString() });
+        });
+        return;
+      }
+
       const existingCypher = datasets.find(d => d.type === 'query' && d.sourceId === id);
       if (existingCypher) {
         setSelectedDatasetId(existingCypher.id);
       } else {
-        // Auto-create a query dataset from the object type template
+        // Fallback: object_type without a backing dataset → Cypher twin template
         const tpl = generateCypherForSource(src);
         const cypherDs: DashboardDataset = {
           id: genId('qds'),
@@ -1076,12 +1123,24 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     setIsCreatingDataset(false);
   }, []);
 
-  // ─── Real preview data — Camino Z paginated ───
-  // Datasets can hold millions of rows so we never fetch them all.
-  // PREVIEW_PAGE_SIZE controls how many rows we pull per page from
-  // /api/datasets. `previewPage` resets to 0 whenever the previewSource
-  // changes; `previewLoadingPage` is the inline indicator for navigations
-  // (distinct from `previewLoading` which is the initial big spinner).
+  // ─── Real preview data — keyset-paginated (datasets-tab paradigm) ───
+  // Datasets can hold millions of rows so we never scan by offset. Each page
+  // is fetched via `afterIndex=<row_index>` cursor — O(1) regardless of page
+  // depth — and the cursor for the NEXT page is appended to `previewCursorsRef`
+  // after every successful response. Prev nav just decrements the page and
+  // re-reads the existing cursor for that page.
+  //
+  // State layout:
+  //   • previewPage           — 0-indexed page counter
+  //   • previewCursorsRef     — cursor history; previewCursorsRef.current[n]
+  //                             is the `afterIndex` needed to fetch page n
+  //                             (null = first page). Lives in a ref so cursor
+  //                             appends don't retrigger the fetch effect.
+  //   • previewLoading        — initial big spinner (first-ever fetch)
+  //   • previewLoadingPage    — inline spinner during navigation
+  //   • previewHasMore        — gates the Next button; surfaced in footer
+  //   • previewTotalRows      — authoritative dataset size; used for total
+  //                             pages in PaginationFooter
   const PREVIEW_PAGE_SIZE = 100;
   const [previewRows, setPreviewRows] = useState<Record<string, any>[]>([]);
   const [previewColumns, setPreviewColumns] = useState<{ name: string; type: string }[]>([]);
@@ -1090,9 +1149,17 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   const [previewLoadingPage, setPreviewLoadingPage] = useState(false);
   const [previewPage, setPreviewPage] = useState(0);
   const [previewHasMore, setPreviewHasMore] = useState(false);
+  // Cursor history (ref, not state): writes don't trigger the fetch effect,
+  // and reads happen inline at fetch time so they always see the latest value.
+  const previewCursorsRef = useRef<(number | null)[]>([null]);
 
-  // Reset paging whenever the preview source changes
-  useEffect(() => { setPreviewPage(0); }, [previewSource?.id, previewSource?.type]);
+  // Reset paging + cursor history whenever the preview source changes.
+  // A new source invalidates every cached cursor because row_index ordinals
+  // only make sense within a single dataset.
+  useEffect(() => {
+    setPreviewPage(0);
+    previewCursorsRef.current = [null];
+  }, [previewSource?.id, previewSource?.type, previewSource?.meta?.dataset_id]);
 
   useEffect(() => {
     if (!previewSource || !userId) {
@@ -1100,8 +1167,16 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
       setPreviewHasMore(false);
       return;
     }
-    const graphTypes = new Set(['object_type', 'objects', 'link_type', 'twin_graph']);
-    if (graphTypes.has(previewSource.type)) {
+    // Resolve the dataset_id to preview: for `dataset` sources that's the
+    // source id itself; for `object_type` sources it's the backing dataset
+    // (meta.dataset_id). Everything else falls through to the graph/empty
+    // preview path.
+    const backingDatasetId =
+      previewSource.type === 'dataset' ? previewSource.id
+      : previewSource.type === 'object_type' ? (previewSource.meta?.dataset_id || null)
+      : null;
+
+    if (!backingDatasetId) {
       setPreviewRows([]); setPreviewColumns([]); setPreviewTotalRows(0);
       setPreviewLoading(false); setPreviewLoadingPage(false); setPreviewHasMore(false);
       return;
@@ -1116,22 +1191,46 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
     (async () => {
       try {
-        if (previewSource.type === 'dataset') {
-          const resp = await fetch(
-            `/api/datasets?datasetId=${previewSource.id}&rows=true&page=${previewPage}&pageSize=${PREVIEW_PAGE_SIZE}`
-          );
-          if (resp.ok) {
-            const data = await resp.json();
-            const schemaArr = data.dataset?.schema || [];
-            const rows = (data.rows || []).map((r: any) => r.data || r);
-            if (!cancelled) {
-              setPreviewColumns(schemaArr.map((col: any) => ({ name: col.name || col.column_name, type: col.type || col.data_type || 'STRING' })));
-              setPreviewRows(rows);
-              setPreviewTotalRows(data.totalRows ?? rows.length);
-              setPreviewHasMore(!!data.hasMore);
+        const cursor = previewCursorsRef.current[previewPage] ?? null;
+        const params = new URLSearchParams({
+          datasetId: backingDatasetId,
+          rows: 'true',
+          pageSize: String(PREVIEW_PAGE_SIZE),
+        });
+        if (cursor !== null) params.set('afterIndex', String(cursor));
+
+        const resp = await fetch(`/api/datasets?${params.toString()}`);
+        if (resp.ok) {
+          const data = await resp.json();
+          const schemaArr = data.dataset?.schema || [];
+          // Unwrap {row_index, data} envelopes into flat row objects while
+          // preserving the source ordinal as `_row_index` so the editor can
+          // render stable, globally-correct row numbers across pages.
+          const rows = (data.rows || []).map((r: any) => {
+            if (r && typeof r === 'object' && 'data' in r && 'row_index' in r) {
+              return { ...(r.data || {}), _row_index: r.row_index };
             }
-            return;
+            return r;
+          });
+          if (!cancelled) {
+            setPreviewColumns(schemaArr.map((col: any) => ({ name: col.name || col.column_name, type: col.type || col.data_type || 'STRING' })));
+            setPreviewRows(rows);
+            setPreviewTotalRows(data.totalRows ?? rows.length);
+            setPreviewHasMore(!!data.hasMore);
+            // Append the cursor for the NEXT page so forward nav stays O(1).
+            // Slice to `previewPage + 1` first: if the user navigated back and
+            // then forward along a different branch, we discard any stale
+            // cursors that came after the current page.
+            if (data.hasMore && typeof data.nextCursor === 'number') {
+              const history = previewCursorsRef.current;
+              if (history[previewPage + 1] !== data.nextCursor) {
+                const next = history.slice(0, previewPage + 1);
+                next.push(data.nextCursor);
+                previewCursorsRef.current = next;
+              }
+            }
           }
+          return;
         }
       } catch (err) {
         console.warn('[DashboardBuilder] Preview fetch failed:', err);
@@ -1195,23 +1294,25 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
   // ── Data source attach/detach ──
   const handleAttachSource = useCallback((src: AttachedSource) => {
-    // For object_types, auto-create a Cypher query dataset
-    // For datasets, create a reference dataset
-    const newDs: DashboardDataset = src.type === 'object_type'
-      ? (() => {
-          const tpl = generateCypherForSource(src);
-          return {
-            id: genId('qds'),
-            name: tpl.suggestedName,
-            type: 'query' as const,
-            queryLanguage: 'cypher' as const,
-            query: tpl.query,
-            queryStatus: 'idle' as const,
-            sourceId: src.id,
-            resultSchema: [],
-          };
-        })()
-      : createRefDataset(src);
+    // object_types with a backing dataset are treated as references to that
+    // dataset — schema comes from the dataset, not the twin. Only fall back
+    // to a Cypher/twin query dataset if there is no backing dataset_id.
+    const newDs: DashboardDataset = (() => {
+      if (src.type === 'object_type' && !src.meta?.dataset_id) {
+        const tpl = generateCypherForSource(src);
+        return {
+          id: genId('qds'),
+          name: tpl.suggestedName,
+          type: 'query' as const,
+          queryLanguage: 'cypher' as const,
+          query: tpl.query,
+          queryStatus: 'idle' as const,
+          sourceId: src.id,
+          resultSchema: [],
+        };
+      }
+      return createRefDataset(src);
+    })();
 
     const nextSources = [...attachedSources, src];
     const nextDatasets = [...datasets, newDs];
@@ -1230,7 +1331,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     if (sources.length === 0) return;
 
     const newDatasets: DashboardDataset[] = sources.map(src => {
-      if (src.type === 'object_type') {
+      if (src.type === 'object_type' && !src.meta?.dataset_id) {
         const tpl = generateCypherForSource(src);
         return {
           id: genId('qds'),

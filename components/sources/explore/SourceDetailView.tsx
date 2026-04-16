@@ -448,10 +448,22 @@ export default function SourceDetailView({
 
           // ── Only POST /connect for NEW sources (with real credentials) ──
           if (!credentialId) {
+            const loc = sourceConfig.projectLocation;
+            if (!loc?.projectId) {
+              throw new Error('Project location is required to connect a source.');
+            }
             const connectResp = await fetch(`/api/integrations/${serviceId}/connect`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ userId, credentials: sourceConfig.credentials }),
+              body: JSON.stringify({
+                userId,
+                credentials: sourceConfig.credentials,
+                sourceName: sourceConfig.sourceName,
+                projectId: loc.projectId,
+                projectName: loc.projectName,
+                parentFolderId: loc.folderId,
+                folderPath: loc.folderPath,
+              }),
             });
             if (!connectResp.ok) {
               const err = await connectResp.json().catch(() => ({}));
@@ -670,7 +682,7 @@ export default function SourceDetailView({
     if (!service) return;
     try {
       const resp = await fetch(
-        `/api/datasets)}&service=${encodeURIComponent(service)}&limit=500`
+        `/api/datasets?service=${encodeURIComponent(service)}&limit=500`
       );
       if (!resp.ok) return;
       const data = await resp.json();

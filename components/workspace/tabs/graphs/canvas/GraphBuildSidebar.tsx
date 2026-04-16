@@ -279,7 +279,7 @@ export default function GraphBuildSidebar({
     setDatasetsLoading(true);
     setDatasetsError(null);
     fetch(
-      `/api/datasets)}&credentialId=${encodeURIComponent(
+      `/api/datasets?&credentialId=${encodeURIComponent(
         credentialId,
       )}`,
     )

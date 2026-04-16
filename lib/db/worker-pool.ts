@@ -275,7 +275,7 @@ async function getCredential(
   credentialId: string, userId: string,
 ): Promise<{ encrypted_data: any; metadata: any } | null> {
   const { rows } = await query(
-    'SELECT encrypted_data, metadata FROM user_credentials WHERE id = $1 AND user_id = $2',
+    'SELECT encrypted_data, metadata FROM user_credentials WHERE id = $1 AND created_by = $2',
     [credentialId, userId],
   );
   return rows[0] || null;
@@ -323,8 +323,11 @@ interface SyncFileRow {
 }
 
 async function getSyncFile(syncFileId: string): Promise<SyncFileRow | null> {
+  // NOTE: the source-of-truth column is `created_by` (renamed from user_id
+  // by the workspaces migration). We alias it back to `user_id` in the
+  // result shape so downstream consumers keep their existing types.
   const { rows } = await query<SyncFileRow>(
-    `SELECT id, user_id, project_id, parent_id, source_id, metadata
+    `SELECT id, created_by AS user_id, project_id, parent_id, source_id, metadata
      FROM project_files
      WHERE id = $1
        AND type = 'sync'
@@ -340,7 +343,7 @@ async function getSyncFile(syncFileId: string): Promise<SyncFileRow | null> {
  */
 async function getSyncFilesByCredential(credentialId: string): Promise<SyncFileRow[]> {
   const { rows } = await query<SyncFileRow>(
-    `SELECT id, user_id, project_id, parent_id, source_id, metadata
+    `SELECT id, created_by AS user_id, project_id, parent_id, source_id, metadata
      FROM project_files
      WHERE source_id = $1
        AND type = 'sync'
@@ -421,7 +424,7 @@ async function getDueSyncFiles(limit: number): Promise<DueSyncFileRow[]> {
   // ids in practice.
   const { rows } = await query<DueSyncFileRow>(
     `SELECT pf.id,
-            pf.user_id,
+            pf.created_by AS user_id,
             pf.source_id,
             uc.service_type,
             pf.metadata
@@ -493,7 +496,7 @@ async function setNextSyncAt(
     if (!serviceType) throw new Error('setNextSyncAt for api_connections requires serviceType');
     await query(
       `UPDATE api_connections SET next_sync_at = $1, updated_at = NOW()
-       WHERE user_id = $2 AND service_type = $3 AND connection_status = 'connected'`,
+       WHERE created_by = $2 AND service_type = $3 AND connection_status = 'connected'`,
       [nextSyncAt.toISOString(), idOrUserId, serviceType],
     );
   }
@@ -503,7 +506,7 @@ async function getDueCredentials(limit: number): Promise<Array<{
   id: string; user_id: string; service_type: string;
 }>> {
   const { rows } = await query(
-    `SELECT id, user_id, service_type
+    `SELECT id, created_by AS user_id, service_type
      FROM user_credentials
      WHERE next_sync_at <= NOW() AND next_sync_at IS NOT NULL
      ORDER BY next_sync_at ASC LIMIT $1`,
@@ -516,7 +519,7 @@ async function getDueConnections(limit: number): Promise<Array<{
   user_id: string; service_type: string;
 }>> {
   const { rows } = await query(
-    `SELECT user_id, service_type
+    `SELECT created_by AS user_id, service_type
      FROM api_connections
      WHERE next_sync_at <= NOW() AND next_sync_at IS NOT NULL
        AND connection_status = 'connected'
@@ -602,11 +605,16 @@ async function clearPollingState(
 async function getApiConnection(
   userId: string, serviceType: string,
 ): Promise<Record<string, any> | null> {
+  // `workspace_id` / `workspace_name` here are the EXTERNAL service's
+  // workspace (e.g. Slack team id, Notion workspace). They predate our
+  // internal multi-tenant model, hence the name collision with the new
+  // tenant-scoping column. We select both — the tenant `workspace_id`
+  // is the uuid one, the service's is free-form text.
   const { rows } = await query(
-    `SELECT user_id, service_type, access_token, refresh_token, expires_at,
+    `SELECT created_by AS user_id, service_type, access_token, refresh_token, expires_at,
             workspace_id, workspace_name, data, connection_status, integration_id
      FROM api_connections
-     WHERE user_id = $1 AND service_type = $2 AND connection_status = 'connected'`,
+     WHERE created_by = $1 AND service_type = $2 AND connection_status = 'connected'`,
     [userId, serviceType],
   );
   return rows[0] || null;
@@ -619,7 +627,7 @@ async function updateApiConnectionData(
     `UPDATE api_connections
      SET data = COALESCE(data, '{}'::jsonb) || $1::jsonb,
          updated_at = NOW()
-     WHERE user_id = $2 AND service_type = $3 AND connection_status = 'connected'`,
+     WHERE created_by = $2 AND service_type = $3 AND connection_status = 'connected'`,
     [JSON.stringify(updates), userId, serviceType],
   );
 }

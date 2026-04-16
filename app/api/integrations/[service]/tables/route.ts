@@ -38,7 +38,7 @@ import { Queue } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import crypto from 'crypto';
 import { requirePermission } from '@/lib/graphs/auth';
-import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { supabaseRLS as supabaseAdmin, withRLSContext } from '@/lib/db/supabase-rls';
 
 // ============================================================================
 // CONFIGURABLE LIMITS
@@ -597,6 +597,13 @@ async function discoverTablesInline(
 
 export async function GET(
   request: NextRequest,
+  context: { params: Promise<{ service: string }> }
+) {
+  return withRLSContext(() => handleGET(request, context));
+}
+
+async function handleGET(
+  request: NextRequest,
   { params }: { params: Promise<{ service: string }> }
 ) {
   const ctx = await requirePermission('view');
@@ -723,6 +730,13 @@ export async function GET(
  *   syncName?        — optional name for new syncs (default: "Sync N").
  */
 export async function PUT(
+  request: NextRequest,
+  context: { params: Promise<{ service: string }> }
+) {
+  return withRLSContext(() => handlePUT(request, context));
+}
+
+async function handlePUT(
   request: NextRequest,
   { params }: { params: Promise<{ service: string }> }
 ) {

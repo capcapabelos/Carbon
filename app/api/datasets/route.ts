@@ -26,7 +26,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { supabaseRLS as supabaseAdmin, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import {
   findOrphanCandidates,
@@ -54,6 +54,10 @@ const MAX_LIST_LIMIT = 1000;
 // ============================================================================
 
 export async function GET(request: NextRequest) {
+  return withRLSContext(() => handleGET(request));
+}
+
+async function handleGET(request: NextRequest) {
   const ctx = await requirePermission('write');
   if (!ctx.ok) return ctx.response;
   const { userId, workspaceId } = ctx;
@@ -337,6 +341,10 @@ export async function GET(request: NextRequest) {
 // ============================================================================
 
 export async function POST(request: NextRequest) {
+  return withRLSContext(() => handlePOST(request));
+}
+
+async function handlePOST(request: NextRequest) {
   try {
     const ctx = await requirePermission('write');
     if (!ctx.ok) return ctx.response;
@@ -407,6 +415,10 @@ export async function POST(request: NextRequest) {
 // ============================================================================
 
 export async function DELETE(request: NextRequest) {
+  return withRLSContext(() => handleDELETE(request));
+}
+
+async function handleDELETE(request: NextRequest) {
   try {
     const ctx = await requirePermission('write');
     if (!ctx.ok) return ctx.response;

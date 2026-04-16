@@ -53,7 +53,15 @@ export interface SourceField {
 }
 
 interface DatasetRow { id: string; name: string; display_name?: string; service: string; row_count: number; column_count: number; schema: any[]; status: string; updated_at: string; }
-interface ObjectTypeRow { id: string; name: string; plural_name?: string; description?: string; icon: string; color: string; record_count: number; property_count: number; dataset_name?: string; }
+interface ObjectTypeRow {
+  id: string; name: string; plural_name?: string; description?: string;
+  icon: string; color: string; record_count: number; property_count: number;
+  dataset_id?: string | null; dataset_name?: string | null;
+  // Backing dataset schema — populated by /api/dashboards/data?source=object_type
+  // so dashboards bind widget fields from the real dataset, not the twin.
+  dataset_schema?: Array<{ name?: string; column_name?: string; display_name?: string; data_type?: string; type?: string }>;
+  dataset_status?: string | null;
+}
 interface LinkTypeRow { id: string; name: string; display_name?: string; description?: string; source_type_id: string; target_type_id: string; cardinality: string; source_type_name?: string; target_type_name?: string; }
 interface ObjectRow { id: string; name: string; primary_key: string; properties: Record<string, any>; }
 interface KnowledgeFolder { id: string; name: string; type: string; parent_id?: string; children_count?: number; }
@@ -133,18 +141,36 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
   const alreadyAttachedIds = useMemo(() => new Set(attachedSources.map(s => s.id)), [attachedSources]);
   const isStagedOrAttached = useCallback((id: string) => alreadyAttachedIds.has(id) || staged.some(s => s.id === id), [alreadyAttachedIds, staged]);
 
-  // Fetch on category change
+  // Fetch on category change.
+  // The `dataset` branch hits /api/datasets directly — same endpoint the
+  // Training Wizard's DataSourceSelector uses, which is the proven path
+  // for "list every dataset this user can see". Going through
+  // /api/dashboards/data here was returning 0 rows in some workspaces; the
+  // wizard endpoint never has, so we align on it for parity.
+  // Other categories continue to use /api/dashboards/data because they have
+  // no equivalent dedicated endpoint yet.
   const fetchCategory = useCallback(async (cat: DataSourceType) => {
     if (!userId) return;
     setIsLoading(true);
     try {
+      if (cat === 'dataset') {
+        const resp = await fetch(`/api/datasets?limit=200`);
+        if (!resp.ok) throw new Error('Failed');
+        const data = await resp.json();
+        // Match the training wizard's filter: hide trashed datasets, keep
+        // every other status (active/orphaned/etc) so the picker reflects
+        // exactly what the user sees in the Datasets tab.
+        const list = (data.datasets || []).filter((ds: any) => ds.status !== 'trashed');
+        setDatasets(list);
+        return;
+      }
+
       let url = `/api/dashboards/data?source=${cat}`;
       if (cat === 'objects' && selectedObjectTypeId) url += `&objectTypeId=${selectedObjectTypeId}`;
       const resp = await fetch(url);
       if (!resp.ok) throw new Error('Failed');
       const data = await resp.json();
       switch (cat) {
-        case 'dataset': setDatasets(data.items || []); break;
         case 'object_type': setObjectTypes(data.items || []); break;
         case 'link_type': setLinkTypes(data.items || []); break;
         case 'objects': setObjects(data.items || []); break;
@@ -179,7 +205,28 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
       }
       case 'object_type': {
         const ot = item as ObjectTypeRow;
-        return { id: ot.id, type: 'object_type', name: ot.name, displayName: ot.plural_name || ot.name, meta: { icon: ot.icon, color: ot.color, record_count: ot.record_count, property_count: ot.property_count }, fields: [] };
+        const fields: SourceField[] = (ot.dataset_schema || []).map((col: any) => {
+          const key = col.name || col.column_name;
+          const dataType = col.data_type || col.type || 'text';
+          return {
+            key, name: key,
+            displayName: col.display_name || key,
+            dataType,
+            role: inferRole(dataType),
+          };
+        });
+        return {
+          id: ot.id, type: 'object_type',
+          name: ot.name, displayName: ot.plural_name || ot.name,
+          meta: {
+            icon: ot.icon, color: ot.color,
+            record_count: ot.record_count, property_count: ot.property_count,
+            dataset_id: ot.dataset_id || null,
+            dataset_name: ot.dataset_name || null,
+            dataset_status: ot.dataset_status || null,
+          },
+          fields,
+        };
       }
       case 'link_type': {
         const lt = item as LinkTypeRow;

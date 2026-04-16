@@ -54,22 +54,26 @@ export async function GET(request: NextRequest) {
       // ──────────────────────────────────────────────────────────────────
       case 'dataset': {
         const limit = parseInt(searchParams.get('limit') || '200', 10);
-        // We deliberately do NOT filter by `status='active'` here.
-        // Orphaned datasets must remain visible in the dashboard data
-        // picker so existing dashboards keep displaying them and so the
-        // OrphanIndicator badge can render via the read-time enrichment
-        // below. The previous filter silently dropped every orphan from
-        // the picker — that was the cause of the missing warning icons
-        // in DataSourcePanel and DashboardBuilder.
+        // Mirror /api/datasets exactly — same SELECT, same client, no extra
+        // filters. The Datasets tab is the proven-working source of truth
+        // for "what datasets does this user/workspace see"; this endpoint
+        // must agree with it pixel-for-pixel or the picker desyncs from
+        // what the user can see in the Datasets tab. We surface every
+        // status (including 'archived' / 'orphaned') because hiding rows
+        // here was the historical cause of empty pickers; the panel
+        // already renders the OrphanIndicator badge for non-active rows.
         const { data, error } = await supabaseRLS
           .from('datasets')
-          .select('id, name, display_name, service, credential_id, row_count, column_count, schema, status, content_type, storage_backend, updated_at')
-          .neq('status', 'archived')
+          .select('*')
           .order('updated_at', { ascending: false })
           .limit(limit);
 
-        if (error) throw error;
+        if (error) {
+          console.error('[dashboards/data] dataset SELECT failed:', error.message);
+          throw error;
+        }
         const items = data || [];
+        console.log(`[dashboards/data] dataset list → ${items.length} rows for user ${userId}`);
         // Read-time orphan enrichment — overwrites status='orphaned' when
         // the credential is dead, so DataSourcePanel / DashboardBuilder
         // light up the OrphanIndicator without any frontend changes.
@@ -80,6 +84,9 @@ export async function GET(request: NextRequest) {
       // ──────────────────────────────────────────────────────────────────
       // OBJECT TYPES
       // ──────────────────────────────────────────────────────────────────
+      // Object types are enriched with their backing dataset's schema
+      // (`dataset_schema`). Dashboards expose that schema — not the twin's
+      // Cypher projection — as the source of truth for widget field binding.
       case 'object_type': {
         const { data, error } = await supabaseRLS
           .from('object_types')
@@ -88,7 +95,36 @@ export async function GET(request: NextRequest) {
           .order('name');
 
         if (error) throw error;
-        return NextResponse.json({ items: data || [] });
+        const items = data || [];
+
+        const datasetIds = Array.from(new Set(items.map(ot => ot.dataset_id).filter(Boolean))) as string[];
+        let schemaById = new Map<string, { schema: any[]; status: string | null }>();
+        if (datasetIds.length > 0) {
+          // Narrow SELECT — only columns we actually consume. See the
+          // comment on `case 'dataset'` above for why we avoid optional
+          // columns like storage_backend / content_type here.
+          const { data: backing } = await supabaseRLS
+            .from('datasets')
+            .select('id, schema, status')
+            .in('id', datasetIds);
+          for (const d of (backing || [])) {
+            schemaById.set(d.id, {
+              schema: d.schema || [],
+              status: d.status,
+            });
+          }
+        }
+
+        const enriched = items.map(ot => {
+          const ds = ot.dataset_id ? schemaById.get(ot.dataset_id) : null;
+          return {
+            ...ot,
+            dataset_schema: ds?.schema || [],
+            dataset_status: ds?.status || null,
+          };
+        });
+
+        return NextResponse.json({ items: enriched });
       }
 
       // ──────────────────────────────────────────────────────────────────

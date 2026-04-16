@@ -1682,7 +1682,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         for (const c of needDetails) { if (!byType.has(c.type)) byType.set(c.type, []); byType.get(c.type)!.push(c.id); }
         const fetches: Promise<void>[] = [];
         if (byType.has('dataset')) {
-          fetches.push(fetch(`/api/datasets)}&limit=500`).then(r => r.ok ? r.json() : { datasets: [] }).then(j => {
+          fetches.push(fetch(`/api/datasets?limit=500`).then(r => r.ok ? r.json() : { datasets: [] }).then(j => {
             const ids = new Set(byType.get('dataset'));
             for (const ds of (j.datasets || [])) { if (ids?.has(ds.id)) detailMap.set(ds.id, { name: ds.display_name || ds.name, metadata: { service: ds.service, rowCount: ds.row_count, columnCount: ds.column_count, credential_id: ds.credential_id, status: ds.status, _sourceItemId: ds.id } }); }
           }).catch(() => {}));
@@ -1694,13 +1694,13 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
           }).catch(() => {}));
         }
         if (byType.has('object_type')) {
-          fetches.push(fetch(`/api/model)}`).then(r => r.ok ? r.json() : { objectTypes: [] }).then(j => {
+          fetches.push(fetch(`/api/model?`).then(r => r.ok ? r.json() : { objectTypes: [] }).then(j => {
             const ids = new Set(byType.get('object_type'));
             for (const ot of (j.objectTypes || [])) { if (ids?.has(ot.id)) detailMap.set(ot.id, { name: ot.name, metadata: { objectTypeId: ot.id, color: ot.color, icon: ot.icon, _sourceItemId: ot.id } }); }
           }).catch(() => {}));
         }
         if (byType.has('link_type')) {
-          fetches.push(fetch(`/api/model)}&scope=all_link_types`).then(r => r.ok ? r.json() : { linkTypes: [] }).then(j => {
+          fetches.push(fetch(`/api/model?&scope=all_link_types`).then(r => r.ok ? r.json() : { linkTypes: [] }).then(j => {
             const ids = new Set(byType.get('link_type'));
             for (const lt of (j.linkTypes || [])) { if (ids?.has(lt.id)) detailMap.set(lt.id, { name: lt.display_name || lt.name, metadata: { _sourceItemId: lt.id } }); }
           }).catch(() => {}));

@@ -641,7 +641,7 @@ function useGraphDetails(fileId: string | undefined, userId: string): {
     (async () => {
       try {
         const res = await fetch(
-          `/api/graphs)}&fileId=${encodeURIComponent(fId)}`
+          `/api/graphs?&fileId=${encodeURIComponent(fId)}`
         );
         if (fetchIdRef.current !== fId) return;
         if (!res.ok) { setError('Failed to load graph'); return; }

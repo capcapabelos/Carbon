@@ -16,10 +16,17 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { supabaseRLS as supabaseAdmin, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 
 export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ syncFileId: string }> },
+) {
+  return withRLSContext(() => handleGET(request, context));
+}
+
+async function handleGET(
   _request: NextRequest,
   { params }: { params: Promise<{ syncFileId: string }> },
 ) {

@@ -16,14 +16,18 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 
 const MAX_RECENTS = 30;
 
 // ── GET — list ───────────────────────────────────────────────────
 
-export async function GET(_req: NextRequest) {
+export async function GET(req: NextRequest) {
+  return withRLSContext(() => handleGET(req));
+}
+
+async function handleGET(_req: NextRequest) {
   const ctx = await requirePermission('view');
   if (!ctx.ok) return ctx.response;
 
@@ -59,6 +63,10 @@ export async function GET(_req: NextRequest) {
 // ── POST — upsert + prune ────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
+  return withRLSContext(() => handlePOST(req));
+}
+
+async function handlePOST(req: NextRequest) {
   const ctx = await requirePermission('write');
   if (!ctx.ok) return ctx.response;
   const { userId, workspaceId } = ctx;

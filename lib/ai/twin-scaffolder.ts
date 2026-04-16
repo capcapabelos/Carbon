@@ -988,6 +988,21 @@ export async function scaffoldTwinKnowledge(
 ): Promise<TwinScaffoldResult> {
   const t0 = Date.now();
 
+  // Resolve the workspace from the project so our INSERTs into
+  // `project_files` (which now has a NOT NULL workspace_id) don't blow up.
+  // Every project is owned by exactly one workspace after the 20260427 migration.
+  const { data: projectRow, error: projectErr } = await supabaseAdmin
+    .from('user_projects')
+    .select('workspace_id')
+    .eq('id', projectId)
+    .maybeSingle();
+  if (projectErr || !projectRow?.workspace_id) {
+    logger.warn({ userId, projectId, error: projectErr?.message },
+      '📁 [TwinScaffold] Could not resolve workspace_id for project — aborting');
+    return emptyResult(t0);
+  }
+  const workspaceId = projectRow.workspace_id as string;
+
   const intel = await buildTwinIntelligence(userId);
 
   if (intel.types.length === 0) {
@@ -1010,7 +1025,7 @@ export async function scaffoldTwinKnowledge(
     }
   }
 
-  const result = await reconcileAndPersist(userId, projectId, plan, intel.vitals);
+  const result = await reconcileAndPersist(userId, projectId, workspaceId, plan, intel.vitals);
 
   // Log content sections per snippet for debugging
   for (const folder of plan) {
@@ -2688,7 +2703,7 @@ function enrichWithContent(plan: PlannedFolder[], intel: TwinIntelligence): void
 // STEP 4: RECONCILE + PERSIST (delta-aware)
 // ════════════════════════════════════════════════════════════════
 
-async function reconcileAndPersist(userId: string, projectId: string, plan: PlannedFolder[], vitals: TwinVitals): Promise<TwinScaffoldResult> {
+async function reconcileAndPersist(userId: string, projectId: string, workspaceId: string, plan: PlannedFolder[], vitals: TwinVitals): Promise<TwinScaffoldResult> {
   const { default: supabaseAdmin } = await import('@/lib/db/client');
   const result: TwinScaffoldResult = { foldersCreated: 0, foldersUpdated: 0, snippetsCreated: 0, snippetsUpdated: 0, itemsMarkedStale: 0, totalItems: 0, structure: [], durationMs: 0 };
 
@@ -2717,7 +2732,7 @@ async function reconcileAndPersist(userId: string, projectId: string, plan: Plan
         result.foldersUpdated++;
       }
     } else {
-      const { data: folderRow, error: folderErr } = await supabaseAdmin.from('project_files').insert({ project_id: projectId, user_id: userId, parent_id: null, name: folder.name, type: 'folder', pinned: fi === 0, sort_order: fi, metadata: { purpose: folder.purpose, origin: 'twin_scaffold' }, source_id: folder.graphNodeId || '', graph_node_id: folder.graphNodeId, graph_label: folder.graphLabel, twin_gen: currentTwinGen, auto_managed: true, trash_status: 'active' }).select('id').single();
+      const { data: folderRow, error: folderErr } = await supabaseAdmin.from('project_files').insert({ project_id: projectId, workspace_id: workspaceId, created_by: userId, parent_id: null, name: folder.name, type: 'folder', pinned: fi === 0, sort_order: fi, metadata: { purpose: folder.purpose, origin: 'twin_scaffold' }, source_id: folder.graphNodeId || '', graph_node_id: folder.graphNodeId, graph_label: folder.graphLabel, twin_gen: currentTwinGen, auto_managed: true, trash_status: 'active' }).select('id').single();
       if (folderErr || !folderRow) { logger.warn({ userId, folder: folder.name, error: folderErr }, '📁 [TwinScaffold] Folder create failed'); continue; }
       folderId = folderRow.id; touchedIds.add(folderId); result.foldersCreated++;
     }
@@ -2741,7 +2756,7 @@ async function reconcileAndPersist(userId: string, projectId: string, plan: Plan
         // Ensure metadata is safe for Supabase JSONB — strip undefined values
         // and guard against oversized payloads
         const safeMeta = JSON.parse(JSON.stringify(snippet.metadata));
-        const { data: snippetRow, error: sErr } = await supabaseAdmin.from('project_files').insert({ project_id: projectId, user_id: userId, parent_id: folderId, name: snippet.name, type: 'knowledge', pinned: snippet.metadata.autoPopulate || false, sort_order: si, metadata: safeMeta, source_id: snippet.graphNodeId || '', graph_node_id: snippet.graphNodeId, graph_label: snippet.graphLabel, twin_gen: currentTwinGen, auto_managed: true, trash_status: 'active' }).select('id').single();
+        const { data: snippetRow, error: sErr } = await supabaseAdmin.from('project_files').insert({ project_id: projectId, workspace_id: workspaceId, created_by: userId, parent_id: folderId, name: snippet.name, type: 'knowledge', pinned: snippet.metadata.autoPopulate || false, sort_order: si, metadata: safeMeta, source_id: snippet.graphNodeId || '', graph_node_id: snippet.graphNodeId, graph_label: snippet.graphLabel, twin_gen: currentTwinGen, auto_managed: true, trash_status: 'active' }).select('id').single();
         if (sErr) { logger.error({ userId, snippet: snippet.name, folder: folder.name, error: sErr.message, code: sErr.code, details: sErr.details, metaSize: JSON.stringify(safeMeta).length }, '📁 [TwinScaffold] Snippet INSERT failed'); }
         if (!sErr && snippetRow) { touchedIds.add(snippetRow.id); result.snippetsCreated++; snippetNames.push(snippet.name); }
       }

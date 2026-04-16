@@ -35,6 +35,7 @@
 //     key, so a compromised API route cannot escalate via it.
 // ═══════════════════════════════════════════════════════════════════
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { auth } from '@clerk/nextjs/server';
 import { apiLogger } from '@/lib/logger';
@@ -62,28 +63,104 @@ const SUPABASE_URL = requireEnv('NEXT_PUBLIC_SUPABASE_URL');
 const SUPABASE_ANON_KEY = requireEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY');
 
 // ── Token resolver ──────────────────────────────────────────────
+//
+// Why this file now uses AsyncLocalStorage:
+//
+// Next.js 16 tightened the request-scope check around `headers()` (which
+// Clerk's `auth()` calls internally). We observed a pattern where the
+// supabase-js v2 fetch wrapper (`fetchWithAuth` inside the library) awaits
+// our `accessToken` callback from a context that Next considers OUTSIDE
+// any request — even though the route handler is awaiting the supabase
+// query directly. The callback's `await auth()` then throws
+// `headers was called outside a request scope`, we swallow it, fall back
+// to the anon key, and RLS predictably blocks everything → 500.
+//
+// Fix: resolve the Clerk JWT EAGERLY in the route handler (where scope is
+// verified-valid), stash it in an AsyncLocalStorage, and read from there
+// inside the supabase callback. ALS propagates cleanly through await
+// chains, so supabase-js's internal machinery can't lose it.
+//
+// Handlers opt in by wrapping their body with `withRLSContext`. For paths
+// that still call the callback outside of a wrapped context (or where
+// `withRLSContext` hasn't been applied yet), we fall back to the legacy
+// direct-`auth()` path — which will succeed when it's in-scope and fail
+// to anon otherwise. Migration can be incremental.
+
+const tokenContext = new AsyncLocalStorage<string | null>();
 
 /**
- * Fetches a fresh JWT for the current Clerk session. Called by Supabase
- * JS before each HTTP request. Returns `null` when there is no session
- * OR when the fetch itself fails — in both cases the client falls back
- * to the anon role and RLS policies block access to protected rows.
+ * Wrap a route handler body to pre-resolve the Clerk JWT once and make it
+ * available to every `supabaseRLS` query it runs. Required for any handler
+ * that hits tenant data under Next.js 16 — otherwise supabase-js's
+ * deferred callback can't obtain a JWT and falls back to the anon role.
  *
- * We intentionally do NOT throw: a transient Clerk hiccup should
- * degrade to "request sees nothing" rather than "request crashes".
+ *   export async function GET(req: NextRequest) {
+ *     return withRLSContext(async () => {
+ *       // normal handler code using `supabaseRLS` as before
+ *     });
+ *   }
  */
-async function resolveAccessToken(): Promise<string | null> {
+export async function withRLSContext<T>(fn: () => Promise<T>): Promise<T> {
+  let token: string | null = null;
   try {
     const session = await auth();
-    // `getToken` returns null when there's no active session (e.g.
-    // the route was called without auth — our own requireSession()
-    // would have already rejected it, but defence in depth).
+    try {
+      token = (await session.getToken({ template: CLERK_JWT_TEMPLATE })) ?? null;
+    } catch (err) {
+      apiLogger.warn(
+        { err: err instanceof Error ? err.message : String(err) },
+        '[supabase-rls] withRLSContext: getToken threw (check JWT template name in Clerk dashboard)',
+      );
+    }
+  } catch (err) {
+    apiLogger.debug(
+      { err: err instanceof Error ? err.message : String(err) },
+      '[supabase-rls] withRLSContext: no Clerk session available',
+    );
+  }
+  return tokenContext.run(token, fn);
+}
+
+/**
+ * Detect the Next.js 16 "outside request scope" error so we can silence it.
+ * Supabase-js invokes this callback at CONSTRUCTOR TIME (see `index.mjs`
+ * line 230: `Promise.resolve(this.accessToken()).then(...)`) to initialise
+ * Realtime auth — that fires at module eval, before any request exists.
+ * The resulting Clerk error is harmless (we don't use Realtime) but noisy.
+ */
+function isOutsideRequestScopeError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('was called outside a request scope') ||
+    msg.includes('only supported in App Router')
+  );
+}
+
+async function resolveAccessToken(): Promise<string | null> {
+  // Primary path: read the token stashed by `withRLSContext` at handler
+  // entry. This is resilient to Next.js 16's request-scope checks because
+  // AsyncLocalStorage propagates cleanly through any await chain.
+  const stored = tokenContext.getStore();
+  if (stored !== undefined) return stored;
+
+  // Fallback path: legacy direct resolution. Works for handlers that
+  // haven't been migrated to `withRLSContext` yet AND happen to run the
+  // supabase query synchronously within the request's initial scope.
+  // If Next considers us out-of-scope here, we fail-closed (anon).
+  try {
+    const session = await auth();
     const token = await session.getToken({ template: CLERK_JWT_TEMPLATE });
     return token ?? null;
   } catch (err) {
+    // The supabase-js constructor fires this callback for Realtime setup
+    // at module-load — outside any request. In that case `auth()` reliably
+    // throws "outside request scope" and there's nothing to do except
+    // return null. We don't warn because it's a known-benign noise.
+    if (isOutsideRequestScopeError(err)) return null;
     apiLogger.warn(
       { err: err instanceof Error ? err.message : String(err) },
-      '[supabase-rls] Clerk getToken failed — falling back to anon',
+      '[supabase-rls] Clerk getToken failed — falling back to anon. ' +
+      'Wrap the route handler with withRLSContext() to fix.',
     );
     return null;
   }

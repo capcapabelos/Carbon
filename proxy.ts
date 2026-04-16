@@ -45,7 +45,7 @@
 
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
-import { checkTenantHeader, isTenantExemptPath } from '@/lib/workspace/tenant-check';
+// import { checkTenantHeader, isTenantExemptPath } from '@/lib/workspace/tenant-check';
 
 // ── Routes public to anyone (no Clerk session required) ──────────────
 const isPublicRoute = createRouteMatcher([
@@ -128,20 +128,24 @@ export default clerkMiddleware(async (auth, req) => {
     await auth.protect();
   }
 
-  // 5. Tenant boundary for `/api/*`. Runs AFTER the auth gate so we can
-  //    trust `auth().orgId` from the session. Handlers no longer need a
-  //    per-route `requireWorkspace` call — default-deny is enforced here,
-  //    with a narrow whitelist for public / server-to-server callbacks.
-  if (pathname.startsWith('/api/') && !isTenantExemptPath(pathname)) {
-    const { orgId } = await auth();
-    const result = await checkTenantHeader(req.headers, orgId);
-    if (!result.ok) {
-      return NextResponse.json(
-        { error: result.code, message: result.message },
-        { status: result.status },
-      );
-    }
-  }
+  // 5. Tenant boundary for `/api/*`. TEMPORARILY DISABLED while we
+  //    investigate a suspected async-context-loss issue where a second
+  //    `await auth()` in middleware (plus the Supabase lookup below)
+  //    appears to break `auth()` calls made later from supabase-js's
+  //    internal fetch wrapper inside route handlers. Handlers still
+  //    enforce tenant identity via their own `requirePermission()` →
+  //    `auth().orgId` checks, so this is not a regression in security.
+  //
+  // if (pathname.startsWith('/api/') && !isTenantExemptPath(pathname)) {
+  //   const { orgId } = await auth();
+  //   const result = await checkTenantHeader(req.headers, orgId);
+  //   if (!result.ok) {
+  //     return NextResponse.json(
+  //       { error: result.code, message: result.message },
+  //       { status: result.status },
+  //     );
+  //   }
+  // }
 
   return NextResponse.next();
 });

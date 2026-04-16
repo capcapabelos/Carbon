@@ -656,6 +656,11 @@ export class DatasetWriter {
   private userId: string;
   private credentialId: string | null;
   private serviceType: string;
+  // Workspace scoping for the tenant-partitioned tables (`datasets`,
+  // `project_files`). Resolved lazily from the credential's workspace_id
+  // (or the user's owned workspace as a fallback for OAuth flows). All
+  // INSERTs into workspace-scoped tables route through `ensureWorkspaceId()`.
+  private workspaceId: string | null = null;
   // Camino Z (Capa 4): when set, datasets created/updated by this writer are
   // owned by ONE specific sync file. The lookup key becomes
   // (user_id, sync_file_id, name) instead of (credential_id, name), so two
@@ -681,6 +686,51 @@ export class DatasetWriter {
     this.credentialId = credentialId;
     this.serviceType = serviceType;
     this.syncFileId = syncFileId;
+  }
+
+  /**
+   * Resolves and caches the `workspace_id` this writer should scope its
+   * INSERTs to. Priority:
+   *   1. Credential's `workspace_id` (set at credential-create time by the
+   *      connect endpoint — authoritative for DB-service syncs).
+   *   2. Caller's owned workspace (fallback for OAuth flows that don't
+   *      carry a credential).
+   *
+   * Throws if neither is resolvable — the tenant-partitioned tables have
+   * `workspace_id NOT NULL` and will reject the INSERT anyway, so we fail
+   * loud here with a clearer message.
+   */
+  private async ensureWorkspaceId(): Promise<string> {
+    if (this.workspaceId) return this.workspaceId;
+
+    if (this.credentialId) {
+      const { data } = await supabaseAdmin
+        .from('user_credentials')
+        .select('workspace_id')
+        .eq('id', this.credentialId)
+        .maybeSingle();
+      if (data?.workspace_id) {
+        this.workspaceId = data.workspace_id as string;
+        return this.workspaceId;
+      }
+    }
+
+    const { data: owned } = await supabaseAdmin
+      .from('workspace_members')
+      .select('workspace_id')
+      .eq('created_by', this.userId)
+      .eq('role', 'owner')
+      .limit(1)
+      .maybeSingle();
+    if (!owned?.workspace_id) {
+      throw new Error(
+        `[DatasetWriter] Cannot resolve workspace_id for user ${this.userId} ` +
+        `(credentialId=${this.credentialId ?? 'null'}). ` +
+        `No credential and no owned workspace found.`,
+      );
+    }
+    this.workspaceId = owned.workspace_id as string;
+    return this.workspaceId;
   }
 
   // ============================================================================
@@ -1021,7 +1071,7 @@ export class DatasetWriter {
       // ── Step 1: strict per-sync lookup ──
       const { data } = await supabaseAdmin.from('datasets')
         .select('id, file_id, project_id, storage_backend, sync_file_id')
-        .eq('user_id', this.userId)
+        .eq('created_by', this.userId)
         .eq('sync_file_id', this.syncFileId)
         .eq('name', datasetName)
         .maybeSingle();
@@ -1082,7 +1132,7 @@ export class DatasetWriter {
       if (!existing && this.credentialId) {
         const { data: orphanRow } = await supabaseAdmin.from('datasets')
           .select('id, file_id, project_id, storage_backend, sync_file_id')
-          .eq('user_id', this.userId)
+          .eq('created_by', this.userId)
           .eq('credential_id', this.credentialId)
           .eq('name', datasetName)
           .is('sync_file_id', null)
@@ -1130,7 +1180,7 @@ export class DatasetWriter {
       // Legacy DB-service path (no sync file)
       const { data } = await supabaseAdmin.from('datasets')
         .select('id, file_id, project_id, storage_backend, sync_file_id')
-        .eq('user_id', this.userId)
+        .eq('created_by', this.userId)
         .eq('credential_id', this.credentialId)
         .eq('name', datasetName)
         .maybeSingle();
@@ -1139,7 +1189,7 @@ export class DatasetWriter {
       // OAuth path (no credential)
       const { data } = await supabaseAdmin.from('datasets')
         .select('id, file_id, project_id, storage_backend, sync_file_id')
-        .eq('user_id', this.userId)
+        .eq('created_by', this.userId)
         .eq('service', this.serviceType)
         .eq('name', datasetName)
         .eq('project_id', this.projectId!)
@@ -1184,12 +1234,15 @@ export class DatasetWriter {
       return meta;
     }
 
+    const workspaceId = await this.ensureWorkspaceId();
+
     // ── Create project_file ──
     const { data: file, error: fileErr } = await supabaseAdmin
       .from('project_files')
       .insert({
         project_id: this.projectId!,
-        user_id: this.userId,
+        workspace_id: workspaceId,
+        created_by: this.userId,
         parent_id: this.folderId || null,
         name: displayName || datasetName,
         type: fileType,
@@ -1216,7 +1269,8 @@ export class DatasetWriter {
     // to the default but conceptually distinct, and the writer treats
     // it that way to keep behaviour symmetric with updateDatasetStats.
     const insertPayload: Record<string, any> = {
-      user_id: this.userId,
+      workspace_id: workspaceId,
+      created_by: this.userId,
       project_id: this.projectId!,
       file_id: file!.id,
       credential_id: this.credentialId,
@@ -1354,7 +1408,7 @@ export class DatasetWriter {
   async deleteAll(): Promise<number> {
     let query = supabaseAdmin.from('datasets')
       .delete()
-      .eq('user_id', this.userId)
+      .eq('created_by', this.userId)
       .eq('service', this.serviceType);
 
     if (this.credentialId) {

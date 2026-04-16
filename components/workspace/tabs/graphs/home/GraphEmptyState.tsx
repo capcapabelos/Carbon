@@ -461,7 +461,7 @@ export default function GraphEmptyState({ graphId, graphName, onBack, onImportDo
       // it's a single SELECT against the datasets table, not the
       // source database.
       const url =
-        `/api/datasets)}` +
+        `/api/datasets?` +
         `&credentialId=${encodeURIComponent(pickedSource.credentialId)}`;
       const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
       if (!res.ok) {
