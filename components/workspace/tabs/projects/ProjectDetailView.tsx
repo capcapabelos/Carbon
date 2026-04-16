@@ -24,7 +24,7 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useWorkspace } from '../../WorkspaceShell';
 import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/IntegrationsTab';
-import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
+import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import { FileTypeIcon } from './FileTypeIcon';
 import styles from './projects.module.css';
 import NewDropdown from './NewDropdown';

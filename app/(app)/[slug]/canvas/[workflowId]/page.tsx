@@ -1,4 +1,4 @@
-// app/dashboard/canvas/[workflowId]/page.tsx
+// app/(app)/[slug]/canvas/[workflowId]/page.tsx
 // Página del Canvas con workflow específico
 
 'use client';
@@ -8,11 +8,13 @@ import { useParams, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import CanvasBody from '@/components/dashboard/canvas/body/CanvasBody';
 import { useDarkMode } from '@/context/DarkModeContext';
+import { buildWorkspacePath } from '@/lib/workspace/url';
 
 export default function CanvasWorkflowPage() {
-  const params = useParams();
+  const params = useParams<{ slug: string; workflowId: string }>();
   const router = useRouter();
   const { darkMode } = useDarkMode();
+  const slug = params.slug;
   const workflowId = params.workflowId as string;
   
   const [workflowName, setWorkflowName] = useState<string>('');
@@ -57,7 +59,7 @@ export default function CanvasWorkflowPage() {
     
     // Si se crea un nuevo workflow diferente, redirigir
     if (id !== workflowId) {
-      router.replace(`/dashboard/canvas/${id}`);
+      router.replace(buildWorkspacePath(slug, `/canvas/${id}`));
     }
   };
 

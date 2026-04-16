@@ -6,7 +6,7 @@
 'use client';
 
 import React from 'react';
-import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import type { SyncItem } from './EditSyncsTab';
 
 export interface BuildInfo {

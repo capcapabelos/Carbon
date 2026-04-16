@@ -9,6 +9,8 @@ import { useAuth } from '@clerk/nextjs';
 import { motion } from 'framer-motion';
 import { Loader2, Network, Plus, AlertCircle } from 'lucide-react';
 import { useDarkMode } from '@/context/DarkModeContext';
+import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
+import { buildWorkspacePath } from '@/lib/workspace/url';
 
 type Status = 'loading' | 'creating' | 'redirecting' | 'error';
 
@@ -16,6 +18,7 @@ export default function CanvasPage() {
   const router = useRouter();
   const { userId, isLoaded } = useAuth();
   const { darkMode } = useDarkMode();
+  const slug = useWorkspaceSlug();
   const [status, setStatus] = useState<Status>('loading');
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState('Initializing...');
@@ -57,7 +60,7 @@ export default function CanvasPage() {
           
           // Pequeño delay para que el usuario vea el mensaje
           await new Promise(resolve => setTimeout(resolve, 300));
-          router.replace(`/dashboard/canvas/${lastWorkflow.id}`);
+          router.replace(buildWorkspacePath(slug, `/canvas/${lastWorkflow.id}`));
         } else {
           // 2b. Si no hay workflows, crear uno nuevo
           console.log('[CanvasPage] No existing workflows, creating new one...');
@@ -92,7 +95,7 @@ export default function CanvasPage() {
           setStatusMessage('Opening your new workflow...');
           
           await new Promise(resolve => setTimeout(resolve, 300));
-          router.replace(`/dashboard/canvas/${newWorkflow.id}`);
+          router.replace(buildWorkspacePath(slug, `/canvas/${newWorkflow.id}`));
         }
       } catch (err: any) {
         console.error('[CanvasPage] Error:', err);
@@ -102,7 +105,7 @@ export default function CanvasPage() {
     };
 
     initCanvas();
-  }, [userId, isLoaded, router]);
+  }, [userId, isLoaded, router, slug]);
 
   const getStatusIcon = () => {
     switch (status) {

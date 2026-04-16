@@ -54,9 +54,10 @@ export default async function WorkspaceDeepLinkPage({ params }: PageProps) {
 
   if (error || !data?.clerk_org_id) {
     // Not a member (or slug doesn't exist). Don't leak which — just send
-    // them to their current dashboard.
+    // them to their current dashboard (the legacy stub resolves their own
+    // active-org slug).
     redirect('/dashboard');
   }
 
-  return <ClientActivator clerkOrgId={data.clerk_org_id} />;
+  return <ClientActivator clerkOrgId={data.clerk_org_id} slug={slug} />;
 }

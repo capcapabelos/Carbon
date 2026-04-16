@@ -6,7 +6,7 @@
 
 import React from 'react';
 import Image from 'next/image';
-import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 interface OverviewStepProps {

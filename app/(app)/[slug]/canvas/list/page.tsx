@@ -17,10 +17,13 @@ import {
   ArchiveRestore
 } from 'lucide-react';
 import type { CanvasWorkflow } from '@/lib/canvas/types';
+import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
+import { buildWorkspacePath } from '@/lib/workspace/url';
 
 export default function WorkflowListPage() {
   const router = useRouter();
   const { userId, isLoaded } = useAuth();
+  const slug = useWorkspaceSlug();
   
   const [workflows, setWorkflows] = useState<CanvasWorkflow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -88,7 +91,7 @@ export default function WorkflowListPage() {
       const result = await response.json();
       
       if (result.success) {
-        router.push(`/dashboard/canvas/${result.data.id}`);
+        router.push(buildWorkspacePath(slug, `/canvas/${result.data.id}`));
       }
     } catch (err) {
       console.error('Failed to create workflow:', err);
@@ -97,7 +100,7 @@ export default function WorkflowListPage() {
 
   // Open workflow
   const handleOpen = (id: string) => {
-    router.push(`/dashboard/canvas/${id}`);
+    router.push(buildWorkspacePath(slug, `/canvas/${id}`));
   };
 
   // Archive workflow

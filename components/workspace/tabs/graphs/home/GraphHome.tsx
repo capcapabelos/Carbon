@@ -33,7 +33,7 @@ import styles from './graphHome.module.css';
 import CreateGraphModal from './CreateGraphModal';
 import RunImportModal from './RunImportModal';
 import Image from 'next/image';
-import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
+import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import GraphPreview, {
   type GraphPreviewNode,
   type GraphPreviewEdge,

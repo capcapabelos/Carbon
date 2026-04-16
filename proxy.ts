@@ -24,12 +24,16 @@
  *        · localhost / *.vercel  → dev/preview — no host rewrite, everything
  *                                   served from one origin.
  *
- * Per-workspace tenancy:
- *   The active workspace is resolved from the Clerk session (active org) —
- *   NOT from the host. We don't use per-workspace subdomains because fresh
- *   wildcard hostnames trigger Chrome Safe Browsing heuristics. Any deep-
- *   linking by workspace slug happens at the path layer (`/w/<slug>`),
- *   which is reserved for a future iteration.
+ * Per-workspace tenancy (path-prefix):
+ *   Authenticated routes live under `/<slug>/...`. The slug mirrors
+ *   `workspaces.slug` in Supabase and is the authoritative tenant
+ *   identifier on the client — verified against the Clerk session's
+ *   `orgId` by the layout guard at `app/(app)/[slug]/layout.tsx`, and
+ *   cross-checked on API calls via `requireWorkspace` (header
+ *   `x-workspace-slug`). `/w/<slug>` remains a share-link entry point
+ *   that flips the active org cookie and forwards to `/<slug>/dashboard`.
+ *   Legacy `/dashboard/*` URLs are redirected to their slug-prefixed
+ *   equivalent below.
  *
  * Invitations:
  *   Clerk deep-links invited users to `/sign-up?__clerk_ticket=...`. The
@@ -41,6 +45,7 @@
 
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
+import { checkTenantHeader, isTenantExemptPath } from '@/lib/workspace/tenant-check';
 
 // ── Routes public to anyone (no Clerk session required) ──────────────
 const isPublicRoute = createRouteMatcher([
@@ -102,9 +107,40 @@ export default clerkMiddleware(async (auth, req) => {
     return NextResponse.redirect(new URL('/dashboard', req.url));
   }
 
-  // 3. Auth gate for everything else.
+  // 3. Legacy `/dashboard/<subpath>` forward. The app moved to path-prefix
+  //    routing (`/<slug>/...`) — bare `/dashboard` hits the redirect stub
+  //    which resolves the active slug, but deeper legacy URLs lose their
+  //    subpath if we redirect them to `/dashboard`. Forward the subpath in
+  //    `?forward=` so the stub can preserve it (e.g. `/dashboard/canvas/xyz`
+  //    → `/dashboard?forward=/canvas/xyz` → `/<slug>/canvas/xyz`).
+  if (pathname.startsWith('/dashboard/')) {
+    const forward = pathname.substring('/dashboard'.length); // '/canvas/xyz'
+    const url = new URL('/dashboard', req.url);
+    url.searchParams.set('forward', forward);
+    for (const [k, v] of req.nextUrl.searchParams.entries()) {
+      if (k !== 'forward') url.searchParams.append(k, v);
+    }
+    return NextResponse.redirect(url);
+  }
+
+  // 4. Auth gate for everything else.
   if (!isPublicRoute(req)) {
     await auth.protect();
+  }
+
+  // 5. Tenant boundary for `/api/*`. Runs AFTER the auth gate so we can
+  //    trust `auth().orgId` from the session. Handlers no longer need a
+  //    per-route `requireWorkspace` call — default-deny is enforced here,
+  //    with a narrow whitelist for public / server-to-server callbacks.
+  if (pathname.startsWith('/api/') && !isTenantExemptPath(pathname)) {
+    const { orgId } = await auth();
+    const result = await checkTenantHeader(req.headers, orgId);
+    if (!result.ok) {
+      return NextResponse.json(
+        { error: result.code, message: result.message },
+        { status: result.status },
+      );
+    }
   }
 
   return NextResponse.next();

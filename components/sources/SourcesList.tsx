@@ -6,7 +6,7 @@
 
 import React, { useState, useMemo, useCallback } from 'react';
 import Image from 'next/image';
-import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import { SearchIcon, StarIcon, MoreDotsIcon, SyncIcon, PlusIcon } from './Icons';
 import type { ConnectedSource } from './ConnectionOverview';
 import SourceRowMenu from './SourceRowMenu';

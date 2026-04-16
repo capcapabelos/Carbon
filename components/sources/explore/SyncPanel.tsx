@@ -12,7 +12,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { ORPHAN_ORANGE } from '@/components/sources/OrphanIndicator';

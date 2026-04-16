@@ -34,7 +34,7 @@ import React from 'react';
 import Image from 'next/image';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { getModelIconPath } from '@/components/workspace/tabs/studio/modelIcons';
-import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
+import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import { useDarkMode } from '@/context/DarkModeContext';
 
 // ============================================================================

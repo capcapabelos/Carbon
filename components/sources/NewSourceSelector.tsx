@@ -6,12 +6,12 @@
 
 import React, { useState, useMemo } from 'react';
 import Image from 'next/image';
-import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import { SearchIcon, ArrowLeftIcon } from './Icons';
 import {
   IntegrationRegistry,
   IntegrationDefinition,
-} from '@/app/dashboard/integraciones/lib/registry';
+} from '@/app/(app)/[slug]/integraciones/lib/registry';
 
 // ============================================================================
 // HELPERS

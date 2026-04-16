@@ -15,10 +15,10 @@ import React, { useState, useCallback, useMemo } from 'react';
 import Image from 'next/image';
 import { toast } from 'sonner';
 import { useUser } from '@clerk/nextjs';
-import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import { ArrowLeftIcon } from '@/components/sources/Icons';
-import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
-import type { IntegrationDefinition } from '@/app/dashboard/integraciones/lib/registry';
+import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
+import type { IntegrationDefinition } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 
 import OverviewStep from './OverviewStep';

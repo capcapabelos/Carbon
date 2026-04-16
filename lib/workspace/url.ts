@@ -2,37 +2,42 @@
 /**
  * URL helpers for the app surface.
  *
- * We serve the entire app from a single hostname (`www.nodeworkspace.com`).
- * The active workspace is resolved from the Clerk session — it is NOT
- * encoded in the host or in the URL path today. Per-workspace deep links
- * (`/w/<slug>/...`) may be added as a future rewrite layer; when that
- * happens, update `getWorkspaceUrl` to prepend `/w/<slug>` and keep the
- * rest of the call sites unchanged.
+ * We serve the entire app from `www.nodeworkspace.com`. Authenticated routes
+ * live under `/<slug>/...` (path-prefix tenant scoping). The slug in the URL
+ * mirrors `workspaces.slug` in Supabase and is the authoritative identifier
+ * for the active workspace — the layout guard at `app/(app)/[slug]/layout.tsx`
+ * verifies it against the Clerk session's `orgId` on every request.
+ *
+ * Two link shapes:
+ *   - Internal nav (`buildWorkspacePath`)  → /<slug>/dashboard
+ *   - Share links   (`getWorkspaceShareUrl`) → /w/<slug>   (forces setActive)
  */
 
 const APP_DOMAIN = 'nodeworkspace.com';
 
 /**
- * Build a shareable deep link for a workspace.
+ * Build an internal navigation path for the current workspace.
  *
- *   getWorkspaceUrl('acme')              → '/w/acme'
- *   getWorkspaceUrl('acme', '/settings') → '/w/acme'   (path hint currently
- *                                                       ignored — the deep
- *                                                       link always lands on
- *                                                       /dashboard after
- *                                                       switching org)
+ *   buildWorkspacePath('acme')              → '/acme/dashboard'
+ *   buildWorkspacePath('acme', '/canvas')   → '/acme/canvas'
+ *   buildWorkspacePath('acme', 'settings')  → '/acme/settings'
  *
- * The returned path hits `app/w/[slug]/page.tsx`, which validates membership,
- * switches the active Clerk org, and redirects to `/dashboard`. Everyday
- * navigation stays on `/dashboard/*` — `/w/<slug>` is reserved for links
- * shared between users (invitations, notifications, "copy workspace link").
- *
- * The `path` argument is accepted for forward compatibility. If we ever add
- * per-section deep links (`/w/acme/graphs`, etc.) this is the call site that
- * will start honouring it.
+ * Use from call sites that already know the slug (server components have
+ * `params.slug`, client components have `useWorkspaceSlug()`). For links
+ * *between* workspaces (org switcher, share), use `getWorkspaceShareUrl`.
  */
-export function getWorkspaceUrl(slug: string, _path: string = '/dashboard'): string {
-  return `/w/${slug}`;
+export function buildWorkspacePath(slug: string, subpath: string = '/dashboard'): string {
+  const normalized = subpath.startsWith('/') ? subpath : `/${subpath}`;
+  return `/${slug}${normalized}`;
+}
+
+/**
+ * @deprecated Use `buildWorkspacePath` for internal nav or
+ * `getWorkspaceShareUrl` for share links. Kept as a thin alias so the
+ * migration can proceed incrementally.
+ */
+export function getWorkspaceUrl(slug: string, path: string = '/dashboard'): string {
+  return buildWorkspacePath(slug, path);
 }
 
 /** Absolute share URL — hostname + `/w/<slug>`. Use for email / chat / copy-link. */

@@ -16,7 +16,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
 import { toast } from 'sonner';
-import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
+import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import { loadGraph, isAbortError } from '@/lib/graphs/persistence';
 import m from './runImportModal.module.css';
 

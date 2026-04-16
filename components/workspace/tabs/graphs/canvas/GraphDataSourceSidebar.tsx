@@ -29,7 +29,7 @@ import { useUser } from '@clerk/nextjs';
 import { toast } from 'sonner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
-import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
+import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import {
   loadGraph,

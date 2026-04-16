@@ -26,7 +26,7 @@ import type { LinkSourceNode, CreateLinkResult } from './links/CreateLinkModal';
 import { BP, renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { ORPHAN_ORANGE } from '@/components/sources/OrphanIndicator';
 import { resolveColor, isCamoColor, getCamoRectSvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
-import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
+import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import { getModelIconPath } from '@/components/workspace/tabs/studio/modelIcons';
 import { resolveChevrons } from './lineage-relations';
 import { useAnnotationLayer, AnnotationSVGLayer, AnnotationOverlay, type AnnotationItem } from './AnnotationLayer';

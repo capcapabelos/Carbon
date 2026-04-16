@@ -16,7 +16,7 @@ import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import Image from 'next/image';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
-import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import syncStyles from './syncs/syncs.module.css';
 
 // ─────────────────────────────────────────────────────────────────

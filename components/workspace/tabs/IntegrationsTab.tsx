@@ -8,7 +8,7 @@
 'use client';
 
 import React, { useCallback, useRef } from 'react';
-import IntegracionesClient from '@/app/dashboard/integraciones/IntegracionesClient';
+import IntegracionesClient from '@/app/(app)/[slug]/integraciones/IntegracionesClient';
 
 const IT_SESSION_KEY = 'integrations_tab_nav';
 

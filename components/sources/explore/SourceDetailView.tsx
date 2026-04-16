@@ -20,9 +20,11 @@ import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import Image from 'next/image';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { useRouter } from 'next/navigation';
+import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
+import { buildWorkspacePath } from '@/lib/workspace/url';
 import { toast } from 'sonner';
-import styles from '@/app/dashboard/integraciones/integrations.module.css';
-import type { IntegrationDefinition } from '@/app/dashboard/integraciones/lib/registry';
+import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
+import type { IntegrationDefinition } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import type { SourceConfig } from '@/components/sources/newsource/SourceSetupWizard';
 import ExploreSource from './ExploreSource';
 import type { SourceResource } from './ExploreSource';
@@ -107,6 +109,7 @@ export default function SourceDetailView({
 }: SourceDetailViewProps) {
   const isExisting = !!existingCredentialId;
   const router = useRouter();
+  const slug = useWorkspaceSlug();
   const [activeTab, setActiveTab] = useState<DetailTab>(
     initialTab ?? (isExisting ? 'overview' : 'explore'),
   );
@@ -417,12 +420,12 @@ export default function SourceDetailView({
       // Navigate to the project + folder in Projects & Files
       const params = new URLSearchParams({ tab: 'projects', projectId: resolvedOutputFolder.projectId });
       if (resolvedOutputFolder.folderId) params.set('folderId', resolvedOutputFolder.folderId);
-      router.push(`/dashboard?${params.toString()}`);
+      router.push(buildWorkspacePath(slug, `/dashboard?${params.toString()}`));
     } else {
       // No resolved location yet — fall back to project files root
-      router.push('/dashboard?tab=projects');
+      router.push(buildWorkspacePath(slug, '/dashboard?tab=projects'));
     }
-  }, [resolvedOutputFolder, router]);
+  }, [resolvedOutputFolder, router, slug]);
 
   // ============================================================================
   // INITIATE CONNECTION + FETCH RESOURCES

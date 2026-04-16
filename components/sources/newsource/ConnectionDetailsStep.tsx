@@ -6,8 +6,8 @@
 
 import React, { useState } from 'react';
 import { toast } from 'sonner';
-import styles from '@/app/dashboard/integraciones/integrations.module.css';
-import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
+import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
+import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import type { CredentialField } from '@/lib/nodes/credentials';
 
 // ============================================================================

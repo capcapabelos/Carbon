@@ -24,7 +24,7 @@ import { auth } from '@clerk/nextjs/server';
 import supabaseAdmin from '@/lib/db/client';
 import { apiLogger } from '@/lib/logger';
 import { updateOrganization } from '@/lib/clerk/backend-api';
-import { slugify } from '@/lib/workspace/slug';
+import { slugify, isReservedSlug } from '@/lib/workspace/slug';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,12 +42,12 @@ interface PatchBody {
  * the slug we actually use (routing, deep-links) lives in Supabase.
  */
 export async function GET() {
+  // The middleware tenant check has already validated that the caller has
+  // an active org and that it matches the `x-workspace-slug` header. We
+  // just need the orgId from the session to scope the read.
   const { userId, orgId } = await auth();
-  if (!userId) {
+  if (!userId || !orgId) {
     return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
-  }
-  if (!orgId) {
-    return NextResponse.json({ error: 'no_active_org' }, { status: 400 });
   }
 
   const { data, error } = await supabaseAdmin
@@ -68,17 +68,13 @@ export async function GET() {
 }
 
 export async function PATCH(req: NextRequest) {
+  // Middleware has already enforced the tenant boundary (session orgId
+  // matches the `x-workspace-slug` header). Role is session-level and
+  // stays this handler's concern.
   const { userId, orgId, orgRole } = await auth();
-
-  if (!userId) {
+  if (!userId || !orgId) {
     return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
   }
-  if (!orgId) {
-    return NextResponse.json({ error: 'no_active_org' }, { status: 400 });
-  }
-
-  // Only admins can rename. `org:admin` is the Clerk role string; creators
-  // are auto-admin unless demoted, so this also covers "owner" semantically.
   const isAdmin = orgRole === 'org:admin' || orgRole === 'admin';
   if (!isAdmin) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
@@ -105,6 +101,12 @@ export async function PATCH(req: NextRequest) {
   if (!baseSlug) {
     return NextResponse.json(
       { error: 'invalid_name', message: 'Name must contain at least one alphanumeric character.' },
+      { status: 400 },
+    );
+  }
+  if (isReservedSlug(baseSlug)) {
+    return NextResponse.json(
+      { error: 'reserved_name', message: `"${baseSlug}" is a reserved name. Please choose a different one.` },
       { status: 400 },
     );
   }

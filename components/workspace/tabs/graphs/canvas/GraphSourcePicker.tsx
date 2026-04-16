@@ -32,7 +32,7 @@ import Image from 'next/image';
 import { useUser } from '@clerk/nextjs';
 import { toast } from 'sonner';
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
-import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
+import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import {
   loadGraph,
   patchGraph,

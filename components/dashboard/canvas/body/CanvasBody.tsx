@@ -12,6 +12,8 @@ import {
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '@clerk/nextjs';
 import { useRouter } from 'next/navigation';
+import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
+import { buildWorkspacePath } from '@/lib/workspace/url';
 import { toast } from 'sonner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
@@ -571,6 +573,7 @@ function CanvasBodyInner({
   // ============ Auth & Router ============
   const { userId } = useAuth();
   const router = useRouter();
+  const slug = useWorkspaceSlug();
 
   // ============ Refs ============
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
@@ -781,9 +784,9 @@ function CanvasBodyInner({
     if (window.history.length > 2) {
       router.back();
     } else {
-      router.push('/dashboard');
+      router.push(buildWorkspacePath(slug, '/dashboard'));
     }
-  }, [router]);
+  }, [router, slug]);
 
   // ============ Add Node from Handle ============
   const handleAddNodeFromHandle = useCallback((handleId: string, nodeId: string) => {
@@ -1416,7 +1419,7 @@ function CanvasBodyInner({
               setEdges(connectionsToEdges(loadedWorkflow.connections || {}));
               setCurrentWorkflowId(loadedWorkflow.id);
               setWorkflowName(loadedWorkflow.name);
-              window.history.replaceState(null, '', `/dashboard/canvas/${loadedWorkflow.id}`);
+              window.history.replaceState(null, '', buildWorkspacePath(slug, `/canvas/${loadedWorkflow.id}`));
               setIsCanvasReady(true);
               setInitStatus('ready');
             }
@@ -1426,7 +1429,7 @@ function CanvasBodyInner({
             if (newWorkflow) {
               setCurrentWorkflowId(newWorkflow.id);
               setWorkflowName(newWorkflow.name);
-              window.history.replaceState(null, '', `/dashboard/canvas/${newWorkflow.id}`);
+              window.history.replaceState(null, '', buildWorkspacePath(slug, `/canvas/${newWorkflow.id}`));
               onWorkflowCreated?.(newWorkflow.id, newWorkflow.name);
               setIsCanvasReady(true);
               setInitStatus('ready');

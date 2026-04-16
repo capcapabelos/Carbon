@@ -6,8 +6,12 @@
  *
  *   1. Flip Clerk's active-organization cookie to that org (must happen
  *      in the browser — `setActive` mutates client state).
- *   2. Redirect to `/dashboard`, where the rest of the app picks up the
- *      new active org from the Clerk session as usual.
+ *   2. Hard-navigate to `/<slug>/dashboard`. We use `window.location.assign`
+ *      (not `router.replace`) so the destination request ships the fresh
+ *      `__session` cookie Clerk just wrote — a client-side router push
+ *      can race the cookie and cause the layout guard at
+ *      `app/(app)/[slug]/layout.tsx` to see the old orgId and redirect
+ *      back here, creating a loop.
  *
  * Visible for only a fraction of a second. No loading UI, no branding —
  * intentionally invisible so deep-link clicks feel instant.
@@ -17,11 +21,16 @@
 
 import { useEffect } from 'react';
 import { useOrganizationList } from '@clerk/nextjs';
-import { useRouter } from 'next/navigation';
+import { buildWorkspacePath } from '@/lib/workspace/url';
 
-export default function ClientActivator({ clerkOrgId }: { clerkOrgId: string }) {
+export default function ClientActivator({
+  clerkOrgId,
+  slug,
+}: {
+  clerkOrgId: string;
+  slug: string;
+}) {
   const { isLoaded, setActive } = useOrganizationList();
-  const router = useRouter();
 
   useEffect(() => {
     if (!isLoaded || !setActive) return;
@@ -30,11 +39,13 @@ export default function ClientActivator({ clerkOrgId }: { clerkOrgId: string }) 
       try {
         await setActive({ organization: clerkOrgId });
       } finally {
-        if (!cancelled) router.replace('/dashboard');
+        if (!cancelled) {
+          window.location.assign(buildWorkspacePath(slug, '/dashboard'));
+        }
       }
     })();
     return () => { cancelled = true; };
-  }, [isLoaded, setActive, clerkOrgId, router]);
+  }, [isLoaded, setActive, clerkOrgId, slug]);
 
   return null;
 }

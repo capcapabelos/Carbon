@@ -12,7 +12,7 @@
 'use client';
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
-import styles from '@/app/dashboard/integraciones/integrations.module.css';
+import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import SyncPanel from './SyncPanel';
 const PREVIEW_PAGE_SIZE = 100;

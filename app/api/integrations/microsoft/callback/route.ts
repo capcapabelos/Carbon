@@ -52,8 +52,27 @@ function decodeState(raw: string | null): OAuthState | null {
   }
 }
 
-function redirectErr(request: Request, reason: string, workspaceId?: string | null): NextResponse {
-  const url = new URL('/dashboard/settings', request.url);
+async function resolveSlugForOrg(orgId: string | null | undefined): Promise<string | null> {
+  if (!orgId) return null;
+  const { data } = await supabaseAdmin
+    .from('workspaces')
+    .select('slug')
+    .eq('clerk_org_id', orgId)
+    .is('deleted_at', null)
+    .maybeSingle();
+  return data?.slug ?? null;
+}
+
+async function redirectErr(
+  request: Request,
+  reason: string,
+  workspaceId?: string | null,
+): Promise<NextResponse> {
+  const slug = await resolveSlugForOrg(workspaceId);
+  // Fall back to the legacy stub when we can't resolve — it'll redirect
+  // onward to the active session's slug.
+  const basePath = slug ? `/${slug}/dashboard` : '/dashboard';
+  const url = new URL(basePath, request.url);
   url.searchParams.set('tab', 'connections');
   url.searchParams.set('error', reason);
   if (workspaceId) url.searchParams.set('workspaceId', workspaceId);
@@ -70,11 +89,11 @@ export async function GET(request: Request) {
 
   // Microsoft-side error (user denied consent, etc.)
   if (errorFromMicrosoft) {
-    return redirectErr(request, errorFromMicrosoft, state?.w);
+    return await redirectErr(request, errorFromMicrosoft, state?.w);
   }
 
   if (!code || !state) {
-    return redirectErr(request, 'missing_data', state?.w);
+    return await redirectErr(request, 'missing_data', state?.w);
   }
 
   // Identity: trust the current Clerk session over the state, and require
@@ -82,7 +101,7 @@ export async function GET(request: Request) {
   // different user.
   const { userId: sessionUserId } = await auth();
   if (!sessionUserId || sessionUserId !== state.u) {
-    return redirectErr(request, 'identity_mismatch', state.w);
+    return await redirectErr(request, 'identity_mismatch', state.w);
   }
 
   // Verify the user is still a member of the workspace they started the
@@ -95,7 +114,7 @@ export async function GET(request: Request) {
     .maybeSingle();
 
   if (!membership) {
-    return redirectErr(request, 'not_a_member', state.w);
+    return await redirectErr(request, 'not_a_member', state.w);
   }
 
   try {
@@ -140,7 +159,9 @@ export async function GET(request: Request) {
       body: JSON.stringify({ userId: sessionUserId, workspaceId: state.w }),
     }).catch((err) => console.error('Webhook subscription failed:', err));
 
-    const success = new URL('/dashboard/settings', request.url);
+    const slug = await resolveSlugForOrg(state.w);
+    const basePath = slug ? `/${slug}/dashboard` : '/dashboard';
+    const success = new URL(basePath, request.url);
     success.searchParams.set('tab', 'connections');
     success.searchParams.set('outlook_connected', 'true');
     return NextResponse.redirect(success);
@@ -156,6 +177,6 @@ export async function GET(request: Request) {
       },
       { onConflict: 'workspace_id,created_by,service_type' },
     );
-    return redirectErr(request, encodeURIComponent(error?.message || 'oauth_failed'), state.w);
+    return await redirectErr(request, encodeURIComponent(error?.message || 'oauth_failed'), state.w);
   }
 }

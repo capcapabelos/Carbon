@@ -20,6 +20,27 @@ export const SLUG_MAX_LENGTH = 40;
 const SNOWFLAKE_SUFFIX = /-\d{15,}$/;
 
 /**
+ * Path segments that MUST NOT be usable as workspace slugs. These collide
+ * with top-level routes or framework paths under path-prefix routing
+ * (`/<slug>/...`). Validated in PATCH /api/organization and in the webhook
+ * when a new workspace is created.
+ */
+export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
+  // Next.js / framework
+  '_next', 'favicon.ico', 'robots.txt', 'sitemap.xml', 'manifest.json',
+  // Our top-level routes
+  'api', 'w', 'dashboard', 'sign-in', 'sign-up', 'landing', 'legal',
+  // Reserved for future product surfaces
+  'admin', 'settings', 'help', 'status', 'about', 'docs', 'pricing',
+  'billing', 'account', 'profile', 'onboarding', 'invite', 'app',
+]);
+
+export function isReservedSlug(s: string | null | undefined): boolean {
+  if (!s) return false;
+  return RESERVED_SLUGS.has(s.toLowerCase());
+}
+
+/**
  * Turn an arbitrary name into a URL-safe slug:
  *   - lowercase
  *   - strip accents / diacritics

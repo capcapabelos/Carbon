@@ -13,8 +13,8 @@ import { resolveColor } from '@/components/workspace/tabs/modelmanager/objecttyp
 import { normalizeDbType } from '@/lib/types/base-types';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/IntegrationsTab';
-import { IntegrationRegistry } from '@/app/dashboard/integraciones/lib/registry';
-import type { IntegrationDefinition } from '@/app/dashboard/integraciones/lib/registry';
+import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
+import type { IntegrationDefinition } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
 import type { GraphNode, GraphEdge, LineageNode, LineageEdge } from './GraphEditor';
 
