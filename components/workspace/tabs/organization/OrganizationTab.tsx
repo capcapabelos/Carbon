@@ -141,6 +141,25 @@ function OrgHero({
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  // Clerk's org has slugs disabled on this instance, so `organization.slug`
+  // is the legacy value. The slug we actually use lives in Supabase and is
+  // served by GET /api/organization.
+  const [workspaceSlug, setWorkspaceSlug] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/organization', { cache: 'no-store' });
+        if (!res.ok) return;
+        const body = await res.json();
+        if (!cancelled && typeof body?.slug === 'string') setWorkspaceSlug(body.slug);
+      } catch {
+        /* non-fatal — fall back to Clerk's slug */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [organization.id]);
+
   // Keep draft in sync when org changes externally (e.g. switched workspace).
   useEffect(() => {
     if (!editing) setDraft(organization.name ?? '');
@@ -182,10 +201,11 @@ function OrgHero({
         throw new Error(body?.message || body?.error || `Rename failed (${res.status})`);
       }
       // Clerk's local cache of the organization is stale — pull the fresh
-      // name + slug so the UI reflects reality without a full page reload.
+      // name so the UI reflects reality without a full page reload.
       if (typeof organization.reload === 'function') {
         await organization.reload();
       }
+      if (typeof body?.slug === 'string') setWorkspaceSlug(body.slug);
       setEditing(false);
     } catch (e: any) {
       setError(e?.message || 'Rename failed');
@@ -290,10 +310,10 @@ function OrgHero({
             <Ico name="people" size={13} color="currentColor" />
             {memberCount} member{memberCount === 1 ? '' : 's'}
           </span>
-          {organization.slug && (
+          {(workspaceSlug ?? organization.slug) && (
             <span className={styles.heroMetaItem}>
               <Ico name="tag" size={12} color="currentColor" />
-              {organization.slug}
+              {workspaceSlug ?? organization.slug}
             </span>
           )}
         </div>

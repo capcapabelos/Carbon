@@ -36,6 +36,37 @@ interface PatchBody {
   name?: string;
 }
 
+/**
+ * GET /api/organization — return the authoritative name + slug for the
+ * active org. Clerk's `organization.slug` is the legacy/disabled value;
+ * the slug we actually use (routing, deep-links) lives in Supabase.
+ */
+export async function GET() {
+  const { userId, orgId } = await auth();
+  if (!userId) {
+    return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
+  }
+  if (!orgId) {
+    return NextResponse.json({ error: 'no_active_org' }, { status: 400 });
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('workspaces')
+    .select('clerk_org_id, name, slug')
+    .eq('clerk_org_id', orgId)
+    .maybeSingle();
+
+  if (error) {
+    apiLogger.warn({ orgId, userId, err: error.message }, '[api/organization] read failed');
+    return NextResponse.json({ error: 'read_failed' }, { status: 500 });
+  }
+  if (!data) {
+    return NextResponse.json({ error: 'not_found' }, { status: 404 });
+  }
+
+  return NextResponse.json({ id: data.clerk_org_id, name: data.name, slug: data.slug });
+}
+
 export async function PATCH(req: NextRequest) {
   const { userId, orgId, orgRole } = await auth();
 
