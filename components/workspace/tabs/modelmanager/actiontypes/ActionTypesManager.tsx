@@ -1,0 +1,234 @@
+// ═══════════════════════════════════════════════════════════════════
+// ActionTypesManager.tsx
+// Fetches action types from /api/actiontypes, renders the list and
+// owns the Create wizard. Transforms the wizard's ActionTypeConfig
+// into the API's POST body.
+// ═══════════════════════════════════════════════════════════════════
+'use client';
+
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import ActionTypesList from './ActionTypesList';
+import CreateActionTypeWizard, { type ActionTypeConfig } from './CreateActionTypeWizard';
+import ActionTypeDetailView from './detail/ActionTypeDetailView';
+import type { ActionTypeRecord } from './types';
+
+interface Props {
+  userId: string;
+  onCountChange?: (count: number) => void;
+  onSelectActionType?: (at: ActionTypeRecord) => void;
+  initialActionTypeId?: string | null;
+}
+
+// ============================================================================
+// Wizard → API body transform
+// ============================================================================
+
+// Template version — bump when the template schema changes incompatibly so
+// stored action_types can be migrated or flagged for re-authoring.
+const CONNECTOR_TEMPLATE_VERSION = 1;
+
+function configToBody(config: ActionTypeConfig): Record<string, any> | { error: string } {
+  const { step1, mapping, metadata, submission, saveLocation } = config;
+
+  // Operation
+  const operation =
+    step1.kind === 'object'    ? step1.objectOperation :
+    step1.kind === 'link'      ? step1.linkOperation   :
+    step1.kind === 'connector' ? (step1.connectorSelection?.action.operation ?? null) :
+    null;
+  if (!operation) return { error: 'Missing operation' };
+
+  // Variant-specific: target + config payload + extra top-level fields
+  let targetObjectTypeId: string | null = null;
+  let targetLinkTypeId:   string | null = null;
+  let variantConfig: Record<string, any> = {};
+  let extra: Record<string, any> = {};
+
+  if (step1.kind === 'object') {
+    switch (step1.objectOperation) {
+      case 'create':
+        targetObjectTypeId = mapping.createObject.objectType?.id || null;
+        variantConfig = { rows: mapping.createObject.rows };
+        break;
+      case 'modify':
+      case 'modify_or_create':
+        targetObjectTypeId = mapping.modifyObject.objectType?.id || null;
+        variantConfig = {
+          rows: mapping.modifyObject.rows,
+          pkMode: mapping.modifyObject.pkMode,
+        };
+        break;
+      case 'delete':
+        targetObjectTypeId = step1.deleteObjectType?.id || null;
+        variantConfig = {};
+        break;
+    }
+    if (!targetObjectTypeId) return { error: 'Missing target object type' };
+  } else if (step1.kind === 'link') {
+    return { error: 'Link-kind actions are not yet supported' };
+  } else if (step1.kind === 'connector') {
+    const sel = step1.connectorSelection;
+    const conn = mapping.connector;
+    if (!sel)                  return { error: 'Missing connector selection' };
+    if (!conn.objectType)      return { error: 'Missing backing object type' };
+    if (!conn.service)         return { error: 'Missing connector service' };
+
+    targetObjectTypeId = conn.objectType.id;
+    variantConfig = {
+      service:         conn.service,
+      resource:        conn.resource,
+      operation:       conn.operation,
+      sourceNodeName:  sel.sourceNodeName,
+      mapping:         { rows: conn.rows },
+      templateVersion: CONNECTOR_TEMPLATE_VERSION,
+    };
+    extra = {
+      metadata: {
+        connector: {
+          appName:          sel.app.name,
+          appDisplayName:   sel.app.displayName,
+          actionDisplayName: sel.action.displayName,
+        },
+      },
+    };
+  }
+
+  return {
+    kind: step1.kind,
+    operation,
+    targetObjectTypeId,
+    targetLinkTypeId,
+    name: metadata.name,
+    description: metadata.description || '',
+    config: variantConfig,
+    submission,
+    projectId: saveLocation?.projectId || null,
+    folderId:  saveLocation?.folderId || null,
+    ...extra,
+  };
+}
+
+// ============================================================================
+// COMPONENT
+// ============================================================================
+
+export default function ActionTypesManager({ userId, onCountChange, onSelectActionType, initialActionTypeId }: Props) {
+  const [actionTypes, setActionTypes] = useState<ActionTypeRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showWizard, setShowWizard] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/actiontypes');
+      if (!res.ok) return;
+      const data = await res.json();
+      const list: ActionTypeRecord[] = data.actionTypes || [];
+      setActionTypes(list);
+      onCountChange?.(list.length);
+    } catch (err) {
+      console.error('[ActionTypesManager] Load error:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [onCountChange]);
+
+  useEffect(() => { load(); }, [load]);
+
+  // Deep-link: when an initial id arrives (e.g. from Project/Files click)
+  // auto-select it once the list is loaded. Consume-once to avoid loops.
+  const deepConsumed = useRef(false);
+  useEffect(() => {
+    if (deepConsumed.current || !initialActionTypeId || actionTypes.length === 0) return;
+    const at = actionTypes.find(a => a.id === initialActionTypeId);
+    if (at) {
+      deepConsumed.current = true;
+      if (onSelectActionType) onSelectActionType(at);
+      else setSelectedId(at.id);
+    }
+  }, [actionTypes, initialActionTypeId, onSelectActionType]);
+
+  const handleSelect = useCallback((id: string) => {
+    const at = actionTypes.find(a => a.id === id);
+    if (!at) return;
+    if (onSelectActionType) onSelectActionType(at);
+    else setSelectedId(id);
+  }, [actionTypes, onSelectActionType]);
+
+  const selected = useMemo(
+    () => actionTypes.find(a => a.id === selectedId) || null,
+    [actionTypes, selectedId],
+  );
+
+  const handleCreateComplete = useCallback(async (config: ActionTypeConfig) => {
+    const body = configToBody(config);
+    if ('error' in body) {
+      setCreateError(body.error);
+      console.error('[ActionTypesManager] Invalid config:', body.error);
+      setShowWizard(false);
+      return;
+    }
+    try {
+      const res = await fetch('/api/actiontypes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        const msg = err?.error || `HTTP ${res.status}`;
+        setCreateError(msg);
+        console.error('[ActionTypesManager] Create failed:', msg);
+        return;
+      }
+      setCreateError(null);
+      await load();
+    } catch (err: any) {
+      const msg = err?.message || 'Unknown error';
+      setCreateError(msg);
+      console.error('[ActionTypesManager] Create error:', msg);
+    } finally {
+      setShowWizard(false);
+    }
+  }, [load]);
+
+  if (selected && !onSelectActionType) {
+    return (
+      <ActionTypeDetailView
+        actionType={selected}
+        userId={userId}
+        onBack={() => setSelectedId(null)}
+      />
+    );
+  }
+
+  return (
+    <>
+      <ActionTypesList
+        actionTypes={actionTypes}
+        loading={loading}
+        onSelect={handleSelect}
+        onNew={() => { setCreateError(null); setShowWizard(true); }}
+      />
+      {createError && (
+        <div style={{
+          position: 'fixed', bottom: 20, right: 20, zIndex: 3000,
+          padding: '10px 14px', borderRadius: 6,
+          background: '#CD4246', color: '#fff', fontSize: 13, fontWeight: 500,
+          boxShadow: '0 4px 16px rgba(0,0,0,0.2)', maxWidth: 360,
+        }}>
+          Failed to create action type: {createError}
+        </div>
+      )}
+      {showWizard && (
+        <CreateActionTypeWizard
+          userId={userId}
+          onClose={() => setShowWizard(false)}
+          onComplete={handleCreateComplete}
+        />
+      )}
+    </>
+  );
+}

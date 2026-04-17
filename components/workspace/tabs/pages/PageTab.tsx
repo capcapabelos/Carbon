@@ -1,6 +1,6 @@
 // components/workspace/tabs/pages/PageTab.tsx — v3.0
 /**
- * Page Tab — Palantir Foundry Notepad Home
+ * Page Tab — Palantir Node Notepad Home
  *
  * "New document" opens a Palantir-style Save modal:
  *   - File name (pre-filled with timestamp)

@@ -161,7 +161,7 @@ export default function SyncPanel({
         /* ── Resources selected ── */
         <div className={styles.expSyncContent}>
           <p className={styles.expSyncInstruction}>
-            To complete synchronizing the data into Foundry, create a Sync.
+            To complete synchronizing the data into Node, create a Sync.
           </p>
 
           {/* ── Sync button — allExist always wins over missing folder ── */}
@@ -335,7 +335,7 @@ export default function SyncPanel({
                       }}>
                         Detected an existing dataset with the same name in{' '}
                         {folderDisplay || '/Sources'}.{' '}
-                        Each dataset only needs to be synced into Foundry once.
+                        Each dataset only needs to be synced into Node once.
                       </span>
                     )}
                     {!isExisting && willRebirth && (

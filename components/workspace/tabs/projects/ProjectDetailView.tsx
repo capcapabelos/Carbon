@@ -1,6 +1,6 @@
 // components/workspace/tabs/projects/ProjectDetailView.tsx
 /**
- * Project Detail View — Full Palantir Foundry Compass
+ * Project Detail View — Full Palantir Node Compass
  *
  * All sidebar sections are functional:
  *   Cover page    → editable project description + documentation
@@ -60,7 +60,7 @@ export interface ProjectFile {
   user_id: string;
   parent_id: string | null;
   name: string;
-  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'link_type' | 'notebook' | 'object_type' | 'object' | 'graph' | 'lineage' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard' | 'source' | 'sync';
+  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'link_type' | 'action_type' | 'notebook' | 'object_type' | 'object' | 'graph' | 'lineage' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard' | 'source' | 'sync';
   size_bytes: number;
   tags: string[];
   url: string;
@@ -608,6 +608,19 @@ export default function ProjectDetailView({
       const ds = { linkTypeId };
       ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
       track('link_type', 'model', ds, 'link', '#2d72d2');
+      return;
+    }
+
+    // ── Action type → Model Manager (ActionTypeDetailView) ──
+    if (file.type === 'action_type') {
+      const actionTypeId = file.source_id || file.metadata?.action_type_id;
+      if (!actionTypeId) {
+        toast.error('Action type reference not found — no source_id or metadata');
+        return;
+      }
+      const ds = { actionTypeId };
+      ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
+      track('action_type', 'model', ds, 'take-action', '#5c7080');
       return;
     }
 

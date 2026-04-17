@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/LinkTypesSection.tsx
-// All link types — Palantir Foundry Ontology Manager style
+// All link types — Palantir Node Ontology Manager style
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
@@ -65,7 +65,7 @@ export default function LinkTypesSection({ userId }: Props) {
 
   return (
     <div className={styles.omContainer}>
-      {/* ── Header bar (matches Foundry: checkbox + title + count + actions) ── */}
+      {/* ── Header bar (matches Node: checkbox + title + count + actions) ── */}
       <div className={styles.omHeader}>
         <div className={styles.omHeaderLeft}>
           <span className={styles.omHeaderCheckbox}>

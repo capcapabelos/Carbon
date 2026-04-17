@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/ActionTypesSection.tsx
-// All action types across the ontology — Foundry table style
+// All action types across the ontology — Node table style
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 

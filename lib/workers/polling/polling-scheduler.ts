@@ -520,14 +520,14 @@ export async function triggerFullSync(userId: string, syncFileId: string): Promi
   // Resolve the sync file → credential → service_type
   const { data: syncFile } = await supabaseAdmin
     .from('project_files')
-    .select('source_id, metadata, type, user_id, trash_status')
+    .select('source_id, metadata, type, created_by, trash_status')
     .eq('id', syncFileId)
     .single();
 
   if (!syncFile || syncFile.type !== 'sync' || syncFile.trash_status !== 'active') {
     throw new Error('Sync file not found or not active');
   }
-  if (syncFile.user_id !== userId) {
+  if (syncFile.created_by !== userId) {
     throw new Error('Sync file does not belong to user');
   }
 

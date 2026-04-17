@@ -1,7 +1,7 @@
 /* ═══════════════════════════════════════════════════════════════════
    components/workspace/tabs/workflows.module.css — v5.0
    
-   Aesthetic direction: Palantir Foundry × macOS × Windows 11
+   Aesthetic direction: Palantir Node × macOS × Windows 11
    - Clean, elevated surfaces with subtle depth
    - Thin borders, generous whitespace, geometric icons
    - Fully theme-aware via ws- design tokens (no hardcoded colors)
@@ -307,7 +307,7 @@
   color: var(--ws-text);
 }
 
-/* ── Tabs (Foundry-style: underline, minimal) ── */
+/* ── Tabs (Node-style: underline, minimal) ── */
 
 .tabs {
   display: flex;
@@ -536,7 +536,7 @@
   background: var(--ws-panel-bg);
   border-bottom: 1px solid var(--ws-border);
   flex-shrink: 0;
-  /* Foundry-style elevated bar: subtle shadow in light, border in dark */
+  /* Node-style elevated bar: subtle shadow in light, border in dark */
   box-shadow: 0 1px 3px var(--ws-shadow);
 }
 

@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/objects/ObjectMapView.tsx
-// Foundry-style Service Area map — reuses ObjectTypeMapView globe setup
+// Node-style Service Area map — reuses ObjectTypeMapView globe setup
 //
 // v5.0 — Same globe as ObjectTypeMapView:
 //   projection={'globe'}, setProjection, setFog, renderWorldCopies=false

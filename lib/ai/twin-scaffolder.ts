@@ -1078,7 +1078,7 @@ async function buildTwinIntelligence(userId: string): Promise<TwinIntelligence> 
     supabaseAdmin
       .from('link_types')
       .select('id, name, display_name, source_type_id, target_type_id, cardinality, foreign_key_column, status')
-      .eq('user_id', userId)
+      .eq('created_by', userId)
       .eq('status', 'active'),
 
     // 3. Total object_links count for vitals

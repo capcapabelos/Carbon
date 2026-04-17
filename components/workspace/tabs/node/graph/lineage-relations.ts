@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════
 // lineage-relations.ts — Artifact lineage chevron resolution
 //
-// Paradigm (Foundry-style):
+// Paradigm (Node-style):
 //   Every artifact is a first-class citizen.
 //   ‹  = expand upstream (parents — what this artifact depends on)
 //   ›  = expand downstream (children — what depends on this artifact)

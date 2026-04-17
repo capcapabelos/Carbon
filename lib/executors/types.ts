@@ -40,7 +40,7 @@ export interface ExecuteResponse {
 
 /**
  * Every executor module must export this interface.
- * 
+ *
  * The `operations` map is optional but useful for validation —
  * listing which resource:operation combos are supported.
  */
@@ -55,6 +55,36 @@ export interface ServiceExecutor {
   execute(request: ExecuteRequest): Promise<ExecuteResponse>;
 
   /**
+   * Optional: paginated streaming contract.
+   *
+   * Implementers expose their service's native pagination (Range headers,
+   * offset cursors, etc.) as an async iterable of row batches.  Enables
+   * the ActionType wrapper to process millions of rows with bounded
+   * memory: one batch at a time.
+   *
+   * Yielding `[]` signals a legitimate empty page (rare but valid).  The
+   * generator naturally terminates when there are no more pages.  An
+   * AbortSignal can be honoured to support user-initiated cancellation.
+   */
+  streamBatches?(
+    request: ExecuteRequest,
+    opts: { pageSize: number; signal?: AbortSignal },
+  ): AsyncGenerator<StreamBatch, void, void>;
+
+  /**
+   * Optional: cheap size probe used to pick the right execution tier.
+   *
+   * Should return the expected row count WITHOUT fetching data when
+   * the service supports it (e.g. PostgREST `HEAD` with
+   * `Prefer: count=exact`).  Returns `null` when the service can't
+   * tell — the caller falls back to heuristics (params.limit /
+   * params.returnAll).
+   */
+  probeSize?(
+    request: ExecuteRequest,
+  ): Promise<{ total: number | null }>;
+
+  /**
    * Optional: list of supported operations for validation/discovery.
    * Format: ['message:send', 'channel:getAll', 'event:create', ...]
    */
@@ -65,6 +95,23 @@ export interface ServiceExecutor {
    * Used by the credentials test endpoint.
    */
   testConnection?(credentials: ResolvedCredentials): Promise<{ success: boolean; error?: string }>;
+}
+
+/**
+ * One page of rows yielded by streamBatches.
+ *
+ *   items:      the data rows for this page
+ *   pageIndex:  zero-based sequence number of the page
+ *   total:      the total row count (when the service exposes it,
+ *               e.g. PostgREST's Content-Range header) — used to
+ *               drive accurate progress bars
+ *   hasMore:    true iff another page is expected after this one
+ */
+export interface StreamBatch {
+  items: any[];
+  pageIndex: number;
+  total: number | null;
+  hasMore: boolean;
 }
 
 /**

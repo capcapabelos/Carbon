@@ -1,6 +1,6 @@
 // components/workspace/shared/PaginationFooter.tsx
 //
-// Foundry-style row pagination footer used by every dataset preview surface
+// Node-style row pagination footer used by every dataset preview surface
 // in the workspace. Stays elegant and bounded so callers can drop it under
 // any table without writing custom controls:
 //

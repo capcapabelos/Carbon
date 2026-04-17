@@ -2,7 +2,7 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 // Canvas Agent Chat Panel — Bidirectional communication between user and agent.
 // Slides in from the right side of the canvas, overlaying the properties panel area.
-// Follows the existing Palantir Foundry / Windows 11 dark aesthetic.
+// Follows the existing Palantir Node / Windows 11 dark aesthetic.
 // ═══════════════════════════════════════════════════════════════════════════════
 
 'use client';

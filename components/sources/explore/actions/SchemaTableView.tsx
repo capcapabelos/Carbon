@@ -1,5 +1,5 @@
 // components/sources/explore/actions/SchemaTableView.tsx
-// Palantir Foundry — Schema-applied table view with typed columns, row numbers, search
+// Palantir Node — Schema-applied table view with typed columns, row numbers, search
 
 'use client';
 
@@ -42,7 +42,7 @@ interface SchemaTableViewProps {
 }
 
 // ============================================================================
-// TYPE ICONS (matching Foundry's »» and ⊙ indicators)
+// TYPE ICONS (matching Node's »» and ⊙ indicators)
 // ============================================================================
 
 function TypeIcon({ type }: { type: ColumnType }) {

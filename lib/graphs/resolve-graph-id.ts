@@ -6,7 +6,7 @@
 // Workspace-aware: ownership check now relies entirely on RLS. If the
 // caller's JWT (org_id) doesn't have access to the workspace, RLS
 // returns no row and we 404. If the caller is a member, the row is
-// visible regardless of which user originally created it (Foundry-style
+// visible regardless of which user originally created it (Node-style
 // shared workspace data).
 //
 // Migration story:

@@ -45,6 +45,7 @@ import { createPersistenceWorker, shutdownPersistenceWorker } from '../lib/worke
 import { startDataIngestionWorker } from '../lib/workers/data-ingestion-worker';
 import { startWorkflowExecutionWorker } from '../lib/workers/execution-worker';
 import { startCanvasExecutionWorker } from '../lib/workers/canvas-execution-worker';
+import { startActionTypeExecutionWorker } from '../lib/workers/action-type-execution-worker';
 import { createBusinessProfileWorker } from '../lib/workers/business-profile-worker';
 
 // ============================================================================
@@ -270,6 +271,7 @@ async function startWorkers(): Promise<void> {
     workers.push(startDataIngestionWorker());
     workers.push(startWorkflowExecutionWorker());
     workers.push(startCanvasExecutionWorker());
+    workers.push(startActionTypeExecutionWorker());
 
     // ── POSITION RESOLUTION WORKER (v4.3) ── // no borrar
     // if (CONFIG.ENABLE_POSITION_RESOLUTION) { // no borrar

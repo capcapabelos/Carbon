@@ -1,6 +1,6 @@
 // components/workspace/tabs/twin/query/QueryGuideModal.tsx
 // ══════════════════════════════════════════════════════════════════
-// Query Guide — Foundry-style "What's new" modal
+// Query Guide — Node-style "What's new" modal
 // ══════════════════════════════════════════════════════════════════
 
 'use client';

@@ -25,7 +25,7 @@ interface Props {
   onSelectObject?: (obj: { id: string; name: string }) => void;
 }
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 15;
 
 type Cursor = { name: string; id: string } | null;
 
@@ -156,8 +156,7 @@ export default function ObjectsList({
 
   const titleProp = properties.find(p => p.role === 'title' || p.role === 'both');
   const displayProps = properties
-    .filter(p => p.enabled && p.role !== 'primary' && p.role !== 'title' && p.role !== 'both')
-    .slice(0, 5);
+    .filter(p => p.enabled && p.role !== 'primary' && p.role !== 'title' && p.role !== 'both');
 
   // ── Range label, e.g. "51–100 of ~12,340" ──
   const rangeLabel = useMemo(() => {
@@ -206,7 +205,7 @@ export default function ObjectsList({
           </div>
         </div>
 
-        <div style={{ flex: 1, overflow: 'auto' }}>
+        <div style={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           {loading && objects.length === 0 ? (
             <div className={styles.sectionEmpty}>
               <div className={styles.spinner} style={{ width: 22, height: 22, borderWidth: 2 }} />
@@ -237,7 +236,11 @@ export default function ObjectsList({
             </div>
           ) : (
             <>
-              <div style={{ overflowX: 'auto' }}>
+              {/* Horizontal scrollbar is always visible at the bottom of
+                  this wrapper, right above the pagination row.  The
+                  `.objectsTable` CSS uses `min-width: max-content` so
+                  many-column OTs actually overflow. */}
+              <div style={{ flex: 1, overflowX: 'scroll', overflowY: 'auto', minHeight: 0 }}>
                 <table className={styles.objectsTable}>
                   <thead>
                     <tr>
@@ -246,14 +249,27 @@ export default function ObjectsList({
                     </tr>
                   </thead>
                   <tbody>
-                    {objects.map(obj => (
-                      <tr key={obj.id} onClick={() => onSelectObject?.({ id: obj.id, name: obj.name })} style={{ cursor: 'pointer' }}>
-                        <td><span className={styles.objName}>{highlight(obj.name)}</span></td>
-                        {displayProps.map(p => (
-                          <td key={p.id}><span className={styles.objProp}>{getPropValue(obj, p.column_name)}</span></td>
-                        ))}
-                      </tr>
-                    ))}
+                    {objects.map(obj => {
+                      // Render the title cell from properties[title_column] when
+                      // available — falling back to `obj.name` shows the raw DB
+                      // name field which may be a UUID/primary key when the
+                      // title wasn't mapped (e.g. a connector action type that
+                      // only maps the PK column).
+                      const titleFromProps = titleProp
+                        ? getPropValue(obj, titleProp.column_name)
+                        : null;
+                      const titleDisplay = titleFromProps && titleFromProps !== '—'
+                        ? titleFromProps
+                        : obj.name;
+                      return (
+                        <tr key={obj.id} onClick={() => onSelectObject?.({ id: obj.id, name: obj.name })} style={{ cursor: 'pointer' }}>
+                          <td><span className={styles.objName}>{highlight(titleDisplay)}</span></td>
+                          {displayProps.map(p => (
+                            <td key={p.id}><span className={styles.objProp}>{getPropValue(obj, p.column_name)}</span></td>
+                          ))}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

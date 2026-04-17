@@ -1,5 +1,5 @@
 // components/sources/ConnectionOverview.tsx
-// Landing page for Data Connection — Palantir Foundry style
+// Landing page for Data Connection — Palantir Node style
 // Setup cards (Connect external, Upload static, Generate) + recent connections table
 
 'use client';

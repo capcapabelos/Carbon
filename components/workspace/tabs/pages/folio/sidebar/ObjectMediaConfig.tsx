@@ -68,7 +68,7 @@ function isMediaCandidate(value: any): boolean {
   if (v.startsWith('http://') || v.startsWith('https://')) return true;
   // Base64
   if (v.startsWith('data:image/') || v.startsWith('data:application/pdf')) return true;
-  // Foundry RID pattern
+  // Node RID pattern
   if (/^ri\./.test(v)) return true;
   // File extensions
   if (/\.(png|jpg|jpeg|gif|webp|svg|pdf|bmp|tiff?)$/i.test(v)) return true;
@@ -89,7 +89,7 @@ function resolveMediaUrl(value: any): { url: string; type: 'image' | 'pdf' | 'un
     return { url: v, type: 'image' };
   }
 
-  // Foundry RID — would need API resolution, return as-is for now
+  // Node RID — would need API resolution, return as-is for now
   if (/^ri\./.test(v)) {
     return { url: v, type: 'unknown' };
   }

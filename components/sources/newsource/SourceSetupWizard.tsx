@@ -1,5 +1,5 @@
 // components/sources/newsource/SourceSetupWizard.tsx
-// Multi-step wizard for creating a new source — Palantir Foundry style
+// Multi-step wizard for creating a new source — Palantir Node style
 //
 // v4: Step 4 (OutputFolderStep) removed.
 //     The location chosen in Step 2 is now the source's home in Project & Files

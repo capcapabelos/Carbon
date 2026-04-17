@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
-   objecttype.module.css — Foundry Ontology Manager
+   objecttype.module.css — Node Ontology Manager
 
    All colors use var(--ws-*) design tokens from DarkModeContext
    so the UI adapts automatically to light / dark mode.
@@ -731,7 +731,12 @@
   border-radius: 2px;
 }
 
-.objectsTable { width: 100%; border-collapse: collapse; }
+.objectsTable {
+  width: auto;                 /* grow beyond the viewport when many columns exist */
+  min-width: 100%;             /* but never shrink under the container */
+  border-collapse: collapse;
+  table-layout: auto;
+}
 
 .objectsTable th {
   padding: 8px 14px;
@@ -746,6 +751,8 @@
   top: 0;
   background: var(--ws-bg-elevated, #ffffff);
   z-index: 1;
+  white-space: nowrap;         /* headers never wrap — forces horizontal overflow */
+  min-width: 140px;
 }
 
 .objectsTable td {
@@ -753,6 +760,8 @@
   font-size: 13px;
   color: var(--ws-text, #24292f);
   border-bottom: 1px solid var(--ws-border-subtle, rgba(0,0,0,0.03));
+  white-space: nowrap;         /* cells never wrap — aligns cleanly with headers */
+  min-width: 140px;
 }
 .objectsTable tbody tr { cursor: pointer; transition: background .1s; }
 .objectsTable tbody tr:hover td { background: var(--ws-bg-hover, rgba(0,0,0,0.03)); }

@@ -1,5 +1,5 @@
 /* components/workspace/tabs/dashboards/data/dataSource.module.css — v2.0 */
-/* Data Source Modal — Palantir Foundry style, spacious layout */
+/* Data Source Modal — Palantir Node style, spacious layout */
 
 .modal { display:flex; flex-direction:column; height:100%; overflow:hidden; }
 

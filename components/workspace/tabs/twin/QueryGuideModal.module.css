@@ -1,6 +1,6 @@
 /* components/workspace/tabs/twin/query/QueryGuideModal.module.css */
 /* ══════════════════════════════════════════════════════════════════
-   Query Guide — Foundry-style "What's new" modal
+   Query Guide — Node-style "What's new" modal
    Clean editorial design · bordered tags · image slots · toggle
    ══════════════════════════════════════════════════════════════════ */
 
@@ -337,7 +337,7 @@
   flex-shrink: 0;
 }
 
-/* ── Toggle switch (Foundry-style) ── */
+/* ── Toggle switch (Node-style) ── */
 .toggle {
   display: flex;
   align-items: center;

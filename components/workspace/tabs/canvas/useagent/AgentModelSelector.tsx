@@ -13,7 +13,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import styles from './AgentModelSelector.module.css';
 import type { CanvasAgentModel } from './useProjectAgent';
 
-// ─── Icons (inline SVG — matches Foundry style) ────────────────────────────
+// ─── Icons (inline SVG — matches Node style) ────────────────────────────
 
 const IconBot = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">

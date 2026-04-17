@@ -39,6 +39,7 @@ import { WebhookPanel } from './components/WebhookPanel';
 import { InputPanel, OutputPanel } from './components/InputPanel';
 import type { WorkflowContext } from './components/InputPanel';
 import { NodeSettings } from './components/NodeSettings';
+import ActionTypePanel from './components/ActionTypePanel';
 
 import styles from './NodePropertiesPanel.module.css';
 
@@ -95,8 +96,34 @@ export function NodePropertiesPanel({
   const modalRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
+  // ============ Action Type Record (for action_type nodes) ============
+  const actionTypeId = useMemo((): string | null => {
+    const nodeName: string = node.data?.nodeName || '';
+    if (!nodeName.startsWith('actiontype.')) return null;
+    return node.data?.parameters?.actionTypeId
+      ?? node.data?.params?.actionTypeId
+      ?? nodeName.slice('actiontype.'.length);
+  }, [node.data?.nodeName, node.data?.parameters?.actionTypeId, node.data?.params?.actionTypeId]);
+
+  const [actionTypeRecord, setActionTypeRecord] = useState<any | null>(null);
+  useEffect(() => {
+    if (!actionTypeId) { setActionTypeRecord(null); return; }
+    let cancelled = false;
+    fetch(`/api/actiontypes?id=${actionTypeId}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (!cancelled) setActionTypeRecord(d?.actionType || null); })
+      .catch(() => { if (!cancelled) setActionTypeRecord(null); });
+    return () => { cancelled = true; };
+  }, [actionTypeId]);
+
   // ============ Node Definition ============
   const nodeDefinition = useMemo((): INodeTypeDescription | null => {
+    // Action type: resolve via the stored sourceNodeName of the underlying service node
+    if (actionTypeRecord?.config?.sourceNodeName) {
+      const byService = NodeRegistry.getByName(actionTypeRecord.config.sourceNodeName);
+      if (byService) return byService;
+    }
+
     const possibleNames = [
       node.data?.nodeName,
       node.data?.type,
@@ -117,7 +144,7 @@ export function NodePropertiesPanel({
     }
 
     return null;
-  }, [node.data?.nodeName, node.data?.type, node.type, node.data?.name]);
+  }, [actionTypeRecord, node.data?.nodeName, node.data?.type, node.type, node.data?.name]);
 
   // ============ Service Type (via credential-map) ============
   //
@@ -594,24 +621,29 @@ export function NodePropertiesPanel({
               )}
 
               <div className={styles.settingsWrapper}>
-                <NodeSettings
-                  node={node}
-                  nodeDefinition={nodeDefinition}
-                  properties={visibleProperties}
-                  parameters={effectiveParameters}
-                  onParameterChange={handleParameterChange}
-                  onExecute={handleExecute}
-                  onDelete={handleDelete}
-                  onDuplicate={handleDuplicate}
-                  isRunning={isExecuting}
-                  readOnly={readOnly}
-                  darkMode={darkMode}
-                  hasCredentials={hasCredentials}
-                  onCredentialsSaved={handleCredentialsSaved}
-                  isWebhook={isWebhookNode}
-                  webhookPath={webhookPath}
-                  webhookHttpMethod={webhookHttpMethod}
-                />
+                {actionTypeRecord && (
+                  <ActionTypePanel record={actionTypeRecord} darkMode={darkMode} />
+                )}
+                <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                  <NodeSettings
+                    node={node}
+                    nodeDefinition={nodeDefinition}
+                    properties={visibleProperties}
+                    parameters={effectiveParameters}
+                    onParameterChange={handleParameterChange}
+                    onExecute={handleExecute}
+                    onDelete={handleDelete}
+                    onDuplicate={handleDuplicate}
+                    isRunning={isExecuting}
+                    readOnly={readOnly}
+                    darkMode={darkMode}
+                    hasCredentials={hasCredentials}
+                    onCredentialsSaved={handleCredentialsSaved}
+                    isWebhook={isWebhookNode}
+                    webhookPath={webhookPath}
+                    webhookHttpMethod={webhookHttpMethod}
+                  />
+                </div>
               </div>
             </div>
 

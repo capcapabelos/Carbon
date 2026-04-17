@@ -139,9 +139,55 @@ const initialState: WorkflowState = {
 };
  
 // ============================================================================
+// PERSISTENCE HELPERS — strip ephemeral execution data before saving
+// to localStorage.  A single node's `lastOutput` can be megabytes when
+// a user pulls large datasets via connector action types; persisting
+// them hits the ~5 MB browser quota almost immediately.
+// ============================================================================
+
+/** Keys on a node's `data` object that carry execution-time payloads. */
+const EPHEMERAL_NODE_DATA_KEYS = [
+  'lastOutput', 'lastOutputStatus', 'lastOutputError', 'lastOutputTimestamp',
+  'lastInput',  'lastInputStatus',
+  'pinnedData',
+  'executionData',
+] as const;
+
+function stripEphemeralNodeData(nodeData: any): any {
+  if (!nodeData || typeof nodeData !== 'object') return nodeData;
+  const clone: Record<string, any> = { ...nodeData };
+  for (const k of EPHEMERAL_NODE_DATA_KEYS) {
+    if (k in clone) delete clone[k];
+  }
+  return clone;
+}
+
+function stripWorkflowOutputs(workflow: any): any {
+  if (!workflow || typeof workflow !== 'object') return workflow;
+  const nodes = Array.isArray(workflow.nodes)
+    ? workflow.nodes.map((n: any) => n?.data
+        ? { ...n, data: stripEphemeralNodeData(n.data) }
+        : n)
+    : workflow.nodes;
+  return { ...workflow, nodes };
+}
+
+function stripHeavyOutputs(workflows: any[] | undefined): any[] {
+  if (!Array.isArray(workflows)) return workflows ?? [];
+  return workflows.map(stripWorkflowOutputs);
+}
+
+function stripHeavyOutputsMap(byId: Record<string, any> | undefined): Record<string, any> {
+  if (!byId || typeof byId !== 'object') return byId ?? {};
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(byId)) out[k] = stripWorkflowOutputs(v);
+  return out;
+}
+
+// ============================================================================
 // STORE
 // ============================================================================
- 
+
 export const useCanvasWorkflowStore = create<WorkflowStore>()(
   devtools(
     persist(
@@ -345,14 +391,26 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
  
         updateWorkflow: async (id: string, data: UpdateWorkflowRequest, forceSave = false) => {
           set({ isSaving: true, error: null });
-          
+
           try {
             const userId = getUserId();
             const { localVersionId } = get();
-            
+
+            // Strip execution-time payloads (lastOutput, lastInput, etc.)
+            // from node.data before sending to the server.  They can be
+            // megabytes per node when a workflow touches large datasets
+            // and would overflow either the DB column or the HTTP body
+            // limit.  They're ephemeral — re-populated at next run.
+            const sanitisedNodes = Array.isArray((data as any).nodes)
+              ? (data as any).nodes.map((n: any) =>
+                  n?.data ? { ...n, data: stripEphemeralNodeData(n.data) } : n,
+                )
+              : (data as any).nodes;
+
             // Include version ID for conflict detection
             const requestData = {
               ...data,
+              ...(sanitisedNodes !== undefined ? { nodes: sanitisedNodes } : {}),
               expectedVersionId: forceSave ? undefined : localVersionId || undefined,
             };
             
@@ -567,9 +625,15 @@ export const useCanvasWorkflowStore = create<WorkflowStore>()(
       {
         name: 'canvas-workflow-store',
         partialize: (state) => ({
-          // Only persist these fields
-          workflows: state.workflows,
-          workflowsById: state.workflowsById,
+          // Only persist these fields.  Execution-time output
+          // payloads (lastOutput / lastInput …) are stripped before
+          // hitting localStorage — they can be megabytes per node
+          // for data-ingest workflows (1M-row syncs) and blow the
+          // 5–10 MB quota.  They're ephemeral: when the workflow
+          // is re-opened the outputs are re-populated by the user
+          // running the nodes again.
+          workflows:     stripHeavyOutputs(state.workflows),
+          workflowsById: stripHeavyOutputsMap(state.workflowsById),
         }),
       }
     ),

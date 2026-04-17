@@ -1,6 +1,6 @@
 // components/sources/explore/BuildView.tsx
 // Builds tab — shows build progress, Gantt-style bar, and dataset status table
-// Palantir Foundry style
+// Palantir Node style
 // v2.0: Added "Open →" button per dataset that navigates to DatasetDetailView
 
 'use client';

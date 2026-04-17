@@ -4,7 +4,7 @@
 // 4-step wizard (Actions step removed — actions are configured post-creation
 // via the Action Types conversation interface on the ObjectType view):
 // 1) Datasource  2) Metadata  3) Properties  4) Save location
-// Clean Foundry style, no emojis.
+// Clean Node style, no emojis.
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';

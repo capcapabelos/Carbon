@@ -24,6 +24,9 @@ import LinkTypesManager from './linktypes/LinkTypesManager';
 import LinkTypeDetailView from './linktypes/LinkTypeDetailView';
 import CreateLinkTypeWizard from './objecttype/CreateLinkTypeWizard';
 import type { LinkTypeRecord } from './linktypes/types';
+import ActionTypesManager from './actiontypes/ActionTypesManager';
+import ActionTypeDetailView from './actiontypes/detail/ActionTypeDetailView';
+import type { ActionTypeRecord } from './actiontypes/types';
 import ReviewChangesModal, { type PendingChange } from './ReviewChangesModal';
 
 // ============================================================================
@@ -40,7 +43,7 @@ interface ObjectTypeRecord {
   titleColumn?: string | null;
 }
 
-type SidebarSection = 'object_types' | 'link_types';
+type SidebarSection = 'object_types' | 'link_types' | 'action_types';
 
 interface NavItem {
   id: SidebarSection; label: string; icon: React.ReactNode;
@@ -50,6 +53,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'object_types', label: 'Object types', showCount: true, icon: renderIconByName('cube', 16, '#E07B39') },
   { id: 'link_types', label: 'Link types', showCount: true, icon: renderIconByName('link', 16, '#2d72d2') },
+  { id: 'action_types', label: 'Action types', showCount: true, icon: renderIconByName('take-action', 16, 'var(--ws-text-secondary, #5c7080)') },
 ];
 
 function mapObjectType(ot: any): ObjectTypeRecord {
@@ -134,8 +138,11 @@ export default function ModelTab() {
   const [isLoading, setIsLoading] = useState(true);
   const [trackingSourceCount, setTrackingSourceCount] = useState(0);
   const [linkTypeCount, setLinkTypeCount] = useState(0);
+  const [actionTypeCount, setActionTypeCount] = useState(0);
   const [selectedLinkType, setSelectedLinkType] = useState<LinkTypeRecord | null>(null);
   const [initialLinkTypeId, setInitialLinkTypeId] = useState<string | null>(null);
+  const [selectedActionType, setSelectedActionType] = useState<ActionTypeRecord | null>(null);
+  const [initialActionTypeId, setInitialActionTypeId] = useState<string | null>(null);
   const [pendingEdits, setPendingEdits] = useState(0);
   const [pendingWarnings, setPendingWarnings] = useState(0);
   const [pendingErrors, setPendingErrors] = useState(0);
@@ -178,6 +185,10 @@ export default function ModelTab() {
       setActiveSection('link_types');
       setInitialLinkTypeId(ds.linkTypeId);
       deepNavConsumed.current = true;
+    } else if (ds.actionTypeId) {
+      setActiveSection('action_types');
+      setInitialActionTypeId(ds.actionTypeId);
+      deepNavConsumed.current = true;
     } else if (ds.objectTypeId) {
       setSelectedObjectTypeId(ds.objectTypeId);
       if (ds.objectId && ds.objectName) {
@@ -188,8 +199,8 @@ export default function ModelTab() {
   }, [currentView, isLoading, objectTypes]);
 
   const counts = useMemo<Partial<Record<SidebarSection, number>>>(() => {
-    return { object_types: objectTypes.length, link_types: linkTypeCount };
-  }, [objectTypes, linkTypeCount]);
+    return { object_types: objectTypes.length, link_types: linkTypeCount, action_types: actionTypeCount };
+  }, [objectTypes, linkTypeCount, actionTypeCount]);
 
   const handleCreateComplete = useCallback(async (config: ObjectTypeConfig) => {
     try {
@@ -389,6 +400,23 @@ export default function ModelTab() {
     );
   }
 
+  // ═══ RENDER: ActionTypeDetailView drill-down ═══
+  if (selectedActionType) {
+    return (
+      <div className={styles.mmWrapper}>
+        {topBar}
+        <div className={styles.container}>
+          <ActionTypeDetailView
+            actionType={selectedActionType}
+            userId={userId}
+            onBack={() => setSelectedActionType(null)}
+          />
+        </div>
+        {reviewModal}
+      </div>
+    );
+  }
+
   // ═══ RENDER: ObjectTypeView drill-down ═══
   if (selectedObjectTypeId) {
     return (
@@ -418,7 +446,14 @@ export default function ModelTab() {
       <div className={styles.container}>
         {renderSidebar(false)}
       <div className={styles.main}>
-        {activeSection === 'link_types' ? (
+        {activeSection === 'action_types' ? (
+          <ActionTypesManager
+            userId={userId}
+            onCountChange={setActionTypeCount}
+            onSelectActionType={setSelectedActionType}
+            initialActionTypeId={initialActionTypeId}
+          />
+        ) : activeSection === 'link_types' ? (
           <LinkTypesManager userId={userId} onCountChange={setLinkTypeCount} onSelectLinkType={setSelectedLinkType} initialLinkTypeId={initialLinkTypeId} />
         ) : (
           <>

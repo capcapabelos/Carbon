@@ -10,6 +10,7 @@ import type { Node } from 'reactflow';
 import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 import styles from './NodePanelHeader.module.css';
 import { renderInSuiteIcon } from '@/lib/nodes/insuite/icons';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 // ============================================================================
 // TYPES
@@ -29,7 +30,15 @@ interface NodePanelHeaderProps {
 // ICON HELPER
 // ============================================================================
 
-function renderNodeIcon(icon: any, nodeName: string): React.ReactNode {
+function renderNodeIcon(icon: any, nodeName: string, parameters?: Record<string, any>): React.ReactNode {
+  // Action type nodes: use the action type's icon + color (from parameters)
+  if (nodeName.startsWith('actiontype.')) {
+    const atIcon = (parameters?.icon as string) || 'take-action';
+    const atColor = (parameters?.color as string) || 'currentColor';
+    const el = renderIconByName(atIcon, 20, atColor);
+    if (el) return el;
+  }
+
   // In-suite nodes: use BpIcon from workspace shell
   const inSuiteEl = renderInSuiteIcon(nodeName, 20);
   if (inSuiteEl) return inSuiteEl;
@@ -157,7 +166,7 @@ export function NodePanelHeader({
     <header className={`${styles.header} ${darkMode ? styles.dark : ''}`}>
       {/* Icon */}
       <div className={styles.icon}>
-        {renderNodeIcon(nodeDefinition?.icon, node.data?.nodeName || 'Node')}
+        {renderNodeIcon(nodeDefinition?.icon, node.data?.nodeName || 'Node', node.data?.parameters || node.data?.params)}
       </div>
       
       {/* Info */}

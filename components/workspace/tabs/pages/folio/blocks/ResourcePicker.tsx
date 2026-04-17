@@ -2,7 +2,7 @@
 /**
  * Resource Picker — Select an internal resource (file, folder, dataset, page, etc.)
  * 
- * Layout matches Palantir Foundry "Select resource" modal:
+ * Layout matches Palantir Node "Select resource" modal:
  *   - Left sidebar: Recent files, Favorites, All projects
  *   - Top: Search bar + breadcrumb
  *   - Main: file/folder list with navigation

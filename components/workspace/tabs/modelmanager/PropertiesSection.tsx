@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/PropertiesSection.tsx
-// All properties across all object types — Foundry table style
+// All properties across all object types — Node table style
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 

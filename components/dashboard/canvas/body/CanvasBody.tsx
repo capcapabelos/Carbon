@@ -1,6 +1,6 @@
 // components/dashboard/canvas/body/CanvasBody.tsx
-// Canvas Principal — Palantir Foundry / Windows 11 aesthetic
-// v4.5: Clean — context logic moved to WorkflowsTab, Foundry drop zone
+// Canvas Principal — Palantir Node / Windows 11 aesthetic
+// v4.5: Clean — context logic moved to WorkflowsTab, Node drop zone
 
 'use client';
 

@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getExecutor, hasExecutor, normalizeNodeType, listExecutors } from '@/lib/executors/registry';
 import { getUserCredentials } from '@/lib/canvas/helper/credentials';
 import { resolveCredentialMapping } from '@/lib/executors/utils/credential-map';
+import { preprocessExecutionRequest } from '@/lib/executors/actiontype/request-preprocessor';
 import type { ExecutePayload } from '@/lib/executors/types';
 import { requirePermission } from '@/lib/graphs/auth';
 
@@ -69,10 +70,30 @@ export async function POST(request: NextRequest) {
     const executor = getExecutor(nodeType)!;
 
     // 4. ── Resolve credentials ──
+    //
+    // For action_type nodes (nodeType = 'actiontype.<uuid>') we first
+    // swap the credential lookup to the underlying service so Supabase
+    // credentials get loaded for a Supabase-backed action type.
+    //
+    let credentialLookupType: string;
+    let effectiveParameters: Record<string, any>;
+    let isActionTypeNode = false;
+    try {
+      const pre = await preprocessExecutionRequest(nodeType, parameters || {}, workspaceId);
+      credentialLookupType = pre.credentialLookupType;
+      effectiveParameters  = pre.effectiveParameters;
+      isActionTypeNode     = pre.isActionType;
+    } catch (err: any) {
+      return NextResponse.json(
+        { success: false, error: err?.message || 'Failed to preprocess request' },
+        { status: 400 },
+      );
+    }
+
     // Uses credential mapping to translate executor name → DB lookup params.
     // e.g. 'microsoftonedrive' → getUserCredentials(userId, 'onedrive', 'microsoftOneDriveOAuth2Api')
-    const credMapping = resolveCredentialMapping(normalizedType);
-    
+    const credMapping = resolveCredentialMapping(credentialLookupType);
+
     let credentials = await getUserCredentials(userId, credMapping.serviceType, credMapping.credentialType);
 
     // Try alternative credential types if primary not found
@@ -92,7 +113,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          error: `No credentials found for service: "${normalizedType}". Please configure credentials first.`,
+          error: `No credentials found for service: "${credentialLookupType}". Please configure credentials first.`,
         },
         { status: 400 }
       );
@@ -102,15 +123,22 @@ export async function POST(request: NextRequest) {
     console.log(`[execute] ${executor.name} → ${resource}:${operation}`, {
       userId,
       nodeType: normalizedType,
-      paramKeys: Object.keys(parameters || {}),
+      credentialService: credentialLookupType,
+      paramKeys: Object.keys(effectiveParameters),
     });
 
     const startTime = Date.now();
 
+    // Propagate the client abort signal into the streaming action-type
+    // wrapper so cancellation is honoured mid-flight.
+    const withSignal = isActionTypeNode
+      ? { ...effectiveParameters, __signal: request.signal }
+      : effectiveParameters;
+
     const result = await executor.execute({
       resource: resource || '',
       operation,
-      parameters: parameters || {},
+      parameters: withSignal,
       credentials: credentials || {},
       userId,
     });

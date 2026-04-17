@@ -1,16 +1,16 @@
 // components/sources/explore/SourceDetailView.tsx
-// Source detail page — Palantir Foundry style v4.0
+// Source detail page — Palantir Node style v4.0
 //
 // v4.0 CHANGES:
 // - EditSyncsTab v3 integration: onRunSync, onSaveSchedule, userId, credentialId, serviceType props
 // - Connection settings: centered content, real source location with clickable nav to Projects & Files
-// - Overview: Batch syncs table with proper Foundry grid layout (fixed column alignment)
+// - Overview: Batch syncs table with proper Node grid layout (fixed column alignment)
 // - SyncSchedule type imported from EditSyncsTab
 //
 // v3.0 CHANGES (preserved):
 // - existingCredentialId prop: skips POST /connect for existing sources
-// - Foundry-style Overview tab: Batch syncs table + Explore source capabilities
-// - Foundry-style Connection settings: sidebar nav + content panels
+// - Node-style Overview tab: Batch syncs table + Explore source capabilities
+// - Node-style Connection settings: sidebar nav + content panels
 // - "Previewing source" tree in Connection details (right sidebar)
 // - Default tab = 'overview' for existing sources
 
@@ -1089,7 +1089,7 @@ export default function SourceDetailView({
       {/* ── TAB CONTENT ── */}
       <div className={styles.sdvContent}>
 
-        {/* ══════════ OVERVIEW (v4.0: Foundry-style Batch syncs table) ══════════ */}
+        {/* ══════════ OVERVIEW (v4.0: Node-style Batch syncs table) ══════════ */}
         {activeTab === 'overview' && (
           <div className={styles.sdvPlaceholder} style={{ maxWidth: 1100, margin: '0 auto', width: '100%' }}>
 
@@ -1111,7 +1111,7 @@ export default function SourceDetailView({
                 Batch syncs allow scheduled snapshot or incremental syncs to datasets.
               </p>
 
-              {/* ── v4.0: Proper Foundry table grid with fixed column widths ── */}
+              {/* ── v4.0: Proper Node table grid with fixed column widths ── */}
               <div className={styles.wizCard} style={{ padding: 0, overflow: 'hidden' }}>
                 {/* Table header */}
                 <div style={{
@@ -1283,7 +1283,7 @@ export default function SourceDetailView({
                 {connSection === 'connection-details' && (<>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
                     <h3 style={{ fontSize: 18, fontWeight: 600, margin: 0, color: 'var(--ws-text)' }}>Source Setup</h3>
-                    <span className={styles.wizComputeWorker}>Compute: Foundry worker</span>
+                    <span className={styles.wizComputeWorker}>Compute: Node worker</span>
                   </div>
                   {integration.category === 'database' && (
                     <div className={styles.sdvInfoBanner}>

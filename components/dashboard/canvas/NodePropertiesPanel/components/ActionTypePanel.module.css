@@ -1,0 +1,207 @@
+/* ═══════════════════════════════════════════════════════════════════
+   ActionTypePanel.module.css — Action type summary banner
+   Lives above the raw NodeSettings form — no internal scroll.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.root {
+  padding: 16px 18px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex-shrink: 0;
+  font-family: inherit;
+  color: var(--ws-text, #24292f);
+}
+
+/* ── Summary banner ── */
+
+.summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.08));
+  border-radius: 8px;
+  background: var(--ws-bg-subtle, #fafbfc);
+}
+
+.summaryIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--ws-bg-elevated, #fff);
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.08));
+  flex-shrink: 0;
+}
+
+.summaryText {
+  flex: 1;
+  min-width: 0;
+}
+
+.summaryTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text, #24292f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summaryDesc {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary, #8b949e);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.kindBadge {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 4px;
+  letter-spacing: 0.05em;
+  background: rgba(45,114,210,0.1);
+  color: #2d72d2;
+}
+
+.kindBadge[data-kind="object"]    { background: rgba(35,133,81,0.1); color: #238551; }
+.kindBadge[data-kind="link"]      { background: rgba(184,110,0,0.1); color: #b86e00; }
+.kindBadge[data-kind="connector"] { background: rgba(45,114,210,0.1); color: #2d72d2; }
+
+/* ── Section ── */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sectionLabel {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ws-text-tertiary, #8b949e);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sectionBody {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  border-radius: 8px;
+  background: var(--ws-bg-elevated, #fff);
+  padding: 4px;
+}
+
+/* Sub-label inside a section (for grouping mapping rows) */
+.subLabel {
+  padding: 10px 10px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ws-text-quaternary, #b0b8c4);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-top: 1px solid var(--ws-border, rgba(0,0,0,0.04));
+  margin-top: 2px;
+}
+.sectionBody > .subLabel:first-child { border-top: none; margin-top: 0; padding-top: 4px; }
+
+/* ── KV rows ── */
+
+.kvRow {
+  display: grid;
+  grid-template-columns: 160px 1fr;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: 13px;
+  border-radius: 4px;
+  align-items: center;
+}
+
+.kvRow:hover {
+  background: var(--ws-bg-hover, rgba(0,0,0,0.02));
+}
+
+.kvKey {
+  color: var(--ws-text-tertiary, #8b949e);
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kvValue {
+  color: var(--ws-text, #24292f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.otChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--ws-bg-subtle, #f6f8fa);
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  font-weight: 500;
+}
+
+/* ── Mapping row specifics (inline inside KV) ── */
+
+.dirBadge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  letter-spacing: 0.04em;
+  line-height: 14px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.fieldName {
+  font-weight: 500;
+  color: var(--ws-text, #24292f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.required {
+  color: #cd4246;
+  margin-left: 2px;
+}
+
+.mapIcon {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.mapUnmapped {
+  color: var(--ws-text-quaternary, #b0b8c4);
+  font-style: italic;
+}
+
+/* ── Dark mode ── */
+
+.dark {
+  color: #c9d1d9;
+}

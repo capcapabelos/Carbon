@@ -100,6 +100,7 @@ import { codeExecutor } from './services/code.executor';
 
 // In-Suite (StorelyAI platform automation)
 import { insuiteExecutor } from './services/insuite.executor';
+import { actionTypeWrapperExecutor } from './actiontype';
 
 // ============================================================================
 // REGISTRY MAP
@@ -278,6 +279,13 @@ const executorMap = new Map<string, ServiceExecutor>([
   ['trainingpipeline', insuiteExecutor],
   ['projectfiles', insuiteExecutor],
   ['alertreport', insuiteExecutor],
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // ACTION TYPE WRAPPER
+  // Governed action types from the ontology — delegates to the underlying
+  // service executor after applying input/output mapping and OT sync.
+  // ═══════════════════════════════════════════════════════════════════════════
+  ['actiontype', actionTypeWrapperExecutor],
 ]);
 
 // ============================================================================
@@ -317,6 +325,11 @@ export function hasExecutor(nodeType: string): boolean {
  */
 function resolveExecutorKey(rawName: string): string {
   if (!rawName) return '';
+
+  // Action type nodes: `actiontype.<uuid>` → 'actiontype' wrapper.
+  // Must match BEFORE the generic dot-split below, which would
+  // otherwise take the uuid as the key.
+  if (rawName.toLowerCase().startsWith('actiontype.')) return 'actiontype';
 
   let name = rawName;
   if (name.includes('.')) {

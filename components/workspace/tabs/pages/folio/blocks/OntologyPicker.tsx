@@ -1,6 +1,6 @@
 // components/workspace/tabs/pages/folio/blocks/OntologyPicker.tsx
 /**
- * Ontology Picker — Foundry-style modal for browsing object types & objects
+ * Ontology Picker — Node-style modal for browsing object types & objects
  *
  * Two tabs: "Object types" and "Objects"
  * Object types tab: lists all types with icon, name, description, record count

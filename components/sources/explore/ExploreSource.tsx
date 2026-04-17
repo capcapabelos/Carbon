@@ -1,5 +1,5 @@
 // components/sources/explore/ExploreSource.tsx
-// "Explore source" tab — Palantir Foundry layout v3.0
+// "Explore source" tab — Palantir Node layout v3.0
 //
 // v3.0 FIXES:
 // - NO nested buttons (hydration error fix)
@@ -158,7 +158,7 @@ export default function ExploreSource({
     });
   }, []);
 
-  // Preview resource data — queries the LIVE remote source (Foundry behavior)
+  // Preview resource data — queries the LIVE remote source (Node behavior)
   const OAUTH_PREVIEW_SERVICES = useMemo(() => new Set<string>([]), []);
 
   const fetchPreviewPage = useCallback(async (resource: SourceResource, page: number, cursor: string | null = null) => {
@@ -540,7 +540,7 @@ export default function ExploreSource({
                 <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--ws-text)', margin: '0 0 8px' }}>Select a resource to preview data</h3>
                 <p style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', margin: 0, maxWidth: 400, lineHeight: 1.55 }}>
                   Select a resource from the left sidebar to preview it here.
-                  To synchronize it into Foundry, start by clicking &quot;Add dataset to Sync&quot;.
+                  To synchronize it into Node, start by clicking &quot;Add dataset to Sync&quot;.
                 </p>
               </div>
             )

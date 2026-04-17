@@ -216,7 +216,7 @@ function deduplicateEdges(edges: GraphEdge[]): GraphEdge[] {
 // LAYOUT ALGORITHMS
 // ─────────────────────────────────────────────────────────────────
 
-// Cubic in-out easing — same curve Foundry / d3-ease use for graph tweens.
+// Cubic in-out easing — same curve Node / d3-ease use for graph tweens.
 // Smooth start, smooth end, no overshoot. Keeps long travels feeling weighted.
 function easeCubicInOut(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -238,7 +238,7 @@ function applyLayout(type: LayoutType | 'force_initial', nodes: GraphNode[], edg
     }
     case 'horizontal': {
       // Lineage cards are ~200px wide. 208 center-to-center gives a tight ~8px
-      // breathing gap that matches the Foundry reference. Sorting by current x
+      // breathing gap that matches the Node reference. Sorting by current x
       // preserves the user's left-to-right reading order across the cluster
       // (otherwise insertion order would shuffle visually identical layouts).
       const SPACING = 208;
@@ -349,7 +349,7 @@ function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart, o
   // Apply color override from color groups
   const effectiveNode = colorOverride ? { ...node, color: colorOverride } : node;
 
-  // ── Lineage mode: Foundry-style two-band card ──
+  // ── Lineage mode: Node-style two-band card ──
   // Top band: object type color with icon(s)
   // Bottom band: dark with name + inline < > arrows
   if (node.isLineageMode) {
@@ -1529,7 +1529,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   }, [lineageNodes, reconcileEdges]);
 
   /**
-   * Foundry-style expand/collapse for a sidebar artifact.
+   * Node-style expand/collapse for a sidebar artifact.
    *
    * Toggle logic uses explicit state (artifactExpandedStateRef), NOT edge presence.
    * This avoids the bug where a partial re-connection (e.g. 1 out of 10 edges)

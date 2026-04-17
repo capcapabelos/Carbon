@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/LinkTypeModal.tsx
-// Foundry-style modal for viewing link type details
+// Node-style modal for viewing link type details
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 

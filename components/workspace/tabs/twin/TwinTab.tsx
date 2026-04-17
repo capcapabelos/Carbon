@@ -8,10 +8,10 @@
 //        "Collapse All" reduces to backbone, "Expand All" shows everything.
 //        Twin is now a true mirror of Neo4j on first render.
 // v7.1: Branding refresh — twin.png logo, red accent, "Twin" label,
-//        Foundry-style toolbar title badge.
+//        Node-style toolbar title badge.
 // v7.0: Knowledge Filesystem integration.
 //        New "Knowledge" button in toolbar opens DeepWiki-style view.
-//        Foundry-style navigation: Graph ↔ Knowledge with persistent toolbar.
+//        Node-style navigation: Graph ↔ Knowledge with persistent toolbar.
 //        All v6.1 warm-path logic preserved.
 
 'use client';
@@ -48,7 +48,7 @@ import ks from './folders/twinKnowledge.module.css';
 const WEBGL_THRESHOLD = 300;
 
 /* ═══════════════════════════════════════════════════════════════
-   Foundry-style toolbar title — icon in a red-tinted box,
+   Node-style toolbar title — icon in a red-tinted box,
    "Twin" label sits outside as plain toolbar text.
    Mirrors Palantir's Data Connection / Vertex toolbar pattern.
    ═══════════════════════════════════════════════════════════════ */
@@ -377,7 +377,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
   }, [visibleNodes]);
 
   // ══════════════════════════════════════════════════════════════
-  // v7.0: KNOWLEDGE VIEW — Foundry-style navigation
+  // v7.0: KNOWLEDGE VIEW — Node-style navigation
   // ══════════════════════════════════════════════════════════════
 
   if (showKnowledge) {

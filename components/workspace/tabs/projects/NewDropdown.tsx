@@ -1,9 +1,9 @@
 // components/workspace/tabs/projects/NewDropdown.tsx
 /**
- * +New dropdown — Palantir Foundry style
+ * +New dropdown — Palantir Node style
  *
  * Categories on left, resource types on right.
- * Based on Foundry's "Create new" menu:
+ * Based on Node's "Create new" menu:
  *   All | Data integration | Application development | Models | ...
  *   → Folder, Web link, Upload files, Dataset, Notebook, Object type
  */
@@ -19,7 +19,7 @@ import { renderDatasetIcon } from '@/lib/icons/dataset';
 // ============================================================================
 
 export interface NewItemAction {
-  type: 'folder' | 'file' | 'link' | 'dataset' | 'notebook' | 'upload' | 'object_type' | 'page';
+  type: 'folder' | 'file' | 'link' | 'dataset' | 'notebook' | 'upload' | 'object_type' | 'action_type' | 'page';
   name?: string;
   url?: string;
 }
@@ -43,7 +43,7 @@ const CATEGORIES = [
 
 interface DropdownItem {
   id: string;
-  icon: 'folder' | 'link' | 'upload' | 'dataset' | 'notebook' | 'object_type' | 'page';
+  icon: 'folder' | 'link' | 'upload' | 'dataset' | 'notebook' | 'object_type' | 'action_type' | 'page';
   name: string;
   desc: string;
   category: string[];
@@ -86,6 +86,12 @@ const ITEMS: DropdownItem[] = [
     desc: 'Define a semantic object type mapping a dataset to a business concept.',
     category: ['all', 'data', 'models'],
     action: 'object_type',
+  },
+  {
+    id: 'action_type', icon: 'action_type', name: 'Action type',
+    desc: 'Configure a reusable action that users can execute on your ontology.',
+    category: ['all', 'app', 'automation'],
+    action: 'action_type',
   },
   {
     id: 'notebook', icon: 'notebook', name: 'Notebook',
@@ -137,6 +143,12 @@ function ItemIcon({ type }: { type: string }) {
           <rect x="4" y="2" width="10" height="14" rx="1.5" />
           <path d="M7 5h4M7 8h4M7 11h2" />
           <path d="M2 5h2M2 9h2M2 13h2" />
+        </svg>
+      );
+    case 'action_type':
+      return (
+        <svg className={styles.newDropdownItemIcon} viewBox="0 0 18 18" fill="#5c7080">
+          <path d="M9 11a1 1 0 001.71.71l4-4a1 1 0 00-1.42-1.42l-4 4c-.18.18-.29.43-.29.71M4 6c.28 0 .53-.11.71-.29l4-4a1 1 0 00-1.42-1.42l-4 4a1 1 0 00.71 1.71m4 4l5-5-.79-.79.5-.5a1 1 0 00-1.42-1.42l-.5.5L10 2 5 7l.79.79-5.5 5.5a1 1 0 001.42 1.42l5.5-5.5zm7 4H7c-.55 0-1 .45-1 1s.45 1 1 1h8c.55 0 1-.45 1-1s-.45-1-1-1" />
         </svg>
       );
     case 'page':

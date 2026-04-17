@@ -51,6 +51,7 @@ export const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   file:          { bp: 'document',     color: '#78909C' },
   link:          { bp: 'link',         color: '#6366f1' },
   link_type:     { bp: 'link',         color: '#2d72d2' },
+  action_type:   { bp: 'take-action',  color: '#5c7080' },
   object_type:   { bp: 'cube',         color: '#E07B39' },
   object:        { bp: 'symbol-circle',color: '#06B6D4' },
   graph:         { bp: 'graph',        color: '#2d72d2' },
@@ -134,7 +135,14 @@ export function FileTypeIcon({ type, metadata, size = 18 }: FileTypeIconProps) {
     }
   }
 
-  // 6. Static fallback.
+  // 6. Action types use a theme-aware neutral gray so the icon stays
+  //    legible on both light and dark backgrounds — mirrors the sidebar
+  //    icon in ModelTab so the identity is consistent across the app.
+  if (type === 'action_type') {
+    return <>{renderIconByName('take-action', size, darkMode ? '#a7b6c2' : '#5c7080')}</>;
+  }
+
+  // 7. Static fallback.
   const cfg = FILE_TYPE_ICONS[type] || { bp: 'document', color: '#78909C' };
   return <>{renderIconByName(cfg.bp, size, cfg.color)}</>;
 }

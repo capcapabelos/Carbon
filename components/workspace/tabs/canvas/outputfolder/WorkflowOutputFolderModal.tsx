@@ -1,6 +1,6 @@
 // components/workspace/tabs/canvas/outputfolder/WorkflowOutputFolderModal.tsx
 /**
- * Workflow Output Folder Modal — Palantir Foundry style
+ * Workflow Output Folder Modal — Palantir Node style
  *
  * Shown when user clicks "New workflow". They must pick or create a real
  * project_files folder before the workflow instance(s) get created inside it.

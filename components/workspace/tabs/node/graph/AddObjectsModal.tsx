@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/node/graph/AddObjectsModal.tsx
-// Foundry-style "Add objects" modal
+// Node-style "Add objects" modal
 //
 // Left panel:  Object types with checkbox + count + bar indicator
 // Right panel: Objects of selected type with properties preview

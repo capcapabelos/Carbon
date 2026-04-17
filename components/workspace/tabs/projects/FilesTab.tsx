@@ -1,6 +1,6 @@
 // components/workspace/tabs/projects/FilesTab.tsx — v4.1
 /**
- * Files Tab — Full Palantir Foundry Compass
+ * Files Tab — Full Palantir Node Compass
  *
  * v4.1: sessionStorage persistence for topTab + selectedProject + initialFolderId
  *        On refresh, stays in same project/folder view.

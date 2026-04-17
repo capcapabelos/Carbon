@@ -1,6 +1,6 @@
 // components/workspace/tabs/dashboards/data/DataSourcePanel.tsx — v2.0
 /**
- * Data Source Panel — Palantir Foundry-style "Add data source" modal
+ * Data Source Panel — Palantir Node-style "Add data source" modal
  *
  * v2.0: Full modal redesign
  *   - Large spacious modal layout with category sidebar + items + staging area

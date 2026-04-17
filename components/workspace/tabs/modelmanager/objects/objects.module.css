@@ -1,6 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════════
    components/workspace/tabs/modelmanager/objects/objects.module.css
-   Palantir Foundry-style Object Detail View
+   Palantir Node-style Object Detail View
    ═══════════════════════════════════════════════════════════════════ */
 
 /* ── Container ── */
@@ -165,7 +165,7 @@
   width: 100%;
 }
 
-/* ── Properties hero (top key-value cards like Foundry) ── */
+/* ── Properties hero (top key-value cards like Node) ── */
 .propsHero {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -294,7 +294,7 @@
   font-weight: 500;
 }
 
-/* ── Links section (like Foundry) ── */
+/* ── Links section (like Node) ── */
 .linksSection {
   border: 1px solid var(--ws-border, #d0d7de);
   border-radius: 6px;
@@ -319,7 +319,7 @@
   color: var(--ws-text-tertiary, #8b949e);
 }
 
-/* ── Link group (grouped by type like Foundry) ── */
+/* ── Link group (grouped by type like Node) ── */
 .linkGroup {
   border-bottom: 1px solid var(--ws-border-light, rgba(0,0,0,0.06));
 }
@@ -467,7 +467,7 @@
   color: var(--ws-text-tertiary, #8b949e);
 }
 
-/* ── Empty states (Foundry-style) ── */
+/* ── Empty states (Node-style) ── */
 .emptyState {
   padding: 32px 24px;
   text-align: center;
@@ -497,7 +497,7 @@
   margin-bottom: 4px;
 }
 
-/* ── Properties tab (full table like Foundry) ── */
+/* ── Properties tab (full table like Node) ── */
 .propsTable {
   border: 1px solid var(--ws-border, #d0d7de);
   border-radius: 6px;

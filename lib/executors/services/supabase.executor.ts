@@ -4,7 +4,7 @@
 // No external deps needed — uses fetch with Supabase REST
 // ============================================================================
 
-import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials, StreamBatch } from '../types';
 
 export const supabaseExecutor: ServiceExecutor = {
   name: 'Supabase',
@@ -34,6 +34,143 @@ export const supabaseExecutor: ServiceExecutor = {
       return res.success ? { success: true } : res;
     } catch (error: any) {
       return { success: false, error: error.message };
+    }
+  },
+
+  /**
+   * Cheap size probe for row:getAll.  Uses a HEAD request with
+   * `Prefer: count=exact` — returns a `Content-Range` header of the
+   * form `0-0/<total>` with no row body.  Lets the ActionType wrapper
+   * choose the right tier (inline / streaming / background job)
+   * before committing to a fetch.
+   */
+  async probeSize(request: ExecuteRequest): Promise<{ total: number | null }> {
+    const { resource, operation, parameters, credentials } = request;
+    if (resource !== 'row' || operation !== 'getAll') {
+      return { total: null };
+    }
+
+    const table = getTable(parameters);
+    if (!table) return { total: null };
+
+    const filter = buildFilterString(parameters);
+    const schema = getSchema(parameters);
+
+    try {
+      const res = await fetch(
+        `${getBaseUrl(credentials)}/${table}?select=*${filter}`,
+        {
+          method: 'HEAD',
+          headers: headers(credentials, {
+            ...(schema !== 'public' ? { 'Accept-Profile': schema } : {}),
+            'Range':  '0-0',
+            'Prefer': 'count=exact',
+          }),
+        },
+      );
+      if (!res.ok) return { total: null };
+      const cr = res.headers.get('content-range');
+      if (!cr) return { total: null };
+      const slash = cr.lastIndexOf('/');
+      if (slash < 0) return { total: null };
+      const rhs = cr.slice(slash + 1);
+      const parsed = Number.parseInt(rhs, 10);
+      return { total: Number.isNaN(parsed) ? null : parsed };
+    } catch {
+      return { total: null };
+    }
+  },
+
+  /**
+   * Streaming contract — paginates row:getAll via PostgREST `Range`
+   * headers.  `Prefer: count=exact` asks Supabase to return a total
+   * count in the `Content-Range` response header so progress bars
+   * are accurate.
+   *
+   * Yields one batch per page.  Terminates when:
+   *   • fewer rows than pageSize come back (end of dataset)
+   *   • `total` is known and we've consumed it all
+   *   • the AbortSignal fires
+   */
+  async *streamBatches(request: ExecuteRequest, opts) {
+    const { resource, operation, parameters, credentials } = request;
+    if (resource !== 'row' || operation !== 'getAll') {
+      throw new Error(`Supabase streamBatches supports only row:getAll, got ${resource}:${operation}`);
+    }
+
+    const table = getTable(parameters);
+    if (!table) throw new Error('tableId is required');
+
+    const filter = buildFilterString(parameters);
+    const schema = getSchema(parameters);
+    const pageSize = Math.max(1, opts.pageSize);
+
+    let offset = 0;
+    let pageIndex = 0;
+    let total: number | null = null;
+
+    while (true) {
+      if (opts.signal?.aborted) return;
+
+      const from = offset;
+      const to   = offset + pageSize - 1;
+
+      const res = await fetch(
+        `${getBaseUrl(credentials)}/${table}?select=*${filter}`,
+        {
+          method: 'GET',
+          headers: headers(credentials, {
+            ...(schema !== 'public' ? { 'Accept-Profile': schema } : {}),
+            'Range-Unit': 'items',
+            'Range':      `${from}-${to}`,
+            'Prefer':     'count=exact',
+          }),
+          signal: opts.signal,
+        },
+      );
+
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        throw new Error(`Supabase ${res.status}: ${body || res.statusText}`);
+      }
+
+      // Parse Content-Range: "0-499/12345" (or "* /0" for empty)
+      if (total === null) {
+        const cr = res.headers.get('content-range');
+        if (cr) {
+          const slash = cr.lastIndexOf('/');
+          const rhs = slash >= 0 ? cr.slice(slash + 1) : '';
+          const parsed = Number.parseInt(rhs, 10);
+          if (!Number.isNaN(parsed)) total = parsed;
+        }
+      }
+
+      const rows: any[] = await res.json().catch(() => []);
+
+      // hasMore priority:
+      //   1. total known  → continue until we've consumed all `total` rows.
+      //                      Critical when PostgREST's max-rows setting caps
+      //                      the response below pageSize on a large table —
+      //                      otherwise we'd stop at the first page.
+      //   2. total unknown → fall back to "full page returned ⇒ probably more".
+      //   3. zero rows     → always stop.
+      const hasMore =
+        rows.length > 0 &&
+        (total !== null
+          ? offset + rows.length < total
+          : rows.length === pageSize);
+
+      const batch: StreamBatch = {
+        items: rows,
+        pageIndex,
+        total,
+        hasMore,
+      };
+      yield batch;
+
+      if (!hasMore) return;
+      offset    += rows.length;
+      pageIndex += 1;
     }
   },
 };

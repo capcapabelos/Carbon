@@ -35,7 +35,7 @@ export default function OverviewStep({ serviceName, serviceLogo }: OverviewStepP
 
             <span className={styles.wizDiagramDots}>·····</span>
 
-            {/* Node platform logo (like Foundry's Palantir circle) */}
+            {/* Node platform logo (like Node's Palantir circle) */}
             <div className={styles.wizDiagramNode}>
               <div className={styles.wizDiagramLogoCircle}>
                 <Image

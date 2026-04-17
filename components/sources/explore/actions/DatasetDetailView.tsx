@@ -1,12 +1,12 @@
 // components/sources/explore/actions/DatasetDetailView.tsx
-// Palantir Foundry — Full dataset detail view v3.0
+// Palantir Node — Full dataset detail view v3.0
 //
 // v3.0 CHANGES:
 // - FIX: Dataset lookup now strips quotes from sync names
 //   e.g. "public"."ventas" → ventas for matching against datasets.name
-// - History tab: Foundry-style with left timeline + right summary cards
+// - History tab: Node-style with left timeline + right summary cards
 //   + job duration bar chart (Total jobs, Succeeded, Failed, Median duration)
-// - Details tab: Foundry sidebar nav (About, Schema, Files, Sync status)
+// - Details tab: Node sidebar nav (About, Schema, Files, Sync status)
 // - Removed Health and Compare tabs
 //
 // v2.0 preserved:
@@ -629,7 +629,7 @@ export default function DatasetDetailView({
           </>
         )}
 
-        {/* ══════════ HISTORY TAB — Foundry-style ══════════ */}
+        {/* ══════════ HISTORY TAB — Node-style ══════════ */}
         {activeTab === 'history' && (
           <>
             {/* Left: Timeline */}
@@ -806,7 +806,7 @@ export default function DatasetDetailView({
           </>
         )}
 
-        {/* ══════════ DETAILS TAB — Foundry sidebar nav ══════════ */}
+        {/* ══════════ DETAILS TAB — Node sidebar nav ══════════ */}
         {activeTab === 'details' && (
           <>
             <div style={{ width: 220, flexShrink: 0, borderRight: '1px solid var(--ws-border-light)', overflow: 'auto', padding: '8px 0' }}>

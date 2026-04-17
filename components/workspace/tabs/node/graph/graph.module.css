@@ -1,6 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════════
    components/workspace/tabs/node/graph/graph.module.css
-   Foundry Vertex graph editor styles — dark-mode aware via --ws-* tokens
+   Node Vertex graph editor styles — dark-mode aware via --ws-* tokens
    ═══════════════════════════════════════════════════════════════════ */
 
 /* ── Main layout ── */
@@ -1546,7 +1546,7 @@
 }
 
 /* ═══════════════════════════════════════════════════════════════════
-   FOUNDRY-STYLE GRAPH ANIMATIONS
+   Node-STYLE GRAPH ANIMATIONS
    ═══════════════════════════════════════════════════════════════════
    Three-layer animation system:
      1. Position interpolation — spring physics via useGraphAnimation.ts

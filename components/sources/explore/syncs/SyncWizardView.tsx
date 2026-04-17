@@ -468,7 +468,7 @@ export default function SyncWizardView({
                   <div className={styles.stepInfo}>
                     <h4 className={styles.stepTitle}>Add a schedule</h4>
                     <p className={styles.stepDesc}>
-                      Choose how often you want to import that dataset into Foundry,
+                      Choose how often you want to import that dataset into Node,
                       based on your desired data freshness for your workflows.
                     </p>
                   </div>

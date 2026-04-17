@@ -1,5 +1,5 @@
 // components/sources/SourcesList.tsx
-// Table of user's connected sources — Palantir Foundry style
+// Table of user's connected sources — Palantir Node style
 // Filter sidebar + sortable table with Name, Sync Count, Connection type, Actions, Favorite
 
 'use client';

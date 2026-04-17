@@ -1,5 +1,5 @@
 // components/sources/explore/actions/RawPreviewModal.tsx
-// Palantir Foundry — Raw data preview modal (monospace, unformatted)
+// Palantir Node — Raw data preview modal (monospace, unformatted)
 
 'use client';
 

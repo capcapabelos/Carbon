@@ -1,5 +1,5 @@
 /* components/workspace/tabs/projects/projects.module.css */
-/* Palantir Foundry — Compass Projects & Files */
+/* Palantir Node — Compass Projects & Files */
 /* Dark-mode ready: uses var(--ws-*) tokens from DarkModeContext */
 
 /* ============================================================================
@@ -270,7 +270,7 @@
 .pdInlineCancel:hover { background:var(--ws-bg-hover); }
 
 /* ============================================================================
-   SEARCH DROPDOWN (Explore all files — Palantir Foundry style)
+   SEARCH DROPDOWN (Explore all files — Palantir Node style)
    ============================================================================ */
 .searchDropdown { position:absolute; top:calc(100% + 4px); left:0; right:0; background:var(--ws-bg-elevated); border:1px solid var(--ws-border-strong); border-radius:8px; box-shadow:0 8px 32px var(--ws-shadow-heavy); z-index:120; max-height:420px; display:flex; flex-direction:column; overflow:hidden; animation:ctxFadeIn .12s ease; }
 .searchDropdownScroll { flex:1; overflow-y:auto; max-height:340px; }

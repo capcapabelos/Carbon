@@ -1,5 +1,5 @@
 // components/sources/NewSourceSelector.tsx
-// Grid of available source types — Palantir Foundry style
+// Grid of available source types — Palantir Node style
 // Breadcrumb header + search + card grid with protocol labels and operation tags
 
 'use client';

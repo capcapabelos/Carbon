@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/GlobalSearchModal.tsx — v2.1
-// Foundry-style global search modal (Ctrl+K / Search icon)
+// Node-style global search modal (Ctrl+K / Search icon)
 // v2.1: Removed Globe (no longer a tab type)
 // ═══════════════════════════════════════════════════════════════════
 'use client';

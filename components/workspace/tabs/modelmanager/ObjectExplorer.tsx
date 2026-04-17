@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/ObjectExplorer.tsx
-// Foundry-style Object Explorer — pixel-perfect Palantir clone
+// Node-style Object Explorer — pixel-perfect Palantir clone
 //
 // v2.0 — Two-stage UX:
 //   Stage 1: "Search across" → pick an object type (dropdown)

@@ -1,6 +1,6 @@
 // components/sources/explore/syncs/SyncConfigView.tsx
 /**
- * Sync Configuration View — Palantir Foundry style
+ * Sync Configuration View — Palantir Node style
  *
  * Shown when user clicks "Configure →" from EditSyncsTab.
  * Allows users to control their own sync schedule instead of

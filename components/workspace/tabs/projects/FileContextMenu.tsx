@@ -1,6 +1,6 @@
 // components/workspace/tabs/projects/FileContextMenu.tsx
 /**
- * Palantir Foundry–style right-click context menu for project files.
+ * Palantir Node–style right-click context menu for project files.
  *
  * Usage:
  *   <FileContextMenu

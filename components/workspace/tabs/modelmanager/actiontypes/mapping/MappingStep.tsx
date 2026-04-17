@@ -1,0 +1,73 @@
+// ═══════════════════════════════════════════════════════════════════
+// MappingStep.tsx
+// Step 2 dispatcher — routes to the right variant based on step 1.
+// Supports: object (create/modify/modify_or_create) + connector
+// (Delete skips this step entirely — handled by the wizard.)
+// ═══════════════════════════════════════════════════════════════════
+'use client';
+
+import React from 'react';
+import wz from '../../modelmanager.module.css';
+import s from '../actionwizard.module.css';
+import CreateObjectMapping from './CreateObjectMapping';
+import ModifyObjectMapping from './ModifyObjectMapping';
+import ConnectorMapping from './ConnectorMapping';
+import type { CreateObjectMappingValue, ModifyObjectMappingValue } from './types';
+import type { ConnectorMappingValue } from '../templates/types';
+import type { ActionTypeStep1Value } from '../ActionTypeStep';
+
+interface Props {
+  step1: ActionTypeStep1Value;
+  createObjectValue: CreateObjectMappingValue;
+  onChangeCreateObject: (v: CreateObjectMappingValue) => void;
+  modifyObjectValue: ModifyObjectMappingValue;
+  onChangeModifyObject: (v: ModifyObjectMappingValue) => void;
+  connectorValue: ConnectorMappingValue;
+  onChangeConnector: (v: ConnectorMappingValue) => void;
+}
+
+export default function MappingStep({
+  step1,
+  createObjectValue, onChangeCreateObject,
+  modifyObjectValue, onChangeModifyObject,
+  connectorValue, onChangeConnector,
+}: Props) {
+  const isCreateObject = step1.kind === 'object' && step1.objectOperation === 'create';
+  const isModifyObject = step1.kind === 'object' && step1.objectOperation === 'modify';
+  const isModifyOrCreate = step1.kind === 'object' && step1.objectOperation === 'modify_or_create';
+  const isConnector = step1.kind === 'connector' && !!step1.connectorSelection;
+
+  const connectorSel = step1.connectorSelection;
+
+  return (
+    <div>
+      <div className={wz.wizStepLabel}>STEP 2</div>
+      <h2 className={wz.wizStepTitle}>
+        {isConnector ? 'Map connector fields' : 'Map action parameters'}
+      </h2>
+      <p className={wz.wizStepDesc}>
+        {isConnector
+          ? `Connect ${connectorSel?.app.displayName} fields to your ontology properties`
+          : 'Map the action parameters that will be used as inputs to this action'}
+      </p>
+
+      {isCreateObject ? (
+        <CreateObjectMapping value={createObjectValue} onChange={onChangeCreateObject} />
+      ) : isModifyObject ? (
+        <ModifyObjectMapping value={modifyObjectValue} onChange={onChangeModifyObject} />
+      ) : isModifyOrCreate ? (
+        <ModifyObjectMapping value={modifyObjectValue} onChange={onChangeModifyObject} upsertHeader />
+      ) : isConnector && connectorSel ? (
+        <ConnectorMapping
+          connectorSelection={connectorSel}
+          value={connectorValue}
+          onChange={onChangeConnector}
+        />
+      ) : (
+        <div className={s.otEmpty} style={{ padding: '40px 0' }}>
+          Mapping for this action variant isn&apos;t available yet.
+        </div>
+      )}
+    </div>
+  );
+}

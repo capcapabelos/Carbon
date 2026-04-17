@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/FileBrowserModal.tsx — v2
 // ═══════════════════════════════════════════════════════════════════
-// Shared Foundry-style file browser modal with search.
+// Shared Node-style file browser modal with search.
 //
 // Modes:  single | multi
 // Features:
@@ -93,7 +93,7 @@ interface SearchResult {
 function typeLabel(type: string): string {
   const map: Record<string, string> = {
     folder: 'Folder', dataset: 'Dataset', page: 'Page', file: 'File',
-    object_type: 'Object type', notebook: 'Notebook', link: 'Link', link_type: 'Link type', project: 'Project',
+    object_type: 'Object type', notebook: 'Notebook', link: 'Link', link_type: 'Link type', action_type: 'Action type', project: 'Project',
   };
   return map[type] || type;
 }

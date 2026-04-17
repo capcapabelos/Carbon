@@ -20,6 +20,7 @@ import { emitRealtimeEvent } from '@/lib/realtime/emitter';
 import { getExecutor, normalizeNodeType, hasExecutor } from '@/lib/executors/registry';
 import { getUserCredentials } from '@/lib/canvas/helper/credentials';
 import { resolveCredentialMapping } from '@/lib/executors/utils/credential-map';
+import { preprocessExecutionRequest } from '@/lib/executors/actiontype/request-preprocessor';
 import type { CanvasExecutionJobData } from './schedule/schedule-manager';
 
 const LOG_PREFIX = '[CANVAS-EXEC]';
@@ -141,7 +142,7 @@ async function executeNode(
   // Non-trigger nodes: call executor
   const normalizedType = normalizeNodeType(nodeName);
 
-  if (!hasExecutor(normalizedType)) {
+  if (!hasExecutor(nodeName)) {
     return {
       success: false,
       error: `No executor for node type: ${normalizedType}`,
@@ -149,14 +150,25 @@ async function executeNode(
     };
   }
 
-  const executor = getExecutor(normalizedType)!;
+  const executor = getExecutor(nodeName)!;
 
-  // Resolve credentials.
-  // NOTE: credential lookup is still per-user — workspace-aware credential
-  // selection is a planned follow-up. workspaceId is accepted here for future
-  // use and to keep the call signature consistent across the pipeline.
-  void workspaceId;
-  const credMapping = resolveCredentialMapping(normalizedType);
+  // For action_type nodes, resolve the underlying service BEFORE
+  // credential lookup and propagate the id/workspace into params.
+  let credentialLookupType: string;
+  let preparedParams: Record<string, any>;
+  try {
+    const pre = await preprocessExecutionRequest(nodeName, params, workspaceId);
+    credentialLookupType = pre.credentialLookupType;
+    preparedParams       = pre.effectiveParameters;
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Failed to preprocess action type request',
+      executionTime: Date.now() - startTime,
+    };
+  }
+
+  const credMapping = resolveCredentialMapping(credentialLookupType);
   let credentials = await getUserCredentials(userId, credMapping.serviceType, credMapping.credentialType);
 
   if (!credentials && credMapping.alternativeTypes) {
@@ -169,14 +181,16 @@ async function executeNode(
   if (!credentials) {
     return {
       success: false,
-      error: `No credentials for service: ${normalizedType}`,
+      error: `No credentials for service: ${credentialLookupType}`,
       executionTime: Date.now() - startTime,
     };
   }
 
-  // Clean parameters
+  // Clean parameters — strip framework-level keys but keep wrapper helpers.
+  const PRESERVED = new Set(['actionTypeId', '__workspaceId', '__upstreamItem', '__executionId']);
   const cleanParams: Record<string, any> = {};
-  for (const [key, value] of Object.entries(params)) {
+  for (const [key, value] of Object.entries(preparedParams)) {
+    if (PRESERVED.has(key)) { cleanParams[key] = value; continue; }
     if (value === undefined || value === null || value === '') continue;
     if (['authentication', 'resource', 'operation'].includes(key)) continue;
     if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) continue;

@@ -85,7 +85,7 @@ function timeAgo(iso: string): string {
 }
 
 // ─────────────────────────────────────────────────────────────────
-// ICONS (inline SVG — Foundry-style)
+// ICONS (inline SVG — Node-style)
 // ─────────────────────────────────────────────────────────────────
 
 const IconWorkflow = () => (

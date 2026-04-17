@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/linktypes/LinkTypesList.tsx
-// Table listing of all link types (Foundry Ontology Manager style)
+// Table listing of all link types (Node Ontology Manager style)
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 

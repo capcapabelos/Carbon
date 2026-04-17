@@ -942,6 +942,59 @@ export async function PUT(request: NextRequest) {
     const { data, error } = await supabaseRLS.from('object_types').update(safe).eq('id', id).select().single();
     if (error) throw error;
 
+    // ── Keep `object_type_properties.role` in lockstep with
+    //    `object_types.primary_key_column` / `title_column` ──
+    //
+    // Historically the two were maintained independently and would
+    // drift: change the PK in the mapping UI and half the app still
+    // reads the old one because they derive PK/Title from the
+    // properties' `role` field instead of the columns on object_types.
+    // After every OT update that touches PK/title, rewrite the role
+    // on every property so any consumer (new or old) gets a
+    // consistent picture.
+    //
+    if (updates.primary_key_column !== undefined || updates.title_column !== undefined) {
+      const pkCol = data.primary_key_column as string | null;
+      const titleCol = data.title_column as string | null;
+      try {
+        // Clear old primary/title/both roles on all properties for this OT.
+        await supabaseRLS
+          .from('object_type_properties')
+          .update({ role: null })
+          .eq('object_type_id', id)
+          .in('role', ['primary', 'title', 'both']);
+
+        // Stamp the new PK.
+        if (pkCol) {
+          await supabaseRLS
+            .from('object_type_properties')
+            .update({ role: 'primary' })
+            .eq('object_type_id', id)
+            .eq('column_name', pkCol);
+        }
+
+        // Stamp the new Title — unless it's the same column as the PK,
+        // in which case the single row becomes role='both'.
+        if (titleCol) {
+          if (titleCol === pkCol) {
+            await supabaseRLS
+              .from('object_type_properties')
+              .update({ role: 'both' })
+              .eq('object_type_id', id)
+              .eq('column_name', titleCol);
+          } else {
+            await supabaseRLS
+              .from('object_type_properties')
+              .update({ role: 'title' })
+              .eq('object_type_id', id)
+              .eq('column_name', titleCol);
+          }
+        }
+      } catch (err: any) {
+        console.error('[Model API] PUT role sync error (non-blocking):', err.message);
+      }
+    }
+
     // Sync icon/color/name to project_files metadata for object_type and child objects (fire-and-forget)
     if (updates.icon !== undefined || updates.color !== undefined || updates.name !== undefined) {
       const metaPatch: Record<string, any> = {};

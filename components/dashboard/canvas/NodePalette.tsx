@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { renderInSuiteIcon } from '@/lib/nodes/insuite/icons';
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { NodeRegistry, type PaletteNode } from '@/lib/canvas';
 import styles from './NodePalette.module.css';
 
@@ -48,7 +48,21 @@ interface NodePaletteProps {
   isEmpty?: boolean;
 }
 
-type CategoryId = 'triggers' | 'insuite' | 'apps' | 'core';
+type CategoryId = 'triggers' | 'insuite' | 'apps' | 'core' | 'actiontypes';
+
+interface ActionTypeItem {
+  id: string;
+  name: string;
+  description: string;
+  kind: string;
+  operation: string;
+  icon: string;
+  color: string;
+  target_object_type_id: string | null;
+  config: Record<string, any>;
+  metadata: Record<string, any>;
+  target_object_type?: { id: string; name: string; icon: string; color: string } | null;
+}
 
 type PaletteView =
   | { type: 'main' }
@@ -382,6 +396,20 @@ export default function NodePalette({ onAddNode, onAddTriggerWithApp, darkMode, 
   const [searchTerm, setSearchTerm] = useState('');
   const [currentView, setCurrentView] = useState<PaletteView>({ type: 'main' });
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(['actions', 'triggers']));
+  const [actionTypes, setActionTypes] = useState<ActionTypeItem[]>([]);
+
+  // ── Fetch action types once on mount ──
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/actiontypes')
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (cancelled || !data) return;
+        setActionTypes(data.actionTypes ?? []);
+      })
+      .catch(() => { /* silent */ });
+    return () => { cancelled = true; };
+  }, []);
   
   const paletteGroups = useMemo(() => NodeRegistry.getGroupedForPalette(), []);
   const allNodes = useMemo(() => paletteGroups.flatMap(g => g.nodes), [paletteGroups]);
@@ -470,6 +498,13 @@ export default function NodePalette({ onAddNode, onAddTriggerWithApp, darkMode, 
       g.displayName.toLowerCase().includes(q) || g.name.toLowerCase().includes(q));
   }, [inSuiteAppGroups, searchTerm]);
 
+  const filteredActionTypes = useMemo(() => {
+    if (!searchTerm.trim()) return actionTypes;
+    const q = searchTerm.toLowerCase().trim();
+    return actionTypes.filter(a =>
+      a.name.toLowerCase().includes(q) || (a.description?.toLowerCase().includes(q) ?? false));
+  }, [actionTypes, searchTerm]);
+
   const filteredHelperNodes = useMemo(() => {
     if (!searchTerm.trim()) return helperNodes;
     const q = searchTerm.toLowerCase().trim();
@@ -544,11 +579,12 @@ export default function NodePalette({ onAddNode, onAddTriggerWithApp, darkMode, 
 
   // ========== Category metadata ==========
   const CATEGORIES: { id: CategoryId; title: string; description: string; bpIcon: string; count: number }[] = useMemo(() => [
-    { id: 'triggers',  title: 'Triggers',          description: 'Start your workflow with a trigger event',                bpIcon: 'lightning',      count: coreTriggers.length },
-    { id: 'insuite',   title: 'Actions in Suite',   description: 'Automate Model Manager, Twin, Datasets and more',        bpIcon: 'cube',           count: inSuiteAppGroups.length },
-    { id: 'apps',      title: 'Action in an app',   description: 'Do something in an app like Slack, Airtable or Notion',  bpIcon: 'globe-network',  count: appGroups.length },
-    { id: 'core',      title: 'Core',               description: 'Run code, make HTTP requests, set webhooks, etc.',       bpIcon: 'code',           count: helperNodes.length },
-  ], [coreTriggers.length, inSuiteAppGroups.length, appGroups.length, helperNodes.length]);
+    { id: 'triggers',    title: 'Triggers',          description: 'Start your workflow with a trigger event',                bpIcon: 'lightning',      count: coreTriggers.length },
+    { id: 'insuite',     title: 'Actions in Suite',   description: 'Automate Model Manager, Twin, Datasets and more',        bpIcon: 'cube',           count: inSuiteAppGroups.length },
+    { id: 'apps',        title: 'Action in an app',   description: 'Do something in an app like Slack, Airtable or Notion',  bpIcon: 'globe-network',  count: appGroups.length },
+    { id: 'core',        title: 'Core',               description: 'Run code, make HTTP requests, set webhooks, etc.',       bpIcon: 'code',           count: helperNodes.length },
+    { id: 'actiontypes', title: 'Action Types',       description: 'Run a governed action type defined in your ontology',    bpIcon: 'take-action',    count: actionTypes.length },
+  ], [coreTriggers.length, inSuiteAppGroups.length, appGroups.length, helperNodes.length, actionTypes.length]);
 
   // ========== RENDER ==========
 
@@ -738,6 +774,54 @@ export default function NodePalette({ onAddNode, onAddTriggerWithApp, darkMode, 
               ))}
               {filteredHelperNodes.length === 0 && (
                 <div className={styles.emptyState}><Search size={32} /><p>No nodes found</p></div>
+              )}
+            </div>
+          </div>
+
+        ) : currentView.type === 'category' && currentView.category === 'actiontypes' ? (
+          <div className={styles.nodeList}>
+            <div className={styles.sectionContent}>
+              {filteredActionTypes.map((at) => (
+                <div
+                  key={at.id}
+                  onClick={() => onAddNode({
+                    name: `actiontype.${at.id}`,
+                    displayName: at.name,
+                    description: at.description || '',
+                    category: 'action_type',
+                    trigger: false,
+                    isAI: false,
+                    inputs: ['main'],
+                    outputs: ['main'],
+                    presetParams: {
+                      actionTypeId: at.id,
+                      kind: at.kind,
+                      operation: at.operation,
+                      resource: at.config?.resource,
+                      targetObjectTypeId: at.target_object_type_id,
+                      icon: at.icon,
+                      color: at.color,
+                    },
+                  })}
+                  className={styles.nodeItem}
+                >
+                  <div className={styles.nodeItemIcon}>
+                    {renderIconByName(at.icon || 'take-action', 18, at.color || 'currentColor')}
+                  </div>
+                  <div className={styles.nodeItemContent}>
+                    <div className={styles.nodeItemName}>{at.name}</div>
+                    <div className={styles.nodeItemDescription}>
+                      {at.description || `${at.kind} · ${at.operation}${at.target_object_type?.name ? ` · ${at.target_object_type.name}` : ''}`}
+                    </div>
+                  </div>
+                  <ChevronRight size={14} className={styles.appItemArrow} />
+                </div>
+              ))}
+              {filteredActionTypes.length === 0 && (
+                <div className={styles.emptyState}>
+                  <Search size={32} />
+                  <p>{actionTypes.length === 0 ? 'No action types defined yet' : 'No action types found'}</p>
+                </div>
               )}
             </div>
           </div>

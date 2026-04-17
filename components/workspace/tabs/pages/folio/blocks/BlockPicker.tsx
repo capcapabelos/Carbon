@@ -1,6 +1,6 @@
 // components/workspace/tabs/pages/folio/blocks/BlockPicker.tsx
 /**
- * Block Picker — Palantir Foundry Notepad-style widget insertion modal
+ * Block Picker — Palantir Node Notepad-style widget insertion modal
  *
  * UI: Search bar → categorized list (left) + preview panel (right) → Insert button
  * Pure UI component — onInsert callback receives block id.

@@ -25,6 +25,7 @@ import {
   getServiceIconUrl,
 } from '@/lib/nodes/service-utils';
 import { renderInSuiteIcon } from '@/lib/nodes/insuite/icons';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 // ============================================================================
 // TYPES
@@ -114,16 +115,25 @@ const DEFAULT_OUTPUT: CanvasConnectionPort = {
 interface NodeIconProps {
   icon: React.ReactNode | string | undefined;
   nodeName: string;
+  parameters?: Record<string, any>;
   disabled?: boolean;
   isTrigger?: boolean;
   isConfiguration?: boolean;
 }
 
-function NodeIcon({ icon, nodeName, disabled, isTrigger, isConfiguration }: NodeIconProps) {
+function NodeIcon({ icon, nodeName, parameters, disabled, isTrigger, isConfiguration }: NodeIconProps) {
   const [imgError, setImgError] = useState(false);
   const serviceIconUrl = useMemo(() => getServiceIconUrl(nodeName), [nodeName]);
 
   const renderIconContent = () => {
+    // Action type nodes: use the action type's icon + color (from parameters)
+    if (nodeName.startsWith('actiontype.')) {
+      const atIcon = (parameters?.icon as string) || 'take-action';
+      const atColor = (parameters?.color as string) || 'currentColor';
+      const el = renderIconByName(atIcon, 22, atColor);
+      if (el) return el;
+    }
+
     // In-suite nodes: use BpIcon from workspace shell
     const inSuiteEl = renderInSuiteIcon(nodeName, 22);
     if (inSuiteEl) return inSuiteEl;
@@ -508,6 +518,7 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
       <NodeIcon
         icon={data.icon}
         nodeName={data.nodeName}
+        parameters={data.parameters || data.params}
         disabled={isDisabled}
         isTrigger={isTrigger}
         isConfiguration={isConfiguration}
