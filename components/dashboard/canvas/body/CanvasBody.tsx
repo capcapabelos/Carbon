@@ -1677,7 +1677,15 @@ function CanvasBodyInner({
     }
 
     // ── Position ──
-    let position = { x: 250 + Math.random() * 100, y: 100 + nodesRef.current.length * 80 };
+    // Default: drop the node at the center of the user's viewport
+    // (screen-space, then mapped to flow coords so zoom/pan are respected).
+    // An ~240×72 node is offset by half to land visually centered.
+    const rect = reactFlowWrapper.current?.getBoundingClientRect();
+    const screenCenter = rect
+      ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+      : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    const flowCenter = reactFlowInstance.screenToFlowPosition(screenCenter);
+    let position = { x: flowCenter.x - 120, y: flowCenter.y - 36 };
     if (autoSource) {
       const sourceNode = nodesRef.current.find(n => n.id === autoSource!.sourceNodeId);
       if (sourceNode) position = { x: sourceNode.position.x + GRID_SIZE * 8, y: sourceNode.position.y };
@@ -1707,7 +1715,7 @@ function CanvasBodyInner({
       setEdges((eds) => addEdge(newEdge, eds));
       if (pendingConnection) setPendingConnection(null);
     }
-  }, [createNode, setNodes, setEdges, pendingConnection, history]);
+  }, [createNode, setNodes, setEdges, pendingConnection, history, reactFlowInstance]);
 
   // Adds a manual trigger + an app node connected to it (used by "Trigger in app" for apps without triggers)
   const handleAddTriggerWithApp = useCallback((triggerData: any, appData: any) => {

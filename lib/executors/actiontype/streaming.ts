@@ -187,8 +187,14 @@ export function decideTier(
   probeTotal: number | null,
   thresholds: { streamAbove?: number; backgroundAbove?: number } = {},
 ): TierDecision {
+  // Streaming is effectively unbounded in memory (we upsert per batch)
+  // and completes in a single HTTP request.  Background tier adds real
+  // value only when the job runs long enough that the client would
+  // time out — we set it at 100k rows to leave mid-size pulls (10k–
+  // 100k) on the synchronous path, which works out-of-the-box without
+  // requiring the BullMQ worker to be running.
   const streamAbove     = thresholds.streamAbove     ?? 500;
-  const backgroundAbove = thresholds.backgroundAbove ?? 10_000;
+  const backgroundAbove = thresholds.backgroundAbove ?? 100_000;
 
   // Writes never stream — they're one-shot service calls.
   if (loaded.direction === 'write') {

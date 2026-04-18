@@ -24,8 +24,9 @@ import LinkTypesManager from './linktypes/LinkTypesManager';
 import LinkTypeDetailView from './linktypes/LinkTypeDetailView';
 import CreateLinkTypeWizard from './objecttype/CreateLinkTypeWizard';
 import type { LinkTypeRecord } from './linktypes/types';
-import ActionTypesManager from './actiontypes/ActionTypesManager';
+import ActionTypesManager, { configToBody as actionTypeConfigToBody } from './actiontypes/ActionTypesManager';
 import ActionTypeDetailView from './actiontypes/detail/ActionTypeDetailView';
+import CreateActionTypeWizard, { type ActionTypeConfig } from './actiontypes/CreateActionTypeWizard';
 import type { ActionTypeRecord } from './actiontypes/types';
 import ReviewChangesModal, { type PendingChange } from './ReviewChangesModal';
 
@@ -131,6 +132,8 @@ export default function ModelTab() {
   const [showManualInfo, setShowManualInfo] = useState(false);
   const [showNewMenu, setShowNewMenu] = useState(false);
   const [showLinkTypeWizard, setShowLinkTypeWizard] = useState(false);
+  const [showActionTypeWizard, setShowActionTypeWizard] = useState(false);
+  const [actionTypeBumpKey, setActionTypeBumpKey] = useState(0);
   const newMenuRef = React.useRef<HTMLDivElement>(null);
 
   const [objectTypes, setObjectTypes] = useState<ObjectTypeRecord[]>([]);
@@ -365,6 +368,14 @@ export default function ModelTab() {
                 {renderIconByName('link', 16, '#2d72d2')}
                 Link Type
               </div>
+              <div style={{ height: 1, background: 'var(--ws-border, #e5e7eb)' }} />
+              <div onClick={() => { setShowNewMenu(false); setShowActionTypeWizard(true); }}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500, color: 'var(--ws-text, #1d1d1f)', transition: 'background 0.1s' }}
+                onMouseEnter={e => e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'}
+                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                {renderIconByName('take-action', 16, 'var(--ws-text-secondary, #5c7080)')}
+                Action Type
+              </div>
             </div>
           )}
         </div>
@@ -382,6 +393,61 @@ export default function ModelTab() {
     />
   ) : null;
 
+  // ─── Creation wizards — rendered in every return branch so the top-bar
+  // "New" menu works from the main grid *and* any drill-down view
+  // (ObjectTypeView, LinkTypeDetailView, ActionTypeDetailView). ───
+  const wizards = (
+    <>
+      {showWizard && (
+        <CreateObjectWizard
+          onClose={() => setShowWizard(false)}
+          onComplete={handleCreateComplete}
+          isFirstTime={objectTypes.length === 0}
+          userId={userId}
+        />
+      )}
+      {showLinkTypeWizard && (
+        <CreateLinkTypeWizard
+          sourceObjectType={{ id: '', name: '', color: '#2d72d2', icon: 'cube' }}
+          userId={userId}
+          onClose={() => setShowLinkTypeWizard(false)}
+          onCreated={() => { setShowLinkTypeWizard(false); }}
+        />
+      )}
+      {showActionTypeWizard && (
+        <CreateActionTypeWizard
+          userId={userId}
+          onClose={() => setShowActionTypeWizard(false)}
+          onComplete={async (config: ActionTypeConfig) => {
+            const body = actionTypeConfigToBody(config);
+            if ('error' in body) {
+              console.error('[ModelTab] Invalid action type config:', body.error);
+              setShowActionTypeWizard(false);
+              return;
+            }
+            try {
+              const res = await fetch('/api/actiontypes', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+              });
+              if (!res.ok) {
+                const err = await res.json().catch(() => null);
+                console.error('[ModelTab] Action type create failed:', err?.error || `HTTP ${res.status}`);
+              }
+            } catch (err: any) {
+              console.error('[ModelTab] Action type create error:', err?.message || err);
+            } finally {
+              setShowActionTypeWizard(false);
+              setActiveSection('action_types');
+              setActionTypeBumpKey(k => k + 1);
+            }
+          }}
+        />
+      )}
+    </>
+  );
+
   // ═══ RENDER: LinkTypeDetailView drill-down ═══
   if (selectedLinkType) {
     return (
@@ -396,6 +462,7 @@ export default function ModelTab() {
           />
         </div>
         {reviewModal}
+        {wizards}
       </div>
     );
   }
@@ -413,6 +480,7 @@ export default function ModelTab() {
           />
         </div>
         {reviewModal}
+        {wizards}
       </div>
     );
   }
@@ -435,6 +503,7 @@ export default function ModelTab() {
           />
         </div>
         {reviewModal}
+        {wizards}
       </div>
     );
   }
@@ -448,6 +517,7 @@ export default function ModelTab() {
       <div className={styles.main}>
         {activeSection === 'action_types' ? (
           <ActionTypesManager
+            key={actionTypeBumpKey}
             userId={userId}
             onCountChange={setActionTypeCount}
             onSelectActionType={setSelectedActionType}
@@ -528,10 +598,9 @@ export default function ModelTab() {
           </>
         )}
       </div>
-      {showWizard && <CreateObjectWizard onClose={() => setShowWizard(false)} onComplete={handleCreateComplete} isFirstTime={objectTypes.length === 0} userId={userId} />}
-      {showLinkTypeWizard && <CreateLinkTypeWizard sourceObjectType={{ id: '', name: '', color: '#2d72d2', icon: 'cube' }} userId={userId} onClose={() => setShowLinkTypeWizard(false)} onCreated={() => { setShowLinkTypeWizard(false); }} />}
       </div>
       {reviewModal}
+      {wizards}
     </div>
   );
 }

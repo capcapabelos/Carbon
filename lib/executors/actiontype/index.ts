@@ -178,6 +178,18 @@ export const actionTypeWrapperExecutor: ServiceExecutor = {
     //  TIER 3 — Background job (async, non-blocking)
     // ═════════════════════════════════════════════════════════════
     if (decision.tier === 'background' && serviceExecutor?.streamBatches) {
+      console.log('[ActionType wrapper/background] enqueueing:', {
+        actionTypeId,
+        totalEstimated: decision.totalEstimated,
+        pkColumn:       loaded.ot?.primaryKeyColumn,
+        mappingRows:    loaded.config.mapping.rows.map(r => ({
+          fieldKey: r.field.key,
+          direction: r.field.direction,
+          strategy: r.mapping.strategy,
+          propertyColumn: (r.mapping as any).propertyColumn,
+        })),
+        note: 'Requires the action-type-execution worker to be running. Run `npm run workers` (or your start-workers script) — jobs pile up until then.',
+      });
       report.serviceRequest = {
         resource:  loaded.config.resource,
         operation: loaded.config.operation,

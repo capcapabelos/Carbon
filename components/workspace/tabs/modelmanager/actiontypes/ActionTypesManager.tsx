@@ -27,7 +27,7 @@ interface Props {
 // stored action_types can be migrated or flagged for re-authoring.
 const CONNECTOR_TEMPLATE_VERSION = 1;
 
-function configToBody(config: ActionTypeConfig): Record<string, any> | { error: string } {
+export function configToBody(config: ActionTypeConfig): Record<string, any> | { error: string } {
   const { step1, mapping, metadata, submission, saveLocation } = config;
 
   // Operation
