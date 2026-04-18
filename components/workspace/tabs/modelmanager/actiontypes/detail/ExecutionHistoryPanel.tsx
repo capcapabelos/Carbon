@@ -106,43 +106,60 @@ export default function ExecutionHistoryPanel({ actionTypeId }: Props) {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, padding: '4px 2px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 960, margin: '0 auto', width: '100%' }}>
       {/* ── KPI strip ── */}
-      <div style={styles.kpiGrid}>
-        <Kpi icon="play" label="Total runs" value={stats.total.toLocaleString()} tone="neutral" />
-        <Kpi icon="tick-circle" label="Success rate"
-          value={successRate !== null ? `${successRate}%` : '—'}
-          tone={successRate !== null ? (successRate >= 95 ? 'success' : successRate >= 70 ? 'warning' : 'error') : 'neutral'} />
-        <Kpi icon="stopwatch" label="Avg duration" value={formatDuration(stats.avgDurationMs)} tone="neutral" />
-        <Kpi icon="history" label="Last run"
-          value={stats.lastRun ? formatRelativeTime(stats.lastRun) : '—'}
-          tone="neutral" />
+      <div style={styles.section}>
+        <div style={styles.sectionHeader}>
+          <span style={styles.sectionTitle}>
+            {renderIconByName('dashboard', 14, '#5c7080')}
+            Summary
+          </span>
+        </div>
+        <div style={styles.kpiGrid}>
+          <Kpi icon="play" label="Total runs" value={stats.total.toLocaleString()} tone="neutral" />
+          <Kpi icon="tick-circle" label="Success rate"
+            value={successRate !== null ? `${successRate}%` : '—'}
+            tone={successRate !== null ? (successRate >= 95 ? 'success' : successRate >= 70 ? 'warning' : 'error') : 'neutral'} />
+          <Kpi icon="stopwatch" label="Avg duration" value={formatDuration(stats.avgDurationMs)} tone="neutral" />
+          <Kpi icon="history" label="Last run"
+            value={stats.lastRun ? formatRelativeTime(stats.lastRun) : '—'}
+            tone="neutral" isLast />
+        </div>
       </div>
 
       {/* ── Ontology impact ── */}
-      <div style={styles.impactCard}>
-        <div style={styles.impactHeader}>
-          {renderIconByName('cube', 14, '#5c7080')}
-          <span>Ontology impact</span>
+      <div style={styles.section}>
+        <div style={styles.sectionHeader}>
+          <span style={styles.sectionTitle}>
+            {renderIconByName('cube', 14, '#5c7080')}
+            Ontology impact
+          </span>
         </div>
         <div style={styles.impactRow}>
           <ImpactCell label="Upserted" value={stats.totals.objectsUpserted} color="#1A7F37" />
           <ImpactCell label="Updated"  value={stats.totals.objectsUpdated}  color="#2d72d2" />
           <ImpactCell label="Skipped"  value={stats.totals.objectsSkipped}  color="#9A6700" />
-          <ImpactCell label="Errors"   value={stats.totals.errors}          color="#CD4246" />
+          <ImpactCell label="Errors"   value={stats.totals.errors}          color="#CD4246" isLast />
         </div>
       </div>
 
       {/* ── Timeline ── */}
-      <div>
-        <div style={styles.timelineLabel}>Recent executions</div>
-        <div style={styles.timeline}>
-          {rows.map(row => (
+      <div style={styles.section}>
+        <div style={styles.sectionHeader}>
+          <span style={styles.sectionTitle}>
+            {renderIconByName('history', 14, '#5c7080')}
+            Recent executions
+            <span style={styles.sectionCount}>{rows.length.toLocaleString()}</span>
+          </span>
+        </div>
+        <div>
+          {rows.map((row, idx) => (
             <ExecutionItem
               key={row.id}
               row={row}
               expanded={expanded.has(row.id)}
               onToggle={() => toggleExpanded(row.id)}
+              isLast={idx === rows.length - 1 && stats.total <= rows.length}
             />
           ))}
           {stats.total > rows.length && (
@@ -160,51 +177,60 @@ export default function ExecutionHistoryPanel({ actionTypeId }: Props) {
 // SUBCOMPONENTS
 // ============================================================================
 
-function Kpi({ icon, label, value, tone }: {
+function Kpi({ icon, label, value, tone, isLast }: {
   icon: string; label: string; value: string;
   tone: 'neutral' | 'success' | 'warning' | 'error';
+  isLast?: boolean;
 }) {
-  const toneColors = {
-    neutral: { bg: 'var(--ws-bg-subtle, #fafbfc)', fg: 'var(--ws-text, #24292f)', accent: '#5c7080' },
-    success: { bg: 'rgba(26,127,55,0.06)',          fg: '#1A7F37',                 accent: '#1A7F37' },
-    warning: { bg: 'rgba(154,103,0,0.06)',          fg: '#9A6700',                 accent: '#9A6700' },
-    error:   { bg: 'rgba(205,66,70,0.06)',          fg: '#CD4246',                 accent: '#CD4246' },
+  const toneFg = {
+    neutral: 'var(--ws-text, #24292f)',
+    success: '#1A7F37',
+    warning: '#9A6700',
+    error:   '#CD4246',
+  }[tone];
+  const toneAccent = {
+    neutral: '#5c7080',
+    success: '#1A7F37',
+    warning: '#9A6700',
+    error:   '#CD4246',
   }[tone];
 
   return (
-    <div style={{ ...styles.kpiCard, background: toneColors.bg }}>
-      <div style={styles.kpiHeader}>
-        {renderIconByName(icon, 13, toneColors.accent)}
-        <span style={{ color: 'var(--ws-text-tertiary, #8b949e)', fontSize: 11, fontWeight: 600, letterSpacing: '0.04em' }}>
-          {label.toUpperCase()}
-        </span>
+    <div style={{ ...styles.kpiCell, ...(isLast ? { borderRight: 'none' } : null) }}>
+      <div style={styles.kpiLabel}>
+        {renderIconByName(icon, 12, toneAccent)}
+        <span>{label}</span>
       </div>
-      <div style={{ fontSize: 20, fontWeight: 600, color: toneColors.fg, marginTop: 4 }}>
+      <div style={{ fontSize: 20, fontWeight: 600, color: toneFg, lineHeight: 1.15, fontVariantNumeric: 'tabular-nums' }}>
         {value}
       </div>
     </div>
   );
 }
 
-function ImpactCell({ label, value, color }: { label: string; value: number; color: string }) {
+function ImpactCell({ label, value, color, isLast }: { label: string; value: number; color: string; isLast?: boolean }) {
   return (
-    <div style={styles.impactCell}>
-      <div style={{ fontSize: 18, fontWeight: 600, color }}>{value.toLocaleString()}</div>
-      <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+    <div style={{ ...styles.impactCell, ...(isLast ? { borderRight: 'none' } : null) }}>
+      <div style={{ fontSize: 20, fontWeight: 600, color, lineHeight: 1.15, fontVariantNumeric: 'tabular-nums' }}>
+        {value.toLocaleString()}
+      </div>
+      <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ws-text-tertiary, #8b949e)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
         {label}
       </div>
     </div>
   );
 }
 
-function ExecutionItem({ row, expanded, onToggle }: {
-  row: ExecutionRow; expanded: boolean; onToggle: () => void;
+function ExecutionItem({ row, expanded, onToggle, isLast }: {
+  row: ExecutionRow; expanded: boolean; onToggle: () => void; isLast?: boolean;
 }) {
   const impact = row.objects_upserted + row.objects_updated;
 
   return (
-    <div style={styles.itemWrap}>
-      <div style={styles.itemMain} onClick={onToggle}>
+    <div style={{ ...styles.itemWrap, ...(isLast ? { borderBottom: 'none' } : null) }}>
+      <div style={styles.itemMain} onClick={onToggle}
+        onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.03))')}
+        onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
         {/* Status dot */}
         <span style={{
           width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
@@ -367,34 +393,50 @@ function formatAbsoluteTime(iso: string): string {
 // ============================================================================
 
 const styles: Record<string, React.CSSProperties> = {
-  kpiGrid: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(4, 1fr)',
-    gap: 10,
-  },
-  kpiCard: {
-    padding: '12px 14px',
-    border: '1px solid var(--ws-border, rgba(0,0,0,0.06))',
-    borderRadius: 8,
-  },
-  kpiHeader: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 6,
-  },
-  impactCard: {
+  // ── Section card chrome — mirrors objecttype.module.css .section / .sectionHeader ──
+  section: {
     border: '1px solid var(--ws-border, rgba(0,0,0,0.06))',
     borderRadius: 8,
     overflow: 'hidden',
     background: 'var(--ws-bg-elevated, #fff)',
   },
-  impactHeader: {
-    display: 'flex', alignItems: 'center', gap: 6,
-    padding: '10px 14px',
-    fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary, #57606a)',
-    background: 'var(--ws-bg-subtle, #fafbfc)',
+  sectionHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: '12px 16px',
+    background: 'var(--ws-bg, #fafbfc)',
     borderBottom: '1px solid var(--ws-border, rgba(0,0,0,0.06))',
   },
+  sectionTitle: {
+    display: 'flex', alignItems: 'center', gap: 8,
+    fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #24292f)',
+  },
+  sectionCount: {
+    background: 'var(--ws-bg-hover, rgba(0,0,0,0.06))',
+    color: 'var(--ws-text-secondary, #57606a)',
+    fontSize: 11, fontWeight: 600,
+    padding: '1px 6px', borderRadius: 10,
+  },
+
+  // ── KPI strip (inside a section) ──
+  kpiGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(4, 1fr)',
+  },
+  kpiCell: {
+    padding: '14px 16px',
+    borderRight: '1px solid var(--ws-border, rgba(0,0,0,0.04))',
+    display: 'flex', flexDirection: 'column', gap: 6,
+  },
+  kpiLabel: {
+    display: 'flex', alignItems: 'center', gap: 6,
+    fontSize: 11, fontWeight: 600, letterSpacing: '0.04em',
+    textTransform: 'uppercase',
+    color: 'var(--ws-text-tertiary, #8b949e)',
+  },
+
+  // ── Ontology impact row ──
   impactRow: {
     display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)',
   },
@@ -403,30 +445,22 @@ const styles: Record<string, React.CSSProperties> = {
     borderRight: '1px solid var(--ws-border, rgba(0,0,0,0.04))',
     display: 'flex', flexDirection: 'column', gap: 2,
   },
-  timelineLabel: {
-    fontSize: 11, fontWeight: 700, color: 'var(--ws-text-tertiary, #8b949e)',
-    letterSpacing: '0.06em', textTransform: 'uppercase',
-    marginBottom: 8,
-  },
-  timeline: {
-    border: '1px solid var(--ws-border, rgba(0,0,0,0.06))',
-    borderRadius: 8,
-    overflow: 'hidden',
-    background: 'var(--ws-bg-elevated, #fff)',
-  },
+
+  // ── Timeline items ──
   timelineFooter: {
     padding: '10px 14px',
     fontSize: 12,
     color: 'var(--ws-text-tertiary, #8b949e)',
     textAlign: 'center',
-    borderTop: '1px solid var(--ws-border, rgba(0,0,0,0.04))',
+    borderTop: '1px solid var(--ws-border-subtle, rgba(0,0,0,0.03))',
+    background: 'var(--ws-bg, #fafbfc)',
   },
   itemWrap: {
-    borderBottom: '1px solid var(--ws-border, rgba(0,0,0,0.04))',
+    borderBottom: '1px solid var(--ws-border-subtle, rgba(0,0,0,0.03))',
   },
   itemMain: {
     display: 'flex', alignItems: 'center', gap: 12,
-    padding: '12px 14px',
+    padding: '10px 14px',
     cursor: 'pointer',
     transition: 'background 0.1s',
   },
@@ -434,20 +468,20 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'inline-flex', alignItems: 'center', gap: 4,
     padding: '2px 8px', borderRadius: 10,
     fontSize: 11, fontWeight: 500,
-    background: 'var(--ws-bg-subtle, #f6f8fa)',
+    background: 'var(--ws-bg-hover, rgba(0,0,0,0.06))',
     color: 'var(--ws-text-secondary, #57606a)',
   },
   itemDetail: {
-    padding: '10px 14px 14px 32px',
-    display: 'flex', flexDirection: 'column', gap: 8,
-    background: 'var(--ws-bg-subtle, #fafbfc)',
-    borderTop: '1px solid var(--ws-border, rgba(0,0,0,0.04))',
+    padding: '12px 14px 14px 36px',
+    display: 'flex', flexDirection: 'column', gap: 10,
+    background: 'var(--ws-bg, #fafbfc)',
+    borderTop: '1px solid var(--ws-border-subtle, rgba(0,0,0,0.03))',
   },
   detailRow: {
     display: 'flex', gap: 12, alignItems: 'flex-start',
   },
   code: {
-    fontFamily: 'ui-monospace, Menlo, Consolas, monospace',
+    fontFamily: "'SF Mono','Cascadia Code','Menlo',monospace",
     fontSize: 11,
     padding: '2px 6px',
     borderRadius: 4,

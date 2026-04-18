@@ -350,14 +350,17 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
       <ObjectTypeSelector value={selectedOt} onChange={handleOtChange} />
 
       {/* ════════════════════════════════════════════════════════
-          Input mapping (OT → External)
+          Input mapping (OT → External) — hidden when the action
+          semantically does not accept inputs AND has no pre-existing
+          input rows (common sense: no blue "Add" button where it
+          wouldn't apply).
           ════════════════════════════════════════════════════════ */}
+      {(allowedDirs.input || dataInputRows.length > 0) && (
+      <>
       <div className={s.sectionLabel} style={{ marginTop: 20 }}>
-        {actionTemplate.direction === 'read' ? 'Query parameters' : 'Input mapping'}
+        Input mapping
         <span style={{ fontWeight: 400, color: 'var(--ws-text-tertiary, #8b949e)', marginLeft: 6, fontSize: 11 }}>
-          {actionTemplate.direction === 'read'
-            ? `Identifiers sent to ${app.displayName}`
-            : `OT properties → ${app.displayName} columns`}
+          OT properties → {app.displayName} columns
         </span>
       </div>
       {dataInputRows.length > 0 ? (
@@ -387,7 +390,7 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
       ) : (
         <div style={{ padding: '16px', border: '1px dashed var(--ws-border, rgba(0,0,0,0.12))',
           borderRadius: 8, textAlign: 'center', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}>
-          {allowedDirs.input ? 'Add fields to send data to the external service' : 'This action has a fixed input schema'}
+          Add fields to send data to the external service
         </div>
       )}
       <FieldToolbar
@@ -404,10 +407,16 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
         restoreFields={restoreRemovedFields.filter(f => f.direction === 'input' || f.direction === 'bidirectional')}
         onRestore={restoreField}
       />
+      </>
+      )}
 
       {/* ════════════════════════════════════════════════════════
-          Output mapping (External → OT)
+          Output mapping (External → OT) — hidden when the action
+          semantically does not produce outputs AND has no pre-existing
+          output rows.
           ════════════════════════════════════════════════════════ */}
+      {(allowedDirs.output || dataOutputRows.length > 0) && (
+      <>
       <div className={s.sectionLabel} style={{ marginTop: 20 }}>
         Output mapping
         <span style={{ fontWeight: 400, color: 'var(--ws-text-tertiary, #8b949e)', marginLeft: 6, fontSize: 11 }}>
@@ -442,7 +451,7 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
       ) : (
         <div style={{ padding: '16px', border: '1px dashed var(--ws-border, rgba(0,0,0,0.12))',
           borderRadius: 8, textAlign: 'center', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}>
-          {allowedDirs.output ? 'Add fields to capture data from the response' : 'This action has a fixed output schema'}
+          Add fields to capture data from the response
         </div>
       )}
       <FieldToolbar
@@ -459,6 +468,8 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
         restoreFields={restoreRemovedFields.filter(f => f.direction === 'output' || f.direction === 'bidirectional')}
         onRestore={restoreField}
       />
+      </>
+      )}
 
       {/* ── Portal: mapping dropdown ── */}
       {activeRowId && menuStrategy && menuPos && typeof document !== 'undefined' && (() => {
@@ -837,7 +848,7 @@ function FieldToolbar({ direction, canAdd, allowedTypes, addingField, setAddingF
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
               <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
             </svg>
-            Add custom field
+            Add custom column
           </button>
         ) : (
           <span style={{ fontSize: 11, color: 'var(--ws-text-quaternary, #b0b8c4)', fontStyle: 'italic', padding: '5px 0' }}>
@@ -864,43 +875,78 @@ function FieldToolbar({ direction, canAdd, allowedTypes, addingField, setAddingF
       </div>
 
       {isAdding && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px',
-          border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', borderRadius: 8,
-          background: 'var(--ws-bg-subtle, #fafbfc)' }}>
-          <input
-            type="text"
-            autoFocus
-            value={newFieldName}
-            onChange={e => setNewFieldName(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') onAdd(direction); if (e.key === 'Escape') setAddingField(null); }}
-            placeholder="Field name…"
-            style={{ flex: 1, padding: '6px 8px', border: '1px solid var(--ws-border, rgba(0,0,0,0.12))',
-              borderRadius: 4, fontSize: 13, fontFamily: 'inherit', background: 'var(--ws-bg-elevated, #fff)',
-              color: 'var(--ws-text, #24292f)', outline: 'none' }}
-          />
-          <select
-            value={newFieldType}
-            onChange={e => setNewFieldType(e.target.value as TemplateField['type'])}
-            style={{ padding: '6px 8px', border: '1px solid var(--ws-border, rgba(0,0,0,0.12))',
-              borderRadius: 4, fontSize: 12, fontFamily: 'inherit', background: 'var(--ws-bg-elevated, #fff)',
-              color: 'var(--ws-text, #24292f)', cursor: 'pointer' }}
-          >
-            {filteredTypeOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-          <button type="button" onClick={() => onAdd(direction)}
-            disabled={!newFieldName.trim()}
-            style={{ padding: '6px 12px', border: 'none', borderRadius: 4,
-              background: newFieldName.trim() ? '#2d72d2' : 'var(--ws-border, rgba(0,0,0,0.12))',
-              color: newFieldName.trim() ? '#fff' : 'var(--ws-text-tertiary)',
-              fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
-              cursor: newFieldName.trim() ? 'pointer' : 'default' }}>
-            Add
-          </button>
-          <button type="button" onClick={() => setAddingField(null)}
-            style={{ padding: '6px 8px', border: 'none', borderRadius: 4, background: 'transparent',
-              color: 'var(--ws-text-tertiary, #8b949e)', fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' }}>
-            Cancel
-          </button>
+        <div style={{
+          display: 'flex', flexDirection: 'column', gap: 12,
+          padding: 14,
+          border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', borderRadius: 10,
+          background: 'var(--ws-bg-elevated, #fff)',
+          boxShadow: '0 1px 2px rgba(16,24,40,0.04), 0 4px 14px rgba(16,24,40,0.05)',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10 }}>
+            <label style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: 0.5,
+                textTransform: 'uppercase', color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                Name
+              </span>
+              <input
+                type="text"
+                autoFocus
+                value={newFieldName}
+                onChange={e => setNewFieldName(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') onAdd(direction); if (e.key === 'Escape') setAddingField(null); }}
+                placeholder={direction === 'output' ? 'Target column name…' : 'Parameter name…'}
+                onFocus={e => (e.currentTarget.style.borderColor = '#2d72d2')}
+                onBlur={e => (e.currentTarget.style.borderColor = 'var(--ws-border, rgba(0,0,0,0.12))')}
+                style={{ padding: '8px 10px',
+                  border: '1px solid var(--ws-border, rgba(0,0,0,0.12))', borderRadius: 6,
+                  fontSize: 13, fontFamily: 'inherit',
+                  background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text, #24292f)',
+                  outline: 'none', transition: 'border-color 0.12s' }}
+              />
+            </label>
+
+            <label style={{ width: 160, display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: 0.5,
+                textTransform: 'uppercase', color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                Type
+              </span>
+              <select
+                value={newFieldType}
+                onChange={e => setNewFieldType(e.target.value as TemplateField['type'])}
+                style={{ padding: '8px 10px',
+                  border: '1px solid var(--ws-border, rgba(0,0,0,0.12))', borderRadius: 6,
+                  fontSize: 13, fontFamily: 'inherit',
+                  background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text, #24292f)',
+                  cursor: 'pointer', outline: 'none' }}
+              >
+                {filteredTypeOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button type="button" onClick={() => setAddingField(null)}
+              style={{ padding: '7px 14px',
+                border: '1px solid var(--ws-border, rgba(0,0,0,0.12))', borderRadius: 6,
+                background: 'transparent', color: 'var(--ws-text-secondary, #57606a)',
+                fontSize: 12, fontWeight: 500, fontFamily: 'inherit', cursor: 'pointer',
+                transition: 'background 0.1s' }}
+              onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))')}
+              onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
+              Cancel
+            </button>
+            <button type="button" onClick={() => onAdd(direction)}
+              disabled={!newFieldName.trim()}
+              style={{ padding: '7px 16px', border: 'none', borderRadius: 6,
+                background: newFieldName.trim() ? '#2d72d2' : 'var(--ws-bg-subtle, #f1f3f5)',
+                color: newFieldName.trim() ? '#fff' : 'var(--ws-text-quaternary, #b0b8c4)',
+                fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
+                cursor: newFieldName.trim() ? 'pointer' : 'not-allowed',
+                transition: 'background 0.1s, box-shadow 0.1s',
+                boxShadow: newFieldName.trim() ? '0 1px 2px rgba(45,114,210,0.25)' : 'none' }}>
+              Add column
+            </button>
+          </div>
         </div>
       )}
 

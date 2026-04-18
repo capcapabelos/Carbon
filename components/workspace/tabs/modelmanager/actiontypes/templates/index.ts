@@ -24,6 +24,17 @@ import type {
 // ── Service imports ──
 import { airtableTemplate } from './airtable';
 import { supabaseTemplate } from './supabase';
+import { awsCognitoTemplate } from './awscognito';
+import { awsComprehendTemplate } from './awscomprehend';
+import { awsDynamoDbTemplate } from './awsdynamodb';
+import { awsElbTemplate } from './awselb';
+import { awsIamTemplate } from './awsiam';
+import { awsLambdaTemplate } from './awslambda';
+import { awsRekognitionTemplate } from './awsrekognition';
+import { awsS3Template } from './awss3';
+import { awsSesTemplate } from './awsses';
+import { awsSnsTemplate } from './awssns';
+import { awsSqsTemplate } from './awssqs';
 
 // ── Re-exports ──
 export type {
@@ -49,6 +60,17 @@ export type {
 const TEMPLATES: ConnectorTemplate[] = [
   airtableTemplate,
   supabaseTemplate,
+  awsCognitoTemplate,
+  awsComprehendTemplate,
+  awsDynamoDbTemplate,
+  awsElbTemplate,
+  awsIamTemplate,
+  awsLambdaTemplate,
+  awsRekognitionTemplate,
+  awsS3Template,
+  awsSesTemplate,
+  awsSnsTemplate,
+  awsSqsTemplate,
 ];
 
 const byService = new Map<string, ConnectorTemplate>(
@@ -211,16 +233,20 @@ export function getEffectiveConstraints(
 
 /**
  * Which directions can accept custom fields for this action?
- * - write-only action  → input yes, output no
- * - read-only action   → input no (identifiers only), output yes
- * - readwrite           → both
- * Explicit constraints override the defaults.
+ *
+ * Direction gates what makes semantic sense:
+ *   • read      → only output (the service returns data)
+ *   • write     → only input  (the service receives data)
+ *   • readwrite → both        (e.g. upsert/update with echo)
+ *
+ * An explicit constraint (`fixedInputSchema` / `fixedOutputSchema`)
+ * can narrow things further when the API really locks one side.
  */
 export function getAllowedCustomDirections(
   action: ActionTemplate,
 ): { input: boolean; output: boolean } {
   const c = getEffectiveConstraints(action);
-  const dirInput = action.direction === 'read' ? false : !c.fixedInputSchema;
+  const dirInput  = action.direction === 'read'  ? false : !c.fixedInputSchema;
   const dirOutput = action.direction === 'write' ? false : !c.fixedOutputSchema;
   return { input: dirInput, output: dirOutput };
 }

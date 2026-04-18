@@ -603,6 +603,22 @@ export default function NewHero() {
         }}
       />
 
+      {/* Bottom-right corner vignette — organic rock shadow masking sparkle baked into image */}
+      <div
+        style={{
+          position: 'absolute',
+          bottom: '-30px',
+          right: '-30px',
+          width: '170px',
+          height: '155px',
+          background:
+            'radial-gradient(ellipse at 70% 72%, #0a0a0c 0%, #0a0a0c 58%, rgba(10,10,12,0.75) 78%, rgba(10,10,12,0) 100%)',
+          filter: 'blur(6px)',
+          zIndex: 4,
+          pointerEvents: 'none',
+        }}
+      />
+
       {/* Content */}
       <div
         className="hero-content-wrap"

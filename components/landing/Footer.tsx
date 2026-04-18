@@ -7,7 +7,6 @@ export default function Footer() {
     <footer
       style={{
         backgroundColor: '#ffffff',
-        borderTop: '1px solid #eaeaea',
         padding: '4rem 2rem',
         display: 'flex',
         flexDirection: 'column',
@@ -38,11 +37,8 @@ export default function Footer() {
           {/* Legal */}
           <h4 style={headingStyle}>Legal</h4>
           <ul style={listStyle}>
-            <li><a href="/legal/privacy-policy" style={linkStyle}>Privacy Policy</a></li>
-            <li><a href="/legal/terms" style={linkStyle}>Terms and Conditions</a></li>
-            <li><a href="/legal/refund-policy" style={linkStyle}>Refund Policy</a></li>
-            <li><a href="/legal/money-back" style={linkStyle}>Money-Back Guarantee</a></li>
-            <li><a href="/legal/other-policies" style={linkStyle}>Other Policies</a></li>
+            <li><a href="/legal/coming-soon" style={linkStyle}>Privacy Policy</a></li>
+            <li><a href="/legal/coming-soon" style={linkStyle}>Terms and Conditions</a></li>
           </ul>
 
           {/* Trustpilot oficial siempre visible */}

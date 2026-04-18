@@ -1,13 +1,121 @@
 // lib/executors/services/awsses.executor.ts
+// ============================================================================
+// AWS SES Executor
+// ============================================================================
 // Install: npm install @aws-sdk/client-ses
+//
+// Pagination model:
+//   Both list ops share `NextToken` semantics but — annoyingly —
+//   use different field names for the per-request page-size cap:
+//
+//     ListTemplatesCommand                         → MaxItems   (≤100)
+//     ListCustomVerificationEmailTemplatesCommand  → MaxResults (≤50)
+//
+//   We centralise both in `getSesListSpec()` and share one
+//   `paginateSes()` generator between the sync `execute()` path
+//   (for returnAll / limit) and the streaming path
+//   (`streamBatches`).
+// ============================================================================
 
-import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import type {
+  ServiceExecutor,
+  ExecuteRequest,
+  ExecuteResponse,
+  ResolvedCredentials,
+  StreamBatch,
+} from '../types';
+
+// Safety net — ≈10M templates at the highest per-page cap (100)
+// before we bail out.  Real SES accounts are many orders of
+// magnitude below this; the cap just guards against buggy tokens.
+const MAX_PAGES = 100_000;
+
+type SesPageSizeField = 'MaxItems' | 'MaxResults';
+
+interface SesListSpec {
+  CommandCtor: any;
+  itemsField: 'TemplatesMetadata' | 'CustomVerificationEmailTemplates';
+  pageSizeField: SesPageSizeField;
+  /** AWS-imposed per-request cap for this specific command. */
+  maxPageSize: number;
+  defaultPageSize: number;
+  /** Builds the base input (excluding pagination fields). */
+  buildInput(params: Record<string, any>): Record<string, any>;
+}
+
+function getSesListSpec(opKey: string, cmds: any): SesListSpec | null {
+  switch (opKey) {
+    case 'template:getAll':
+      return {
+        CommandCtor: cmds.ListTemplatesCommand,
+        itemsField: 'TemplatesMetadata',
+        pageSizeField: 'MaxItems',
+        maxPageSize: 100,
+        defaultPageSize: 20,
+        buildInput: () => ({}),
+      };
+    case 'customVerificationEmail:getAll':
+      return {
+        CommandCtor: cmds.ListCustomVerificationEmailTemplatesCommand,
+        itemsField: 'CustomVerificationEmailTemplates',
+        pageSizeField: 'MaxResults',
+        maxPageSize: 50,
+        defaultPageSize: 20,
+        buildInput: () => ({}),
+      };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Shared NextToken-based pagination for SES list commands.
+ *
+ * Stops as soon as the response returns without a `NextToken` —
+ * no separate "truncated" flag exists in SES v1 responses, so
+ * presence/absence of the token IS the terminal signal.  Honors
+ * AbortSignal via the AWS SDK v3 abortSignal middleware.
+ */
+async function* paginateSes(
+  client: any,
+  spec: SesListSpec,
+  baseInput: Record<string, any>,
+  pageSize: number,
+  opts: { signal?: AbortSignal; maxPages?: number } = {},
+): AsyncGenerator<{ items: any[]; pageIndex: number; hasMore: boolean }, void, void> {
+  const clamped = Math.min(spec.maxPageSize, Math.max(1, pageSize));
+  const maxPages = opts.maxPages ?? MAX_PAGES;
+
+  let nextToken: string | undefined;
+  let pageIndex = 0;
+
+  while (pageIndex < maxPages) {
+    if (opts.signal?.aborted) return;
+
+    const input: Record<string, any> = {
+      ...baseInput,
+      [spec.pageSizeField]: clamped,
+      ...(nextToken ? { NextToken: nextToken } : {}),
+    };
+
+    const res = await client.send(new spec.CommandCtor(input), { abortSignal: opts.signal });
+    const items: any[] = res[spec.itemsField] || [];
+    const responseNextToken: string | undefined = res.NextToken;
+    const hasMore = Boolean(responseNextToken);
+
+    yield { items, pageIndex, hasMore };
+
+    if (!hasMore) return;
+    nextToken = responseNextToken;
+    pageIndex += 1;
+  }
+}
 
 export const awsSesExecutor: ServiceExecutor = {
   name: 'AWS SES',
   supportedOperations: [
     'email:send', 'email:sendTemplate',
-    'template:create', 'template:delete', 'template:get', 'template:getAll',
+    'template:create', 'template:delete', 'template:get', 'template:getAll', 'template:update',
     'customVerificationEmail:create', 'customVerificationEmail:delete',
     'customVerificationEmail:get', 'customVerificationEmail:getAll',
     'customVerificationEmail:send', 'customVerificationEmail:update',
@@ -30,6 +138,33 @@ export const awsSesExecutor: ServiceExecutor = {
     const addFields = parameters.additionalFields || {};
 
     try {
+      // ── Unified list path for all getAll ops ───────────────────
+      const listSpec = getSesListSpec(opKey, cmds);
+      if (listSpec) {
+        const baseInput = listSpec.buildInput(parameters);
+        const returnAll = Boolean(parameters.returnAll);
+        const requestedLimit = Number(parameters.limit) || listSpec.defaultPageSize;
+        const pageSize = returnAll
+          ? listSpec.maxPageSize
+          : Math.min(listSpec.maxPageSize, Math.max(1, requestedLimit));
+
+        const all: any[] = [];
+        for await (const page of paginateSes(client, listSpec, baseInput, pageSize)) {
+          all.push(...page.items);
+          if (!returnAll && all.length >= requestedLimit) break;
+        }
+
+        const data = returnAll ? all : all.slice(0, requestedLimit);
+        return {
+          success: true,
+          data,
+          meta: {
+            total: data.length,
+            truncated: !returnAll && all.length >= requestedLimit,
+          },
+        };
+      }
+
       switch (opKey) {
         // ══════ EMAIL ══════
         case 'email:send': {
@@ -76,7 +211,7 @@ export const awsSesExecutor: ServiceExecutor = {
           return { success: true, data: { messageId: data.MessageId } };
         }
 
-        // ══════ TEMPLATE ══════
+        // ══════ TEMPLATE (non-list) ══════
         case 'template:create': {
           const tpl: any = { TemplateName: parameters.templateName };
           if (parameters.subjectPart) tpl.SubjectPart = parameters.subjectPart;
@@ -93,12 +228,6 @@ export const awsSesExecutor: ServiceExecutor = {
           await client.send(new cmds.DeleteTemplateCommand({ TemplateName: parameters.templateName }));
           return { success: true, data: { deleted: true, templateName: parameters.templateName } };
         }
-        case 'template:getAll': {
-          const data = await client.send(new cmds.ListTemplatesCommand({
-            MaxItems: parameters.returnAll ? 100 : (parameters.limit || 20),
-          }));
-          return { success: true, data: data.TemplatesMetadata || [] };
-        }
         case 'template:update': {
           const f = parameters.updateFields || {};
           const tpl: any = { TemplateName: parameters.templateName };
@@ -109,7 +238,7 @@ export const awsSesExecutor: ServiceExecutor = {
           return { success: true, data: { updated: true, templateName: parameters.templateName } };
         }
 
-        // ══════ CUSTOM VERIFICATION EMAIL ══════
+        // ══════ CUSTOM VERIFICATION EMAIL (non-list) ══════
         case 'customVerificationEmail:create': {
           await client.send(new cmds.CreateCustomVerificationEmailTemplateCommand({
             TemplateName: parameters.templateName,
@@ -132,12 +261,6 @@ export const awsSesExecutor: ServiceExecutor = {
             TemplateName: parameters.templateName,
           }));
           return { success: true, data: { deleted: true, templateName: parameters.templateName } };
-        }
-        case 'customVerificationEmail:getAll': {
-          const data = await client.send(new cmds.ListCustomVerificationEmailTemplatesCommand({
-            MaxResults: parameters.returnAll ? 50 : (parameters.limit || 20),
-          }));
-          return { success: true, data: data.CustomVerificationEmailTemplates || [] };
         }
         case 'customVerificationEmail:send': {
           const input: any = {
@@ -166,6 +289,47 @@ export const awsSesExecutor: ServiceExecutor = {
     } catch (error: any) {
       return { success: false, error: `SES ${opKey}: ${error.name || ''} ${error.message}` };
     }
+  },
+
+  /**
+   * Streaming contract — iterates `template:getAll` and
+   * `customVerificationEmail:getAll` via SES's native `NextToken`.
+   * Honors AbortSignal so the wrapper can cancel mid-flight.
+   *
+   * `pageSize` is clamped to the per-op AWS cap (100 for templates,
+   * 50 for custom verification).  `total` is always `null` — SES
+   * exposes no cheap count primitive.
+   */
+  async *streamBatches(request: ExecuteRequest, opts) {
+    const { resource, operation, parameters, credentials } = request;
+    const opKey = `${resource}:${operation}`;
+
+    const sdk = await import('@aws-sdk/client-ses');
+    const spec = getSesListSpec(opKey, sdk);
+    if (!spec) {
+      throw new Error(`SES streamBatches does not support ${opKey}`);
+    }
+
+    const client = awsClient(sdk.SESClient, credentials);
+    const baseInput = spec.buildInput(parameters);
+
+    for await (const page of paginateSes(client, spec, baseInput, opts.pageSize, { signal: opts.signal })) {
+      const batch: StreamBatch = {
+        items: page.items,
+        pageIndex: page.pageIndex,
+        total: null,
+        hasMore: page.hasMore,
+      };
+      yield batch;
+    }
+  },
+
+  /**
+   * SES exposes no cheap count primitive for either list command,
+   * so we fall back to heuristics in the wrapper.
+   */
+  async probeSize(): Promise<{ total: number | null }> {
+    return { total: null };
   },
 
   async testConnection(credentials: ResolvedCredentials) {

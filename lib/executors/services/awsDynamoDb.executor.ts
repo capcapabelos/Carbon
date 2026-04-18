@@ -4,7 +4,11 @@
 // Install: npm install @aws-sdk/client-dynamodb @aws-sdk/util-dynamodb
 // ============================================================================
 
-import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials, StreamBatch } from '../types';
+
+// Safety net for the streaming path — 100k pages × default 1000 items
+// = ~100M items before we bail out.  Guards against runaway tokens.
+const MAX_STREAM_PAGES = 100_000;
 
 export const awsDynamoDbExecutor: ServiceExecutor = {
   name: 'AWS DynamoDB',
@@ -27,6 +31,77 @@ export const awsDynamoDbExecutor: ServiceExecutor = {
       case 'item:upsert':  return await upsertItem(parameters, credentials);
       default:
         return { success: false, error: `DynamoDB: unsupported operation "${opKey}"` };
+    }
+  },
+
+  /**
+   * Streaming contract — paginates `item:getAll` via DynamoDB's
+   * native `LastEvaluatedKey` → `ExclusiveStartKey` tokens.  Works
+   * for both Scan (default) and Query (when a keyConditionExpression
+   * is present).  Honors AbortSignal through the SDK's abortSignal
+   * middleware.
+   *
+   * `total` is always `null` — DynamoDB has no cheap count primitive
+   * (Select=COUNT still reads every item, and DescribeTable's
+   * ItemCount is the whole table even when a filter narrows it).
+   */
+  async *streamBatches(request: ExecuteRequest, opts) {
+    const { resource, operation, parameters, credentials } = request;
+    if (resource !== 'item' || operation !== 'getAll') {
+      throw new Error(`DynamoDB streamBatches supports only item:getAll, got ${resource}:${operation}`);
+    }
+    if (!parameters.tableName) throw new Error('tableName is required');
+
+    const sdk = await loadSdk();
+    if (!sdk) throw new Error('Run: npm install @aws-sdk/client-dynamodb');
+
+    const client = buildClient(sdk.DynamoDBClient, credentials);
+    const useScan = parameters.scan !== false;
+    const CommandClass = useScan ? sdk.ScanCommand : sdk.QueryCommand;
+
+    const baseInput: any = {
+      TableName: parameters.tableName,
+      Limit: Math.max(1, opts.pageSize),
+    };
+
+    if (parameters.select) baseInput.Select = parameters.select;
+
+    const eav = buildExpressionAttributeValues(parameters.eavUi);
+    if (eav) baseInput.ExpressionAttributeValues = eav;
+
+    const options = parameters.options || {};
+    if (options.indexName) baseInput.IndexName = options.indexName;
+    if (options.projectionExpression) baseInput.ProjectionExpression = options.projectionExpression;
+
+    if (useScan) {
+      if (parameters.filterExpression) baseInput.FilterExpression = parameters.filterExpression;
+    } else {
+      if (!parameters.keyConditionExpression) {
+        throw new Error('keyConditionExpression is required for Query');
+      }
+      baseInput.KeyConditionExpression = parameters.keyConditionExpression;
+    }
+
+    let lastKey: any;
+    let pageIndex = 0;
+
+    while (pageIndex < MAX_STREAM_PAGES) {
+      if (opts.signal?.aborted) return;
+
+      const input = { ...baseInput, ...(lastKey ? { ExclusiveStartKey: lastKey } : {}) };
+      const data = await client.send(new CommandClass(input), { abortSignal: opts.signal });
+
+      const rawItems: any[] = data.Items || [];
+      const items = parameters.simple !== false ? rawItems.map(simplifyItem) : rawItems;
+
+      lastKey = data.LastEvaluatedKey;
+      const hasMore = Boolean(lastKey);
+
+      const batch: StreamBatch = { items, pageIndex, total: null, hasMore };
+      yield batch;
+
+      if (!hasMore) return;
+      pageIndex += 1;
     }
   },
 
