@@ -41,6 +41,19 @@ function cardinalityLabel(c: string) {
   return c.replace(/_/g, ' : ').replace('one', '1').replace('many', 'N');
 }
 
+// Clip a line going from card center (cx, cy) toward (tx, ty) so it ends
+// exactly on the card's perimeter (with a small padding) instead of cutting
+// through the box. Using axis-aligned rectangle intersection.
+function clipToCard(cx: number, cy: number, tx: number, ty: number, halfW: number, halfH: number, pad = 2) {
+  const dx = tx - cx;
+  const dy = ty - cy;
+  if (dx === 0 && dy === 0) return { x: cx, y: cy };
+  const tX = dx === 0 ? Infinity : Math.abs((halfW + pad) / dx);
+  const tY = dy === 0 ? Infinity : Math.abs((halfH + pad) / dy);
+  const t = Math.min(tX, tY);
+  return { x: cx + dx * t, y: cy + dy * t };
+}
+
 export default function LinkTypesPanel({ objectType, linkTypes, userId, onCreated, onNavigateToObjectType, onNavigateToLinkType }: Props) {
   const [popover, setPopover] = useState<PopoverData | null>(null);
   const [showWizard, setShowWizard] = useState(false);
@@ -262,13 +275,12 @@ export default function LinkTypesPanel({ objectType, linkTypes, userId, onCreate
       {/* ── Body ── */}
       <div className={styles.sectionBody} style={{ position: 'relative' }}>
         {linkTypes.length === 0 ? (
-          <div className={styles.sectionEmpty}>
-            <div className={styles.sectionEmptyIcon}>
-              {renderIconByName('link', 32, 'var(--ws-text-quaternary, #d0d7de)')}
+          <div className={styles.sectionEmpty} style={{ minHeight: 320, gap: 14 }}>
+            <div className={styles.sectionEmptyIconOutlined}>
+              {renderIconByName('link', 84, '#8b8b96')}
             </div>
-            No link types defined yet.
-            <div style={{ fontSize: 12, marginTop: 4, color: 'var(--ws-text-tertiary, #8b949e)' }}>
-              Create a link type to define relationships with other object types.
+            <div style={{ whiteSpace: 'nowrap' }}>
+              No link types defined yet.
             </div>
           </div>
         ) : viewMode === 'graph' ? (
@@ -309,13 +321,15 @@ export default function LinkTypesPanel({ objectType, linkTypes, userId, onCreate
                     const src = nodeById.get(edge.srcId);
                     const tgt = nodeById.get(edge.tgtId);
                     if (!src || !tgt) return null;
-                    const x1 = src.x + CARD_W / 2;
-                    const y1 = src.y + CARD_H / 2;
-                    const x2 = tgt.x + CARD_W / 2;
-                    const y2 = tgt.y + CARD_H / 2;
+                    const sx = src.x + CARD_W / 2;
+                    const sy = src.y + CARD_H / 2;
+                    const tx = tgt.x + CARD_W / 2;
+                    const ty = tgt.y + CARD_H / 2;
+                    const start = clipToCard(sx, sy, tx, ty, CARD_W / 2, CARD_H / 2, 2);
+                    const end = clipToCard(tx, ty, sx, sy, CARD_W / 2, CARD_H / 2, 2);
                     return (
-                      <line key={edge.id} x1={x1} y1={y1} x2={x2} y2={y2}
-                        stroke="var(--ws-border-strong, rgba(0,0,0,0.1))" strokeWidth={1.5} />
+                      <line key={edge.id} x1={start.x} y1={start.y} x2={end.x} y2={end.y}
+                        stroke="var(--ws-border-strong, rgba(0,0,0,0.18))" strokeWidth={1.25} strokeLinecap="round" />
                     );
                   })}
                 </svg>

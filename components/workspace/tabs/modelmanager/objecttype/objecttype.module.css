@@ -268,7 +268,7 @@
 }
 
 .otContentSidebarOpen {
-  margin-right: 340px;
+  margin-right: 420px;
 }
 
 /* ── Schema warning banner ── */
@@ -568,6 +568,60 @@
   justify-content: center;
 }
 .sectionEmptyIcon { margin-bottom: 8px; opacity: .4; }
+
+/* Outlined icon variant — mirrors the graph-editor empty-state treatment:
+   fills are replaced by the panel background, paths get a thin stroke, so
+   the icon reads as an elegant traced outline instead of a solid silhouette. */
+.sectionEmptyIconOutlined {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+  overflow: visible;
+  opacity: 1;
+}
+.sectionEmptyIconOutlined svg { overflow: visible; }
+.sectionEmptyIconOutlined svg path,
+.sectionEmptyIconOutlined svg rect,
+.sectionEmptyIconOutlined svg circle,
+.sectionEmptyIconOutlined svg polygon,
+.sectionEmptyIconOutlined svg polyline,
+.sectionEmptyIconOutlined svg line {
+  fill: var(--ws-bg, #f8f9fa) !important;
+  stroke: #8b8b96;
+  stroke-width: 0.8;
+}
+
+/* Elegant scroll container for compact lists (Properties / Action types
+   on the Overview tab). Caps the height and reveals a thin, subtle
+   scrollbar only on hover so the panel doesn't grow unbounded. */
+.scrollList {
+  max-height: 320px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  transition: scrollbar-color 0.2s ease;
+}
+.scrollList:hover {
+  scrollbar-color: rgba(140, 149, 159, 0.45) transparent;
+}
+.scrollList::-webkit-scrollbar {
+  width: 6px;
+}
+.scrollList::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scrollList::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+  transition: background 0.2s ease;
+}
+.scrollList:hover::-webkit-scrollbar-thumb {
+  background: rgba(140, 149, 159, 0.45);
+}
+.scrollList::-webkit-scrollbar-thumb:hover {
+  background: rgba(140, 149, 159, 0.7);
+}
 
 /* ═════════════════════ PROPERTY TABLE ═════════════════════ */
 
@@ -1284,7 +1338,7 @@
 .propSidebar {
   position: fixed;
   right: 0; top: 0; bottom: 0;
-  width: 340px;
+  width: 420px;
   z-index: 100;
   border-left: 1px solid var(--ws-border, rgba(0,0,0,0.08));
   background: var(--ws-bg-elevated, #fff);

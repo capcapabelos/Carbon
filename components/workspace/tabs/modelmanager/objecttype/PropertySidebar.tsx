@@ -8,6 +8,7 @@ import styles from './objecttype.module.css';
 import type { PropertyData } from './ObjectTypeView';
 import { renderDataTypeIcon, BASE_TYPES, getCompatGroup } from './IconColorPicker';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
 
 // Types that CANNOT be used as primary key
 const DISALLOWED_PK_TYPES = new Set(['Object', 'Array', 'Vector', 'Binary', 'Media', 'Attachment', 'TimeSeries', 'Geometry']);
@@ -254,10 +255,14 @@ export default function PropertySidebar({
       {/* Header */}
       <div className={styles.propSidebarHeader}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
-          <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-            {renderDataTypeIcon(dataType, 18)}
-          </span>
+          <RoleTooltip label={formatTypeLabel(dataType)}>
+            <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+              {renderDataTypeIcon(dataType, 18)}
+            </span>
+          </RoleTooltip>
           <span className={styles.propSidebarTitle}>{name || property.column_name}</span>
+          {isPK    && <PkBadge />}
+          {isTitle && <TitleBadge />}
         </div>
         {!confirmDelete ? (
           <button className={styles.propSidebarDeleteBtn} onClick={() => setConfirmDelete(true)} title="Delete property">
@@ -324,9 +329,11 @@ export default function PropertySidebar({
               onClick={() => setTypeDropdownOpen(v => !v)}
               type="button"
             >
-              <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-                {renderDataTypeIcon(dataType, 14)}
-              </span>
+              <RoleTooltip label={formatTypeLabel(dataType)}>
+                <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                  {renderDataTypeIcon(dataType, 14)}
+                </span>
+              </RoleTooltip>
               <span style={{ flex: 1, textAlign: 'left' }}>{dataType}</span>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"
                 style={{ flexShrink: 0, transition: 'transform 0.15s', transform: typeDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}>
@@ -393,9 +400,12 @@ export default function PropertySidebar({
         {/* Primary key toggle */}
         <div className={styles.propSidebarToggleRow}>
           <div style={{ flex: 1 }}>
-            <div className={styles.propSidebarToggleLabel}>Primary key</div>
+            <div className={styles.propSidebarToggleLabel} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <PkBadge />
+              Primary key
+            </div>
             {primaryKeyColumn && !isPK && (
-              <div className={styles.propSidebarToggleHint}>
+              <div className={styles.propSidebarToggleHint} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 Current PK: {renderDataTypeIcon(property.data_type, 12)} {primaryKeyColumn}
               </div>
             )}
@@ -418,9 +428,12 @@ export default function PropertySidebar({
         {/* Title key toggle */}
         <div className={styles.propSidebarToggleRow}>
           <div style={{ flex: 1 }}>
-            <div className={styles.propSidebarToggleLabel}>Title key</div>
+            <div className={styles.propSidebarToggleLabel} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <TitleBadge />
+              Title key
+            </div>
             {titleColumn && !isTitle && (
-              <div className={styles.propSidebarToggleHint}>
+              <div className={styles.propSidebarToggleHint} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 Current: {renderDataTypeIcon(property.data_type, 12)} {titleColumn}
               </div>
             )}

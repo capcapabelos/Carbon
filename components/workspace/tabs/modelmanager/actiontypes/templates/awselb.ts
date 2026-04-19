@@ -1,30 +1,10 @@
 // ═══════════════════════════════════════════════════════════════════
 // templates/awselb.ts — Connector template for AWS ELB (v2)
 //
-// 7 actions across two resources: Load Balancer (CRUD) and Listener
-// Certificate (attach/detach + list).  No fields are pre-seeded —
-// the user decides which attributes travel in each direction via
-// the "Add custom column" buttons.
-//
-// ── Nature of this service ──
-// ELB is an *infrastructure configuration* service, not a data
-// store.  ObjectTypes that mirror ELB represent an inventory
-// snapshot of the user's load-balancing topology: each row is a
-// live-state record whose fields (State, DNSName, IpAddressType…)
-// can change behind the user's back.  Think "discovery sync", not
-// "business domain CRUD".
-//
-// ── Identity ──
-// Every ELB resource is identified by an ARN (single-column PK).
-// No composite keys.  A typical LoadBalancer ARN looks like
-// `arn:aws:elasticloadbalancing:us-east-1:123:loadbalancer/app/…`
-// — map that as the OT's primary_key_column when doing a discovery
-// read.
-//
-// ── Pagination caveat ──
-// The executor's `getMany` ops currently fetch only the first page
-// (AWS `NextMarker` tokens are not followed).  This is addressed
-// separately in the executor layer.
+// 7 actions across two resources: Load Balancer and Listener
+// Certificate.  No fields are pre-seeded — the user decides which
+// attributes travel in each direction via the "Add custom column"
+// buttons.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { ConnectorTemplate } from './types';

@@ -35,6 +35,45 @@ import { awsS3Template } from './awss3';
 import { awsSesTemplate } from './awsses';
 import { awsSnsTemplate } from './awssns';
 import { awsSqsTemplate } from './awssqs';
+import { azureStorageTemplate } from './azurestorage';
+import { cortexTemplate } from './cortex';
+import { discordTemplate } from './discord';
+import { dropboxTemplate } from './dropbox';
+import { gitTemplate } from './git';
+import { githubTemplate } from './github';
+import { gitlabTemplate } from './gitlab';
+import { googleBigQueryTemplate } from './googlebigquery';
+import { googleCalendarTemplate } from './googlecalendar';
+import { googleSheetsTemplate } from './googlesheets';
+import { hubspotTemplate } from './hubspot';
+import { jiraTemplate } from './jira';
+import { kafkaTemplate } from './kafka';
+import { linearTemplate } from './linear';
+import { mailchimpTemplate } from './mailchimp';
+import { microsoftDynamicsTemplate } from './microsoftdynamics';
+import { microsoftEntraTemplate } from './microsoftentra';
+import { onedriveTemplate } from './onedrive';
+import { outlookTemplate } from './outlook';
+import { sharepointTemplate } from './sharepoint';
+import { microsoftSqlTemplate } from './microsoftsql';
+import { teamsTemplate } from './teams';
+import { todoTemplate } from './todo';
+import { mongodbTemplate } from './mongodb';
+import { excelTemplate } from './excel';
+import { microsoftGraphSecurityTemplate } from './microsoftgraph';
+import { mysqlTemplate } from './mysql';
+import { n8nTemplate } from './n8n';
+import { npmTemplate } from './npm';
+import { oracleTemplate } from './oracle';
+import { postgresTemplate } from './postgres';
+import { quickbooksTemplate } from './quickbooks';
+import { redisTemplate } from './redis';
+import { salesforceTemplate } from './salesforce';
+import { stripeTemplate } from './stripe';
+import { telegramTemplate } from './telegram';
+import { whatsappTemplate } from './whatsapp';
+import { woocommerceTemplate } from './woocommerce';
+import { youtubeTemplate } from './youtube';
 
 // ── Re-exports ──
 export type {
@@ -71,6 +110,45 @@ const TEMPLATES: ConnectorTemplate[] = [
   awsSesTemplate,
   awsSnsTemplate,
   awsSqsTemplate,
+  azureStorageTemplate,
+  cortexTemplate,
+  discordTemplate,
+  dropboxTemplate,
+  gitTemplate,
+  githubTemplate,
+  gitlabTemplate,
+  googleBigQueryTemplate,
+  googleCalendarTemplate,
+  googleSheetsTemplate,
+  hubspotTemplate,
+  jiraTemplate,
+  kafkaTemplate,
+  linearTemplate,
+  mailchimpTemplate,
+  microsoftDynamicsTemplate,
+  microsoftEntraTemplate,
+  onedriveTemplate,
+  outlookTemplate,
+  sharepointTemplate,
+  microsoftSqlTemplate,
+  teamsTemplate,
+  todoTemplate,
+  mongodbTemplate,
+  excelTemplate,
+  microsoftGraphSecurityTemplate,
+  mysqlTemplate,
+  n8nTemplate,
+  npmTemplate,
+  oracleTemplate,
+  postgresTemplate,
+  quickbooksTemplate,
+  redisTemplate,
+  salesforceTemplate,
+  stripeTemplate,
+  telegramTemplate,
+  whatsappTemplate,
+  woocommerceTemplate,
+  youtubeTemplate,
 ];
 
 const byService = new Map<string, ConnectorTemplate>(

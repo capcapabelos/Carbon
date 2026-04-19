@@ -2,59 +2,9 @@
 // templates/awsses.ts — Connector template for AWS SES
 //
 // 13 actions across three resources — Email, Template and
-// Custom Verification Email — that mirror what the SES node exposes
-// today.  No fields are pre-seeded — the user decides which
-// attributes travel in each direction via the "Add custom column"
-// buttons.
-//
-// ── Nature of this service ──
-// SES is a hybrid surface:
-//   • Transactional email (fire-and-forget with a MessageId receipt)
-//   • Template management   (TemplateName is the stable PK)
-//   • Custom verification email templates (TemplateName PK too)
-//
-// Ontology fit varies by intent:
-//   • Bulk campaign driven by an `EmailQueue` OT   → `email:send`
-//     (write-heavy, capture MessageId to an audit OT if desired)
-//   • Template inventory / drift detection         → `template:*`
-//     (read-heavy, TemplateName anchors identity)
-//
-// ── Identity ──
-//   • `MessageId` is an AWS-generated receipt, not a persistent
-//     entity — useful for per-send audit logs but not a canonical
-//     OT identity.
-//   • `TemplateName` is user-chosen, stable within a region/account
-//     — the natural PK for any OT mirroring SES templates.
-// No composite keys in this surface.
-//
-// ── Direction rationale ──
-// Unusual calls here worth recording:
-//
-//   • `email:send` / `email:sendTemplate` / `customVerificationEmail:send`
-//     → `readwrite` so users CAN capture the returned MessageId.
-//       They still work as "pure write" when no output columns are
-//       mapped — the UI simply won't populate anything.
-//
-//   • `template:create` / `template:update` / customVerification
-//     equivalents → `write`.  The executor wraps these AWS calls
-//     in a bare `{created|updated, templateName}` echo — no
-//     meaningful object comes back to read, unlike Airtable/IAM
-//     create which return a fully-formed record.
-//
-// ── Pagination caveat ──
-// `template:getAll` and `customVerificationEmail:getAll` both use
-// SES v1's `NextToken` pagination but the executor does not yet
-// iterate — results are capped at one page.  Addressed separately
-// in the executor layer.
-//
-// ── Operational notes ──
-//   • The sender identity (`fromEmail`) must be verified in SES
-//     before any send succeeds; that setup lives outside this
-//     template's surface.
-//   • SES sandbox accounts have per-second send caps; bulk action
-//     types that iterate large OTs can throttle.  The wrapper's
-//     backpressure + retry should cushion this but it is worth
-//     flagging for users new to SES.
+// Custom Verification Email.  No fields are pre-seeded — the user
+// decides which attributes travel in each direction via the
+// "Add custom column" buttons.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { ConnectorTemplate } from './types';

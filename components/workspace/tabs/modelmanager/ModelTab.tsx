@@ -154,7 +154,11 @@ export default function ModelTab() {
   const [pendingChangesList, setPendingChangesList] = useState<PendingChange[]>([]);
   const saveHandlerRef = useRef<(() => Promise<void>) | null>(null);
 
-  const deepNavConsumed = useRef(false);
+  // Track the last currentView.id whose deepState we already consumed.
+  // Using an id sentinel (vs a boolean) lets us re-consume when the user
+  // navigates from view to view within the same ModelTab mount — e.g.
+  // Object Type view → click an Action Type row → land on AT detail.
+  const lastConsumedViewId = useRef<string | null>(null);
 
   // ── Persist nav state on every change ──
   useEffect(() => {
@@ -178,27 +182,43 @@ export default function ModelTab() {
 
   useEffect(() => { loadObjectTypes(); }, [loadObjectTypes]);
 
-  // ── Deep navigation from WorkspaceShell (OmniSearch / Recents / GraphEditor) ──
+  // ── Deep navigation from WorkspaceShell (OmniSearch / Recents / GraphEditor / intra-tab links) ──
   useEffect(() => {
-    if (deepNavConsumed.current || isLoading || objectTypes.length === 0) return;
+    if (isLoading || objectTypes.length === 0) return;
+    const viewId = currentView?.id || null;
+    if (!viewId || lastConsumedViewId.current === viewId) return;
     const ds = (currentView as any).deepState as Record<string, any> | undefined;
-    if (!ds) return;
+    if (!ds) {
+      // No deepState on this view — remember it so we don't loop, but don't
+      // mutate any local selection (the user reached this view via a
+      // non-deep-link path like openModel).
+      lastConsumedViewId.current = viewId;
+      return;
+    }
 
     if (ds.linkTypeId) {
+      // Switching to a link-type target: drop any OT / AT drill-downs so the
+      // Back button from the link-type detail lands on the link-types list.
       setActiveSection('link_types');
       setInitialLinkTypeId(ds.linkTypeId);
-      deepNavConsumed.current = true;
+      setSelectedObjectTypeId(null);
+      setSelectedObjectNav(null);
+      setSelectedActionType(null);
     } else if (ds.actionTypeId) {
       setActiveSection('action_types');
       setInitialActionTypeId(ds.actionTypeId);
-      deepNavConsumed.current = true;
+      setSelectedObjectTypeId(null);
+      setSelectedObjectNav(null);
+      setSelectedLinkType(null);
     } else if (ds.objectTypeId) {
       setSelectedObjectTypeId(ds.objectTypeId);
       if (ds.objectId && ds.objectName) {
         setSelectedObjectNav({ objectTypeId: ds.objectTypeId, objectId: ds.objectId, objectName: ds.objectName });
       }
-      deepNavConsumed.current = true;
+      setSelectedActionType(null);
+      setSelectedLinkType(null);
     }
+    lastConsumedViewId.current = viewId;
   }, [currentView, isLoading, objectTypes]);
 
   const counts = useMemo<Partial<Record<SidebarSection, number>>>(() => {
@@ -520,11 +540,19 @@ export default function ModelTab() {
             key={actionTypeBumpKey}
             userId={userId}
             onCountChange={setActionTypeCount}
-            onSelectActionType={setSelectedActionType}
+            onSelectActionType={(at) => {
+              // Consume: open the detail view AND clear the deep-link seed.
+              // The seed is what ActionTypesManager watches to auto-select —
+              // leaving it set after the first consumption makes the manager
+              // re-consume on every remount (e.g. after Back), which looped
+              // the user back into the detail they just exited.
+              setSelectedActionType(at);
+              setInitialActionTypeId(null);
+            }}
             initialActionTypeId={initialActionTypeId}
           />
         ) : activeSection === 'link_types' ? (
-          <LinkTypesManager userId={userId} onCountChange={setLinkTypeCount} onSelectLinkType={setSelectedLinkType} initialLinkTypeId={initialLinkTypeId} />
+          <LinkTypesManager userId={userId} onCountChange={setLinkTypeCount} onSelectLinkType={(lt) => { setSelectedLinkType(lt); setInitialLinkTypeId(null); }} initialLinkTypeId={initialLinkTypeId} />
         ) : (
           <>
             <div style={{ padding: '20px 24px 0' }}>

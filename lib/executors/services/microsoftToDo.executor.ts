@@ -4,6 +4,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const GRAPH_API = 'https://graph.microsoft.com/v1.0/me/todo';
 
@@ -46,7 +47,7 @@ export const microsoftToDoExecutor: ServiceExecutor = {
 
   async testConnection(credentials: ResolvedCredentials) {
     try {
-      const res = await fetch(`${GRAPH_API}/lists?$top=1`, {
+      const res = await retryFetch(`${GRAPH_API}/lists?$top=1`, {
         headers: authHeaders(credentials),
       });
       if (!res.ok) return { success: false, error: `To Do API returned ${res.status}` };
@@ -79,7 +80,7 @@ async function apiCall(
   body?: any,
 ): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${GRAPH_API}${path}`, {
+    const res = await retryFetch(`${GRAPH_API}${path}`, {
       method,
       headers: authHeaders(creds),
       ...(body && { body: JSON.stringify(body) }),
@@ -109,7 +110,7 @@ async function paginateOData(
   let pages = 0;
 
   while (url && pages < maxPages) {
-    const res: Response = await fetch(url, { headers: authHeaders(creds) });
+    const res: Response = await retryFetch(url, { headers: authHeaders(creds) });
     const data: any = await res.json();
     if (!res.ok) {
       return { success: false, error: `To Do API ${res.status}: ${data?.error?.message || JSON.stringify(data)}` };

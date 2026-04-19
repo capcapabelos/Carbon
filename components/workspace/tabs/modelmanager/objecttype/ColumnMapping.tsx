@@ -10,6 +10,7 @@ import type { ObjectTypeData, PropertyData } from './ObjectTypeView';
 import { renderDataTypeIcon } from './IconColorPicker';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import PropertySidebar from './PropertySidebar';
+import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
 
 interface Props {
   objectType: ObjectTypeData;
@@ -394,22 +395,15 @@ export default function ColumnMapping({ objectType, properties, userId, onProper
                           <div
                             style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1 }}
                           >
-                            <span style={{ display: 'flex', alignItems: 'center' }}>{renderDataTypeIcon(mappedProp.data_type, 14)}</span>
+                            <RoleTooltip label={formatTypeLabel(mappedProp.data_type)}>
+                              <span style={{ display: 'flex', alignItems: 'center' }}>{renderDataTypeIcon(mappedProp.data_type, 14)}</span>
+                            </RoleTooltip>
                             <span style={{ fontSize: 13, color: 'var(--ws-text, #24292f)', fontWeight: 500 }}>{mappedProp.display_name}</span>
-                            {objectType.primary_key_column === mappedProp.column_name && (
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: 10, fontWeight: 600, color: '#cf222e', background: 'rgba(207,34,46,0.06)', padding: '1px 5px', borderRadius: 3 }}>
-                                <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
-                                PK
-                              </span>
-                            )}
+                            {objectType.primary_key_column === mappedProp.column_name && <PkBadge />}
+                            {objectType.title_column === mappedProp.column_name && <TitleBadge />}
                             {mappedProp.searchable && (
                               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#1a7f37" strokeWidth="2" strokeLinecap="round" style={{ flexShrink: 0 }}>
                                 <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-                              </svg>
-                            )}
-                            {objectType.title_column === mappedProp.column_name && (
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#bf8700" strokeWidth="2" strokeLinecap="round" style={{ flexShrink: 0 }}>
-                                <path d="M4 7V4h16v3M9 20h6M12 4v16" />
                               </svg>
                             )}
                           </div>

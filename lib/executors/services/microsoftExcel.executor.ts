@@ -4,6 +4,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const GRAPH_API = 'https://graph.microsoft.com/v1.0';
 
@@ -66,7 +67,7 @@ export const microsoftExcelExecutor: ServiceExecutor = {
 
   async testConnection(credentials: ResolvedCredentials) {
     try {
-      const res = await fetch(`${GRAPH_API}/me/drive`, {
+      const res = await retryFetch(`${GRAPH_API}/me/drive`, {
         headers: { Authorization: `Bearer ${getToken(credentials)}` },
       });
       if (!res.ok) return { success: false, error: `Graph API returned ${res.status}` };
@@ -125,7 +126,7 @@ async function apiCall(
   body?: any,
 ): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${GRAPH_API}${path}`, {
+    const res = await retryFetch(`${GRAPH_API}${path}`, {
       method,
       headers: authHeaders(creds),
       ...(body !== undefined && { body: JSON.stringify(body) }),

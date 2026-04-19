@@ -1,11 +1,12 @@
 // components/workspace/tabs/modelmanager/objecttype/ObjectTypeProperties.tsx
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import styles from './objecttype.module.css';
 import type { ObjectTypeData, PropertyData } from './ObjectTypeView';
-import { renderDataTypeIcon } from './IconColorPicker';
+import { renderDataTypeIcon, renderIconByName } from './IconColorPicker';
 import ColumnMapping from './ColumnMapping';
+import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
 
 type SubTab = 'properties' | 'column_mapping';
 
@@ -15,20 +16,50 @@ interface Props {
   userId?: string;
   onPropertiesChanged?: () => void;
   onSidebarToggle?: (open: boolean) => void;
+  /**
+   * Summary mode for the Overview panel — hides the Column-mapping sub-tab
+   * and the search button. The dedicated Properties tab leaves this off
+   * to keep full configuration affordances.
+   */
+  compact?: boolean;
+  /**
+   * Click handler for list rows. In compact mode this drives navigation
+   * from the Overview to the dedicated Properties tab, carrying the
+   * property id so the target view can scroll to / highlight the row.
+   */
+  onSelectProperty?: (propertyId: string) => void;
+  /**
+   * When set (non-compact mode), the matching row scrolls into view and
+   * flashes once — used after deep-link navigation from the Overview.
+   */
+  focusedPropertyId?: string | null;
 }
 
-const SOURCE_STYLES: Record<string, { bg: string; color: string; label: string }> = {
-  dataset:    { bg: 'rgba(35,133,81,0.08)', color: '#238551', label: 'Dataset' },
-  enrichment: { bg: 'rgba(45,114,210,0.08)', color: '#2d72d2', label: 'AI' },
-  manual:     { bg: 'rgba(139,148,158,0.08)', color: 'var(--ws-text-tertiary, #8b949e)', label: 'Manual' },
-  computed:   { bg: 'rgba(110,64,201,0.08)', color: '#6e40c9', label: 'Computed' },
-};
-
-export default function ObjectTypeProperties({ properties, objectType, userId, onPropertiesChanged, onSidebarToggle }: Props) {
+export default function ObjectTypeProperties({
+  properties, objectType, userId, onPropertiesChanged, onSidebarToggle,
+  compact, onSelectProperty, focusedPropertyId,
+}: Props) {
   const [subTab, setSubTab] = useState<SubTab>('properties');
+  const rowRefs = useRef<Record<string, HTMLElement | null>>({});
+  const [flashId, setFlashId] = useState<string | null>(null);
 
   // Only show column mapping sub-tab if we have objectType + userId (full context)
-  const showColumnMapping = !!objectType && !!userId;
+  // and we're NOT in compact mode (Overview summary).
+  const showColumnMapping = !!objectType && !!userId && !compact;
+
+  // When a focus id arrives (deep-link from the Overview summary), scroll
+  // the row into view and run a short flash highlight so the user can see
+  // which property they landed on. Clearing the local flashId after the
+  // animation window lets repeated clicks re-trigger it.
+  useEffect(() => {
+    if (!focusedPropertyId || compact) return;
+    const el = rowRefs.current[focusedPropertyId];
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setFlashId(focusedPropertyId);
+    const t = setTimeout(() => setFlashId(null), 1500);
+    return () => clearTimeout(t);
+  }, [focusedPropertyId, compact]);
 
   return (
     <div className={styles.section}>
@@ -63,7 +94,7 @@ export default function ObjectTypeProperties({ properties, objectType, userId, o
             </button>
           )}
         </div>
-        {subTab === 'properties' && (
+        {subTab === 'properties' && !compact && (
           <div className={styles.sectionActions}>
             <button className={styles.sectionBtn}>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -78,19 +109,67 @@ export default function ObjectTypeProperties({ properties, objectType, userId, o
       {subTab === 'properties' && (
         <div className={styles.sectionBody}>
           {properties.length === 0 ? (
-            <div className={styles.sectionEmpty}>
-              <div className={styles.sectionEmptyIcon}>
-                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-quaternary, #d0d7de)" strokeWidth="1.5" strokeLinecap="round">
-                  <rect x="3" y="3" width="18" height="18" rx="2" />
-                  <path d="M3 9h18M9 3v18" />
-                </svg>
+            <div className={styles.sectionEmpty} style={{ minHeight: 320, gap: 14 }}>
+              <div className={styles.sectionEmptyIconOutlined}>
+                {renderIconByName('properties', 84, '#8b8b96')}
               </div>
-              No properties defined yet.
-              <div style={{ fontSize: 12, marginTop: 4, color: 'var(--ws-text-tertiary, #8b949e)' }}>
-                Link a dataset to auto-detect properties from its columns.
+              <div style={{ whiteSpace: 'nowrap' }}>
+                No properties defined yet.
               </div>
             </div>
+          ) : compact ? (
+            /* ── Compact list — Overview summary ── */
+            <ul className={styles.scrollList} style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+              {properties.map(p => {
+                const isPk    = objectType?.primary_key_column === p.column_name;
+                const isTitle = objectType?.title_column === p.column_name;
+                const clickable = !!onSelectProperty;
+                const isFlashing = flashId === p.id;
+                return (
+                  <li
+                    key={p.id}
+                    ref={el => { rowRefs.current[p.id] = el; }}
+                    onClick={clickable ? () => onSelectProperty!(p.id) : undefined}
+                    onMouseEnter={clickable ? (e) => { e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.03))'; } : undefined}
+                    onMouseLeave={clickable ? (e) => { e.currentTarget.style.background = ''; } : undefined}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 10,
+                      padding: '8px 14px',
+                      borderBottom: '1px solid var(--ws-border, rgba(0,0,0,0.04))',
+                      fontSize: 13, color: 'var(--ws-text, #24292f)',
+                      cursor: clickable ? 'pointer' : 'default',
+                      transition: 'background 0.18s ease',
+                      background: isFlashing ? 'rgba(45,114,210,0.12)' : undefined,
+                    }}
+                  >
+                    <RoleTooltip label={formatTypeLabel(p.data_type)}>
+                      <span style={{
+                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                        flexShrink: 0, width: 22, height: 22, borderRadius: 4,
+                        border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
+                        background: 'var(--ws-bg-subtle, #fafbfc)',
+                      }}>
+                        {renderDataTypeIcon(p.data_type, 13)}
+                      </span>
+                    </RoleTooltip>
+                    <span style={{
+                      flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }}>
+                      {p.display_name}
+                    </span>
+                    {isPk    && <PkBadge />}
+                    {isTitle && <TitleBadge />}
+                    {clickable && (
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-quaternary, #b1bac4)" strokeWidth="2" strokeLinecap="round" style={{ flexShrink: 0 }}>
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           ) : (
+            /* ── Rich table — dedicated Properties tab ── */
             <table className={styles.propTable}>
               <thead>
                 <tr>
@@ -98,52 +177,54 @@ export default function ObjectTypeProperties({ properties, objectType, userId, o
                   <th>Display name</th>
                   <th>Type</th>
                   <th>Role</th>
-                  <th>Source</th>
+                  <th>Status</th>
                   <th>Searchable</th>
                 </tr>
               </thead>
               <tbody>
                 {properties.map(p => {
-                  const src = SOURCE_STYLES[p.source || 'dataset'] || SOURCE_STYLES.dataset;
+                  const status = p.enabled
+                    ? { label: 'Active',   color: '#1a7f37', bg: 'rgba(26,127,55,0.1)' }
+                    : { label: 'Disabled', color: '#8a9ba8', bg: 'rgba(139,148,158,0.12)' };
+                  const isPk    = objectType?.primary_key_column === p.column_name;
+                  const isTitle = objectType?.title_column === p.column_name;
+                  const isFlashing = flashId === p.id;
                   return (
-                    <tr key={p.id}>
+                    <tr
+                      key={p.id}
+                      ref={el => { rowRefs.current[p.id] = el; }}
+                      style={{
+                        transition: 'background 0.18s ease',
+                        background: isFlashing ? 'rgba(45,114,210,0.12)' : undefined,
+                      }}
+                    >
                       <td>
                         <span className={styles.propName}>{p.column_name}</span>
                       </td>
                       <td>{p.display_name}</td>
                       <td>
                         <span className={styles.propType}>
-                          <span className={styles.propTypeIcon}>
-                            {renderDataTypeIcon(p.data_type, 14)}
-                          </span>
+                          <RoleTooltip label={formatTypeLabel(p.data_type)}>
+                            <span className={styles.propTypeIcon}>
+                              {renderDataTypeIcon(p.data_type, 14)}
+                            </span>
+                          </RoleTooltip>
                           {p.data_type}
                         </span>
                       </td>
                       <td>
-                        {objectType?.primary_key_column === p.column_name && (
-                          <span className={`${styles.propRole} ${styles.propRolePrimary}`}>
-                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                              <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
-                            </svg>
-                            PK
-                          </span>
-                        )}
-                        {objectType?.title_column === p.column_name && (
-                          <span className={`${styles.propRole} ${styles.propRoleTitle}`}>
-                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                              <path d="M4 7V4h16v3M9 20h6M12 4v16" />
-                            </svg>
-                            Title
-                          </span>
-                        )}
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          {isPk    && <PkBadge />}
+                          {isTitle && <TitleBadge />}
+                        </span>
                       </td>
                       <td>
                         <span style={{
                           fontSize: 10, fontWeight: 600, padding: '1px 6px', borderRadius: 3,
-                          background: src.bg, color: src.color,
+                          background: status.bg, color: status.color,
                           textTransform: 'uppercase', letterSpacing: '0.03em',
                         }}>
-                          {src.label}
+                          {status.label}
                         </span>
                       </td>
                       <td>
@@ -177,3 +258,4 @@ export default function ObjectTypeProperties({ properties, objectType, userId, o
     </div>
   );
 }
+

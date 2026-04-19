@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const GRAPH_API = 'https://graph.microsoft.com/v1.0/me';
 
@@ -87,7 +88,7 @@ export const microsoftOutlookExecutor: ServiceExecutor = {
 
   async testConnection(credentials: ResolvedCredentials) {
     try {
-      const res = await fetch(`${GRAPH_API}/mailFolders?$top=1`, { headers: authHeaders(credentials) });
+      const res = await retryFetch(`${GRAPH_API}/mailFolders?$top=1`, { headers: authHeaders(credentials) });
       if (!res.ok) return { success: false, error: `Outlook API returned ${res.status}` };
       return { success: true };
     } catch (error: any) {
@@ -116,7 +117,7 @@ function resolveLocator(param: any): string {
 
 async function apiCall(method: string, path: string, creds: ResolvedCredentials, body?: any): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${GRAPH_API}${path}`, {
+    const res = await retryFetch(`${GRAPH_API}${path}`, {
       method,
       headers: authHeaders(creds),
       ...(body && { body: JSON.stringify(body) }),
@@ -135,7 +136,7 @@ async function paginateOData(path: string, creds: ResolvedCredentials, maxPages:
   let url: string | null = `${GRAPH_API}${path}`;
   let pages = 0;
   while (url && pages < maxPages) {
-    const res: Response = await fetch(url, { headers: authHeaders(creds) });
+    const res: Response = await retryFetch(url, { headers: authHeaders(creds) });
     const data: any = await res.json();
     if (!res.ok) return { success: false, error: `Outlook API ${res.status}: ${data?.error?.message || JSON.stringify(data)}` };
     if (data.value) all.push(...data.value);

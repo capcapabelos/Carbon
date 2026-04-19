@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 export const jiraExecutor: ServiceExecutor = {
   name: 'Jira Software',
@@ -66,7 +67,7 @@ export const jiraExecutor: ServiceExecutor = {
 
   async testConnection(credentials: ResolvedCredentials) {
     try {
-      const res = await fetch(`${getBaseUrl(credentials)}/rest/api/2/myself`, {
+      const res = await retryFetch(`${getBaseUrl(credentials)}/rest/api/2/myself`, {
         headers: authHeaders(credentials),
       });
       if (!res.ok) return { success: false, error: `Jira API returned ${res.status}` };
@@ -120,7 +121,7 @@ async function apiCall(
     const base = getBaseUrl(creds);
     if (!base) return { success: false, error: 'Jira domain/baseUrl is required in credentials' };
 
-    const res = await fetch(`${base}${path}`, {
+    const res = await retryFetch(`${base}${path}`, {
       method,
       headers: authHeaders(creds),
       ...(body && { body: JSON.stringify(body) }),

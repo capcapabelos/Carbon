@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -62,7 +63,7 @@ export const googleSheetsExecutor: ServiceExecutor = {
 
   async testConnection(credentials: ResolvedCredentials) {
     try {
-      const res = await fetch(`${DRIVE_API}/files?q=mimeType='application/vnd.google-apps.spreadsheet'&pageSize=1`, {
+      const res = await retryFetch(`${DRIVE_API}/files?q=mimeType='application/vnd.google-apps.spreadsheet'&pageSize=1`, {
         headers: authHeaders(credentials),
       });
       if (!res.ok) return { success: false, error: `Sheets API returned ${res.status}` };
@@ -111,7 +112,7 @@ async function sheetsApiCall(
 ): Promise<ExecuteResponse> {
   try {
     const url = path.startsWith('http') ? path : `${SHEETS_API}${path}`;
-    const res = await fetch(url, {
+    const res = await retryFetch(url, {
       method,
       headers: authHeaders(creds),
       ...(body && { body: JSON.stringify(body) }),
@@ -164,7 +165,7 @@ async function deleteDocument(params: Record<string, any>, creds: ResolvedCreden
 
   // Delete via Drive API
   try {
-    const res = await fetch(`${DRIVE_API}/files/${spreadsheetId}`, {
+    const res = await retryFetch(`${DRIVE_API}/files/${spreadsheetId}`, {
       method: 'DELETE',
       headers: authHeaders(creds),
     });

@@ -10,6 +10,8 @@
 import React, { useEffect, useCallback, useState } from 'react';
 import styles from '../modelmanager.module.css';
 import type { PropertyDef } from './CreateObjectWizard';
+import { renderDataTypeIcon } from '../objecttype/IconColorPicker';
+import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from '../objecttype/PropertyRoleBadges';
 
 // ============================================================================
 // TYPES
@@ -304,7 +306,6 @@ export default function PropertiesStep({
           {schemaUnavailable && <span></span>}
         </div>
         {value.map((prop, idx) => {
-          const friendlyType = getFriendlyType(prop.rawType);
           return (
             <div key={prop.columnName} className={styles.propsRow}>
               <div className={styles.propsCheck}>
@@ -326,17 +327,17 @@ export default function PropertiesStep({
               </div>
               <div>
                 <span className={styles.propsTypeBadge}>
-                  <span style={{ fontSize: 10, opacity: 0.7 }}>{friendlyType.icon}</span>
+                  <RoleTooltip label={formatTypeLabel(prop.type)}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+                      {renderDataTypeIcon(prop.type, 13)}
+                    </span>
+                  </RoleTooltip>
                   {prop.type}
                 </span>
               </div>
-              <div>
-                {(prop.role === 'primary' || prop.role === 'both') && (
-                  <span className={`${styles.propsRoleBadge} ${styles.propsRolePrimary}`}>PK</span>
-                )}
-                {(prop.role === 'title' || prop.role === 'both') && (
-                  <span className={`${styles.propsRoleBadge} ${styles.propsRoleTitle}`}>TITLE</span>
-                )}
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                {(prop.role === 'primary' || prop.role === 'both') && <PkBadge />}
+                {(prop.role === 'title'   || prop.role === 'both') && <TitleBadge />}
               </div>
               {schemaUnavailable && (
                 <div>

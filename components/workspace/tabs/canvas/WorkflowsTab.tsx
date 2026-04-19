@@ -343,6 +343,35 @@ export default function WorkflowsTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ── Rehydrate editor view on refresh: fetch the workflow pointed to by pendingId ──
+  useEffect(() => {
+    const id = pendingId.current;
+    if (!id || !userId || hasDeepState) return;
+    pendingId.current = null;
+    (async () => {
+      try {
+        const res = await fetch(`/api/canvas-workflows/${id}`, {});
+        const r = await res.json();
+        if (!r.success) throw new Error(r.error || 'Not found');
+        const w = r.data;
+        setActiveWorkflow({
+          id: w.id,
+          name: w.name,
+          description: w.description,
+          isActive: w.isActive,
+          isArchived: w.isArchived,
+          createdAt: w.createdAt,
+          updatedAt: w.updatedAt,
+          nodeCount: w.nodes?.length || 0,
+          folderId: w.folderId,
+        });
+        setWorkflowName(w.name);
+      } catch {
+        setView('home');
+      }
+    })();
+  }, [userId, hasDeepState]);
+
   // ════════════════════════════════════════════════════════════════
   // HANDLERS
   // ════════════════════════════════════════════════════════════════

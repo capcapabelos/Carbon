@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const BASE_URL = 'https://api.stripe.com/v1';
 
@@ -117,7 +118,7 @@ async function stripeFetch(
   creds: ResolvedCredentials,
 ): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${BASE_URL}${path}`, {
+    const res = await retryFetch(`${BASE_URL}${path}`, {
       method,
       headers: authHeaders(creds),
     });
@@ -140,7 +141,7 @@ async function stripePost(
   creds: ResolvedCredentials,
 ): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${BASE_URL}${path}`, {
+    const res = await retryFetch(`${BASE_URL}${path}`, {
       method: 'POST',
       headers: authHeaders(creds),
       body: encodeForm(body),

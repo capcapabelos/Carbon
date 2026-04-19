@@ -10,7 +10,7 @@ const postgresIcon = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53
  * Postgres Trigger Node - Listens to Postgres messages
  */
 export const postgresTriggerNode: INodeTypeDescription = {
-  displayName: 'Postgres Trigger',
+  displayName: 'PostgreSQL Trigger',
   name: 'n8n-nodes-base.postgresTrigger',
   icon: postgresIcon,
   iconColor: '#336791',
@@ -18,16 +18,16 @@ export const postgresTriggerNode: INodeTypeDescription = {
   version: [1],
   defaultVersion: 1,
   subtitle: '={{$parameter["triggerMode"] === "createTrigger" ? $parameter["tableName"] : $parameter["channelName"]}}',
-  description: 'Listens to Postgres messages',
+  description: 'Listens to PostgreSQL messages',
   eventTriggerDescription: '',
   defaults: {
-    name: 'Postgres Trigger',
+    name: 'PostgreSQL Trigger',
   },
 
   credentials: [
     {
       name: 'postgres',
-      displayName: 'Postgres',
+      displayName: 'PostgreSQL',
       required: true,
     },
   ],

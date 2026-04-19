@@ -1,49 +1,9 @@
 // ═══════════════════════════════════════════════════════════════════
 // templates/awss3.ts — Connector template for AWS S3
 //
-// 12 actions across three resources — Bucket, File, Folder — that
-// mirror what the S3 node exposes today.  No fields are pre-seeded
-// — the user decides which attributes travel in each direction via
-// the "Add custom column" buttons.
-//
-// ── Nature of this service ──
-// S3 is an *object store*, not a relational database.  Ontology
-// fit is strongest when S3 content is modelled as INVENTORY:
-// buckets and file metadata (Key, Size, LastModified, ETag) feed
-// OT rows via the read actions, and mutations stay write-heavy
-// with minimal data coming back.  Streaming binary payloads
-// through OT rows is awkward — the executor's `file:download`
-// deliberately returns metadata only, leaving body transfers for
-// a dedicated compute path.
-//
-// ── Identity — composite File PK ──
-// Buckets are identified by `Name` (globally unique, single PK).
-// Files, however, are identified by the composite **(Bucket, Key)**
-// — same gap we flagged for DynamoDB.  Until the OT schema models
-// composite keys natively, users have two options:
-//
-//   • Synthetic PK column in the OT (e.g. `s3_path = bucket/key`)
-//     and map THAT as the primary_key_column.
-//   • Use `Key` alone as PK and carry `Bucket` as a regular column
-//     — acceptable when the downstream workflow only touches one
-//     bucket.
-//
-// Folders are virtual S3 prefixes (keys ending in `/`); they are
-// rarely useful as OTs in their own right, but the actions are
-// exposed because some workflows need to create/inspect them.
-//
-// ── Pagination caveat ──
-// `file:getAll` and `folder:getAll` both wrap `ListObjectsV2`
-// which pages via `ContinuationToken` — the executor does not yet
-// iterate the token, so results are capped at one page.  This is
-// addressed separately in the executor layer.  `bucket:getAll`
-// uses `ListBuckets`, which has no pagination and always returns
-// everything.
-//
-// ── S3-compatible endpoints ──
-// The executor accepts `endpoint` + `forcePathStyle` credentials
-// so this template also works against MinIO, DigitalOcean Spaces,
-// Cloudflare R2, and other S3-protocol stores.
+// 12 actions across three resources — Bucket, File, Folder.  No
+// fields are pre-seeded — the user decides which attributes travel
+// in each direction via the "Add custom column" buttons.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { ConnectorTemplate } from './types';

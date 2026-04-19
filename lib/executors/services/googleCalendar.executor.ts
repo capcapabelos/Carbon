@@ -4,6 +4,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const GCAL_API = 'https://www.googleapis.com/calendar/v3';
 
@@ -37,7 +38,7 @@ export const googleCalendarExecutor: ServiceExecutor = {
 
   async testConnection(credentials: ResolvedCredentials) {
     try {
-      const res = await fetch(`${GCAL_API}/users/me/calendarList?maxResults=1`, {
+      const res = await retryFetch(`${GCAL_API}/users/me/calendarList?maxResults=1`, {
         headers: authHeaders(credentials),
       });
       if (!res.ok) return { success: false, error: `Calendar API returned ${res.status}` };
@@ -74,7 +75,7 @@ async function apiCall(
   body?: any,
 ): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${GCAL_API}${path}`, {
+    const res = await retryFetch(`${GCAL_API}${path}`, {
       method,
       headers: authHeaders(creds),
       ...(body && { body: JSON.stringify(body) }),

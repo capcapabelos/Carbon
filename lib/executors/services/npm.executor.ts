@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const REGISTRY = 'https://registry.npmjs.org';
 
@@ -35,7 +36,7 @@ export const npmExecutor: ServiceExecutor = {
     // NPM registry is public; if auth token provided, verify it
     if (credentials.token || credentials.apiKey) {
       try {
-        const res = await fetch('https://registry.npmjs.org/-/whoami', {
+        const res = await retryFetch('https://registry.npmjs.org/-/whoami', {
           headers: authHeaders(credentials),
         });
         if (!res.ok) return { success: false, error: `NPM auth failed: ${res.status}` };
@@ -71,7 +72,7 @@ async function registryFetch(
   body?: any,
 ): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${REGISTRY}${path}`, {
+    const res = await retryFetch(`${REGISTRY}${path}`, {
       method,
       headers: { ...authHeaders(creds), 'Content-Type': 'application/json' },
       ...(body && { body: JSON.stringify(body) }),
@@ -169,7 +170,7 @@ async function updateDistTag(params: Record<string, any>, creds: ResolvedCredent
   const encoded = encodePackageName(params.packageName);
 
   try {
-    const res = await fetch(`${REGISTRY}/-/package/${encoded}/dist-tags/${params.distTagName}`, {
+    const res = await retryFetch(`${REGISTRY}/-/package/${encoded}/dist-tags/${params.distTagName}`, {
       method: 'PUT',
       headers: {
         ...authHeaders(creds),

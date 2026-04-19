@@ -11,6 +11,7 @@ import s from '../../linktypes/linktypes.module.css';
 import { renderIconByName } from '../../objecttype/IconColorPicker';
 import type { ActionTypeRecord } from '../types';
 import ExecutionHistoryPanel from './ExecutionHistoryPanel';
+import MappingPanel from './MappingPanel';
 
 interface Props {
   actionType: ActionTypeRecord;
@@ -389,11 +390,15 @@ export default function ActionTypeDetailView({ actionType: a, onBack }: Props) {
           </div>
         )}
 
+        {tab === 'mapping' && (
+          <MappingPanel actionType={a} />
+        )}
+
         {tab === 'history' && (
           <ExecutionHistoryPanel actionTypeId={a.id} />
         )}
 
-        {tab !== 'overview' && tab !== 'history' && (
+        {tab !== 'overview' && tab !== 'mapping' && tab !== 'history' && (
           <div className={s.listEmpty} style={{ height: '100%' }}>
             <div style={{ opacity: 0.3 }}>{renderIconByName(navItems.find(n => n.id === tab)?.bpIcon || 'time', 36, 'var(--ws-text-quaternary)')}</div>
             <span style={{ fontSize: 14, color: 'var(--ws-text-tertiary)' }}>

@@ -2,25 +2,8 @@
 // templates/awscomprehend.ts — Connector template for AWS Comprehend
 //
 // 3 enrichment actions on the Text resource.  No fields are
-// pre-seeded — the user decides which column feeds the text and
-// which columns capture each piece of the analysis via the
-// "Add custom column" buttons.
-//
-// Important: Comprehend is a *stateless enrichment* service — not
-// CRUD.  There is no primary key on the service side; identity for
-// ontology updates comes from the ObjectType row that sourced the
-// text.  All actions are modelled as `readwrite`: text travels in,
-// structured analysis travels out.
-//
-// Output shapes (for reference when the user adds output columns):
-//
-//   detectDominantLanguage  → { languageCode, score }            (simple)
-//                             [{ LanguageCode, Score }, ...]     (full)
-//   detectSentiment         → { sentiment, scores: {
-//                                 Positive, Negative,
-//                                 Neutral, Mixed } }
-//   detectEntities          → [{ Text, Type, Score,
-//                                BeginOffset, EndOffset }, ...]
+// pre-seeded — the user decides which columns travel in each
+// direction via the "Add custom column" buttons.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { ConnectorTemplate } from './types';

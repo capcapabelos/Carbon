@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 export const n8nExecutor: ServiceExecutor = {
   name: 'n8n',
@@ -47,7 +48,7 @@ export const n8nExecutor: ServiceExecutor = {
 
   async testConnection(credentials: ResolvedCredentials) {
     try {
-      const res = await fetch(`${getBaseUrl(credentials)}/api/v1/workflows?limit=1`, {
+      const res = await retryFetch(`${getBaseUrl(credentials)}/api/v1/workflows?limit=1`, {
         headers: authHeaders(credentials),
       });
       if (!res.ok) return { success: false, error: `n8n API returned ${res.status}` };
@@ -90,7 +91,7 @@ async function apiCall(
     const base = getBaseUrl(creds);
     if (!base) return { success: false, error: 'n8n baseUrl is required in credentials' };
 
-    const res = await fetch(`${base}/api/v1${path}`, {
+    const res = await retryFetch(`${base}/api/v1${path}`, {
       method,
       headers: authHeaders(creds),
       ...(body && { body: JSON.stringify(body) }),

@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import wiz from '../modelmanager.module.css';
 import lk from './CreateLinkTypeWizard.module.css';
 import IconColorPicker, { renderIconByName, renderDataTypeIcon } from './IconColorPicker';
+import { PkBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import FileBrowserModal, { type BrowsedItem } from '../FileBrowserModal';
@@ -1354,9 +1355,11 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
                         <div className={`${lk.resField} ${lk.resR2C3}`}>
                           {selectedTarget && targetPK && (
                             <div className={lk.resPkDisplay}>
-                              <span className={lk.resPkIcon}>{renderDataTypeIcon(targetPK.data_type, 14)}</span>
+                              <RoleTooltip label={formatTypeLabel(targetPK.data_type)}>
+                                <span className={lk.resPkIcon}>{renderDataTypeIcon(targetPK.data_type, 14)}</span>
+                              </RoleTooltip>
                               <span className={lk.resPkName}>{targetPK.display_name}</span>
-                              <span className={lk.resPkKeyIcon} title="Primary key">{renderIconByName('key', 14, 'var(--ws-text-tertiary, #8b949e)')}</span>
+                              <span className={lk.resPkKeyIcon}><PkBadge /></span>
                             </div>
                           )}
                         </div>
@@ -1368,9 +1371,11 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
                         {/* Row 2: Source PK (read-only) */}
                         <div className={`${lk.resField} ${lk.resR2C1}`}>
                           <div className={lk.resPkDisplay}>
-                            <span className={lk.resPkIcon}>{renderDataTypeIcon(sourceProps.find(p => p.role === 'primary' || p.role === 'both')?.data_type || 'Text', 14)}</span>
+                            <RoleTooltip label={formatTypeLabel(sourceProps.find(p => p.role === 'primary' || p.role === 'both')?.data_type || 'Text')}>
+                              <span className={lk.resPkIcon}>{renderDataTypeIcon(sourceProps.find(p => p.role === 'primary' || p.role === 'both')?.data_type || 'Text', 14)}</span>
+                            </RoleTooltip>
                             <span className={lk.resPkName}>{sourceProps.find(p => p.role === 'primary' || p.role === 'both')?.display_name || 'Primary Key'}</span>
-                            <span className={lk.resPkKeyIcon} title="Primary key">{renderIconByName('key', 14, 'var(--ws-text-tertiary, #8b949e)')}</span>
+                            <span className={lk.resPkKeyIcon}><PkBadge /></span>
                           </div>
                         </div>
                         <div className={lk.resLinkIcon} />
@@ -1378,9 +1383,11 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
                         <div className={`${lk.resField} ${lk.resR2C3}`}>
                           {selectedTarget && targetPK && (
                             <div className={lk.resPkDisplay}>
-                              <span className={lk.resPkIcon}>{renderDataTypeIcon(targetPK.data_type, 14)}</span>
+                              <RoleTooltip label={formatTypeLabel(targetPK.data_type)}>
+                                <span className={lk.resPkIcon}>{renderDataTypeIcon(targetPK.data_type, 14)}</span>
+                              </RoleTooltip>
                               <span className={lk.resPkName}>{targetPK.display_name}</span>
-                              <span className={lk.resPkKeyIcon} title="Primary key">{renderIconByName('key', 14, 'var(--ws-text-tertiary, #8b949e)')}</span>
+                              <span className={lk.resPkKeyIcon}><PkBadge /></span>
                             </div>
                           )}
                         </div>

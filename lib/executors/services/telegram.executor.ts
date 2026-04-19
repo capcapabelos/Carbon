@@ -4,6 +4,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const TG_API = 'https://api.telegram.org/bot';
 
@@ -86,7 +87,7 @@ function getToken(creds: ResolvedCredentials): string {
 
 async function tgCall(method: string, body: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${TG_API}${getToken(creds)}/${method}`, {
+    const res = await retryFetch(`${TG_API}${getToken(creds)}/${method}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

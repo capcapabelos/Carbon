@@ -10,7 +10,7 @@ const postgresIcon = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53
  * Postgres Node - Get, add and update data in Postgres
  */
 export const postgresNode: INodeTypeDescription = {
-  displayName: 'Postgres',
+  displayName: 'PostgreSQL',
   name: 'n8n-nodes-base.postgres',
   icon: postgresIcon,
   iconColor: '#336791',
@@ -18,15 +18,15 @@ export const postgresNode: INodeTypeDescription = {
   version: [1, 2, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6],
   defaultVersion: 2.6,
   subtitle: '={{$parameter["operation"]}}',
-  description: 'Get, add and update data in Postgres',
+  description: 'Get, add and update data in PostgreSQL',
   defaults: {
-    name: 'Postgres',
+    name: 'PostgreSQL',
   },
 
   credentials: [
     {
       name: 'postgres',
-      displayName: 'Postgres',
+      displayName: 'PostgreSQL',
       required: true,
     },
   ],

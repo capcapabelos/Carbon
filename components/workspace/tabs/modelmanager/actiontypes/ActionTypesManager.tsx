@@ -137,14 +137,18 @@ export default function ActionTypesManager({ userId, onCountChange, onSelectActi
 
   useEffect(() => { load(); }, [load]);
 
-  // Deep-link: when an initial id arrives (e.g. from Project/Files click)
-  // auto-select it once the list is loaded. Consume-once to avoid loops.
-  const deepConsumed = useRef(false);
+  // Deep-link: when an initial id arrives (from Project / Files / intra-tab
+  // clicks) auto-select it once the list is loaded. Track the last id we
+  // consumed (rather than a boolean) so a subsequent deep-link to a
+  // DIFFERENT action type within the same mount is re-consumed instead of
+  // being silently ignored. Same id in a row stays a no-op → no loops.
+  const lastConsumedDeepId = useRef<string | null>(null);
   useEffect(() => {
-    if (deepConsumed.current || !initialActionTypeId || actionTypes.length === 0) return;
+    if (!initialActionTypeId || actionTypes.length === 0) return;
+    if (lastConsumedDeepId.current === initialActionTypeId) return;
     const at = actionTypes.find(a => a.id === initialActionTypeId);
     if (at) {
-      deepConsumed.current = true;
+      lastConsumedDeepId.current = initialActionTypeId;
       if (onSelectActionType) onSelectActionType(at);
       else setSelectedId(at.id);
     }

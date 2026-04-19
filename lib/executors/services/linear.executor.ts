@@ -4,6 +4,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const LINEAR_API = 'https://api.linear.app/graphql';
 
@@ -59,7 +60,7 @@ async function graphql(
   variables?: Record<string, any>,
 ): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(LINEAR_API, {
+    const res = await retryFetch(LINEAR_API, {
       method: 'POST',
       headers: {
         'Authorization': getToken(creds),

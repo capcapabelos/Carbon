@@ -3,30 +3,7 @@
 //
 // 4 actions on the Item resource.  No fields are pre-seeded — the
 // user decides which attributes travel in each direction via the
-// "Add custom column" buttons.  Table name and key schema live in
-// the connection step, not the mapping.
-//
-// ── Identity note — composite keys ──
-// DynamoDB uses a partition key (HASH) plus an OPTIONAL sort key
-// (RANGE) to identify items.  The ObjectType schema currently
-// models a single `primary_key_column`, so tables with a sort key
-// need one of these workarounds until composite-key support lands:
-//
-//   • Simple (PK-only) tables             → map naturally
-//   • PK + SK tables                       → either
-//       (a) add a composite column to the OT that concatenates
-//           partition and sort key (e.g. "customerId#orderId"),
-//           map THAT as the PK; or
-//       (b) accept that `primary_key_column` anchors on the
-//           partition key and the sort key travels as a regular
-//           output column — good enough when PK is unique by
-//           itself in your domain.
-//
-// ── Update semantics ──
-// The executor's `item:upsert` uses PutItem, which REPLACES the
-// whole item.  There is no partial-update surface exposed today.
-// This is written explicitly in the action description so the user
-// doesn't assume field-level update semantics.
+// "Add custom column" buttons.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { ConnectorTemplate } from './types';

@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 export const woocommerceExecutor: ServiceExecutor = {
   name: 'WooCommerce',
@@ -75,7 +76,7 @@ function authHeaders(creds: ResolvedCredentials): Record<string, string> {
 
 async function wcFetch(method: string, path: string, creds: ResolvedCredentials, body?: any): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${getBaseUrl(creds)}${path}`, {
+    const res = await retryFetch(`${getBaseUrl(creds)}${path}`, {
       method,
       headers: authHeaders(creds),
       ...(body && { body: JSON.stringify(body) }),

@@ -527,14 +527,12 @@ export default function ObjectTypeMapView({
 
   if (entities.length === 0) {
     return (
-      <div className={styles.mapFullContainer} style={{ background: 'var(--ws-bg, #f6f8fa)' }}>
-        <div className={styles.emptyState}>
-          <svg className={styles.emptyStateIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-            <circle cx="12" cy="10" r="3" /><path d="M12 2a8 8 0 018 8c0 5.4-8 12-8 12S4 15.4 4 10a8 8 0 018-8z" />
-          </svg>
-          <div className={styles.emptyStateTitle}>No locatable objects</div>
-          <div className={styles.emptyStateText}>Objects in {objectTypeName} don&apos;t have geographic coordinates yet.</div>
+      <div className={styles.emptyState}>
+        <div className={styles.emptyStateIconOutlined}>
+          {renderIconByName('geolocation', 72, '#8b8b96')}
         </div>
+        <div className={styles.emptyStateTitle}>No locatable objects</div>
+        <div className={styles.emptyStateText}>Objects in {objectTypeName} don&apos;t have geographic coordinates yet.</div>
       </div>
     );
   }

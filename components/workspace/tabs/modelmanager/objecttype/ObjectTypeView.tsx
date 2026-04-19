@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import styles from './objecttype.module.css';
 import ObjectTypeOverview from './ObjectTypeOverview';
 import ObjectTypeProperties from './ObjectTypeProperties';
+import ObjectTypeActionTypes from './ObjectTypeActionTypes';
 import ObjectTypeDatasources from './ObjectTypeDatasources';
 import LinkTypesPanel from './LinkTypesPanel';
 import ObjectsList from './ObjectsList';
@@ -124,6 +125,14 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [propSidebarOpen, setPropSidebarOpen] = useState(false);
+  const [focusedPropertyId, setFocusedPropertyId] = useState<string | null>(null);
+
+  /** Overview → Properties tab handoff, with a focus id so the target
+      panel can scroll-to/highlight the clicked row. */
+  const handleSelectProperty = useCallback((propertyId: string) => {
+    setFocusedPropertyId(propertyId);
+    setActiveTab('properties');
+  }, []);
   const [schemaTooltip, setSchemaTooltip] = useState<{ top: number; left: number } | null>(null);
   const [selectedObject, setSelectedObject] = useState<{ id: string; name: string } | null>(
     initialObjectId && initialObjectName ? { id: initialObjectId, name: initialObjectName } : null
@@ -303,7 +312,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   // ── Sidebar nav items ──
   const navItems: { id: TabId; label: string; count?: number; icon: React.ReactNode }[] = [
     { id: 'overview', label: 'Overview', icon: renderIconByName('desktop', 16, 'currentColor') },
-    { id: 'properties', label: 'Properties', count: properties.length, icon: renderIconByName('tags', 16, 'currentColor') },
+    { id: 'properties', label: 'Properties', count: properties.length, icon: renderIconByName('properties', 16, 'currentColor') },
     { id: 'datasources', label: 'Datasources', icon: renderIconByName('database', 16, 'currentColor') },
     { id: 'objects', label: 'Objects', count: objectCount, icon: renderIconByName('cube', 16, 'currentColor') },
     ...(hasGeoProperties ? [{ id: 'map' as TabId, label: 'Map', icon: renderIconByName('map-marker', 16, 'currentColor') }] : []),
@@ -446,7 +455,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                 />
 
                 {objectCount > 0 && hasGeoProperties && (
-                  <div style={{ marginTop: 20, height: 500, position: 'relative' }}>
+                  <div style={{ marginTop: 20, position: 'relative' }}>
                     <ObjectTypeMapView
                       objectTypeId={objectTypeId}
                       objectTypeName={objectType.name}
@@ -460,14 +469,17 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
 
                 <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
                   <LinkTypesPanel objectType={objectType} linkTypes={linkTypes} userId={userId} onCreated={loadData} onNavigateToObjectType={onNavigateToObjectType} onNavigateToLinkType={onNavigateToLinkType} />
-                  <ObjectTypeProperties properties={properties} objectType={objectType} userId={userId} onPropertiesChanged={loadData} onSidebarToggle={setPropSidebarOpen} />
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, alignItems: 'stretch' }}>
+                    <ObjectTypeProperties properties={properties} objectType={objectType} userId={userId} onPropertiesChanged={loadData} onSidebarToggle={setPropSidebarOpen} compact onSelectProperty={handleSelectProperty} />
+                    <ObjectTypeActionTypes objectTypeId={objectType.id} objectTypeName={objectType.name} />
+                  </div>
                   <ObjectTypeDatasources objectType={objectType} properties={properties} userId={userId} onDatasetLinked={refreshObjectCount} />
                 </div>
               </>
             )}
 
             {activeTab === 'properties' && (
-              <ObjectTypeProperties properties={properties} objectType={objectType} userId={userId} onPropertiesChanged={loadData} onSidebarToggle={setPropSidebarOpen} />
+              <ObjectTypeProperties properties={properties} objectType={objectType} userId={userId} onPropertiesChanged={loadData} onSidebarToggle={setPropSidebarOpen} focusedPropertyId={focusedPropertyId} />
             )}
 
             {activeTab === 'datasources' && (

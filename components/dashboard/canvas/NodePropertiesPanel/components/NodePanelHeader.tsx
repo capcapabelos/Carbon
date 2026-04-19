@@ -11,6 +11,7 @@ import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 import styles from './NodePanelHeader.module.css';
 import { renderInSuiteIcon } from '@/lib/nodes/insuite/icons';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { getServiceIconUrl } from '@/lib/nodes/service-utils';
 
 // ============================================================================
 // TYPES
@@ -77,8 +78,8 @@ function renderNodeIcon(icon: any, nodeName: string, parameters?: Record<string,
     // URL o path
     if (icon.startsWith('/') || icon.startsWith('http') || icon.startsWith('data:')) {
       return (
-        <img 
-          src={icon} 
+        <img
+          src={icon}
           alt={nodeName}
           className={styles.iconImage}
           onError={(e) => {
@@ -87,7 +88,26 @@ function renderNodeIcon(icon: any, nodeName: string, parameters?: Record<string,
         />
       );
     }
-    
+
+    // n8n file reference ('file:xxx.svg') — resolve via centralized SERVICE_ICON_MAP
+    // so the panel stays consistent with NodePalette and N8nNodeRenderer.
+    if (icon.startsWith('file:')) {
+      const resolved = getServiceIconUrl(nodeName);
+      if (resolved) {
+        return (
+          <img
+            src={resolved}
+            alt={nodeName}
+            className={styles.iconImage}
+            onError={(e) => {
+              (e.target as HTMLImageElement).style.display = 'none';
+            }}
+          />
+        );
+      }
+      return <span className={styles.iconFallback}>{nodeName.charAt(0).toUpperCase()}</span>;
+    }
+
     // Font Awesome reference
     if (icon.startsWith('fa:')) {
       return <span className={styles.iconFallback}>{nodeName.charAt(0).toUpperCase()}</span>;

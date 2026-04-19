@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const GRAPH_API = 'https://graph.microsoft.com/v1.0/me/drive';
 
@@ -53,7 +54,7 @@ export const microsoftOneDriveExecutor: ServiceExecutor = {
 
   async testConnection(credentials: ResolvedCredentials) {
     try {
-      const res = await fetch(`${GRAPH_API}/root`, { headers: authHeaders(credentials) });
+      const res = await retryFetch(`${GRAPH_API}/root`, { headers: authHeaders(credentials) });
       if (!res.ok) return { success: false, error: `OneDrive API returned ${res.status}` };
       return { success: true };
     } catch (error: any) {
@@ -92,7 +93,7 @@ async function apiCall(
 ): Promise<ExecuteResponse> {
   try {
     const hdrs: Record<string, string> = { ...authHeaders(creds), ...extraHeaders };
-    const res = await fetch(`${GRAPH_API}${path}`, {
+    const res = await retryFetch(`${GRAPH_API}${path}`, {
       method,
       headers: hdrs,
       ...(body !== undefined && { body: typeof body === 'string' ? body : JSON.stringify(body) }),

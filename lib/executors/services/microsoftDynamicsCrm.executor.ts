@@ -4,6 +4,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 export const microsoftDynamicsCrmExecutor: ServiceExecutor = {
   name: 'Microsoft Dynamics CRM',
@@ -34,7 +35,7 @@ export const microsoftDynamicsCrmExecutor: ServiceExecutor = {
   async testConnection(credentials: ResolvedCredentials) {
     try {
       const baseUrl = getBaseUrl(credentials);
-      const res = await fetch(`${baseUrl}/accounts?$top=1`, {
+      const res = await retryFetch(`${baseUrl}/accounts?$top=1`, {
         headers: authHeaders(credentials),
       });
       if (!res.ok) return { success: false, error: `Dynamics API returned ${res.status}` };
@@ -92,7 +93,7 @@ async function apiCall(
         )
       : undefined;
 
-    const res = await fetch(`${baseUrl}${path}`, {
+    const res = await retryFetch(`${baseUrl}${path}`, {
       method,
       headers: authHeaders(creds),
       ...(cleanBody && Object.keys(cleanBody).length > 0 && { body: JSON.stringify(cleanBody) }),
@@ -230,7 +231,7 @@ async function paginateAll(
 
   try {
     while (url && pages < maxPages) {
-      const res: Response = await fetch(url, { headers: authHeaders(creds) });
+      const res: Response = await retryFetch(url, { headers: authHeaders(creds) });
       const data: any = await res.json();
 
       if (!res.ok) {

@@ -60,21 +60,26 @@ export const SERVICE_ICON_MAP: Record<string, string> = {
   'microsofttodo': '/logos/todo.svg',
   'sharepoint': '/logos/microsoftsharepoint.svg',
   'microsoftsharepoint': '/logos/microsoftsharepoint.svg',
-  'microsoftsql': '/logos/sql-server.svg',
-  'mssql': '/logos/sql-server.svg',
+  'microsoftsql': '/logos/mssql.svg',
+  'mssql': '/logos/mssql.svg',
   'microsoftentra': '/logos/microsoftentra.svg',
   'entra': '/logos/microsoftentra.svg',
   'microsoftdynamics': '/logos/microsoftdynamicsCrm.svg',
   'dynamics': '/logos/microsoftdynamicsCrm.svg',
   'graphsecurity': '/logos/microsoftgraph.svg',
   'microsoftgraph': '/logos/microsoftgraph.svg',
-  'azure': '/logos/cosmos.png',
+  'azure': '/logos/azure.svg',
+  'azurestorage': '/logos/azureStorage.svg',
+  'azurecosmos': '/logos/cosmos.png',
+  'azurecosmosdb': '/logos/cosmos.png',
+  'cosmos': '/logos/cosmos.png',
+  'cosmosdb': '/logos/cosmos.png',
   
   // Databases
   'supabase': '/logos/supabase.svg',
   'postgres': '/logos/postgres.svg',
   'postgresql': '/logos/postgres.svg',
-  'mongodb': '/logos/mongodb.png',
+  'mongodb': '/logos/mongodb.svg',
   'redis': '/logos/redis.svg',
   'oracle': '/logos/oracle.svg',
   'snowflake': '/logos/snowflake.svg',
@@ -110,6 +115,9 @@ export const SERVICE_ICON_MAP: Record<string, string> = {
   'sqs': '/logos/sqs.svg',
   'httprequest': '/logos/httprequest.dark.svg',
   'http': '/logos/httprequest.dark.svg',
+
+  // Security / Threat Intel
+  'cortex': '/logos/cortex.svg',
 
   
   // E-Commerce
@@ -155,7 +163,7 @@ export const SERVICE_ICON_MAP: Record<string, string> = {
   'chatgpt': '/logos/openai.png',
   'anthropic': '/logos/anthropic.png',
   'claude': '/logos/anthropic.png',
-  
+
   // CRM & Sales
   'hubspot': '/logos/hubspot.svg',
   'salesforce': '/logos/salesforce.svg',

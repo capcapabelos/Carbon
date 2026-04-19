@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const GRAPH_API = 'https://graph.facebook.com/v18.0';
 
@@ -62,7 +63,7 @@ function headers(creds: ResolvedCredentials): Record<string, string> {
 
 async function waFetch(method: string, path: string, creds: ResolvedCredentials, body?: any): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${GRAPH_API}${path}`, {
+    const res = await retryFetch(`${GRAPH_API}${path}`, {
       method,
       headers: headers(creds),
       ...(body && { body: JSON.stringify(body) }),

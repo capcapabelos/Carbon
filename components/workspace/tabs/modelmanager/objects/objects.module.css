@@ -484,6 +484,26 @@
   opacity: 0.5;
 }
 
+.emptyStateIconOutlined {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 16px;
+  overflow: visible;
+  opacity: 1;
+}
+.emptyStateIconOutlined svg { overflow: visible; }
+.emptyStateIconOutlined svg path,
+.emptyStateIconOutlined svg rect,
+.emptyStateIconOutlined svg circle,
+.emptyStateIconOutlined svg polygon,
+.emptyStateIconOutlined svg polyline,
+.emptyStateIconOutlined svg line {
+  fill: var(--ws-bg, #f8f9fa) !important;
+  stroke: #8b8b96;
+  stroke-width: 0.8;
+}
+
 .emptyStateText {
   font-size: 13px;
   color: var(--ws-text-tertiary, #8b949e);

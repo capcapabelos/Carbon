@@ -4,6 +4,13 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
+
+// Safety net on the pagination loop — ~100k items at GitLab's
+// 100-per-page cap before we bail out.  Real projects never come
+// close; the cap only guards against runaway loops (e.g. a bug that
+// never returns a short page).
+const GL_MAX_PAGINATE_ITEMS = 100_000;
 
 export const gitlabExecutor: ServiceExecutor = {
   name: 'GitLab',
@@ -95,7 +102,7 @@ function encPath(p: string): string {
 
 async function glFetch(method: string, path: string, creds: ResolvedCredentials, body?: any): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${getBaseUrl(creds)}${path}`, {
+    const res = await retryFetch(`${getBaseUrl(creds)}${path}`, {
       method,
       headers: glHeaders(creds),
       ...(body && { body: JSON.stringify(body) }),
@@ -115,7 +122,13 @@ async function glFetch(method: string, path: string, creds: ResolvedCredentials,
 }
 
 async function glPaginate(path: string, params: Record<string, any>, creds: ResolvedCredentials, extra?: Record<string, any>): Promise<ExecuteResponse> {
-  const limit = params.returnAll ? 1000 : (params.limit || 20);
+  // When returnAll is true we iterate until GitLab returns a short
+  // page (the canonical end-of-data signal), bounded only by the
+  // global safety cap — the previous 1000-item clamp silently
+  // truncated large projects (e.g. >1000 issues, MRs or releases).
+  const returnAll = Boolean(params.returnAll);
+  const requestedLimit = returnAll ? GL_MAX_PAGINATE_ITEMS : (params.limit || 20);
+
   const allItems: any[] = [];
   let page = 1;
 
@@ -124,19 +137,29 @@ async function glPaginate(path: string, params: Record<string, any>, creds: Reso
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
     .join('&');
 
-  while (allItems.length < limit) {
-    const perPage = Math.min(100, limit - allItems.length);
+  while (allItems.length < requestedLimit) {
+    const perPage = Math.min(100, requestedLimit - allItems.length);
     const sep = qs ? `&${qs}` : '';
     const result = await glFetch('GET', `${path}?per_page=${perPage}&page=${page}${sep}`, creds);
     if (!result.success) return result;
 
     const items = Array.isArray(result.data) ? result.data : [];
     allItems.push(...items);
-    if (items.length < perPage || !params.returnAll) break;
+    // End-of-data: a short page (fewer than requested).  Also stop
+    // when the user explicitly asked for a finite page (no returnAll).
+    if (items.length < perPage || !returnAll) break;
     page++;
   }
 
-  return { success: true, data: allItems, meta: { total: allItems.length } };
+  const data = returnAll ? allItems : allItems.slice(0, requestedLimit);
+  return {
+    success: true,
+    data,
+    meta: {
+      total: data.length,
+      truncated: !returnAll && allItems.length >= requestedLimit,
+    },
+  };
 }
 
 // ============================================================================

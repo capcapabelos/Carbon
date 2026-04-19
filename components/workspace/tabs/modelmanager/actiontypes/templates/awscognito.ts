@@ -1,14 +1,9 @@
 // ═══════════════════════════════════════════════════════════════════
 // templates/awscognito.ts — Connector template for AWS Cognito
 //
-// 12 actions across 3 resources (User, Group, UserPool).  No fields
-// are pre-seeded — the user decides which attributes travel in each
-// direction via the "Add custom column" buttons.  User pool ID and
-// connection config live in the connection step, not the mapping.
-//
-// Identity note: Cognito uses `username` as the canonical PK for users
-// and `groupName` for groups.  The UI will enforce a PK identity
-// anchor on read actions just like other services.
+// 12 actions across three resources — User, Group and UserPool.
+// No fields are pre-seeded — the user decides which attributes
+// travel in each direction via the "Add custom column" buttons.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { ConnectorTemplate } from './types';

@@ -4,6 +4,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const AIRTABLE_API = 'https://api.airtable.com/v0';
 
@@ -154,7 +155,7 @@ async function atRequest(
     const baseUrl = baseUrlOverride || AIRTABLE_API;
     const url = `${baseUrl}${path}`;
 
-    const res = await fetch(url, {
+    const res = await retryFetch(url, {
       method,
       headers: {
         'Authorization': `Bearer ${getToken(creds)}`,

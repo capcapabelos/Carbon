@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 export const cortexExecutor: ServiceExecutor = {
   name: 'Cortex',
@@ -64,7 +65,7 @@ async function cortexFetch(
 ): Promise<ExecuteResponse> {
   try {
     const url = `${getBaseUrl(creds)}${path}`;
-    const res = await fetch(url, {
+    const res = await retryFetch(url, {
       method,
       headers: authHeaders(creds),
       ...(body && { body: JSON.stringify(body) }),

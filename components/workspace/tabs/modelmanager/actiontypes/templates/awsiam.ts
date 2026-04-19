@@ -4,33 +4,6 @@
 // 12 actions across two resources: User and Group.  No fields are
 // pre-seeded — the user decides which attributes travel in each
 // direction via the "Add custom column" buttons.
-//
-// ── Nature of this service ──
-// IAM is a *security governance* surface, not a data store.  The
-// ObjectTypes that mirror IAM represent a security inventory:
-// who exists, what groups they belong to, what paths segment them.
-// Think "GRC audit sync", not "business domain CRUD".
-//
-// ── Identity ──
-// Natural PKs are human-readable and unique within an account:
-//   User  → UserName
-//   Group → GroupName
-// No composite keys.  User-group membership is a many-to-many
-// relationship expressed via `user:addToGroup` / `removeFromGroup`;
-// the current OT schema does not model it as a linkable entity so
-// membership is captured by firing those actions imperatively.
-//
-// ── Direction rationale for update/add/remove ──
-// Unlike Airtable/Supabase, IAM's `update`, `addToGroup` and
-// `removeFromGroup` all return a bare `{updated|added|removed,…}`
-// acknowledgement — there is no meaningful object to read back, so
-// these are flagged `write` (Input section only).  `create` still
-// returns a full User/Group and stays `readwrite`.
-//
-// ── Pagination caveat ──
-// `user:getMany` / `group:getMany` do not yet follow IAM's
-// `Marker`/`IsTruncated` tokens — this is addressed separately in
-// the executor layer.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { ConnectorTemplate } from './types';

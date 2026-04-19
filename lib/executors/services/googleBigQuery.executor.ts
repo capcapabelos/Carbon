@@ -4,6 +4,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const BQ_API = 'https://bigquery.googleapis.com/bigquery/v2';
 
@@ -29,7 +30,7 @@ export const googleBigQueryExecutor: ServiceExecutor = {
 
   async testConnection(credentials: ResolvedCredentials) {
     try {
-      const res = await fetch(`${BQ_API}/projects?maxResults=1`, {
+      const res = await retryFetch(`${BQ_API}/projects?maxResults=1`, {
         headers: authHeaders(credentials),
       });
       if (!res.ok) return { success: false, error: `BigQuery API returned ${res.status}` };
@@ -62,7 +63,7 @@ async function apiCall(
   body?: any,
 ): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(url, {
+    const res = await retryFetch(url, {
       method,
       headers: authHeaders(creds),
       ...(body && { body: JSON.stringify(body) }),

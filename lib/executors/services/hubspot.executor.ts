@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const HS_API = 'https://api.hubapi.com';
 
@@ -64,7 +65,7 @@ export const hubspotExecutor: ServiceExecutor = {
 
   async testConnection(credentials: ResolvedCredentials) {
     try {
-      const res = await fetch(`${HS_API}/crm/v3/objects/contacts?limit=1`, {
+      const res = await retryFetch(`${HS_API}/crm/v3/objects/contacts?limit=1`, {
         headers: authHeaders(credentials),
       });
       if (!res.ok) return { success: false, error: `HubSpot API returned ${res.status}` };
@@ -112,7 +113,7 @@ async function apiCall(
   try {
     const url = appendApiKey(`${HS_API}${path}`, creds);
 
-    const res = await fetch(url, {
+    const res = await retryFetch(url, {
       method,
       headers: authHeaders(creds),
       ...(body && { body: JSON.stringify(body) }),

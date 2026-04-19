@@ -4,8 +4,14 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const GH_API = 'https://api.github.com';
+// Safety net on the pagination loop — ~100k items at the current
+// 100-per-page GitHub cap before we bail out.  Real org / repo
+// workflows never come close to this; the cap only guards against
+// runaway loops (e.g. a server bug that never returns a short page).
+const GH_MAX_PAGINATE_ITEMS = 100_000;
 
 export const githubExecutor: ServiceExecutor = {
   name: 'GitHub',
@@ -92,7 +98,7 @@ function encPath(p: string): string {
 
 async function ghFetch(method: string, path: string, creds: ResolvedCredentials, body?: any): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${GH_API}${path}`, {
+    const res = await retryFetch(`${GH_API}${path}`, {
       method,
       headers: headers(creds),
       ...(body && { body: JSON.stringify(body) }),
@@ -109,7 +115,13 @@ async function ghFetch(method: string, path: string, creds: ResolvedCredentials,
 }
 
 async function ghPaginate(path: string, params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
-  const limit = params.returnAll ? 1000 : (params.limit || 50);
+  // When returnAll is true we iterate until GitHub returns a short
+  // page (the canonical end-of-data signal), bounded only by the
+  // global safety cap — the previous 1000-item clamp silently
+  // truncated large repos (e.g. >1000 issues, PRs or releases).
+  const returnAll = Boolean(params.returnAll);
+  const requestedLimit = returnAll ? GH_MAX_PAGINATE_ITEMS : (params.limit || 50);
+
   const allItems: any[] = [];
   let page = 1;
   const filters = params.filters || {};
@@ -119,19 +131,29 @@ async function ghPaginate(path: string, params: Record<string, any>, creds: Reso
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
     .join('&');
 
-  while (allItems.length < limit) {
-    const perPage = Math.min(100, limit - allItems.length);
+  while (allItems.length < requestedLimit) {
+    const perPage = Math.min(100, requestedLimit - allItems.length);
     const sep = qs ? `&${qs}` : '';
     const result = await ghFetch('GET', `${path}?per_page=${perPage}&page=${page}${sep}`, creds);
     if (!result.success) return result;
 
     const items = Array.isArray(result.data) ? result.data : [];
     allItems.push(...items);
-    if (items.length < perPage || !params.returnAll) break;
+    // End-of-data: a short page (fewer than requested).  Also stop
+    // when the user explicitly asked for a finite page (no returnAll).
+    if (items.length < perPage || !returnAll) break;
     page++;
   }
 
-  return { success: true, data: allItems, meta: { total: allItems.length } };
+  const data = returnAll ? allItems : allItems.slice(0, requestedLimit);
+  return {
+    success: true,
+    data,
+    meta: {
+      total: data.length,
+      truncated: !returnAll && allItems.length >= requestedLimit,
+    },
+  };
 }
 
 // ============================================================================

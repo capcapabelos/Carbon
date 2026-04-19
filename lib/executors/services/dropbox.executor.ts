@@ -4,6 +4,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const API = 'https://api.dropboxapi.com/2';
 const CONTENT_API = 'https://content.dropboxapi.com/2';
@@ -48,7 +49,7 @@ export const dropboxExecutor: ServiceExecutor = {
 
   async testConnection(credentials: ResolvedCredentials) {
     try {
-      const res = await fetch(`${API}/users/get_current_account`, {
+      const res = await retryFetch(`${API}/users/get_current_account`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${getToken(credentials)}` },
       });
@@ -90,7 +91,7 @@ async function rpcCall(
   body: any,
 ): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${API}${endpoint}`, {
+    const res = await retryFetch(`${API}${endpoint}`, {
       method: 'POST',
       headers: rpcHeaders(creds),
       body: JSON.stringify(body),
@@ -135,7 +136,7 @@ async function downloadFile(params: Record<string, any>, creds: ResolvedCredenti
   if (!path) return { success: false, error: 'path is required' };
 
   try {
-    const res = await fetch(`${CONTENT_API}/files/download`, {
+    const res = await retryFetch(`${CONTENT_API}/files/download`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${getToken(creds)}`,
@@ -200,7 +201,7 @@ async function uploadFile(params: Record<string, any>, creds: ResolvedCredential
       content = params.fileContent || '';
     }
 
-    const res = await fetch(`${CONTENT_API}/files/upload`, {
+    const res = await retryFetch(`${CONTENT_API}/files/upload`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${getToken(creds)}`,

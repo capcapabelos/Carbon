@@ -8,6 +8,7 @@
 export type ActionKind =
   | 'object'
   | 'link'
+  | 'connector'
   | 'function'
   | 'webhook'
   | 'interface'

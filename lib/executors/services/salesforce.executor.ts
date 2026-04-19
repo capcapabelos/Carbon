@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 export const salesforceExecutor: ServiceExecutor = {
   name: 'Salesforce',
@@ -105,7 +106,7 @@ async function sfFetch(method: string, path: string, creds: ResolvedCredentials,
     const base = getInstanceUrl(creds);
     if (!base) return { success: false, error: 'Salesforce instanceUrl is required' };
 
-    const res = await fetch(`${base}${path}`, {
+    const res = await retryFetch(`${base}${path}`, {
       method,
       headers: headers(creds),
       ...(body && { body: JSON.stringify(body) }),

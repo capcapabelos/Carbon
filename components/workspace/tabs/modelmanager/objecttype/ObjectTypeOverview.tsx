@@ -281,11 +281,9 @@ export default function ObjectTypeOverview({
   };
 
   return (
-    <div className={styles.overviewGrid}>
-      {/* ── Main column ── */}
-      <div className={styles.overviewMain}>
-        {/* Header */}
-        <div className={styles.ovHeader}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      {/* ── Header (full width, above the 2-column grid) ── */}
+      <div className={styles.ovHeader}>
           <IconColorPicker
             icon={objectType.icon || 'cube'}
             color={objectType.color || '#2d72d2'}
@@ -357,6 +355,10 @@ export default function ObjectTypeOverview({
           </div>
         </div>
 
+        {/* ── 2-column grid (main metadata + sidebar) ── */}
+        <div className={styles.overviewGrid}>
+        {/* ── Main column ── */}
+        <div className={styles.overviewMain}>
         {/* Metadata — inline editable */}
         <div className={styles.ovMeta}>
           <div className={styles.ovMetaRow}>
@@ -394,8 +396,7 @@ export default function ObjectTypeOverview({
             </span>
           </div>
         </div>
-
-      </div>
+        </div>
 
       {/* ── Sidebar ── */}
       <div className={styles.overviewSidebar}>
@@ -419,6 +420,7 @@ export default function ObjectTypeOverview({
             <div className={styles.idRow}><span className={styles.idLabel}>Updated</span><span className={styles.idValue}>{new Date(objectType.updated_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}</span></div>
           </div>
         </div>
+      </div>
       </div>
 
       {/* ── Delete confirmation ── */}

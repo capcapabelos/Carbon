@@ -8,7 +8,7 @@ import type { ICredentialType, INodeProperties } from '@/lib/canvas/types/index'
  */
 export class PostgresCredentials implements ICredentialType {
   name = 'postgres';
-  displayName = 'Postgres';
+  displayName = 'PostgreSQL';
   documentationUrl = 'postgres';
   
   // 🔥 authValue para indexación

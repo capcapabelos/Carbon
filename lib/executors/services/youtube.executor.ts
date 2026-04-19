@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 const YT_API = 'https://www.googleapis.com/youtube/v3';
 
@@ -94,7 +95,7 @@ async function ytFetch(method: string, path: string, creds: ResolvedCredentials,
   try {
     const sep = path.includes('?') ? '&' : '?';
     const url = `${YT_API}${path}`;
-    const res = await fetch(url, {
+    const res = await retryFetch(url, {
       method,
       headers: headers(creds),
       ...(body && { body: JSON.stringify(body) }),

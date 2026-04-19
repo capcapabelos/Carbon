@@ -14,8 +14,8 @@
 'use client';
 
 import React, { useEffect, useState, useMemo } from 'react';
-import { createPortal } from 'react-dom';
 import { renderIconByName, renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from '@/components/workspace/tabs/modelmanager/objecttype/PropertyRoleBadges';
 import styles from './ActionTypePanel.module.css';
 
 // ============================================================================
@@ -47,16 +47,6 @@ interface OtProperty {
   dataType: string;
   isPrimaryKey: boolean;
   isTitle: boolean;
-}
-
-// ============================================================================
-// ICON HELPERS (PK / Title / dataType) — reused from mapping UI
-// ============================================================================
-
-function propIcon(isPk: boolean, isTitle: boolean, dataType: string, size = 14): React.ReactNode {
-  if (isPk) return renderIconByName('key', size, '#d4a017');
-  if (isTitle) return renderIconByName('tag', size, '#2d72d2');
-  return renderDataTypeIcon(dataType, size) || renderIconByName('citation', size, 'var(--ws-text-tertiary, #8b949e)');
 }
 
 // ============================================================================
@@ -97,9 +87,6 @@ export default function ActionTypePanel({ record, darkMode }: Props) {
     for (const p of properties) m.set(p.columnName, p);
     return m;
   }, [properties]);
-
-  // ── Role tooltip (hover on the PK key / Title tag icon) ──
-  const [roleTip, setRoleTip] = useState<{ top: number; left: number; label: string } | null>(null);
 
   // ── Partition mapping rows by direction ──
   const rows: any[] = cfg.mapping?.rows ?? cfg.rows ?? [];
@@ -145,7 +132,7 @@ export default function ActionTypePanel({ record, darkMode }: Props) {
           <>
             <div className={styles.subLabel}>Input mapping</div>
             {inputRows.map((r, i) => (
-              <MappingRow key={r.id ?? `in-${i}`} row={r} propByColumn={propByColumn} setRoleTip={setRoleTip} />
+              <MappingRow key={r.id ?? `in-${i}`} row={r} propByColumn={propByColumn} />
             ))}
           </>
         )}
@@ -154,45 +141,11 @@ export default function ActionTypePanel({ record, darkMode }: Props) {
           <>
             <div className={styles.subLabel}>Output mapping</div>
             {outputRows.map((r, i) => (
-              <MappingRow key={r.id ?? `out-${i}`} row={r} propByColumn={propByColumn} setRoleTip={setRoleTip} />
+              <MappingRow key={r.id ?? `out-${i}`} row={r} propByColumn={propByColumn} />
             ))}
           </>
         )}
       </Section>
-
-      {/* ── Portal: role tooltip (PK key / Title tag) ── */}
-      {roleTip && typeof document !== 'undefined' && createPortal(
-        <div style={{
-          position: 'fixed',
-          top: roleTip.top,
-          left: roleTip.left,
-          transform: 'translateY(-50%)',
-          padding: '5px 10px',
-          borderRadius: 6,
-          background: '#1b1f23',
-          color: '#e6edf3',
-          fontSize: 11.5,
-          fontWeight: 500,
-          lineHeight: 1.4,
-          pointerEvents: 'none',
-          zIndex: 10002,
-          boxShadow: '0 4px 16px rgba(0,0,0,0.3)',
-          whiteSpace: 'nowrap',
-        }}>
-          {roleTip.label}
-          <span style={{
-            position: 'absolute',
-            top: '50%',
-            left: -5,
-            transform: 'translateY(-50%)',
-            width: 0, height: 0,
-            borderTop: '5px solid transparent',
-            borderBottom: '5px solid transparent',
-            borderRight: '5px solid #1b1f23',
-          }} />
-        </div>,
-        document.body,
-      )}
     </div>
   );
 }
@@ -220,10 +173,9 @@ function KvRow({ k, v }: { k: string; v: React.ReactNode }) {
   );
 }
 
-function MappingRow({ row, propByColumn, setRoleTip }: {
+function MappingRow({ row, propByColumn }: {
   row: any;
   propByColumn: Map<string, OtProperty>;
-  setRoleTip: (v: { top: number; left: number; label: string } | null) => void;
 }) {
   const field = row?.field;
   const mapping = row?.mapping;
@@ -233,10 +185,9 @@ function MappingRow({ row, propByColumn, setRoleTip }: {
   const dirColor = field.direction === 'output' ? '#238551' : '#2d72d2';
 
   // ── Resolve the value cell based on mapping strategy ──
-  let valueIcon: React.ReactNode = null;
+  let valueNode: React.ReactNode = null;
   let valueLabel: string;
   let unmapped = false;
-  let roleLabel: string | null = null;
 
   switch (mapping.strategy) {
     case 'unmapped':
@@ -246,19 +197,36 @@ function MappingRow({ row, propByColumn, setRoleTip }: {
     case 'direct': {
       const prop = propByColumn.get(mapping.propertyColumn);
       if (prop) {
-        valueIcon = propIcon(prop.isPrimaryKey, prop.isTitle, prop.dataType, 14);
-        roleLabel = prop.isPrimaryKey ? 'Primary key' : prop.isTitle ? 'Title' : null;
+        if (prop.isPrimaryKey) {
+          valueNode = <span className={styles.mapIcon}><PkBadge /></span>;
+        } else if (prop.isTitle) {
+          valueNode = <span className={styles.mapIcon}><TitleBadge /></span>;
+        } else {
+          // Base-type icon with tooltip naming the type.
+          valueNode = (
+            <RoleTooltip label={formatTypeLabel(prop.dataType)}>
+              <span className={styles.mapIcon}>
+                {renderDataTypeIcon(prop.dataType, 14) || renderIconByName('citation', 14, 'var(--ws-text-tertiary, #8b949e)')}
+              </span>
+            </RoleTooltip>
+          );
+        }
       } else {
         // Property not found in current OT schema — fall back to the field's
         // base-type icon so we still show a meaningful, non-hardcoded symbol.
-        valueIcon = renderDataTypeIcon(field.type || 'text', 14)
-          || renderIconByName('citation', 14, 'var(--ws-text-tertiary, #8b949e)');
+        valueNode = (
+          <RoleTooltip label={formatTypeLabel(field.type || 'text')}>
+            <span className={styles.mapIcon}>
+              {renderDataTypeIcon(field.type || 'text', 14) || renderIconByName('citation', 14, 'var(--ws-text-tertiary, #8b949e)')}
+            </span>
+          </RoleTooltip>
+        );
       }
       valueLabel = mapping.propertyDisplayName || mapping.propertyColumn || '—';
       break;
     }
     case 'static':
-      valueIcon = renderIconByName('citation', 12, 'var(--ws-text-secondary, #57606a)');
+      valueNode = <span className={styles.mapIcon}>{renderIconByName('citation', 12, 'var(--ws-text-secondary, #57606a)')}</span>;
       valueLabel = `"${mapping.value ?? ''}"`;
       break;
     case 'contextual':
@@ -275,35 +243,30 @@ function MappingRow({ row, propByColumn, setRoleTip }: {
       valueLabel = '—';
   }
 
+  // Base-type tooltip on the field's external type — lets the user verify
+  // the expected shape of each config key at a glance.
+  const fieldTypeNode = (
+    <RoleTooltip label={formatTypeLabel(field.type || 'string')}>
+      <span className={styles.mapIcon}>
+        {renderDataTypeIcon(field.type || 'string', 12) || renderIconByName('citation', 12, 'var(--ws-text-tertiary, #8b949e)')}
+      </span>
+    </RoleTooltip>
+  );
+
   return (
     <div className={styles.kvRow}>
       <span className={styles.kvKey}>
         <span className={styles.dirBadge} style={{ color: dirColor, background: `${dirColor}15` }}>
           {dir}
         </span>
+        {fieldTypeNode}
         <span className={styles.fieldName} title={field.description}>
           {field.displayName}
           {field.required && <span className={styles.required}>*</span>}
         </span>
       </span>
       <span className={styles.kvValue}>
-        {valueIcon && (
-          roleLabel ? (
-            <span
-              className={styles.mapIcon}
-              style={{ cursor: 'help' }}
-              onMouseEnter={(e) => {
-                const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                setRoleTip({ top: r.top + r.height / 2, left: r.right + 8, label: roleLabel! });
-              }}
-              onMouseLeave={() => setRoleTip(null)}
-            >
-              {valueIcon}
-            </span>
-          ) : (
-            <span className={styles.mapIcon}>{valueIcon}</span>
-          )
-        )}
+        {valueNode}
         <span className={unmapped ? styles.mapUnmapped : ''}>{valueLabel}</span>
       </span>
     </div>

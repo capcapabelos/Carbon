@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 export const quickbooksExecutor: ServiceExecutor = {
   name: 'QuickBooks Online',
@@ -98,7 +99,7 @@ async function qbFetch(
   try {
     const base = getBaseUrl(creds);
     const url = `${base}${path}${qs ? '?' + qs : ''}`;
-    const res = await fetch(url, {
+    const res = await retryFetch(url, {
       method,
       headers: headers(creds),
       ...(body && { body: JSON.stringify(body) }),

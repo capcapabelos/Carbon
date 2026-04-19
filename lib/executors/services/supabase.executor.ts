@@ -5,6 +5,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials, StreamBatch } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 export const supabaseExecutor: ServiceExecutor = {
   name: 'Supabase',
@@ -57,7 +58,7 @@ export const supabaseExecutor: ServiceExecutor = {
     const schema = getSchema(parameters);
 
     try {
-      const res = await fetch(
+      const res = await retryFetch(
         `${getBaseUrl(credentials)}/${table}?select=*${filter}`,
         {
           method: 'HEAD',
@@ -115,7 +116,7 @@ export const supabaseExecutor: ServiceExecutor = {
       const from = offset;
       const to   = offset + pageSize - 1;
 
-      const res = await fetch(
+      const res = await retryFetch(
         `${getBaseUrl(credentials)}/${table}?select=*${filter}`,
         {
           method: 'GET',
@@ -125,8 +126,8 @@ export const supabaseExecutor: ServiceExecutor = {
             'Range':      `${from}-${to}`,
             'Prefer':     'count=exact',
           }),
-          signal: opts.signal,
         },
+        { signal: opts.signal },
       );
 
       if (!res.ok) {
@@ -211,7 +212,7 @@ async function supaFetch(
   extraHeaders?: Record<string, string>,
 ): Promise<ExecuteResponse> {
   try {
-    const res = await fetch(`${getBaseUrl(creds)}${path}`, {
+    const res = await retryFetch(`${getBaseUrl(creds)}${path}`, {
       method,
       headers: headers(creds, extraHeaders),
       ...(body && { body: JSON.stringify(body) }),

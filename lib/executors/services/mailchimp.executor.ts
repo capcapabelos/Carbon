@@ -4,6 +4,7 @@
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
+import { retryFetch } from '../utils/rate-limit';
 
 export const mailchimpExecutor: ServiceExecutor = {
   name: 'Mailchimp',
@@ -54,7 +55,7 @@ export const mailchimpExecutor: ServiceExecutor = {
   async testConnection(credentials: ResolvedCredentials) {
     try {
       const base = getBaseUrl(credentials);
-      const res = await fetch(`${base}/3.0/ping`, {
+      const res = await retryFetch(`${base}/3.0/ping`, {
         headers: authHeaders(credentials),
       });
       if (!res.ok) return { success: false, error: `Mailchimp API returned ${res.status}` };
@@ -114,7 +115,7 @@ async function apiCall(
 ): Promise<ExecuteResponse> {
   try {
     const base = getBaseUrl(creds);
-    const res = await fetch(`${base}/3.0${path}`, {
+    const res = await retryFetch(`${base}/3.0${path}`, {
       method,
       headers: authHeaders(creds),
       ...(body && { body: JSON.stringify(body) }),
