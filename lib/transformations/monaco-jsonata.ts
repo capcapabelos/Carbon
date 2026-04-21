@@ -209,7 +209,7 @@ export function registerJsonataCompletionProvider(
   return monaco.languages.registerCompletionItemProvider(JSONATA_LANGUAGE_ID, {
     triggerCharacters: ['$', '.'],
 
-    provideCompletionItems: (model, position) => {
+    provideCompletionItems: (model: any, position: any) => {
       const word = model.getWordUntilPosition(position);
       const lineText = model.getLineContent(position.lineNumber);
       const textBeforeCursor = lineText.substring(0, position.column - 1);

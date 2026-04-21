@@ -166,8 +166,8 @@ export function validateActionTypeExpressions(
     const expression =
       typeof raw === 'string'
         ? raw
-        : typeof raw?.expression === 'string'
-          ? raw.expression
+        : raw && typeof raw === 'object' && typeof (raw as { expression?: unknown }).expression === 'string'
+          ? (raw as { expression: string }).expression
           : '';
     if (!expression) continue;
 

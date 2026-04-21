@@ -83,11 +83,7 @@ export default function InviteModal({ organization, onClose, onInvited }: Props)
     setBusy(true);
     setError(null);
     try {
-      // Clerk infers the sign-up path from the Paths configuration in the
-      // Dashboard, but passing redirectUrl explicitly removes any ambiguity
-      // about where the invite link should land (and quietly nudges Clerk
-      // to actually dispatch the email instead of silently skipping it).
-      const redirectUrl = `${window.location.origin}/sign-up`;
+      const redirectUrl = 'https://nodeworkspace.com/sign-up';
       await organization.inviteMember({
         emailAddress: trimmed,
         role,

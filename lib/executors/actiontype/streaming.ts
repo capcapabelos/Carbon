@@ -159,7 +159,7 @@ export async function runStreamingBatches(
       }
 
       // ── Pure output mapping for this page ──
-      const mapped = applyOutputMapping(loaded, batch.items);
+      const mapped = await applyOutputMapping(loaded, batch.items);
 
       // ── Accumulate downstream items (bounded by sampleCap) ──
       if (sampleCap === Infinity) {

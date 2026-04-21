@@ -8,7 +8,7 @@
 // Evitar aquí DB reales o Redis reales — los tests son puros.
 // ═══════════════════════════════════════════════════════════════════
 
-process.env.NODE_ENV                       ??= 'test';
+(process.env as Record<string, string | undefined>).NODE_ENV ??= 'test';
 process.env.LOG_LEVEL                      ??= 'silent';
 process.env.NEXT_PUBLIC_SUPABASE_URL       ??= 'http://localhost:54321';
 process.env.SUPABASE_SERVICE_ROLE_KEY      ??= 'dummy-service-role-for-tests';
