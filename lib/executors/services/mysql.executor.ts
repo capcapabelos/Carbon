@@ -17,6 +17,8 @@ export const mysqlExecutor: ServiceExecutor = {
     ':select',
   ],
 
+  supportedContracts: ['reciprocal', 'stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
 

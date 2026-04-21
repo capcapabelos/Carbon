@@ -7,6 +7,8 @@ export const awsSqsExecutor: ServiceExecutor = {
   name: 'AWS SQS',
   supportedOperations: [':sendMessage'],
 
+  supportedContracts: ['stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
 

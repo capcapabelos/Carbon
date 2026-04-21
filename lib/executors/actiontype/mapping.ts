@@ -1,49 +1,69 @@
 // ═══════════════════════════════════════════════════════════════════
 // lib/executors/actiontype/mapping.ts
 //
-// Pure transforms — given a LoadedActionType and a runtime context,
+// Pure-ish transforms — given a LoadedActionType and a runtime context,
 // produce the parameters to send to the service executor (input)
 // and unpack the service response into OT-shaped items (output).
 //
-// NO side effects.  NO I/O.  Fully testable in isolation.
+// Fase 5.5 — `computed` strategy ahora evalúa REAL contra el engine
+// JSONata sandboxed. Las funciones son async. Optionally aceptan un
+// `ExpressionCollector` para trazar cada eval hacia expression_trace.
 // ═══════════════════════════════════════════════════════════════════
 
 import type {
   ActionTypeContext,
+  Contract,
   LoadedActionType,
   MappingRowRuntime,
   ResolvedInputParams,
   ResolvedOutputItem,
 } from './types';
+import {
+  compile,
+  evaluate,
+  buildInputContext,
+  buildOutputContext,
+} from '@/lib/transformations';
+import { contractBehavior } from './contract';
+import type { ExpressionCollector } from './expression-collector';
 
 // ============================================================================
 // INPUT MAPPING — OT upstream item + mapping rows → service parameters
 // ============================================================================
 
+export interface InputMappingOpts {
+  /** Collector de traces (Fase 5.5). Si no se pasa, no se traza. */
+  collector?: ExpressionCollector;
+}
+
 /**
- * Resolve the parameters for the underlying service executor.
+ * Resuelve los parámetros hacia el service executor.
  *
- * Merge strategy:
- *   1. Start with whatever the user configured on the canvas node's form
- *      (rawParams — tableId, schema, filters, limit, ...).
- *   2. Overlay values resolved from input mapping rows.
+ * Async en Fase 5.5 — las expressions `computed` corren contra el
+ * engine JSONata sandboxed con timeout de 100ms por eval.
  *
- * Mapping row wins on conflict: the action type's intent overrides any
- * stale raw value the user might have typed into the form.
+ * Fase 8.3 — contract-aware:
+ *   · contract='stepped'     → expone `$step.<nodeId>.output.<field>`
+ *   · contract='ontological' → expone `$upstream.<field>` (legacy)
+ * Las strategies `direct`/`transformed` presuponen upstream OT y se
+ * skipean silenciosamente en contratos stepped.
  */
-export function applyInputMapping(
+export async function applyInputMapping(
   loaded: LoadedActionType,
   rawParams: Record<string, any>,
   ctx: ActionTypeContext,
-): ResolvedInputParams {
+  opts: InputMappingOpts = {},
+): Promise<ResolvedInputParams> {
   const params: Record<string, any> = { ...rawParams };
   const unresolved: string[] = [];
 
   const inputRows: MappingRowRuntime[] = (loaded.config.mapping.rows || [])
     .filter(r => r.field.direction === 'input' || r.field.direction === 'bidirectional');
 
+  const mappingSource = contractBehavior(loaded.contract).mappingSource;
+
   for (const row of inputRows) {
-    const resolved = resolveInputValue(row, ctx);
+    const resolved = await resolveInputValue(row, ctx, mappingSource, opts.collector);
     if (resolved === undefined) {
       unresolved.push(row.field.key);
       continue;
@@ -54,13 +74,20 @@ export function applyInputMapping(
   return { params, unresolved };
 }
 
-function resolveInputValue(row: MappingRowRuntime, ctx: ActionTypeContext): any {
+async function resolveInputValue(
+  row: MappingRowRuntime,
+  ctx: ActionTypeContext,
+  mappingSource: 'ontological' | 'stepped',
+  collector?: ExpressionCollector,
+): Promise<any> {
   const m = row.mapping;
   switch (m.strategy) {
     case 'unmapped':
       return undefined;
 
     case 'direct': {
+      // Fase 8.3 — `direct` presupone upstream OT. En stepped no aplica.
+      if (mappingSource === 'stepped') return undefined;
       const item = ctx.upstreamItem;
       if (!item) return undefined;
       return lookupDotPath(item, m.propertyColumn);
@@ -76,16 +103,60 @@ function resolveInputValue(row: MappingRowRuntime, ctx: ActionTypeContext): any 
       return undefined;
 
     case 'transformed': {
+      // Fase 8.3 — idem `direct`. Transformed presupone upstream OT.
+      if (mappingSource === 'stepped') return undefined;
       const item = ctx.upstreamItem;
       if (!item) return undefined;
       const raw = lookupDotPath(item, m.propertyColumn);
       return applyTransform(raw, m.transform);
     }
 
-    case 'computed':
-      // Computed expressions are out of scope for the first pass.
-      // We surface the expression literal so it's visible in reports.
-      return `ƒ(${m.expression})`;
+    case 'computed': {
+      // Fase 5.5 — eval REAL contra JSONata sandboxed.
+      const expression = String(m.expression ?? '').trim();
+      if (!expression) return undefined;
+
+      const compiled = compile({ expression, scope: 'input' });
+      if (compiled.status === 'broken' || !compiled._compiled) {
+        collector?.record({
+          rowId:        row.id,
+          scope:        'input',
+          expression,
+          status:       'error',
+          evaluationMs: 0,
+          outputType:   'unknown',
+          coerced:      false,
+          error:        compiled.error ?? 'compile failed',
+        });
+        return undefined;
+      }
+
+      // Fase 8.3 — rotación del eje de mapping. El contract decide qué
+      // namespace se expone al eval:
+      //   ontological → upstream (legacy)
+      //   stepped     → step (nodeId-indexed outputs previos)
+      const context = mappingSource === 'stepped'
+        ? buildInputContext({
+            stepOutputs: ctx.stepOutputs ?? {},
+            params:      {},
+            user:        ctx.userId ? { id: ctx.userId } : undefined,
+            workspace:   ctx.workspaceId ? { id: ctx.workspaceId } : undefined,
+          })
+        : buildInputContext({
+            upstream:    ctx.upstreamItem ?? null,
+            params:      {},
+            user:        ctx.userId ? { id: ctx.userId } : undefined,
+            workspace:   ctx.workspaceId ? { id: ctx.workspaceId } : undefined,
+          });
+
+      const result = await evaluate({
+        compiled: compiled._compiled,
+        context,
+      });
+
+      collector?.recordFromResult(row.id, 'input', expression, result);
+      return result.status === 'success' ? result.value : undefined;
+    }
   }
 }
 
@@ -93,17 +164,23 @@ function resolveInputValue(row: MappingRowRuntime, ctx: ActionTypeContext): any 
 // OUTPUT MAPPING — service response → OT-shaped items
 // ============================================================================
 
+export interface OutputMappingOpts {
+  collector?: ExpressionCollector;
+  /** Context extras — userId + workspaceId + response original. */
+  userId?:      string;
+  workspaceId?: string;
+  response?:    any;
+}
+
 /**
- * Unpack a service response into zero-or-more OT-shaped items.
- *
- * The response can be a single object or an array.  Each item is
- * processed independently — per-item errors are isolated upstream
- * by the caller (ot-sync).
+ * Desempaqueta la respuesta del servicio en zero-or-more items con
+ * shape de la OT. Fase 5.5 — async para soportar computed expressions.
  */
-export function applyOutputMapping(
+export async function applyOutputMapping(
   loaded: LoadedActionType,
   response: any,
-): ResolvedOutputItem[] {
+  opts: OutputMappingOpts = {},
+): Promise<ResolvedOutputItem[]> {
   const rows: MappingRowRuntime[] = (loaded.config.mapping.rows || [])
     .filter(r => r.field.direction === 'output' || r.field.direction === 'bidirectional');
 
@@ -113,32 +190,82 @@ export function applyOutputMapping(
   const pkCol = loaded.ot?.primaryKeyColumn ?? null;
   const knownCols = new Set(loaded.ot?.properties.map(p => p.columnName) ?? []);
 
-  return items.map((raw): ResolvedOutputItem => {
+  const results: ResolvedOutputItem[] = [];
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const raw = items[idx];
     const properties: Record<string, any> = {};
     let identity: { column: string; value: any } | null = null;
 
     for (const row of rows) {
       const m = row.mapping;
-      if (m.strategy !== 'direct' && m.strategy !== 'transformed') continue;
 
-      // Skip mappings pointing to columns that were removed from the OT.
-      if (!knownCols.has(m.propertyColumn)) continue;
+      // Direct & transformed — síncronos, path lookup.
+      if (m.strategy === 'direct' || m.strategy === 'transformed') {
+        if (!knownCols.has(m.propertyColumn)) continue;
 
-      const rawValue = lookupDotPath(raw, row.field.key);
-      const value = m.strategy === 'transformed'
-        ? applyTransform(rawValue, m.transform)
-        : applyTransform(rawValue, row.field.transformHint || '');
+        const rawValue = lookupDotPath(raw, row.field.key);
+        const value = m.strategy === 'transformed'
+          ? applyTransform(rawValue, m.transform)
+          : applyTransform(rawValue, row.field.transformHint || '');
 
-      if (value === undefined) continue;
-      properties[m.propertyColumn] = value;
+        if (value === undefined) continue;
+        properties[m.propertyColumn] = value;
+        if (pkCol && m.propertyColumn === pkCol && value !== null && value !== '') {
+          identity = { column: pkCol, value };
+        }
+        continue;
+      }
 
-      if (pkCol && m.propertyColumn === pkCol && value !== null && value !== '') {
-        identity = { column: pkCol, value };
+      // Computed — async eval contra engine sandboxed.
+      if (m.strategy === 'computed') {
+        const expression = String(m.expression ?? '').trim();
+        if (!expression) continue;
+
+        const targetCol =
+          typeof (m as any).propertyColumn === 'string' && (m as any).propertyColumn
+            ? (m as any).propertyColumn as string
+            : row.field.key;
+        if (!knownCols.has(targetCol)) continue;
+
+        const compiled = compile({ expression, scope: 'output' });
+        if (compiled.status === 'broken' || !compiled._compiled) {
+          opts.collector?.record({
+            rowId:        row.id,
+            scope:        'output',
+            expression,
+            status:       'error',
+            evaluationMs: 0,
+            outputType:   'unknown',
+            coerced:      false,
+            error:        compiled.error ?? 'compile failed',
+          });
+          continue;
+        }
+
+        const context = buildOutputContext({
+          item:      raw,
+          index:     idx,
+          response:  opts.response ?? null,
+          user:      opts.userId ? { id: opts.userId } : undefined,
+          workspace: opts.workspaceId ? { id: opts.workspaceId } : undefined,
+        });
+
+        const result = await evaluate({ compiled: compiled._compiled, context });
+        opts.collector?.recordFromResult(row.id, 'output', expression, result);
+
+        if (result.status !== 'success' || result.value === undefined) continue;
+        properties[targetCol] = result.value;
+        if (pkCol && targetCol === pkCol && result.value !== null && result.value !== '') {
+          identity = { column: pkCol, value: result.value };
+        }
       }
     }
 
-    return { properties, identity, raw };
-  });
+    results.push({ properties, identity, raw });
+  }
+
+  return results;
 }
 
 // ============================================================================
@@ -169,7 +296,6 @@ function applyTransform(value: any, transformName: string): any {
   if (value == null || !transformName) return value;
   switch (transformName) {
     case 'iso8601_to_datetime':
-      // Just pass through — Postgres accepts ISO-8601 strings directly.
       return typeof value === 'string' ? value : String(value);
     case 'to_string':
       return value == null ? value : String(value);
@@ -193,7 +319,6 @@ function normalizeResponseToArray(response: any): any[] {
   if (response == null) return [];
   if (Array.isArray(response)) return response;
   if (typeof response === 'object') {
-    // Common wrappers: { data: [...] }, { items: [...] }, { records: [...] }
     if (Array.isArray(response.data))    return response.data;
     if (Array.isArray(response.items))   return response.items;
     if (Array.isArray(response.records)) return response.records;

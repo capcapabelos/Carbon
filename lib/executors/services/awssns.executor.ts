@@ -8,6 +8,8 @@ export const awsSnsExecutor: ServiceExecutor = {
   name: 'AWS SNS',
   supportedOperations: [':create', ':delete', ':publish'],
 
+  supportedContracts: ['stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
 

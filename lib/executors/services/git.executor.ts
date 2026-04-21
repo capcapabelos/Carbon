@@ -27,6 +27,8 @@ export const gitExecutor: ServiceExecutor = {
     ':tag',
   ],
 
+  supportedContracts: ['stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
 

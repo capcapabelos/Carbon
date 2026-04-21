@@ -21,6 +21,22 @@ import { getExecutor, normalizeNodeType, hasExecutor } from '@/lib/executors/reg
 import { getUserCredentials } from '@/lib/canvas/helper/credentials';
 import { resolveCredentialMapping } from '@/lib/executors/utils/credential-map';
 import { preprocessExecutionRequest } from '@/lib/executors/actiontype/request-preprocessor';
+import {
+  CHAIN_PARAM_UPSTREAM,
+  CHAIN_PARAM_ROOT,
+  CHAIN_PARAM_DEPTH,
+} from '@/lib/chains';
+import {
+  buildStepOutputs,
+  STEP_OUTPUTS_KEY,
+  type StepOutputsPayload,
+} from './canvas-data-lineage';
+import {
+  createRootContext,
+  serializeContext,
+  flushAll,
+  type ExecutionContext,
+} from '@/lib/observability';
 import type { CanvasExecutionJobData } from './schedule/schedule-manager';
 
 const LOG_PREFIX = '[CANVAS-EXEC]';
@@ -99,12 +115,32 @@ function findParentNodeId(nodeId: string, adj: Map<string, string[]>): string | 
 // NODE EXECUTION
 // ============================================================================
 
+/**
+ * Fase 6.7 — hint de chain lineage que el canvas-worker pasa al wrapper
+ * para construir el DAG de causalidad dentro de la cadena.
+ */
+interface ChainHint {
+  upstreamExecutionId: string;
+  rootExecutionId:     string;
+  depth:               number;
+}
+
 async function executeNode(
   node: SerializedNode,
   inputData: any[],
   userId: string,
   workspaceId: string,
-): Promise<{ success: boolean; data?: any[]; error?: string; executionTime: number }> {
+  canvasObsContextSerialized: string | null,
+  chainHint: ChainHint | null,
+  stepOutputs: StepOutputsPayload | null,
+): Promise<{
+  success: boolean;
+  data?: any[];
+  error?: string;
+  executionTime: number;
+  /** Fase 6.7 — si el node corrió vía wrapper, su executionRowId. */
+  executionRowId?: string;
+}> {
   const startTime = Date.now();
   const nodeName = node.data?.nodeName || node.data?.label || node.id;
   const params = node.data?.parameters || node.data?.params || {};
@@ -187,7 +223,12 @@ async function executeNode(
   }
 
   // Clean parameters — strip framework-level keys but keep wrapper helpers.
-  const PRESERVED = new Set(['actionTypeId', '__workspaceId', '__upstreamItem', '__executionId']);
+  // Fase 8.2 — `__stepOutputs` se añade como preserved para que el wrapper
+  // lo vea en request.parameters y pueda pasarlo al mapping context.
+  const PRESERVED = new Set([
+    'actionTypeId', '__workspaceId', '__upstreamItem', '__executionId', '__obsContext',
+    STEP_OUTPUTS_KEY,
+  ]);
   const cleanParams: Record<string, any> = {};
   for (const [key, value] of Object.entries(preparedParams)) {
     if (PRESERVED.has(key)) { cleanParams[key] = value; continue; }
@@ -195,6 +236,34 @@ async function executeNode(
     if (['authentication', 'resource', 'operation'].includes(key)) continue;
     if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) continue;
     cleanParams[key] = value;
+  }
+
+  // Fase 0.5 — propagar el contexto canvas-level al action type wrapper
+  // para que comparta rootTraceId con toda la cadena. El wrapper lo
+  // adopta en `adoptParentContext` y crea su propio span hijo.
+  if (canvasObsContextSerialized) {
+    cleanParams.__obsContext = canvasObsContextSerialized;
+  }
+  if (!cleanParams.__workspaceId) {
+    cleanParams.__workspaceId = workspaceId;
+  }
+
+  // Fase 6.7 — inyectar chain lineage al wrapper si tenemos upstream.
+  // Roots del canvas (primer nodo o sin parent) no llevan hint →
+  // wrapper los trata como chain roots naturales (depth=0, self-root).
+  if (chainHint) {
+    cleanParams[CHAIN_PARAM_UPSTREAM] = chainHint.upstreamExecutionId;
+    cleanParams[CHAIN_PARAM_ROOT]     = chainHint.rootExecutionId;
+    cleanParams[CHAIN_PARAM_DEPTH]    = chainHint.depth;
+  }
+
+  // Fase 8.2 — data lineage: outputs de nodos previos, indexados por
+  // nodeId. Habilita el contrato `stepped` (Q4): el wrapper lo pasa
+  // al mapping resolver para que expressions puedan referir
+  // $step.<nodeId>.output.<field>. Si el canvas aún no tiene nodos
+  // previos (primer nodo del DAG), stepOutputs = null → no inyecta.
+  if (stepOutputs && Object.keys(stepOutputs).length > 0) {
+    cleanParams[STEP_OUTPUTS_KEY] = stepOutputs;
   }
 
   try {
@@ -207,10 +276,16 @@ async function executeNode(
     });
 
     const outputData = Array.isArray(result.data) ? result.data : [result.data];
+    // Fase 6.7 — el wrapper expone executionRowId en meta para que
+    // tracqueemos la lineage nodo-a-nodo dentro del canvas.
+    const execRowId = typeof (result.meta as any)?.executionRowId === 'string'
+      ? (result.meta as any).executionRowId as string
+      : undefined;
 
     return {
       success: result.success,
       data: result.success ? outputData : undefined,
+      executionRowId: execRowId,
       error: result.error,
       executionTime: Date.now() - startTime,
     };
@@ -231,7 +306,27 @@ async function processCanvasExecution(job: Job<CanvasExecutionJobData>): Promise
   const { workflowId, userId, workspaceId } = job.data;
   const executionId = `exec_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-  workerLogger.info({ workflowId, executionId, workspaceId }, `${LOG_PREFIX} Starting execution`);
+  // Fase 0.5 — ExecutionContext canvas-level: raíz de la cadena de
+  // observabilidad. NO emite eventos propios (no hay fila en
+  // action_type_executions para este canvas), pero propaga traceId y
+  // rootTraceId a todos los action types que dispare, unificándolos
+  // bajo una misma cadena consultable por rootTraceId.
+  //
+  // actionTypeId se deja como el workflowId a efectos de agrupación
+  // lógica; los action types hijos sobrescriben con el suyo al adoptar.
+  const canvasObsCtx: ExecutionContext = createRootContext({
+    executionId:  executionId,          // sintético; no persiste
+    workspaceId,
+    userId,
+    actionTypeId: workflowId,           // proxy-id del canvas
+    source:       'canvas',
+  });
+  const canvasObsSerialized = serializeContext(canvasObsCtx);
+
+  workerLogger.info(
+    { workflowId, executionId, workspaceId, traceId: canvasObsCtx.traceId },
+    `${LOG_PREFIX} Starting execution`,
+  );
 
   if (!workspaceId) {
     workerLogger.error(
@@ -304,6 +399,18 @@ async function processCanvasExecution(job: Job<CanvasExecutionJobData>): Promise
   let hasError = false;
   const totalStartTime = Date.now();
 
+  // Fase 6.7 — tracking de lineage dentro del canvas. Cada nodo que corra
+  // vía wrapper expone su executionRowId; lo usamos para encadenar hijos.
+  interface NodeExecInfo { executionRowId: string; depth: number; }
+  const nodeExecInfo = new Map<string, NodeExecInfo>();
+  let canvasChainRoot: string | null = null;
+
+  // Fase 8.2 — data lineage dentro del canvas. Map ordenado por
+  // ejecución (insertion order = BFS order). Cada nodo recibe un
+  // snapshot de los outputs de todos los nodos previos, indexados por
+  // nodeId estable. Con cap 256KB + FIFO drop en `buildStepOutputs`.
+  const nodeOutputs = new Map<string, any>();
+
   for (const nodeId of executionOrder) {
     const node = nodes.find((n) => n.id === nodeId);
     if (!node) continue;
@@ -324,12 +431,50 @@ async function processCanvasExecution(job: Job<CanvasExecutionJobData>): Promise
     // Small delay so frontend can show the running animation
     await new Promise((r) => setTimeout(r, 300));
 
-    // Execute
-    const result = await executeNode(node, lastOutputData, userId, workspaceId);
+    // Fase 6.7 — chain hint basado en el parent inmediato del DAG.
+    // Si el parent corrió vía wrapper, su executionRowId es el upstream
+    // del nodo actual. Root del canvas se establece al primer hit.
+    const parentInfo = parentId ? nodeExecInfo.get(parentId) : null;
+    const chainHint = parentInfo && canvasChainRoot
+      ? {
+          upstreamExecutionId: parentInfo.executionRowId,
+          rootExecutionId:     canvasChainRoot,
+          depth:               parentInfo.depth + 1,
+        }
+      : null;
+
+    // Fase 8.2 — snapshot de outputs previos para el nodo actual.
+    // Si estamos en el primer nodo del DAG (sin parent o con trigger
+    // como único parent), el payload estará vacío y NO se inyecta.
+    const stepOutputsSnapshot = nodeOutputs.size > 0
+      ? buildStepOutputs(nodeOutputs).payload
+      : null;
+
+    // Execute (con contexto canvas-level propagado para observabilidad + chain).
+    const result = await executeNode(
+      node,
+      lastOutputData,
+      userId,
+      workspaceId,
+      canvasObsSerialized,
+      chainHint,
+      stepOutputsSnapshot,
+    );
+
+    // Fase 6.7 — capturamos el executionRowId para que el próximo nodo
+    // en el DAG lo use como su upstream.
+    if (result.executionRowId) {
+      const newDepth = parentInfo ? parentInfo.depth + 1 : 0;
+      nodeExecInfo.set(nodeId, { executionRowId: result.executionRowId, depth: newDepth });
+      if (canvasChainRoot === null) canvasChainRoot = result.executionRowId;
+    }
 
     if (result.success && result.data) {
       successCount++;
       lastOutputData = result.data;
+      // Fase 8.2 — data lineage: persistir output por nodeId para que
+      // los nodos descendientes puedan referenciarlo via $step.<nodeId>.
+      nodeOutputs.set(nodeId, result.data);
 
       await emitRealtimeEvent(userId, 'workflow:node-success', {
         workflowId, executionId, nodeId,
@@ -409,9 +554,13 @@ async function processCanvasExecution(job: Job<CanvasExecutionJobData>): Promise
     .eq('workspace_id', workspaceId);
 
   workerLogger.info(
-    { workflowId, executionId, success: !hasError, totalTime, successCount },
+    { workflowId, executionId, success: !hasError, totalTime, successCount, traceId: canvasObsCtx.traceId },
     `${LOG_PREFIX} Execution ${hasError ? 'failed' : 'completed'}`,
   );
+
+  // Fase 0.5 — flush eventos de observabilidad emitidos por los
+  // action types descendientes antes de cerrar el worker.
+  await flushAll();
 }
 
 // ============================================================================

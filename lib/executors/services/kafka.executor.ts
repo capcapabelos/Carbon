@@ -15,6 +15,8 @@ export const kafkaExecutor: ServiceExecutor = {
     'trigger:consume',
   ],
 
+  supportedContracts: ['stepped', 'inbound'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
 

@@ -12,6 +12,8 @@ import {
   extractServiceFromNodeName,
   getServiceIconUrl,
 } from '@/lib/nodes/service-utils';
+import { deriveContractFromOperation } from '@/lib/executors/actiontype/contract';
+import type { Contract } from '@/lib/executors/actiontype/types';
 import s from './connectorpicker.module.css';
 
 // ============================================================================
@@ -31,6 +33,9 @@ interface ExtractedAction {
   description: string;
   resource?: string;
   operation?: string;
+  /** Fase 8.5 — derived from operation at extraction time. UI may
+   *  show as a hint; the user can override in the mapping step. */
+  contract: Contract;
   presetParams: Record<string, any>;
 }
 
@@ -143,6 +148,7 @@ function extractActionsFromNode(node: PaletteNode): ActionGroup[] {
           displayName: getOptionAction(op) || getOptionName(op) || capitalizeFirst(opValue),
           description: getOptionDescription(op) || '',
           operation: opValue,
+          contract:   deriveContractFromOperation(opValue),
           presetParams: { [operationProp.name]: opValue },
         });
       }
@@ -171,6 +177,7 @@ function extractActionsFromNode(node: PaletteNode): ActionGroup[] {
         displayName: getOptionAction(op) || formatActionName(resourceValue, opValue),
         description: getOptionDescription(op) || '',
         resource: resourceValue, operation: opValue,
+        contract: deriveContractFromOperation(opValue),
         presetParams: { resource: resourceValue, [operationProp.name]: opValue },
       });
     }

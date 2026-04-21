@@ -11,6 +11,8 @@ export const httpRequestExecutor: ServiceExecutor = {
 
   supportedOperations: ['request:execute'],
 
+  supportedContracts: ['stepped', 'outbound'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { parameters, credentials } = request;
     return await executeHttpRequest(parameters, credentials);

@@ -16,6 +16,8 @@ export const microsoftSqlExecutor: ServiceExecutor = {
     ':delete',
   ],
 
+  supportedContracts: ['reciprocal', 'stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
 

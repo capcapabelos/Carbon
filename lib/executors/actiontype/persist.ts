@@ -9,7 +9,14 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { logger as pino } from '@/lib/logger';
 import type { ActionTypeExecutionReport, LoadedActionType, OtSyncResult } from './types';
+
+// Structured audit-fallback logger. Used ONLY when the primary audit
+// path (DB insert into action_type_executions / action_type_events)
+// fails — we can't use `logEvent` there because it writes to the same
+// store. Pino goes to stdout where infra can pick it up.
+const auditFallback = pino.child({ component: 'actiontype-persist' });
 
 interface PersistContext {
   workspaceId: string;
@@ -19,18 +26,65 @@ interface PersistContext {
   succeeded: boolean;
   error?: string | null;
   report: ActionTypeExecutionReport;
+  /** W3C trace id — enlaza esta fila con action_type_events. */
+  traceId?: string | null;
+  /** Trace id raíz (== traceId en root). */
+  rootTraceId?: string | null;
+  /** Fase 1 — versión snapshotted del action_type con la que corrió. */
+  actionTypeVersionId?: string | null;
+  actionTypeVersionNumber?: number | null;
+  /** Fase 2 — idempotencia. */
+  idempotencyKey?: string | null;
+  canonicalPayloadHash?: string | null;
+  idempotencyUserKey?: string | null;
+  ttlExpiresAt?: string | null;
+  /** Fase 4 — clasificación canónica del error (UPPER_SNAKE). */
+  errorCode?: string | null;
+  /** Fase 4 — contexto estructurado cuando error_code=PERMISSION_DENIED. */
+  denialContext?: Record<string, any> | null;
+  /** Fase 5 — trace de eval de expresiones JSONata en esta run. */
+  expressionTrace?: Record<string, any> | null;
+}
+
+/**
+ * Fase 2 — "replay" de una ejecución existente detectada por
+ * unique_violation del idempotency_key. El wrapper corto-circuita el
+ * pipeline y devuelve esta payload al caller.
+ */
+export interface IdempotencyReplay {
+  rowId: string;
+  traceId: string | null;
+  rootTraceId: string | null;
+  succeeded: boolean;
+  error: string | null;
+  report: Record<string, any>;
+  durationMs: number;
+  createdAt: string;
+  actionTypeVersionId: string | null;
+  actionTypeVersionNumber: number | null;
 }
 
 export interface StreamingExecutionHandle {
   /** DB row id — use with updateProgress / finalize. */
   rowId: string | null;
+  /**
+   * Fase 2 — si `idempotency_key` ya existía en la tabla, aquí viene la
+   * fila original. Al verlo setteado, el caller DEBE omitir el pipeline
+   * y devolver el `report` persistido como respuesta del executor.
+   */
+  idempotencyHit?: IdempotencyReplay | null;
 }
 
 /**
- * Start a streaming execution row up-front so the UI can observe
- * progress while batches run.  Returns the row id used by
- * updateProgress / finalize; null on failure (persistence is
- * best-effort — never blocks execution).
+ * Start an execution row up-front. Desde Fase 0 (observabilidad)
+ * llamamos a este helper SIEMPRE al inicio del wrapper, para todos
+ * los tiers. Retorna el rowId que luego se enlaza al ExecutionContext
+ * como executionId, de modo que cada evento en action_type_events
+ * tiene una FK válida.
+ *
+ * Best-effort: si el insert falla, devuelve rowId=null y el caller
+ * genera un id sintético para que los eventos en memoria tengan al
+ * menos correlación coherente hasta la próxima persistencia.
  */
 export async function beginExecution(
   loaded: LoadedActionType,
@@ -38,34 +92,130 @@ export async function beginExecution(
     workspaceId: string;
     userId: string;
     executionId?: string;
+    traceId?: string | null;
+    rootTraceId?: string | null;
+    actionTypeVersionId?: string | null;
+    actionTypeVersionNumber?: number | null;
+    // Fase 2 — idempotencia
+    idempotencyKey?: string | null;
+    canonicalPayloadHash?: string | null;
+    idempotencyUserKey?: string | null;
+    ttlExpiresAt?: string | null;
+    // Fase 6 — chain lineage. root_execution_id se auto-seta por trigger
+    // BEFORE INSERT si NULL (migración 20260527). depth default 0.
+    upstreamExecutionId?: string | null;
+    rootExecutionId?:     string | null;
+    depth?:               number;
   },
 ): Promise<StreamingExecutionHandle> {
+  const payload = {
+    workspace_id:               ctx.workspaceId,
+    action_type_id:             loaded.record.id,
+    target_object_type_id:      loaded.ot?.id ?? null,
+    executed_by:                ctx.userId,
+    execution_id:               ctx.executionId ?? null,
+    service:                    loaded.config.service,
+    resource:                   loaded.config.resource,
+    operation:                  loaded.config.operation,
+    succeeded:                  false,
+    trace_id:                   ctx.traceId                 ?? null,
+    root_trace_id:              ctx.rootTraceId             ?? null,
+    action_type_version_id:     ctx.actionTypeVersionId     ?? loaded.version?.id     ?? null,
+    action_type_version_number: ctx.actionTypeVersionNumber ?? loaded.version?.number ?? null,
+    // Fase 2
+    idempotency_key:            ctx.idempotencyKey          ?? null,
+    canonical_payload_hash:     ctx.canonicalPayloadHash    ?? null,
+    idempotency_user_key:       ctx.idempotencyUserKey      ?? null,
+    ttl_expires_at:             ctx.ttlExpiresAt            ?? null,
+    // Fase 6 — chain lineage
+    upstream_execution_id:      ctx.upstreamExecutionId     ?? null,
+    root_execution_id:          ctx.rootExecutionId         ?? null,
+    depth:                      typeof ctx.depth === 'number' ? ctx.depth : 0,
+    report:                     { progress: { status: 'running' } },
+  };
+
   try {
     const { data, error } = await supabaseRLS
       .from('action_type_executions')
-      .insert({
-        workspace_id:          ctx.workspaceId,
-        action_type_id:        loaded.record.id,
-        target_object_type_id: loaded.ot?.id ?? null,
-        executed_by:           ctx.userId,
-        execution_id:          ctx.executionId ?? null,
-        service:               loaded.config.service,
-        resource:              loaded.config.resource,
-        operation:             loaded.config.operation,
-        succeeded:             false,
-        report:                { progress: { status: 'running' } },
-      })
+      .insert(payload)
       .select('id')
       .single();
-    if (error) {
-      console.error('[ActionType persist] begin failed:', error.message);
-      return { rowId: null };
+
+    if (!error && data) {
+      return { rowId: data.id, idempotencyHit: null };
     }
-    return { rowId: data?.id ?? null };
+
+    // ── Fase 2 — UNIQUE violation en (workspace_id, idempotency_key) ──
+    // Postgres code 23505 = unique_violation. Si el idempotency_key ya
+    // existía en la ventana de dedupe, recuperamos la fila original y la
+    // devolvemos como "replay" para que el wrapper corto-circuite.
+    if (error && ctx.idempotencyKey && isUniqueViolation(error)) {
+      const replay = await fetchExistingByIdempotencyKey(ctx.workspaceId, ctx.idempotencyKey);
+      if (replay) {
+        return { rowId: replay.rowId, idempotencyHit: replay };
+      }
+      // Race bizarro: UNIQUE failed pero el SELECT no lo encuentra.
+      // Caemos al error path estándar.
+      auditFallback.warn(
+        { phase: 'begin', idempotencyKey: ctx.idempotencyKey, actionTypeId: loaded.record.id },
+        'unique violation on idempotency_key but no existing row found',
+      );
+    }
+
+    if (error) {
+      auditFallback.error({ phase: 'begin', dbError: error.message, code: error.code, actionTypeId: loaded.record.id }, 'audit DB insert failed');
+    }
+    return { rowId: null, idempotencyHit: null };
   } catch (err: any) {
-    console.error('[ActionType persist] begin unexpected:', err?.message || err);
-    return { rowId: null };
+    auditFallback.error({ phase: 'begin', err: err?.message || String(err), actionTypeId: loaded.record.id }, 'audit DB insert threw');
+    return { rowId: null, idempotencyHit: null };
   }
+}
+
+/**
+ * Fase 2 — fetch de la ejecución original cuando detectamos un hit
+ * de idempotency. RLS-guarded (mismo workspace que el caller).
+ */
+async function fetchExistingByIdempotencyKey(
+  workspaceId: string,
+  idempotencyKey: string,
+): Promise<IdempotencyReplay | null> {
+  try {
+    const { data, error } = await supabaseRLS
+      .from('action_type_executions')
+      .select('id, trace_id, root_trace_id, succeeded, error, duration_ms, report, created_at, action_type_version_id, action_type_version_number')
+      .eq('workspace_id', workspaceId)
+      .eq('idempotency_key', idempotencyKey)
+      .maybeSingle();
+
+    if (error || !data) {
+      if (error) auditFallback.warn({ err: error.message }, 'fetchExistingByIdempotencyKey failed');
+      return null;
+    }
+
+    return {
+      rowId:                   data.id,
+      traceId:                 data.trace_id,
+      rootTraceId:             data.root_trace_id,
+      succeeded:               data.succeeded,
+      error:                   data.error ?? null,
+      report:                  data.report ?? {},
+      durationMs:              data.duration_ms ?? 0,
+      createdAt:               data.created_at,
+      actionTypeVersionId:     data.action_type_version_id ?? null,
+      actionTypeVersionNumber: data.action_type_version_number ?? null,
+    };
+  } catch (err: any) {
+    auditFallback.warn({ err: err?.message }, 'fetchExistingByIdempotencyKey threw');
+    return null;
+  }
+}
+
+function isUniqueViolation(err: any): boolean {
+  if (!err) return false;
+  if (err.code === '23505') return true;
+  if (typeof err.message === 'string' && /duplicate key value/i.test(err.message)) return true;
+  return false;
 }
 
 export interface ProgressSnapshot {
@@ -112,7 +262,7 @@ export async function updateProgress(
       })
       .eq('id', rowId);
   } catch (err: any) {
-    console.error('[ActionType persist] progress failed:', err?.message || err);
+    auditFallback.warn({ phase: 'progress', err: err?.message || String(err), rowId }, 'audit progress update failed');
   }
 }
 
@@ -135,20 +285,31 @@ export async function finalizeExecution(
     const { error } = await supabaseRLS
       .from('action_type_executions')
       .update({
-        succeeded:        ctx.succeeded,
-        error:            ctx.error ?? null,
-        items_produced:   counters.items_produced,
-        objects_upserted: counters.objects_upserted,
-        objects_updated:  counters.objects_updated,
-        objects_skipped:  counters.objects_skipped,
-        error_count:      counters.error_count,
-        duration_ms:      counters.duration_ms,
-        report:           ctx.report,
+        succeeded:                  ctx.succeeded,
+        error:                      ctx.error ?? null,
+        items_produced:             counters.items_produced,
+        objects_upserted:           counters.objects_upserted,
+        objects_updated:            counters.objects_updated,
+        objects_skipped:            counters.objects_skipped,
+        error_count:                counters.error_count,
+        duration_ms:                counters.duration_ms,
+        trace_id:                   ctx.traceId                 ?? undefined,
+        root_trace_id:              ctx.rootTraceId             ?? undefined,
+        action_type_version_id:     ctx.actionTypeVersionId     ?? undefined,
+        action_type_version_number: ctx.actionTypeVersionNumber ?? undefined,
+        idempotency_key:            ctx.idempotencyKey          ?? undefined,
+        canonical_payload_hash:     ctx.canonicalPayloadHash    ?? undefined,
+        idempotency_user_key:       ctx.idempotencyUserKey      ?? undefined,
+        ttl_expires_at:             ctx.ttlExpiresAt            ?? undefined,
+        error_code:                 ctx.errorCode               ?? undefined,
+        denial_context:             ctx.denialContext           ?? undefined,
+        expression_trace:           ctx.expressionTrace         ?? undefined,
+        report:                     ctx.report,
       })
       .eq('id', rowId);
-    if (error) console.error('[ActionType persist] finalize failed:', error.message);
+    if (error) auditFallback.error({ phase: 'finalize', dbError: error.message, rowId }, 'audit finalize update failed');
   } catch (err: any) {
-    console.error('[ActionType persist] finalize unexpected:', err?.message || err);
+    auditFallback.error({ phase: 'finalize', err: err?.message || String(err), rowId }, 'audit finalize update threw');
   }
 }
 
@@ -178,16 +339,27 @@ export async function persistExecutionReport(ctx: PersistContext): Promise<boole
     const counters = computeCounters(report);
 
     const row = {
-      workspace_id:          ctx.workspaceId,
-      action_type_id:        report.actionTypeId,
-      target_object_type_id: loaded?.ot?.id ?? null,
-      executed_by:           ctx.userId,
-      execution_id:          ctx.executionId ?? null,
-      service:               report.service,
-      resource:              report.resource,
-      operation:             report.operation,
-      succeeded:             ctx.succeeded,
-      error:                 ctx.error ?? null,
+      workspace_id:               ctx.workspaceId,
+      action_type_id:             report.actionTypeId,
+      target_object_type_id:      loaded?.ot?.id ?? null,
+      executed_by:                ctx.userId,
+      execution_id:               ctx.executionId ?? null,
+      service:                    report.service,
+      resource:                   report.resource,
+      operation:                  report.operation,
+      succeeded:                  ctx.succeeded,
+      error:                      ctx.error ?? null,
+      trace_id:                   ctx.traceId                 ?? null,
+      root_trace_id:              ctx.rootTraceId             ?? null,
+      action_type_version_id:     ctx.actionTypeVersionId     ?? loaded?.version?.id     ?? null,
+      action_type_version_number: ctx.actionTypeVersionNumber ?? loaded?.version?.number ?? null,
+      idempotency_key:            ctx.idempotencyKey          ?? null,
+      canonical_payload_hash:     ctx.canonicalPayloadHash    ?? null,
+      idempotency_user_key:       ctx.idempotencyUserKey      ?? null,
+      ttl_expires_at:             ctx.ttlExpiresAt            ?? null,
+      error_code:                 ctx.errorCode               ?? null,
+      denial_context:             ctx.denialContext           ?? null,
+      expression_trace:           ctx.expressionTrace         ?? null,
       ...counters,
       report,
     };
@@ -197,12 +369,12 @@ export async function persistExecutionReport(ctx: PersistContext): Promise<boole
       .insert(row);
 
     if (error) {
-      console.error('[ActionType persist] failed:', error.message);
+      auditFallback.error({ phase: 'insert', dbError: error.message }, 'audit insert failed');
       return false;
     }
     return true;
   } catch (err: any) {
-    console.error('[ActionType persist] unexpected:', err?.message || err);
+    auditFallback.error({ phase: 'insert', err: err?.message || String(err) }, 'audit insert threw');
     return false;
   }
 }

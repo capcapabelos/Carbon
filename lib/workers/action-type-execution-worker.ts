@@ -8,9 +8,13 @@
  * into the pre-existing `action_type_executions` row so the UI can
  * poll it from the History tab.
  *
- * Per-batch updates are throttled by `DEFAULT_PROGRESS_INTERVAL`
- * (streaming.ts default) so we don't hammer the DB with a UPDATE
- * per page — typically one persist every 2 pages.
+ * Fase 0 — observabilidad
+ * ─────────────────────────
+ * El worker deserializa el ExecutionContext que viene en el payload
+ * (propagación cross-proc). Si falta o está corrupto, reconstruye
+ * uno raíz con fallback seed. Emite `worker.started` / `worker.
+ * completed` / `worker.failed` como eventos críticos y hace flushAll
+ * antes de devolver — garantía punto-a-punto.
  */
 
 import { Worker, Job } from 'bullmq';
@@ -21,6 +25,14 @@ import { getExecutor } from '@/lib/executors/registry';
 import { loadActionType } from '@/lib/executors/actiontype/loader';
 import { runStreamingBatches } from '@/lib/executors/actiontype/streaming';
 import { finalizeExecution } from '@/lib/executors/actiontype/persist';
+import {
+  deserializeOrCreateRoot,
+  withActionTypeVersion,
+  withIdempotencyKey,
+  logEvent,
+  flushAll,
+  type ExecutionContext,
+} from '@/lib/observability';
 import type {
   ActionTypeContext,
   ActionTypeExecutionReport,
@@ -37,24 +49,97 @@ async function processJob(job: Job<ActionTypeJobData>): Promise<void> {
   const data = job.data;
   const t0 = Date.now();
 
+  // Fase 3.7 — awareness de retries a nivel JOB.
+  // `attemptsMade` es el contador de intentos previos (0 = primera vez).
+  // Si > 0 estamos en un retry automático de BullMQ.
+  const attemptsMade = job.attemptsMade ?? 0;
+  const totalAttempts = (job.opts.attempts as number | undefined) ?? 1;
+  const isRetry = attemptsMade > 0;
+
+  // ── Reconstruir ExecutionContext del payload ─────────────────────
+  const { context: ctxObs, reconstructed, error: reconErr } = deserializeOrCreateRoot(
+    data.serializedContext,
+    {
+      executionId:  data.executionRowId,
+      workspaceId:  data.workspaceId,
+      userId:       data.userId,
+      actionTypeId: data.actionTypeId,
+      source:       'worker',
+    },
+  );
+
+  // Garantizar que en el worker siempre source='worker', executionId
+  // apunta al rowId real, y version + idempotency key son los snapshotted
+  // al enqueue (override del contexto serializado por si diferían).
+  const workerCtx: ExecutionContext = withIdempotencyKey(
+    withActionTypeVersion(
+      Object.freeze({
+        ...ctxObs,
+        source:      'worker' as const,
+        executionId: data.executionRowId,
+      }),
+      data.actionTypeVersionId ?? ctxObs.actionTypeVersionId ?? null,
+    ),
+    data.idempotencyKey ?? ctxObs.idempotencyKey ?? null,
+  );
+
+  await logEvent(workerCtx, 'worker.started', 'info', {
+    actionTypeId:            data.actionTypeId,
+    executionRowId:          data.executionRowId,
+    totalEstimated:          data.totalEstimated,
+    actionTypeVersionId:     data.actionTypeVersionId ?? null,
+    actionTypeVersionNumber: data.actionTypeVersionNumber ?? null,
+    idempotencyKey:          data.idempotencyKey ?? null,
+    reconstructed,
+    reconError:              reconErr,
+    attemptsMade,
+    totalAttempts,
+    isRetry,
+  });
+
+  // Fase 3.7 — si este job es un retry de BullMQ, dejamos constancia
+  // explícita. La idempotencia de Fase 2 garantiza que los side effects
+  // de intentos previos no duplican (mismo key → beginExecution detecta
+  // hit si el 1er attempt completó o está in-flight).
+  if (isRetry) {
+    await logEvent(workerCtx, 'worker.retry_attempt', 'warn', {
+      attemptsMade,
+      totalAttempts,
+      failedReason: job.failedReason ?? null,
+    });
+  }
+
   workerLogger.info(
-    { actionTypeId: data.actionTypeId, executionRowId: data.executionRowId, totalEstimated: data.totalEstimated },
-    `${LOG_PREFIX} picked up`,
+    { actionTypeId: data.actionTypeId, executionRowId: data.executionRowId, totalEstimated: data.totalEstimated, traceId: workerCtx.traceId, attemptsMade },
+    `${LOG_PREFIX} picked up${isRetry ? ` (retry ${attemptsMade + 1}/${totalAttempts})` : ''}`,
   );
 
   // ── Load action_type record + OT schema ──
+  // Fase 1: si el job trae un versionId snapshotted, cargamos ESA versión
+  // (no la current). Así consistimos canvas→enqueue→ejecución aunque el
+  // usuario haya editado el action type mientras el job estaba en cola.
   let loaded;
   try {
-    loaded = await loadActionType(data.actionTypeId);
-  } catch (err: any) {
-    await finalizeExecution(data.executionRowId, {
-      workspaceId: data.workspaceId,
-      userId:      data.userId,
-      loaded:      null,
-      succeeded:   false,
-      error:       err?.message || 'Failed to load action type',
-      report:      makeEmptyReport(data, { totalMs: Date.now() - t0 }),
+    loaded = await loadActionType(data.actionTypeId, {
+      versionId: data.actionTypeVersionId ?? undefined,
     });
+  } catch (err: any) {
+    await logEvent(workerCtx, 'load.failed', 'error', { error: err?.message });
+    await finalizeExecution(data.executionRowId, {
+      workspaceId:             data.workspaceId,
+      userId:                  data.userId,
+      loaded:                  null,
+      succeeded:               false,
+      error:                   err?.message || 'Failed to load action type',
+      report:                  makeEmptyReport(data, { totalMs: Date.now() - t0 }),
+      traceId:                 workerCtx.traceId,
+      rootTraceId:             workerCtx.rootTraceId,
+      actionTypeVersionId:     data.actionTypeVersionId     ?? null,
+      actionTypeVersionNumber: data.actionTypeVersionNumber ?? null,
+      idempotencyKey:          data.idempotencyKey ?? null,
+    });
+    await logEvent(workerCtx, 'worker.failed', 'error', { phase: 'load', error: err?.message }, Date.now() - t0);
+    await flushAll();
     throw err;
   }
 
@@ -64,14 +149,22 @@ async function processJob(job: Job<ActionTypeJobData>): Promise<void> {
     const error = !executor
       ? `No executor registered for service "${loaded.config.service}"`
       : `Service "${loaded.config.service}" does not support streaming`;
+    await logEvent(workerCtx, 'delegate.failed', 'error', { error });
     await finalizeExecution(data.executionRowId, {
-      workspaceId: data.workspaceId,
-      userId:      data.userId,
+      workspaceId:             data.workspaceId,
+      userId:                  data.userId,
       loaded,
-      succeeded:   false,
+      succeeded:               false,
       error,
-      report:      makeEmptyReport(data, { totalMs: Date.now() - t0 }, loaded),
+      report:                  makeEmptyReport(data, { totalMs: Date.now() - t0 }, loaded),
+      traceId:                 workerCtx.traceId,
+      rootTraceId:             workerCtx.rootTraceId,
+      actionTypeVersionId:     loaded.version?.id     ?? data.actionTypeVersionId     ?? null,
+      actionTypeVersionNumber: loaded.version?.number ?? data.actionTypeVersionNumber ?? null,
+      idempotencyKey:          data.idempotencyKey ?? null,
     });
+    await logEvent(workerCtx, 'worker.failed', 'error', { phase: 'delegate', error }, Date.now() - t0);
+    await flushAll();
     throw new Error(error);
   }
 
@@ -94,7 +187,11 @@ async function processJob(job: Job<ActionTypeJobData>): Promise<void> {
       userId:     data.userId,
     },
     ctx,
-    { persistRowId: data.executionRowId },
+    {
+      persistRowId:         data.executionRowId,
+      obsContext:           workerCtx,
+      sourceIdempotencyKey: data.idempotencyKey ?? null,
+    },
   );
   const serviceMs = Date.now() - tSvc;
   const totalMs   = Date.now() - t0;
@@ -127,14 +224,49 @@ async function processJob(job: Job<ActionTypeJobData>): Promise<void> {
     timing:  { validationMs: 0, serviceMs, syncMs: 0, totalMs },
   };
 
+  const succeeded = streamResult.sync.errors.length === 0 && !streamResult.cancelled;
+
   await finalizeExecution(data.executionRowId, {
-    workspaceId: data.workspaceId,
-    userId:      data.userId,
+    workspaceId:             data.workspaceId,
+    userId:                  data.userId,
     loaded,
-    succeeded:   streamResult.sync.errors.length === 0 && !streamResult.cancelled,
-    error:       streamResult.cancelled ? 'Cancelled' : null,
+    succeeded,
+    error:                   streamResult.cancelled ? 'Cancelled' : null,
     report,
+    traceId:                 workerCtx.traceId,
+    rootTraceId:             workerCtx.rootTraceId,
+    actionTypeVersionId:     loaded.version?.id     ?? data.actionTypeVersionId     ?? null,
+    actionTypeVersionNumber: loaded.version?.number ?? data.actionTypeVersionNumber ?? null,
+    idempotencyKey:          data.idempotencyKey ?? null,
   });
+
+  await logEvent(
+    workerCtx,
+    succeeded ? 'worker.completed' : 'worker.failed',
+    succeeded ? 'info' : 'error',
+    {
+      upserted:       streamResult.sync.upserted,
+      updated:        streamResult.sync.updated,
+      errors:         streamResult.sync.errors.length,
+      pages:          streamResult.pagesProcessed,
+      cancelled:      streamResult.cancelled,
+      totalRows:      streamResult.totalRows,
+      attemptsMade,
+      isRetry,
+    },
+    totalMs,
+  );
+
+  // Fase 3.7 — señal explícita de "recovery" cuando un retry logra lo
+  // que un intento previo no pudo. Diagnóstico directo: "este trabajo
+  // habría fallado sin el retry automático del queue".
+  if (succeeded && isRetry) {
+    await logEvent(workerCtx, 'worker.retry_recovered', 'info', {
+      attemptsMade,
+      totalAttempts,
+      totalMs,
+    });
+  }
 
   workerLogger.info(
     {
@@ -145,9 +277,13 @@ async function processJob(job: Job<ActionTypeJobData>): Promise<void> {
       errors:         streamResult.sync.errors.length,
       pages:          streamResult.pagesProcessed,
       totalMs,
+      traceId:        workerCtx.traceId,
     },
     `${LOG_PREFIX} finished`,
   );
+
+  // Garantía punto-a-punto: flush antes de devolver el control a BullMQ
+  await flushAll();
 }
 
 // ============================================================================
@@ -185,6 +321,8 @@ export function startActionTypeExecutionWorker(): Worker<ActionTypeJobData> {
 
 export async function stopActionTypeExecutionWorker(): Promise<void> {
   if (!worker) return;
+  // Flush remanente antes de cerrar — mejor pérdida de 0 que parcial
+  await flushAll().catch(() => {});
   await worker.close();
   worker = null;
 }

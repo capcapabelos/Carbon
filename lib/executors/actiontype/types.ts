@@ -7,6 +7,23 @@
 // or debug an execution ends up in ActionTypeExecutionReport.
 // ═══════════════════════════════════════════════════════════════════
 
+// ── Fase 8.1 — Contract enum ───────────────────────────────────────
+//
+// Declarative wrapper contract mirrors the 2×2 matrix from Fase 8:
+//   · reciprocal = Q1 — OT↔service bi-sync (OT provee input + response
+//                 enriquece OT).
+//   · inbound    = Q3 — service → OT. El service emite, el OT recibe.
+//                 Sin input mapping OT-scoped.
+//   · outbound   = Q2 — OT → service. OT dicta, side-effect vive fuera.
+//                 Sin output mapping ni PK check.
+//   · stepped    = Q4 — workflow-scoped. Mapping lee de step outputs
+//                 del canvas; OT es nominal (audit) o ausente.
+//
+// DB source of truth: `action_types.contract` + `action_type_versions.contract`.
+export type Contract = 'reciprocal' | 'inbound' | 'outbound' | 'stepped';
+
+export const CONTRACTS: readonly Contract[] = ['reciprocal', 'inbound', 'outbound', 'stepped'] as const;
+
 // ── DB record shape (subset of the action_types row we care about) ──
 
 export interface ActionTypeRecord {
@@ -23,6 +40,35 @@ export interface ActionTypeRecord {
   config: Record<string, any>;
   submission: Record<string, any>;
   metadata: Record<string, any>;
+  /** Fase 8.1 — declarative contract. NOT NULL in DB, default 'reciprocal'. */
+  contract: Contract;
+
+  // Fase 1 — punteros al snapshot de versión activo.
+  // Null/0 sólo en estado pre-backfill (no debería ocurrir en prod).
+  current_version_id?: string | null;
+  current_version_number?: number;
+}
+
+// ── Snapshot inmutable (fila de action_type_versions) ──
+
+export interface ActionTypeVersionRecord {
+  id: string;
+  action_type_id: string;
+  workspace_id: string;
+  version_number: number;
+  config_hash: string;          // 64 hex chars (SHA-256)
+  config: Record<string, any>;
+  submission: Record<string, any>;
+  kind: string;
+  operation: string;
+  target_object_type_id: string | null;
+  target_link_type_id: string | null;
+  /** Fase 8.1 — snapshoted at version create time. Runtime uses this
+   *  over record.contract so historical runs reproduce against the
+   *  contract vigent at the snapshot moment. */
+  contract: Contract;
+  created_by: string | null;
+  created_at: string;
 }
 
 // ── OT schema (resolved from /api/model-style query) ──
@@ -75,6 +121,11 @@ export interface ConnectorConfig {
   mapping: { rows: MappingRowRuntime[] };
   templateVersion?: number;
   persistToOntology?: boolean;
+  /** Fase 8.1 — declarative contract.
+   *  Informational copy of `LoadedActionType.contract` (from DB column).
+   *  Optional to preserve back-compat with pre-migration configs.
+   *  Runtime authoritative source: `LoadedActionType.contract`. */
+  contract?: Contract;
 }
 
 // ── Context passed through every phase of an execution ──
@@ -85,6 +136,10 @@ export interface ActionTypeContext {
   userId: string;
   /** Optional upstream item from the workflow (used to resolve `direct` input mappings). */
   upstreamItem?: Record<string, any>;
+  /** Fase 8.3 — outputs de nodos previos del canvas, indexados por nodeId.
+   *  Consumido por el mapping resolver cuando contract='stepped' para
+   *  exponer `$step.<nodeId>.output.<field>` al JSONata eval. */
+  stepOutputs?: Record<string, any>;
   /** Optional execution identifier for cross-system tracing. */
   executionId?: string;
 }
@@ -93,9 +148,24 @@ export interface ActionTypeContext {
 
 export interface LoadedActionType {
   record: ActionTypeRecord;
+  /**
+   * Fase 1 — versión activa/solicitada desde action_type_versions.
+   * null sólo en fallback defensivo (pre-backfill). A partir del
+   * backfill 20260518 SIEMPRE hay versión; cualquier LoadedActionType
+   * con version = null debe logearse como anomalía.
+   */
+  version: {
+    id: string;
+    number: number;
+    hash: string;
+  } | null;
   config: ConnectorConfig;
   ot: OtSchema | null;                 // null only if target_object_type_id missing (defensive)
   direction: 'read' | 'write' | 'readwrite';
+  /** Fase 8.1 — authoritative contract resolved from version snapshot
+   *  (preferred) or record (fallback). Drives validation, mapping
+   *  source resolution, and ot-sync execution downstream. */
+  contract: Contract;
 }
 
 // ── Validation result returned by validate() BEFORE any side effect ──
@@ -149,6 +219,16 @@ export interface OtSyncResult {
 }
 
 // ── Final execution report (auditable, persistable) ──
+//
+// NOTA Fase 0 — este report sigue siendo persistido como SUMMARY en
+// la columna `action_type_executions.report` (JSONB) para consumidores
+// legacy y queries rápidas. Pero desde Fase 0 la SOURCE OF TRUTH de la
+// trazabilidad es la tabla `action_type_events` (granularidad atómica
+// por phase, W3C Trace Context-compatible). Para diagnóstico profundo,
+// reconstruir SIEMPRE desde events, no desde este objeto.
+//
+// Fase 1 evaluará dejarlo como `@deprecated` en favor de un endpoint
+// `GET /executions/:id/summary` que derive desde events.
 
 export interface ActionTypeExecutionReport {
   actionTypeId: string;

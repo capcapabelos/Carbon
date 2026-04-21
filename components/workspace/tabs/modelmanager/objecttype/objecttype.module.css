@@ -588,8 +588,11 @@
 .sectionEmptyIconOutlined svg polyline,
 .sectionEmptyIconOutlined svg line {
   fill: var(--ws-bg, #f8f9fa) !important;
-  stroke: #8b8b96;
-  stroke-width: 0.8;
+  stroke: rgba(139,139,150,0.7);
+  stroke-width: 0.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
 }
 
 /* Elegant scroll container for compact lists (Properties / Action types

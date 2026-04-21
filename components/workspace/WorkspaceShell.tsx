@@ -102,6 +102,7 @@ const OrganizationTab   = dynamic(() => import('./tabs/organization/Organization
 
 import GlobalSearchModal from './GlobalSearchModal';
 import ApplicationsModal, { type AppDefinition } from './tabs/applications/ApplicationsTab';
+export type { AppDefinition };
 
 // ============================================================================
 // APP DEFINITIONS — all launchable applications
@@ -254,6 +255,11 @@ interface WorkspaceContextType {
   openDatasets: () => void;
   openOrganization: () => void;
   openGlobalSearch: () => void;
+  appDefinitions: AppDefinition[];
+  favorites: string[];
+  toggleFavorite: (appId: string) => void;
+  openApp: (app: AppDefinition) => void;
+  openApplicationsModal: () => void;
   activePanel: PanelType;
   setActivePanel: (panel: PanelType) => void;
   togglePanel: (panel: NonNullable<PanelType>) => void;
@@ -382,14 +388,14 @@ const RECENT_ICON_MAP: Record<string, string> = {
   page: 'document', dataset_tab: 'th',
 };
 
-function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: RecentIconType; iconName?: string; color: string; size?: number }) {
+export function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: RecentIconType; iconName?: string; color: string; size?: number }) {
   // If a custom iconName is provided (e.g. object with its type icon), use it
   if (iconName) return <BpIcon name={iconName} size={size} color={color} />;
   const bpName = RECENT_ICON_MAP[iconType] || 'document';
   return <BpIcon name={bpName} size={size} color={color} />;
 }
 
-const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
+export const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
   folder: '#E8A838', project: '#E8A838', dataset: DATASET_COLOR, notebook: '#845EF7',
   source: '#2D8659', object: '#06B6D4', link: '#6366f1', app: '#26A69A',
   file: '#78909C', workflow: '#F59E0B',
@@ -1055,6 +1061,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   }, [navigateTo]);
 
   const openGlobalSearch = useCallback(() => setShowGlobalSearch(true), []);
+  const openApplicationsModal = useCallback(() => setShowAppsModal(true), []);
 
   // Ask Ciro — placeholder: for now just logs / can be wired to a modal or panel
   const openAskCiro = useCallback(() => {
@@ -1084,12 +1091,13 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     currentView, navigateTo, trackRecent, recents,
     openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization,
     openGlobalSearch, activePanel, setActivePanel, togglePanel, railExpanded, setRailExpanded,
+    appDefinitions, favorites, toggleFavorite, openApp: handleOpenApp, openApplicationsModal,
     openTab: navigateTo, tabs: [currentView], activeTabId: currentView.id,
     setActiveTab: () => {}, closeTab: () => openHome(),
     closeOtherTabs: () => {}, closeAllTabs: () => openHome(),
     pinTab: () => {}, unpinTab: () => {},
     updateTab: (id: string, u: Partial<WorkspaceTab>) => { setCurrentView(prev => prev.id === id ? { ...prev, ...u } : prev); },
-  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openGlobalSearch, activePanel, togglePanel, railExpanded, openHome]);
+  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openGlobalSearch, activePanel, togglePanel, railExpanded, openHome, appDefinitions, favorites, toggleFavorite, handleOpenApp, openApplicationsModal]);
 
   const hasPanel = activePanel !== null;
 

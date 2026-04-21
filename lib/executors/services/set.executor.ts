@@ -11,6 +11,8 @@ export const setExecutor: ServiceExecutor = {
 
   supportedOperations: ['set:execute'],
 
+  supportedContracts: ['stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { parameters } = request;
 

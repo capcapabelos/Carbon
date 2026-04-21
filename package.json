@@ -33,7 +33,10 @@
     "redis:flush-completed": "dotenv -e .env.local -- tsx scripts/flush-completed-jobs.ts",
     "index-tools": "dotenv -e .env.local -- tsx scripts/index-tools.ts",
     "redis:clean-safe": "dotenv -e .env.local -- tsx scripts/flush-completed-jobs.ts",
-    "backfill:workspaces": "dotenv -e .env.local -- tsx scripts/backfill-workspaces.ts"
+    "backfill:workspaces": "dotenv -e .env.local -- tsx scripts/backfill-workspaces.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:ui": "vitest --ui"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.71.2",
@@ -126,6 +129,7 @@
     "ioredis": "^5.8.1",
     "jose": "^6.0.11",
     "jsdom": "^27.3.0",
+    "jsonata": "^2.0.7",
     "jsonwebtoken": "^9.0.2",
     "kuzu": "^0.11.3",
     "langdetect": "^0.2.1",
@@ -241,6 +245,7 @@
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
     "tsx": "^4.20.3",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
   }
 }

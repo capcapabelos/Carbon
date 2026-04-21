@@ -43,6 +43,10 @@ export function configToBody(config: ActionTypeConfig): Record<string, any> | { 
   let targetLinkTypeId:   string | null = null;
   let variantConfig: Record<string, any> = {};
   let extra: Record<string, any> = {};
+  // Fase 8.5 — contract auto-derivado para kind=connector desde la
+  // selección del ConnectorPicker. Se mantiene optional para kinds
+  // que no lo necesitan (object/link heredan el default DB).
+  let contract: 'reciprocal' | 'inbound' | 'outbound' | 'stepped' | undefined;
 
   if (step1.kind === 'object') {
     switch (step1.objectOperation) {
@@ -82,6 +86,10 @@ export function configToBody(config: ActionTypeConfig): Record<string, any> | { 
       mapping:         { rows: conn.rows },
       templateVersion: CONNECTOR_TEMPLATE_VERSION,
     };
+    // Fase 8.5 — contract prioritiza override del mapping editor (si el
+    // user abrió el drawer y cambió), sino usa el derivado inicial de
+    // la selección en el ConnectorPicker.
+    contract = conn.contract ?? sel.action.contract;
     extra = {
       metadata: {
         connector: {
@@ -104,6 +112,7 @@ export function configToBody(config: ActionTypeConfig): Record<string, any> | { 
     submission,
     projectId: saveLocation?.projectId || null,
     folderId:  saveLocation?.folderId || null,
+    ...(contract !== undefined ? { contract } : {}),
     ...extra,
   };
 }

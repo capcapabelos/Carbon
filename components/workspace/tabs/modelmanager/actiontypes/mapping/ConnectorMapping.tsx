@@ -10,6 +10,15 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import dynamic from 'next/dynamic';
+
+// Fase 5.7 — lazy-load del editor Monaco. jsonata + monaco quedan
+// fuera del bundle principal hasta que un user abra la submenu de
+// `computed` por primera vez.
+const ExpressionEditor = dynamic(() => import('./ExpressionEditor'), {
+  ssr:     false,
+  loading: () => <div style={{ padding: 12, fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>Loading editor…</div>,
+});
 import s from '../actionwizard.module.css';
 import ObjectTypeSelector from '../ObjectTypeSelector';
 import type { ConnectorSelection } from '../ConnectorPicker';
@@ -19,6 +28,14 @@ import type { ExternalFieldType } from '../templates';
 import { getServiceIconUrl } from '@/lib/nodes/service-utils';
 import { renderIconByName, renderDataTypeIcon } from '../../objecttype/IconColorPicker';
 import type { SelectedObjectType } from './types';
+// Fase 8.5.c — contract mode header + override drawer
+import ContractModeHeader from './ContractModeHeader';
+import ContractModeDrawer from './ContractModeDrawer';
+import {
+  contractBehavior,
+  deriveContractFromOperation,
+} from '@/lib/executors/actiontype/contract';
+import type { Contract } from '@/lib/executors/actiontype/types';
 
 // ============================================================================
 // TYPES
@@ -44,6 +61,31 @@ interface Props {
 
 let idCounter = 0;
 function genId(): string { return `cm_${Date.now()}_${++idCounter}`; }
+
+// Fase 5.7 — ExternalFieldType (wizard) → InferredType (engine).
+// Usado para dar el `targetType` al ExpressionEditor → soft warning si
+// el user escribe algo que no encaja con el tipo del campo destino.
+function mapFieldTypeToInferred(
+  ft?: string,
+): 'number' | 'string' | 'boolean' | 'array' | 'object' | 'date' | 'unknown' {
+  switch (ft) {
+    case 'number':
+    case 'decimal':   return 'number';
+    case 'boolean':   return 'boolean';
+    case 'date':
+    case 'datetime':  return 'date';
+    case 'json':      return 'object';
+    case 'string':
+    case 'text':
+    case 'email':
+    case 'url':
+    case 'uuid':
+    case 'richtext':
+    case 'file':
+    case 'enum':      return 'string';
+    default:          return 'unknown';
+  }
+}
 
 function fieldDirectionLabel(dir: string): string {
   if (dir === 'input') return 'INPUT';
@@ -109,8 +151,10 @@ function ServiceIcon({ serviceName, size = 18 }: { serviceName: string; size?: n
 // ============================================================================
 
 const STRATEGY_OPTIONS: { value: ConnectorFieldMapping['strategy']; label: string; hasSubmenu: boolean }[] = [
-  { value: 'direct', label: 'OT Property', hasSubmenu: true },
-  { value: 'static', label: 'Static value', hasSubmenu: true },
+  { value: 'direct',   label: 'OT Property',     hasSubmenu: true },
+  { value: 'static',   label: 'Static value',    hasSubmenu: true },
+  // Fase 5.7 — computed expressions (JSONata) expuestas en el picker.
+  { value: 'computed', label: 'Computed (ƒ)',    hasSubmenu: true },
 ];
 
 // ============================================================================
@@ -151,6 +195,22 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
   // ── OT properties ──
   const [properties, setProperties] = useState<ObjectTypeProperty[]>([]);
   const [propsLoading, setPropsLoading] = useState(false);
+
+  // ── Fase 8.5.c — contract mode (resolution + drawer state) ──
+  //
+  // El contract vive en `value.contract` (seteado por el wizard desde
+  // ConnectorPicker via useEffect). Si no está, lo derivamos del
+  // operation como fallback. La resolución es estable: `useMemo`.
+  const contract: Contract = useMemo(
+    () => value.contract ?? deriveContractFromOperation(operation),
+    [value.contract, operation],
+  );
+  const behavior = useMemo(() => contractBehavior(contract), [contract]);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const applyContract = useCallback((next: Contract) => {
+    onChange({ ...value, contract: next });
+    setDrawerOpen(false);
+  }, [value, onChange]);
 
   // ── Mapping row menu state ──
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
@@ -327,7 +387,7 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
       {/* ── Action summary header ── */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
         background: 'var(--ws-bg-subtle, #fafbfc)', borderRadius: 8,
-        border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', marginBottom: 18 }}>
+        border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', marginBottom: 12 }}>
         <ServiceIcon serviceName={service} size={22} />
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #24292f)' }}>
@@ -337,16 +397,21 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
             {actionTemplate.description}
           </div>
         </div>
-        <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 4,
-          background: actionTemplate.direction === 'write' ? 'rgba(45,114,210,0.1)' : actionTemplate.direction === 'read' ? 'rgba(35,133,81,0.1)' : 'rgba(184,110,0,0.1)',
-          color: actionTemplate.direction === 'write' ? '#2d72d2' : actionTemplate.direction === 'read' ? '#238551' : '#b86e00',
-        }}>
-          {actionTemplate.direction === 'write' ? 'WRITE' : actionTemplate.direction === 'read' ? 'READ' : 'READ/WRITE'}
-        </span>
       </div>
 
+      {/* ── Fase 8.5.c — contract mode header (reemplaza el WRITE/READ badge) ── */}
+      <ContractModeHeader
+        contract={contract}
+        serviceDisplayName={app.displayName}
+        objectTypeName={value.objectType?.name ?? null}
+        onChangeRequest={() => setDrawerOpen(true)}
+      />
+
       {/* ── Object Type selector ── */}
-      <div className={s.sectionLabel}>Backing Object Type</div>
+      {/* Fase 8.5.c — en contracts stepped el OT es opcional (solo audit). */}
+      <div className={s.sectionLabel}>
+        {behavior.requiresOt ? 'Backing Object Type' : 'Audit object type (optional)'}
+      </div>
       <ObjectTypeSelector value={selectedOt} onChange={handleOtChange} />
 
       {/* ════════════════════════════════════════════════════════
@@ -354,8 +419,11 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
           semantically does not accept inputs AND has no pre-existing
           input rows (common sense: no blue "Add" button where it
           wouldn't apply).
+
+          Fase 8.5.c — además gateado por el contract:
+          inbound (service → OT) nunca tiene input mapping.
           ════════════════════════════════════════════════════════ */}
-      {(allowedDirs.input || dataInputRows.length > 0) && (
+      {behavior.requiresInputMapping && (allowedDirs.input || dataInputRows.length > 0) && (
       <>
       <div className={s.sectionLabel} style={{ marginTop: 20 }}>
         Input mapping
@@ -414,8 +482,11 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
           Output mapping (External → OT) — hidden when the action
           semantically does not produce outputs AND has no pre-existing
           output rows.
+
+          Fase 8.5.c — gateado también por contract:
+          outbound (OT → service) y stepped no tienen output mapping.
           ════════════════════════════════════════════════════════ */}
-      {(allowedDirs.output || dataOutputRows.length > 0) && (
+      {behavior.requiresOutputMapping && (allowedDirs.output || dataOutputRows.length > 0) && (
       <>
       <div className={s.sectionLabel} style={{ marginTop: 20 }}>
         Output mapping
@@ -619,6 +690,32 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
                     </div>
                   </>
                 )}
+
+                {menuStrategy === 'computed' && (
+                  <>
+                    <div style={{ padding: '8px 12px 6px', fontSize: 10, fontWeight: 700,
+                      color: 'var(--ws-text-tertiary, #8b949e)', letterSpacing: '0.06em' }}>
+                      COMPUTED EXPRESSION (JSONata)
+                    </div>
+                    <div style={{ padding: '4px 12px 10px', width: 460 }}>
+                      <ExpressionEditor
+                        value={activeMapping.strategy === 'computed' ? (activeMapping as any).expression ?? '' : ''}
+                        onChange={(expr) => applyMapping(activeRowId, { strategy: 'computed', expression: expr } as any)}
+                        scope={activeField.direction === 'output' ? 'output' : 'input'}
+                        targetType={mapFieldTypeToInferred(activeField.type)}
+                        mappingSource={behavior.mappingSource}
+                        height={110}
+                        placeholder={
+                          activeField.direction === 'output'
+                            ? 'e.g. $uppercase(item.name)'
+                            : behavior.mappingSource === 'stepped'
+                              ? 'e.g. $step.node1.output.packageName'
+                              : 'e.g. $sum(upstream.items.price)'
+                        }
+                      />
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </>,
@@ -659,6 +756,15 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
           }} />
         </div>,
         document.body,
+      )}
+
+      {/* ── Fase 8.5.c — Contract mode override drawer ── */}
+      {drawerOpen && (
+        <ContractModeDrawer
+          current={contract}
+          onApply={applyContract}
+          onClose={() => setDrawerOpen(false)}
+        />
       )}
     </div>
   );

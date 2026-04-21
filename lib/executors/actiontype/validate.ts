@@ -5,8 +5,22 @@
 // MUST call this first and short-circuit on `ok: false` — the whole
 // point is to never let a half-broken action_type hit the external
 // service.
+//
+// Fase 8.4 — contract-aware
+// ─────────────────────────
+// Cada check consulta la matriz `contractBehavior(loaded.contract)`
+// para decidir si aplica. Semántica por contrato:
+//
+//   reciprocal (Q1) : todos los checks aplican. OT + input/output maps + PK.
+//   inbound    (Q3) : OT + output map + PK. NO required-input check (no hay input).
+//   outbound   (Q2) : OT + input map. NO PK check, NO output validation.
+//   stepped    (Q4) : ningún OT check. Input map (contra $step). Nada más.
+//
+// El piso universal (audit, trace, permission) NO se toca aquí —
+// vive aguas arriba en el wrapper + guard.
 // ═══════════════════════════════════════════════════════════════════
 
+import { contractBehavior } from './contract';
 import type {
   LoadedActionType,
   MappingRowRuntime,
@@ -22,13 +36,16 @@ export function validateActionType(loaded: LoadedActionType): ValidationResult {
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
 
-  const { record, config, ot, direction } = loaded;
+  const { record, config, ot, contract } = loaded;
+  const behavior = contractBehavior(contract);
 
-  // ── 1. OT must exist ──────────────────────────────────────────
-  if (!ot) {
+  // ── 1. OT required (solo para contratos ontológicos) ─────────────
+  // stepped salta todo este bloque — el OT es nominal o ausente y no
+  // hay mapping resolution que lo necesite.
+  if (behavior.requiresOt && !ot) {
     errors.push({
       code: 'missing_ot',
-      message: `Action type "${record.name}" has no backing object type`,
+      message: `Action type "${record.name}" (contract=${contract}) requires a backing object type`,
     });
     return { ok: false, errors, warnings };
   }
@@ -37,19 +54,17 @@ export function validateActionType(loaded: LoadedActionType): ValidationResult {
   const inputRows  = rows.filter(r => r.field.direction === 'input'  || r.field.direction === 'bidirectional');
   const outputRows = rows.filter(r => r.field.direction === 'output' || r.field.direction === 'bidirectional');
 
-  // ── 2. PK mapping required for reads ──────────────────────────
+  // ── 2. PK mapping — gating por contract ──────────────────────────
   //
-  // Reads (get/getAll/search) need a way to identify which OT object
-  // each returned row belongs to.  That means at least ONE output row
-  // whose mapping is `direct` and whose propertyColumn equals the OT
-  // primary_key_column.  Without it, re-running the action produces
-  // duplicates — so we refuse to execute at all.
+  // Solo los contratos que escriben de vuelta al OT necesitan PK para
+  // upsert determinista. outbound/stepped: no sync-back → no PK check.
+  // reciprocal/inbound: PK obligatorio si la config activa persistToOntology.
   //
-  if ((direction === 'read' || direction === 'readwrite') && config.persistToOntology) {
+  if (behavior.requiresPkMapping && config.persistToOntology !== false && ot) {
     if (!ot.primaryKeyColumn) {
       errors.push({
         code: 'missing_pk_mapping',
-        message: `Object type "${ot.name}" has no primary_key_column — cannot sync reads to ontology`,
+        message: `Object type "${ot.name}" has no primary_key_column — contract '${contract}' requires it for sync-back`,
       });
     } else {
       const hasPkMapping = outputRows.some(r =>
@@ -59,49 +74,51 @@ export function validateActionType(loaded: LoadedActionType): ValidationResult {
       if (!hasPkMapping) {
         errors.push({
           code: 'missing_pk_mapping',
-          message: `Read actions require an output field mapped to the OT primary key (${ot.primaryKeyColumn})`,
+          message: `Contract '${contract}' requires an output field mapped to the OT primary key (${ot.primaryKeyColumn})`,
         });
       }
     }
   }
 
-  // ── 3. Required input fields must be mapped ───────────────────
-  for (const row of inputRows) {
-    if (row.field.required && row.mapping.strategy === 'unmapped') {
-      errors.push({
-        code: 'missing_required_input',
-        message: `Required input field "${row.field.displayName}" is not mapped`,
-        field: row.field.key,
-      });
+  // ── 3. Required input fields — solo si el contract usa input map ─
+  //
+  // inbound (Q3) no tiene input mapping (el servicio emite, no recibe).
+  // Skipeamos el check entero para no falsear como "required unmapped".
+  //
+  if (behavior.requiresInputMapping) {
+    for (const row of inputRows) {
+      if (row.field.required && row.mapping.strategy === 'unmapped') {
+        errors.push({
+          code: 'missing_required_input',
+          message: `Required input field "${row.field.displayName}" is not mapped`,
+          field: row.field.key,
+        });
+      }
     }
   }
 
-  // ── 4. Unknown OT columns referenced by mapping → warning ─────
+  // ── 4. Unknown OT columns → warning (solo si hay OT) ─────────────
   //
-  // If a mapping points to a propertyColumn that no longer exists
-  // on the OT (schema drift), we DON'T fail — we warn and will skip
-  // that field at sync time.  Failing here would make every schema
-  // edit break every action_type.
+  // stepped puede carecer de OT; sin OT no hay columnas conocidas
+  // contra las cuales comparar. En tal caso se omite la warning
+  // (mapping rows en stepped no deberían referenciar propertyColumn
+  // OT-scoped — UI deberá forbiddar en 8.5).
   //
-  const knownColumns = new Set(ot.properties.map(p => p.columnName));
-  for (const row of rows) {
-    const m = row.mapping;
-    if ((m.strategy === 'direct' || m.strategy === 'transformed') && !knownColumns.has(m.propertyColumn)) {
-      warnings.push({
-        code: 'unknown_property',
-        message: `Mapping references unknown property "${m.propertyColumn}" — it will be skipped`,
-        field: row.field.key,
-      });
+  if (ot) {
+    const knownColumns = new Set(ot.properties.map(p => p.columnName));
+    for (const row of rows) {
+      const m = row.mapping;
+      if ((m.strategy === 'direct' || m.strategy === 'transformed') && !knownColumns.has(m.propertyColumn)) {
+        warnings.push({
+          code: 'unknown_property',
+          message: `Mapping references unknown property "${m.propertyColumn}" — it will be skipped`,
+          field: row.field.key,
+        });
+      }
     }
   }
 
-  // ── 5. Template version drift → warning ───────────────────────
-  //
-  // If the stored templateVersion is older than the runtime-expected
-  // one, we warn.  We don't know the current version here (lives
-  // client-side in the template registry), so this is just a place-
-  // holder for future strict checks when we bump versions.
-  //
+  // ── 5. Template version drift → warning (futuro) ─────────────────
 
   return {
     ok: errors.length === 0,

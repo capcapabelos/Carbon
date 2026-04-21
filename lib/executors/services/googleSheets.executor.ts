@@ -32,6 +32,8 @@ export const googleSheetsExecutor: ServiceExecutor = {
     'trigger:anyUpdate',
   ],
 
+  supportedContracts: ['reciprocal', 'stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
     const opKey = `${resource}:${operation}`;

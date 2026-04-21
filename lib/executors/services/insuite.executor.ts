@@ -82,6 +82,8 @@ export const insuiteExecutor: ServiceExecutor = {
     'alert:send', 'eventLog:log', 'eventLog:decision', 'dashboardQuery:query',
   ],
 
+  supportedContracts: ['reciprocal', 'stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, userId } = request;
     const opKey = `${resource}:${operation}`;

@@ -131,6 +131,19 @@ export default function CreateActionTypeWizard({
     if (currentStep === 'mapping' && isDelete) setCurrentStep('metadata');
   }, [isDelete, currentStep]);
 
+  // Fase 8.5 — auto-sync derived contract from connector selection into
+  // the connectorMapping state. User can override later in the mapping
+  // header; this ensures the default propagates without manual threading.
+  React.useEffect(() => {
+    const sel = step1.connectorSelection;
+    if (!sel) return;
+    const derived = sel.action.contract;
+    if (!derived) return;
+    setConnectorMapping(prev =>
+      prev.contract === derived ? prev : { ...prev, contract: derived }
+    );
+  }, [step1.connectorSelection]);
+
   // ── Derive the effective OT for the current operation ──
   const effectiveOt: SelectedObjectType | null = (() => {
     if (step1.kind === 'object') {

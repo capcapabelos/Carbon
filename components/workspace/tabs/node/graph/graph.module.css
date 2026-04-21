@@ -273,8 +273,11 @@
 .sidebarEmptyIcon svg polyline,
 .sidebarEmptyIcon svg line {
   fill: var(--ws-bg, #f8f9fa) !important;
-  stroke: #b0b0b8;
-  stroke-width: 0.8;
+  stroke: rgba(176,176,184,0.75);
+  stroke-width: 0.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
 }
 
 .sidebarEmptyText {
@@ -381,8 +384,11 @@
 .canvasEmptyIcon svg polyline,
 .canvasEmptyIcon svg line {
   fill: var(--ws-bg, #f8f9fa) !important;
-  stroke: #8b8b96;
-  stroke-width: 0.8;
+  stroke: rgba(139,139,150,0.7);
+  stroke-width: 0.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
 }
 
 .canvasEmptyPhrase {

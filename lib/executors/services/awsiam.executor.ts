@@ -106,6 +106,8 @@ export const awsIamExecutor: ServiceExecutor = {
     'group:create', 'group:delete', 'group:get', 'group:getMany', 'group:update',
   ],
 
+  supportedContracts: ['outbound'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
     const opKey = `${resource}:${operation}`;

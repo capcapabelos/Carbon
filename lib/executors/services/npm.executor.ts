@@ -17,6 +17,8 @@ export const npmExecutor: ServiceExecutor = {
     'distTag:getMany', 'distTag:update',
   ],
 
+  supportedContracts: ['stepped', 'inbound'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
     const opKey = `${resource}:${operation}`;

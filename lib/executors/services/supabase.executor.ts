@@ -14,6 +14,8 @@ export const supabaseExecutor: ServiceExecutor = {
     'row:create', 'row:delete', 'row:get', 'row:getAll', 'row:update',
   ],
 
+  supportedContracts: ['reciprocal', 'stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
     const opKey = `${resource}:${operation}`;

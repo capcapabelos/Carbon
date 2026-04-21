@@ -20,6 +20,9 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { emitOntologyChange } from '@/lib/chains';
+import type { ExecutionContext } from '@/lib/observability';
+import { contractBehavior } from './contract';
 import type {
   LoadedActionType,
   OtSyncResult,
@@ -41,6 +44,8 @@ interface PreparedRow {
     status: string;
     created_by: string;
     metadata: Record<string, any>;
+    /** Fase 2 — idempotency key de la ejecución que escribe este row. */
+    source_idempotency_key: string | null;
   };
 }
 
@@ -48,24 +53,54 @@ interface PreparedRow {
 // PUBLIC API
 // ============================================================================
 
+export interface SyncContext {
+  workspaceId: string;
+  userId: string;
+  /** Fase 2 — idempotency key de la ejecución que dispara este sync.
+   *  Se persiste en cada row como `source_idempotency_key` para
+   *  auditoría y futura optimización skip-upsert. */
+  sourceIdempotencyKey?: string | null;
+
+  // ── Fase 6 — chain context (optional) ──────────────────────────
+  /** action_type.id que causó la mutación (typically loaded.record.id). */
+  actionTypeId?: string;
+  /** Execution ACTUAL — downstream triggers verán esto como upstream. */
+  executionId?: string;
+  /** Root de la cadena (propagado desde el wrapper). */
+  rootExecutionId?: string;
+  /** Trace raíz (propagado desde el wrapper). */
+  rootTraceId?: string;
+  /** Profundidad de ESTA ejecución (downstream será depth+1). */
+  depth?: number;
+  /** Context de observabilidad para emitir `ontology.changed` phase. */
+  obsContext?: ExecutionContext;
+}
+
 export async function syncOutputToOntology(
   loaded: LoadedActionType,
   items: ResolvedOutputItem[],
-  ctx: { workspaceId: string; userId: string },
+  ctx: SyncContext,
 ): Promise<OtSyncResult> {
   const result: OtSyncResult = { upserted: 0, updated: 0, skipped: 0, errors: [] };
+
+  // Fase 8.4 — defensa en profundidad. El caller (index.ts paso 8)
+  // ya gatea con contractBehavior.syncsToOt, pero duplicamos aquí el
+  // check para que cualquier llamada fuera del pipeline no escriba a
+  // OT si el contract no lo permite (outbound/stepped).
+  if (!contractBehavior(loaded.contract).syncsToOt) return result;
+
   if (!loaded.ot) return result;
 
   // ── 1. Build + dedupe rows ──────────────────────────────────────
   const prepared = buildRows(loaded, items, ctx, result);
   if (prepared.length === 0) return result;
 
-  // ── 2. Attempt bulk upsert ──────────────────────────────────────
-  const bulkOk = await tryBulkUpsert(prepared, result);
+  // ── 2. Attempt bulk upsert (+ emit ontology.changed per row) ────
+  const bulkOk = await tryBulkUpsert(prepared, result, loaded, ctx);
   if (bulkOk) return result;
 
-  // ── 3. Fallback: per-row isolation ──────────────────────────────
-  await fallbackPerRow(prepared, result);
+  // ── 3. Fallback: per-row isolation (+ emit per row) ─────────────
+  await fallbackPerRow(prepared, result, loaded, ctx);
   return result;
 }
 
@@ -76,7 +111,7 @@ export async function syncOutputToOntology(
 function buildRows(
   loaded: LoadedActionType,
   items: ResolvedOutputItem[],
-  ctx: { workspaceId: string; userId: string },
+  ctx: { workspaceId: string; userId: string; sourceIdempotencyKey?: string | null },
   result: OtSyncResult,
 ): PreparedRow[] {
   const ot = loaded.ot!;
@@ -107,14 +142,17 @@ function buildRows(
         created_by:     `action_type:${loaded.record.id}`,
         metadata: {
           external_source: {
-            action_type_id: loaded.record.id,
-            service:        loaded.config.service,
-            resource:       loaded.config.resource,
-            operation:      loaded.config.operation,
-            synced_at:      new Date().toISOString(),
-            raw:            item.raw,
+            action_type_id:         loaded.record.id,
+            action_type_version_id: loaded.version?.id ?? null,
+            service:                loaded.config.service,
+            resource:               loaded.config.resource,
+            operation:              loaded.config.operation,
+            synced_at:              new Date().toISOString(),
+            idempotency_key:        ctx.sourceIdempotencyKey ?? null,
+            raw:                    item.raw,
           },
         },
+        source_idempotency_key: ctx.sourceIdempotencyKey ?? null,
       },
     };
 
@@ -129,8 +167,16 @@ function buildRows(
  * Single bulk upsert — one HTTP round-trip for the whole batch.
  * Returns true on success; false means the caller should fall back
  * to per-row so per-row errors can be isolated.
+ *
+ * Fase 6.4 — emite `ontology.changed` per row exitoso al Redis Stream.
+ * Best-effort (emitOntologyChange nunca throws).
  */
-async function tryBulkUpsert(prepared: PreparedRow[], result: OtSyncResult): Promise<boolean> {
+async function tryBulkUpsert(
+  prepared: PreparedRow[],
+  result:   OtSyncResult,
+  loaded:   LoadedActionType,
+  ctx:      SyncContext,
+): Promise<boolean> {
   try {
     const { data, error } = await supabaseRLS
       .from('objects')
@@ -148,21 +194,40 @@ async function tryBulkUpsert(prepared: PreparedRow[], result: OtSyncResult): Pro
       return false;
     }
 
-    // Count upserted vs updated.  When the returned row count matches the
-    // input, we can pair them in order (Supabase preserves insert order).
+    // Count upserted vs updated + emit ontology.changed per row.
+    // Supabase preserva orden → pair data[i] ↔ prepared[i].
     const rows = data || [];
-    for (const r of rows) {
-      if (r?.created_at && r?.updated_at) {
-        const createdMs = Date.parse(r.created_at);
-        const updatedMs = Date.parse(r.updated_at);
-        if (Math.abs(updatedMs - createdMs) < 1000) result.upserted++;
-        else                                        result.updated++;
-      } else {
-        result.upserted++;
-      }
+    const pairable = Math.min(rows.length, prepared.length);
+    for (let i = 0; i < pairable; i++) {
+      const r = rows[i];
+      const p = prepared[i];
+      const isUpdate = r?.created_at && r?.updated_at
+        ? Math.abs(Date.parse(r.updated_at) - Date.parse(r.created_at)) >= 1000
+        : false;
+
+      if (isUpdate) result.updated++;
+      else          result.upserted++;
+
+      // Fase 6.4 — emit al Redis Stream (best-effort).
+      await emitOntologyChange({
+        eventType:           isUpdate ? 'objects.updated' : 'objects.upserted',
+        workspaceId:         ctx.workspaceId,
+        objectTypeId:        loaded.ot!.id,
+        objectId:            r?.id ?? null,
+        primaryKey:          p.row.primary_key,
+        properties:          p.row.properties,
+        actionTypeId:        ctx.actionTypeId        ?? loaded.record.id,
+        executedBy:          ctx.userId,
+        upstreamExecutionId: ctx.executionId         ?? null,
+        rootExecutionId:     ctx.rootExecutionId     ?? null,
+        rootTraceId:         ctx.rootTraceId         ?? null,
+        depth:               typeof ctx.depth === 'number' ? ctx.depth : 0,
+        obsContext:          ctx.obsContext,
+      });
     }
-    // If Supabase returned fewer rows than we sent, the delta was
-    // silently skipped — count them as upserted for reporting.
+
+    // Silently-skipped rows (delta > 0): contamos como upserted
+    // pero NO emitimos (no tenemos su id final → downstream no podría filtrar).
     const delta = prepared.length - rows.length;
     if (delta > 0) result.upserted += delta;
     return true;
@@ -176,8 +241,15 @@ async function tryBulkUpsert(prepared: PreparedRow[], result: OtSyncResult): Pro
  * Isolating fallback: per-row upsert so a single bad row doesn't
  * poison the rest of the batch.  Only invoked when the bulk path
  * fails.
+ *
+ * Fase 6.4 — emite `ontology.changed` per row exitoso.
  */
-async function fallbackPerRow(prepared: PreparedRow[], result: OtSyncResult) {
+async function fallbackPerRow(
+  prepared: PreparedRow[],
+  result:   OtSyncResult,
+  loaded:   LoadedActionType,
+  ctx:      SyncContext,
+) {
   for (const p of prepared) {
     try {
       const { data, error } = await supabaseRLS
@@ -200,14 +272,29 @@ async function fallbackPerRow(prepared: PreparedRow[], result: OtSyncResult) {
         continue;
       }
 
-      if (data?.created_at && data?.updated_at) {
-        const createdMs = Date.parse(data.created_at);
-        const updatedMs = Date.parse(data.updated_at);
-        if (Math.abs(updatedMs - createdMs) < 1000) result.upserted++;
-        else                                        result.updated++;
-      } else {
-        result.upserted++;
-      }
+      const isUpdate = data?.created_at && data?.updated_at
+        ? Math.abs(Date.parse(data.updated_at) - Date.parse(data.created_at)) >= 1000
+        : false;
+
+      if (isUpdate) result.updated++;
+      else          result.upserted++;
+
+      // Fase 6.4 — emit al Redis Stream (best-effort).
+      await emitOntologyChange({
+        eventType:           isUpdate ? 'objects.updated' : 'objects.upserted',
+        workspaceId:         ctx.workspaceId,
+        objectTypeId:        loaded.ot!.id,
+        objectId:            data?.id ?? null,
+        primaryKey:          p.row.primary_key,
+        properties:          p.row.properties,
+        actionTypeId:        ctx.actionTypeId        ?? loaded.record.id,
+        executedBy:          ctx.userId,
+        upstreamExecutionId: ctx.executionId         ?? null,
+        rootExecutionId:     ctx.rootExecutionId     ?? null,
+        rootTraceId:         ctx.rootTraceId         ?? null,
+        depth:               typeof ctx.depth === 'number' ? ctx.depth : 0,
+        obsContext:          ctx.obsContext,
+      });
     } catch (err: any) {
       result.errors.push({ row: p.raw, error: err?.message || 'Unknown upsert error' });
     }

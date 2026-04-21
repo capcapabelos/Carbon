@@ -121,6 +121,8 @@ export const awsSesExecutor: ServiceExecutor = {
     'customVerificationEmail:send', 'customVerificationEmail:update',
   ],
 
+  supportedContracts: ['outbound'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
     const opKey = `${resource}:${operation}`;

@@ -15,6 +15,8 @@ export const mongodbExecutor: ServiceExecutor = {
     ':insert', ':listSearchIndexes', ':update', ':updateSearchIndex',
   ],
 
+  supportedContracts: ['reciprocal', 'stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
 

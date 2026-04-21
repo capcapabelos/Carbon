@@ -11,7 +11,14 @@ import s from '../../linktypes/linktypes.module.css';
 import { renderIconByName } from '../../objecttype/IconColorPicker';
 import type { ActionTypeRecord } from '../types';
 import ExecutionHistoryPanel from './ExecutionHistoryPanel';
+import SubmissionPanel from './SubmissionPanel';
+import ExpressionHealthBanner from './ExpressionHealthBanner';
+import ExecutionChainsPanel from './ExecutionChainsPanel';
 import MappingPanel from './MappingPanel';
+import VersionHistoryPanel from './VersionHistoryPanel';
+import ContractBadge from './ContractBadge';
+import { contractUiCopy } from '@/lib/executors/actiontype/contract';
+import type { Contract } from '@/lib/executors/actiontype/types';
 
 interface Props {
   actionType: ActionTypeRecord;
@@ -19,7 +26,7 @@ interface Props {
   onBack: () => void;
 }
 
-type DetailTab = 'overview' | 'mapping' | 'submission' | 'history';
+type DetailTab = 'overview' | 'mapping' | 'submission' | 'versions' | 'history' | 'chains';
 
 const ACTION_ACCENT = 'var(--ws-text-secondary, #5c7080)';
 
@@ -100,7 +107,10 @@ export default function ActionTypeDetailView({ actionType: a, onBack }: Props) {
     { id: 'overview',   label: 'Overview',   bpIcon: 'application' },
     { id: 'mapping',    label: 'Mapping',    bpIcon: 'properties' },
     { id: 'submission', label: 'Submission', bpIcon: 'people' },
+    { id: 'versions',   label: 'Versions',   bpIcon: 'git-branch' },
     { id: 'history',    label: 'History',    bpIcon: 'time' },
+    // Fase 6.9 — causality graph de execution chains.
+    { id: 'chains',     label: 'Chains',     bpIcon: 'diagram-tree' },
   ];
 
   const rows: any[] = Array.isArray(a.config?.rows) ? a.config.rows : [];
@@ -155,6 +165,12 @@ export default function ActionTypeDetailView({ actionType: a, onBack }: Props) {
 
       {/* ═══ CONTENT ═══ */}
       <div className={s.detailMain}>
+        {/* Fase 5.6 — banner de expressions broken (solo si aplica). */}
+        <ExpressionHealthBanner
+          expressionCache={(a as any).expression_cache}
+          onJumpToTab={(t) => setTab(t)}
+        />
+
         {tab === 'overview' && (
           <div className={s.detailOverview}>
             {/* Header */}
@@ -363,6 +379,18 @@ export default function ActionTypeDetailView({ actionType: a, onBack }: Props) {
                     <span className={s.sideCardLabel}>Operation</span>
                     <span className={s.sideCardValue}>{a.operation}</span>
                   </div>
+                  {a.contract && (
+                    <div className={s.sideCardRow}>
+                      <span className={s.sideCardLabel}>Sync mode</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+                        <ContractBadge
+                          contract={a.contract as Contract}
+                          size="sm"
+                          title={contractUiCopy(a.contract as Contract).description}
+                        />
+                      </span>
+                    </div>
+                  )}
                   <div className={s.sideCardRow}>
                     <span className={s.sideCardLabel}>Parameters</span>
                     <span className={s.sideCardValue}>{rows.length}</span>
@@ -394,11 +422,27 @@ export default function ActionTypeDetailView({ actionType: a, onBack }: Props) {
           <MappingPanel actionType={a} />
         )}
 
+        {tab === 'versions' && (
+          <VersionHistoryPanel actionTypeId={a.id} />
+        )}
+
         {tab === 'history' && (
           <ExecutionHistoryPanel actionTypeId={a.id} />
         )}
 
-        {tab !== 'overview' && tab !== 'mapping' && tab !== 'history' && (
+        {tab === 'submission' && (
+          <SubmissionPanel
+            actionTypeId={a.id}
+            actionTypeName={a.name}
+            initialSubmission={a.submission as any}
+          />
+        )}
+
+        {tab === 'chains' && (
+          <ExecutionChainsPanel actionTypeId={a.id} />
+        )}
+
+        {tab !== 'overview' && tab !== 'mapping' && tab !== 'history' && tab !== 'versions' && tab !== 'submission' && tab !== 'chains' && (
           <div className={s.listEmpty} style={{ height: '100%' }}>
             <div style={{ opacity: 0.3 }}>{renderIconByName(navItems.find(n => n.id === tab)?.bpIcon || 'time', 36, 'var(--ws-text-quaternary)')}</div>
             <span style={{ fontSize: 14, color: 'var(--ws-text-tertiary)' }}>

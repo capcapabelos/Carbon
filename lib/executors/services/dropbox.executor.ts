@@ -26,6 +26,8 @@ export const dropboxExecutor: ServiceExecutor = {
     'search:query',
   ],
 
+  supportedContracts: ['stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
     const opKey = `${resource}:${operation}`;

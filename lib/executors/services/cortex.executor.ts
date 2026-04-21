@@ -16,6 +16,8 @@ export const cortexExecutor: ServiceExecutor = {
     'responder:execute',
   ],
 
+  supportedContracts: ['stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
     const opKey = `${resource}:${operation}`;

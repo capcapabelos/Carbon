@@ -13,6 +13,8 @@ export const redisExecutor: ServiceExecutor = {
     ':delete', ':get', ':incr', ':info', ':keys', ':llen', ':pop', ':publish', ':push', ':set',
   ],
 
+  supportedContracts: ['stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
 

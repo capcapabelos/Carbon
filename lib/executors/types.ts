@@ -91,6 +91,23 @@ export interface ServiceExecutor {
   supportedOperations?: string[];
 
   /**
+   * Fase 8.5 — Optional: contract types this executor is designed for.
+   *
+   * Declara los contracts bajo los que este service puede operar
+   * legítimamente. Si es undefined, el validator asume compatibilidad
+   * con los 3 contratos ontológicos (reciprocal/inbound/outbound) —
+   * `stepped` es opt-in explícito porque rota el eje del mapping y
+   * la mayoría de services no lo soportan naturalmente.
+   *
+   * Ejemplos:
+   *   · Airtable:   ['reciprocal', 'inbound', 'outbound']
+   *   · Stripe charge: ['outbound']          (solo write de side-effect)
+   *   · npm install:   ['stepped']           (workflow-only)
+   *   · httpRequest:   ['stepped', 'outbound'] (versátil)
+   */
+  supportedContracts?: Array<'reciprocal' | 'inbound' | 'outbound' | 'stepped'>;
+
+  /**
    * Optional: test the connection with the given credentials.
    * Used by the credentials test endpoint.
    */

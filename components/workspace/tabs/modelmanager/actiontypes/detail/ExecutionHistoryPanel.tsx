@@ -10,6 +10,12 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { renderIconByName } from '../../objecttype/IconColorPicker';
+import ExecutionTimelineView from './ExecutionTimelineView';
+import ExecutionChainBanner from './ExecutionChainBanner';
+import VersionBadge from './VersionBadge';
+import IdempotencyBadge from './IdempotencyBadge';
+import ResilienceBadge from './ResilienceBadge';
+import DenialBadge from './DenialBadge';
 
 // ============================================================================
 // TYPES
@@ -32,6 +38,25 @@ interface ExecutionRow {
   objects_skipped: number;
   error_count: number;
   duration_ms: number;
+  trace_id: string | null;
+  root_trace_id: string | null;
+  event_count: number;
+  action_type_version_id: string | null;
+  action_type_version_number: number | null;
+  idempotency_key: string | null;
+  canonical_payload_hash: string | null;
+  idempotency_user_key: string | null;
+  ttl_expires_at: string | null;
+  hit_count: number;
+  // Fase 3.8 — resiliencia operativa (contadores del event stream)
+  retry_count: number;
+  cb_blocked_count: number;
+  rate_limited_count: number;
+  recovered: boolean;
+  exhausted: boolean;
+  // Fase 4 — submission permissions
+  error_code: string | null;
+  denial_context: Record<string, any> | null;
   report: any;
   created_at: string;
 }
@@ -41,6 +66,10 @@ interface Stats {
   succeeded: number;
   failed: number;
   lastRun: string | null;
+  // Fase 4.8 — submission permissions
+  denied?: number;
+  deniedRatePct?: number;
+  topDeniedReasons?: Array<{ reason: string; count: number }>;
   totals: {
     itemsProduced: number;
     objectsUpserted: number;
@@ -49,6 +78,23 @@ interface Stats {
     errors: number;
   };
   avgDurationMs: number;
+  // Fase 5.9 — expression aggregates (null si ningún run tuvo exprs).
+  expressions?: {
+    runsWithExpressions: number;
+    evalCount:           number;
+    successCount:        number;
+    errorCount:          number;
+    timeoutCount:        number;
+    avgMsPerRun:         number;
+  } | null;
+  // Fase 6.10 — chains: causality metrics per action_type.
+  chains?: {
+    roots:            number;
+    links:            number;
+    chainsWithLinks:  number;  // chains con ≥2 nodos
+    maxDepth:         number;
+    avgDepth:         number;
+  } | null;
 }
 
 interface Props {
@@ -115,16 +161,71 @@ export default function ExecutionHistoryPanel({ actionTypeId }: Props) {
             Summary
           </span>
         </div>
-        <div style={styles.kpiGrid}>
-          <Kpi icon="play" label="Total runs" value={stats.total.toLocaleString()} tone="neutral" />
-          <Kpi icon="tick-circle" label="Success rate"
-            value={successRate !== null ? `${successRate}%` : '—'}
-            tone={successRate !== null ? (successRate >= 95 ? 'success' : successRate >= 70 ? 'warning' : 'error') : 'neutral'} />
-          <Kpi icon="stopwatch" label="Avg duration" value={formatDuration(stats.avgDurationMs)} tone="neutral" />
-          <Kpi icon="history" label="Last run"
-            value={stats.lastRun ? formatRelativeTime(stats.lastRun) : '—'}
-            tone="neutral" isLast />
-        </div>
+        {(() => {
+          // Fase 6.10 — grid dinámico: 4 base + 1 por cada KPI condicional.
+          const hasDenied = (stats.denied ?? 0) > 0;
+          const hasExpr   = !!stats.expressions && stats.expressions.evalCount > 0;
+          const hasChains = !!stats.chains && stats.chains.chainsWithLinks > 0;
+          const cols = 4 + (hasDenied ? 1 : 0) + (hasExpr ? 1 : 0) + (hasChains ? 1 : 0);
+          return (
+            <div style={{ ...styles.kpiGrid, gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+              <Kpi icon="play" label="Total runs" value={stats.total.toLocaleString()} tone="neutral" />
+              <Kpi icon="tick-circle" label="Success rate"
+                value={successRate !== null ? `${successRate}%` : '—'}
+                tone={successRate !== null ? (successRate >= 95 ? 'success' : successRate >= 70 ? 'warning' : 'error') : 'neutral'} />
+              <Kpi icon="stopwatch" label="Avg duration" value={formatDuration(stats.avgDurationMs)} tone="neutral" />
+              {hasDenied && (
+                <Kpi
+                  icon="disable"
+                  label="Denied"
+                  value={stats.denied!.toLocaleString()}
+                  sub={stats.deniedRatePct != null ? `${stats.deniedRatePct}% of total` : undefined}
+                  tone="error"
+                  title={(stats.topDeniedReasons ?? [])
+                    .map(r => `${r.reason}: ${r.count}`)
+                    .join('\n') || undefined}
+                />
+              )}
+              {hasExpr && (
+                <Kpi
+                  icon="function"
+                  label="Expressions"
+                  value={stats.expressions!.evalCount.toLocaleString()}
+                  sub={`avg ${stats.expressions!.avgMsPerRun}ms/run · ${stats.expressions!.runsWithExpressions} runs`}
+                  tone={
+                    (stats.expressions!.errorCount + stats.expressions!.timeoutCount) > 0
+                      ? 'warning'
+                      : 'success'
+                  }
+                  title={[
+                    `Evaluated: ${stats.expressions!.evalCount}`,
+                    `Success:   ${stats.expressions!.successCount}`,
+                    `Errors:    ${stats.expressions!.errorCount}`,
+                    `Timeouts:  ${stats.expressions!.timeoutCount}`,
+                  ].join('\n')}
+                />
+              )}
+              {hasChains && (
+                <Kpi
+                  icon="diagram-tree"
+                  label="Chains"
+                  value={stats.chains!.chainsWithLinks.toLocaleString()}
+                  sub={`depth max ${stats.chains!.maxDepth} · avg ${stats.chains!.avgDepth}`}
+                  tone="neutral"
+                  title={[
+                    `Chains with links: ${stats.chains!.chainsWithLinks}`,
+                    `Chain links:       ${stats.chains!.links}`,
+                    `Max depth:         ${stats.chains!.maxDepth}`,
+                    `Avg depth:         ${stats.chains!.avgDepth}`,
+                  ].join('\n')}
+                />
+              )}
+              <Kpi icon="history" label="Last run"
+                value={stats.lastRun ? formatRelativeTime(stats.lastRun) : '—'}
+                tone="neutral" isLast />
+            </div>
+          );
+        })()}
       </div>
 
       {/* ── Ontology impact ── */}
@@ -177,10 +278,13 @@ export default function ExecutionHistoryPanel({ actionTypeId }: Props) {
 // SUBCOMPONENTS
 // ============================================================================
 
-function Kpi({ icon, label, value, tone, isLast }: {
+function Kpi({ icon, label, value, sub, tone, isLast, title }: {
   icon: string; label: string; value: string;
+  sub?: string;
   tone: 'neutral' | 'success' | 'warning' | 'error';
   isLast?: boolean;
+  /** Tooltip (útil para breakdowns — ej. top denied reasons). */
+  title?: string;
 }) {
   const toneFg = {
     neutral: 'var(--ws-text, #24292f)',
@@ -196,7 +300,10 @@ function Kpi({ icon, label, value, tone, isLast }: {
   }[tone];
 
   return (
-    <div style={{ ...styles.kpiCell, ...(isLast ? { borderRight: 'none' } : null) }}>
+    <div
+      title={title}
+      style={{ ...styles.kpiCell, ...(isLast ? { borderRight: 'none' } : null) }}
+    >
       <div style={styles.kpiLabel}>
         {renderIconByName(icon, 12, toneAccent)}
         <span>{label}</span>
@@ -204,6 +311,11 @@ function Kpi({ icon, label, value, tone, isLast }: {
       <div style={{ fontSize: 20, fontWeight: 600, color: toneFg, lineHeight: 1.15, fontVariantNumeric: 'tabular-nums' }}>
         {value}
       </div>
+      {sub && (
+        <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 500, marginTop: -2 }}>
+          {sub}
+        </div>
+      )}
     </div>
   );
 }
@@ -240,9 +352,30 @@ function ExecutionItem({ row, expanded, onToggle, isLast }: {
 
         {/* Operation + service */}
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ws-text, #24292f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {row.operation} <span style={{ color: 'var(--ws-text-tertiary, #8b949e)' }}>on</span>{' '}
-            {row.service}
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 8,
+            fontSize: 13, fontWeight: 500, color: 'var(--ws-text, #24292f)',
+            overflow: 'hidden', whiteSpace: 'nowrap',
+          }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {row.operation} <span style={{ color: 'var(--ws-text-tertiary, #8b949e)' }}>on</span>{' '}
+              {row.service}
+            </span>
+            {row.action_type_version_number != null && (
+              <VersionBadge
+                versionNumber={row.action_type_version_number}
+                tone="historic"
+                size="sm"
+                title={row.action_type_version_id ?? undefined}
+              />
+            )}
+            {row.idempotency_key && (
+              <IdempotencyBadge
+                tone="armed"
+                size="sm"
+                title={`idempotency_key: ${row.idempotency_key}`}
+              />
+            )}
           </div>
           <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', marginTop: 1 }}>
             {formatAbsoluteTime(row.created_at)}
@@ -258,11 +391,43 @@ function ExecutionItem({ row, expanded, onToggle, isLast }: {
               <span>{impact} object{impact !== 1 ? 's' : ''}</span>
             </span>
           ) : null
+        ) : row.error_code === 'PERMISSION_DENIED' ? (
+          /* Fase 4 — denial reemplaza el chip genérico "Failed" con razón
+             canónica del submission guard, en vez del genérico de error. */
+          <DenialBadge
+            reason={(row.denial_context?.reason as string | undefined) ?? 'PERMISSION_DENIED'}
+            details={row.denial_context}
+            size="sm"
+          />
         ) : (
           <span style={{ ...styles.itemChip, background: 'rgba(205,66,70,0.08)', color: '#CD4246' }}>
             {renderIconByName('warning-sign', 10, '#CD4246')}
             <span>Failed</span>
           </span>
+        )}
+
+        {/* Fase 2 — replays chip: "esta execution original fue replayada N veces" */}
+        {row.hit_count > 0 && (
+          <IdempotencyBadge tone="hits" count={row.hit_count} size="sm" />
+        )}
+
+        {/* Fase 3.8 — Resiliencia operativa: chips condicionales. Cada uno
+            aparece sólo si el event stream lo registra, manteniendo el row
+            limpio cuando la ejecución fluyó sin obstáculos. */}
+        {row.recovered && (
+          <ResilienceBadge tone="recovered" size="sm" title="Retry succeeded where a prior attempt failed" />
+        )}
+        {row.retry_count > 0 && !row.recovered && (
+          <ResilienceBadge tone="retried" count={row.retry_count} size="sm" />
+        )}
+        {row.cb_blocked_count > 0 && (
+          <ResilienceBadge tone="cb-blocked" count={row.cb_blocked_count} size="sm" title="Circuit breaker rejected before reaching the service" />
+        )}
+        {row.rate_limited_count > 0 && (
+          <ResilienceBadge tone="rate-limited" count={row.rate_limited_count} size="sm" title="Local rate limiter bucket was empty" />
+        )}
+        {row.exhausted && (
+          <ResilienceBadge tone="exhausted" size="sm" title="Retry budget fully consumed" />
         )}
 
         {/* Duration */}
@@ -278,6 +443,17 @@ function ExecutionItem({ row, expanded, onToggle, isLast }: {
 
       {expanded && (
         <div style={styles.itemDetail}>
+          {/* Chain banner — sólo aparece si root_trace_id agrupa >1 ejecuciones */}
+          {row.trace_id && (
+            <ExecutionChainBanner traceId={row.trace_id} currentExecutionId={row.id} />
+          )}
+
+          {/* Timeline waterfall — corazón de la observabilidad Fase 0 */}
+          <ExecutionTimelineView
+            executionId={row.id}
+            isRunning={!row.succeeded && !row.error && row.duration_ms === 0}
+          />
+
           {row.error && (
             <DetailRow label="Error">
               <span style={{ color: '#CD4246' }}>{row.error}</span>

@@ -34,6 +34,8 @@ export const QUEUE_NAMES = {
   CANVAS_WORKFLOW_EXECUTION: 'canvas-workflow-execution',
   GRAPH_IMPORT: 'graph-import',
   ACTION_TYPE_EXECUTION: 'action-type-execution',
+  // Fase 6 — execution chains: dispatch worker consume this queue and invokes wrapper.
+  CHAIN_DISPATCH: 'chain-dispatch',
 } as const;
 
 export enum JobPriority { CRITICAL = 1, HIGH = 2, NORMAL = 3, LOW = 4 }
@@ -55,12 +57,16 @@ const studioTrainingPairsQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUE
 const canvasWorkflowExecutionQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.CANVAS_WORKFLOW_EXECUTION), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.CANVAS_WORKFLOW_EXECUTION).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 5000 }, priority: JobPriority.HIGH, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 1000 } } };
 const studioTrainingStatusQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_TRAINING_STATUS), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.STUDIO_TRAINING_STATUS).defaultJobOptions, attempts: 1, backoff: { type: 'fixed', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 300, count: 50 }, removeOnFail: { age: 600, count: 50 } } };
 const graphImportQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.GRAPH_IMPORT), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.GRAPH_IMPORT).defaultJobOptions, attempts: 3, backoff: { type: 'exponential', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 3600, count: 200 }, removeOnFail: { age: 86400, count: 100 } } };
-const actionTypeExecutionQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.ACTION_TYPE_EXECUTION), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.ACTION_TYPE_EXECUTION).defaultJobOptions, attempts: 1, priority: JobPriority.NORMAL, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 1000 } } };
+// Fase 3.7 — attempts:4 + exponential backoff. Idempotencia de Fase 2 (beginExecution UNIQUE on idempotency_key + replay semantics) cubre el riesgo de doble-ejecución en reintentos. Circuit breaker abierto al nivel delegate (Fase 3.6) propagará fallo al job; BullMQ reintentará el job entero tras backoff — para entonces el CB puede haberse cerrado.
+const actionTypeExecutionQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.ACTION_TYPE_EXECUTION), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.ACTION_TYPE_EXECUTION).defaultJobOptions, attempts: 4, backoff: { type: 'exponential', delay: 2000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 1000 } } };
+
+// Fase 6 — chain dispatch queue: el dispatcher-worker (consumer Redis Streams) enqueue aquí un job por cada match; el chain-dispatch-worker lo consume y invoca el wrapper. attempts:3 — errors transitorios (Redis, Supabase) se reintentan, PERMISSION_DENIED u otros canonicos NO. Idempotency de Fase 2 cubre dobles ejecuciones en retries.
+const chainDispatchQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.CHAIN_DISPATCH), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.CHAIN_DISPATCH).defaultJobOptions, attempts: 3, backoff: { type: 'exponential', delay: 1500 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 12 * 3600, count: 1000 }, removeOnFail: { age: 7 * 24 * 3600, count: 2000 } } };
 
 // QUEUE SINGLETONS
 let outlookWebhooksQueue: Queue | null = null; let persistenceQueue: Queue | null = null; let dataIngestionQueue: Queue | null = null; let workflowExecutionQueue: Queue | null = null; let profileSyncQueue: Queue | null = null; let hubspotPollingQueue: Queue | null = null;
 // let positionIngestionQueue: Queue | null = null; // no borrar
-let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null; let graphImportQueue: Queue | null = null; let actionTypeExecutionQueue: Queue | null = null;
+let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null; let graphImportQueue: Queue | null = null; let actionTypeExecutionQueue: Queue | null = null; let chainDispatchQueue: Queue | null = null;
 
 // QUEUE GETTERS
 export const getProfileSyncQueue = (): Queue => { if (!profileSyncQueue) { profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig); profileSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue initialized'); } return profileSyncQueue; };
@@ -80,6 +86,8 @@ export const getStudioTrainingStatusQueue = (): Queue => { if (!studioTrainingSt
 export const getCanvasWorkflowExecutionQueue = (): Queue => { if (!canvasWorkflowExecutionQueue) { canvasWorkflowExecutionQueue = new Queue(QUEUE_NAMES.CANVAS_WORKFLOW_EXECUTION, canvasWorkflowExecutionQueueConfig); canvasWorkflowExecutionQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.CANVAS_WORKFLOW_EXECUTION }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.CANVAS_WORKFLOW_EXECUTION }, 'Queue initialized (Canvas Workflow Execution)'); } return canvasWorkflowExecutionQueue; };
 export const getGraphImportQueue = (): Queue => { if (!graphImportQueue) { graphImportQueue = new Queue(QUEUE_NAMES.GRAPH_IMPORT, graphImportQueueConfig); graphImportQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.GRAPH_IMPORT }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.GRAPH_IMPORT }, 'Queue initialized (Graph Import)'); } return graphImportQueue; };
 export const getActionTypeExecutionQueue = (): Queue => { if (!actionTypeExecutionQueue) { actionTypeExecutionQueue = new Queue(QUEUE_NAMES.ACTION_TYPE_EXECUTION, actionTypeExecutionQueueConfig); actionTypeExecutionQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.ACTION_TYPE_EXECUTION }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.ACTION_TYPE_EXECUTION }, 'Queue initialized (Action Type Execution)'); } return actionTypeExecutionQueue; };
+// Fase 6 — chain dispatch queue (event-driven action_type triggers).
+export const getChainDispatchQueue = (): Queue => { if (!chainDispatchQueue) { chainDispatchQueue = new Queue(QUEUE_NAMES.CHAIN_DISPATCH, chainDispatchQueueConfig); chainDispatchQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.CHAIN_DISPATCH }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.CHAIN_DISPATCH }, 'Queue initialized (Chain Dispatch)'); } return chainDispatchQueue; };
 
 // AGGREGATE
 export const getAllQueues = (): Queue[] => [

@@ -17,6 +17,8 @@ export const microsoftSharePointExecutor: ServiceExecutor = {
     'list:get', 'list:getMany',
   ],
 
+  supportedContracts: ['reciprocal', 'stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
     const opKey = `${resource}:${operation}`;

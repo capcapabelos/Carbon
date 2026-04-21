@@ -18,6 +18,8 @@ export const n8nExecutor: ServiceExecutor = {
     'workflow:get', 'workflow:getAll', 'workflow:update',
   ],
 
+  supportedContracts: ['stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
     const opKey = `${resource}:${operation}`;

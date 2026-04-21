@@ -7,6 +7,8 @@ export const awsLambdaExecutor: ServiceExecutor = {
   name: 'AWS Lambda',
   supportedOperations: [':invoke'],  // No resource, just operation
 
+  supportedContracts: ['stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
 

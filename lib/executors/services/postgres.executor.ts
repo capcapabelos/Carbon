@@ -13,6 +13,8 @@ export const postgresExecutor: ServiceExecutor = {
     ':executeQuery', ':select', ':insert', ':update', ':delete', ':upsert',
   ],
 
+  supportedContracts: ['reciprocal', 'stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
 

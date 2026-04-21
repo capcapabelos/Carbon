@@ -23,6 +23,8 @@ export const quickbooksExecutor: ServiceExecutor = {
     'vendor:create', 'vendor:get', 'vendor:getAll', 'vendor:update',
   ],
 
+  supportedContracts: ['reciprocal', 'outbound', 'stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
     const opKey = `${resource}:${operation}`;

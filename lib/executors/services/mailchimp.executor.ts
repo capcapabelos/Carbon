@@ -17,6 +17,8 @@ export const mailchimpExecutor: ServiceExecutor = {
     'trigger:webhook',
   ],
 
+  supportedContracts: ['reciprocal', 'inbound', 'outbound'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
     const opKey = `${resource}:${operation}`;

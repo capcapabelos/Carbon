@@ -115,6 +115,8 @@ export const awsElbExecutor: ServiceExecutor = {
     'listenerCertificate:add', 'listenerCertificate:getMany', 'listenerCertificate:remove',
   ],
 
+  supportedContracts: ['outbound'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
     const opKey = `${resource}:${operation}`;

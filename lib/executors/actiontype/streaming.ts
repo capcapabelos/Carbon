@@ -15,6 +15,7 @@ import type { ExecuteRequest, ServiceExecutor, StreamBatch } from '../types';
 import { applyOutputMapping } from './mapping';
 import { syncOutputToOntology } from './ot-sync';
 import { updateProgress } from './persist';
+import { logEvent, childSpan, type ExecutionContext } from '@/lib/observability';
 import type {
   ActionTypeContext,
   LoadedActionType,
@@ -68,7 +69,33 @@ export interface StreamingOptions {
   progressInterval?: number;
   persistRowId?: string | null;
   signal?: AbortSignal;
+  /**
+   * ExecutionContext para emitir eventos batch.* en el subsistema de
+   * observabilidad. Si se omite, el streaming corre silencioso (path
+   * legacy — sólo para callers sin context aún migrado).
+   */
+  obsContext?: ExecutionContext;
+  /**
+   * Fase 2 — idempotency key de la ejecución que dispara el stream.
+   * Se propaga a cada batch ot-sync para escribir
+   * `source_idempotency_key` en cada object row.
+   */
+  sourceIdempotencyKey?: string | null;
+  /**
+   * Fase 6 — chain lineage. Se propaga a cada batch ot-sync para que
+   * los eventos `ontology.changed` emitidos lleven root+depth correctos.
+   */
+  rootExecutionId?: string | null;
+  chainDepth?:      number;
 }
+
+/**
+ * Sampling rate de eventos batch en streaming: emitimos batch.started
+ * y batch.completed para las primeras N páginas, la última, y cada 1
+ * de cada M en el medio. Evita 10k eventos en un pull de 10M filas.
+ */
+const BATCH_EVENT_HEAD_PAGES = 3;
+const BATCH_EVENT_SAMPLE_EVERY = 10;
 
 /**
  * Orchestrate a streaming read: pull batches from the service,
@@ -102,6 +129,7 @@ export async function runStreamingBatches(
 
   const start = Date.now();
   const iterable = executor.streamBatches(svcRequest, { pageSize, signal });
+  const obs = opts.obsContext;
 
   try {
     for await (const batch of iterable) {
@@ -109,6 +137,26 @@ export async function runStreamingBatches(
 
       totalRows = batch.total ?? totalRows;
       pagesProcessed++;
+
+      // ── Observabilidad: sampling adaptativo de batch events ──
+      const shouldEmitBatchEvent =
+        !!obs && (
+          pagesProcessed <= BATCH_EVENT_HEAD_PAGES ||
+          pagesProcessed % BATCH_EVENT_SAMPLE_EVERY === 0 ||
+          !batch.hasMore // último siempre
+        );
+
+      const batchCtx = shouldEmitBatchEvent && obs ? childSpan(obs) : undefined;
+      const batchStart = batchCtx ? Date.now() : 0;
+
+      if (batchCtx) {
+        await logEvent(batchCtx, 'batch.started', 'info', {
+          page:     pagesProcessed,
+          rowsInBatch: Array.isArray(batch.items) ? batch.items.length : 0,
+          hasMore:  batch.hasMore,
+          total:    batch.total ?? null,
+        });
+      }
 
       // ── Pure output mapping for this page ──
       const mapped = applyOutputMapping(loaded, batch.items);
@@ -124,13 +172,37 @@ export async function runStreamingBatches(
       // ── Sync this batch to the ontology ──
       if (loaded.config.persistToOntology && mapped.length > 0) {
         const batchSync = await syncOutputToOntology(loaded, mapped, {
-          workspaceId: ctx.workspaceId,
-          userId:      ctx.userId,
+          workspaceId:          ctx.workspaceId,
+          userId:               ctx.userId,
+          sourceIdempotencyKey: opts.sourceIdempotencyKey ?? null,
+          // Fase 6 — chain lineage completa.
+          actionTypeId:         loaded.record.id,
+          executionId:          opts.persistRowId ?? undefined,
+          rootExecutionId:      opts.rootExecutionId ?? (opts.persistRowId ?? undefined),
+          rootTraceId:          obs?.rootTraceId,
+          depth:                typeof opts.chainDepth === 'number' ? opts.chainDepth : 0,
+          obsContext:           obs,
         });
         aggregatedSync.upserted += batchSync.upserted;
         aggregatedSync.updated  += batchSync.updated;
         aggregatedSync.skipped  += batchSync.skipped;
         aggregatedSync.errors.push(...batchSync.errors);
+      }
+
+      if (batchCtx) {
+        await logEvent(
+          batchCtx,
+          'batch.completed',
+          'info',
+          {
+            page:            pagesProcessed,
+            mappedItems:     mapped.length,
+            upsertedRunning: aggregatedSync.upserted,
+            updatedRunning:  aggregatedSync.updated,
+            errorsRunning:   aggregatedSync.errors.length,
+          },
+          Date.now() - batchStart,
+        );
       }
 
       // ── Best-effort progress ping ──
@@ -153,6 +225,13 @@ export async function runStreamingBatches(
       row: { __phase: 'stream' },
       error: err?.message || 'Streaming iterator failed',
     });
+
+    if (obs) {
+      await logEvent(obs, 'batch.failed', 'error', {
+        page:   pagesProcessed,
+        error:  err?.message || 'Streaming iterator failed',
+      });
+    }
   }
 
   return {

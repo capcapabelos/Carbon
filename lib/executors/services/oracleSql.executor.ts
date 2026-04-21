@@ -13,6 +13,8 @@ export const oracleSqlExecutor: ServiceExecutor = {
     ':executeQuery', ':select', ':insert', ':update', ':delete', ':upsert', ':callProcedure',
   ],
 
+  supportedContracts: ['reciprocal', 'stepped'],
+
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
 
