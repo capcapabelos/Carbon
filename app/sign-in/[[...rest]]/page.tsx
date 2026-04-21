@@ -1,7 +1,6 @@
 'use client';
 
 import { SignIn } from '@clerk/nextjs';
-import Image from 'next/image';
 
 export default function SignInPage() {
   return (
@@ -32,14 +31,11 @@ export default function SignInPage() {
       />
 
       {/* Logo */}
-      <div style={{ marginBottom: '2rem', position: 'relative', zIndex: 1 }}>
-        <Image
+      <div style={{ marginBottom: '2rem', position: 'relative', zIndex: 1, width: 48, height: 48 }}>
+        <img
           src="/icons/node.png"
           alt="Logo"
-          width={48}
-          height={48}
-          style={{ borderRadius: '12px' }}
-          priority
+          style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: '12px' }}
         />
       </div>
 

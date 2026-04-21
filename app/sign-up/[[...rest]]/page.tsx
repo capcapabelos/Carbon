@@ -3,7 +3,6 @@
 import { SignUp, useAuth, useUser } from '@clerk/nextjs';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
-import Image from 'next/image';
 
 /**
  * Sign-up page with strict invitation-ticket enforcement.
@@ -110,8 +109,12 @@ export default function SignUpPage() {
         }}
       />
 
-      <div style={{ marginBottom: '2rem', position: 'relative', zIndex: 1 }}>
-        <Image src="/icons/node.png" alt="Logo" width={48} height={48} style={{ borderRadius: '12px' }} priority />
+      <div style={{ marginBottom: '2rem', position: 'relative', zIndex: 1, width: 48, height: 48 }}>
+        <img
+          src="/icons/node.png"
+          alt="Logo"
+          style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: '12px' }}
+        />
       </div>
 
       {/* Ticket email hint so the user knows which account this invitation is for. */}

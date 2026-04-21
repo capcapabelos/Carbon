@@ -411,6 +411,118 @@ export function resetMetrics() {
 
 /**
  * ============================================================================
+ * DASHBOARD METRICS
+ * ============================================================================
+ *
+ * Every dashboard metric is labelled with `source_kind` so we can measure
+ * adoption of the ontology-backed path (`object_type` with backing dataset)
+ * independently from the raw dataset path. This is the differentiator
+ * dimension — preserve it in every new metric added to this block.
+ *
+ * Labels:
+ *   widget_type  — 'kpi' | 'bar' | 'line' | 'area' | ... (DashboardWidget.type)
+ *   source_kind  — 'ontology_backed' | 'raw_dataset' | 'none'
+ *   status       — 'success' | 'error' | 'loading'
+ *   error_type   — 'timeout' | 'sql_syntax' | 'auth' | 'not_found' | 'network' | 'malformed' | 'other'
+ *   scope        — 'widget' | 'builder' | 'save'
+ *   failure_mode — 'network' | 'conflict' | 'validation' | 'server' | ...
+ */
+
+export const dashboardWidgetRendersTotal = new Counter({
+  name: 'dashboard_widget_renders_total',
+  help: 'Total number of dashboard widget render events',
+  labelNames: ['widget_type', 'source_kind', 'status'],
+  registers: [registry],
+});
+
+export const dashboardQueryDuration = new Histogram({
+  name: 'dashboard_query_duration_seconds',
+  help: 'Duration of a widget query fetch, client-measured',
+  labelNames: ['widget_type', 'source_kind'],
+  buckets: [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15],
+  registers: [registry],
+});
+
+export const dashboardQueryErrorsTotal = new Counter({
+  name: 'dashboard_query_errors_total',
+  help: 'Total number of widget query errors',
+  labelNames: ['widget_type', 'source_kind', 'error_type'],
+  registers: [registry],
+});
+
+export const dashboardClientErrorsTotal = new Counter({
+  name: 'dashboard_client_errors_total',
+  help: 'Total client-side errors caught by dashboard error boundaries',
+  labelNames: ['scope', 'widget_type', 'source_kind'],
+  registers: [registry],
+});
+
+export const dashboardSaveDuration = new Histogram({
+  name: 'dashboard_save_duration_seconds',
+  help: 'Duration of a dashboard save operation',
+  labelNames: ['status'],
+  buckets: [0.1, 0.25, 0.5, 1, 2, 5, 10],
+  registers: [registry],
+});
+
+export const dashboardSaveErrorsTotal = new Counter({
+  name: 'dashboard_save_errors_total',
+  help: 'Total dashboard save failures by failure mode',
+  labelNames: ['failure_mode'],
+  registers: [registry],
+});
+
+/** Record a widget render (attempt or result, depending on status). */
+export function recordDashboardWidgetRender(
+  widgetType: string,
+  sourceKind: string,
+  status: string,
+) {
+  dashboardWidgetRendersTotal.labels(widgetType, sourceKind, status).inc();
+}
+
+/** Observe a widget query duration (always successful — errors go separately). */
+export function recordDashboardQuery(
+  widgetType: string,
+  sourceKind: string,
+  durationSeconds: number,
+) {
+  dashboardQueryDuration.labels(widgetType, sourceKind).observe(Math.max(0, durationSeconds));
+}
+
+export function recordDashboardQueryError(
+  widgetType: string,
+  sourceKind: string,
+  errorType: string,
+) {
+  dashboardQueryErrorsTotal.labels(widgetType, sourceKind, errorType).inc();
+}
+
+export function recordDashboardClientError(
+  scope: string,
+  widgetType: string = 'unknown',
+  sourceKind: string = 'none',
+) {
+  dashboardClientErrorsTotal.labels(scope, widgetType, sourceKind).inc();
+}
+
+/**
+ * Record a save attempt. Pass `failureMode` only on failures — it's
+ * what lets us split save errors beyond "did it work or not".
+ */
+export function recordDashboardSave(
+  status: string,
+  durationSeconds: number,
+  failureMode?: string,
+) {
+  dashboardSaveDuration.labels(status).observe(Math.max(0, durationSeconds));
+  if (status === 'error' && failureMode) {
+    dashboardSaveErrorsTotal.labels(failureMode).inc();
+  }
+}
+
+/**
+ * ============================================================================
  * WORKER-SPECIFIC METRICS (for individual worker metrics servers)
  * ============================================================================
  */

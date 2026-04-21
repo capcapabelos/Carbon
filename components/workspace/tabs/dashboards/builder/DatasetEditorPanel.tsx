@@ -1,36 +1,14 @@
 // components/workspace/tabs/dashboards/builder/DatasetEditorPanel.tsx
 /**
- * DatasetEditorPanel — Unified data exploration panel (Databricks-style)
+ * DatasetEditorPanel — Unified SQL exploration panel (Databricks-style)
  *
- * KEY BEHAVIOR: When a reference dataset is clicked in the sidebar, the panel
- * opens with a pre-populated SELECT * query that auto-runs, showing the user
- * both the SQL and the results. From there they can iterate on the query.
- * This mirrors Databricks' dataset explorer behavior.
+ * Click a reference dataset in the sidebar and the panel opens with a
+ * pre-populated SELECT * that auto-runs. From there users iterate on SQL
+ * and see results below in the same view.
  *
- * Layout (top to bottom):
- *   ┌──────────────────────────────────────────────┐
- *   │  Toolbar: Run, Cancel, time, language toggle, │
- *   │  Templates, Export, Edit                       │
- *   ├──────────────────────────────────────────────┤
- *   │  Monaco editor (SQL or Cypher)               │
- *   │  Resizable — drag handle below               │
- *   ├══════════════════════════════════════════════│ ← resize handle
- *   │  Result Table / Schema / Plan tabs            │
- *   │  "10 fields and 1 measure" info line         │
- *   │  Scrollable data table with row count footer │
- *   └──────────────────────────────────────────────┘
- *
- * Features:
- *   - Auto-SELECT on reference dataset click
- *   - AbortController for cancel in-flight queries
- *   - EXPLAIN/PROFILE support (Cypher) with plan tree viewer
- *   - Export to CSV/JSON
- *   - Cypher template library
- *   - Query parameters ($param syntax)
- *   - Query history (in-session)
- *   - Keyboard shortcuts: Ctrl+Enter = Run, Ctrl+Shift+E = Explain
- *
- * Reuses Catppuccin Mocha themes and Cypher tokenizer from SqlEditorTab.
+ * Dashboards only speak SQL against `dataset` and `object_type` sources
+ * (object_types resolve to their backing dataset). Cypher / graph-native
+ * features live in the Graphs tab, not here.
  */
 
 'use client';
@@ -85,7 +63,7 @@ interface Props {
 }
 
 // ============================================================================
-// MONACO THEMES (same as SqlEditorTab — Catppuccin Mocha)
+// MONACO THEMES (Catppuccin Mocha — pgsql only)
 // ============================================================================
 
 let themesRegistered = false;
@@ -97,16 +75,9 @@ function ensureThemes(monaco: Monaco) {
     base: 'vs-dark', inherit: true,
     rules: [
       { token: 'keyword', foreground: 'cba6f7', fontStyle: 'bold' },
-      { token: 'keyword.cypher', foreground: 'cba6f7', fontStyle: 'bold' },
       { token: 'string', foreground: 'a6e3a1' },
-      { token: 'string.cypher', foreground: 'a6e3a1' },
       { token: 'number', foreground: 'fab387' },
-      { token: 'number.cypher', foreground: 'fab387' },
       { token: 'comment', foreground: '6c7086', fontStyle: 'italic' },
-      { token: 'comment.cypher', foreground: '6c7086', fontStyle: 'italic' },
-      { token: 'variable.cypher', foreground: '89dceb' },
-      { token: 'type.cypher', foreground: 'f9e2af', fontStyle: 'bold' },
-      { token: 'delimiter.cypher', foreground: '9399b2' },
       { token: 'identifier', foreground: 'cdd6f4' },
     ],
     colors: {
@@ -123,15 +94,9 @@ function ensureThemes(monaco: Monaco) {
     base: 'vs', inherit: true,
     rules: [
       { token: 'keyword', foreground: '7c3aed', fontStyle: 'bold' },
-      { token: 'keyword.cypher', foreground: '7c3aed', fontStyle: 'bold' },
       { token: 'string', foreground: '16a34a' },
-      { token: 'string.cypher', foreground: '16a34a' },
       { token: 'number', foreground: 'ea580c' },
-      { token: 'number.cypher', foreground: 'ea580c' },
       { token: 'comment', foreground: '9ca3af', fontStyle: 'italic' },
-      { token: 'comment.cypher', foreground: '9ca3af', fontStyle: 'italic' },
-      { token: 'variable.cypher', foreground: '0891b2' },
-      { token: 'type.cypher', foreground: 'ca8a04', fontStyle: 'bold' },
     ],
     colors: {
       'editor.background': '#fafafa',
@@ -141,39 +106,6 @@ function ensureThemes(monaco: Monaco) {
       'editor.lineHighlightBackground': '#f3f4f6',
     },
   });
-
-  // Register Cypher language
-  if (!monaco.languages.getLanguages().some((l: { id: string }) => l.id === 'cypher')) {
-    monaco.languages.register({ id: 'cypher' });
-    monaco.languages.setMonarchTokensProvider('cypher', {
-      keywords: [
-        'MATCH','OPTIONAL','WHERE','RETURN','WITH','ORDER','BY','SKIP','LIMIT',
-        'CREATE','MERGE','DELETE','DETACH','SET','REMOVE','FOREACH','UNWIND',
-        'UNION','ALL','CALL','YIELD','AS','AND','OR','NOT','IN','IS','NULL',
-        'TRUE','FALSE','CASE','WHEN','THEN','ELSE','END','DISTINCT','COUNT',
-        'COLLECT','NODES','RELATIONSHIPS','TYPE','LABELS','PROPERTIES',
-        'EXPLAIN','PROFILE',
-      ],
-      typeKeywords: ['String','Integer','Float','Boolean','Node','Relationship','Path'],
-      operators: ['=','<>','<','<=','>','>=','+','-','*','/','%','=~'],
-      symbols: /[=><!~?:&|+\-*\/\^%]+/,
-      tokenizer: {
-        root: [
-          [/\/\/.*$/, 'comment.cypher'],
-          [/\/\*/, 'comment.cypher', '@comment'],
-          [/\$[a-zA-Z_]\w*/, 'variable.cypher'],
-          [/:[A-Z][a-zA-Z_]*/, 'type.cypher'],
-          [/'[^']*'/, 'string.cypher'],
-          [/"[^"]*"/, 'string.cypher'],
-          [/\d+(\.\d+)?/, 'number.cypher'],
-          [/[a-zA-Z_]\w*/, { cases: { '@keywords': 'keyword.cypher', '@typeKeywords': 'type.cypher', '@default': 'identifier' } }],
-          [/[{}()\[\]]/, 'delimiter.cypher'],
-          [/@symbols/, 'delimiter.cypher'],
-        ],
-        comment: [[/[^/*]+/, 'comment.cypher'],[/\*\//, 'comment.cypher', '@pop'],[/[/*]/, 'comment.cypher']],
-      },
-    } as any);
-  }
 }
 
 // ============================================================================
@@ -234,7 +166,6 @@ function PlanTree({ node, depth = 0 }: { node: PlanNode; depth?: number }) {
         <span style={{ fontWeight: 600, color: '#2d72d2' }}>{node.operatorType}</span>
         {node.estRows != null && <span style={{ color: 'var(--ws-text-quaternary)' }}>~{Math.round(node.estRows)} rows</span>}
         {node.rows != null && <span style={{ color: '#238551' }}>{node.rows} rows</span>}
-        {node.dbHits != null && <span style={{ color: '#ca8a04' }}>{node.dbHits} hits</span>}
       </div>
       {!collapsed && hasChildren && node.children!.map((child, i) => (
         <PlanTree key={i} node={child} depth={depth + 1} />
@@ -262,9 +193,8 @@ export default function DatasetEditorPanel({
   // For reference datasets, we still show the editor with a SELECT * pre-populated
   const isQueryMode = isCreating || (dataset?.type === 'query') || (dataset?.type === 'reference');
 
-  // ── Editor state ──
+  // ── Editor state (SQL only) ──
   const [name, setName] = useState(dataset?.name || '');
-  const [language, setLanguage] = useState<'sql' | 'cypher'>(dataset?.queryLanguage || 'sql');
   const [query, setQuery] = useState(dataset?.query || '');
   const [isRunning, setIsRunning] = useState(false);
   const [resultColumns, setResultColumns] = useState<string[]>([]);
@@ -310,7 +240,6 @@ export default function DatasetEditorPanel({
       id: dataset?.id || uid('qds'),
       name: name.trim(),
       type: 'query',
-      queryLanguage: language,
       query: query.trim(),
       queryStatus: 'success',
       queryParams: Object.keys(queryParams).length > 0 ? queryParams : undefined,
@@ -360,7 +289,6 @@ export default function DatasetEditorPanel({
       if (isCreating) {
         setName('');
         setQuery('');
-        setLanguage('sql');
         setResultRows([]);
         setResultColumns([]);
         setResultError(null);
@@ -383,7 +311,6 @@ export default function DatasetEditorPanel({
     setResultError(null);
 
     if (dataset.type === 'query') {
-      setLanguage(dataset.queryLanguage || 'sql');
       setQuery(dataset.query || '');
       // Load cached results if available
       if (dataset.cachedPreviewRows?.length) {
@@ -395,7 +322,6 @@ export default function DatasetEditorPanel({
       }
     } else if (dataset.type === 'reference') {
       // Reference dataset → generate SELECT * and show it
-      setLanguage('sql');
       const selectQuery = generateSelectForDataset(dataset);
       setQuery(selectQuery);
       // Use preview rows if available (from DashboardBuilder's fetch)
@@ -441,25 +367,12 @@ export default function DatasetEditorPanel({
       run: () => handleRun(),
     });
 
-    editor.addAction({
-      id: 'explain-query', label: 'Explain Query',
-      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyE],
-      run: () => handleExplain(),
-    });
-
     editor.focus();
   }, [darkMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (monacoRef.current) monacoRef.current.editor.setTheme(darkMode ? 'storely-dark' : 'storely-light');
   }, [darkMode]);
-
-  useEffect(() => {
-    if (editorRef.current && monacoRef.current) {
-      const model = editorRef.current.getModel();
-      if (model) monacoRef.current.editor.setModelLanguage(model, language === 'cypher' ? 'cypher' : 'pgsql');
-    }
-  }, [language]);
 
   // ── Cancel running query ──
   const handleCancel = useCallback(() => {
@@ -487,69 +400,35 @@ export default function DatasetEditorPanel({
     abortRef.current = controller;
 
     try {
-      if (language === 'cypher') {
-        const resp = await fetch('/api/model/twin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId,
-            action: 'cypher-query',
-            query: query.trim(),
-            params: Object.keys(queryParams).length > 0 ? queryParams : undefined,
-          }),
-          signal: controller.signal,
-        });
-        const data = await resp.json();
-        if (!resp.ok || data.error) { setResultError(data.error || 'Cypher execution failed'); setResultTime(Date.now() - start); return; }
+      const resp = await fetch('/api/sql-editor/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          query: query.trim(),
+          mode: 'internal',
+          params: Object.keys(queryParams).length > 0 ? queryParams : undefined,
+        }),
+        signal: controller.signal,
+      });
+      const data = await resp.json();
+      if (!data.success) { setResultError(data.error || 'Execution failed'); setResultTime(data.executionTimeMs || Date.now() - start); return; }
+      const rows = data.data || [];
+      setResultColumns(rows.length > 0 ? Object.keys(rows[0]) : []);
+      setResultRows(rows);
+      setResultTime(data.executionTimeMs || Date.now() - start);
 
-        // Handle EXPLAIN/PROFILE responses
-        if (data.type === 'explain' || data.type === 'profile') {
-          setPlanData(data.plan);
-          setPlanType(data.type);
-          setResultTab('plan');
-          setResultTime(Date.now() - start);
-          return;
-        }
-
-        const columns: string[] = data.columns || [];
-        const rows: Record<string, any>[] = data.rows || [];
-        setResultColumns(columns.length > 0 ? columns : (rows.length > 0 ? Object.keys(rows[0]) : []));
-        setResultRows(rows);
-        setResultTime(Date.now() - start);
-      } else {
-        const resp = await fetch('/api/sql-editor/execute', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId,
-            query: query.trim(),
-            mode: 'internal',
-            params: Object.keys(queryParams).length > 0 ? queryParams : undefined,
-          }),
-          signal: controller.signal,
-        });
-        const data = await resp.json();
-        if (!data.success) { setResultError(data.error || 'Execution failed'); setResultTime(data.executionTimeMs || Date.now() - start); return; }
-        const rows = data.data || [];
-        setResultColumns(rows.length > 0 ? Object.keys(rows[0]) : []);
-        setResultRows(rows);
-        setResultTime(data.executionTimeMs || Date.now() - start);
-      }
-
-      // Add to history
       const elapsed = Date.now() - start;
       setHistory(prev => [{
         id: uid('qh'),
         query: query.trim(),
-        language,
         executedAt: new Date().toISOString(),
         executionTimeMs: elapsed,
         rowCount: resultRows.length,
         status: 'success' as const,
       }, ...prev].slice(0, 50));
 
-      // ── Auto-save: persist dataset immediately on successful run ──
-      // This eliminates the need for a manual "Save" button
+      // Auto-save on successful run — no manual save button needed.
       autoSavePending.current = true;
 
     } catch (err: any) {
@@ -560,11 +439,9 @@ export default function DatasetEditorPanel({
       }
       setResultTime(Date.now() - start);
 
-      // Add error to history
       setHistory(prev => [{
         id: uid('qh'),
         query: query.trim(),
-        language,
         executedAt: new Date().toISOString(),
         executionTimeMs: Date.now() - start,
         rowCount: 0,
@@ -575,21 +452,7 @@ export default function DatasetEditorPanel({
       setIsRunning(false);
       abortRef.current = null;
     }
-  }, [query, language, userId, isRunning, queryParams]);
-
-  // ── EXPLAIN query (Cypher only) ──
-  const handleExplain = useCallback(async () => {
-    if (!query.trim() || isRunning || language !== 'cypher') return;
-    // Prepend EXPLAIN if not already there
-    let explainQuery = query.trim();
-    const upper = explainQuery.toUpperCase();
-    if (!upper.startsWith('EXPLAIN ') && !upper.startsWith('PROFILE ')) {
-      explainQuery = 'EXPLAIN ' + explainQuery;
-    }
-    setQuery(explainQuery);
-    // Run will be triggered by the user pressing Run, or we can auto-run
-    setTimeout(() => handleRun(), 100);
-  }, [query, language, isRunning]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, userId, isRunning, queryParams]);
 
   // ── Cleanup abort on unmount ──
   useEffect(() => {
@@ -712,25 +575,6 @@ export default function DatasetEditorPanel({
 
         <div style={{ flex: 1 }} />
 
-        {/* Language toggle */}
-        <div style={{
-          display: 'flex', alignItems: 'center', background: 'var(--ws-bg-subtle)',
-          borderRadius: 5, padding: 2, gap: 1,
-        }}>
-          {(['sql', 'cypher'] as const).map(lang => (
-            <button key={lang} onClick={() => setLanguage(lang)}
-              style={{
-                padding: '2px 10px', border: 'none', borderRadius: 4,
-                background: language === lang ? 'rgba(45,114,210,.12)' : 'transparent',
-                color: language === lang ? '#2d72d2' : 'var(--ws-text-tertiary)',
-                fontSize: 11, fontWeight: language === lang ? 600 : 500,
-                cursor: 'pointer', fontFamily: 'inherit',
-              }}>
-              {lang === 'sql' ? 'SQL' : 'Cypher'}
-            </button>
-          ))}
-        </div>
-
         {/* Export dropdown */}
         {resultRows.length > 0 && (
           <div style={{ position: 'relative' }}>
@@ -784,7 +628,7 @@ export default function DatasetEditorPanel({
                 borderRadius: 6, boxShadow: '0 8px 24px rgba(0,0,0,.15)', minWidth: 320, maxHeight: 300, overflow: 'auto',
               }}>
                 {history.map(h => (
-                  <div key={h.id} onClick={() => { setQuery(h.query); setLanguage(h.language); setShowHistory(false); }}
+                  <div key={h.id} onClick={() => { setQuery(h.query); setShowHistory(false); }}
                     style={{
                       padding: '8px 12px', cursor: 'pointer', borderBottom: '1px solid var(--ws-border-subtle)',
                       fontSize: 11,
@@ -797,7 +641,6 @@ export default function DatasetEditorPanel({
                       </span>
                       <span style={{ color: 'var(--ws-text-quaternary)' }}>{new Date(h.executedAt).toLocaleTimeString()}</span>
                       <span style={{ color: 'var(--ws-text-quaternary)' }}>{h.executionTimeMs}ms</span>
-                      <span style={{ color: 'var(--ws-text-quaternary)', textTransform: 'uppercase', fontSize: 9, fontWeight: 700 }}>{h.language}</span>
                     </div>
                     <div style={{ fontFamily: "'SF Mono', monospace", fontSize: 10.5, color: 'var(--ws-text-tertiary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {h.query}
@@ -814,7 +657,7 @@ export default function DatasetEditorPanel({
       <div style={{ height: editorHeight || '35%', minHeight: 80, flexShrink: 0, overflow: 'hidden' }}>
         <Editor
           height="100%"
-          language={language === 'cypher' ? 'cypher' : 'pgsql'}
+          language="pgsql"
           theme={darkMode ? 'storely-dark' : 'storely-light'}
           value={query}
           onChange={v => setQuery(v || '')}
@@ -1049,7 +892,7 @@ export default function DatasetEditorPanel({
                   // attached by the fetcher (stable across page moves, matches
                   // the dataset's source-of-truth ordinal). Fall back to the
                   // offset arithmetic only for rows produced locally by the
-                  // SQL/Cypher editor where no index exists.
+                  // editor where no index exists.
                   const rowIndex = typeof row._row_index === 'number' ? row._row_index : null;
                   const globalRowNum = rowIndex != null
                     ? rowIndex + 1
@@ -1088,12 +931,10 @@ export default function DatasetEditorPanel({
                 {dataset?.type === 'reference' ? 'Click Run to load data' : 'Write a query and click Run'}
               </div>
               <div style={{ fontSize: 12 }}>
-                {language === 'sql'
-                  ? 'Query your datasets by name, e.g. SELECT * FROM "sales_transactions" LIMIT 50'
-                  : 'Query your Twin graph, e.g. MATCH (n) RETURN labels(n), count(n)'}
+                Query your datasets by name, e.g. SELECT * FROM "sales_transactions" LIMIT 50
               </div>
               <div style={{ fontSize: 11, color: 'var(--ws-text-quaternary)', marginTop: 4 }}>
-                Ctrl+Enter to run · Ctrl+Shift+E to explain (Cypher)
+                Ctrl+Enter to run
               </div>
             </div>
           )}

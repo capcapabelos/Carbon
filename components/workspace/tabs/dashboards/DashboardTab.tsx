@@ -25,6 +25,10 @@ import { useWorkspace } from '../../WorkspaceShell';
 import styles from './dashboards.module.css';
 import type { AttachedSource } from './data';
 import DashboardBuilder, { type Dashboard, type DashboardWidget } from './builder/DashboardBuilder';
+import { TelemetryProvider } from './builder/TelemetryContext';
+import DashboardErrorBoundary from './DashboardErrorBoundary';
+import * as Telemetry from '@/lib/dashboards/telemetry';
+import type { SaveFailureMode, SaveResult } from '@/lib/dashboards/save-types';
 import ProjectLocationPicker from '../projects/ProjectLocationPicker';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
@@ -40,7 +44,39 @@ type ViewMode = 'grid' | 'list';
 // PERSISTENCE — save/load dashboards to project_files
 // ============================================================================
 
-async function saveDashboardToDb(userId: string, dash: Dashboard, parentId?: string | null): Promise<string | null> {
+function classifyStatus(status: number): SaveFailureMode {
+  if (status === 400 || status === 422) return 'validation';
+  if (status === 409) return 'conflict';
+  if (status >= 500) return 'server';
+  return 'unknown';
+}
+
+function humanizeSaveError(mode: SaveFailureMode, raw: string): string {
+  switch (mode) {
+    case 'network':    return 'Network issue — check your connection and try again.';
+    case 'server':     return `The server had an issue saving this dashboard${raw ? ` (${raw})` : ''}.`;
+    case 'validation': return raw || 'Some fields are invalid.';
+    case 'conflict':   return 'This dashboard was modified elsewhere. Reload and retry.';
+    default:           return raw || 'Something went wrong saving this dashboard.';
+  }
+}
+
+/**
+ * Persist a dashboard to /api/projects.
+ *
+ * Returns a discriminated SaveResult instead of string | null so callers
+ * can act on failure mode (retry strategy, user message) without string
+ * matching. Sends an optional `Idempotency-Key` so a retry after a
+ * dropped-network response can dedupe on the server (future-proof —
+ * the backend is free to honour or ignore it today).
+ */
+async function saveDashboardToDb(
+  userId: string,
+  dash: Dashboard,
+  parentId?: string | null,
+  idempotencyKey?: string,
+): Promise<SaveResult> {
+  const start = Date.now();
   const metadata = {
     description: dash.description,
     status: dash.status,
@@ -54,18 +90,35 @@ async function saveDashboardToDb(userId: string, dash: Dashboard, parentId?: str
     origin: 'dashboard_builder',
   };
 
-  if (dash.fileId) {
-    const resp = await fetch('/api/projects', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, id: dash.fileId, type: 'file', updates: { name: dash.name, metadata } }),
-    });
-    return resp.ok ? dash.fileId : null;
-  } else {
-    if (!dash.projectId) return null;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+
+  try {
+    if (dash.fileId) {
+      const resp = await fetch('/api/projects', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ userId, id: dash.fileId, type: 'file', updates: { name: dash.name, metadata } }),
+      });
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => ({}));
+        return {
+          ok: false,
+          failureMode: classifyStatus(resp.status),
+          message: typeof body?.error === 'string' ? body.error : `HTTP ${resp.status}`,
+          durationMs: Date.now() - start,
+        };
+      }
+      return { ok: true, fileId: dash.fileId, durationMs: Date.now() - start };
+    }
+
+    if (!dash.projectId) {
+      return { ok: false, failureMode: 'validation', message: 'Missing projectId', durationMs: Date.now() - start };
+    }
+
     const resp = await fetch('/api/projects', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         userId, projectId: dash.projectId,
         parentId: parentId || null,
@@ -73,11 +126,30 @@ async function saveDashboardToDb(userId: string, dash: Dashboard, parentId?: str
         metadata,
       }),
     });
-    if (resp.ok) {
-      const data = await resp.json();
-      return data.file?.id || null;
+
+    if (!resp.ok) {
+      const body = await resp.json().catch(() => ({}));
+      return {
+        ok: false,
+        failureMode: classifyStatus(resp.status),
+        message: typeof body?.error === 'string' ? body.error : `HTTP ${resp.status}`,
+        durationMs: Date.now() - start,
+      };
     }
-    return null;
+
+    const data = await resp.json().catch(() => null);
+    const fileId = data?.file?.id;
+    if (typeof fileId !== 'string' || !fileId) {
+      return { ok: false, failureMode: 'server', message: 'Server did not return a file id', durationMs: Date.now() - start };
+    }
+    return { ok: true, fileId, durationMs: Date.now() - start };
+  } catch (err: any) {
+    return {
+      ok: false,
+      failureMode: 'network',
+      message: err?.message || 'Network error',
+      durationMs: Date.now() - start,
+    };
   }
 }
 
@@ -279,6 +351,11 @@ export default function DashboardTab() {
   const [newDesc, setNewDesc] = useState('');
   const [newLocation, setNewLocation] = useState<{ projectId: string; projectName: string; folderId: string | null; folderPath: string } | null>(null);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  // Reused across Retry attempts within a single modal session so a
+  // backend that honours Idempotency-Key can dedupe partial failures.
+  const createIdempotencyKeyRef = useRef<string | null>(null);
 
   const [dashboardsLoading, setDashboardsLoading] = useState(true);
 
@@ -328,8 +405,29 @@ export default function DashboardTab() {
     }
   }, [deepState, dashboards, selectDashboard]);
 
+  const resetCreateModal = useCallback(() => {
+    setShowCreateModal(false);
+    setNewName('');
+    setNewDesc('');
+    setNewLocation(null);
+    setCreateError(null);
+    setIsCreating(false);
+    createIdempotencyKeyRef.current = null;
+  }, []);
+
   const handleCreate = useCallback(async () => {
     if (!newName.trim() || !newLocation?.projectId) return;
+    if (isCreating) return;
+
+    setIsCreating(true);
+    setCreateError(null);
+
+    if (!createIdempotencyKeyRef.current) {
+      createIdempotencyKeyRef.current = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `dash-create-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+
     const newDash: Dashboard = {
       id: `dash-${Date.now()}`,
       projectId: newLocation.projectId,
@@ -346,17 +444,34 @@ export default function DashboardTab() {
       starred: false,
       tags: [],
     };
-    const fileId = await saveDashboardToDb(userId, {
-      ...newDash,
-      projectId: newLocation.projectId,
-    }, newLocation.folderId);
-    if (fileId) newDash.fileId = fileId;
-    newDash.id = fileId || newDash.id;
+
+    const result = await saveDashboardToDb(
+      userId,
+      { ...newDash, projectId: newLocation.projectId },
+      newLocation.folderId,
+      createIdempotencyKeyRef.current,
+    );
+
+    Telemetry.trackSave({
+      dashboardId: result.ok ? result.fileId : newDash.id,
+      durationMs: result.durationMs,
+      status: result.ok ? 'success' : 'error',
+      failureMode: result.ok ? undefined : result.failureMode,
+      userId,
+    });
+
+    if (!result.ok) {
+      setIsCreating(false);
+      setCreateError(humanizeSaveError(result.failureMode, result.message));
+      return;
+    }
+
+    newDash.fileId = result.fileId;
+    newDash.id = result.fileId;
     setDashboards(prev => [newDash, ...prev]);
-    setShowCreateModal(false);
-    setNewName(''); setNewDesc(''); setNewLocation(null);
+    resetCreateModal();
     setSelectedDashboard(newDash);
-  }, [newName, newDesc, newLocation, userId]);
+  }, [newName, newDesc, newLocation, userId, isCreating, resetCreateModal]);
 
   const filtered = useMemo(() => {
     let list = dashboards;
@@ -371,13 +486,14 @@ export default function DashboardTab() {
     setDashboards(prev => prev.map(d => d.id === updated.id ? updated : d));
   }, []);
 
-  const handleBuilderSave = useCallback(async (dash: Dashboard) => {
-    const fileId = await saveDashboardToDb(userId, dash);
-    if (fileId && !dash.fileId) {
-      const updated = { ...dash, fileId, id: fileId };
+  const handleBuilderSave = useCallback(async (dash: Dashboard): Promise<SaveResult> => {
+    const result = await saveDashboardToDb(userId, dash);
+    if (result.ok && !dash.fileId) {
+      const updated = { ...dash, fileId: result.fileId, id: result.fileId };
       setSelectedDashboard(updated);
       setDashboards(prev => prev.map(d => d.id === dash.id ? updated : d));
     }
+    return result;
   }, [userId]);
 
   const handleBuilderBack = useCallback(() => {
@@ -390,13 +506,17 @@ export default function DashboardTab() {
 
   if (selectedDashboard) {
     return (
-      <DashboardBuilder
-        dashboard={selectedDashboard}
-        userId={userId}
-        onBack={handleBuilderBack}
-        onUpdate={handleBuilderUpdate}
-        onSave={handleBuilderSave}
-      />
+      <TelemetryProvider dashboardId={selectedDashboard.id} userId={userId}>
+        <DashboardErrorBoundary onBack={handleBuilderBack}>
+          <DashboardBuilder
+            dashboard={selectedDashboard}
+            userId={userId}
+            onBack={handleBuilderBack}
+            onUpdate={handleBuilderUpdate}
+            onSave={handleBuilderSave}
+          />
+        </DashboardErrorBoundary>
+      </TelemetryProvider>
     );
   }
 
@@ -579,11 +699,11 @@ export default function DashboardTab() {
 
       {/* ── Create / Save modal ── */}
       {showCreateModal && (
-        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowCreateModal(false); }}>
+        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget && !isCreating) resetCreateModal(); }}>
           <div className={styles.modal}>
             <div className={styles.modalHeader}>
               <h3 className={styles.modalTitle}>Save</h3>
-              <button className={styles.modalCloseBtn} onClick={() => setShowCreateModal(false)}>✕</button>
+              <button className={styles.modalCloseBtn} onClick={resetCreateModal} disabled={isCreating}>✕</button>
             </div>
             <div className={styles.modalBody}>
               {/* File name */}
@@ -596,7 +716,7 @@ export default function DashboardTab() {
                     <rect x="2" y="9" width="6" height="7" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
                     <rect x="10" y="12" width="6" height="4" rx="1" fill="rgba(45,114,210,0.15)" stroke="#2d72d2" />
                   </svg>
-                  <input className={styles.saveNameInput} placeholder="My Dashboard" value={newName} onChange={e => setNewName(e.target.value)} autoFocus onKeyDown={e => { if (e.key === 'Enter' && newName.trim() && newLocation) handleCreate(); }} />
+                  <input className={styles.saveNameInput} placeholder="My Dashboard" value={newName} onChange={e => setNewName(e.target.value)} autoFocus disabled={isCreating} onKeyDown={e => { if (e.key === 'Enter' && newName.trim() && newLocation && !isCreating) handleCreate(); }} />
                   {newName.trim() && <svg width={18} height={18} viewBox="0 0 18 18" fill="none" style={{ flexShrink: 0 }}><circle cx="9" cy="9" r="8" fill="#238551" /><path d="M5.5 9.5l2 2 5-5" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>}
                 </div>
               </div>
@@ -626,10 +746,52 @@ export default function DashboardTab() {
                 </div>
               </div>
             </div>
+            {createError && (
+              <div
+                role="alert"
+                style={{
+                  display: 'flex', alignItems: 'flex-start', gap: 8,
+                  padding: '10px 18px',
+                  background: 'rgba(205, 66, 70, 0.08)',
+                  borderTop: '1px solid rgba(205, 66, 70, 0.22)',
+                  color: '#a82f32',
+                  fontSize: 12.5, lineHeight: 1.5,
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#cd4246" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: 2 }}>
+                  <path d="M8 1.5L15 14H1L8 1.5z" />
+                  <path d="M8 6.5v3M8 11.5v.01" />
+                </svg>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 600, color: '#cd4246', marginBottom: 2 }}>Couldn't save</div>
+                  <div style={{ color: 'var(--ws-text-secondary)' }}>{createError}</div>
+                </div>
+              </div>
+            )}
             <div className={styles.modalFooter}>
-              <button className={styles.modalCancelBtn} onClick={() => { setShowCreateModal(false); setNewName(''); setNewDesc(''); setNewLocation(null); }}>Cancel</button>
-              <button className={styles.modalCreateBtn} onClick={handleCreate} disabled={!newName.trim() || !newLocation}>Save</button>
+              <button
+                className={styles.modalCancelBtn}
+                onClick={resetCreateModal}
+                disabled={isCreating}
+              >
+                Cancel
+              </button>
+              <button
+                className={styles.modalCreateBtn}
+                onClick={handleCreate}
+                disabled={!newName.trim() || !newLocation || isCreating}
+              >
+                {isCreating ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <svg width="12" height="12" viewBox="0 0 12 12" style={{ animation: 'dashSaveSpin 0.7s linear infinite' }}>
+                      <circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="7 21" strokeLinecap="round" />
+                    </svg>
+                    Saving…
+                  </span>
+                ) : (createError ? 'Retry' : 'Save')}
+              </button>
             </div>
+            <style>{`@keyframes dashSaveSpin { to { transform: rotate(360deg); } }`}</style>
           </div>
         </div>
       )}

@@ -1,18 +1,12 @@
-// app/api/dashboards/query/route.ts — v3.0 (workspace migration)
+// app/api/dashboards/query/route.ts — v3.1 (SQL-only)
 /**
- * Dashboard Widget Query Engine — Hybrid Model
+ * Dashboard Widget Query Engine — SQL only
  *
  * POST /api/dashboards/query
  *
- * v3.0: Clerk Organizations + RLS
- *   - Replaces `body.userId` with `requirePermission('view')` driven by
- *     the Clerk session JWT.
- *   - Dataset catalog / resolution go through `supabaseRLS` — only
- *     datasets visible to the caller's workspace are resolvable, so the
- *     downstream raw SQL execution (which runs through the read-only
- *     pool) is gated by a workspace-scoped visibility check.
- *   - `supabaseAdmin` is dropped: this route never does cross-tenant FK
- *     resolution.
+ * Dashboards run exclusively on SQL against `dataset` sources (object_type
+ * sources resolve to their backing dataset). Cypher/graph queries live in
+ * the Graphs tab, not here.
  *
  * Two dataset modes:
  *
@@ -21,24 +15,15 @@
  *      Engine generates GROUP BY/AGG SQL from config, translates via CTE pattern.
  *
  *   2. QUERY datasets (type: "query")
- *      Dashboard has an embedded SQL/Cypher query that defines the dataset.
+ *      Dashboard has an embedded SQL query that defines the dataset.
  *      The widget specifies fieldX, fieldY, aggregation on top of the query result.
  *      Engine wraps the user's query as a CTE, then applies the widget's aggregation.
  *
- * For query-based datasets, the flow is:
- *   User's SQL → /api/sql-editor/execute (internal mode) → raw rows
- *   Then widget aggregation is applied client-side or via a wrapping CTE.
- *
- * For Cypher query-based datasets:
- *   User's Cypher → /api/model/twin (action: query) → flattened rows
- *   Widget aggregation applied in-memory (no SQL for Neo4j results).
- *
  * Body: {
- *   datasetId?,
  *   // For reference datasets:
  *   sourceId?, fieldX?, fieldY?, fieldColor?, aggregation?, filters?, mode?,
  *   // For query datasets:
- *   datasetQuery?, datasetLanguage?, // the embedded SQL or Cypher
+ *   datasetQuery?,
  * }
  *
  * @module app/api/dashboards/query/route
@@ -81,9 +66,8 @@ interface QueryRequest {
   sourceId?: string;
   sourceType?: 'dataset';
 
-  // ── Query-based dataset (embedded SQL/Cypher) ──
+  // ── Query-based dataset (embedded SQL) ──
   datasetQuery?: string;
-  datasetLanguage?: 'sql' | 'cypher';
 
   // ── Widget field binding ──
   fieldX?: string;
@@ -247,20 +231,14 @@ function buildReferenceQuery(
 // ============================================================================
 
 /**
- * For SQL query-based datasets: proxy to sql-editor/execute then aggregate in-memory
+ * For SQL query-based datasets: resolve tables through the workspace catalog
+ * (RLS-gated), rewrite into a CTE that extracts jsonb rows, then execute via
+ * the read-only pool and aggregate in-memory.
  */
 async function executeQueryDataset(
   query: string,
-  language: 'sql' | 'cypher',
   req: QueryRequest,
 ): Promise<{ rows: any[]; error?: string }> {
-
-  if (language === 'cypher') {
-    return { rows: [], error: 'Cypher queries are no longer supported. Use SQL instead.' };
-  }
-
-  // SQL — resolve and execute directly via Supabase (no internal HTTP).
-  // RLS filters the catalog to datasets visible in the current workspace.
   try {
     // Build catalog
     const { data: dsData } = await supabaseRLS
@@ -467,13 +445,13 @@ export async function POST(request: NextRequest) {
 
   try {
     const body: QueryRequest = await request.json();
-    const { sourceId, datasetQuery, datasetLanguage } = body;
+    const { sourceId, datasetQuery } = body;
 
     // ══════════════════════════════════════════════════════════════
-    // PATH A: Query-based dataset (embedded SQL/Cypher)
+    // PATH A: Query-based dataset (embedded SQL)
     // ══════════════════════════════════════════════════════════════
-    if (datasetQuery && datasetLanguage) {
-      const { rows, error } = await executeQueryDataset(datasetQuery, datasetLanguage, body);
+    if (datasetQuery) {
+      const { rows, error } = await executeQueryDataset(datasetQuery, body);
       const execTime = Date.now() - start;
 
       if (error) {

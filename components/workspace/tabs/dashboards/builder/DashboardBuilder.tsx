@@ -1,29 +1,16 @@
-// components/workspace/tabs/dashboards/builder/DashboardBuilder.tsx — v3.0
+// components/workspace/tabs/dashboards/builder/DashboardBuilder.tsx — v3.1
 /**
- * Dashboard Builder — Full dashboard authoring tool
+ * Dashboard Builder — Full dashboard authoring tool (SQL only)
  *
- * v3.0: Production pipeline — real charts with live data
- *   - WidgetChart replaces all Mock charts (Recharts + useWidgetData)
- *   - WidgetConfigPanel: dataset picker + Dimensions/Measures fields + slot binding
- *   - Widgets bind to DashboardDataset via datasetId → query engine → Recharts
+ * Dashboards run on SQL against `dataset` and `object_type` sources. Object
+ * types attach through their backing dataset. Cypher and graph-only source
+ * types (objects, link_type, twin_graph, knowledge) live in the Graphs tab.
+ *
+ * Pipeline:
+ *   - DashboardDataset: query-based (SQL) + reference-based (attached source)
+ *   - DatasetEditorPanel: Monaco editor + results table (Databricks-style)
+ *   - WidgetChart + useWidgetData render live data via /api/dashboards/query
  *   - datasets[] persisted in dashboard metadata alongside widgets[]
- *
- * v2.0: Hybrid data model + embedded SQL/Cypher editor
- *   - DashboardDataset: query-based (SQL/Cypher) + reference-based (attached sources)
- *   - DatasetEditorPanel replaces the old preview panel: Monaco editor on top,
- *     results table below (Databricks-style layout)
- *   - "+ Create from SQL" button in sidebar opens the embedded editor
- *   - Auto-creates reference datasets when attaching sources via DataSourcePanel
- *   - Graph/Knowledge types still use their specialized renderers
- *
- * v1.0: Clean separation from DashboardTab (home/listing)
- *   - Full builder with Data tab + Page tab (Databricks-style)
- *   - Data sidebar with grouped attached sources, graph preview, knowledge preview
- *   - Page canvas with widget grid, floating toolbar, config panel
- *   - AI-assisted widget generation
- *   - Widget picker modal + Data browser (DataSourcePanel) modal
- *   - Save/publish toolbar with Ctrl+S support
- *   - All builder state is self-contained; parent only provides dashboard + callbacks
  *
  * Props:
  *   dashboard       — the Dashboard object to edit
@@ -43,13 +30,14 @@ import { DataSourcePanel, type AttachedSource, type SourceField } from '../data'
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
-// GraphPreview removed — graph sources now project to tabular via Cypher in the editor
 import DatasetEditorPanel from './DatasetEditorPanel';
 import WidgetConfigPanel from './WidgetConfigPanel';
 import WidgetChart from './charts/WidgetChart';
+import WidgetErrorBoundary from './WidgetErrorBoundary';
+import { useDashboardTelemetry } from './TelemetryContext';
+import type { SaveResult, SaveFailureMode } from '@/lib/dashboards/save-types';
 import type { DashboardDataset } from './types';
 import { uid as genId, inferRole } from './types';
-import { generateCypherForSource } from './cypherTemplates';
 import { clearWidgetDataCache } from './hooks/useWidgetData';
 import RGL from 'react-grid-layout';
 const ReactGridLayout = RGL as any;
@@ -57,10 +45,6 @@ import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 
 type RGLLayout = { i: string; x: number; y: number; w: number; h: number; minW?: number; minH?: number };
-
-// ============================================================================
-// GRAPH SOURCE COMPOSITION — multi-select → single Cypher query
-// ============================================================================
 
 // ============================================================================
 // TYPES (shared with DashboardTab — consider a shared types file)
@@ -181,10 +165,10 @@ function SourceCategoryIcon({ type, size = 16, meta }: { type: string; size?: nu
 // SIDEBAR GROUP — collapsible section
 // ============================================================================
 
-function SidebarGroup({ groupKey, label, sources, previewSourceId, userId, onSelect, onSelectSnippet, onDetach, collapsedSections, toggleSection }: {
+function SidebarGroup({ groupKey, label, sources, previewSourceId, onSelect, onDetach, collapsedSections, toggleSection }: {
   groupKey: string; label: string; sources: AttachedSource[];
-  previewSourceId: string | null; userId: string;
-  onSelect: (id: string) => void; onSelectSnippet: (snippet: any) => void;
+  previewSourceId: string | null;
+  onSelect: (id: string) => void;
   onDetach: (id: string) => void;
   collapsedSections: Set<string>; toggleSection: (key: string) => void;
 }) {
@@ -232,216 +216,6 @@ function SidebarGroup({ groupKey, label, sources, previewSourceId, userId, onSel
 }
 
 // ============================================================================
-// KNOWLEDGE SIDEBAR FOLDER
-// ============================================================================
-
-function KnowledgeSidebarFolder({ src, previewSourceId, userId, onSelect, onSelectSnippet, onDetach }: {
-  src: AttachedSource; previewSourceId: string | null; userId: string;
-  onSelect: (id: string) => void; onSelectSnippet: (snippet: any) => void; onDetach: () => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [snippets, setSnippets] = useState<any[]>([]);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    if (!expanded || loaded || !userId) return;
-    (async () => {
-      try {
-        const resp = await fetch(`/api/dashboards/data?source=knowledge&parentId=${src.id}`);
-        if (resp.ok) {
-          const data = await resp.json();
-          setSnippets((data.items || []).filter((i: any) => i.type === 'knowledge'));
-        }
-      } catch {}
-      setLoaded(true);
-    })();
-  }, [expanded, loaded, userId, src.id]);
-
-  return (
-    <div>
-      <div
-        className={`${styles.dataSidebarItem} ${previewSourceId === src.id ? styles.dataSidebarItemActive : ''}`}
-        style={{ gap: 4 }}
-      >
-        <button
-          onClick={e => { e.stopPropagation(); setExpanded(p => !p); }}
-          style={{ width: 16, height: 16, border: 'none', background: 'none', cursor: 'pointer', color: 'var(--ws-text-quaternary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform .12s' }}
-        >
-          <svg width="8" height="8" viewBox="0 0 10 10" fill="currentColor"><path d="M3 1l5 4-5 4z" /></svg>
-        </button>
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', overflow: 'hidden' }} onClick={() => onSelect(src.id)}>
-          <svg width="14" height="14" viewBox="0 0 18 18" fill="#d4a82a"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
-          <span className={styles.dataSidebarItemName}>{src.displayName}</span>
-        </div>
-        <button className={styles.dataSidebarItemMenu} onClick={e => { e.stopPropagation(); onDetach(); }} title="Remove">
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><circle cx="6" cy="3" r="0.8" fill="currentColor" /><circle cx="6" cy="6" r="0.8" fill="currentColor" /><circle cx="6" cy="9" r="0.8" fill="currentColor" /></svg>
-        </button>
-      </div>
-      {expanded && (
-        <div style={{ paddingLeft: 12 }}>
-          {!loaded ? (
-            <div style={{ padding: '6px 8px', fontSize: 11, color: 'var(--ws-text-quaternary)' }}>Loading…</div>
-          ) : snippets.length === 0 ? (
-            <div style={{ padding: '6px 8px', fontSize: 11, color: 'var(--ws-text-quaternary)' }}>Empty folder</div>
-          ) : snippets.filter((s: any) => {
-            const excluded = src.meta?.excludedSnippetIds || [];
-            return !excluded.includes(s.id);
-          }).map((s: any) => {
-            const isActive = previewSourceId === s.id;
-            return (
-              <div
-                key={s.id}
-                className={`${styles.dataSidebarItem} ${isActive ? styles.dataSidebarItemActive : ''}`}
-                onClick={() => onSelectSnippet(s)}
-                style={{ paddingLeft: 8, fontSize: 12 }}
-              >
-                <svg width="12" height="12" viewBox="0 0 18 18" fill="none" stroke="#7c3aed" strokeWidth="1.3"><path d="M5 2h6l4 4v10a1 1 0 01-1 1H5a1 1 0 01-1-1V3a1 1 0 011-1z" /><path d="M11 2v4h4" /></svg>
-                <span className={styles.dataSidebarItemName} style={{ fontSize: 12 }}>{s.name}</span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ============================================================================
-// KNOWLEDGE PREVIEW — renders snippet ContentSection[] from metadata
-// ============================================================================
-
-interface ContentSection {
-  id: string; title: string;
-  type: 'prose' | 'keyvalue' | 'list' | 'table' | 'diagram' | 'chart' | 'map';
-  body: string; items?: string[]; rows?: { key: string; value: string }[];
-  headers?: string[]; tableRows?: string[][];
-}
-
-function KnowledgePreviewPane({ source, userId }: { source: AttachedSource; userId: string }) {
-  const [snippetData, setSnippetData] = useState<{ name: string; description: string; category: string; tags: string[]; content: ContentSection[] } | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [childSnippets, setChildSnippets] = useState<any[]>([]);
-  const isFolder = source.meta?.folderType === 'folder' || source.meta?.type === 'folder';
-
-  useEffect(() => {
-    if (!userId || !source.id) return;
-    let cancelled = false;
-    setLoading(true);
-
-    (async () => {
-      try {
-        if (isFolder) {
-          const resp = await fetch(`/api/dashboards/data?source=knowledge&parentId=${source.id}`);
-          if (resp.ok) {
-            const data = await resp.json();
-            if (!cancelled) setChildSnippets(data.items || []);
-          }
-        } else {
-          const resp = await fetch(`/api/dashboards/data?source=knowledge_preview&id=${source.id}`);
-          if (resp.ok) {
-            const data = await resp.json();
-            if (!cancelled) setSnippetData(data);
-          }
-        }
-      } catch {}
-      finally { if (!cancelled) setLoading(false); }
-    })();
-    return () => { cancelled = true; };
-  }, [source.id, userId, isFolder]);
-
-  if (loading) {
-    return (
-      <div className={styles.dataPreviewEmpty}>
-        <div className={styles.spinner} />
-        <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', marginTop: 8 }}>Loading…</div>
-      </div>
-    );
-  }
-
-  if (isFolder) {
-    return (
-      <div className={styles.dataPreviewEmpty}>
-        <svg width="40" height="40" viewBox="0 0 18 18" fill="#d4a82a"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
-        <div className={styles.dataPreviewEmptyTitle}>{source.displayName}</div>
-        <div className={styles.dataPreviewEmptyDesc}>
-          {childSnippets.length > 0 ? `${childSnippets.length} snippets` : 'Empty folder'} — expand in the sidebar to select a snippet to preview.
-        </div>
-      </div>
-    );
-  }
-
-  if (!snippetData) {
-    return (
-      <div className={styles.dataPreviewEmpty}>
-        <SourceCategoryIcon type="knowledge" size={28} />
-        <div className={styles.dataPreviewEmptyTitle}>{source.displayName}</div>
-        <div className={styles.dataPreviewEmptyDesc}>No content available</div>
-      </div>
-    );
-  }
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      <div className={styles.dataPreviewToolbar}>
-        <span className={styles.dataPreviewName}>{snippetData.name}</span>
-        <span className={styles.dataPreviewMeta}>{snippetData.category}</span>
-        <div className={styles.builderToolbarSpacer} />
-        {snippetData.tags.map(t => (
-          <span key={t} style={{ fontSize: 10, padding: '2px 8px', borderRadius: 3, background: 'rgba(45,114,210,.08)', color: '#2d72d2', fontWeight: 500 }}>{t}</span>
-        ))}
-      </div>
-      {snippetData.description && (
-        <div style={{ padding: '8px 20px', fontSize: 12, color: 'var(--ws-text-tertiary)', borderBottom: '1px solid var(--ws-border-subtle)', lineHeight: 1.5 }}>
-          {snippetData.description}
-        </div>
-      )}
-      <div style={{ flex: 1, overflow: 'auto', padding: '12px 20px' }}>
-        {(snippetData.content || []).map((section: ContentSection, idx: number) => (
-          <div key={`${section.id || idx}-${idx}`} style={{ marginBottom: 20 }}>
-            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 6 }}>{section.title}</div>
-            {section.type === 'prose' && (
-              <div style={{ fontSize: 13, color: 'var(--ws-text-secondary)', lineHeight: 1.65, whiteSpace: 'pre-wrap' }}>{section.body}</div>
-            )}
-            {section.type === 'keyvalue' && section.rows && (
-              <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
-                <tbody>
-                  {section.rows.map((r, i) => (
-                    <tr key={i} style={{ borderBottom: '1px solid var(--ws-border-subtle)' }}>
-                      <td style={{ padding: '5px 0', color: 'var(--ws-text-secondary)', fontWeight: 500, width: '35%' }}>{r.key}</td>
-                      <td style={{ padding: '5px 0', color: 'var(--ws-text)' }}>{r.value}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            {section.type === 'list' && section.items && (
-              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: 'var(--ws-text-secondary)', lineHeight: 1.7 }}>
-                {section.items.map((item, i) => <li key={i}>{item}</li>)}
-              </ul>
-            )}
-            {section.type === 'table' && section.headers && section.tableRows && (
-              <table className={styles.previewTable} style={{ fontSize: 12 }}>
-                <thead><tr>{section.headers.map(h => <th key={h} className={styles.previewTh}>{h}</th>)}</tr></thead>
-                <tbody>
-                  {section.tableRows.map((row, i) => (
-                    <tr key={i} className={styles.previewTr}>
-                      {row.map((cell, j) => <td key={j} className={styles.previewTd}>{cell}</td>)}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        ))}
-        {(!snippetData.content || snippetData.content.length === 0) && (
-          <div style={{ fontSize: 13, color: 'var(--ws-text-quaternary)', textAlign: 'center', padding: 24 }}>No content sections generated yet</div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ============================================================================
 // PROPS
 // ============================================================================
 
@@ -450,7 +224,7 @@ interface DashboardBuilderProps {
   userId: string;
   onBack: () => void;
   onUpdate: (updated: Dashboard) => void;
-  onSave: (dashboard: Dashboard) => Promise<void>;
+  onSave: (dashboard: Dashboard) => Promise<SaveResult>;
 }
 
 // ============================================================================
@@ -577,11 +351,16 @@ function CanvasWithGrid({
               </button>
             </div>
             <div className={styles.widgetBody}>
-              <WidgetChart
+              <WidgetErrorBoundary
                 widget={widget}
                 dataset={datasets.find(d => d.id === widget.datasetId)}
-                userId={userId}
-              />
+              >
+                <WidgetChart
+                  widget={widget}
+                  dataset={datasets.find(d => d.id === widget.datasetId)}
+                  userId={userId}
+                />
+              </WidgetErrorBoundary>
             </div>
           </div>
         ))}
@@ -799,9 +578,6 @@ function ResizeHandle({ pos, onMouseDown }: { pos: string; onMouseDown: (e: Reac
 // ============================================================================
 
 export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, onSave }: DashboardBuilderProps) {
-  // Graph source types that get auto-converted to Cypher query datasets
-  const graphSourceTypes = useMemo(() => new Set(['object_type']), []);
-
   // ── Local mirror of the dashboard (single source of truth while editing) ──
   const [dash, setDash] = useState<Dashboard>(dashboard);
 
@@ -981,7 +757,9 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   const [aiLoading, setAiLoading] = useState(false);
 
   // ── Save status ──
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'unsaved' | 'saving' | 'saved'>('idle');
+  const telemetry = useDashboardTelemetry();
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'unsaved' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveError, setSaveError] = useState<{ mode: SaveFailureMode; message: string } | null>(null);
   const lastSavedRef = useRef('');
 
   const getSnapshot = useCallback((d: Dashboard) =>
@@ -992,17 +770,33 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   useEffect(() => {
     lastSavedRef.current = getSnapshot(dash);
     setSaveStatus('idle');
+    setSaveError(null);
   }, [dash.fileId]);
 
-  // Track unsaved changes
+  // Track unsaved changes — but only while we're not actively saving
+  // and not in error state (don't bury the error message on keystroke).
   useEffect(() => {
+    if (saveStatus === 'saving' || saveStatus === 'error') return;
     const snap = getSnapshot(dash);
     if (lastSavedRef.current && snap !== lastSavedRef.current) {
       setSaveStatus('unsaved');
     }
-  }, [dash, getSnapshot]);
+  }, [dash, getSnapshot, saveStatus]);
+
+  const humanizeSaveFailure = useCallback((mode: SaveFailureMode, raw: string): string => {
+    switch (mode) {
+      case 'network':    return 'Network issue — check your connection and try again.';
+      case 'server':     return `The server had an issue saving this dashboard${raw ? ` (${raw})` : ''}.`;
+      case 'validation': return raw || 'Some fields are invalid.';
+      case 'conflict':   return 'This dashboard was modified elsewhere. Reload and retry.';
+      default:           return raw || 'Something went wrong saving this dashboard.';
+    }
+  }, []);
 
   const handleSave = useCallback(async () => {
+    // Lock: prevent concurrent saves from rapid Ctrl+S or double-click.
+    if (saveStatus === 'saving') return;
+
     // Merge local state into dash to ensure datasets/sources are current
     const toSave: Dashboard = {
       ...dash,
@@ -1011,16 +805,34 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
       updatedAt: new Date().toISOString(),
     };
     setSaveStatus('saving');
-    try {
-      await onSave(toSave);
+    setSaveError(null);
+
+    const result = await onSave(toSave);
+
+    telemetry.trackSave(
+      result.durationMs,
+      result.ok ? 'success' : 'error',
+      result.ok ? undefined : result.failureMode,
+    );
+
+    if (result.ok) {
       setDash(toSave);
       lastSavedRef.current = getSnapshot(toSave);
       setSaveStatus('saved');
-      setTimeout(() => setSaveStatus('idle'), 2000);
-    } catch {
-      setSaveStatus('unsaved');
+      setTimeout(() => {
+        setSaveStatus(curr => curr === 'saved' ? 'idle' : curr);
+      }, 2000);
+    } else {
+      setSaveStatus('error');
+      setSaveError({ mode: result.failureMode, message: humanizeSaveFailure(result.failureMode, result.message) });
     }
-  }, [dash, datasets, attachedSources, onSave, getSnapshot]);
+  }, [dash, datasets, attachedSources, onSave, getSnapshot, saveStatus, telemetry, humanizeSaveFailure]);
+
+  const dismissSaveError = useCallback(() => {
+    setSaveError(null);
+    // Keep the unsaved status so the user knows there are still pending changes
+    setSaveStatus('unsaved');
+  }, []);
 
   // Ctrl+S
   useEffect(() => {
@@ -1039,22 +851,19 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
   // ── Data preview state ──
   const [previewSourceId, setPreviewSourceId] = useState<string | null>(null);
-  const [snippetPreviewOverride, setSnippetPreviewOverride] = useState<AttachedSource | null>(null);
-  const previewSource = snippetPreviewOverride?.id === previewSourceId
-    ? snippetPreviewOverride
-    : attachedSources.find(s => s.id === previewSourceId) || null;
+  const previewSource = attachedSources.find(s => s.id === previewSourceId) || null;
 
   const selectPreview = useCallback((id: string) => {
     setPreviewSourceId(id);
     setIsCreatingDataset(false);
-    if (snippetPreviewOverride && snippetPreviewOverride.id !== id) setSnippetPreviewOverride(null);
 
     const src = attachedSources.find(s => s.id === id);
     if (!src) { setSelectedDatasetId(null); return; }
 
-    // For object_type sources: prefer a reference dataset backed by the real
-    // dataset (schema from dataset, not twin). Only fall back to a Cypher
-    // template when the object_type has no backing dataset_id.
+    // object_type sources resolve to a reference dataset backed by the
+    // real dataset (schema comes from the dataset, not the twin). An
+    // object_type without a backing dataset_id is not usable here —
+    // DataSourcePanel blocks attaching those, so we just no-op.
     if (src.type === 'object_type') {
       const existingRef = datasets.find(d => d.type === 'reference' && d.sourceId === id);
       if (existingRef) { setSelectedDatasetId(existingRef.id); return; }
@@ -1070,58 +879,19 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
         return;
       }
 
-      const existingCypher = datasets.find(d => d.type === 'query' && d.sourceId === id);
-      if (existingCypher) {
-        setSelectedDatasetId(existingCypher.id);
-      } else {
-        // Fallback: object_type without a backing dataset → Cypher twin template
-        const tpl = generateCypherForSource(src);
-        const cypherDs: DashboardDataset = {
-          id: genId('qds'),
-          name: tpl.suggestedName,
-          type: 'query',
-          queryLanguage: 'cypher',
-          query: tpl.query,
-          queryStatus: 'idle',
-          sourceId: id,
-          resultSchema: [],
-        };
-        const next = [...datasets, cypherDs];
-        setDatasets(next);
-        setSelectedDatasetId(cypherDs.id);
-        queueMicrotask(() => {
-          updateDash({ ...dash, datasets: next, updatedAt: new Date().toISOString() });
-        });
-      }
+      setSelectedDatasetId(null);
       return;
     }
 
-    // For dataset sources: find the corresponding dataset (query or reference)
-    // Promoted object_types have a query dataset linked by sourceId
+    // dataset sources
     const queryDs = datasets.find(d => d.type === 'query' && d.sourceId === id);
     if (queryDs) {
       setSelectedDatasetId(queryDs.id);
       return;
     }
     const refDs = datasets.find(d => d.type === 'reference' && d.sourceId === id);
-    if (refDs) {
-      setSelectedDatasetId(refDs.id);
-    } else {
-      setSelectedDatasetId(null);
-    }
-  }, [snippetPreviewOverride, datasets, attachedSources, dash, updateDash]);
-
-  const selectSnippetPreview = useCallback((snippet: any) => {
-    const src: AttachedSource = {
-      id: snippet.id, type: 'knowledge', name: snippet.name, displayName: snippet.name,
-      meta: { folderType: 'knowledge', category: snippet.metadata?.category },
-      fields: [],
-    };
-    setSnippetPreviewOverride(src);
-    setPreviewSourceId(snippet.id);
-    setSelectedDatasetId(null);      // clear query dataset
-    setIsCreatingDataset(false);
-  }, []);
+    setSelectedDatasetId(refDs ? refDs.id : null);
+  }, [datasets, attachedSources, dash, updateDash]);
 
   // ─── Real preview data — keyset-paginated (datasets-tab paradigm) ───
   // Datasets can hold millions of rows so we never scan by offset. Each page
@@ -1294,25 +1064,10 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
   // ── Data source attach/detach ──
   const handleAttachSource = useCallback((src: AttachedSource) => {
-    // object_types with a backing dataset are treated as references to that
-    // dataset — schema comes from the dataset, not the twin. Only fall back
-    // to a Cypher/twin query dataset if there is no backing dataset_id.
-    const newDs: DashboardDataset = (() => {
-      if (src.type === 'object_type' && !src.meta?.dataset_id) {
-        const tpl = generateCypherForSource(src);
-        return {
-          id: genId('qds'),
-          name: tpl.suggestedName,
-          type: 'query' as const,
-          queryLanguage: 'cypher' as const,
-          query: tpl.query,
-          queryStatus: 'idle' as const,
-          sourceId: src.id,
-          resultSchema: [],
-        };
-      }
-      return createRefDataset(src);
-    })();
+    // Every supported source (dataset, object_type-with-backing-dataset)
+    // maps to a reference dataset. DataSourcePanel blocks object_types
+    // without a backing dataset_id so we don't need a fallback.
+    const newDs = createRefDataset(src);
 
     const nextSources = [...attachedSources, src];
     const nextDatasets = [...datasets, newDs];
@@ -1330,22 +1085,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   const handleAttachSources = useCallback((sources: AttachedSource[]) => {
     if (sources.length === 0) return;
 
-    const newDatasets: DashboardDataset[] = sources.map(src => {
-      if (src.type === 'object_type' && !src.meta?.dataset_id) {
-        const tpl = generateCypherForSource(src);
-        return {
-          id: genId('qds'),
-          name: tpl.suggestedName,
-          type: 'query' as const,
-          queryLanguage: 'cypher' as const,
-          query: tpl.query,
-          queryStatus: 'idle' as const,
-          sourceId: src.id,
-          resultSchema: [],
-        };
-      }
-      return createRefDataset(src);
-    });
+    const newDatasets: DashboardDataset[] = sources.map(src => createRefDataset(src));
 
     const nextSources = [...attachedSources, ...sources];
     const nextDatasets = [...datasets, ...newDatasets];
@@ -1449,15 +1189,51 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
         <div className={styles.builderToolbarSpacer} />
 
         {/* Save status + button */}
+        {saveError && (
+          <div
+            role="alert"
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 8,
+              padding: '5px 10px', borderRadius: 4,
+              background: 'rgba(205, 66, 70, 0.08)',
+              border: '1px solid rgba(205, 66, 70, 0.22)',
+              color: '#a82f32', fontSize: 11.5, fontWeight: 500,
+              maxWidth: 360,
+            }}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#cd4246" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+              <path d="M8 1.5L15 14H1L8 1.5z" />
+              <path d="M8 6.5v3M8 11.5v.01" />
+            </svg>
+            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={saveError.message}>
+              {saveError.message}
+            </span>
+            <button
+              onClick={dismissSaveError}
+              style={{
+                border: 'none', background: 'transparent', color: 'currentColor',
+                cursor: 'pointer', padding: 2, display: 'flex', alignItems: 'center',
+                fontFamily: 'inherit',
+              }}
+              title="Dismiss"
+            >
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                <path d="M3 3l6 6M9 3l-6 6" />
+              </svg>
+            </button>
+          </div>
+        )}
         <button
           onClick={handleSave}
           disabled={saveStatus === 'saving' || saveStatus === 'saved' || saveStatus === 'idle'}
           style={{
             display: 'inline-flex', alignItems: 'center', gap: 6,
-            padding: '6px 14px', borderRadius: 4, border: '1px solid var(--ws-border)',
-            background: saveStatus === 'unsaved' ? '#2d72d2' : 'var(--ws-bg-elevated)',
-            color: saveStatus === 'unsaved' ? '#fff' : 'var(--ws-text-secondary)',
-            fontSize: 12.5, fontWeight: 600, cursor: saveStatus === 'unsaved' ? 'pointer' : 'default',
+            padding: '6px 14px', borderRadius: 4,
+            border: saveStatus === 'error' ? '1px solid #cd4246' : '1px solid var(--ws-border)',
+            background: saveStatus === 'unsaved' ? '#2d72d2' : saveStatus === 'error' ? '#cd4246' : 'var(--ws-bg-elevated)',
+            color: (saveStatus === 'unsaved' || saveStatus === 'error') ? '#fff' : 'var(--ws-text-secondary)',
+            fontSize: 12.5, fontWeight: 600,
+            cursor: (saveStatus === 'unsaved' || saveStatus === 'error') ? 'pointer' : 'default',
             fontFamily: 'inherit', transition: 'all .15s', opacity: saveStatus === 'idle' ? 0.6 : 1,
           }}
         >
@@ -1465,6 +1241,8 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
             <><svg width="12" height="12" viewBox="0 0 12 12" style={{ animation: 'gpSpin 0.7s linear infinite' }}><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="7 21" strokeLinecap="round" /></svg> Saving…</>
           ) : saveStatus === 'saved' ? (
             <><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#238551" strokeWidth="1.8"><path d="M2.5 6l2.5 2.5L9.5 4" /></svg> Saved</>
+          ) : saveStatus === 'error' ? (
+            <><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M2 8a6 6 0 0111.3-2.8M14 8a6 6 0 01-11.3 2.8" /><path d="M14 2v4h-4M2 14v-4h4" /></svg> Retry</>
           ) : saveStatus === 'unsaved' ? (
             <><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 1v7M3 5l3 3 3-3M2 10h8" /></svg> Save</>
           ) : (
@@ -1532,9 +1310,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                       label={group.label}
                       sources={group.sources}
                       previewSourceId={previewSourceId}
-                      userId={userId}
                       onSelect={selectPreview}
-                      onSelectSnippet={selectSnippetPreview}
                       onDetach={handleDetachSource}
                       collapsedSections={collapsedSections}
                       toggleSection={toggleSection}
@@ -1561,21 +1337,11 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
               </div>
             </div>
 
-            {/* Right: Preview area (unified editor model)
-                - All source types → DatasetEditorPanel (SQL for datasets, Cypher for graph sources)
-                - Knowledge sources → KnowledgePreviewPane (specialized renderer)
-                - Creating new → DatasetEditorPanel (empty editor)
-                Graph sources no longer use GraphPreview — they auto-generate a Cypher
-                projection query and open in the editor, producing tabular output for widgets.
+            {/* Right: unified SQL editor for every source.
+                Datasets and object_types both resolve to a DashboardDataset
+                and render through DatasetEditorPanel.
             */}
-            {previewSource?.type === 'knowledge' && !isCreatingDataset && !selectedDataset ? (
-              /* ── Knowledge sources: specialized renderer ── */
-              <div className={styles.dataPreview}>
-                <KnowledgePreviewPane source={previewSource} userId={userId} />
-              </div>
-            ) : (
-              /* ── Datasets + SQL/Cypher editor ── */
-              <DatasetEditorPanel
+            <DatasetEditorPanel
                 dataset={(() => {
                   if (isCreatingDataset) return null;
                   if (selectedDataset?.type === 'query') return selectedDataset;
@@ -1621,7 +1387,6 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                   (previewSource?.type === 'dataset' && !isCreatingDataset && !selectedDataset)
                 )}
               />
-            )}
           </>
         )}
 

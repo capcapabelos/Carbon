@@ -5,8 +5,11 @@
  * Central type file for the hybrid data model:
  *   - DashboardDataset: a named dataset within a dashboard (query-based or reference-based)
  *   - Widget types, filter types, etc.
- *   - PlanNode for EXPLAIN/PROFILE query plans
+ *   - PlanNode for SQL EXPLAIN plans
  *   - QueryHistoryEntry for query history tracking
+ *
+ * NOTE: Dashboards only support SQL and only consume `dataset` and `object_type`
+ * sources. Cypher/graph queries live in the Graphs tab, not here.
  */
 
 import type { AttachedSource, SourceField } from '../data';
@@ -29,9 +32,8 @@ export interface DashboardDataset {
   name: string;                          // user-chosen name, e.g. "sales_by_region"
   type: 'query' | 'reference';
 
-  // ── Query-based datasets ──
-  queryLanguage?: 'sql' | 'cypher';      // which editor mode
-  query?: string;                        // the SQL or Cypher text
+  // ── Query-based datasets (SQL only) ──
+  query?: string;
   queryStatus?: 'idle' | 'running' | 'success' | 'error';
   queryError?: string;
 
@@ -39,9 +41,9 @@ export interface DashboardDataset {
   queryParams?: Record<string, string>;
 
   // ── Reference-based datasets (attached sources) ──
-  sourceId?: string;                     // platform source UUID
-  sourceType?: 'dataset' | 'object_type' | 'objects' | 'link_type' | 'knowledge' | 'twin_graph';
-  attachedSource?: AttachedSource;       // full source metadata
+  sourceId?: string;
+  sourceType?: 'dataset' | 'object_type';
+  attachedSource?: AttachedSource;
 
   // ── Result schema (populated after first run or from source schema) ──
   resultSchema: DatasetColumn[];
@@ -64,17 +66,15 @@ export interface DatasetColumn {
 // ============================================================================
 
 /**
- * Node in an EXPLAIN/PROFILE plan tree.
- * Works for both SQL (EXPLAIN ANALYZE) and Cypher (EXPLAIN/PROFILE).
+ * Node in a SQL EXPLAIN/ANALYZE plan tree.
  */
 export interface PlanNode {
-  operatorType: string;                  // e.g. 'NodeByLabelScan', 'Seq Scan', 'Filter'
-  arguments?: Record<string, any>;       // operator-specific args
-  identifiers?: string[];                // variables in scope
-  dbHits?: number | null;                // Neo4j: db hits (PROFILE only)
-  rows?: number | null;                  // actual rows processed (PROFILE only)
-  estRows?: number | null;               // estimated rows (EXPLAIN)
-  children?: PlanNode[];                 // child operators
+  operatorType: string;
+  arguments?: Record<string, any>;
+  identifiers?: string[];
+  rows?: number | null;
+  estRows?: number | null;
+  children?: PlanNode[];
 }
 
 // ============================================================================
@@ -84,8 +84,7 @@ export interface PlanNode {
 export interface QueryHistoryEntry {
   id: string;
   query: string;
-  language: 'sql' | 'cypher';
-  executedAt: string;                    // ISO timestamp
+  executedAt: string;
   executionTimeMs: number;
   rowCount: number;
   status: 'success' | 'error';

@@ -35,7 +35,7 @@
 
 'use client';
 
-import React, { useMemo, useCallback } from 'react';
+import React, { useMemo, useCallback, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import {
   BarChart, Bar, LineChart, Line, AreaChart, Area,
@@ -45,6 +45,8 @@ import {
 } from 'recharts';
 import type { DashboardWidget, DashboardDataset, WidgetFilter } from '../types';
 import { useWidgetData, buildWidgetRequest } from '../hooks/useWidgetData';
+import { useDashboardTelemetry } from '../TelemetryContext';
+import type { TelemetryStatus } from '@/lib/dashboards/telemetry';
 import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 
 // Lazy-load map components (heavy deps: maplibre-gl, react-map-gl)
@@ -201,6 +203,7 @@ function pivotForMultiSeries(
 // ============================================================================
 
 export default function WidgetChart({ widget, dataset, userId, globalFilters = [], onCrossFilter }: Props) {
+  const telemetry = useDashboardTelemetry();
 
   // ── Build the data request from widget config + dataset ──
   const request = useMemo(
@@ -209,12 +212,46 @@ export default function WidgetChart({ widget, dataset, userId, globalFilters = [
   );
 
   // ── Fetch data ──
-  const { data, loading, error } = useWidgetData(request);
+  // Pass widget + dataset as context so the hook can emit telemetry with
+  // the ontological dimension (source_kind) preserved.
+  const { data, loading, error } = useWidgetData(request, { widget, dataset });
 
   // ── Cross-filter handler ──
   const handleClick = useCallback((field: string, value: any) => {
     if (onCrossFilter && field && value != null) onCrossFilter(field, value);
   }, [onCrossFilter]);
+
+  // ── Min-fields check (widget config completeness) ──
+  const hasMinFields = useMemo(() => {
+    if (['table', 'text'].includes(widget.type)) return true;
+    if (widget.type === 'kpi') return !!widget.fieldY;
+    if (widget.type === 'point_map') return !!widget.fieldX || (!!widget.fieldLat && !!widget.fieldLng);
+    if (widget.type === 'choropleth') return !!widget.fieldX && !!widget.fieldY;
+    return !!widget.fieldX || !!widget.fieldY;
+  }, [widget.type, widget.fieldX, widget.fieldY, widget.fieldLat, widget.fieldLng]);
+
+  // ── Render outcome for telemetry — null means "don't emit" (transient
+  // or config-incomplete states). Only terminal outcomes count. ──
+  const renderOutcome = useMemo<TelemetryStatus | null>(() => {
+    if (widget.type === 'text') return 'success';
+    if (!dataset || !widget.datasetId) return null;
+    if (!hasMinFields) return null;
+    if (loading && !data) return null;
+    if (error) return 'error';
+    return 'success';
+  }, [widget.type, widget.datasetId, dataset, hasMinFields, loading, data, error]);
+
+  // Emit once per outcome transition (keyed by widget.id + type + status)
+  // so a widget that re-renders 100× during interaction only produces
+  // one metric point per state change.
+  const lastOutcomeKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!renderOutcome) return;
+    const key = `${widget.id}:${widget.type}:${renderOutcome}`;
+    if (lastOutcomeKeyRef.current === key) return;
+    lastOutcomeKeyRef.current = key;
+    telemetry.trackRender(widget, dataset, renderOutcome);
+  }, [renderOutcome, widget, dataset, telemetry]);
 
   // ── Text widget: no data needed ──
   if (widget.type === 'text') {
@@ -231,13 +268,6 @@ export default function WidgetChart({ widget, dataset, userId, globalFilters = [
   }
 
   // ── Fields not configured ──
-  const hasMinFields = (() => {
-    if (['table', 'text'].includes(widget.type)) return true;
-    if (widget.type === 'kpi') return !!widget.fieldY;
-    if (widget.type === 'point_map') return !!widget.fieldX || (!!widget.fieldLat && !!widget.fieldLng);
-    if (widget.type === 'choropleth') return !!widget.fieldX && !!widget.fieldY;
-    return !!widget.fieldX || !!widget.fieldY;
-  })();
   if (!hasMinFields) {
     return <Placeholder icon="fields" message="Configure fields" hint="Assign fields in the config panel" />;
   }

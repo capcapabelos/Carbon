@@ -1,28 +1,27 @@
-// components/workspace/tabs/dashboards/builder/hooks/useWidgetData.ts — v2.1
+// components/workspace/tabs/dashboards/builder/hooks/useWidgetData.ts — v2.2
 /**
  * useWidgetData — Fetches data for a dashboard widget (hybrid model)
  *
- * v2.1: queryParams support
- *   - Propagates dataset.queryParams into the request body
- *   - buildWidgetRequest() merges params from dataset
+ * v2.2: reliability floor
+ *   - 15s timeout per fetch (distinct from user-triggered abort)
+ *   - Response-shape validation: reject malformed payloads explicitly
+ *   - 1 retry with 500±100ms jittered backoff, only for transient errors
+ *     (network failure, HTTP 5xx). SQL/auth/not-found are terminal.
+ *   - Split loading semantics: `loading` is first-fetch-only,
+ *     `isValidating` is any in-flight fetch — proper SWR UX.
+ *   - Telemetry: emits trackQuery on success/error with source_kind,
+ *     preserving the ontological dimension in every observation.
+ *
+ * v2.1: queryParams support — propagates dataset.queryParams to the API.
  *
  * Supports two dataset types:
- *   1. Reference datasets: sends sourceId + fieldX/Y/agg to /api/dashboards/query
- *   2. Query datasets: sends the embedded SQL/Cypher + fieldX/Y/agg + params
- *
- * The hook resolves the widget's datasetId → DashboardDataset, determines which
- * path to take, and returns chart-ready rows.
- *
- * Features:
- *   - In-memory cache with 30s TTL + stale-while-revalidate
- *   - 150ms debounce on config changes
- *   - Request deduplication + abort on unmount
- *   - Global filter merging
- *   - Query parameter injection
+ *   1. Reference datasets → sourceId + fieldX/Y/agg
+ *   2. Query datasets     → embedded SQL + fieldX/Y/agg + params
  */
 
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import type { DashboardDataset, DashboardWidget, WidgetFilter } from '../types';
+import { useDashboardTelemetry } from '../TelemetryContext';
 
 // ============================================================================
 // TYPES
@@ -36,9 +35,8 @@ export interface WidgetDataRequest {
   // Reference path
   sourceId?: string;
 
-  // Query path
+  // Query path (SQL only)
   datasetQuery?: string;
-  datasetLanguage?: 'sql' | 'cypher';
 
   // Query parameters (substituted into the query)
   queryParams?: Record<string, string>;
@@ -66,21 +64,40 @@ export interface WidgetDataResult {
 
 export interface UseWidgetDataReturn {
   data: WidgetDataResult | null;
+  /** True only during the FIRST fetch (no data yet). */
   loading: boolean;
+  /** True during ANY in-flight fetch, including revalidations with stale data visible. */
+  isValidating: boolean;
   error: string | null;
   refetch: () => void;
 }
+
+/** Optional telemetry context for emitting enriched events. */
+export interface WidgetDataContext {
+  widget: DashboardWidget;
+  dataset: DashboardDataset | undefined;
+}
+
+// ============================================================================
+// CONSTANTS
+// ============================================================================
+
+const ENDPOINT = '/api/dashboards/query';
+const CACHE_TTL_MS = 30_000;
+const FETCH_TIMEOUT_MS = 15_000;
+const RETRY_BACKOFF_MS = 500;
+const RETRY_JITTER_MS = 100;
+const DEBOUNCE_MS = 150;
 
 // ============================================================================
 // CACHE
 // ============================================================================
 
 const cache = new Map<string, { data: WidgetDataResult; timestamp: number }>();
-const CACHE_TTL_MS = 30_000;
 
 function getCacheKey(req: WidgetDataRequest): string {
   return JSON.stringify({
-    s: req.sourceId, q: req.datasetQuery, l: req.datasetLanguage,
+    s: req.sourceId, q: req.datasetQuery,
     x: req.fieldX, y: req.fieldY, c: req.fieldColor,
     sz: req.fieldSize, tt: req.fieldTooltip,
     a: req.aggregation, f: req.filters, m: req.mode,
@@ -101,7 +118,6 @@ export function buildWidgetRequest(
   if (!dataset) return null;
   if (widget.type === 'text') return null;
 
-  // Determine mode — only aggregate when both X+Y are present and aggregation is active
   const agg = widget.aggregation || 'SUM';
   let mode: 'aggregate' | 'raw' | 'kpi' = 'raw';
   if (widget.type === 'kpi') {
@@ -114,7 +130,6 @@ export function buildWidgetRequest(
     mode = 'aggregate';
   }
 
-  // Merge filters
   const filters: WidgetFilter[] = [...globalFilters];
   if (widget.config?.filters) filters.push(...widget.config.filters);
 
@@ -132,17 +147,14 @@ export function buildWidgetRequest(
   };
 
   if (dataset.type === 'query' && dataset.query) {
-    // Query-based: send the embedded SQL/Cypher + params
     return {
       ...base,
       datasetQuery: dataset.query,
-      datasetLanguage: dataset.queryLanguage || 'sql',
       queryParams: dataset.queryParams,
     };
   }
 
   if (dataset.type === 'reference' && dataset.sourceId) {
-    // Reference-based: send sourceId
     return {
       ...base,
       sourceId: dataset.sourceId,
@@ -153,82 +165,207 @@ export function buildWidgetRequest(
 }
 
 // ============================================================================
+// FETCH PRIMITIVES
+// ============================================================================
+
+/**
+ * Error with HTTP status attached — enables retry-policy decisions
+ * without string-matching the message.
+ */
+class QueryFetchError extends Error {
+  readonly httpStatus: number | undefined;
+  readonly kind: 'network' | 'http' | 'backend' | 'malformed';
+  constructor(message: string, kind: QueryFetchError['kind'], httpStatus?: number) {
+    super(message);
+    this.name = 'QueryFetchError';
+    this.kind = kind;
+    this.httpStatus = httpStatus;
+  }
+}
+
+async function fetchOnce(req: WidgetDataRequest, signal: AbortSignal): Promise<WidgetDataResult> {
+  let resp: Response;
+  try {
+    resp = await fetch(ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+      signal,
+    });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') throw err;
+    throw new QueryFetchError(err?.message || 'Network error', 'network');
+  }
+
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => ({}));
+    const message = (body && typeof body.error === 'string') ? body.error : `HTTP ${resp.status}`;
+    throw new QueryFetchError(message, 'http', resp.status);
+  }
+
+  let payload: any;
+  try {
+    payload = await resp.json();
+  } catch {
+    throw new QueryFetchError('Malformed response: invalid JSON', 'malformed');
+  }
+
+  if (!payload || typeof payload !== 'object') {
+    throw new QueryFetchError('Malformed response: body not an object', 'malformed');
+  }
+  if (payload.success === false) {
+    throw new QueryFetchError(typeof payload.error === 'string' ? payload.error : 'Query failed', 'backend');
+  }
+  if (!Array.isArray(payload.rows)) {
+    throw new QueryFetchError('Malformed response: rows not an array', 'malformed');
+  }
+
+  return {
+    rows: payload.rows,
+    rowCount: typeof payload.rowCount === 'number' ? payload.rowCount : payload.rows.length,
+    executionTimeMs: typeof payload.executionTimeMs === 'number' ? payload.executionTimeMs : 0,
+    dataset: payload.dataset,
+  };
+}
+
+/**
+ * Retry only on transient failures. SQL syntax, auth, not-found are the
+ * user's problem — no point re-asking the same bad question.
+ */
+function isRetryable(err: unknown): boolean {
+  if (!(err instanceof QueryFetchError)) return false;
+  if (err.kind === 'network') return true;
+  if (err.kind === 'http' && err.httpStatus != null && err.httpStatus >= 500) return true;
+  return false;
+}
+
+function sleepJitter(baseMs: number, jitterMs: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const delay = baseMs + Math.random() * jitterMs;
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, delay);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    if (signal.aborted) { onAbort(); return; }
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function fetchWithRetry(req: WidgetDataRequest, signal: AbortSignal): Promise<WidgetDataResult> {
+  try {
+    return await fetchOnce(req, signal);
+  } catch (err) {
+    if (signal.aborted) throw err;
+    if (!isRetryable(err)) throw err;
+    await sleepJitter(RETRY_BACKOFF_MS, RETRY_JITTER_MS, signal);
+    return await fetchOnce(req, signal);
+  }
+}
+
+// ============================================================================
 // HOOK
 // ============================================================================
 
-export function useWidgetData(request: WidgetDataRequest | null): UseWidgetDataReturn {
+export function useWidgetData(
+  request: WidgetDataRequest | null,
+  context?: WidgetDataContext,
+): UseWidgetDataReturn {
+  const telemetry = useDashboardTelemetry();
+
   const [data, setData] = useState<WidgetDataResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [isValidating, setIsValidating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   const abortRef = useRef<AbortController | null>(null);
   const requestRef = useRef<string>('');
+  // Context kept in a ref so telemetry reads the latest without re-creating fetchData.
+  const contextRef = useRef(context);
+  contextRef.current = context;
 
   const fetchData = useCallback(async (req: WidgetDataRequest) => {
     if (abortRef.current) abortRef.current.abort();
 
     const key = getCacheKey(req);
     const cached = cache.get(key);
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+    const now = Date.now();
+
+    // Fresh cache hit → serve from memory, no network.
+    if (cached && now - cached.timestamp < CACHE_TTL_MS) {
       setData(cached.data);
       setError(null);
       setLoading(false);
+      setIsValidating(false);
       return;
     }
-    if (cached) setData(cached.data); // stale while revalidate
+    // Stale cache → show it while revalidating (SWR).
+    if (cached) {
+      setData(cached.data);
+    }
 
     const controller = new AbortController();
     abortRef.current = controller;
-    setLoading(true);
+
+    // Timeout is distinct from user-abort. A flag lets us turn an
+    // AbortError into a meaningful "timeout" message downstream.
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, FETCH_TIMEOUT_MS);
+
+    // Only show first-load spinner if we have nothing to show.
+    if (!cached) setLoading(true);
+    setIsValidating(true);
     setError(null);
 
+    const start = Date.now();
+
     try {
-      const resp = await fetch('/api/dashboards/query', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req),
-        signal: controller.signal,
-      });
-
-      if (!resp.ok) {
-        const errBody = await resp.json().catch(() => ({ error: 'Query failed' }));
-        throw new Error(errBody.error || `HTTP ${resp.status}`);
-      }
-
-      const result = await resp.json();
-      if (!result.success) throw new Error(result.error || 'Query returned no data');
-
-      const widgetData: WidgetDataResult = {
-        rows: result.rows || [],
-        rowCount: result.rowCount || 0,
-        executionTimeMs: result.executionTimeMs || 0,
-        dataset: result.dataset,
-      };
-
-      cache.set(key, { data: widgetData, timestamp: Date.now() });
-      setData(widgetData);
+      const result = await fetchWithRetry(req, controller.signal);
+      cache.set(key, { data: result, timestamp: Date.now() });
+      setData(result);
       setError(null);
+
+      const ctx = contextRef.current;
+      if (ctx) telemetry.trackQuery(ctx.widget, ctx.dataset, Date.now() - start, result.rows.length);
     } catch (err: any) {
-      if (err.name === 'AbortError') return;
-      setError(err.message || 'Failed to fetch data');
+      // User-triggered cancellation (new request arrived) — silent.
+      if (err?.name === 'AbortError' && !timedOut) return;
+
+      const durationMs = Date.now() - start;
+      const message = timedOut
+        ? `Query timed out after ${Math.round(FETCH_TIMEOUT_MS / 1000)}s`
+        : (err?.message || 'Failed to fetch data');
+      setError(message);
+
+      const ctx = contextRef.current;
+      if (ctx) telemetry.trackQuery(ctx.widget, ctx.dataset, durationMs, 0, message);
     } finally {
+      clearTimeout(timeoutId);
       setLoading(false);
+      setIsValidating(false);
     }
-  }, []);
+  }, [telemetry]);
 
   useEffect(() => {
     if (!request || !request.userId || (!request.sourceId && !request.datasetQuery)) {
-      setData(null); setError(null); setLoading(false);
+      setData(null); setError(null); setLoading(false); setIsValidating(false);
       return;
     }
     const newKey = getCacheKey(request);
     if (newKey === requestRef.current) return;
 
-    // Set ref INSIDE the timer so that if cleanup cancels it (e.g. StrictMode
-    // double-render), the next effect will correctly re-fire the fetch
+    // Ref is set inside the timer so StrictMode's cleanup-then-rerun
+    // doesn't leave us stuck with a stale requestRef.
     const timer = setTimeout(() => {
       requestRef.current = newKey;
-      fetchData(request);
-    }, 150);
+      void fetchData(request);
+    }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [request, fetchData]);
 
@@ -237,14 +374,13 @@ export function useWidgetData(request: WidgetDataRequest | null): UseWidgetDataR
   }, []);
 
   const refetch = useCallback(() => {
-    if (request) {
-      cache.delete(getCacheKey(request));
-      requestRef.current = '';
-      fetchData(request);
-    }
+    if (!request) return;
+    cache.delete(getCacheKey(request));
+    requestRef.current = '';
+    void fetchData(request);
   }, [request, fetchData]);
 
-  return { data, loading, error, refetch };
+  return { data, loading, isValidating, error, refetch };
 }
 
 // ============================================================================
