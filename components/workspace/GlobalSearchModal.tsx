@@ -91,7 +91,36 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
 
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const persistRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const lastHitsRef = useRef<number>(0);
   const listRef = useRef<HTMLDivElement>(null);
+
+  // Recent *searches* live in the same `user_recents` table as navigational
+  // recents, namespaced by `key = 'search:<lowercased query>'` and tagged with
+  // `iconType === 'search'`. We re-use ws.trackRecent so workspace scoping,
+  // RLS, dedupe and 30-row cap all come for free. The rail flyout filters
+  // these out — they're only surfaced here in the omni-search empty state.
+  const recentSearches = useMemo(() => {
+    return ws.recents
+      .filter(r => r.iconType === 'search' && typeof r.nav?.query === 'string' && r.nav.query.trim().length > 0)
+      .slice(0, 5);
+  }, [ws.recents]);
+
+  const persistSearch = useCallback((rawQuery: string, hits: number) => {
+    const q = rawQuery.trim();
+    if (q.length < 2) return;
+    ws.trackRecent({
+      key:      `search:${q.toLowerCase()}`,
+      iconType: 'search',
+      label:    q,
+      path:     hits > 0 ? `${hits} result${hits === 1 ? '' : 's'}` : 'No results',
+      nav: {
+        viewType:  'search' as TabType,  // synthetic — never routed; clicking a recent refills the input.
+        viewLabel: q,
+        query:     q,
+      },
+    });
+  }, [ws]);
 
   useEffect(() => {
     if (open) {
@@ -105,28 +134,14 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
     const q = term.toLowerCase().trim();
     const items: SearchResult[] = [];
 
-    for (const app of APPS) {
-      if (!q || app.name.toLowerCase().includes(q) || app.desc.toLowerCase().includes(q)) {
-        items.push({
-          id: `app-${app.id}`, category: 'app', name: app.name,
-          subtitle: app.desc, color: app.color, badge: 'Apps',
-          nav: { type: app.navType },
-        });
-      }
-    }
-
+    // Content-first order: files/objects/types precede apps. Apps are not the
+    // primary target of omni-search — they are a fallback navigation aid.
     if (q.length >= 2 && userId) {
       setSearching(true);
       try {
         const res = await fetch(`/api/omni-search?userId=${userId}&q=${encodeURIComponent(term)}&limit=10`);
         if (res.ok) {
           const data = await res.json();
-          for (const tp of (data.objectTypes || [])) {
-            items.push({ id: `type-${tp.id}`, category: 'objectType', name: tp.name, subtitle: 'Object type', color: tp.color, icon: tp.icon || 'cube', badge: 'Object Types', nav: { type: 'model', deepState: { objectTypeId: tp.id } } });
-          }
-          for (const o of (data.objects || [])) {
-            items.push({ id: `obj-${o.id}`, category: 'object', name: o.name, subtitle: o.objectTypeName, color: o.objectTypeColor, icon: o.objectTypeIcon || o.icon || 'cube', badge: 'Objects', nav: { type: 'model', deepState: { objectTypeId: o.objectTypeId, objectId: o.id, objectName: o.name } } });
-          }
           for (const f of (data.files || [])) {
             if (f.type === 'dataset') {
               items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'Datasets', metadata: f.metadata, nav: { type: 'datasets', deepState: { fileId: f.id, projectId: f.projectId } } });
@@ -134,13 +149,37 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
               items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'Files', metadata: f.metadata, nav: { type: 'files', deepState: { projectId: f.projectId, fileId: f.id, fileName: f.name, parentId: f.parentId } } });
             }
           }
+          for (const o of (data.objects || [])) {
+            items.push({ id: `obj-${o.id}`, category: 'object', name: o.name, subtitle: o.objectTypeName, color: o.objectTypeColor, icon: o.objectTypeIcon || o.icon || 'cube', badge: 'Objects', nav: { type: 'model', deepState: { objectTypeId: o.objectTypeId, objectId: o.id, objectName: o.name } } });
+          }
+          for (const tp of (data.objectTypes || [])) {
+            items.push({ id: `type-${tp.id}`, category: 'objectType', name: tp.name, subtitle: 'Object type', color: tp.color, icon: tp.icon || 'cube', badge: 'Object Types', nav: { type: 'model', deepState: { objectTypeId: tp.id } } });
+          }
         }
       } catch (err) { console.error('[GlobalSearch]', err); }
       finally { setSearching(false); }
     }
 
-    setResults(q ? items : items.filter(i => i.category === 'app'));
+    // Apps are only surfaced when the user actually types and at least one
+    // app matches — they are a fallback, not the face of omni-search. The
+    // empty state is rendered separately below (recent searches).
+    if (q) {
+      for (const app of APPS) {
+        if (app.name.toLowerCase().includes(q) || app.desc.toLowerCase().includes(q)) {
+          items.push({
+            id: `app-${app.id}`, category: 'app', name: app.name,
+            subtitle: app.desc, color: app.color, badge: 'Apps',
+            nav: { type: app.navType },
+          });
+        }
+      }
+    }
+
+    setResults(items);
     setActiveIdx(0);
+    // Count only real hits (ignore the app fallback); used by the persist
+    // debounce below so "Recent searches" can display `N results`.
+    lastHitsRef.current = items.filter(i => i.category !== 'app').length;
   }, [userId]);
 
   useEffect(() => {
@@ -150,10 +189,30 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
   }, [query, open, doSearch]);
 
+  // Persist the query itself as a recent search once the user pauses for
+  // 1.2s with a stable input ≥ 2 chars. Independent of whether they click
+  // a result — typos still pollute less because very short strings are
+  // ignored and the DB upsert dedupes by lowercase.
+  useEffect(() => {
+    if (!open) return;
+    if (persistRef.current) clearTimeout(persistRef.current);
+    const q = query.trim();
+    if (q.length < 2) return;
+    persistRef.current = setTimeout(() => {
+      persistSearch(q, lastHitsRef.current);
+    }, 1200);
+    return () => { if (persistRef.current) clearTimeout(persistRef.current); };
+  }, [query, open, persistSearch]);
+
   const handleSelect = useCallback((item: SearchResult) => {
+    // Always bump the current query to the top of recents on a successful
+    // navigation — this is the strongest possible signal that the search
+    // "worked", regardless of whether the 1.2s debounce had fired yet.
+    const q = query.trim();
+    if (q.length >= 2) persistSearch(q, lastHitsRef.current);
     onClose();
     ws.navigateTo({ id: `${item.nav.type}-${Date.now()}`, type: item.nav.type, label: item.name, deepState: item.nav.deepState } as any);
-  }, [ws, onClose]);
+  }, [ws, onClose, query, persistSearch]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx(i => Math.min(i + 1, results.length - 1)); }
@@ -263,6 +322,53 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
           )}
           {!searching && query.length >= 2 && results.length === 0 && (
             <div style={{ padding: '24px 18px', textAlign: 'center', fontSize: 13, color: t.textTertiary }}>No results for &ldquo;{query}&rdquo;</div>
+          )}
+
+          {/* ── Empty state — recent searches ── */}
+          {query.length === 0 && (
+            recentSearches.length === 0 ? (
+              <div style={{ padding: '40px 18px', textAlign: 'center' }}>
+                <Search size={22} style={{ color: t.textQuaternary, marginBottom: 8 }} />
+                <div style={{ fontSize: 13, fontWeight: 500, color: t.textSecondary }}>Start typing to search</div>
+                <div style={{ fontSize: 11.5, color: t.textTertiary, marginTop: 4, lineHeight: 1.5 }}>Look up files, objects, datasets and apps across your workspace.</div>
+              </div>
+            ) : (
+              <div>
+                <div style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                  padding: '8px 18px 4px',
+                  fontSize: 10, fontWeight: 700, textTransform: 'uppercase',
+                  letterSpacing: '0.08em', color: t.textQuaternary,
+                }}>
+                  <span>Recent</span>
+                  <span style={{ fontSize: 10, fontWeight: 500, textTransform: 'none', letterSpacing: 0 }}>Searches</span>
+                </div>
+                {recentSearches.map((r) => (
+                  <button
+                    key={r.key}
+                    onClick={() => { setQuery(r.nav.query || r.label); inputRef.current?.focus(); }}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 12,
+                      width: '100%', padding: '9px 18px',
+                      border: 'none', cursor: 'pointer', fontFamily: 'inherit',
+                      textAlign: 'left', background: 'transparent',
+                      transition: 'background 0.06s',
+                    }}
+                    onMouseEnter={e => { e.currentTarget.style.background = t.hover; }}
+                    onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    <div style={{ width: 28, height: 28, borderRadius: 7, background: t.bgSecondary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <Search size={13} style={{ color: t.textSecondary }} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 500, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.label}</div>
+                      <div style={{ fontSize: 11, color: t.textQuaternary, marginTop: 1 }}>{r.path}</div>
+                    </div>
+                    <span style={{ fontSize: 10, fontWeight: 600, padding: '2px 7px', borderRadius: 4, background: t.bgSecondary, color: t.textTertiary, flexShrink: 0 }}>Search</span>
+                  </button>
+                ))}
+              </div>
+            )
           )}
 
           {grouped.map(([groupLabel, items]) => (

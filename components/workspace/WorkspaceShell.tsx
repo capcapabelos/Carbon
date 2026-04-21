@@ -491,14 +491,16 @@ function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
 
       {/* List */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '6px 8px' }}>
-        {recents.length === 0 ? (
-          <div style={{ padding: '40px 20px', textAlign: 'center' }}>
-            <Clock size={28} style={{ color: textTertiary, marginBottom: 10 }} />
-            <div style={{ fontSize: 13.5, fontWeight: 500, color: textSecondary }}>No recent views yet</div>
-            <div style={{ fontSize: 12, color: textTertiary, marginTop: 4, lineHeight: 1.45 }}>Browse folders, open sources, or explore objects — they&apos;ll appear here.</div>
-          </div>
-        ) : (
-          recents.map((item) => {
+        {(() => {
+          const navRecents = recents.filter(r => r.iconType !== 'search');
+          if (navRecents.length === 0) return (
+            <div style={{ padding: '40px 20px', textAlign: 'center' }}>
+              <Clock size={28} style={{ color: textTertiary, marginBottom: 10 }} />
+              <div style={{ fontSize: 13.5, fontWeight: 500, color: textSecondary }}>No recent views yet</div>
+              <div style={{ fontSize: 12, color: textTertiary, marginTop: 4, lineHeight: 1.45 }}>Browse folders, open sources, or explore objects — they&apos;ll appear here.</div>
+            </div>
+          );
+          return navRecents.map((item) => {
             const color = item.color || RECENT_COLORS[item.iconType] || '#607D8B';
             return (
               <button key={item.key} onClick={() => { onNavigate(item); onClose(); }}
@@ -528,8 +530,8 @@ function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
                 <span style={{ fontSize: 11, fontWeight: 400, flexShrink: 0, color: textTertiary }}>{ago(item.timestamp)}</span>
               </button>
             );
-          })
-        )}
+          });
+        })()}
       </div>
     </div>
   );

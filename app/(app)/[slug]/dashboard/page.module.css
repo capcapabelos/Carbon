@@ -599,8 +599,10 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
   gap: 24px;
-  align-items: start;
+  align-items: stretch;
 }
+.twoCol > section { display: flex; flex-direction: column; }
+.twoCol > section > .recentsPanel { flex: 1; }
 .rightStack { display: flex; flex-direction: column; gap: 20px; }
 
 /* ── Card grid (shared by get-started + applications) ─────────────── */
