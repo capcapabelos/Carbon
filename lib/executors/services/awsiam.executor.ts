@@ -106,7 +106,7 @@ export const awsIamExecutor: ServiceExecutor = {
     'group:create', 'group:delete', 'group:get', 'group:getMany', 'group:update',
   ],
 
-  supportedContracts: ['outbound'],
+  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

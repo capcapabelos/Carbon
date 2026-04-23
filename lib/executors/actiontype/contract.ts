@@ -37,6 +37,11 @@ import { CONTRACTS, type Contract } from './types';
  *   write-ish → outbound  (OT dicta acción externa)
  *   upsert    → reciprocal (bi-sync — único caso histórico explícito)
  *   otro      → reciprocal (preserva comportamiento Fase 0-7)
+ *
+ * NOTA Fase 8.7: `governed` y `stepped` NUNCA se auto-derivan — son
+ * elecciones semánticas explícitas del service (`supportedContracts`)
+ * o del usuario (override en wizard). Auto-derivar a governed
+ * convertiría action_types existentes en cajas opacas por accidente.
  */
 export function deriveContractFromOperation(operation: string): Contract {
   const op = String(operation ?? '').toLowerCase().trim();
@@ -67,10 +72,16 @@ export interface ContractBehavior {
   requiresPkMapping:   boolean;
   /** ¿Se escribe la response al OT via ot-sync? */
   syncsToOt:           boolean;
-  /** ¿El mapping source es `$step.*` en vez de `$upstream.item.*`? */
-  mappingSource:       'ontological' | 'stepped';
-  /** Human-readable quadrant label for dashboards/UI. */
-  quadrantLabel:       'Q1 Reciprocal' | 'Q2 Outbound' | 'Q3 Inbound' | 'Q4 Stepped';
+  /**
+   * De dónde viene el payload del service:
+   *   · 'ontological' — desde `$upstream.item.*` (mapping rows OT↔service)
+   *   · 'stepped'     — desde `$step.<nodeId>.*` (canvas step outputs)
+   *   · 'node'        — desde el node instance del canvas; el wrapper no
+   *                     transforma — pasa request.parameters directo (Fase 8.7)
+   */
+  mappingSource:       'ontological' | 'stepped' | 'node';
+  /** Human-readable label for dashboards/UI. */
+  quadrantLabel:       'Q1 Reciprocal' | 'Q2 Outbound' | 'Q3 Inbound' | 'Q4 Stepped' | 'Governed';
   /** Short description — used in UI tooltips and admin panels. */
   description:         string;
 }
@@ -115,6 +126,21 @@ const BEHAVIOR_MATRIX: Record<Contract, ContractBehavior> = {
     mappingSource:         'stepped',
     quadrantLabel:         'Q4 Stepped',
     description:           'Workflow-scoped. Input from canvas step outputs; OT optional (audit only).',
+  },
+  // Fase 8.7 — governance-only envelope. Los params NO son construidos
+  // por el wrapper: vienen tal cual del node instance del canvas
+  // (request.parameters). El valor del wrapper es policy: versioning
+  // inmutable + audit log + RLS + submission gating + chain lineage +
+  // kill-switch. Ortogonal a la matriz Q1-Q4 (no es un quinto cuadrante).
+  governed: {
+    requiresOt:            false,
+    requiresInputMapping:  false,
+    requiresOutputMapping: false,
+    requiresPkMapping:     false,
+    syncsToOt:             false,
+    mappingSource:         'node',
+    quadrantLabel:         'Governed',
+    description:           'Traceable invocation — params come from the canvas node; wrapper adds versioning, audit, RLS, submission & chains.',
   },
 };
 
@@ -178,7 +204,7 @@ export interface ContractUiCopy {
   /** Verbo de acción para composición dinámica en UI. */
   verb:        string;
   /** Clave de paleta semántica (el componente resuelve los colores reales). */
-  tone:        'reciprocal' | 'inbound' | 'outbound' | 'stepped';
+  tone:        'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed';
 }
 
 const UI_COPY: Record<Contract, ContractUiCopy> = {
@@ -205,6 +231,12 @@ const UI_COPY: Record<Contract, ContractUiCopy> = {
     description: 'Part of a workflow — inputs come from previous steps, not from an object type',
     verb:        'run',
     tone:        'stepped',
+  },
+  governed: {
+    shortLabel:  'Governed only',
+    description: 'The action is fully versioned, audited and policy-gated — no data flows to or from your ontology',
+    verb:        'invoke',
+    tone:        'governed',
   },
 };
 

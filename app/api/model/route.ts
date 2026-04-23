@@ -67,6 +67,11 @@ function runSyncBackground(args: {
           await patchSyncStatus(args.objectTypeId, { progress });
         },
       });
+      if (result.errors.length > 0) {
+        console.error(`[Model API] Sync errors for object type ${args.objectTypeId}:`, result.errors);
+      } else {
+        console.log(`[Model API] Sync done for object type ${args.objectTypeId}: created=${result.created}, updated=${result.updated}, matched=${result.matched}, skipped=${result.skipped}`);
+      }
       await patchSyncStatus(args.objectTypeId, {
         state: result.errors.length > 0 ? 'error' : 'done',
         finishedAt: new Date().toISOString(),
@@ -74,6 +79,7 @@ function runSyncBackground(args: {
         error: result.errors[0],
       });
     } catch (err: any) {
+      console.error(`[Model API] Sync crashed for object type ${args.objectTypeId}:`, err);
       await patchSyncStatus(args.objectTypeId, {
         state: 'error',
         finishedAt: new Date().toISOString(),
@@ -367,13 +373,27 @@ async function handleCreateObjectType(body: any, userId: string, workspaceId: st
     if (propErr) console.error('[Model API] Insert properties error:', propErr);
   }
 
-  // Insert into object_type_datasets (N:M) — triggers auto-populate of objects
+  // Insert into object_type_datasets (N:M) + kick off background sync to
+  // populate `objects` from dataset rows. There is no DB trigger that does
+  // this — the PATCH/PUT flow (Datasources tab) already calls runSyncBackground
+  // explicitly, and the POST flow must do the same or instances never appear.
+  let sync: { status: string } | null = null;
   if (resolvedDatasetId) {
-    await supabaseRLS.from('object_type_datasets').upsert({
+    const { error: otdErr } = await supabaseRLS.from('object_type_datasets').upsert({
       object_type_id: objectType.id, dataset_id: resolvedDatasetId,
       role: 'primary', key_column: primaryKeyColumn || null,
       dataset_name: datasetName || null, source_service: sourceService || null, priority: 0,
     }, { onConflict: 'object_type_id,dataset_id' });
+    if (otdErr) console.error('[Model API] object_type_datasets upsert error:', otdErr);
+
+    if (primaryKeyColumn) {
+      runSyncBackground({
+        objectTypeId: objectType.id, userId, datasetId: resolvedDatasetId,
+        keyColumn: primaryKeyColumn,
+      });
+      sync = { status: 'queued' };
+      console.log(`[Model API] Dataset sync queued for new object type ${objectType.id}`);
+    }
   }
 
   await createDefaultActions(objectType.id);
@@ -397,7 +417,7 @@ async function handleCreateObjectType(body: any, userId: string, workspaceId: st
   const { data: fullProps } = await supabaseRLS.from('object_type_properties').select('*').eq('object_type_id', objectType.id).order('sort_order');
   const { data: fullActions } = await supabaseRLS.from('object_type_actions').select('*').eq('object_type_id', objectType.id);
 
-  return NextResponse.json({ objectType: fullOT, properties: fullProps || [], actions: fullActions || [] }, { status: 201 });
+  return NextResponse.json({ objectType: fullOT, properties: fullProps || [], actions: fullActions || [], sync }, { status: 201 });
 }
 
 async function handleBatchCreate(body: any, userId: string, workspaceId: string) {
@@ -606,7 +626,10 @@ async function handleCreateLink(body: any, userId: string, workspaceId: string) 
     }
     if (fkLinks.length > 0) {
       const { error: fkErr } = await supabaseRLS.from('link_types').insert(fkLinks);
-      if (fkErr) console.error('[handleCreateLink] Insert FK link types for backing OT error:', fkErr);
+      if (fkErr) {
+        console.error('[handleCreateLink] Insert FK link types for backing OT error:', fkErr);
+        return NextResponse.json({ error: `Failed to create FK link types for backing object: ${fkErr.message}` }, { status: 500 });
+      }
     }
 
     // ── Save the new OT to project_files ──
@@ -702,9 +725,14 @@ async function handleCreateLink(body: any, userId: string, workspaceId: string) 
       if (revE.message?.includes('metadata') || revE.code === '42703') {
         delete reversePayload.metadata;
         const { data: revD2, error: revE2 } = await supabaseRLS.from('link_types').insert(reversePayload).select().single();
-        if (!revE2) reverseData = revD2;
+        if (revE2) {
+          console.error('[handleCreateLink] Failed to create reverse link (retry without metadata):', revE2);
+          return NextResponse.json({ error: `Failed to create reverse link: ${revE2.message}` }, { status: 500 });
+        }
+        reverseData = revD2;
       } else {
         console.error('[handleCreateLink] Failed to create reverse link:', revE);
+        return NextResponse.json({ error: `Failed to create reverse link: ${revE.message}` }, { status: 500 });
       }
     } else {
       reverseData = revD;

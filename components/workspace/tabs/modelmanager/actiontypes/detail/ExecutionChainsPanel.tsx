@@ -24,7 +24,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useOrganization } from '@clerk/nextjs';
 import { renderIconByName } from '../../objecttype/IconColorPicker';
-import ExecutionChainGraph, { type ChainNode, type ChainEdge } from './ExecutionChainGraph';
+import { type ChainNode, type ChainEdge } from './ExecutionChainGraph';
+import CausalityCanvas from './CausalityCanvas';
+import type { ActionTypeMeta } from '@/lib/chains/causality-to-rf';
 import DenialBadge from './DenialBadge';
 
 // ── Types ───────────────────────────────────────────────────────────
@@ -48,6 +50,9 @@ interface ChainTreeResponse {
   root:   ChainNode;
   nodes:  ChainNode[];
   edges:  ChainEdge[];
+  /** Map id → metadata, used by CausalityCanvas to render real action-type
+   *  identity (icon/color/name) on every node. Empty if API is older. */
+  actionTypes?: Record<string, ActionTypeMeta>;
   totalNodes: number;
   maxDepth:   number;
   summary: {
@@ -201,11 +206,6 @@ export default function ExecutionChainsPanel({ actionTypeId }: Props) {
     return { totalChains, deepest };
   }, [roots]);
 
-  const selectedNode = useMemo(() => {
-    if (!tree || !selectedNodeId) return null;
-    return tree.nodes.find(n => n.id === selectedNodeId) ?? null;
-  }, [tree, selectedNodeId]);
-
   // Fase 6.11 — compute search matches (case-insensitive, sobre operation/service/id).
   const highlightedNodeIds = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -326,7 +326,7 @@ export default function ExecutionChainsPanel({ actionTypeId }: Props) {
         </div>
       </div>
 
-      {/* DAG viewer + side panel */}
+      {/* Causality canvas — detail card lives inside the canvas now */}
       <div style={styles.dagRow}>
         <div style={{ ...styles.section, flex: 1, minWidth: 0 }}>
           <div style={styles.sectionHeader}>
@@ -392,9 +392,10 @@ export default function ExecutionChainsPanel({ actionTypeId }: Props) {
             {treeLoading ? (
               <div style={styles.empty}>Loading tree…</div>
             ) : tree ? (
-              <ExecutionChainGraph
+              <CausalityCanvas
                 nodes={tree.nodes}
                 edges={tree.edges}
+                actionTypes={tree.actionTypes ?? {}}
                 rootId={tree.root.id}
                 selectedNodeId={selectedNodeId}
                 onSelectNode={setSelectedNodeId}
@@ -406,37 +407,6 @@ export default function ExecutionChainsPanel({ actionTypeId }: Props) {
           </div>
         </div>
 
-        {selectedNode && (
-          <div style={styles.detailPanel}>
-            <div style={styles.detailHead}>
-              {renderIconByName('info-sign', 13, '#2d72d2')}
-              <span>Execution detail</span>
-            </div>
-            <div style={styles.detailBody}>
-              <DetailRow label="Operation" value={`${selectedNode.operation} on ${selectedNode.service}`} />
-              <DetailRow label="Depth"     value={String(selectedNode.depth)} />
-              <DetailRow label="Status"    value={
-                selectedNode.errorCode === 'PERMISSION_DENIED' ? 'denied'
-                : selectedNode.succeeded ? 'succeeded'
-                : 'failed'
-              } valueColor={
-                selectedNode.errorCode === 'PERMISSION_DENIED' ? '#a3282b'
-                : selectedNode.succeeded ? '#166a2d'
-                : '#a3282b'
-              } />
-              <DetailRow label="Duration"  value={formatDuration(selectedNode.durationMs)} />
-              <DetailRow label="Items"     value={String(selectedNode.itemsProduced ?? 0)} />
-              <DetailRow label="Upstream"  value={selectedNode.upstreamExecutionId ? short(selectedNode.upstreamExecutionId) : '(root)'}
-                valueMono />
-              <DetailRow label="Execution" value={short(selectedNode.id)} valueMono />
-              <DetailRow label="Trace"     value={selectedNode.traceId ? short(selectedNode.traceId) : '—'} valueMono />
-              {selectedNode.error && (
-                <DetailRow label="Error" value={selectedNode.error} valueColor="#a3282b" />
-              )}
-              <DetailRow label="Created" value={new Date(selectedNode.createdAt).toLocaleString()} />
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );
@@ -445,28 +415,6 @@ export default function ExecutionChainsPanel({ actionTypeId }: Props) {
 // ────────────────────────────────────────────────────────────────────
 // ATOMS
 // ────────────────────────────────────────────────────────────────────
-
-function DetailRow({
-  label, value, valueColor, valueMono,
-}: { label: string; value: string; valueColor?: string; valueMono?: boolean }) {
-  return (
-    <div style={styles.detailRow}>
-      <span style={styles.detailLabel}>{label}</span>
-      <span style={{
-        ...styles.detailValue,
-        color: valueColor ?? 'var(--ws-text, #24292f)',
-        fontFamily: valueMono ? "'SF Mono','Cascadia Code','Menlo',monospace" : undefined,
-        fontSize:   valueMono ? 11 : 12,
-      }}>{value}</span>
-    </div>
-  );
-}
-
-function short(s: string): string {
-  if (!s) return '';
-  if (s.length <= 13) return s;
-  return `${s.slice(0, 8)}…${s.slice(-4)}`;
-}
 
 function formatRelativeTime(iso: string): string {
   const then = new Date(iso).getTime();
@@ -574,31 +522,9 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex', gap: 16, alignItems: 'stretch',
   },
   graphViewport: {
-    minHeight: 320, background: 'var(--ws-bg-elevated, #fff)',
+    height: 420, background: 'var(--ws-bg-elevated, #fff)',
+    position: 'relative', overflow: 'hidden',
   },
-  detailPanel: {
-    width: 280, flexShrink: 0,
-    border: '1px solid var(--ws-border, rgba(0,0,0,0.06))', borderRadius: 8,
-    background: 'var(--ws-bg-elevated, #fff)', overflow: 'hidden',
-    alignSelf: 'flex-start',
-  },
-  detailHead: {
-    display: 'flex', alignItems: 'center', gap: 6,
-    padding: '10px 14px', background: 'var(--ws-bg, #fafbfc)',
-    borderBottom: '1px solid var(--ws-border, rgba(0,0,0,0.06))',
-    fontSize: 12, fontWeight: 600, color: 'var(--ws-text, #24292f)',
-  },
-  detailBody: { padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 2 },
-  detailRow: {
-    display: 'flex', alignItems: 'baseline', gap: 10, padding: '4px 0',
-    borderBottom: '1px solid var(--ws-border-subtle, rgba(0,0,0,0.03))',
-  },
-  detailLabel: {
-    width: 76, flexShrink: 0, fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase',
-    letterSpacing: '0.04em', color: 'var(--ws-text-tertiary, #8b949e)',
-  },
-  detailValue: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-
   // Fase 6.11 — search bar in DAG header.
   searchWrap: {
     display:      'inline-flex',

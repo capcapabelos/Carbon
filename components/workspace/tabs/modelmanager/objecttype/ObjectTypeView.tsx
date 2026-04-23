@@ -490,6 +490,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
               <ObjectsList
                 objectTypeId={objectTypeId}
                 objectTypeName={objectType.name}
+                objectTypePluralName={objectType.plural_name}
                 objectTypeColor={objectType.color}
                 properties={properties}
                 userId={userId}

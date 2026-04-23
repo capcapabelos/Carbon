@@ -80,6 +80,15 @@ interface QueryRequest {
   limit?: number;
   offset?: number;
   mode?: 'aggregate' | 'raw' | 'kpi' | 'distinct_values';
+  /**
+   * Ontology display resolution (5.B). Maps a key column → the column whose
+   * value should ride alongside it in the result as `__display_<key>`. In
+   * aggregate paths, the display column is added to GROUP BY so it survives
+   * aggregation (safe: title is functionally dependent on PK by ontology
+   * design). The frontend renders the alias in axes/labels/tooltips while
+   * keeping the PK as the cross-filter key.
+   */
+  displayResolution?: Record<string, string>;
 }
 
 // ============================================================================
@@ -164,6 +173,13 @@ function buildReferenceQuery(
 )`;
 
   // Build WHERE from filters
+  // Numeric columns get a literal Number cast; everything else (text, date,
+  // timestamp — extracted from JSONB as text by jsonbCast) gets a quoted
+  // string. ISO 8601 timestamps sort correctly under text comparison so
+  // time-range filters work without explicit ::timestamp casts.
+  const sqlLit = (v: any, isNum: boolean): string =>
+    isNum ? String(Number(v)) : `'${String(v).replace(/'/g, "''")}'`;
+
   const whereClauses: string[] = [];
   if (req.filters?.length) {
     for (const f of req.filters) {
@@ -172,21 +188,51 @@ function buildReferenceQuery(
       const colRef = `"${fCol.name}"`;
       const isNum = isNumericType(fCol.type);
       switch (f.operator) {
-        case 'eq': whereClauses.push(isNum ? `${colRef} = ${Number(f.value)}` : `${colRef} = '${String(f.value).replace(/'/g, "''")}'`); break;
-        case 'neq': whereClauses.push(isNum ? `${colRef} != ${Number(f.value)}` : `${colRef} != '${String(f.value).replace(/'/g, "''")}'`); break;
-        case 'gt': whereClauses.push(`${colRef} > ${Number(f.value)}`); break;
-        case 'gte': whereClauses.push(`${colRef} >= ${Number(f.value)}`); break;
-        case 'lt': whereClauses.push(`${colRef} < ${Number(f.value)}`); break;
-        case 'lte': whereClauses.push(`${colRef} <= ${Number(f.value)}`); break;
-        case 'in': if (Array.isArray(f.value)) { const vals = f.value.map((v: any) => isNum ? Number(v) : `'${String(v).replace(/'/g, "''")}'`).join(','); whereClauses.push(`${colRef} IN (${vals})`); } break;
-        case 'not_in': if (Array.isArray(f.value)) { const vals = f.value.map((v: any) => isNum ? Number(v) : `'${String(v).replace(/'/g, "''")}'`).join(','); whereClauses.push(`${colRef} NOT IN (${vals})`); } break;
-        case 'contains': whereClauses.push(`${colRef}::text ILIKE '%${String(f.value).replace(/'/g, "''").replace(/%/g, '\\%')}%'`); break;
-        case 'between': if (Array.isArray(f.value) && f.value.length === 2) { whereClauses.push(`${colRef} BETWEEN ${Number(f.value[0])} AND ${Number(f.value[1])}`); } break;
+        case 'eq':  whereClauses.push(`${colRef} = ${sqlLit(f.value, isNum)}`); break;
+        case 'neq': whereClauses.push(`${colRef} != ${sqlLit(f.value, isNum)}`); break;
+        case 'gt':  whereClauses.push(`${colRef} > ${sqlLit(f.value, isNum)}`); break;
+        case 'gte': whereClauses.push(`${colRef} >= ${sqlLit(f.value, isNum)}`); break;
+        case 'lt':  whereClauses.push(`${colRef} < ${sqlLit(f.value, isNum)}`); break;
+        case 'lte': whereClauses.push(`${colRef} <= ${sqlLit(f.value, isNum)}`); break;
+        case 'in':
+          if (Array.isArray(f.value) && f.value.length > 0) {
+            whereClauses.push(`${colRef} IN (${f.value.map(v => sqlLit(v, isNum)).join(',')})`);
+          }
+          break;
+        case 'not_in':
+          if (Array.isArray(f.value) && f.value.length > 0) {
+            whereClauses.push(`${colRef} NOT IN (${f.value.map(v => sqlLit(v, isNum)).join(',')})`);
+          }
+          break;
+        case 'contains':
+          whereClauses.push(`${colRef}::text ILIKE '%${String(f.value).replace(/'/g, "''").replace(/%/g, '\\%')}%'`);
+          break;
+        case 'between':
+          if (Array.isArray(f.value) && f.value.length === 2) {
+            whereClauses.push(`${colRef} BETWEEN ${sqlLit(f.value[0], isNum)} AND ${sqlLit(f.value[1], isNum)}`);
+          }
+          break;
       }
     }
   }
   if (req.fieldX && req.mode !== 'raw') whereClauses.push(`"${req.fieldX}" IS NOT NULL`);
   const whereStr = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
+  // Display resolution (5.B) — validate each (keyCol → displayCol) entry
+  // against the real schema. Drop silently on malformed input so a stale
+  // client never breaks a query; the chart simply falls back to keys.
+  const displayPairs: Array<{ key: string; display: string }> = [];
+  if (req.displayResolution) {
+    for (const [keyCol, displayCol] of Object.entries(req.displayResolution)) {
+      if (!keyCol || !displayCol || keyCol === displayCol) continue;
+      if (!schemaMap.has(keyCol.toLowerCase())) continue;
+      if (!schemaMap.has(displayCol.toLowerCase())) continue;
+      displayPairs.push({ key: keyCol, display: displayCol });
+    }
+  }
+  const displaySelectClauses = displayPairs.map(
+    p => `"${p.display}" AS "__display_${p.key}"`
+  );
 
   // Mode: distinct_values
   if (req.mode === 'distinct_values' && req.fieldX) {
@@ -202,7 +248,11 @@ function buildReferenceQuery(
 
   // Mode: raw
   if (req.mode === 'raw' || !req.aggregation || req.aggregation === 'NONE') {
-    const selectCols = req.fields?.length ? req.fields.map(f => `"${f}"`).join(', ') : '*';
+    // Append display aliases when an explicit `fields` list would otherwise
+    // omit them; for `*` they're already in the row but without the alias —
+    // we emit them explicitly so client code keys off `__display_<col>`.
+    const baseCols = req.fields?.length ? req.fields.map(f => `"${f}"`) : ['*'];
+    const selectCols = [...baseCols, ...displaySelectClauses].join(', ');
     const orderStr = req.orderBy ? `ORDER BY "${req.orderBy.field}" ${req.orderBy.direction || 'ASC'}` : 'ORDER BY row_index ASC';
     return { sql: `${cte}\nSELECT ${selectCols} FROM "${tableName}" ${whereStr} ${orderStr} LIMIT ${limit}${req.offset ? ` OFFSET ${req.offset}` : ''}`, params: [dataset.id] };
   }
@@ -217,6 +267,15 @@ function buildReferenceQuery(
   const groupFields = [`"${req.fieldX}"`];
   const selectFields = [`"${req.fieldX}"`, `${aggExpr} AS "value"`, `COUNT(*) AS "_count"`];
   if (req.fieldColor) { groupFields.push(`"${req.fieldColor}"`); selectFields.splice(1, 0, `"${req.fieldColor}"`); }
+  // Display columns must enter both SELECT and GROUP BY. They're functionally
+  // dependent on their key (PK → title is 1-to-1 by ontology design), so
+  // adding to GROUP BY doesn't change row counts; it just keeps Postgres
+  // happy with the SELECT list.
+  for (const p of displayPairs) {
+    if (p.key !== req.fieldX && p.key !== req.fieldColor) continue;
+    selectFields.push(`"${p.display}" AS "__display_${p.key}"`);
+    groupFields.push(`"${p.display}"`);
+  }
 
   const xCol = xResult.col!;
   const isTemporalX = xCol.type.toLowerCase().includes('date') || xCol.type.toLowerCase().includes('time');
@@ -324,33 +383,50 @@ async function executeQueryDataset(
  * When a widget binds fieldX + fieldY + aggregation on top of a query result,
  * we GROUP BY + aggregate here.
  */
+function applyInMemoryFilters(rows: Record<string, any>[], filters: WidgetFilter[] | undefined): Record<string, any>[] {
+  if (!filters || filters.length === 0) return rows;
+  // Comparators auto-detect: if both sides parse as numbers, compare numerically;
+  // otherwise compare as strings. ISO 8601 strings (timestamps/dates) collate
+  // correctly lexicographically so time-range works without explicit casts.
+  const cmp = (a: any, b: any): number => {
+    const an = Number(a);
+    const bn = Number(b);
+    if (!isNaN(an) && !isNaN(bn) && a !== '' && b !== '') return an - bn;
+    return String(a).localeCompare(String(b));
+  };
+  let filtered = rows;
+  for (const f of filters) {
+    filtered = filtered.filter(row => {
+      const val = row[f.field];
+      switch (f.operator) {
+        case 'eq': return val == f.value;
+        case 'neq': return val != f.value;
+        case 'gt':  return cmp(val, f.value) > 0;
+        case 'gte': return cmp(val, f.value) >= 0;
+        case 'lt':  return cmp(val, f.value) < 0;
+        case 'lte': return cmp(val, f.value) <= 0;
+        case 'in':  return Array.isArray(f.value) && f.value.includes(val);
+        case 'not_in': return Array.isArray(f.value) && !f.value.includes(val);
+        case 'contains': return String(val).toLowerCase().includes(String(f.value).toLowerCase());
+        case 'between':
+          if (!Array.isArray(f.value) || f.value.length !== 2) return true;
+          return cmp(val, f.value[0]) >= 0 && cmp(val, f.value[1]) <= 0;
+        default: return true;
+      }
+    });
+  }
+  return filtered;
+}
+
 function aggregateInMemory(rows: Record<string, any>[], req: QueryRequest): Record<string, any>[] {
+  // Filters apply in BOTH paths — raw and aggregated. Cross-filter and
+  // time-range must reach table widgets too, not only chart widgets.
+  const filtered = applyInMemoryFilters(rows, req.filters);
+
   if (!req.fieldX || !req.fieldY || !req.aggregation || req.aggregation === 'NONE' || req.mode === 'raw') {
     // No aggregation needed — raw mode or table widget
     const limit = Math.min(req.limit || DEFAULT_LIMIT, MAX_LIMIT);
-    return rows.slice(0, limit);
-  }
-
-  // Apply filters first
-  let filtered = rows;
-  if (req.filters?.length) {
-    for (const f of req.filters) {
-      filtered = filtered.filter(row => {
-        const val = row[f.field];
-        switch (f.operator) {
-          case 'eq': return val == f.value;
-          case 'neq': return val != f.value;
-          case 'gt': return Number(val) > Number(f.value);
-          case 'gte': return Number(val) >= Number(f.value);
-          case 'lt': return Number(val) < Number(f.value);
-          case 'lte': return Number(val) <= Number(f.value);
-          case 'in': return Array.isArray(f.value) && f.value.includes(val);
-          case 'not_in': return Array.isArray(f.value) && !f.value.includes(val);
-          case 'contains': return String(val).toLowerCase().includes(String(f.value).toLowerCase());
-          default: return true;
-        }
-      });
-    }
+    return filtered.slice(0, limit);
   }
 
   // KPI mode: single aggregate

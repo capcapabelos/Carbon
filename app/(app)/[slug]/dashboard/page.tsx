@@ -73,7 +73,7 @@ function SearchTrigger({ darkMode }: { darkMode: boolean }) {
       >
         <Search size={17} className={`${s.searchIcon} ${dm(darkMode)}`} />
         <span className={`${s.searchInput} ${dm(darkMode)}`} style={{ opacity: 0.5, flex: 1, textAlign: 'left' }}>
-          Search apps, objects, files, or ask a question…
+          Search anything in your workspace, or ask a question…
         </span>
       </div>
     </div>
@@ -276,7 +276,7 @@ export default function WorkspaceHome() {
               <span className={s.heroTitleAccent}>, {displayName}</span>
             )}
           </h1>
-          <p className={s.heroSub}>Your operational workspace is up to date</p>
+          <p className={s.heroSub}>Your workspace is up to date</p>
 
           <SearchTrigger darkMode={darkMode} />
         </div>

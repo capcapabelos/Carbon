@@ -47,6 +47,11 @@ export interface InputMappingOpts {
  *   · contract='ontological' → expone `$upstream.<field>` (legacy)
  * Las strategies `direct`/`transformed` presuponen upstream OT y se
  * skipean silenciosamente en contratos stepped.
+ *
+ * Fase 8.7 — `governed` short-circuit: el wrapper no transforma. Los
+ * params vienen del node instance del canvas; pasan tal cual en
+ * rawParams. Cualquier `mapping.rows` accidental se ignora — el
+ * behavior matrix es la autoridad.
  */
 export async function applyInputMapping(
   loaded: LoadedActionType,
@@ -54,13 +59,22 @@ export async function applyInputMapping(
   ctx: ActionTypeContext,
   opts: InputMappingOpts = {},
 ): Promise<ResolvedInputParams> {
+  const behavior = contractBehavior(loaded.contract);
+
+  // Short-circuit: contratos sin input mapping pasan rawParams directos.
+  // Hoy aplica a `governed` (params del canvas node) y a contratos que
+  // no requieran transformación del wrapper.
+  if (!behavior.requiresInputMapping) {
+    return { params: { ...rawParams }, unresolved: [] };
+  }
+
   const params: Record<string, any> = { ...rawParams };
   const unresolved: string[] = [];
 
-  const inputRows: MappingRowRuntime[] = (loaded.config.mapping.rows || [])
+  const inputRows: MappingRowRuntime[] = (loaded.config.mapping?.rows || [])
     .filter(r => r.field.direction === 'input' || r.field.direction === 'bidirectional');
 
-  const mappingSource = contractBehavior(loaded.contract).mappingSource;
+  const mappingSource = behavior.mappingSource;
 
   for (const row of inputRows) {
     const resolved = await resolveInputValue(row, ctx, mappingSource, opts.collector);
@@ -77,7 +91,7 @@ export async function applyInputMapping(
 async function resolveInputValue(
   row: MappingRowRuntime,
   ctx: ActionTypeContext,
-  mappingSource: 'ontological' | 'stepped',
+  mappingSource: 'ontological' | 'stepped' | 'node',
   collector?: ExpressionCollector,
 ): Promise<any> {
   const m = row.mapping;
@@ -86,8 +100,8 @@ async function resolveInputValue(
       return undefined;
 
     case 'direct': {
-      // Fase 8.3 — `direct` presupone upstream OT. En stepped no aplica.
-      if (mappingSource === 'stepped') return undefined;
+      // `direct` presupone upstream OT — solo aplica al namespace ontológico.
+      if (mappingSource !== 'ontological') return undefined;
       const item = ctx.upstreamItem;
       if (!item) return undefined;
       return lookupDotPath(item, m.propertyColumn);
@@ -103,8 +117,8 @@ async function resolveInputValue(
       return undefined;
 
     case 'transformed': {
-      // Fase 8.3 — idem `direct`. Transformed presupone upstream OT.
-      if (mappingSource === 'stepped') return undefined;
+      // Idem `direct` — presupone upstream OT.
+      if (mappingSource !== 'ontological') return undefined;
       const item = ctx.upstreamItem;
       if (!item) return undefined;
       const raw = lookupDotPath(item, m.propertyColumn);
@@ -131,10 +145,12 @@ async function resolveInputValue(
         return undefined;
       }
 
-      // Fase 8.3 — rotación del eje de mapping. El contract decide qué
-      // namespace se expone al eval:
+      // Rotación del eje de mapping. El contract decide qué namespace se
+      // expone al eval:
       //   ontological → upstream (legacy)
       //   stepped     → step (nodeId-indexed outputs previos)
+      //   node        → defensive: no aplica (governed short-circuita arriba)
+      if (mappingSource === 'node') return undefined;
       const context = mappingSource === 'stepped'
         ? buildInputContext({
             stepOutputs: ctx.stepOutputs ?? {},

@@ -68,6 +68,16 @@ interface ObjectTypeRow {
   // dataset, not the twin.
   dataset_schema?: Array<{ name?: string; column_name?: string; display_name?: string; data_type?: string; type?: string }>;
   dataset_status?: string | null;
+  // Ontology identity (5.A) — semantic schema from object_type +
+  // object_type_properties, surfaced to widgets via dataset.ontology.
+  primary_key_column?: string | null;
+  title_column?: string | null;
+  properties?: Array<{
+    column_name: string;
+    display_name?: string | null;
+    data_type?: string | null;
+    role?: 'dimension' | 'measure' | 'temporal' | null;
+  }>;
 }
 
 type FilterTab = 'for_you' | 'all' | 'semantic';
@@ -94,7 +104,7 @@ const SOURCE_CATEGORIES: { id: DataSourceType; label: string; desc: string; icon
 
 const DS_ICONS: Record<string, { bp: string; color: string }> = {
   dataset:     { bp: 'th',   color: '#2D8659' },
-  object_type: { bp: 'cube', color: '#E07B39' },
+  object_type: { bp: 'page-layout', color: '#E07B39' },
 };
 
 function SourceIcon({ type, size = 16, color }: { type: string; size?: number; color?: string }) {
@@ -174,11 +184,45 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
     }
     // object_type
     const ot = item as ObjectTypeRow;
+    // Build the ontology-aware role map FIRST so dataset_schema → SourceField
+    // mapping can prefer the semantic role (assigned in Model Manager) over
+    // the SQL-type-inferred fallback.
+    const rolesByCol = new Map<string, 'dimension' | 'measure' | 'temporal'>();
+    const displayByCol = new Map<string, string>();
+    for (const p of (ot.properties || [])) {
+      if (p.role) rolesByCol.set(p.column_name, p.role);
+      if (p.display_name) displayByCol.set(p.column_name, p.display_name);
+    }
+
     const fields: SourceField[] = (ot.dataset_schema || []).map((col: any) => {
       const key = col.name || col.column_name;
       const dataType = col.data_type || col.type || 'text';
-      return { key, name: key, displayName: col.display_name || key, dataType, role: inferRole(dataType) };
+      return {
+        key, name: key,
+        displayName: displayByCol.get(key) || col.display_name || key,
+        dataType,
+        role: rolesByCol.get(key) || inferRole(dataType),
+      };
     });
+
+    // Camel-case + null-coalesce the ontology snapshot at the AttachedSource
+    // boundary so consumers downstream get a stable shape regardless of how
+    // the API evolves its column conventions.
+    const ontology = {
+      primaryKeyColumn: ot.primary_key_column ?? null,
+      titleColumn: ot.title_column ?? null,
+      icon: ot.icon ?? null,
+      color: ot.color ?? null,
+      pluralName: ot.plural_name ?? null,
+      description: ot.description ?? null,
+      properties: (ot.properties || []).map(p => ({
+        columnName: p.column_name,
+        displayName: p.display_name ?? null,
+        dataType: p.data_type ?? null,
+        role: p.role ?? null,
+      })),
+    };
+
     return {
       id: ot.id, type: 'object_type',
       name: ot.name, displayName: ot.plural_name || ot.name,
@@ -188,6 +232,7 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
         dataset_id: ot.dataset_id || null,
         dataset_name: ot.dataset_name || null,
         dataset_status: ot.dataset_status || null,
+        ontology,
       },
       fields,
     };
@@ -297,7 +342,7 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
                     title={noBackingDataset ? 'This object type has no backing dataset and cannot be used in dashboards' : undefined}
                   >
                     <Check checked={sel} disabled={committed || noBackingDataset} />
-                    <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24 }}>{renderIconByName(ot.icon || 'cube', 18, ot.color || '#2d72d2')}</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24 }}>{renderIconByName(ot.icon || 'page-layout', 18, ot.color || '#2d72d2')}</span>
                     <div className={styles.itemInfo}>
                       <span className={styles.itemName}>{ot.plural_name || ot.name}</span>
                       <span className={styles.itemMeta}>

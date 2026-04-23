@@ -12,11 +12,13 @@
 
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import styles from './objecttype.module.css';
+import { renderIconByName } from './IconColorPicker';
 import type { PropertyData, ObjectData } from './ObjectTypeView';
 
 interface Props {
   objectTypeId: string;
   objectTypeName: string;
+  objectTypePluralName?: string | null;
   objectTypeColor?: string;
   properties: PropertyData[];
   userId: string;
@@ -30,7 +32,7 @@ const PAGE_SIZE = 15;
 type Cursor = { name: string; id: string } | null;
 
 export default function ObjectsList({
-  objectTypeId, objectTypeName, objectTypeColor, properties, userId,
+  objectTypeId, objectTypeName, objectTypePluralName, objectTypeColor, properties, userId,
   onCountChange, onSelectObject,
 }: Props) {
   const [objects, setObjects] = useState<ObjectData[]>([]);
@@ -217,22 +219,20 @@ export default function ObjectsList({
               <button className={styles.retryBtn} style={{ marginTop: 8 }} onClick={() => loadObjects()}>Retry</button>
             </div>
           ) : objects.length === 0 ? (
-            <div className={styles.sectionEmpty} style={{ padding: '48px 16px' }}>
-              <div className={styles.sectionEmptyIcon}>
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-quaternary, #d0d7de)" strokeWidth="1.2" strokeLinecap="round">
-                  <ellipse cx="12" cy="5" rx="9" ry="3" />
-                  <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
-                  <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-                </svg>
+            <div className={styles.sectionEmpty} style={{ flex: 1, justifyContent: 'center', gap: 14 }}>
+              <div className={styles.sectionEmptyIconOutlined}>
+                {renderIconByName('cube', 84, '#8b8b96')}
               </div>
-              <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--ws-text, #24292f)', marginBottom: 4 }}>
-                {debouncedSearch ? `No matches for "${debouncedSearch}"` : `No ${objectTypeName.toLowerCase()} objects yet`}
-              </div>
-              <div style={{ maxWidth: 360, lineHeight: 1.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+              <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--ws-text, #24292f)', whiteSpace: 'nowrap' }}>
                 {debouncedSearch
-                  ? 'Try fewer or different keywords.'
-                  : <>Link a dataset in the <strong>Datasources</strong> section to automatically create objects from its rows.</>}
+                  ? `No matches for "${debouncedSearch}"`
+                  : `No ${(objectTypePluralName || `${objectTypeName}s`).toLowerCase()} yet`}
               </div>
+              {debouncedSearch && (
+                <div style={{ maxWidth: 360, lineHeight: 1.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                  Try fewer or different keywords.
+                </div>
+              )}
             </div>
           ) : (
             <>

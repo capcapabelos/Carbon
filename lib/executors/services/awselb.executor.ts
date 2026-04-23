@@ -115,7 +115,7 @@ export const awsElbExecutor: ServiceExecutor = {
     'listenerCertificate:add', 'listenerCertificate:getMany', 'listenerCertificate:remove',
   ],
 
-  supportedContracts: ['outbound'],
+  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

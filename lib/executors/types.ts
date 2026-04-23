@@ -96,16 +96,47 @@ export interface ServiceExecutor {
    * Declara los contracts bajo los que este service puede operar
    * legítimamente. Si es undefined, el validator asume compatibilidad
    * con los 3 contratos ontológicos (reciprocal/inbound/outbound) —
-   * `stepped` es opt-in explícito porque rota el eje del mapping y
-   * la mayoría de services no lo soportan naturalmente.
+   * `stepped` y `governed` (Fase 8.7) son opt-in explícitos porque
+   * rotan el eje del mapping (o lo eliminan) y no todos los services
+   * los soportan naturalmente.
    *
    * Ejemplos:
-   *   · Airtable:   ['reciprocal', 'inbound', 'outbound']
-   *   · Stripe charge: ['outbound']          (solo write de side-effect)
-   *   · npm install:   ['stepped']           (workflow-only)
-   *   · httpRequest:   ['stepped', 'outbound'] (versátil)
+   *   · Airtable:      ['governed', 'reciprocal', 'inbound', 'outbound']
+   *   · Stripe charge: ['outbound']                (solo write de side-effect)
+   *   · npm install:   ['stepped']                 (workflow-only)
+   *   · httpRequest:   ['stepped', 'outbound']     (versátil)
+   *   · Redis:         ['governed']                (Fase 8.7 — infra volátil)
+   *   · Kafka:         ['governed', 'inbound']     (Fase 8.7 — producer + consumer stream)
    */
-  supportedContracts?: Array<'reciprocal' | 'inbound' | 'outbound' | 'stepped'>;
+  supportedContracts?: Array<'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed'>;
+
+  /**
+   * Fase 8.8 — override explícito del contract default que el wizard
+   * sugiere para una operation específica. Key format: `${resource}:${operation}`
+   * o `:${operation}` si el service no usa resources.
+   *
+   * Tiene precedencia sobre `deriveContractFromOperation` (heurística
+   * global read/write/upsert). Útil cuando la heurística devuelve el
+   * contract subóptimo — p.ej. Airtable `record:create` debe ser
+   * `reciprocal` (necesitamos el recordId de vuelta) aunque la
+   * heurística lo clasificaría como `outbound` por "create".
+   *
+   * Solo declarar keys donde difiera de la heurística. Keys no
+   * declarados caen al default heurístico. Precedencia final:
+   *   defaultContractPerOperation[key]
+   *   → deriveContractFromOperation(operation)
+   *   → reconcile vs supportedContracts (si derivado no está soportado, primer soportado)
+   *
+   * Ejemplo (Airtable):
+   *   { 'record:create':  'reciprocal',
+   *     'record:update':  'reciprocal',
+   *     'record:upsert':  'reciprocal',
+   *     'record:delete':  'outbound',
+   *     'record:get':     'inbound',
+   *     'record:getMany': 'inbound',
+   *     'record:search':  'inbound' }
+   */
+  defaultContractPerOperation?: Record<string, 'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed'>;
 
   /**
    * Optional: test the connection with the given credentials.

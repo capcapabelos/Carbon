@@ -74,7 +74,7 @@ type RedisProvider = 'upstash' | 'railway' | 'local';
 
 const getRedisProvider = (url: string): RedisProvider => {
   if (url.includes('upstash.io')) return 'upstash';
-  if (url.includes('railway')) return 'railway';
+  if (url.includes('railway') || url.includes('rlwy.net')) return 'railway';
   return 'local';
 };
 

@@ -48,6 +48,12 @@ export interface DashboardTelemetryAPI {
     status: T.TelemetryStatus,
     failureMode?: string,
   ) => void;
+  trackCrossFilter: (
+    widget: DashboardWidget,
+    dataset: DashboardDataset | undefined,
+    field: string,
+    action: T.CrossFilterAction,
+  ) => void;
 }
 
 const NOOP: DashboardTelemetryAPI = {
@@ -55,6 +61,7 @@ const NOOP: DashboardTelemetryAPI = {
   trackQuery: () => {},
   trackError: () => '',
   trackSave: () => {},
+  trackCrossFilter: () => {},
 };
 
 const TelemetryContext = createContext<DashboardTelemetryAPI | null>(null);
@@ -92,6 +99,9 @@ export function TelemetryProvider({ dashboardId, userId, children }: ProviderPro
         failureMode,
         userId,
       }),
+
+    trackCrossFilter: (widget, dataset, field, action) =>
+      T.trackCrossFilter({ widget, dataset, field, action, dashboardId, userId }),
   }), [dashboardId, userId]);
 
   return <TelemetryContext.Provider value={api}>{children}</TelemetryContext.Provider>;

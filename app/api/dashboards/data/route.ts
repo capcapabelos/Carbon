@@ -115,12 +115,41 @@ export async function GET(request: NextRequest) {
           }
         }
 
+        // Batch-fetch ontology properties for every type in one round-trip.
+        // The dashboard side wants the *semantic* schema (display names,
+        // roles assigned in Model Manager) on top of the raw dataset
+        // schema — that's what makes a widget bound to an object_type
+        // feel ontologically aware vs raw-dataset.
+        const typeIds = items.map(ot => ot.id);
+        const propsByTypeId = new Map<string, Array<{
+          column_name: string; display_name: string | null; data_type: string | null; role: string | null;
+        }>>();
+        if (typeIds.length > 0) {
+          const { data: propRows } = await supabaseRLS
+            .from('object_type_properties')
+            .select('object_type_id, column_name, display_name, data_type, role, sort_order')
+            .in('object_type_id', typeIds)
+            .eq('enabled', true)
+            .order('sort_order');
+          for (const p of (propRows || [])) {
+            const list = propsByTypeId.get(p.object_type_id) || [];
+            list.push({
+              column_name: p.column_name,
+              display_name: p.display_name,
+              data_type: p.data_type,
+              role: p.role,
+            });
+            propsByTypeId.set(p.object_type_id, list);
+          }
+        }
+
         const enriched = items.map(ot => {
           const ds = ot.dataset_id ? schemaById.get(ot.dataset_id) : null;
           return {
             ...ot,
             dataset_schema: ds?.schema || [],
             dataset_status: ds?.status || null,
+            properties: propsByTypeId.get(ot.id) || [],
           };
         });
 

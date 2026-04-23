@@ -485,9 +485,11 @@ export default function FilesTab() {
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, padding: '20px 0' }}>
-                      <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.5"><rect x="6" y="8" width="36" height="32" rx="3" /><path d="M6 16h36M16 8v8" /><path d="M20 28h8M24 24v8" strokeWidth="1.5" /></svg>
+                      <div className={styles.ptEmptyIconOutlined}>
+                        {renderIconByName('projects', 72, 'var(--ws-text-quaternary)')}
+                      </div>
                       <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text)' }}>No projects yet</span>
-                      <span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 320, textAlign: 'center', lineHeight: 1.5 }}>Projects organize your data sources, datasets, and files. Create your first project to get started.</span>
+                      <span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 320, textAlign: 'center', lineHeight: 1.5 }}>Projects group related files under one set of permissions, so your team works with them as a single unit.</span>
                       <button className={styles.newProjectBtn} style={{ marginTop: 4 }} onClick={() => setShowCreateModal(true)}>+ New project</button>
                     </div>
                   )}

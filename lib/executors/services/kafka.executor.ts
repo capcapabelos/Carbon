@@ -15,7 +15,14 @@ export const kafkaExecutor: ServiceExecutor = {
     'trigger:consume',
   ],
 
-  supportedContracts: ['stepped', 'inbound'],
+  // Fase 8.7 — Kafka es producer/consumer de streams.
+  //   governed → sendMessage / sendBatch: producer fire-and-forget, gobernado
+  //              ad-hoc. Params del canvas node, wrapper añade policy.
+  //   inbound  → consume: el stream llena un OT con mensajes; shape útil
+  //              para enriquecer ontología. Única operation con afinidad OT.
+  // No `stepped`: los params del canvas node ya vienen resueltos; el wrapper
+  // no necesita mapping rows $step-scoped para este service.
+  supportedContracts: ['governed', 'inbound'],
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;

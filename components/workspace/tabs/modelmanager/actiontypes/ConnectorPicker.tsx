@@ -6,7 +6,7 @@
 
 'use client';
 
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { NodeRegistry, type PaletteNode } from '@/lib/canvas';
 import {
   extractServiceFromNodeName,
@@ -15,6 +15,38 @@ import {
 import { deriveContractFromOperation } from '@/lib/executors/actiontype/contract';
 import type { Contract } from '@/lib/executors/actiontype/types';
 import s from './connectorpicker.module.css';
+
+// Fase 8.7 — reconcile el contract derivado de la operation con lo
+// que el service realmente soporta. Si el default derivado no está
+// en supportedContracts, usa el primero de la lista como fallback.
+// Garantiza que el wizard ofrezca un contract válido desde el arranque
+// (crítico para governed: Redis/Kafka deben skip mapping por default).
+function reconcileContract(
+  derived:  Contract,
+  supported: readonly Contract[] | undefined,
+): Contract {
+  if (!supported || supported.length === 0) return derived;
+  if (supported.includes(derived)) return derived;
+  return supported[0];
+}
+
+// Fase 8.8 — calcula el default contract para una operation aplicando
+// la cadena de precedencia:
+//   1. defaultContractPerOperation[opKey]  — override explícito del service
+//   2. deriveContractFromOperation(op)     — heurística global read/write/upsert
+//   3. reconcileContract                   — si el elegido no está en supportedContracts
+function resolveInitialContract(
+  resource:  string | undefined,
+  operation: string,
+  overrides: Record<string, string> | undefined,
+  supported: Contract[] | undefined,
+): Contract {
+  const opKey = resource ? `${resource}:${operation}` : `:${operation}`;
+  const explicit = overrides?.[opKey];
+  const candidate: Contract = (explicit as Contract | undefined)
+    ?? deriveContractFromOperation(operation);
+  return reconcileContract(candidate, supported);
+}
 
 // ============================================================================
 // TYPES
@@ -128,11 +160,29 @@ function getOptionAction(o: unknown): string | undefined { return isNodeProperty
 
 const OPERATION_PROP_NAMES = ['operation', 'action', 'method'];
 
-function extractActionsFromNode(node: PaletteNode): ActionGroup[] {
+function extractActionsFromNode(
+  node: PaletteNode,
+  serviceContracts: Record<string, Contract[]>,
+  serviceDefaults:  Record<string, Record<string, string>>,
+): ActionGroup[] {
   const fullNode = NodeRegistry.getByName(node.name);
   if (!fullNode?.properties) return [];
   const properties = fullNode.properties;
   const actionGroups: ActionGroup[] = [];
+
+  // Fase 8.7/8.8 — lookup supportedContracts + defaultContractPerOperation
+  // por service key. El node.name viene como 'n8n-nodes-base.redis' /
+  // 'n8n-nodes-base.kafka' / etc.; normalizamos a la última parte después
+  // del punto (lowercase) para matchear el executorMap key (mismo patrón
+  // que resolveExecutorKey en registry.ts server-side).
+  const serviceKey = (() => {
+    const raw = node.name.toLowerCase();
+    if (!raw.includes('.')) return raw;
+    const parts = raw.split('.');
+    return parts[parts.length - 1];
+  })();
+  const supported = serviceContracts[serviceKey];
+  const overrides = serviceDefaults[serviceKey];
 
   const resourceProp = properties.find((p: any) => p.name === 'resource' && p.type === 'options');
 
@@ -148,7 +198,7 @@ function extractActionsFromNode(node: PaletteNode): ActionGroup[] {
           displayName: getOptionAction(op) || getOptionName(op) || capitalizeFirst(opValue),
           description: getOptionDescription(op) || '',
           operation: opValue,
-          contract:   deriveContractFromOperation(opValue),
+          contract:   resolveInitialContract(undefined, opValue, overrides, supported),
           presetParams: { [operationProp.name]: opValue },
         });
       }
@@ -177,7 +227,7 @@ function extractActionsFromNode(node: PaletteNode): ActionGroup[] {
         displayName: getOptionAction(op) || formatActionName(resourceValue, opValue),
         description: getOptionDescription(op) || '',
         resource: resourceValue, operation: opValue,
-        contract: deriveContractFromOperation(opValue),
+        contract: resolveInitialContract(resourceValue, opValue, overrides, supported),
         presetParams: { resource: resourceValue, [operationProp.name]: opValue },
       });
     }
@@ -217,6 +267,25 @@ export default function ConnectorPicker({ onSelect }: ConnectorPickerProps) {
   const [search, setSearch] = useState('');
   const [selectedActionId, setSelectedActionId] = useState<string | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  // Fase 8.7/8.8 — maps fetched once at mount:
+  //   serviceContracts — { service: Contract[] } (supportedContracts)
+  //   serviceDefaults  — { service: { 'resource:op': Contract } } (per-op override)
+  // Ambos drivean el contract default de cada action extraída, respetando
+  // la cadena de precedencia definida en resolveInitialContract.
+  const [serviceContracts, setServiceContracts] = useState<Record<string, Contract[]>>({});
+  const [serviceDefaults,  setServiceDefaults]  = useState<Record<string, Record<string, string>>>({});
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/executors/contracts', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (cancelled || !data) return;
+        if (data.contracts) setServiceContracts(data.contracts);
+        if (data.defaults)  setServiceDefaults(data.defaults);
+      })
+      .catch(() => { /* silent — falls back to derived default */ });
+    return () => { cancelled = true; };
+  }, []);
 
   // ── Build app groups (third-party action nodes only) ──
   const appGroups = useMemo(() => {
@@ -245,7 +314,7 @@ export default function ConnectorPicker({ onSelect }: ConnectorPickerProps) {
       if (cleanName.length > 2 && cleanName.length < group.displayName.length) group.displayName = cleanName;
 
       group.actionNodes.push(node);
-      const ext = extractActionsFromNode(node);
+      const ext = extractActionsFromNode(node, serviceContracts, serviceDefaults);
       group.extractedActions.push(...ext);
       group.totalActions = group.extractedActions.reduce((acc, g) => acc + g.actions.length, 0);
     });
@@ -253,7 +322,7 @@ export default function ConnectorPicker({ onSelect }: ConnectorPickerProps) {
     return Array.from(appMap.values())
       .filter(app => app.totalActions > 0)
       .sort((a, b) => a.displayName.localeCompare(b.displayName));
-  }, []);
+  }, [serviceContracts, serviceDefaults]);
 
   // ── Filtered lists ──
   const filteredApps = useMemo(() => {

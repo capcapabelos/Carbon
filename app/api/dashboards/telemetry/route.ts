@@ -25,6 +25,7 @@ import {
   recordDashboardQueryError,
   recordDashboardClientError,
   recordDashboardSave,
+  recordDashboardCrossFilter,
 } from '@/lib/monitoring';
 import { captureApiError } from '@/lib/monitoring/sentry';
 import { logger } from '@/lib/logger';
@@ -142,6 +143,13 @@ export async function POST(request: NextRequest) {
               userId: ev.userId,
             }, 'dashboard save failed');
           }
+          accepted++;
+          break;
+        }
+
+        case 'crossFilter': {
+          const action = typeof ev.action === 'string' ? ev.action : 'apply';
+          recordDashboardCrossFilter(widgetType, sourceKind, action);
           accepted++;
           break;
         }

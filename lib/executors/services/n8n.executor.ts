@@ -18,7 +18,7 @@ export const n8nExecutor: ServiceExecutor = {
     'workflow:get', 'workflow:getAll', 'workflow:update',
   ],
 
-  supportedContracts: ['stepped'],
+  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

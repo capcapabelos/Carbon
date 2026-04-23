@@ -14,6 +14,103 @@ const DarkModeContext = createContext<DarkModeContextType | undefined>(undefined
 // DESIGN TOKENS — gris topo dark / clean light
 // ═══════════════════════════════════════════════════════════════════
 
+// Mode-invariant tokens: brand accents, scales, chart palette, motion.
+// Kept flat (no nesting) so the dumb applyTokens loop keeps working.
+const STATIC_TOKENS: Record<string, string> = {
+  // Brand accents
+  '--ws-accent-primary':         '#2d72d2',
+  '--ws-accent-primary-hover':   '#215db0',
+  '--ws-accent-primary-strong':  'rgba(45,114,210,0.9)',
+  '--ws-accent-primary-soft':    'rgba(45,114,210,0.12)',
+  '--ws-accent-primary-softer':  'rgba(45,114,210,0.08)',
+  '--ws-accent-primary-border':  'rgba(45,114,210,0.20)',
+  '--ws-accent-success':         '#238551',
+  '--ws-accent-success-hover':   '#1c6e42',
+  '--ws-accent-success-soft':    'rgba(35,133,81,0.10)',
+  '--ws-accent-success-softer':  'rgba(35,133,81,0.08)',
+  '--ws-accent-success-border':  'rgba(35,133,81,0.20)',
+  '--ws-accent-error':           '#cd4246',
+  '--ws-accent-error-hover':     '#a82f32',
+  '--ws-accent-error-soft':      'rgba(205,66,70,0.08)',
+  '--ws-accent-error-border':    'rgba(205,66,70,0.22)',
+  '--ws-accent-warning':         '#ff9500',
+  '--ws-accent-warning-soft':    'rgba(255,149,0,0.10)',
+  '--ws-accent-info':            '#7c3aed',
+  '--ws-accent-info-hover':      '#6d28d9',
+  '--ws-accent-info-soft':       'rgba(124,58,237,0.08)',
+  '--ws-accent-info-strong':     'rgba(124,58,237,0.15)',
+  '--ws-accent-info-border':     'rgba(124,58,237,0.25)',
+  '--ws-accent-amber':           '#ca8a04',
+  '--ws-accent-amber-softer':    'rgba(202,138,4,0.08)',
+  '--ws-accent-amber-border':    'rgba(202,138,4,0.20)',
+  '--ws-accent-star':            '#f5c518',
+  '--ws-accent-folder':          '#d4a82a',
+  // Foreground on any coloured accent surface. Always white — this is
+  // the "text on brand" colour, not --ws-text-inverse (which flips mode).
+  '--ws-text-on-accent':         '#ffffff',
+
+  // Source-type icon colours (used by SourceCategoryIcon + DataSourcePanel)
+  '--ws-icon-dataset':           '#2d8659',
+  '--ws-icon-object-type':       '#e07b39',
+  '--ws-icon-muted':             '#78909c',
+
+  // Radius
+  '--ws-radius-xs':              '2px',
+  '--ws-radius-sm':              '3px',
+  '--ws-radius-md':              '4px',
+  '--ws-radius-lg':              '6px',
+  '--ws-radius-xl':              '8px',
+  '--ws-radius-2xl':             '12px',
+
+  // Spacing (4px base)
+  '--ws-space-0':                '0px',
+  '--ws-space-1':                '4px',
+  '--ws-space-2':                '8px',
+  '--ws-space-3':                '12px',
+  '--ws-space-4':                '16px',
+  '--ws-space-5':                '20px',
+  '--ws-space-6':                '24px',
+  '--ws-space-8':                '32px',
+
+  // Typography scale
+  '--ws-font-size-xs':           '10px',
+  '--ws-font-size-sm':           '11px',
+  '--ws-font-size-base':         '12px',
+  '--ws-font-size-md':           '13px',
+  '--ws-font-size-lg':           '14px',
+  '--ws-font-size-xl':           '16px',
+  '--ws-font-size-2xl':          '18px',
+  '--ws-font-size-3xl':          '22px',
+  '--ws-font-weight-regular':    '400',
+  '--ws-font-weight-medium':     '500',
+  '--ws-font-weight-semibold':   '600',
+  '--ws-font-weight-bold':       '700',
+
+  // Motion
+  '--ws-transition-fast':        '.12s ease',
+  '--ws-transition-base':        '.15s ease',
+  '--ws-transition-slow':        '.25s ease',
+
+  // Chart palette — consumed by WidgetChart.COLORS. Extend with care:
+  // the order is load-bearing for existing dashboards (chart colours are
+  // picked by index), so append never prepend.
+  '--ws-chart-1':                '#2d72d2',
+  '--ws-chart-2':                '#238551',
+  '--ws-chart-3':                '#7c3aed',
+  '--ws-chart-4':                '#f59e0b',
+  '--ws-chart-5':                '#ef4444',
+  '--ws-chart-6':                '#06b6d4',
+  '--ws-chart-7':                '#ec4899',
+  '--ws-chart-8':                '#84cc16',
+  '--ws-chart-9':                '#f97316',
+  '--ws-chart-10':               '#6366f1',
+  '--ws-chart-11':               '#14b8a6',
+  '--ws-chart-12':               '#e11d48',
+  '--ws-chart-13':               '#a855f7',
+  '--ws-chart-14':               '#0891b2',
+  '--ws-chart-15':               '#65a30d',
+};
+
 const LIGHT_TOKENS: Record<string, string> = {
   '--ws-bg':              '#f3f3f5',
   '--ws-bg-elevated':     '#ffffff',
@@ -102,7 +199,9 @@ export function DarkModeProvider({ children }: { children: React.ReactNode }) {
       document.body.setAttribute('data-theme', darkMode ? 'dark' : 'light');
       // .dark class (for .dark .xxx selectors in integrations CSS etc.)
       document.body.classList.toggle('dark', darkMode);
-      // CSS custom properties
+      // CSS custom properties — static first, then mode-specific so a
+      // mode token can override a static one if ever needed.
+      applyTokens(STATIC_TOKENS);
       applyTokens(darkMode ? DARK_TOKENS : LIGHT_TOKENS);
       // Base body styles
       document.body.style.backgroundColor = darkMode ? '#28282a' : '#f3f3f5';

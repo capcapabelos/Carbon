@@ -59,7 +59,7 @@ export async function GET(request: NextRequest) {
   try {
     // ── Global relation index: ALL relationships between ALL artifact types for this workspace ──
     if (scope === 'relation_index') {
-      const [dsRes, otdRes, ltRes, pfRes] = await Promise.all([
+      const [dsRes, otdRes, ltRes, pfRes, atRes] = await Promise.all([
         // credential ↔ dataset — `sync_file_id` is the canonical owner
         // pointer used by the sync→dataset edge dedup below.
         supabaseRLS.from('datasets').select('id, name, credential_id, sync_file_id'),
@@ -71,6 +71,10 @@ export async function GET(request: NextRequest) {
         supabaseRLS.from('project_files').select('id, type, source_id, metadata, project_id, created_at')
           .in('type', ['dataset', 'object_type', 'object', 'link_type', 'training_run', 'trained_model', 'notebook', 'source', 'sync', 'graph'])
           .eq('trash_status', 'active'),
+        // action_types ↔ (object_type|link_type). Archived rows are excluded —
+        // same convention as link_types above. Only the FK targets are needed
+        // to wire the edges; metadata is hydrated on-demand by expandArtifact.
+        supabaseRLS.from('action_types').select('id, target_object_type_id, target_link_type_id').neq('status', 'archived'),
       ]);
 
       // graphs satellite table: credential_id lives here, linked via file_id.
@@ -217,6 +221,13 @@ export async function GET(request: NextRequest) {
       for (const lt of (ltRes.data || [])) {
         if (lt.source_type_id) edges.push({ from: lt.source_type_id, fromType: 'object_type', to: lt.id, toType: 'link_type', rel: 'links_to' });
         if (lt.target_type_id) edges.push({ from: lt.target_type_id, fromType: 'object_type', to: lt.id, toType: 'link_type', rel: 'links_to' });
+      }
+      // object_type / link_type → action_type (declarative operation wrapper).
+      // action_types.target_object_type_id and target_link_type_id are the
+      // canonical parent pointers; at most one is set per row (DB CHECK).
+      for (const at of (atRes.data || [])) {
+        if (at.target_object_type_id) edges.push({ from: at.target_object_type_id, fromType: 'object_type', to: at.id, toType: 'action_type', rel: 'performs' });
+        if (at.target_link_type_id) edges.push({ from: at.target_link_type_id, fromType: 'link_type', to: at.id, toType: 'action_type', rel: 'performs' });
       }
       // project_files: connect source_id to the file record
       for (const pf of (pfRes.data || [])) {

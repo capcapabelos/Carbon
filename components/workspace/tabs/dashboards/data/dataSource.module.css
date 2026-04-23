@@ -12,7 +12,7 @@
 .searchBox { flex:1; display:flex; align-items:center; position:relative; }
 .searchIcon { position:absolute; left:12px; color:var(--ws-text-tertiary); pointer-events:none; }
 .searchInput { width:100%; padding:9px 40px 9px 36px; border:1px solid var(--ws-border); border-radius:4px; font-size:14px; color:var(--ws-text); font-family:inherit; background:var(--ws-input-bg); }
-.searchInput:focus { outline:none; border-color:#2d72d2; box-shadow:0 0 0 1px #2d72d2; }
+.searchInput:focus { outline:none; border-color:var(--ws-accent-primary); box-shadow:0 0 0 1px var(--ws-accent-primary); }
 .searchInput::placeholder { color:var(--ws-text-tertiary); }
 .searchFilterBtn { position:absolute; right:8px; width:28px; height:28px; border:none; background:none; color:var(--ws-text-quaternary); cursor:pointer; border-radius:3px; display:flex; align-items:center; justify-content:center; }
 .searchFilterBtn:hover { background:var(--ws-bg-hover); color:var(--ws-text-secondary); }
@@ -22,8 +22,8 @@
 .filterTabs { display:flex; gap:6px; }
 .filterTab { padding:6px 16px; border-radius:20px; border:1px solid var(--ws-border); background:var(--ws-bg-elevated); color:var(--ws-text-secondary); font-size:12.5px; font-weight:500; cursor:pointer; font-family:inherit; transition:all .12s; }
 .filterTab:hover { background:var(--ws-bg-hover); color:var(--ws-text); }
-.filterTabActive { background:#2d72d2; border-color:#2d72d2; color:#fff; }
-.filterTabActive:hover { background:#215db0; }
+.filterTabActive { background:var(--ws-accent-primary); border-color:var(--ws-accent-primary); color:var(--ws-text-on-accent); }
+.filterTabActive:hover { background:var(--ws-accent-primary-hover); }
 
 /* ── Body ── */
 .modalBody { flex:1; display:flex; min-height:0; border-top:1px solid var(--ws-border-subtle); margin-top:16px; overflow:hidden; }
@@ -31,10 +31,10 @@
 .catSidebar { width:180px; border-right:1px solid var(--ws-border-subtle); background:var(--ws-bg-subtle); overflow-y:auto; padding:8px 0; flex-shrink:0; }
 .catBtn { display:flex; align-items:flex-start; gap:10px; padding:10px 16px; width:100%; border:none; background:none; cursor:pointer; text-align:left; font-family:inherit; transition:all .1s; border-left:3px solid transparent; }
 .catBtn:hover { background:var(--ws-bg-hover); }
-.catBtnActive { background:rgba(45,114,210,.08); border-left-color:#2d72d2; }
+.catBtnActive { background:var(--ws-accent-primary-softer); border-left-color:var(--ws-accent-primary); }
 .catBtnInfo { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .catBtnLabel { font-size:12.5px; font-weight:600; color:var(--ws-text); }
-.catBtnActive .catBtnLabel { color:#2d72d2; }
+.catBtnActive .catBtnLabel { color:var(--ws-accent-primary); }
 .catBtnDesc { font-size:10px; color:var(--ws-text-quaternary); line-height:1.3; }
 
 .itemsList { flex:1; display:flex; flex-direction:column; min-width:0; overflow:hidden; }
@@ -45,16 +45,16 @@
 
 .item { display:flex; align-items:center; gap:12px; padding:11px 20px; cursor:pointer; transition:background .08s; border-left:3px solid transparent; }
 .item:hover { background:var(--ws-bg-hover); }
-.itemSelected { background:rgba(45,114,210,.06); border-left-color:#2d72d2; }
+.itemSelected { background:var(--ws-accent-primary-softer); border-left-color:var(--ws-accent-primary); }
 .itemInfo { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
 .itemName { font-size:13.5px; font-weight:500; color:var(--ws-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .itemMeta { font-size:11px; color:var(--ws-text-quaternary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.itemBadge { font-size:10px; font-weight:600; padding:2px 8px; border-radius:3px; background:rgba(45,114,210,.1); color:#2d72d2; flex-shrink:0; }
+.itemBadge { font-size:10px; font-weight:600; padding:2px 8px; border-radius:3px; background:var(--ws-accent-primary-soft); color:var(--ws-accent-primary); flex-shrink:0; }
 
 .subFilter { display:flex; align-items:center; gap:10px; padding:10px 20px; border-bottom:1px solid var(--ws-border-subtle); background:var(--ws-bg-subtle); flex-shrink:0; }
 .subFilterLabel { font-size:12px; font-weight:600; color:var(--ws-text-secondary); white-space:nowrap; }
 .subFilterSelect { flex:1; padding:7px 10px; border:1px solid var(--ws-border); border-radius:3px; font-size:12px; color:var(--ws-text); font-family:inherit; background:var(--ws-input-bg); cursor:pointer; }
-.subFilterSelect:focus { outline:none; border-color:#2d72d2; }
+.subFilterSelect:focus { outline:none; border-color:var(--ws-accent-primary); }
 
 /* ── Footer ── */
 .modalFooter { display:flex; align-items:center; justify-content:space-between; padding:14px 28px; border-top:1px solid var(--ws-border-subtle); background:var(--ws-bg-subtle); flex-shrink:0; }
@@ -62,9 +62,66 @@
 .footerActions { display:flex; gap:10px; }
 .cancelBtn { padding:8px 20px; border-radius:4px; border:1px solid var(--ws-border); background:var(--ws-bg-elevated); color:var(--ws-text-secondary); font-size:13px; font-weight:500; cursor:pointer; font-family:inherit; transition:all .12s; }
 .cancelBtn:hover { background:var(--ws-bg-hover); color:var(--ws-text); }
-.confirmBtn { padding:8px 24px; border-radius:4px; border:1px solid #2d72d2; background:#2d72d2; color:#fff; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; transition:all .12s; }
-.confirmBtn:hover { background:#215db0; }
+.confirmBtn { padding:8px 24px; border-radius:4px; border:1px solid var(--ws-accent-primary); background:var(--ws-accent-primary); color:var(--ws-text-on-accent); font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; transition:all .12s; }
+.confirmBtn:hover { background:var(--ws-accent-primary-hover); }
 .confirmBtn:disabled { opacity:.4; cursor:not-allowed; }
 
 @keyframes spin { to { transform:rotate(360deg); } }
-.spinner { width:18px; height:18px; border:2px solid var(--ws-border-subtle); border-top-color:#2d72d2; border-radius:50%; animation:spin .7s linear infinite; }
+.spinner { width:18px; height:18px; border:2px solid var(--ws-border-subtle); border-top-color:var(--ws-accent-primary); border-radius:50%; animation:spin .7s linear infinite; }
+
+/* ============================================================================
+   RESPONSIVE — add-data-source modal
+   Tablet: narrower category sidebar. Mobile: sidebar collapses above a
+   single items list; header/footer compress; modal is already made
+   full-bleed by the parent modal class (dashboards.module.css).
+   ============================================================================ */
+
+@media (max-width: 1024px) {
+  .modalHeader  { padding: 20px 22px 0; }
+  .catSidebar   { width: 160px; }
+  .modalFooter  { padding: 12px 22px; }
+  .cancelBtn,
+  .confirmBtn   { min-height: 40px; }
+}
+
+@media (max-width: 768px) {
+  .modalHeader  { padding: 16px 16px 0; }
+  .modalTitle   { font-size: 17px; }
+  .modalDesc    { font-size: 12.5px; margin: 0 0 12px; }
+  .searchInput  { font-size: 13px; padding: 9px 36px 9px 34px; }
+  .filterTabs   { flex-wrap: wrap; }
+  .filterTab    { padding: 6px 12px; font-size: 12px; }
+
+  .modalBody    { flex-direction: column; }
+  .catSidebar   {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--ws-border-subtle);
+    display: flex;
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .catBtn       {
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 12px;
+    border-left: none;
+    border-bottom: 3px solid transparent;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .catBtnActive { border-left-color: transparent; border-bottom-color: var(--ws-accent-primary); }
+  .catBtnDesc   { display: none; }
+
+  .itemsSectionLabel { padding: 10px 16px 4px; }
+  .item         { padding: 10px 16px; }
+  .subFilter    { padding: 8px 16px; }
+
+  .modalFooter  { flex-wrap: wrap; gap: 10px; padding: 12px 16px; }
+  .footerStatus { flex: 1; min-width: 0; font-size: 12px; }
+  .footerActions { gap: 8px; }
+  .cancelBtn,
+  .confirmBtn   { padding: 9px 16px; font-size: 13px; }
+}

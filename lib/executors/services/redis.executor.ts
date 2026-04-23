@@ -13,7 +13,11 @@ export const redisExecutor: ServiceExecutor = {
     ':delete', ':get', ':incr', ':info', ':keys', ':llen', ':pop', ':publish', ':push', ':set',
   ],
 
-  supportedContracts: ['stepped'],
+  // Fase 8.7 — Redis es infra volátil (cache/KV/pub-sub). Ninguna operation
+  // tiene afinidad ontológica ni necesita mapping $step-scoped — los params
+  // los resuelve el canvas worker antes de invocar. `governed` los cubre
+  // todos como policy envelope (audit + versioning + submission + chains).
+  supportedContracts: ['governed'],
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;

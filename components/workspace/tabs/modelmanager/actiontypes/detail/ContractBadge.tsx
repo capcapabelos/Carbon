@@ -34,7 +34,7 @@ interface Props {
 // Paleta por tone (desacoplada del enum `Contract` para permitir
 // futuros remaps visuales sin tocar la semántica del contract).
 const PALETTE: Record<
-  'reciprocal' | 'inbound' | 'outbound' | 'stepped',
+  'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed',
   { bg: string; color: string; border: string; dot: string }
 > = {
   // Q1 — azul: bi-sync, "unity"
@@ -64,6 +64,14 @@ const PALETTE: Record<
     color:  '#6d28d9',
     border: 'rgba(124,58,237,0.22)',
     dot:    '#6d28d9',
+  },
+  // Fase 8.7 — grafito: governance-only, tono institucional neutro
+  // para distinguirlo visualmente de la matriz ontológica Q1-Q4.
+  governed: {
+    bg:     'rgba(71,85,105,0.10)',
+    color:  '#334155',
+    border: 'rgba(71,85,105,0.24)',
+    dot:    '#475569',
   },
 };
 

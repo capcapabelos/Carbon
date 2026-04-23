@@ -46,13 +46,19 @@ export interface WidgetDataRequest {
   fieldY?: string;
   fieldColor?: string;
   fieldSize?: string;
-  fieldTooltip?: string;
   fields?: string[];
   aggregation?: Aggregation;
   filters?: WidgetFilter[];
   orderBy?: { field: string; direction: 'ASC' | 'DESC' };
   limit?: number;
   mode?: 'aggregate' | 'raw' | 'kpi' | 'distinct_values';
+  /**
+   * Ontology display resolution (5.B). Maps a key column name → the column
+   * whose value should be rendered in its place (typically PK → title).
+   * The API SELECTs the display column AS `__display_<key>` and includes
+   * it in GROUP BY for aggregate paths so the result preserves the alias.
+   */
+  displayResolution?: Record<string, string>;
 }
 
 export interface WidgetDataResult {
@@ -99,9 +105,10 @@ function getCacheKey(req: WidgetDataRequest): string {
   return JSON.stringify({
     s: req.sourceId, q: req.datasetQuery,
     x: req.fieldX, y: req.fieldY, c: req.fieldColor,
-    sz: req.fieldSize, tt: req.fieldTooltip,
+    sz: req.fieldSize,
     a: req.aggregation, f: req.filters, m: req.mode,
     o: req.orderBy, lm: req.limit, p: req.queryParams,
+    dr: req.displayResolution,
   });
 }
 
@@ -133,17 +140,30 @@ export function buildWidgetRequest(
   const filters: WidgetFilter[] = [...globalFilters];
   if (widget.config?.filters) filters.push(...widget.config.filters);
 
+  // Display resolution (5.B) — wire when an X / color binding lands on the
+  // ontology PK and a title column exists. Skip for KPI mode (single
+  // aggregated value, nothing to label) and for the table widget (which
+  // shows raw columns faithfully and shouldn't silently rewrite values).
+  let displayResolution: Record<string, string> | undefined;
+  const onto = dataset.ontology;
+  if (onto?.titleColumn && onto.primaryKeyColumn && mode !== 'kpi' && widget.type !== 'table') {
+    const out: Record<string, string> = {};
+    if (widget.fieldX && widget.fieldX === onto.primaryKeyColumn) out[widget.fieldX] = onto.titleColumn;
+    if (widget.fieldColor && widget.fieldColor === onto.primaryKeyColumn) out[widget.fieldColor] = onto.titleColumn;
+    if (Object.keys(out).length > 0) displayResolution = out;
+  }
+
   const base = {
     userId,
     fieldX: widget.fieldX,
     fieldY: widget.fieldY,
     fieldColor: widget.fieldColor,
     fieldSize: widget.fieldSize,
-    fieldTooltip: widget.fieldTooltip,
     aggregation: agg as Aggregation,
     filters: filters.length > 0 ? filters : undefined,
     mode,
     limit: widget.type === 'table' ? 200 : widget.type === 'point_map' ? 1000 : 100,
+    displayResolution,
   };
 
   if (dataset.type === 'query' && dataset.query) {

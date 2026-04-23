@@ -131,7 +131,7 @@ export const awsS3Executor: ServiceExecutor = {
   name: 'AWS S3',
   supportedOperations: AUTO_OPS,
 
-  supportedContracts: ['stepped'],
+  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

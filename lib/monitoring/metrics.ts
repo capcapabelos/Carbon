@@ -472,6 +472,13 @@ export const dashboardSaveErrorsTotal = new Counter({
   registers: [registry],
 });
 
+export const dashboardCrossFiltersTotal = new Counter({
+  name: 'dashboard_cross_filter_applied_total',
+  help: 'Cross-filter interactions emitted by widget clicks. Captures interactivity adoption split by ontology vs raw datasets.',
+  labelNames: ['widget_type', 'source_kind', 'action'],
+  registers: [registry],
+});
+
 /** Record a widget render (attempt or result, depending on status). */
 export function recordDashboardWidgetRender(
   widgetType: string,
@@ -504,6 +511,14 @@ export function recordDashboardClientError(
   sourceKind: string = 'none',
 ) {
   dashboardClientErrorsTotal.labels(scope, widgetType, sourceKind).inc();
+}
+
+export function recordDashboardCrossFilter(
+  widgetType: string,
+  sourceKind: string,
+  action: string,
+) {
+  dashboardCrossFiltersTotal.labels(widgetType, sourceKind, action).inc();
 }
 
 /**

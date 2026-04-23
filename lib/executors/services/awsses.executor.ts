@@ -121,7 +121,15 @@ export const awsSesExecutor: ServiceExecutor = {
     'customVerificationEmail:send', 'customVerificationEmail:update',
   ],
 
-  supportedContracts: ['outbound'],
+  // Fase 8.8 — SES revertido a governed-only tras recalibración.
+  // Empresas con email transaccional serio usan SendGrid/Postmark/
+  // Mailchimp/Customer.io — no SES directo. SES en producción real se
+  // usa para notifications infra-level (CloudWatch alarms, signup
+  // verification) donde governed cubre todo el valor: audit de cada
+  // envío + versioning del template de params + kill-switch. El outbound
+  // "OT → email transaccional reusable" existe pero es marginal —
+  // componer con governed + canvas node params es suficiente.
+  supportedContracts: ['governed'],
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

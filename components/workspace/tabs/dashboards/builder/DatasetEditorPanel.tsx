@@ -18,11 +18,13 @@ import Editor, { Monaco, OnMount } from '@monaco-editor/react';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { useDarkMode } from '@/context/DarkModeContext';
 import styles from '../dashboards.module.css';
-import type { DashboardDataset, DatasetColumn, PlanNode, QueryHistoryEntry } from './types';
+import type { DashboardDataset, DatasetColumn, PlanNode, QueryHistoryEntry, CalculatedField } from './types';
 import { inferRole, uid } from './types';
 import PaginationFooter from '@/components/workspace/shared/PaginationFooter';
 import TypeBadge from '@/components/workspace/shared/TypeBadge';
 import { inferType, normalizeDbType } from '@/lib/types/base-types';
+import CalculatedFieldsEditor from './CalculatedFieldsEditor';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ============================================================================
 // PROPS
@@ -163,9 +165,9 @@ function PlanTree({ node, depth = 0 }: { node: PlanNode; depth?: number }) {
           </svg>
         )}
         {!hasChildren && <span style={{ width: 8 }} />}
-        <span style={{ fontWeight: 600, color: '#2d72d2' }}>{node.operatorType}</span>
+        <span style={{ fontWeight: 600, color: 'var(--ws-accent-primary)' }}>{node.operatorType}</span>
         {node.estRows != null && <span style={{ color: 'var(--ws-text-quaternary)' }}>~{Math.round(node.estRows)} rows</span>}
-        {node.rows != null && <span style={{ color: '#238551' }}>{node.rows} rows</span>}
+        {node.rows != null && <span style={{ color: 'var(--ws-accent-success)' }}>{node.rows} rows</span>}
       </div>
       {!collapsed && hasChildren && node.children!.map((child, i) => (
         <PlanTree key={i} node={child} depth={depth + 1} />
@@ -510,11 +512,11 @@ export default function DatasetEditorPanel({
     return (
       <div className={styles.dataPreview}>
         <div className={styles.dataPreviewEmpty}>
-          <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.3">
-            <rect x="6" y="8" width="36" height="32" rx="4" /><path d="M6 16h36M16 8v8" /><path d="M20 28h8M24 24v8" strokeWidth="1.5" />
-          </svg>
-          <div className={styles.dataPreviewEmptyTitle}>No datasets yet</div>
-          <div className={styles.dataPreviewEmptyDesc}>Use "+ Create from SQL" or "+ Add data source" to attach data to this dashboard.</div>
+          <div className={styles.configPanelHintIconOutlined}>
+            {renderIconByName('th-add', 72, 'var(--ws-text-quaternary)')}
+          </div>
+          <div className={styles.dataPreviewEmptyTitle}>No dataset selected</div>
+          <div className={styles.dataPreviewEmptyDesc}>Select a dataset from the sidebar to view and edit it.</div>
         </div>
       </div>
     );
@@ -540,10 +542,10 @@ export default function DatasetEditorPanel({
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 5,
               padding: '4px 14px', border: 'none', borderRadius: 5,
-              background: '#cd4246', color: '#fff', fontSize: 12, fontWeight: 700,
+              background: 'var(--ws-accent-error)', color: 'var(--ws-text-on-accent)', fontSize: 12, fontWeight: 700,
               cursor: 'pointer', fontFamily: 'inherit',
             }}>
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="#fff"><rect x="1" y="1" width="8" height="8" rx="1" /></svg>
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="var(--ws-text-on-accent)"><rect x="1" y="1" width="8" height="8" rx="1" /></svg>
             Cancel
           </button>
         ) : (
@@ -551,11 +553,11 @@ export default function DatasetEditorPanel({
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 5,
               padding: '4px 14px', border: 'none', borderRadius: 5,
-              background: '#2d72d2', color: '#fff', fontSize: 12, fontWeight: 700,
+              background: 'var(--ws-accent-primary)', color: 'var(--ws-text-on-accent)', fontSize: 12, fontWeight: 700,
               cursor: !query.trim() ? 'not-allowed' : 'pointer',
               fontFamily: 'inherit', opacity: !query.trim() ? 0.5 : 1,
             }}>
-            <svg width="9" height="9" viewBox="0 0 12 12" fill="#fff"><path d="M2 1l9 5-9 5z" /></svg>
+            <svg width="9" height="9" viewBox="0 0 12 12" fill="var(--ws-text-on-accent)"><path d="M2 1l9 5-9 5z" /></svg>
             Run
           </button>
         )}
@@ -636,7 +638,7 @@ export default function DatasetEditorPanel({
                     onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-subtle)')}
                     onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                      <span style={{ color: h.status === 'error' ? '#cd4246' : '#238551', fontWeight: 600 }}>
+                      <span style={{ color: h.status === 'error' ? 'var(--ws-accent-error)' : 'var(--ws-accent-success)', fontWeight: 600 }}>
                         {h.status === 'error' ? '✗' : '✓'}
                       </span>
                       <span style={{ color: 'var(--ws-text-quaternary)' }}>{new Date(h.executedAt).toLocaleTimeString()}</span>
@@ -693,7 +695,7 @@ export default function DatasetEditorPanel({
           <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', fontWeight: 600 }}>Parameters:</span>
           {Object.entries(queryParams).map(([key, val]) => (
             <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-              <span style={{ fontSize: 11, color: '#2d72d2', fontFamily: "'SF Mono', monospace" }}>${key}</span>
+              <span style={{ fontSize: 11, color: 'var(--ws-accent-primary)', fontFamily: "'SF Mono', monospace" }}>${key}</span>
               <span style={{ color: 'var(--ws-text-quaternary)' }}>=</span>
               <input
                 value={val}
@@ -738,7 +740,7 @@ export default function DatasetEditorPanel({
           }}>
           <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M6 1v10M1 6h10" /></svg>
           {showParams ? 'Hide parameters' : 'Add parameter'}
-          {Object.keys(queryParams).length > 0 && <span style={{ fontSize: 10, color: '#2d72d2', fontWeight: 600 }}>({Object.keys(queryParams).length})</span>}
+          {Object.keys(queryParams).length > 0 && <span style={{ fontSize: 10, color: 'var(--ws-accent-primary)', fontWeight: 600 }}>({Object.keys(queryParams).length})</span>}
         </button>
       </div>
 
@@ -771,7 +773,7 @@ export default function DatasetEditorPanel({
                 fontSize: 12, fontWeight: resultTab === tab ? 600 : 500,
                 color: resultTab === tab ? 'var(--ws-text)' : 'var(--ws-text-tertiary)',
                 cursor: 'pointer', padding: '4px 10px',
-                borderBottom: resultTab === tab ? '2px solid #2d72d2' : '2px solid transparent',
+                borderBottom: resultTab === tab ? '2px solid var(--ws-accent-primary)' : '2px solid transparent',
               }}>
               {tab === 'table' ? 'Result Table' : tab === 'schema' ? 'Schema' : 'Plan'}
             </span>
@@ -819,7 +821,7 @@ export default function DatasetEditorPanel({
             <div style={{
               padding: '12px 16px', margin: '8px 12px', borderRadius: 6,
               background: 'rgba(205,66,70,0.06)', border: '1px solid rgba(205,66,70,0.15)',
-              color: '#cd4246', fontSize: 12, fontFamily: "'SF Mono', monospace",
+              color: 'var(--ws-accent-error)', fontSize: 12, fontFamily: "'SF Mono', monospace",
               whiteSpace: 'pre-wrap', lineHeight: 1.5,
             }}>
               {resultError}
@@ -832,7 +834,7 @@ export default function DatasetEditorPanel({
                   fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.5px',
                   padding: '2px 8px', borderRadius: 3,
                   background: planType === 'profile' ? 'rgba(35,133,81,0.1)' : 'rgba(45,114,210,0.1)',
-                  color: planType === 'profile' ? '#238551' : '#2d72d2',
+                  color: planType === 'profile' ? 'var(--ws-accent-success)' : 'var(--ws-accent-primary)',
                 }}>
                   {planType}
                 </span>
@@ -918,7 +920,7 @@ export default function DatasetEditorPanel({
             </table>
           ) : isRunning ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 48, gap: 10, color: 'var(--ws-text-tertiary)' }}>
-              <div style={{ width: 14, height: 14, border: '2px solid rgba(45,114,210,0.2)', borderTopColor: '#2d72d2', borderRadius: '50%', animation: 'depSpin 0.7s linear infinite' }} />
+              <div style={{ width: 14, height: 14, border: '2px solid var(--ws-accent-primary-border)', borderTopColor: 'var(--ws-accent-primary)', borderRadius: '50%', animation: 'depSpin 0.7s linear infinite' }} />
               Executing query…
             </div>
           ) : previewLoading ? (
@@ -965,6 +967,17 @@ export default function DatasetEditorPanel({
               <span>Last run: {new Date(dataset.lastExecutedAt).toLocaleTimeString()}</span>
             )}
           </div>
+        )}
+
+        {/* Calculated fields editor — only when bound to a real persisted dataset */}
+        {dataset && !isCreating && dataset.id && (
+          <CalculatedFieldsEditor
+            fields={dataset.calculatedFields || []}
+            columns={dataset.resultSchema || []}
+            onChange={(next: CalculatedField[]) =>
+              onSaveDataset({ ...dataset, calculatedFields: next.length > 0 ? next : undefined })
+            }
+          />
         )}
       </div>
     </div>

@@ -96,6 +96,7 @@ const ARTIFACT_TYPE_GROUPS: ArtifactGroup[] = [
   { type: 'mapping',       label: 'Mappings',       icon: 'property',     color: '#c2410c', hidden: true }, // orange
   { type: 'object_type',   label: 'Object types',   icon: 'cube',         color: '#E07B39' }, // amber — matches WorkspaceShell.tsx C.model (cube in workspace nav)
   { type: 'link_type',     label: 'Link types',     icon: 'link',         color: '#2d72d2' }, // blue
+  { type: 'action_type',   label: 'Action types',   icon: 'take-action',  color: '#5c7080' }, // slate — canonical action_type identity (see FileTypeIcon)
   { type: 'training_run',  label: 'Training runs',  icon: 'learning',     color: '#8B5CF6' }, // purple
   { type: 'trained_model', label: 'Trained models', icon: 'model',        color: '#7C3AED' }, // deep purple
   { type: 'file',          label: 'Files',          icon: 'document',     color: '#78909C', hidden: true }, // gray
@@ -418,6 +419,44 @@ function useFileLocation(fileId: string | null | undefined, userId: string): Fil
   return { ...state, loading };
 }
 
+/** Resolves the project_files mirror row id for an entity whose canonical
+ *  id lives in another table (action_types, object_types, …). Chained into
+ *  useFileLocation to render the Location row for those artifacts. */
+function useFileIdBySource(sourceId: string | null | undefined, type: string, userId: string): {
+  fileId: string | null;
+  loading: boolean;
+} {
+  const [fileId, setFileId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const fetchKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!sourceId || !userId) {
+      setFileId(null); setLoading(false);
+      return;
+    }
+    const key = `${sourceId}:${type}`;
+    fetchKeyRef.current = key;
+    setLoading(true);
+    (async () => {
+      try {
+        const res = await fetch(`/api/projects?scope=file_by_source&sourceId=${encodeURIComponent(sourceId)}&type=${encodeURIComponent(type)}`);
+        if (fetchKeyRef.current !== key) return;
+        if (!res.ok) { setFileId(null); return; }
+        const data = await res.json();
+        if (fetchKeyRef.current !== key) return;
+        setFileId(data.file?.id || null);
+      } catch {
+        if (fetchKeyRef.current === key) setFileId(null);
+      } finally {
+        if (fetchKeyRef.current === key) setLoading(false);
+      }
+    })();
+  }, [sourceId, type, userId]);
+
+  return { fileId, loading };
+}
+
 /** Fetches the user_credentials row matching credentialId. The /api/credentials
  *  endpoint is GET-all-filtered (no GET-by-id), so we filter by serviceType to
  *  keep the response small and find by id locally. Auth via X-User-Id header. */
@@ -669,6 +708,72 @@ function useGraphDetails(fileId: string | undefined, userId: string): {
   }, [fileId, userId]);
 
   return { graph, loading, error };
+}
+
+// ─────────────────────────────────────────────────────────────────
+// ActionType record + hook
+// ─────────────────────────────────────────────────────────────────
+
+type ActionTypeKind = 'object' | 'link' | 'connector' | 'function' | 'webhook' | 'interface' | 'notification';
+type ActionTypeContract = 'reciprocal' | 'inbound' | 'outbound' | 'stepped';
+
+interface ActionTypeRecord {
+  id: string;
+  name: string;
+  description: string | null;
+  kind: ActionTypeKind;
+  operation: string;
+  contract: ActionTypeContract | null;
+  status: 'active' | 'draft' | 'archived' | null;
+  icon: string | null;
+  color: string | null;
+  target_object_type_id: string | null;
+  target_link_type_id: string | null;
+  target_object_type: { id: string; name: string; color: string | null; icon: string | null; status: string | null } | null;
+  target_link_type: { id: string; name: string } | null;
+  config: Record<string, any> | null;
+  submission: { mode?: string; roles?: string[]; userIds?: string[] } | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+function useActionTypeDetails(actionTypeId: string | undefined, userId: string): {
+  actionType: ActionTypeRecord | null;
+  loading: boolean;
+  error: string | null;
+} {
+  const [actionType, setActionType] = useState<ActionTypeRecord | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fetchIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!actionTypeId || !userId) {
+      setActionType(null); setError(null); setLoading(false);
+      return;
+    }
+    const atId = actionTypeId;
+    fetchIdRef.current = atId;
+    setLoading(true);
+    setError(null);
+    (async () => {
+      try {
+        const res = await fetch(`/api/actiontypes?id=${encodeURIComponent(atId)}`);
+        if (fetchIdRef.current !== atId) return;
+        if (!res.ok) { setError('Failed to load action type'); return; }
+        const json = await res.json();
+        if (fetchIdRef.current !== atId) return;
+        if (!json.actionType) { setError('Action type not found'); return; }
+        setActionType(json.actionType as ActionTypeRecord);
+      } catch {
+        if (fetchIdRef.current === atId) setError('Failed to load action type');
+      } finally {
+        if (fetchIdRef.current === atId) setLoading(false);
+      }
+    })();
+  }, [actionTypeId, userId]);
+
+  return { actionType, loading, error };
 }
 
 /** Fetches a link_type by id via /api/model?scope=all_link_types (which already
@@ -959,6 +1064,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
   const isTrainingRun = node.type === 'training_run';
   const isTrainedModel = node.type === 'trained_model';
   const isGraph = node.type === 'graph';
+  const isActionType = node.type === 'action_type';
   const objectTypeId = isObjectType ? (node.metadata?.objectTypeId as string | undefined) : undefined;
   // LineageNode ids are prefixed with `la-` (see GraphEditor.expandArtifact:1617).
   // The real source uuid is preserved in metadata._sourceItemId.
@@ -974,6 +1080,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
     : undefined;
   const linkTypeId = isLinkType ? (node.metadata?._sourceItemId as string | undefined) : undefined;
   const syncFileId = isSync ? (node.metadata?._sourceItemId as string | undefined) : undefined;
+  const actionTypeId = isActionType ? (node.metadata?._sourceItemId as string | undefined) : undefined;
 
   // Section toggles
   const [propertiesExpanded, setPropertiesExpanded] = useState(true);
@@ -1007,6 +1114,8 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
     useLinkTypeDetails(linkTypeId, userId);
   const { syncFile, loading: syncLoading, error: syncError } =
     useSyncFileDetails(syncFileId, userId);
+  const { actionType, loading: actionTypeLoading, error: actionTypeError } =
+    useActionTypeDetails(actionTypeId, userId);
   // training_run / trained_model / graph — all project_files rows
   const pfFileId = (isTrainingRun || isTrainedModel || isGraph)
     ? (node.metadata?._sourceItemId as string | undefined)
@@ -1020,6 +1129,11 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
   // Location for project_files-based artifacts (training_run / trained_model / graph)
   const { path: pfLocation, projectId: pfLocProjectId, parentFolderId: pfLocParentId } =
     useFileLocation(pfFileId || null, userId);
+  // Location for action_type artifacts — resolved via the project_files mirror
+  // row (source_id = action_type.id, type = 'action_type').
+  const { fileId: actionTypeFileId } = useFileIdBySource(actionTypeId || null, 'action_type', userId);
+  const { path: actionTypeLocation, projectId: atLocProjectId, parentFolderId: atLocParentId } =
+    useFileLocation(actionTypeFileId, userId);
   const { navigateTo } = useWorkspace();
   const openLocation = locationProjectId
     ? () => navigateTo({
@@ -1051,6 +1165,21 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
         type: 'model',
         label: 'Model Manager',
         deepState: { linkTypeId },
+      })
+    : null;
+  const openInActionTypeDetail = actionTypeId
+    ? () => navigateTo({
+        id: 'model',
+        type: 'model',
+        label: 'Model Manager',
+        deepState: { actionTypeId },
+      })
+    : null;
+  const openActionTypeLocation = atLocProjectId
+    ? () => navigateTo({
+        type: 'files',
+        label: 'Files',
+        deepState: { projectId: atLocProjectId, ...(atLocParentId ? { parentId: atLocParentId } : {}) },
       })
     : null;
 
@@ -1191,6 +1320,35 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
       </div>
     )}
 
+    {/* Action type → target object_type / link_type chip (from API hydration) */}
+    {isActionType && actionType && (actionType.target_object_type || actionType.target_link_type) && (
+      <div style={{ padding: '0 14px 8px', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <span style={{ flexShrink: 0, color: 'var(--ws-text-tertiary, #8b949e)', fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.4 }}>
+          Target
+        </span>
+        {actionType.target_object_type && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 7px', borderRadius: 5, border: `1px solid ${actionType.target_object_type.color}44`, background: `${actionType.target_object_type.color}10`, maxWidth: '70%' }}>
+            <span style={{ width: 12, height: 12, borderRadius: 3, background: `${actionType.target_object_type.color}22`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              {renderIconByName(actionType.target_object_type.icon || 'cube', 8, actionType.target_object_type.color || '#E07B39')}
+            </span>
+            <span style={{ fontSize: 11, fontWeight: 600, color: actionType.target_object_type.color || '#E07B39', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {actionType.target_object_type.name}
+            </span>
+          </span>
+        )}
+        {actionType.target_link_type && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 7px', borderRadius: 5, border: '1px solid #2d72d244', background: 'rgba(45,114,210,0.06)', maxWidth: '70%' }}>
+            <span style={{ width: 12, height: 12, borderRadius: 3, background: 'rgba(45,114,210,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              {renderIconByName('link', 8, '#2d72d2')}
+            </span>
+            <span style={{ fontSize: 11, fontWeight: 600, color: '#2d72d2', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {actionType.target_link_type.name}
+            </span>
+          </span>
+        )}
+      </div>
+    )}
+
     {/* Dataset → backed object_type chip (computed live from canvas state) */}
     {isDataset && backedObjectType && (() => {
       const display = getLineageNodeDisplay(backedObjectType);
@@ -1256,6 +1414,15 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
     )}
     {isLinkType && linkTypeError && (
       <div style={{ padding: '8px 12px', fontSize: 11.5, color: '#dc2626' }}>{linkTypeError}</div>
+    )}
+    {isActionType && actionTypeLoading && !actionType && (
+      <div style={{ padding: '12px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+        <div className={styles.spinner} style={{ width: 12, height: 12, borderWidth: 1.5 }} />
+        Loading action type…
+      </div>
+    )}
+    {isActionType && actionTypeError && (
+      <div style={{ padding: '8px 12px', fontSize: 11.5, color: '#dc2626' }}>{actionTypeError}</div>
     )}
     {(isTrainingRun || isTrainedModel || isGraph) && (pfLoading || (isGraph && graphLoading)) && (
       <div style={{ padding: '12px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>
@@ -1621,6 +1788,326 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
           )}
         </>
       )}
+
+      {/* ═══════════════════════════════════════════════════════════════
+          ACTION TYPE INSPECTOR
+          Three kinds render here today (object / link / connector) —
+          everything after About is kind-specific.
+          ═══════════════════════════════════════════════════════════════ */}
+      {isActionType && !actionTypeError && (() => {
+        const at = actionType;
+        // Fall back to node.metadata while the full record is still loading.
+        const kind = (at?.kind ?? node.metadata?.kind) as ActionTypeKind | undefined;
+        const operation = at?.operation ?? node.metadata?.operation ?? null;
+        const contract = (at?.contract ?? node.metadata?.contract) as ActionTypeContract | null | undefined;
+        const status = (at?.status ?? node.metadata?.status) as string | null | undefined;
+        const description = at?.description || null;
+        const configRows: any[] = Array.isArray(at?.config?.rows) ? at!.config!.rows : [];
+        const sub = at?.submission || null;
+
+        // Per-contract tone (mirrors ContractBadge's palette)
+        const contractTone: Record<string, { bg: string; fg: string; label: string }> = {
+          reciprocal: { bg: 'rgba(45,114,210,0.10)', fg: '#2d72d2', label: 'Two-way' },
+          inbound:    { bg: 'rgba(45,134,89,0.10)',  fg: '#2D8659', label: 'Pull' },
+          outbound:   { bg: 'rgba(224,123,57,0.10)', fg: '#E07B39', label: 'Send' },
+          stepped:    { bg: 'rgba(132,94,247,0.10)', fg: '#845EF7', label: 'Stepped' },
+        };
+        const kindTone: Record<string, string> = {
+          object: '#E07B39', link: '#2d72d2', connector: '#5c7080',
+        };
+
+        const describeMapping = (m: any): string => {
+          if (!m || m.strategy === 'unmapped' || m.strategy == null) return 'Unmapped';
+          if (m.strategy === 'static' && m.value != null) return `Static: ${String(m.value)}`;
+          if (m.strategy === 'direct' && m.sourceField) return `→ ${m.sourceField}`;
+          if (m.strategy === 'contextual' && m.contextKey) return `Context: ${m.contextKey}`;
+          if (m.strategy === 'transformed') return 'Transform';
+          if (m.strategy === 'computed') return 'Expression';
+          if (m.strategy === 'parameter') return 'Parameter';
+          if (m.strategy === 'unique_id') return 'Unique id';
+          if (m.strategy === 'current_user') return 'Current user';
+          if (m.strategy === 'property_ref' && m.propertyColumn) return `→ ${m.propertyColumn}`;
+          return m.strategy || 'Mapped';
+        };
+
+        // Render a row inside Parameters / Input / Output
+        const renderMappingRow = (r: any, i: number) => {
+          const label = r.field?.name || r.propertyDisplayName || r.propertyColumn || r.field?.key || r.id || `row ${i + 1}`;
+          const isPk = r.isPrimaryKey === true || r.field?.isPrimaryKey === true;
+          const isTitle = r.isTitle === true;
+          const required = r.field?.required === true;
+          const mappingDesc = describeMapping(r.mapping);
+          const unmapped = !r.mapping || r.mapping.strategy === 'unmapped' || r.mapping.strategy == null;
+          return (
+            <div key={r.id || i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flex: 1 }}>
+                <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {String(label)}
+                </span>
+                {required && <span style={{ flexShrink: 0, color: '#dc2626', fontWeight: 700 }}>*</span>}
+                {isPk && <span title="Primary key" style={{ flexShrink: 0, fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 3, background: 'rgba(45,114,210,0.12)', color: '#2d72d2', letterSpacing: 0.3 }}>PK</span>}
+                {isTitle && <span title="Title" style={{ flexShrink: 0, fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 3, background: 'rgba(217,119,6,0.12)', color: '#b45309', letterSpacing: 0.3 }}>TITLE</span>}
+              </span>
+              <span style={{ color: unmapped ? 'var(--ws-text-quaternary, #c9d1d9)' : 'var(--ws-text-secondary, #57606a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'right', flexShrink: 0, fontStyle: unmapped ? 'italic' : 'normal', maxWidth: '55%' }}>
+                {mappingDesc}
+              </span>
+            </div>
+          );
+        };
+
+        // Connector rows are tagged with direction; object/link rows don't have it.
+        const inputRows = kind === 'connector'
+          ? configRows.filter(r => {
+              const d = r.field?.direction;
+              return d === 'input' || d === 'bidirectional' || d === undefined;
+            })
+          : configRows;
+        const outputRows = kind === 'connector'
+          ? configRows.filter(r => {
+              const d = r.field?.direction;
+              return d === 'output' || d === 'bidirectional';
+            })
+          : [];
+
+        return (<>
+          {/* ── About ─────────────────────────────────────────────── */}
+          <CollapsibleHeader
+            label="About"
+            expanded={aboutExpanded}
+            onToggle={() => setAboutExpanded(p => !p)}
+          />
+          {aboutExpanded && (
+            <div style={{ paddingLeft: 14, paddingTop: 4 }}>
+              {/* Kind row — colored badge */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Kind</span>
+                {kind ? (
+                  <span style={{ padding: '1px 6px', borderRadius: 3, background: `${kindTone[kind] || '#5c7080'}18`, color: kindTone[kind] || '#5c7080', fontSize: 10, fontWeight: 700, letterSpacing: 0.3, textTransform: 'uppercase' }}>
+                    {kind}
+                  </span>
+                ) : <span style={{ color: 'var(--ws-text-quaternary, #c9d1d9)' }}>—</span>}
+              </div>
+              {/* Operation */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Operation</span>
+                <span style={{ color: operation ? 'var(--ws-text-secondary, #57606a)' : 'var(--ws-text-quaternary, #c9d1d9)', fontFamily: operation ? 'ui-monospace, SFMono-Regular, Menlo, monospace' : 'inherit', fontSize: operation ? 10.5 : 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {operation || '—'}
+                </span>
+              </div>
+              {/* Contract */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Contract</span>
+                {contract && contractTone[contract] ? (
+                  <span style={{ padding: '1px 6px', borderRadius: 3, background: contractTone[contract].bg, color: contractTone[contract].fg, fontSize: 10, fontWeight: 700, letterSpacing: 0.3, textTransform: 'uppercase' }}>
+                    {contractTone[contract].label}
+                  </span>
+                ) : <span style={{ color: 'var(--ws-text-quaternary, #c9d1d9)' }}>—</span>}
+              </div>
+              {/* Status */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Status</span>
+                <span style={{ color: status === 'active' ? '#2D8659' : status === 'draft' ? '#E8A838' : status === 'archived' ? '#9ca3af' : 'var(--ws-text-quaternary, #c9d1d9)', fontSize: 11, fontWeight: 600, textTransform: 'capitalize' }}>
+                  {status || '—'}
+                </span>
+              </div>
+              {/* Description */}
+              {description && (
+                <div style={{ padding: '6px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                  <div style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, marginBottom: 3 }}>Description</div>
+                  <div style={{ color: 'var(--ws-text-secondary, #57606a)', lineHeight: 1.4 }}>{description}</div>
+                </div>
+              )}
+              {/* Created */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Created</span>
+                <span style={{ color: at?.created_at ? 'var(--ws-text-secondary, #57606a)' : 'var(--ws-text-quaternary, #c9d1d9)' }}>
+                  {formatDate(at?.created_at)}
+                </span>
+              </div>
+              {/* Location — rtl truncation keeps the file name visible at the end */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Location</span>
+                {actionTypeLocation && openActionTypeLocation ? (
+                  <button
+                    onClick={openActionTypeLocation}
+                    title={`Open in Project & Files\n${actionTypeLocation}`}
+                    style={{ display: 'block', minWidth: 0, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 11.5, color: '#2d72d2', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: 'rtl', textAlign: 'left' }}
+                    onMouseEnter={e => { e.currentTarget.style.textDecoration = 'underline'; }}
+                    onMouseLeave={e => { e.currentTarget.style.textDecoration = 'none'; }}
+                  >
+                    {actionTypeLocation}
+                  </button>
+                ) : (
+                  <span style={{ color: 'var(--ws-text-quaternary, #c9d1d9)' }}>—</span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ── Kind-specific sections ────────────────────────────── */}
+
+          {/* kind='object' → Parameters (skip for delete) */}
+          {kind === 'object' && operation !== 'delete' && (
+            <div style={{ marginTop: 10 }}>
+              <CollapsibleHeader
+                label="Parameters"
+                count={configRows.length}
+                expanded={propertiesExpanded}
+                onToggle={() => setPropertiesExpanded(p => !p)}
+              />
+              {propertiesExpanded && (
+                <div style={{ paddingLeft: 14, paddingTop: 4 }}>
+                  {configRows.length === 0 ? (
+                    <div style={{ padding: '4px 0', fontSize: 11.5, color: 'var(--ws-text-quaternary, #c9d1d9)', fontStyle: 'italic' }}>
+                      No parameters defined
+                    </div>
+                  ) : configRows.map(renderMappingRow)}
+                  {/* pkMode for modify/upsert */}
+                  {(operation === 'modify' || operation === 'modify_or_create') && at?.config?.pkMode && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', fontSize: 11.5 }}>
+                      <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>PK mode</span>
+                      <span style={{ color: 'var(--ws-text-secondary, #57606a)', textTransform: 'capitalize' }}>{String(at.config.pkMode)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* kind='object' + delete → notice */}
+          {kind === 'object' && operation === 'delete' && (
+            <div style={{ marginTop: 10, paddingLeft: 14, paddingTop: 4, fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)', fontStyle: 'italic', borderLeft: '2px solid var(--ws-border, #e5e7eb)' }}>
+              Delete action — no parameters.
+            </div>
+          )}
+
+          {/* kind='link' → operation-only notice (target lives in the chip above) */}
+          {kind === 'link' && (
+            <div style={{ marginTop: 10, paddingLeft: 14, paddingTop: 4, fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)', fontStyle: 'italic', borderLeft: '2px solid var(--ws-border, #e5e7eb)' }}>
+              Link action — target link type shown above.
+            </div>
+          )}
+
+          {/* kind='connector' → Service + Input + Output */}
+          {kind === 'connector' && (
+            <>
+              <div style={{ marginTop: 10 }}>
+                <CollapsibleHeader
+                  label="Service"
+                  expanded={aboutExpanded}
+                  onToggle={() => setAboutExpanded(p => !p)}
+                />
+                {aboutExpanded && (
+                  <div style={{ paddingLeft: 14, paddingTop: 4 }}>
+                    {([
+                      ['Service',  (at?.config?.service as string) || '—'],
+                      ['Resource', (at?.config?.resource as string) || '—'],
+                      ['Template', (at?.config?.templateVersion as string) || '—'],
+                    ] as [string, string][]).map(([k, v]) => (
+                      <div key={k} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                        <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>{k}</span>
+                        <span style={{ color: v === '—' ? 'var(--ws-text-quaternary, #c9d1d9)' : 'var(--ws-text-secondary, #57606a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {v}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ marginTop: 10 }}>
+                <CollapsibleHeader
+                  label="Input mapping"
+                  count={inputRows.length}
+                  expanded={propertiesExpanded}
+                  onToggle={() => setPropertiesExpanded(p => !p)}
+                />
+                {propertiesExpanded && (
+                  <div style={{ paddingLeft: 14, paddingTop: 4 }}>
+                    {inputRows.length === 0 ? (
+                      <div style={{ padding: '4px 0', fontSize: 11.5, color: 'var(--ws-text-quaternary, #c9d1d9)', fontStyle: 'italic' }}>No input fields</div>
+                    ) : inputRows.map(renderMappingRow)}
+                  </div>
+                )}
+              </div>
+
+              {outputRows.length > 0 && (
+                <div style={{ marginTop: 10 }}>
+                  <CollapsibleHeader
+                    label="Output mapping"
+                    count={outputRows.length}
+                    expanded={linkTypesExpanded}
+                    onToggle={() => setLinkTypesExpanded(p => !p)}
+                  />
+                  {linkTypesExpanded && (
+                    <div style={{ paddingLeft: 14, paddingTop: 4 }}>
+                      {outputRows.map(renderMappingRow)}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
+          {/* ── Submission ────────────────────────────────────────── */}
+          {sub && (
+            <div style={{ marginTop: 10 }}>
+              <CollapsibleHeader
+                label="Submission"
+                expanded={connectionsExpanded}
+                onToggle={() => setConnectionsExpanded(p => !p)}
+              />
+              {connectionsExpanded && (
+                <div style={{ paddingLeft: 14, paddingTop: 4 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                    <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Mode</span>
+                    <span style={{ color: 'var(--ws-text-secondary, #57606a)', textTransform: 'capitalize' }}>
+                      {sub.mode || 'organization'}
+                    </span>
+                  </div>
+                  {sub.mode === 'roles' && Array.isArray(sub.roles) && sub.roles.length > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                      <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Roles</span>
+                      <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        {sub.roles.map(r => (
+                          <span key={r} style={{ padding: '1px 6px', borderRadius: 3, background: 'rgba(45,114,210,0.12)', color: '#2d72d2', fontSize: 10, fontWeight: 600, textTransform: 'capitalize' }}>
+                            {r}
+                          </span>
+                        ))}
+                      </span>
+                    </div>
+                  )}
+                  {sub.mode === 'users' && Array.isArray(sub.userIds) && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
+                      <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Users</span>
+                      <span style={{ color: 'var(--ws-text-secondary, #57606a)' }}>
+                        {sub.userIds.length} {sub.userIds.length === 1 ? 'user' : 'users'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── CTA: deep-link into Model Manager ────────────────── */}
+          {openInActionTypeDetail && (
+            <div style={{ marginTop: 10 }}>
+              <button
+                onClick={openInActionTypeDetail}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid #2d72d2', background: 'rgba(45,114,210,0.06)', color: '#2d72d2', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit', transition: 'background 0.12s' }}
+                onMouseEnter={e => { e.currentTarget.style.background = 'rgba(45,114,210,0.12)'; }}
+                onMouseLeave={e => { e.currentTarget.style.background = 'rgba(45,114,210,0.06)'; }}
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <path d="M10 3h3v3M13 3l-6 6M11 9v3.5a.5.5 0 01-.5.5H3.5a.5.5 0 01-.5-.5V5.5a.5.5 0 01.5-.5H7" />
+                </svg>
+                Open in Model Manager
+              </button>
+            </div>
+          )}
+        </>);
+      })()}
 
       {/* ═══════════════════════════════════════════════════════════════
           SYNC INSPECTOR — Camino Z

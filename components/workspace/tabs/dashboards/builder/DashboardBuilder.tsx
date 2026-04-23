@@ -31,13 +31,16 @@ import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objec
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import DatasetEditorPanel from './DatasetEditorPanel';
-import WidgetConfigPanel from './WidgetConfigPanel';
+import WidgetConfigSidebar from './WidgetConfigSidebar';
 import WidgetChart from './charts/WidgetChart';
 import WidgetErrorBoundary from './WidgetErrorBoundary';
 import { useDashboardTelemetry } from './TelemetryContext';
 import type { SaveResult, SaveFailureMode } from '@/lib/dashboards/save-types';
-import type { DashboardDataset } from './types';
-import { uid as genId, inferRole } from './types';
+import { useFocusTrap, useEscape } from '@/lib/a11y';
+import { EmptyState } from '../shared';
+import type { DashboardDataset, WidgetFilter } from './types';
+import { uid as genId, inferRole, migrateWidgetsToDatasets } from './types';
+import { decodeBuilderState, writeBuilderStateToUrl } from '@/lib/dashboards/url-state';
 import { clearWidgetDataCache } from './hooks/useWidgetData';
 import RGL from 'react-grid-layout';
 const ReactGridLayout = RGL as any;
@@ -65,15 +68,15 @@ export interface DashboardWidget {
   w: number;
   h: number;
   datasetId?: string;
-  sourceId?: string;       // deprecated — kept for backward compat
   fieldX?: string;
   fieldY?: string;
   fieldColor?: string;
   fieldSize?: string;
-  fieldTooltip?: string;
   fieldLat?: string;
   fieldLng?: string;
   aggregation?: string;
+  /** Drill-down hierarchy (3.E) — see types.ts for semantics. */
+  hierarchy?: string[];
 }
 
 export interface Dashboard {
@@ -92,6 +95,139 @@ export interface Dashboard {
   updatedAt: string;
   starred: boolean;
   tags: string[];
+}
+
+// ============================================================================
+// CROSS-FILTERS
+// ============================================================================
+//
+// A user click on a chart datum (bar, point, slice, cell) emits a cross-
+// filter scoped to the source widget. Every other widget on the canvas
+// re-queries with the filter appended; the source widget excludes its own
+// emissions so it stays stable.
+//
+// Click semantics:
+//   - first click on field=value      → apply
+//   - click again same field=value    → clear (toggle off)
+//   - click same field, new value     → replace value
+//
+// Each source widget can hold at most one filter per field. Filters from
+// different widgets compose (AND).
+
+interface CrossFilter {
+  sourceWidgetId: string;
+  sourceWidgetTitle: string;
+  field: string;
+  value: any;
+}
+
+// ============================================================================
+// DRILL-DOWN — per-widget hierarchy navigation
+// ============================================================================
+//
+// `DrillStep` is one rung climbed: the field+value the user clicked. The
+// widget's effective fieldX advances to `widget.hierarchy[path.length]`.
+// Empty path = top level. When path.length === hierarchy.length the user
+// has reached the deepest rung and clicks become inert.
+
+interface DrillStep {
+  field: string;
+  value: any;
+}
+
+type DrillStates = Record<string /* widgetId */, DrillStep[]>;
+
+// Stable empty array — passed as the slot prop when a widget has no drill
+// state, so React.memo doesn't see a fresh array per render.
+const EMPTY_DRILL_PATH: DrillStep[] = [];
+
+// ============================================================================
+// TIME RANGE — global temporal scope shared across all widgets that have a
+// detectable temporal column. Widgets without one ignore the range silently.
+// ============================================================================
+
+type TimeRangePreset =
+  | 'all'
+  | 'last_7d' | 'last_30d' | 'last_90d'
+  | 'this_quarter' | 'ytd'
+  | 'custom';
+
+interface TimeRange {
+  preset: TimeRangePreset;
+  // Only populated for 'custom'. ISO 8601 timestamps; the picker normalises
+  // a date-only `to` to end-of-day so today's rows are inclusive.
+  from?: string;
+  to?: string;
+}
+
+const TIME_RANGE_DEFAULT: TimeRange = { preset: 'all' };
+
+const TIME_RANGE_PRESETS: { preset: Exclude<TimeRangePreset, 'all' | 'custom'>; label: string }[] = [
+  { preset: 'last_7d',      label: 'Last 7 days' },
+  { preset: 'last_30d',     label: 'Last 30 days' },
+  { preset: 'last_90d',     label: 'Last 90 days' },
+  { preset: 'this_quarter', label: 'This quarter' },
+  { preset: 'ytd',          label: 'Year to date' },
+];
+
+/**
+ * Resolve a TimeRange into concrete ISO bounds. Returns null when the range
+ * imposes no filter (preset === 'all' or a custom range with missing bounds).
+ *
+ * `now` is injectable for deterministic tests.
+ */
+function resolveTimeRange(range: TimeRange, now: Date = new Date()): { from: string; to: string } | null {
+  if (range.preset === 'all') return null;
+  if (range.preset === 'custom') {
+    if (!range.from || !range.to) return null;
+    return { from: range.from, to: range.to };
+  }
+  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const dayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  const to = dayEnd.toISOString();
+  const fromOffsetDays = (days: number) => {
+    const f = new Date(dayStart); f.setDate(f.getDate() - (days - 1));
+    return f.toISOString();
+  };
+  switch (range.preset) {
+    case 'last_7d':  return { from: fromOffsetDays(7),  to };
+    case 'last_30d': return { from: fromOffsetDays(30), to };
+    case 'last_90d': return { from: fromOffsetDays(90), to };
+    case 'this_quarter': {
+      const qStartMonth = now.getMonth() - (now.getMonth() % 3);
+      const f = new Date(now.getFullYear(), qStartMonth, 1);
+      return { from: f.toISOString(), to };
+    }
+    case 'ytd': {
+      const f = new Date(now.getFullYear(), 0, 1);
+      return { from: f.toISOString(), to };
+    }
+    default: return null;
+  }
+}
+
+function timeRangeLabel(range: TimeRange): string {
+  if (range.preset === 'all') return 'All time';
+  if (range.preset === 'custom') {
+    const f = range.from?.slice(0, 10) ?? '';
+    const t = range.to?.slice(0, 10) ?? '';
+    return `${f} → ${t}`;
+  }
+  return TIME_RANGE_PRESETS.find(p => p.preset === range.preset)?.label ?? range.preset;
+}
+
+/**
+ * First column tagged as temporal — falls back to a type sniff so legacy
+ * datasets without explicit roles still get auto-detected. Returns null
+ * when no time column exists; the caller skips the time filter for that
+ * widget without warning.
+ */
+function firstTemporalField(dataset: DashboardDataset | undefined): string | null {
+  if (!dataset?.resultSchema?.length) return null;
+  const explicit = dataset.resultSchema.find(c => c.role === 'temporal');
+  if (explicit) return explicit.name;
+  const sniff = dataset.resultSchema.find(c => /timestamp|date|time/i.test(c.type || ''));
+  return sniff?.name ?? null;
 }
 
 // ============================================================================
@@ -128,7 +264,7 @@ function WidgetIcon({ type, size = 18, color }: { type: string; size?: number; c
     case 'line': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.5"><path d="M2 14l4-5 3 2 4-6 3 3" strokeLinecap="round" strokeLinejoin="round" /></svg>;
     case 'area': return <svg style={s} viewBox="0 0 18 18" fill="none"><path d="M2 14l4-5 3 2 4-6 3 3V15H2z" fill={c} opacity=".15" /><path d="M2 14l4-5 3 2 4-6 3 3" stroke={c} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>;
     case 'pie': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><circle cx="9" cy="9" r="6" /><path d="M9 3v6h6" /><path d="M9 9l-4.24 4.24" /></svg>;
-    case 'donut': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="2.5"><circle cx="9" cy="9" r="5" /><path d="M9 4a5 5 0 013.54 8.54" stroke="#238551" strokeWidth="2.5" strokeLinecap="round" /></svg>;
+    case 'donut': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="2.5"><circle cx="9" cy="9" r="5" /><path d="M9 4a5 5 0 013.54 8.54" stroke="var(--ws-accent-success)" strokeWidth="2.5" strokeLinecap="round" /></svg>;
     case 'scatter': return <svg style={s} viewBox="0 0 18 18" fill={c}><circle cx="5" cy="12" r="1.5" /><circle cx="8" cy="7" r="1.5" /><circle cx="12" cy="10" r="1.5" /><circle cx="14" cy="5" r="1.5" /><circle cx="6" cy="5" r="1.5" opacity=".5" /></svg>;
     case 'table': return <svg style={s} viewBox="0 0 18 18" fill="none" stroke={c} strokeWidth="1.4"><rect x="2" y="2" width="14" height="14" rx="2" /><path d="M2 6h14M2 10h14M7 2v14" /></svg>;
     case 'heatmap': return <svg style={s} viewBox="0 0 18 18" fill="none"><rect x="2" y="2" width="4" height="4" rx="1" fill={c} opacity=".2" /><rect x="7" y="2" width="4" height="4" rx="1" fill={c} opacity=".6" /><rect x="12" y="2" width="4" height="4" rx="1" fill={c} opacity=".9" /><rect x="2" y="7" width="4" height="4" rx="1" fill={c} opacity=".5" /><rect x="7" y="7" width="4" height="4" rx="1" fill={c} opacity=".3" /><rect x="12" y="7" width="4" height="4" rx="1" fill={c} opacity=".7" /><rect x="2" y="12" width="4" height="4" rx="1" fill={c} opacity=".8" /><rect x="7" y="12" width="4" height="4" rx="1" fill={c} opacity=".4" /><rect x="12" y="12" width="4" height="4" rx="1" fill={c} opacity=".1" /></svg>;
@@ -145,7 +281,7 @@ function SourceCategoryIcon({ type, size = 16, meta }: { type: string; size?: nu
 
   // Object types (and datasets promoted from object_type) show their real Blueprint icon + color
   if (meta?.icon && (type === 'object_type' || meta?.promotedFrom === 'object_type')) {
-    const color = meta.color || '#2d72d2';
+    const color = meta.color || 'var(--ws-accent-primary)';
     return (
       <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
         {renderIconByName(meta.icon, size, color)}
@@ -154,10 +290,10 @@ function SourceCategoryIcon({ type, size = 16, meta }: { type: string; size?: nu
   }
 
   const iconMap: Record<string, { bp: string; color: string }> = {
-    dataset: { bp: 'th', color: '#2D8659' },
-    object_type: { bp: 'cube', color: '#E07B39' },
+    dataset: { bp: 'th', color: 'var(--ws-icon-dataset)' },
+    object_type: { bp: 'page-layout', color: 'var(--ws-icon-object-type)' },
   };
-  const cfg = iconMap[type] || { bp: 'document', color: '#78909C' };
+  const cfg = iconMap[type] || { bp: 'document', color: 'var(--ws-icon-muted)' };
   return <>{renderIconByName(cfg.bp, size, cfg.color)}</>;
 }
 
@@ -190,7 +326,7 @@ function SidebarGroup({ groupKey, label, sources, previewSourceId, onSelect, onD
         <span style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.5px', color: 'var(--ws-text-quaternary)', flex: 1 }}>
           {label}
         </span>
-        <span style={{ fontSize: 10, color: 'var(--ws-text-quaternary)', fontWeight: 500 }}>{sources.length}</span>
+        <span className={styles.sidebarGroupCount} aria-label={`${sources.length} items`}>{sources.length}</span>
       </div>
 
       {!collapsed && sources.map(src => (
@@ -206,7 +342,12 @@ function SidebarGroup({ groupKey, label, sources, previewSourceId, onSelect, onD
             orphaned={src.type === 'dataset' && src.meta?.status === 'orphaned'}
             size={11}
           />
-          <button className={styles.dataSidebarItemMenu} onClick={e => { e.stopPropagation(); onDetach(src.id); }} title="Remove">
+          <button
+            className={styles.dataSidebarItemMenu}
+            onClick={e => { e.stopPropagation(); onDetach(src.id); }}
+            aria-label={`Remove ${src.displayName}`}
+            title="Remove"
+          >
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><circle cx="6" cy="3" r="0.8" fill="currentColor" /><circle cx="6" cy="6" r="0.8" fill="currentColor" /><circle cx="6" cy="9" r="0.8" fill="currentColor" /></svg>
           </button>
         </div>
@@ -236,15 +377,627 @@ const GRID_ROW_H = 80;
 const DEFAULT_WIDGET_H = 3;
 
 // ============================================================================
+// WIDGET SLOT — memoised so tocar un widget no re-renderiza los demás.
+// ============================================================================
+//
+// Receives widget + dataset + userId + isSelected + stable callbacks.
+// React.memo with default shallow equality handles the rest:
+//   - widget and dataset keep identity when unchanged (immutable updates)
+//   - onSelect/onRemove are deps=[] callbacks in the parent
+//   - isSelected is a boolean
+// Result: a 50-widget canvas only re-renders the slot whose props changed.
+
+interface WidgetSlotProps {
+  widget: DashboardWidget;
+  dataset: DashboardDataset | undefined;
+  userId: string;
+  isSelected: boolean;
+  crossFilters: CrossFilter[];
+  resolvedTimeRange: { from: string; to: string } | null;
+  drillPath: DrillStep[];
+  onSelect: (id: string) => void;
+  onRemove: (id: string) => void;
+  onCrossFilter: (
+    sourceWidget: DashboardWidget,
+    sourceDataset: DashboardDataset | undefined,
+    field: string,
+    value: any,
+  ) => void;
+  onDrillDown: (widgetId: string, field: string, value: any) => void;
+  onDrillUpTo: (widgetId: string, level: number) => void;
+}
+
+const WidgetSlot = React.memo(function WidgetSlot({
+  widget, dataset, userId, isSelected, crossFilters, resolvedTimeRange, drillPath,
+  onSelect, onRemove, onCrossFilter, onDrillDown, onDrillUpTo,
+}: WidgetSlotProps) {
+  const handleSelect = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    onSelect(widget.id);
+  }, [onSelect, widget.id]);
+
+  const handleRemove = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    onRemove(widget.id);
+  }, [onRemove, widget.id]);
+
+  // Time range applies if this widget's dataset has a temporal column.
+  // Widgets without one ignore the global range silently — keeps mixed
+  // dashboards (charts with time + lookup tables without it) coherent.
+  const timeFilter: WidgetFilter | null = useMemo(() => {
+    if (!resolvedTimeRange) return null;
+    const tCol = firstTemporalField(dataset);
+    if (!tCol) return null;
+    return {
+      field: tCol,
+      operator: 'between' as const,
+      value: [resolvedTimeRange.from, resolvedTimeRange.to],
+    };
+  }, [resolvedTimeRange, dataset]);
+
+  // Drill-down: compute effective widget (X axis advances down the
+  // hierarchy) and the per-step filters that scope the query.
+  const hasHierarchy = !!widget.hierarchy && widget.hierarchy.length > 0;
+  const drillLevel = drillPath.length;
+  const hasActiveDrill = hasHierarchy && drillLevel > 0;
+  const atDeepestLevel = hasHierarchy && drillLevel >= (widget.hierarchy?.length ?? 0);
+
+  const effectiveWidget = useMemo<DashboardWidget>(() => {
+    if (!hasHierarchy) return widget;
+    const targetLevel = Math.min(drillLevel, (widget.hierarchy!.length - 1));
+    const newFieldX = widget.hierarchy![targetLevel];
+    if (newFieldX === widget.fieldX) return widget;
+    return { ...widget, fieldX: newFieldX };
+  }, [widget, hasHierarchy, drillLevel]);
+
+  const drillFilters: WidgetFilter[] = useMemo(
+    () => drillPath.map(s => ({ field: s.field, operator: 'eq' as const, value: s.value })),
+    [drillPath],
+  );
+
+  // Cross-filters from OTHER widgets + time + own drill filters.
+  const ownGlobalFilters: WidgetFilter[] = useMemo(() => {
+    const fromCross: WidgetFilter[] = crossFilters
+      .filter(f => f.sourceWidgetId !== widget.id)
+      .map(f => ({ field: f.field, operator: 'eq' as const, value: f.value }));
+    const merged = [...fromCross, ...drillFilters];
+    return timeFilter ? [...merged, timeFilter] : merged;
+  }, [crossFilters, widget.id, drillFilters, timeFilter]);
+
+  // Click router: hierarchy widget → drill; otherwise → cross-filter (existing).
+  // At the deepest level, clicks become inert (no further drill possible).
+  const onChartClick = useCallback(
+    (field: string, value: any) => {
+      if (hasHierarchy) {
+        if (atDeepestLevel) return;
+        onDrillDown(widget.id, field, value);
+      } else {
+        onCrossFilter(widget, dataset, field, value);
+      }
+    },
+    [hasHierarchy, atDeepestLevel, onDrillDown, onCrossFilter, widget, dataset],
+  );
+
+  const handleBreadcrumbHome = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    onDrillUpTo(widget.id, 0);
+  }, [onDrillUpTo, widget.id]);
+
+  const handleBreadcrumbStep = useCallback((toLevel: number) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onDrillUpTo(widget.id, toLevel);
+  }, [onDrillUpTo, widget.id]);
+
+  return (
+    <div
+      className={`${styles.widgetSlot} ${isSelected ? styles.widgetSlotSelected : ''}`}
+      onClick={handleSelect}
+      role="gridcell"
+      aria-selected={isSelected}
+      aria-label={`${widget.title} — ${widget.type} widget`}
+      tabIndex={isSelected ? 0 : -1}
+      data-widget-id={widget.id}
+    >
+      <div className={styles.widgetHeader} style={{ cursor: 'grab' }}>
+        <WidgetIcon type={widget.type} size={14} color="var(--ws-text-tertiary)" />
+        <span className={styles.widgetTitle}>{widget.title}</span>
+        <button
+          className={styles.widgetHeaderBtn}
+          onClick={handleRemove}
+          aria-label={`Remove widget ${widget.title}`}
+          title="Remove widget"
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 2l8 8M10 2l-8 8" /></svg>
+        </button>
+      </div>
+      {hasActiveDrill && (
+        <DrillBreadcrumb
+          hierarchy={widget.hierarchy!}
+          drillPath={drillPath}
+          onHome={handleBreadcrumbHome}
+          onStep={handleBreadcrumbStep}
+        />
+      )}
+      <div className={styles.widgetBody}>
+        <WidgetErrorBoundary widget={effectiveWidget} dataset={dataset}>
+          <WidgetChart
+            widget={effectiveWidget}
+            dataset={dataset}
+            userId={userId}
+            globalFilters={ownGlobalFilters}
+            onCrossFilter={onChartClick}
+          />
+        </WidgetErrorBoundary>
+      </div>
+    </div>
+  );
+});
+
+// ============================================================================
+// CROSS-FILTER BAR — sticky strip above the grid showing active filters
+// ============================================================================
+//
+// Lives inside the canvas (not the toolbar) because the filters affect the
+// canvas. Each pill names the source widget so users can trace where a
+// filter came from. Single click on a pill's × removes that filter; "Clear
+// all" wipes them all.
+
+function formatFilterValue(value: any): string {
+  if (value == null) return '';
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  const s = String(value);
+  return s.length > 24 ? s.slice(0, 22) + '…' : s;
+}
+
+function CrossFilterBar({
+  crossFilters, onRemove, onClearAll,
+}: {
+  crossFilters: CrossFilter[];
+  onRemove: (sourceWidgetId: string, field: string) => void;
+  onClearAll: () => void;
+}) {
+  return (
+    <div
+      role="region"
+      aria-label="Active cross-filters"
+      style={{
+        display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6,
+        padding: '8px 12px', marginBottom: 10,
+        background: 'var(--ws-bg-subtle)',
+        border: '1px solid var(--ws-border-subtle)',
+        borderRadius: 6,
+        position: 'sticky', top: 0, zIndex: 5,
+      }}
+    >
+      <span style={{
+        fontSize: 10, fontWeight: 700, color: 'var(--ws-text-quaternary)',
+        textTransform: 'uppercase', letterSpacing: '.4px', marginRight: 4,
+      }}>
+        Filters
+      </span>
+
+      {crossFilters.map(f => (
+        <span
+          key={`${f.sourceWidgetId}:${f.field}`}
+          style={{
+            display: 'inline-flex', alignItems: 'center', gap: 6,
+            padding: '3px 4px 3px 10px',
+            background: 'var(--ws-accent-primary-softer)',
+            border: '1px solid var(--ws-accent-primary-border)',
+            borderRadius: 4,
+            color: 'var(--ws-accent-primary)',
+            fontSize: 11.5, fontWeight: 600,
+            maxWidth: 320,
+          }}
+        >
+          <span style={{
+            color: 'var(--ws-text-tertiary)', fontWeight: 500,
+            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 110,
+          }}>
+            {f.sourceWidgetTitle}
+          </span>
+          <span style={{ opacity: 0.5 }}>·</span>
+          <span style={{ fontFamily: "'SF Mono', monospace", fontSize: 11 }}>
+            {f.field} = {formatFilterValue(f.value)}
+          </span>
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onRemove(f.sourceWidgetId, f.field); }}
+            aria-label={`Remove filter ${f.field} from ${f.sourceWidgetTitle}`}
+            style={{
+              border: 'none', background: 'transparent',
+              color: 'var(--ws-accent-primary)',
+              cursor: 'pointer', padding: '0 4px', fontSize: 14, lineHeight: 1,
+              opacity: 0.7,
+            }}
+          >
+            ×
+          </button>
+        </span>
+      ))}
+
+      {crossFilters.length > 1 && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onClearAll(); }}
+          aria-label="Clear all cross-filters"
+          style={{
+            marginLeft: 'auto',
+            padding: '4px 10px', border: '1px solid var(--ws-border)',
+            background: 'transparent', color: 'var(--ws-text-tertiary)',
+            borderRadius: 4, cursor: 'pointer',
+            fontSize: 11, fontWeight: 600, fontFamily: 'inherit',
+          }}
+        >
+          Clear all
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// DRILL BREADCRUMB — strip below widget header showing drill path
+// ============================================================================
+//
+// Renders only when the widget is below top of its hierarchy. Each crumb is
+// a button: clicking it climbs back to that level, dropping deeper steps.
+// "All" is the implicit top-level crumb.
+
+function DrillBreadcrumb({
+  hierarchy, drillPath, onHome, onStep,
+}: {
+  hierarchy: string[];
+  drillPath: DrillStep[];
+  onHome: (e: React.MouseEvent) => void;
+  onStep: (toLevel: number) => (e: React.MouseEvent) => void;
+}) {
+  const currentField = hierarchy[Math.min(drillPath.length, hierarchy.length - 1)];
+  return (
+    <div
+      role="navigation"
+      aria-label="Drill-down breadcrumb"
+      style={{
+        display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4,
+        padding: '4px 10px',
+        borderBottom: '1px solid var(--ws-border-subtle)',
+        background: 'var(--ws-bg-subtle)',
+        fontSize: 11, color: 'var(--ws-text-tertiary)',
+      }}
+    >
+      <button
+        type="button"
+        onClick={onHome}
+        aria-label="Reset drill — back to top of hierarchy"
+        title="Back to top"
+        style={{
+          border: 'none', background: 'transparent', padding: '2px 4px',
+          color: 'var(--ws-accent-primary)', fontSize: 11, fontWeight: 600,
+          cursor: 'pointer', fontFamily: 'inherit',
+        }}
+      >
+        All
+      </button>
+      {drillPath.map((step, i) => {
+        const isLast = i === drillPath.length - 1;
+        return (
+          <React.Fragment key={`${step.field}:${i}`}>
+            <span style={{ opacity: 0.4 }}>›</span>
+            <button
+              type="button"
+              onClick={onStep(i)}
+              aria-label={`Climb back to ${step.field}`}
+              title={`${step.field}: ${String(step.value)}`}
+              style={{
+                border: 'none', background: 'transparent', padding: '2px 4px',
+                color: isLast ? 'var(--ws-text)' : 'var(--ws-accent-primary)',
+                fontSize: 11, fontWeight: isLast ? 700 : 600,
+                cursor: 'pointer', fontFamily: 'inherit',
+                maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              }}
+            >
+              {String(step.value)}
+            </button>
+          </React.Fragment>
+        );
+      })}
+      <span style={{ opacity: 0.4, marginLeft: 4 }}>·</span>
+      <span style={{ fontSize: 10, fontStyle: 'italic', opacity: 0.7 }}>
+        showing {currentField}
+      </span>
+    </div>
+  );
+}
+
+// ============================================================================
+// TIME RANGE PICKER — toolbar dropdown
+// ============================================================================
+//
+// Owns its own open/close state. Custom mode reveals two date inputs; the
+// `to` input is normalised to end-of-day on submit so today's rows are
+// inclusive.
+
+function TimeRangePicker({
+  value, onChange,
+}: {
+  value: TimeRange;
+  onChange: (next: TimeRange) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draftFrom, setDraftFrom] = useState(value.from?.slice(0, 10) ?? '');
+  const [draftTo, setDraftTo] = useState(value.to?.slice(0, 10) ?? '');
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  // Close on outside click
+  useEffect(() => {
+    if (!open) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [open]);
+
+  const isActive = value.preset !== 'all';
+
+  const choosePreset = (preset: TimeRangePreset) => {
+    if (preset === 'custom') {
+      // Switch to custom mode but keep the dropdown open so user can pick dates
+      onChange({ preset: 'custom', from: value.from, to: value.to });
+      return;
+    }
+    onChange({ preset });
+    setOpen(false);
+  };
+
+  const applyCustom = () => {
+    if (!draftFrom || !draftTo) return;
+    // Normalise: from = start-of-day, to = end-of-day so the range is inclusive
+    const from = new Date(`${draftFrom}T00:00:00`).toISOString();
+    const to = new Date(`${draftTo}T23:59:59.999`).toISOString();
+    onChange({ preset: 'custom', from, to });
+    setOpen(false);
+  };
+
+  return (
+    <div ref={wrapRef} style={{ position: 'relative' }}>
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Time range filter"
+        title="Time range filter"
+        style={{
+          display: 'inline-flex', alignItems: 'center', gap: 6,
+          padding: '5px 10px', borderRadius: 4,
+          border: `1px solid ${isActive ? 'var(--ws-accent-primary-border)' : 'var(--ws-border)'}`,
+          background: isActive ? 'var(--ws-accent-primary-softer)' : 'var(--ws-bg-elevated)',
+          color: isActive ? 'var(--ws-accent-primary)' : 'var(--ws-text-secondary)',
+          fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
+        }}
+      >
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <circle cx="8" cy="8" r="6.5" />
+          <path d="M8 4v4l2.5 2.5" strokeLinecap="round" />
+        </svg>
+        <span style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {timeRangeLabel(value)}
+        </span>
+        <span style={{ fontSize: 9, opacity: 0.6 }}>▾</span>
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Time range presets"
+          style={{
+            position: 'absolute', top: '100%', right: 0, marginTop: 4, zIndex: 50,
+            width: 240, background: 'var(--ws-bg-elevated)',
+            border: '1px solid var(--ws-border)', borderRadius: 6,
+            boxShadow: '0 8px 24px rgba(0,0,0,.18)', overflow: 'hidden',
+            padding: 4,
+          }}
+        >
+          <PickerRow
+            label="All time"
+            selected={value.preset === 'all'}
+            onClick={() => choosePreset('all')}
+          />
+          <div style={{ height: 1, background: 'var(--ws-border-subtle)', margin: '4px 0' }} />
+          {TIME_RANGE_PRESETS.map(p => (
+            <PickerRow
+              key={p.preset}
+              label={p.label}
+              selected={value.preset === p.preset}
+              onClick={() => choosePreset(p.preset)}
+            />
+          ))}
+          <div style={{ height: 1, background: 'var(--ws-border-subtle)', margin: '4px 0' }} />
+          <PickerRow
+            label="Custom range"
+            selected={value.preset === 'custom'}
+            onClick={() => choosePreset('custom')}
+          />
+
+          {value.preset === 'custom' && (
+            <div style={{ padding: '8px 10px 6px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <label style={{ fontSize: 10, color: 'var(--ws-text-quaternary)', fontWeight: 600, letterSpacing: '.3px', textTransform: 'uppercase' }}>
+                From
+                <input
+                  type="date"
+                  value={draftFrom}
+                  onChange={e => setDraftFrom(e.target.value)}
+                  style={{
+                    display: 'block', width: '100%', marginTop: 2,
+                    padding: '4px 6px', border: '1px solid var(--ws-border)',
+                    borderRadius: 4, background: 'var(--ws-input-bg)',
+                    color: 'var(--ws-text)', fontSize: 11.5, fontFamily: 'inherit',
+                  }}
+                />
+              </label>
+              <label style={{ fontSize: 10, color: 'var(--ws-text-quaternary)', fontWeight: 600, letterSpacing: '.3px', textTransform: 'uppercase' }}>
+                To
+                <input
+                  type="date"
+                  value={draftTo}
+                  onChange={e => setDraftTo(e.target.value)}
+                  style={{
+                    display: 'block', width: '100%', marginTop: 2,
+                    padding: '4px 6px', border: '1px solid var(--ws-border)',
+                    borderRadius: 4, background: 'var(--ws-input-bg)',
+                    color: 'var(--ws-text)', fontSize: 11.5, fontFamily: 'inherit',
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={applyCustom}
+                disabled={!draftFrom || !draftTo}
+                style={{
+                  marginTop: 4, padding: '5px 10px', borderRadius: 4,
+                  border: '1px solid var(--ws-accent-primary)',
+                  background: (!draftFrom || !draftTo) ? 'var(--ws-bg-subtle)' : 'var(--ws-accent-primary)',
+                  color: (!draftFrom || !draftTo) ? 'var(--ws-text-quaternary)' : 'var(--ws-text-on-accent)',
+                  fontSize: 11.5, fontWeight: 600,
+                  cursor: (!draftFrom || !draftTo) ? 'not-allowed' : 'pointer',
+                  fontFamily: 'inherit',
+                }}
+              >
+                Apply
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// SHARE LINK BUTTON — copies the current URL (with ?d, ?t, ?cf, ?w) to
+// clipboard. Recipient opens it in any tab → same dashboard, same filters,
+// same time range, same selected widget.
+// ============================================================================
+
+function ShareLinkButton() {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+
+  const handleCopy = async () => {
+    if (typeof window === 'undefined') return;
+    const href = window.location.href;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(href);
+      } else {
+        // Legacy fallback for browsers without async clipboard API
+        const ta = document.createElement('textarea');
+        ta.value = href;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard blocked (e.g., insecure context) — silently no-op.
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      aria-label="Copy shareable link to this view"
+      title={copied ? 'Link copied' : 'Copy shareable link'}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 6,
+        padding: '5px 10px', borderRadius: 4,
+        border: `1px solid ${copied ? 'var(--ws-accent-success-border)' : 'var(--ws-border)'}`,
+        background: copied ? 'var(--ws-accent-success-softer)' : 'var(--ws-bg-elevated)',
+        color: copied ? 'var(--ws-accent-success)' : 'var(--ws-text-secondary)',
+        fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
+        transition: 'all .15s',
+      }}
+    >
+      {copied ? (
+        <>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3 8l3.5 3.5L13 4" />
+          </svg>
+          Copied
+        </>
+      ) : (
+        <>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <path d="M9 3h-5a1 1 0 00-1 1v8a1 1 0 001 1h6a1 1 0 001-1v-1" />
+            <path d="M7 6h5a1 1 0 011 1v5a1 1 0 01-1 1h-5a1 1 0 01-1-1V7a1 1 0 011-1z" />
+          </svg>
+          Share link
+        </>
+      )}
+    </button>
+  );
+}
+
+function PickerRow({ label, selected, onClick }: { label: string; selected: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      onClick={onClick}
+      style={{
+        display: 'flex', width: '100%', alignItems: 'center', justifyContent: 'space-between',
+        padding: '6px 10px', borderRadius: 4,
+        border: 'none', background: selected ? 'var(--ws-bg-subtle)' : 'transparent',
+        color: selected ? 'var(--ws-accent-primary)' : 'var(--ws-text)',
+        fontSize: 12, fontWeight: selected ? 600 : 500,
+        cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
+      }}
+      onMouseEnter={e => { if (!selected) e.currentTarget.style.background = 'var(--ws-bg-subtle)'; }}
+      onMouseLeave={e => { if (!selected) e.currentTarget.style.background = 'transparent'; }}
+    >
+      <span>{label}</span>
+      {selected && <span style={{ fontSize: 13 }}>&#10003;</span>}
+    </button>
+  );
+}
+
+// ============================================================================
 // CANVAS WITH GRID — react-grid-layout powered free-form canvas
 // ============================================================================
 
 function CanvasWithGrid({
   widgets, datasets, cols, selectedWidgetId, userId,
+  crossFilters, onCrossFilter, onRemoveCrossFilter, onClearAllCrossFilters,
+  resolvedTimeRange,
+  drillStates, onDrillDown, onDrillUpTo, onResetDrill,
   onSelectWidget, onRemoveWidget, onLayoutChange, onShowWidgetPicker, addWidget,
 }: {
   widgets: DashboardWidget[]; datasets: DashboardDataset[]; cols: number;
   selectedWidgetId: string | null; userId: string;
+  crossFilters: CrossFilter[];
+  onCrossFilter: (
+    sourceWidget: DashboardWidget,
+    sourceDataset: DashboardDataset | undefined,
+    field: string,
+    value: any,
+  ) => void;
+  onRemoveCrossFilter: (sourceWidgetId: string, field: string) => void;
+  onClearAllCrossFilters: () => void;
+  resolvedTimeRange: { from: string; to: string } | null;
+  drillStates: DrillStates;
+  onDrillDown: (widgetId: string, field: string, value: any) => void;
+  onDrillUpTo: (widgetId: string, level: number) => void;
+  onResetDrill: (widgetId: string) => void;
   onSelectWidget: (id: string | null) => void;
   onRemoveWidget: (id: string) => void;
   onLayoutChange: (widgets: DashboardWidget[]) => void;
@@ -267,6 +1020,13 @@ function CanvasWithGrid({
     setCanvasWidth(el.clientWidth);
     return () => ro.disconnect();
   }, []);
+
+  // Adaptive grid: shrink columns on narrow viewports so widgets don't
+  // squish below usability. On touch-size viewports we also disable
+  // drag/resize — otherwise react-grid-layout gestures fight with
+  // native scroll.
+  const effectiveCols = canvasWidth < 640 ? 4 : canvasWidth < 1024 ? 8 : cols;
+  const touchMode = canvasWidth < 768;
 
   const layout = useMemo(() =>
     widgets.map((w) => {
@@ -304,66 +1064,130 @@ function CanvasWithGrid({
     return (
       <div className={styles.builderCanvas} onClick={() => onSelectWidget(null)} ref={canvasRef}>
         <div className={styles.canvasEmpty}>
-          <div className={styles.canvasEmptyTitle}>Add a visualization or filter to your page</div>
-          <div className={styles.canvasEmptyDesc}>Select a tool then drag and draw to create your first dashboard widget.</div>
-          <div className={styles.canvasToolbar}>
-            <button className={styles.canvasToolBtn} title="Add visualization" onClick={() => onShowWidgetPicker()}>
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 14l4-5 3 2 4-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-            </button>
-            <button className={styles.canvasToolBtn} title="Add text box" onClick={() => addWidget('text')}>
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
-            </button>
+          <div className={styles.canvasEmptyIcon}>
+            {renderIconByName('page-layout', 64, '#8b8b96')}
           </div>
+          <p className={styles.canvasEmptyPhrase}>
+            This page is empty.{' '}
+            <button
+              className={styles.canvasEmptyLink}
+              onClick={e => { e.stopPropagation(); onShowWidgetPicker(); }}
+            >
+              Add a visualization
+            </button>
+            {' '}or{' '}
+            <button
+              className={styles.canvasEmptyLink}
+              onClick={e => { e.stopPropagation(); addWidget('text'); }}
+            >
+              add rich text
+            </button>
+            {' '}to get started.
+          </p>
         </div>
       </div>
     );
   }
 
+  const handleCanvasKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.getAttribute('role') !== 'gridcell') return;
+
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (selectedWidgetId) {
+        e.preventDefault();
+        onRemoveWidget(selectedWidgetId);
+      }
+      return;
+    }
+
+    if (!['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
+
+    const currentIdx = selectedWidgetId ? widgets.findIndex(w => w.id === selectedWidgetId) : -1;
+    if (currentIdx === -1 || widgets.length === 0) return;
+
+    const forward = e.key === 'ArrowRight' || e.key === 'ArrowDown';
+    const nextIdx = forward
+      ? (currentIdx + 1) % widgets.length
+      : (currentIdx - 1 + widgets.length) % widgets.length;
+
+    e.preventDefault();
+    const nextId = widgets[nextIdx].id;
+    onSelectWidget(nextId);
+    requestAnimationFrame(() => {
+      canvasRef.current?.querySelector<HTMLElement>(`[data-widget-id="${nextId}"]`)?.focus();
+    });
+  };
+
   return (
-    <div className={styles.builderCanvas} onClick={() => onSelectWidget(null)} ref={canvasRef}>
+    <div
+      className={styles.builderCanvas}
+      onClick={() => onSelectWidget(null)}
+      onKeyDown={handleCanvasKey}
+      ref={canvasRef}
+      role="grid"
+      aria-label="Dashboard widgets"
+    >
+      {crossFilters.length > 0 && (
+        <CrossFilterBar
+          crossFilters={crossFilters}
+          onRemove={onRemoveCrossFilter}
+          onClearAll={onClearAllCrossFilters}
+        />
+      )}
+
+      {/* Floating toolbar — sticky at the top of the canvas scroll area.
+          Horizontally centered by the wrapper's flex layout so it shares
+          its axis with the "Add widget" button at the bottom of the canvas
+          (both reference canvas content width, not the viewport). */}
+      <div className={styles.canvasToolbarSticky}>
+        <div className={styles.canvasToolbar}>
+          <button className={styles.canvasToolBtn} aria-label="Add visualization" title="Add visualization" onClick={e => { e.stopPropagation(); onShowWidgetPicker(); }}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 14l4-5 3 2 4-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+          <button className={styles.canvasToolBtn} aria-label="Add text box" title="Add text box" onClick={e => { e.stopPropagation(); addWidget('text'); }}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
+          </button>
+        </div>
+      </div>
+
       <ReactGridLayout
         className={styles.builderCanvasGrid}
         layout={layout}
-        cols={cols}
+        cols={effectiveCols}
         rowHeight={GRID_ROW_H}
         width={canvasWidth}
         margin={[GRID_GAP, GRID_GAP]}
         containerPadding={[0, 0]}
-        isDraggable
-        isResizable
+        isDraggable={!touchMode}
+        isResizable={!touchMode}
         draggableHandle={`.${styles.widgetHeader}`}
         resizeHandles={['se', 'sw', 'ne', 'nw', 'e', 'w', 'n', 's']}
         onLayoutChange={handleLayoutChange}
         onDragStart={(...args: any[]) => { const item = args[1]; if (item?.i) onSelectWidget(item.i); }}
         onResizeStart={(...args: any[]) => { const item = args[1]; if (item?.i) onSelectWidget(item.i); }}
       >
-        {widgets.map(widget => (
-          <div
-            key={widget.id}
-            className={`${styles.widgetSlot} ${selectedWidgetId === widget.id ? styles.widgetSlotSelected : ''}`}
-            onClick={e => { e.stopPropagation(); onSelectWidget(widget.id); }}
-          >
-            <div className={styles.widgetHeader} style={{ cursor: 'grab' }}>
-              <WidgetIcon type={widget.type} size={14} color="var(--ws-text-tertiary)" />
-              <span className={styles.widgetTitle}>{widget.title}</span>
-              <button className={styles.widgetHeaderBtn} onClick={e => { e.stopPropagation(); onRemoveWidget(widget.id); }} title="Remove widget">
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 2l8 8M10 2l-8 8" /></svg>
-              </button>
-            </div>
-            <div className={styles.widgetBody}>
-              <WidgetErrorBoundary
+        {widgets.map(widget => {
+          const dataset = datasets.find(d => d.id === widget.datasetId);
+          return (
+            <div key={widget.id}>
+              <WidgetSlot
                 widget={widget}
-                dataset={datasets.find(d => d.id === widget.datasetId)}
-              >
-                <WidgetChart
-                  widget={widget}
-                  dataset={datasets.find(d => d.id === widget.datasetId)}
-                  userId={userId}
-                />
-              </WidgetErrorBoundary>
+                dataset={dataset}
+                userId={userId}
+                isSelected={selectedWidgetId === widget.id}
+                crossFilters={crossFilters}
+                resolvedTimeRange={resolvedTimeRange}
+                drillPath={drillStates[widget.id] || EMPTY_DRILL_PATH}
+                onSelect={onSelectWidget}
+                onRemove={onRemoveWidget}
+                onCrossFilter={onCrossFilter}
+                onDrillDown={onDrillDown}
+                onDrillUpTo={onDrillUpTo}
+              />
             </div>
-          </div>
-        ))}
+          );
+        })}
       </ReactGridLayout>
 
       {/* Add widget button */}
@@ -380,16 +1204,6 @@ function CanvasWithGrid({
         >
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M8 3v10M3 8h10" /></svg>
           Add widget
-        </button>
-      </div>
-
-      {/* Floating toolbar */}
-      <div className={styles.canvasToolbar}>
-        <button className={styles.canvasToolBtn} title="Add visualization" onClick={e => { e.stopPropagation(); onShowWidgetPicker(); }}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 14l4-5 3 2 4-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        </button>
-        <button className={styles.canvasToolBtn} title="Add text box" onClick={e => { e.stopPropagation(); addWidget('text'); }}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
         </button>
       </div>
     </div>
@@ -532,7 +1346,7 @@ function WidgetSlotWithHandles({
         <div style={{
           position: 'absolute', bottom: 6, right: 6,
           padding: '2px 6px', borderRadius: 4,
-          background: 'rgba(45,114,210,0.9)', color: '#fff',
+          background: 'var(--ws-accent-primary-strong)', color: 'var(--ws-text-on-accent)',
           fontSize: 10, fontWeight: 700, fontFamily: "'SF Mono', monospace",
           zIndex: 11, pointerEvents: 'none',
         }}>
@@ -563,9 +1377,9 @@ function ResizeHandle({ pos, onMouseDown }: { pos: string; onMouseDown: (e: Reac
       onMouseDown={e => onMouseDown(e, pos)}
       style={{
         position: 'absolute', width: 8, height: 8,
-        borderRadius: '50%', background: '#2d72d2',
+        borderRadius: '50%', background: 'var(--ws-accent-primary)',
         border: '2px solid var(--ws-bg-elevated)',
-        boxShadow: '0 0 0 1px #2d72d2',
+        boxShadow: '0 0 0 1px var(--ws-accent-primary)',
         zIndex: 10, cursor: cursorMap[pos],
         ...posStyle,
       }}
@@ -585,29 +1399,161 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   useEffect(() => {
     if (dashboard.id !== dash.id || dashboard.fileId !== dash.fileId) {
       setDash(dashboard);
-      clearWidgetDataCache(); // prevent stale data from previous dashboard
+      clearWidgetDataCache();           // prevent stale data from previous dashboard
+      setCrossFilters([]);              // scoped to the open dashboard
+      setTimeRange(TIME_RANGE_DEFAULT);
+      setDrillStates({});               // drill state too — meaningless across dashboards
+      setSelectedWidgetId(null);        // a widget id from dashboard A is meaningless in B
+      // hydration ref reset is implicit — its [dashboard.id] dep effect will re-fire
     }
   }, [dashboard.id, dashboard.fileId]);
 
-  // Propagate mutations upward
+  // Propagate mutations upward. onUpdate is held in a ref so the
+  // callback has deps=[] and stays referentially stable — this is what
+  // lets memoised widget slots downstream avoid re-rendering when an
+  // unrelated widget is touched.
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
+  const dashRef = useRef(dash);
+  dashRef.current = dash;
   const updateDash = useCallback((updated: Dashboard) => {
     setDash(updated);
-    onUpdate(updated);
-  }, [onUpdate]);
+    onUpdateRef.current(updated);
+  }, []);
+
+  // Refs for the ancillary state so actions can merge current datasets /
+  // attachedSources without depending on their identities (which would
+  // invalidate callbacks on every mutation).
+  const datasetsRef = useRef<DashboardDataset[]>(dashboard.datasets || []);
+  const attachedSourcesRef = useRef<AttachedSource[]>(dashboard.attachedSources || []);
 
   // ── Widget state ──
   const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
   const [showWidgetPicker, setShowWidgetPicker] = useState(false);
+  const widgetPickerRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(widgetPickerRef, showWidgetPicker);
+  useEscape(() => setShowWidgetPicker(false), showWidgetPicker);
 
   // ── Data source state ──
   const [attachedSources, setAttachedSources] = useState<AttachedSource[]>(dashboard.attachedSources || []);
+  attachedSourcesRef.current = attachedSources;
   const [showDataBrowser, setShowDataBrowser] = useState(false);
+  const dataBrowserRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dataBrowserRef, showDataBrowser);
+  useEscape(() => setShowDataBrowser(false), showDataBrowser);
 
   // ── Dashboard datasets (hybrid model) ──
   const [datasets, setDatasets] = useState<DashboardDataset[]>(dashboard.datasets || []);
+  datasetsRef.current = datasets;
   const [isCreatingDataset, setIsCreatingDataset] = useState(false);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(null);
   const selectedDataset = useMemo(() => datasets.find(d => d.id === selectedDatasetId) || null, [datasets, selectedDatasetId]);
+
+  // ── Cross-filters (interactivity bus — persisted in URL, not in dashboard JSON) ──
+  const [crossFilters, setCrossFilters] = useState<CrossFilter[]>([]);
+
+  // ── Global time range (URL-persisted, not in dashboard JSON) ──
+  const [timeRange, setTimeRange] = useState<TimeRange>(TIME_RANGE_DEFAULT);
+
+  // ── Drill state per widget (URL-persisted, not in dashboard JSON) ──
+  const [drillStates, setDrillStates] = useState<DrillStates>({});
+
+  // ── URL state hydration ──
+  // One-shot per dashboard.id. Runs post-mount so SSR hydration stays clean
+  // (no useState(() => readUrl()) which would mismatch server vs client).
+  // The brief flash where widgets fetch unfiltered before the URL state
+  // applies is acceptable — no UI element depends on URL ↔ state sync.
+  const hydratedForDashIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (hydratedForDashIdRef.current === dashboard.id) return;
+    hydratedForDashIdRef.current = dashboard.id;
+
+    const urlState = decodeBuilderState();
+
+    if (urlState.crossFilters?.length) {
+      const widgetMap = new Map(dashboard.widgets.map(w => [w.id, w]));
+      const valid: CrossFilter[] = [];
+      for (const f of urlState.crossFilters) {
+        const w = widgetMap.get(f.sourceWidgetId);
+        if (!w) continue; // widget no longer exists — drop silently
+        valid.push({
+          sourceWidgetId: f.sourceWidgetId,
+          sourceWidgetTitle: w.title,
+          field: f.field,
+          value: f.value,
+        });
+      }
+      if (valid.length > 0) setCrossFilters(valid);
+    }
+
+    if (urlState.timeRange) {
+      const validPresets = new Set<TimeRangePreset>(['all','last_7d','last_30d','last_90d','this_quarter','ytd','custom']);
+      const preset = urlState.timeRange.preset as TimeRangePreset;
+      if (validPresets.has(preset)) {
+        if (preset === 'custom' && urlState.timeRange.from && urlState.timeRange.to) {
+          setTimeRange({ preset: 'custom', from: urlState.timeRange.from, to: urlState.timeRange.to });
+        } else if (preset !== 'custom' && preset !== 'all') {
+          setTimeRange({ preset });
+        }
+      }
+    }
+
+    if (urlState.selectedWidgetId && dashboard.widgets.some(w => w.id === urlState.selectedWidgetId)) {
+      setSelectedWidgetId(urlState.selectedWidgetId);
+    }
+
+    if (urlState.drillStates) {
+      const widgetMap = new Map(dashboard.widgets.map(w => [w.id, w]));
+      const valid: DrillStates = {};
+      for (const [widgetId, path] of Object.entries(urlState.drillStates)) {
+        const w = widgetMap.get(widgetId);
+        if (!w?.hierarchy?.length) continue;            // widget no longer drillable
+        // Path can't exceed hierarchy depth, and each step's field must
+        // match the corresponding hierarchy rung (defends against stale URLs
+        // where the hierarchy was reordered after the link was generated).
+        const trimmed: DrillStep[] = [];
+        for (let i = 0; i < path.length && i < w.hierarchy.length; i++) {
+          if (path[i].field === w.hierarchy[i]) {
+            trimmed.push({ field: path[i].field, value: path[i].value });
+          } else {
+            break;
+          }
+        }
+        if (trimmed.length > 0) valid[widgetId] = trimmed;
+      }
+      if (Object.keys(valid).length > 0) setDrillStates(valid);
+    }
+  }, [dashboard.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Mirror state to URL. Idempotent: writeBuilderStateToUrl is a no-op when
+  // the resulting URL equals the current one. Fires on every state change
+  // so the URL always reflects what the user sees.
+  useEffect(() => {
+    if (hydratedForDashIdRef.current !== dashboard.id) return;
+    writeBuilderStateToUrl({
+      timeRange: { preset: timeRange.preset, from: timeRange.from, to: timeRange.to },
+      crossFilters: crossFilters.map(f => ({
+        sourceWidgetId: f.sourceWidgetId,
+        field: f.field,
+        value: f.value,
+      })),
+      selectedWidgetId: selectedWidgetId ?? undefined,
+      drillStates,
+    });
+  }, [crossFilters, timeRange, selectedWidgetId, drillStates, dashboard.id]);
+
+  // Migrate legacy widgets that still carry a top-level `sourceId` (pre-hybrid
+  // model) to `datasetId`. Idempotent: returns null when there is nothing to
+  // do, so dashboards saved after the cutover pay no cost.
+  const migratedRef = useRef(false);
+  useEffect(() => {
+    if (migratedRef.current) return;
+    migratedRef.current = true;
+    const result = migrateWidgetsToDatasets(dash.widgets, attachedSources, datasets);
+    if (!result) return;
+    setDatasets(result.datasets);
+    updateDash({ ...dash, widgets: result.widgets, datasets: result.datasets, updatedAt: new Date().toISOString() });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-sync: ensure every attachedSource that resolves to tabular data has
   // a reference dataset. Includes `dataset` sources and `object_type` sources
@@ -638,6 +1584,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
         resultSchema: src.fields.map(f => ({
           name: f.name, type: f.dataType, displayName: f.displayName, role: f.role,
         })),
+        ontology: src.type === 'object_type' && src.meta?.ontology ? src.meta.ontology : undefined,
       }))];
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -665,16 +1612,41 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
           const fresh = freshTypes.get(src.id);
           if (!fresh) return src;
 
+          // Build the ontology-aware role/displayName maps before mapping
+          // dataset_schema → SourceField, so semantic roles assigned in
+          // Model Manager survive the refresh.
+          const rolesByCol = new Map<string, 'dimension' | 'measure' | 'temporal'>();
+          const displayByCol = new Map<string, string>();
+          for (const p of (fresh.properties || [])) {
+            if (p.role) rolesByCol.set(p.column_name, p.role);
+            if (p.display_name) displayByCol.set(p.column_name, p.display_name);
+          }
+
           const freshFields: SourceField[] = (fresh.dataset_schema || []).map((col: any) => {
             const key = col.name || col.column_name;
             const dt = col.data_type || col.type || 'text';
             return {
               key, name: key,
-              displayName: col.display_name || key,
+              displayName: displayByCol.get(key) || col.display_name || key,
               dataType: dt,
-              role: inferRole(dt),
+              role: rolesByCol.get(key) || inferRole(dt),
             };
           });
+
+          const freshOntology = {
+            primaryKeyColumn: fresh.primary_key_column ?? null,
+            titleColumn: fresh.title_column ?? null,
+            icon: fresh.icon ?? null,
+            color: fresh.color ?? null,
+            pluralName: fresh.plural_name ?? null,
+            description: fresh.description ?? null,
+            properties: (fresh.properties || []).map((p: any) => ({
+              columnName: p.column_name,
+              displayName: p.display_name ?? null,
+              dataType: p.data_type ?? null,
+              role: p.role ?? null,
+            })),
+          };
 
           const nextMeta = {
             ...src.meta,
@@ -682,6 +1654,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
             dataset_id: fresh.dataset_id || null,
             dataset_name: fresh.dataset_name || null,
             dataset_status: fresh.dataset_status || null,
+            ontology: freshOntology,
           };
 
           const metaChanged =
@@ -691,13 +1664,30 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
           const fieldsChanged =
             src.fields.length !== freshFields.length ||
             src.fields.some((f, i) => f.name !== freshFields[i]?.name || f.dataType !== freshFields[i]?.dataType);
+          // Cheap structural compare so a no-op refresh doesn't churn state.
+          const ontologyChanged =
+            JSON.stringify(src.meta?.ontology) !== JSON.stringify(freshOntology);
 
-          if (!metaChanged && !fieldsChanged) return src;
+          if (!metaChanged && !fieldsChanged && !ontologyChanged) return src;
           changed = true;
           return { ...src, meta: nextMeta, fields: freshFields };
         });
 
-        if (changed) setAttachedSources(updated);
+        if (changed) {
+          setAttachedSources(updated);
+          // Propagate the refreshed ontology snapshot into already-created
+          // reference datasets pointing at these object_type sources, so
+          // widgets see Model Manager edits without a full dashboard reload.
+          setDatasets(prev => prev.map(d => {
+            if (d.type !== 'reference' || d.sourceType !== 'object_type' || !d.sourceId) return d;
+            const src = updated.find(s => s.id === d.sourceId);
+            if (!src) return d;
+            const nextOnto = src.meta?.ontology;
+            if (!nextOnto) return d;
+            if (JSON.stringify(d.ontology) === JSON.stringify(nextOnto)) return d;
+            return { ...d, attachedSource: src, ontology: nextOnto };
+          }));
+        }
       } catch { /* silent */ }
     })();
   }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -743,6 +1733,9 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     resultSchema: src.fields.map(f => ({
       name: f.name, type: f.dataType, displayName: f.displayName, role: f.role,
     })),
+    // Carry the ontology snapshot through to the dataset only when the
+    // attached source is an object_type — raw datasets stay untouched.
+    ontology: src.type === 'object_type' && src.meta?.ontology ? src.meta.ontology : undefined,
   }), []);
 
   // ── Sidebar collapse state ──
@@ -751,6 +1744,9 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     setCollapsedSections(prev => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   }, []);
 
+  // ── Sidebar search (client-side filter) ──
+  const [sidebarSearch, setSidebarSearch] = useState('');
+
   // ── Active graph sources ──
   // ── AI assistant ──
   const [aiPrompt, setAiPrompt] = useState('');
@@ -758,6 +1754,115 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
   // ── Save status ──
   const telemetry = useDashboardTelemetry();
+
+  // ── Resolved time range — recomputed only when the user changes the picker.
+  // Snapshots `now` at the moment of selection so bounds don't drift across
+  // midnight while the dashboard stays open. ──
+  const resolvedTimeRange = useMemo(() => resolveTimeRange(timeRange), [timeRange]);
+
+  // ── Cross-filter handlers ──
+  // Refs let the callbacks stay deps=[telemetry] without re-creating on
+  // every widget mutation. Without this, every dataset/widget edit would
+  // invalidate the handler identity and cascade re-renders through the
+  // canvas (defeating the React.memo isolation from Fase 2.B).
+  const widgetsForXFilterRef = useRef<DashboardWidget[]>(dash.widgets);
+  widgetsForXFilterRef.current = dash.widgets;
+  const datasetsForXFilterRef = useRef<DashboardDataset[]>(datasets);
+  datasetsForXFilterRef.current = datasets;
+
+  const handleCrossFilter = useCallback((
+    sourceWidget: DashboardWidget,
+    sourceDataset: DashboardDataset | undefined,
+    field: string,
+    value: any,
+  ) => {
+    if (!field || value == null || value === '') return;
+    setCrossFilters(prev => {
+      const existing = prev.find(f => f.sourceWidgetId === sourceWidget.id && f.field === field);
+      let next: CrossFilter[];
+      let action: 'apply' | 'replace' | 'clear';
+      if (existing && existing.value === value) {
+        next = prev.filter(f => !(f.sourceWidgetId === sourceWidget.id && f.field === field));
+        action = 'clear';
+      } else if (existing) {
+        next = prev.map(f =>
+          f.sourceWidgetId === sourceWidget.id && f.field === field
+            ? { ...f, value }
+            : f
+        );
+        action = 'replace';
+      } else {
+        next = [...prev, {
+          sourceWidgetId: sourceWidget.id,
+          sourceWidgetTitle: sourceWidget.title,
+          field,
+          value,
+        }];
+        action = 'apply';
+      }
+      telemetry.trackCrossFilter(sourceWidget, sourceDataset, field, action);
+      return next;
+    });
+  }, [telemetry]);
+
+  const removeCrossFilter = useCallback((sourceWidgetId: string, field: string) => {
+    setCrossFilters(prev => {
+      const removed = prev.find(f => f.sourceWidgetId === sourceWidgetId && f.field === field);
+      if (!removed) return prev;
+      const w = widgetsForXFilterRef.current.find(x => x.id === sourceWidgetId);
+      if (w) {
+        const d = datasetsForXFilterRef.current.find(ds => ds.id === w.datasetId);
+        telemetry.trackCrossFilter(w, d, field, 'clear');
+      }
+      return prev.filter(f => !(f.sourceWidgetId === sourceWidgetId && f.field === field));
+    });
+  }, [telemetry]);
+
+  const clearAllCrossFilters = useCallback(() => {
+    setCrossFilters(prev => {
+      for (const f of prev) {
+        const w = widgetsForXFilterRef.current.find(x => x.id === f.sourceWidgetId);
+        if (w) {
+          const d = datasetsForXFilterRef.current.find(ds => ds.id === w.datasetId);
+          telemetry.trackCrossFilter(w, d, f.field, 'clear');
+        }
+      }
+      return [];
+    });
+  }, [telemetry]);
+
+  // ── Drill-down handlers ──
+  // Drill DOWN one level: append (field, value) to this widget's path. The
+  // hierarchy length caps the depth; clicks at the deepest level are inert.
+  const drillDown = useCallback((widgetId: string, field: string, value: any) => {
+    if (!field || value == null || value === '') return;
+    setDrillStates(prev => {
+      const w = widgetsForXFilterRef.current.find(x => x.id === widgetId);
+      if (!w?.hierarchy?.length) return prev;
+      const current = prev[widgetId] || [];
+      if (current.length >= w.hierarchy.length) return prev; // already at the deepest rung
+      return { ...prev, [widgetId]: [...current, { field, value }] };
+    });
+  }, []);
+
+  // Climb back to a specific rung (0 = top, path.length = current). Trims
+  // the path to that length, dropping deeper steps.
+  const drillUpTo = useCallback((widgetId: string, level: number) => {
+    setDrillStates(prev => {
+      const current = prev[widgetId];
+      if (!current || current.length === 0) return prev;
+      const next = current.slice(0, Math.max(0, level));
+      if (next.length === current.length) return prev;
+      if (next.length === 0) {
+        const { [widgetId]: _drop, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, [widgetId]: next };
+    });
+  }, []);
+
+  const resetDrill = useCallback((widgetId: string) => drillUpTo(widgetId, 0), [drillUpTo]);
+
   const [saveStatus, setSaveStatus] = useState<'idle' | 'unsaved' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState<{ mode: SaveFailureMode; message: string } | null>(null);
   const lastSavedRef = useRef('');
@@ -1028,39 +2133,45 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
       id: `w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type,
       title: catalog?.label || type,
-      config: type === 'kpi' ? { value: '0', delta: '0%', deltaDir: 'up' } : { color: '#2d72d2' },
+      config: type === 'kpi' ? { value: '0', delta: '0%', deltaDir: 'up' } : { color: 'var(--ws-accent-primary)' },
       w: ['table', 'point_map', 'choropleth'].includes(type) ? 12
         : ['line', 'area', 'bar', 'heatmap'].includes(type) ? 6
         : ['kpi', 'text'].includes(type) ? 3
-        : 4, // pie, donut, scatter, funnel
+        : 4,
       h: ['point_map', 'choropleth'].includes(type) ? 5
         : ['table'].includes(type) ? 4
         : ['kpi'].includes(type) ? 2
         : DEFAULT_WIDGET_H,
     };
-    const updated = { ...dash, widgets: [...dash.widgets, newWidget], updatedAt: new Date().toISOString() };
-    updateDash(updated);
+    const next = { ...dashRef.current, widgets: [...dashRef.current.widgets, newWidget], updatedAt: new Date().toISOString() };
+    setDash(next);
+    onUpdateRef.current(next);
     setShowWidgetPicker(false);
     setSelectedWidgetId(newWidget.id);
-  }, [dash, updateDash]);
+  }, []);
 
   const removeWidget = useCallback((widgetId: string) => {
-    const updated = { ...dash, widgets: dash.widgets.filter(w => w.id !== widgetId), updatedAt: new Date().toISOString() };
-    updateDash(updated);
-    if (selectedWidgetId === widgetId) setSelectedWidgetId(null);
-  }, [dash, selectedWidgetId, updateDash]);
+    const next = { ...dashRef.current, widgets: dashRef.current.widgets.filter(w => w.id !== widgetId), updatedAt: new Date().toISOString() };
+    setDash(next);
+    onUpdateRef.current(next);
+    setSelectedWidgetId(curr => curr === widgetId ? null : curr);
+  }, []);
 
-  // Update a single widget's properties (used by WidgetConfigPanel)
+  // Update a single widget's properties. Merges the latest datasets /
+  // attachedSources via refs so the dashboard persists a coherent
+  // snapshot without the callback capturing those arrays.
   const updateWidget = useCallback((widgetId: string, updates: Partial<DashboardWidget>) => {
-    const updated = {
-      ...dash,
-      datasets,
-      attachedSources,
-      widgets: dash.widgets.map(w => w.id === widgetId ? { ...w, ...updates } : w),
+    const prev = dashRef.current;
+    const next = {
+      ...prev,
+      datasets: datasetsRef.current,
+      attachedSources: attachedSourcesRef.current,
+      widgets: prev.widgets.map(w => w.id === widgetId ? { ...w, ...updates } : w),
       updatedAt: new Date().toISOString(),
     };
-    updateDash(updated);
-  }, [dash, datasets, attachedSources, updateDash]);
+    setDash(next);
+    onUpdateRef.current(next);
+  }, []);
 
   // ── Data source attach/detach ──
   const handleAttachSource = useCallback((src: AttachedSource) => {
@@ -1120,7 +2231,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     // Clear widget bindings that pointed to removed datasets
     const nextWidgets = dash.widgets.map(w =>
       w.datasetId && removedDatasetIds.has(w.datasetId)
-        ? { ...w, datasetId: undefined, fieldX: undefined, fieldY: undefined, fieldColor: undefined, fieldSize: undefined, fieldTooltip: undefined, fieldLat: undefined, fieldLng: undefined }
+        ? { ...w, datasetId: undefined, fieldX: undefined, fieldY: undefined, fieldColor: undefined, fieldSize: undefined, fieldLat: undefined, fieldLng: undefined }
         : w
     );
 
@@ -1140,21 +2251,21 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
     if (prompt.includes('revenue') || prompt.includes('sales') || prompt.includes('financial')) {
       generated.push({ id: uid(), type: 'kpi', title: 'Total Revenue', config: { value: '$2.4M', delta: '+12.5%', deltaDir: 'up' }, w: 1, h: DEFAULT_WIDGET_H });
-      generated.push({ id: uid(), type: 'line', title: 'Revenue Trend', config: { color: '#2d72d2' }, w: 2, h: DEFAULT_WIDGET_H });
-      generated.push({ id: uid(), type: 'bar', title: 'Revenue by Segment', config: { color: '#238551' }, w: 1, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'line', title: 'Revenue Trend', config: { color: 'var(--ws-accent-primary)' }, w: 2, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'bar', title: 'Revenue by Segment', config: { color: 'var(--ws-accent-success)' }, w: 1, h: DEFAULT_WIDGET_H });
     } else if (prompt.includes('user') || prompt.includes('customer') || prompt.includes('churn')) {
       generated.push({ id: uid(), type: 'kpi', title: 'Active Users', config: { value: '84,293', delta: '+5.2%', deltaDir: 'up' }, w: 1, h: DEFAULT_WIDGET_H });
       generated.push({ id: uid(), type: 'kpi', title: 'Churn Rate', config: { value: '3.1%', delta: '-0.8%', deltaDir: 'down' }, w: 1, h: DEFAULT_WIDGET_H });
       generated.push({ id: uid(), type: 'funnel', title: 'User Journey', config: {}, w: 1, h: DEFAULT_WIDGET_H });
-      generated.push({ id: uid(), type: 'area', title: 'User Growth', config: { color: '#7c3aed' }, w: 2, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'area', title: 'User Growth', config: { color: 'var(--ws-accent-info)' }, w: 2, h: DEFAULT_WIDGET_H });
     } else if (prompt.includes('object') || prompt.includes('relationship') || prompt.includes('ontology')) {
-      generated.push({ id: uid(), type: 'donut', title: 'Object Distribution', config: { color: '#2d72d2' }, w: 1, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'donut', title: 'Object Distribution', config: { color: 'var(--ws-accent-primary)' }, w: 1, h: DEFAULT_WIDGET_H });
       generated.push({ id: uid(), type: 'heatmap', title: 'Relationship Density', config: {}, w: 1, h: DEFAULT_WIDGET_H });
       generated.push({ id: uid(), type: 'table', title: 'Object Types Overview', config: {}, w: 2, h: DEFAULT_WIDGET_H });
     } else {
       generated.push({ id: uid(), type: 'kpi', title: 'Primary Metric', config: { value: '1,234', delta: '+8%', deltaDir: 'up' }, w: 1, h: DEFAULT_WIDGET_H });
-      generated.push({ id: uid(), type: 'bar', title: 'Distribution', config: { color: '#2d72d2' }, w: 1, h: DEFAULT_WIDGET_H });
-      generated.push({ id: uid(), type: 'line', title: 'Trend Analysis', config: { color: '#238551' }, w: 2, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'bar', title: 'Distribution', config: { color: 'var(--ws-accent-primary)' }, w: 1, h: DEFAULT_WIDGET_H });
+      generated.push({ id: uid(), type: 'line', title: 'Trend Analysis', config: { color: 'var(--ws-accent-success)' }, w: 2, h: DEFAULT_WIDGET_H });
     }
 
     const updated = { ...dash, widgets: [...dash.widgets, ...generated], updatedAt: new Date().toISOString() };
@@ -1175,7 +2286,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     <div className={styles.builderContainer}>
       {/* ── Top bar: title + actions ── */}
       <div className={styles.builderToolbar}>
-        <button className={styles.builderBack} onClick={onBack} title="Back to dashboards">
+        <button className={styles.builderBack} onClick={onBack} aria-label="Back to dashboards" title="Back to dashboards">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M10 3L5 8l5 5" /></svg>
         </button>
         <input
@@ -1188,6 +2299,12 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
         />
         <div className={styles.builderToolbarSpacer} />
 
+        {/* Global time range — affects every widget whose dataset has a temporal column */}
+        <TimeRangePicker value={timeRange} onChange={setTimeRange} />
+
+        {/* Share link — copies current URL incl. d, t, cf, w params */}
+        <ShareLinkButton />
+
         {/* Save status + button */}
         {saveError && (
           <div
@@ -1197,11 +2314,11 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
               padding: '5px 10px', borderRadius: 4,
               background: 'rgba(205, 66, 70, 0.08)',
               border: '1px solid rgba(205, 66, 70, 0.22)',
-              color: '#a82f32', fontSize: 11.5, fontWeight: 500,
+              color: 'var(--ws-accent-error-hover)', fontSize: 11.5, fontWeight: 500,
               maxWidth: 360,
             }}
           >
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#cd4246" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--ws-accent-error)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
               <path d="M8 1.5L15 14H1L8 1.5z" />
               <path d="M8 6.5v3M8 11.5v.01" />
             </svg>
@@ -1215,6 +2332,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                 cursor: 'pointer', padding: 2, display: 'flex', alignItems: 'center',
                 fontFamily: 'inherit',
               }}
+              aria-label="Dismiss save error"
               title="Dismiss"
             >
               <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
@@ -1229,9 +2347,9 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
           style={{
             display: 'inline-flex', alignItems: 'center', gap: 6,
             padding: '6px 14px', borderRadius: 4,
-            border: saveStatus === 'error' ? '1px solid #cd4246' : '1px solid var(--ws-border)',
-            background: saveStatus === 'unsaved' ? '#2d72d2' : saveStatus === 'error' ? '#cd4246' : 'var(--ws-bg-elevated)',
-            color: (saveStatus === 'unsaved' || saveStatus === 'error') ? '#fff' : 'var(--ws-text-secondary)',
+            border: saveStatus === 'error' ? '1px solid var(--ws-accent-error)' : '1px solid var(--ws-border)',
+            background: saveStatus === 'unsaved' ? 'var(--ws-accent-primary)' : saveStatus === 'error' ? 'var(--ws-accent-error)' : 'var(--ws-bg-elevated)',
+            color: (saveStatus === 'unsaved' || saveStatus === 'error') ? 'var(--ws-text-on-accent)' : 'var(--ws-text-secondary)',
             fontSize: 12.5, fontWeight: 600,
             cursor: (saveStatus === 'unsaved' || saveStatus === 'error') ? 'pointer' : 'default',
             fontFamily: 'inherit', transition: 'all .15s', opacity: saveStatus === 'idle' ? 0.6 : 1,
@@ -1240,7 +2358,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
           {saveStatus === 'saving' ? (
             <><svg width="12" height="12" viewBox="0 0 12 12" style={{ animation: 'gpSpin 0.7s linear infinite' }}><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="7 21" strokeLinecap="round" /></svg> Saving…</>
           ) : saveStatus === 'saved' ? (
-            <><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#238551" strokeWidth="1.8"><path d="M2.5 6l2.5 2.5L9.5 4" /></svg> Saved</>
+            <><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="var(--ws-accent-success)" strokeWidth="1.8"><path d="M2.5 6l2.5 2.5L9.5 4" /></svg> Saved</>
           ) : saveStatus === 'error' ? (
             <><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M2 8a6 6 0 0111.3-2.8M14 8a6 6 0 01-11.3 2.8" /><path d="M14 2v4h-4M2 14v-4h4" /></svg> Retry</>
           ) : saveStatus === 'unsaved' ? (
@@ -1271,7 +2389,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="5" height="4" rx="1" /><rect x="9" y="2" width="5" height="6" rx="1" /><rect x="2" y="8" width="5" height="6" rx="1" /><rect x="9" y="10" width="5" height="4" rx="1" /></svg>
           Untitled page
         </button>
-        <button className={styles.builderTabBtnAdd} title="Add page">
+        <button className={styles.builderTabBtnAdd} aria-label="Add page" title="Add page">
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 1v10M1 6h10" /></svg>
         </button>
       </div>
@@ -1285,24 +2403,82 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
         {builderTab === 'data' && (
           <>
             {/* Left: Datasets sidebar */}
-            <div className={styles.dataSidebar}>
+            <nav className={styles.dataSidebar} aria-label="Dashboard data sources">
               <div className={styles.dataSidebarHeader}>
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6h12" /></svg>
-                <span className={styles.dataSidebarTitle}>Datasets</span>
-                <button className={styles.dataSidebarClose} title="Close">
+                <span className={styles.dataSidebarTitle}>Data sources</span>
+                {attachedSources.length > 0 && (
+                  <span className={styles.dataSidebarCount} aria-label={`${attachedSources.length} attached`}>
+                    {attachedSources.length}
+                  </span>
+                )}
+                <button className={styles.dataSidebarClose} aria-label="Close data sidebar" title="Close">
                   <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 2l8 8M10 2l-8 8" /></svg>
                 </button>
               </div>
 
+              {attachedSources.length > 1 && (
+                <div className={styles.dataSidebarSearchRow}>
+                  <svg className={styles.dataSidebarSearchIcon} width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
+                  <input
+                    className={styles.dataSidebarSearchInput}
+                    type="text"
+                    placeholder="Search sources…"
+                    value={sidebarSearch}
+                    onChange={e => setSidebarSearch(e.target.value)}
+                    aria-label="Filter attached sources"
+                  />
+                  {sidebarSearch && (
+                    <button
+                      className={styles.dataSidebarSearchClear}
+                      onClick={() => setSidebarSearch('')}
+                      aria-label="Clear search"
+                      title="Clear"
+                    >
+                      <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M3 3l6 6M9 3l-6 6" /></svg>
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Attached sources list — grouped by type */}
               <div className={styles.dataSidebarList}>
                 {(() => {
+                  const q = sidebarSearch.trim().toLowerCase();
+                  const matches = (src: AttachedSource) =>
+                    !q || src.displayName.toLowerCase().includes(q) || src.name.toLowerCase().includes(q);
+
                   const groups: { key: string; label: string; sources: AttachedSource[] }[] = [
-                    { key: 'dataset', label: 'DATASETS', sources: attachedSources.filter(s => s.type === 'dataset') },
-                    { key: 'object_type', label: 'OBJECT TYPES', sources: attachedSources.filter(s => s.type === 'object_type') },
+                    { key: 'dataset',     label: 'DATASETS',     sources: attachedSources.filter(s => s.type === 'dataset' && matches(s)) },
+                    { key: 'object_type', label: 'OBJECT TYPES', sources: attachedSources.filter(s => s.type === 'object_type' && matches(s)) },
                   ];
                   const activeGroups = groups.filter(g => g.sources.length > 0);
-                  if (activeGroups.length === 0) return null;
+
+                  if (attachedSources.length === 0) {
+                    return (
+                      <EmptyState
+                        compact
+                        icon={renderIconByName('select', 32, 'currentColor')}
+                        title="No sources yet"
+                        description="Attach a dataset or object type to start building widgets."
+                        action={{
+                          label: '+ Add data source',
+                          onClick: () => setShowDataBrowser(true),
+                          tone: 'primary',
+                        }}
+                      />
+                    );
+                  }
+
+                  if (activeGroups.length === 0) {
+                    return (
+                      <EmptyState
+                        compact
+                        title="No matches"
+                        description={`Nothing matches "${sidebarSearch}".`}
+                      />
+                    );
+                  }
+
                   return activeGroups.map(group => (
                     <SidebarGroup
                       key={group.key}
@@ -1327,7 +2503,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                   + Create from SQL
                 </button>
                 <button className={styles.dataSidebarActionBtn} onClick={() => setShowDataBrowser(true)}>
-                  <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M9 2l6.5 3.75v6.5L9 16l-6.5-3.75v-6.5L9 2z" transform="scale(0.78)" /></svg>
+                  {renderIconByName('page-layout', 13, 'currentColor')}
                   + Add data source
                 </button>
                 <button className={styles.dataSidebarActionBtn}>
@@ -1335,7 +2511,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                   Upload file
                 </button>
               </div>
-            </div>
+            </nav>
 
             {/* Right: unified SQL editor for every source.
                 Datasets and object_types both resolve to a DashboardDataset
@@ -1395,17 +2571,6 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
             ══════════════════════════════════════════════ */}
         {builderTab === 'page' && (
           <>
-            {/* Left: Global filters sidebar */}
-            <div className={styles.filterSidebar}>
-              <div className={styles.filterSidebarHeader}>
-                <span className={styles.filterSidebarTitle}>Global filters</span>
-                <button className={styles.filterSidebarAddBtn} title="Add filter">
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 1v10M1 6h10" /></svg>
-                </button>
-              </div>
-              <div className={styles.filterSidebarEmpty}>No global filters.</div>
-            </div>
-
             {/* Center: Canvas */}
             <CanvasWithGrid
               widgets={dash.widgets}
@@ -1413,6 +2578,15 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
               cols={cols}
               selectedWidgetId={selectedWidgetId}
               userId={userId}
+              crossFilters={crossFilters}
+              onCrossFilter={handleCrossFilter}
+              onRemoveCrossFilter={removeCrossFilter}
+              onClearAllCrossFilters={clearAllCrossFilters}
+              resolvedTimeRange={resolvedTimeRange}
+              drillStates={drillStates}
+              onDrillDown={drillDown}
+              onDrillUpTo={drillUpTo}
+              onResetDrill={resetDrill}
               onSelectWidget={setSelectedWidgetId}
               onRemoveWidget={removeWidget}
               onLayoutChange={(nextWidgets: DashboardWidget[]) => updateDash({ ...dash, datasets, attachedSources, widgets: nextWidgets, updatedAt: new Date().toISOString() })}
@@ -1421,19 +2595,13 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
             />
 
             {/* Right: Config panel */}
-            {selectedWidget ? (
-              <WidgetConfigPanel
-                widget={selectedWidget}
-                datasets={datasets}
-                layoutCols={cols}
-                onUpdateWidget={(updates) => updateWidget(selectedWidget.id, updates)}
-                onClose={() => setSelectedWidgetId(null)}
-              />
-            ) : (
-              <div className={styles.configPanelHint}>
-                <span style={{ fontSize: 12, color: 'var(--ws-text-quaternary)' }}>Select a widget to configure</span>
-              </div>
-            )}
+            <WidgetConfigSidebar
+              selectedWidget={selectedWidget}
+              datasets={datasets}
+              layoutCols={cols}
+              onUpdateWidget={(updates) => selectedWidget && updateWidget(selectedWidget.id, updates)}
+              onClose={() => setSelectedWidgetId(null)}
+            />
           </>
         )}
       </div>
@@ -1441,7 +2609,14 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
       {/* ── Data browser modal ── */}
       {showDataBrowser && (
         <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowDataBrowser(false); }}>
-          <div className={styles.modal} style={{ width: 780, maxHeight: '80vh', display: 'flex', flexDirection: 'column' }}>
+          <div
+            ref={dataBrowserRef}
+            className={styles.modal}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add data source"
+            style={{ width: 780, maxHeight: '80vh', display: 'flex', flexDirection: 'column' }}
+          >
             <DataSourcePanel
               userId={userId}
               attachedSources={attachedSources}
@@ -1458,13 +2633,27 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
       {/* Widget picker modal */}
       {showWidgetPicker && (
         <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowWidgetPicker(false); }}>
-          <div className={styles.modal} style={{ width: 520 }}>
-            <div className={styles.modalHeader}><h3 className={styles.modalTitle}>Add widget</h3></div>
+          <div
+            ref={widgetPickerRef}
+            className={styles.modal}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="widget-picker-title"
+            style={{ width: 520 }}
+          >
+            <div className={styles.modalHeader}>
+              <h3 id="widget-picker-title" className={styles.modalTitle}>Add widget</h3>
+            </div>
             <div className={styles.modalBody}>
               <div className={styles.widgetPicker}>
                 {WIDGET_CATALOG.map(w => (
-                  <button key={w.type} className={styles.widgetPickerItem} onClick={() => addWidget(w.type)}>
-                    <WidgetIcon type={w.type} size={24} color="#2d72d2" />
+                  <button
+                    key={w.type}
+                    className={styles.widgetPickerItem}
+                    onClick={() => addWidget(w.type)}
+                    aria-label={`Add ${w.label} widget — ${w.desc}`}
+                  >
+                    <WidgetIcon type={w.type} size={24} color="var(--ws-accent-primary)" />
                     <span className={styles.widgetPickerItemLabel}>{w.label}</span>
                   </button>
                 ))}

@@ -60,6 +60,19 @@ interface ProjectRecord {
   created_at: string;
 }
 
+interface ActionTypeRecord {
+  id: string;
+  name: string;
+  kind: string;
+  operation: string;
+  contract: string | null;
+  status: string | null;
+  icon: string | null;
+  color: string | null;
+  target_object_type?: { id: string; name: string; color: string | null; icon: string | null } | null;
+  target_link_type?: { id: string; name: string } | null;
+}
+
 interface ProjectFileRecord {
   id: string;
   project_id: string;
@@ -77,12 +90,14 @@ interface ProjectFileRecord {
 
 const CATEGORIES: LineageCategory[] = [
   { id: 'object_types', label: 'Object Types',    icon: 'cube',            iconColor: '#E07B39', description: 'Trace lineage for semantic model entities' },
-  { id: 'data_sources', label: 'Data Sources',     icon: 'data-connection', iconColor: '#8b5cf6', description: 'Credentials and connected services' },
+  { id: 'action_types', label: 'Action Types',    icon: 'take-action',     iconColor: '#5c7080', description: 'Declarative operations over the model' },
+  { id: 'data_sources', label: 'Data Sources',     icon: 'data-cloud',      iconColor: '#2d72d2', description: 'Credentials and connected services' },
   { id: 'datasets',     label: 'Datasets',         icon: 'th',              iconColor: '#2D8659', description: 'Ingested tables, files, and syncs' },
   { id: 'projects',     label: 'Projects & Files', icon: 'folder-open',     iconColor: '#E8A838', description: 'Saved graphs, reports, and assets' },
 ];
 
 const DS_COLOR = '#2D8659';
+const AT_COLOR = '#5c7080';
 
 /** File types that have a meaningful data lineage and can be pushed to canvas */
 const PUSHABLE_FILE_TYPES = new Set([
@@ -92,7 +107,7 @@ const PUSHABLE_FILE_TYPES = new Set([
   // become first-class sync artifacts that sit between credential and dataset.
   'source', 'sync',
 ]);
-const SRC_COLOR = '#8b5cf6';
+const SRC_COLOR = '#2d72d2';
 
 const SOURCE_LABELS: Record<string, string> = {
   postgres: 'PostgreSQL', mysql: 'MySQL', oracle: 'Oracle DB',
@@ -159,7 +174,7 @@ function SourceIcon({ serviceType, size = 16 }: { serviceType: string; size?: nu
   if (src) {
     return <img src={src} alt="" width={size} height={size} style={{ objectFit: 'contain', borderRadius: 2 }} />;
   }
-  return <>{renderIconByName('data-connection', size, SRC_COLOR)}</>;
+  return <>{renderIconByName('data-cloud', size, SRC_COLOR)}</>;
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -172,7 +187,7 @@ export interface LineageItemSelection {
   // Home) that carry these extra artefact types, so the union is wider
   // than what this sidebar's own pickers emit.
   type: 'object_type' | 'dataset' | 'data_source' | 'file'
-      | 'training_run' | 'trained_model' | 'graph';
+      | 'training_run' | 'trained_model' | 'graph' | 'action_type';
   id: string;
   name: string;
   icon: string;
@@ -208,6 +223,11 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
   const [credentials, setCredentials] = useState<CredentialRecord[]>([]);
   const [loadingCreds, setLoadingCreds] = useState(false);
   const [srcSearch, setSrcSearch] = useState('');
+
+  // ── Action type state ──
+  const [actionTypes, setActionTypes] = useState<ActionTypeRecord[]>([]);
+  const [loadingAT, setLoadingAT] = useState(false);
+  const [atSearch, setAtSearch] = useState('');
 
   // ── Projects & files state ──
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
@@ -275,6 +295,23 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
       console.error('[LineageSidebar] fetch credentials:', err);
     } finally {
       setLoadingCreds(false);
+    }
+  }, [userId]);
+
+  // ── Fetch action types ──
+  const fetchActionTypes = useCallback(async () => {
+    if (!userId) return;
+    setLoadingAT(true);
+    try {
+      const res = await fetch('/api/actiontypes');
+      if (res.ok) {
+        const json = await res.json();
+        setActionTypes(json.actionTypes || []);
+      }
+    } catch (err) {
+      console.error('[LineageSidebar] fetch action types:', err);
+    } finally {
+      setLoadingAT(false);
     }
   }, [userId]);
 
@@ -357,12 +394,13 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     if (activeCategory === 'datasets' && datasets.length === 0) fetchDatasets();
     if (activeCategory === 'object_types' && objectTypes.length === 0) fetchObjectTypes();
     if (activeCategory === 'data_sources' && credentials.length === 0) fetchCredentials();
+    if (activeCategory === 'action_types' && actionTypes.length === 0) fetchActionTypes();
     if (activeCategory === 'projects' && projects.length === 0) fetchProjects();
-  }, [activeCategory, datasets.length, fetchDatasets, objectTypes.length, fetchObjectTypes, credentials.length, fetchCredentials, projects.length, fetchProjects]);
+  }, [activeCategory, datasets.length, fetchDatasets, objectTypes.length, fetchObjectTypes, credentials.length, fetchCredentials, actionTypes.length, fetchActionTypes, projects.length, fetchProjects]);
 
   // Reset when closed
   useEffect(() => {
-    if (!open) { setActiveCategory(null); setDsSearch(''); setOtSearch(''); setSrcSearch(''); setProjSearch(''); }
+    if (!open) { setActiveCategory(null); setDsSearch(''); setOtSearch(''); setSrcSearch(''); setAtSearch(''); setProjSearch(''); }
   }, [open]);
 
   const filteredDatasets = useMemo(() => {
@@ -386,6 +424,17 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     return projects.filter(p => p.name.toLowerCase().includes(q));
   }, [projects, projSearch]);
 
+  const filteredActionTypes = useMemo(() => {
+    if (!atSearch) return actionTypes;
+    const q = atSearch.toLowerCase();
+    return actionTypes.filter(at =>
+      at.name.toLowerCase().includes(q) ||
+      at.kind.toLowerCase().includes(q) ||
+      at.operation.toLowerCase().includes(q) ||
+      (at.target_object_type?.name?.toLowerCase().includes(q) ?? false),
+    );
+  }, [actionTypes, atSearch]);
+
   const filteredCredentials = useMemo(() => {
     if (!srcSearch) return credentials;
     const q = srcSearch.toLowerCase();
@@ -397,7 +446,7 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
   if (!open) return null;
 
   // ── Back to categories ──
-  const handleBack = () => { setActiveCategory(null); setDsSearch(''); setOtSearch(''); setSrcSearch(''); setProjSearch(''); setProjNav(null); setProjFiles([]); };
+  const handleBack = () => { setActiveCategory(null); setDsSearch(''); setOtSearch(''); setSrcSearch(''); setAtSearch(''); setProjSearch(''); setProjNav(null); setProjFiles([]); };
 
   // ── Category click ──
   const handleCategoryClick = (id: string) => { setActiveCategory(id); };
@@ -587,6 +636,84 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     );
   }
 
+  // ═══ ACTION TYPES LIST VIEW ═══
+  if (activeCategory === 'action_types') {
+    return (
+      <div className={styles.lineageSidebar}>
+        <div className={styles.lineageSidebarHeader}>
+          <div className={styles.lineageSidebarTitle}>
+            <button className={styles.lineageSidebarBack} onClick={handleBack}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+            </button>
+            {renderIconByName('take-action', 16, AT_COLOR)}
+            <span>Action Types</span>
+          </div>
+          <button className={styles.lineageSidebarClose} onClick={onClose}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
+
+        <div className={styles.lineageSidebarSearch}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.5"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
+          <input
+            className={styles.lineageSidebarSearchInput}
+            placeholder="Search action types..."
+            value={atSearch}
+            onChange={e => setAtSearch(e.target.value)}
+            autoFocus
+          />
+        </div>
+
+        <div className={styles.lineageSidebarBody}>
+          {loadingAT ? (
+            <div className={styles.lineageSidebarEmpty}>
+              <div className={styles.spinner} style={{ width: 18, height: 18, borderWidth: 2 }} />
+              <span>Loading action types...</span>
+            </div>
+          ) : filteredActionTypes.length === 0 ? (
+            <div className={styles.lineageSidebarEmpty}>
+              {renderIconByName('take-action', 28, 'var(--ws-text-quaternary, #c9d1d9)')}
+              <span>{atSearch ? 'No action types match your search' : 'No action types defined'}</span>
+            </div>
+          ) : (
+            filteredActionTypes.map(at => {
+              const targetLabel = at.target_object_type?.name || at.target_link_type?.name || at.kind;
+              return (
+                <button key={at.id} className={styles.lineageItemRow} onClick={() => onSelectItem?.({
+                  type: 'action_type',
+                  id: at.id,
+                  name: at.name,
+                  icon: at.icon || 'take-action',
+                  color: at.color || AT_COLOR,
+                  meta: {
+                    kind: at.kind,
+                    operation: at.operation,
+                    contract: at.contract,
+                    status: at.status,
+                    target_object_type_id: at.target_object_type?.id ?? null,
+                    target_link_type_id: at.target_link_type?.id ?? null,
+                  },
+                })}>
+                  <div className={styles.lineageItemIcon} style={{ background: `${at.color || AT_COLOR}14` }}>
+                    {renderIconByName(at.icon || 'take-action', 16, at.color || AT_COLOR)}
+                  </div>
+                  <div className={styles.lineageItemInfo}>
+                    <div className={styles.lineageItemName}>{at.name}</div>
+                    <div className={styles.lineageItemMeta}>
+                      {at.operation} · {targetLabel}
+                      {at.contract && ` · ${at.contract}`}
+                    </div>
+                  </div>
+                  <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
+  }
+
   // ═══ DATA SOURCES LIST VIEW ═══
   if (activeCategory === 'data_sources') {
     return (
@@ -596,7 +723,7 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
             <button className={styles.lineageSidebarBack} onClick={handleBack}>
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
             </button>
-            {renderIconByName('data-connection', 16, SRC_COLOR)}
+            {renderIconByName('data-cloud', 16, SRC_COLOR)}
             <span>Data Sources</span>
           </div>
           <button className={styles.lineageSidebarClose} onClick={onClose}>
@@ -623,12 +750,12 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
             </div>
           ) : filteredCredentials.length === 0 ? (
             <div className={styles.lineageSidebarEmpty}>
-              {renderIconByName('data-connection', 28, 'var(--ws-text-quaternary, #c9d1d9)')}
+              {renderIconByName('data-cloud', 28, 'var(--ws-text-quaternary, #c9d1d9)')}
               <span>{srcSearch ? 'No data sources match your search' : 'No data sources connected'}</span>
             </div>
           ) : (
             filteredCredentials.map(cred => (
-              <button key={cred.id} className={styles.lineageItemRow} onClick={() => onSelectItem?.({ type: 'data_source', id: cred.id, name: getSourceLabel(cred.service_type), icon: 'data-connection', color: SRC_COLOR, meta: { service_type: cred.service_type, dataset_count: datasets.filter(d => d.credential_id === cred.id).length } })}>
+              <button key={cred.id} className={styles.lineageItemRow} onClick={() => onSelectItem?.({ type: 'data_source', id: cred.id, name: getSourceLabel(cred.service_type), icon: 'data-cloud', color: SRC_COLOR, meta: { service_type: cred.service_type, dataset_count: datasets.filter(d => d.credential_id === cred.id).length } })}>
                 <div className={styles.lineageItemIcon} style={{ background: `${SRC_COLOR}14` }}>
                   <SourceIcon serviceType={cred.service_type} size={18} />
                 </div>

@@ -174,6 +174,33 @@ async function handleGET(request: NextRequest) {
     return NextResponse.json({ source: data || null });
   }
 
+  // ── Scope: file_by_source — find the project_files mirror row for any
+  //                              entity whose canonical id lives in another
+  //                              table (action_types, object_types, etc.) ──
+  // Caller passes sourceId + type; we return the single mirror file (if any),
+  // so the caller can feed its id into `file_path` to render Location rows.
+  if (scope === 'file_by_source') {
+    const sourceId = sp.get('sourceId');
+    const type = sp.get('type');
+    if (!sourceId) {
+      return NextResponse.json({ error: 'sourceId required' }, { status: 400 });
+    }
+    let q = supabaseRLS
+      .from('project_files')
+      .select('*')
+      .eq('source_id', sourceId)
+      .eq('trash_status', 'active')
+      .order('created_at', { ascending: true })
+      .limit(1);
+    if (type) q = q.eq('type', type);
+    const { data, error } = await q.maybeSingle();
+    if (error) {
+      console.error('[Projects API] file_by_source error:', error);
+      return NextResponse.json({ file: null });
+    }
+    return NextResponse.json({ file: data || null });
+  }
+
   // ── Scope: trashed_source_credentials — list credential ids whose
   //                                           source file is in trash ──
   // Used by IntegracionesClient/SourcesList to show a "trashed" badge

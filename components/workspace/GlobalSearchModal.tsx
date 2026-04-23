@@ -330,7 +330,7 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
               <div style={{ padding: '40px 18px', textAlign: 'center' }}>
                 <Search size={22} style={{ color: t.textQuaternary, marginBottom: 8 }} />
                 <div style={{ fontSize: 13, fontWeight: 500, color: t.textSecondary }}>Start typing to search</div>
-                <div style={{ fontSize: 11.5, color: t.textTertiary, marginTop: 4, lineHeight: 1.5 }}>Look up files, objects, datasets and apps across your workspace.</div>
+                <div style={{ fontSize: 11.5, color: t.textTertiary, marginTop: 4, lineHeight: 1.5 }}>Look up anything across your workspace.</div>
               </div>
             ) : (
               <div>

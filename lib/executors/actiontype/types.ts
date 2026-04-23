@@ -7,9 +7,12 @@
 // or debug an execution ends up in ActionTypeExecutionReport.
 // ═══════════════════════════════════════════════════════════════════
 
-// ── Fase 8.1 — Contract enum ───────────────────────────────────────
+// ── Fase 8.1 / 8.7 — Contract enum ─────────────────────────────────
 //
-// Declarative wrapper contract mirrors the 2×2 matrix from Fase 8:
+// Declarative wrapper contract. Originalmente (8.1) una matriz 2×2 sobre
+// el eje ontológico; Fase 8.7 introduce `governed` como contrato
+// ortogonal — gobernabilidad pura sin enriquecimiento bidireccional.
+//
 //   · reciprocal = Q1 — OT↔service bi-sync (OT provee input + response
 //                 enriquece OT).
 //   · inbound    = Q3 — service → OT. El service emite, el OT recibe.
@@ -18,11 +21,17 @@
 //                 Sin output mapping ni PK check.
 //   · stepped    = Q4 — workflow-scoped. Mapping lee de step outputs
 //                 del canvas; OT es nominal (audit) o ausente.
+//   · governed   = Fase 8.7 — sobre gobernable sobre la invocación
+//                 del node. Ni input ni output mapping. Params vienen
+//                 del node instance del canvas. Ortogonal a la matrix
+//                 2×2: el valor está en versioning + audit + RLS +
+//                 submission gating + chains, no en sync ontológico.
 //
 // DB source of truth: `action_types.contract` + `action_type_versions.contract`.
-export type Contract = 'reciprocal' | 'inbound' | 'outbound' | 'stepped';
+export type Contract = 'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed';
 
-export const CONTRACTS: readonly Contract[] = ['reciprocal', 'inbound', 'outbound', 'stepped'] as const;
+export const CONTRACTS: readonly Contract[] =
+  ['reciprocal', 'inbound', 'outbound', 'stepped', 'governed'] as const;
 
 // ── DB record shape (subset of the action_types row we care about) ──
 

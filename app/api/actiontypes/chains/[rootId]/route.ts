@@ -13,6 +13,7 @@
 //   root:       ExecutionSummary,
 //   nodes:      ExecutionSummary[],   // incluye root, ordered by depth/created_at
 //   edges:      { from: string; to: string; }[],   // DAG edges via upstream_execution_id
+//   actionTypes: Record<id, ActionTypeMeta>,        // metadata para render real-canvas
 //   totalNodes: N,
 //   maxDepth:   N,
 //   summary: {
@@ -105,10 +106,41 @@ export async function GET(
       if (d > maxDepth) maxDepth = d;
     }
 
+    // ── 5. Action-type metadata map ────────────────────────────────
+    // Single batched fetch for icon/color/name/kind/contract of every
+    // distinct action_type referenced in the chain. Allows the canvas
+    // to render each execution with the *real* action-type identity
+    // instead of a generic circle.
+    const distinctActionTypeIds = Array.from(
+      new Set((nodes as any[]).map(n => n.action_type_id).filter(Boolean)),
+    );
+    const actionTypes: Record<string, {
+      id: string; name: string; icon: string | null; color: string | null;
+      kind: string; contract: string | null; operation: string;
+    }> = {};
+    if (distinctActionTypeIds.length > 0) {
+      const { data: atRows } = await supabaseRLS
+        .from('action_types')
+        .select('id, name, icon, color, kind, contract, operation')
+        .in('id', distinctActionTypeIds);
+      for (const r of atRows ?? []) {
+        actionTypes[(r as any).id] = {
+          id:       (r as any).id,
+          name:     (r as any).name,
+          icon:     (r as any).icon,
+          color:    (r as any).color,
+          kind:     (r as any).kind,
+          contract: (r as any).contract,
+          operation:(r as any).operation,
+        };
+      }
+    }
+
     return NextResponse.json({
       root:  shapeSummary(root),
       nodes: nodes.map(shapeSummary),
       edges,
+      actionTypes,
       totalNodes: nodes.length,
       maxDepth,
       summary: {

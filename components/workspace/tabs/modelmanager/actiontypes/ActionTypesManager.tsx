@@ -43,10 +43,10 @@ export function configToBody(config: ActionTypeConfig): Record<string, any> | { 
   let targetLinkTypeId:   string | null = null;
   let variantConfig: Record<string, any> = {};
   let extra: Record<string, any> = {};
-  // Fase 8.5 — contract auto-derivado para kind=connector desde la
+  // Fase 8.5 / 8.7 — contract auto-derivado para kind=connector desde la
   // selección del ConnectorPicker. Se mantiene optional para kinds
   // que no lo necesitan (object/link heredan el default DB).
-  let contract: 'reciprocal' | 'inbound' | 'outbound' | 'stepped' | undefined;
+  let contract: 'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed' | undefined;
 
   if (step1.kind === 'object') {
     switch (step1.objectOperation) {
@@ -73,28 +73,35 @@ export function configToBody(config: ActionTypeConfig): Record<string, any> | { 
   } else if (step1.kind === 'connector') {
     const sel = step1.connectorSelection;
     const conn = mapping.connector;
-    if (!sel)                  return { error: 'Missing connector selection' };
-    if (!conn.objectType)      return { error: 'Missing backing object type' };
-    if (!conn.service)         return { error: 'Missing connector service' };
+    if (!sel)          return { error: 'Missing connector selection' };
+    if (!conn.service) return { error: 'Missing connector service' };
 
-    targetObjectTypeId = conn.objectType.id;
+    // Fase 8.5/8.7 — contract prioritiza override del mapping editor;
+    // si no hay override, usa el derivado inicial del ConnectorPicker.
+    contract = conn.contract ?? sel.action.contract;
+    const isGoverned = contract === 'governed';
+
+    // Fase 8.7 — governed connectors no requieren OT ni mapping rows.
+    // El wrapper es un sobre policy puro; los params vienen del node
+    // instance en el canvas.
+    if (!isGoverned && !conn.objectType) {
+      return { error: 'Missing backing object type' };
+    }
+
+    targetObjectTypeId = isGoverned ? null : (conn.objectType?.id ?? null);
     variantConfig = {
       service:         conn.service,
       resource:        conn.resource,
       operation:       conn.operation,
       sourceNodeName:  sel.sourceNodeName,
-      mapping:         { rows: conn.rows },
+      mapping:         { rows: isGoverned ? [] : conn.rows },
       templateVersion: CONNECTOR_TEMPLATE_VERSION,
     };
-    // Fase 8.5 — contract prioritiza override del mapping editor (si el
-    // user abrió el drawer y cambió), sino usa el derivado inicial de
-    // la selección en el ConnectorPicker.
-    contract = conn.contract ?? sel.action.contract;
     extra = {
       metadata: {
         connector: {
-          appName:          sel.app.name,
-          appDisplayName:   sel.app.displayName,
+          appName:           sel.app.name,
+          appDisplayName:    sel.app.displayName,
           actionDisplayName: sel.action.displayName,
         },
       },

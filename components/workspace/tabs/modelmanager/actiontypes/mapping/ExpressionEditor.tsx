@@ -70,10 +70,12 @@ export interface ExpressionEditorProps {
   placeholder?: string;
   readOnly?:   boolean;
   onValidationChange?: (status: ValidationStatus) => void;
-  /** Fase 8.5.d — mapping source axis. Controls autocomplete defaults:
-   *  ontological (default) exposes `$upstream`; stepped exposes `$step`
-   *  instead. Used by ConnectorMapping when contract='stepped'. */
-  mappingSource?: 'ontological' | 'stepped';
+  /** Fase 8.5.d/8.7 — mapping source axis. Controls autocomplete defaults:
+   *  ontological (default) exposes `$upstream`; stepped exposes `$step`;
+   *  node (governed) falls back to ontological namespaces — the editor
+   *  is not reached from governed contracts at runtime (the mapping
+   *  section is hidden entirely), so the fallback is defensive only. */
+  mappingSource?: 'ontological' | 'stepped' | 'node';
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -314,13 +316,15 @@ export default function ExpressionEditor({
 
 function defaultNamespacesForScope(
   scope:         ExpressionScope,
-  mappingSource: 'ontological' | 'stepped' = 'ontological',
+  mappingSource: 'ontological' | 'stepped' | 'node' = 'ontological',
 ): string[] {
   if (scope === 'output')    return ['item', 'index', 'response', 'user', 'workspace', 'now'];
   if (scope === 'condition') return ['user', 'workspace', 'params', 'upstream', 'now'];
   // Fase 8.5.d — input scope rota por mappingSource:
   //   stepped      → expone `$step.<nodeId>.output.<field>`
   //   ontological  → expone `$upstream.<field>` (legacy)
+  //   node         → defensive fallback a ontological (no se llega runtime
+  //                  porque governed oculta el editor entero)
   if (mappingSource === 'stepped') {
     return ['step', 'params', 'user', 'workspace', 'now'];
   }

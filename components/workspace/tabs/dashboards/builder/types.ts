@@ -52,6 +52,58 @@ export interface DashboardDataset {
 
   // ── Cached preview rows (stored in dashboard metadata for instant load) ──
   cachedPreviewRows?: Record<string, any>[];
+
+  // ── Calculated fields (3.F) ──
+  // Per-row derived columns evaluated client-side after the API returns
+  // rows. Expressions support arithmetic (+ - * / %), parens, numeric
+  // literals, and field references. They appear as additional columns in
+  // resultSchema with role='measure' and calculated=true so panel selectors
+  // treat them like any other measure. NULL on bad eval (missing field,
+  // div-by-zero) — never throws.
+  calculatedFields?: CalculatedField[];
+
+  // ── Ontology metadata (5.A) ──
+  // Populated only when sourceType === 'object_type'. Snapshot of the
+  // semantic schema from object_types + object_type_properties, taken at
+  // attach/refresh time. Lets widgets render with display names, role-aware
+  // hints, identity badges, and the type's icon/color/plural_name without
+  // re-fetching at render time. Untouched for raw datasets.
+  ontology?: OntologyMeta;
+}
+
+export interface CalculatedField {
+  name: string;        // identifier, must be unique within the dataset
+  expression: string;  // e.g. "(revenue - cost) / revenue * 100"
+  displayName?: string;
+}
+
+// ============================================================================
+// ONTOLOGY METADATA (5.A) — denormalized snapshot of object_type semantics
+// ============================================================================
+
+/**
+ * Visual + semantic identity of an object_type, captured at attach time.
+ * Refreshed by DashboardBuilder's mount-time sync against the latest server
+ * state. Camel-cased on the client; the API returns snake_case and we
+ * translate at the AttachedSource boundary.
+ */
+export interface OntologyMeta {
+  primaryKeyColumn: string | null;
+  titleColumn: string | null;
+  icon: string | null;
+  color: string | null;
+  pluralName: string | null;
+  description: string | null;
+  properties: OntologyProperty[];
+}
+
+export interface OntologyProperty {
+  columnName: string;
+  displayName: string | null;
+  dataType: string | null;
+  /** Semantic role assigned in Model Manager — overrides the inferred role
+   *  from the raw SQL type. */
+  role: 'dimension' | 'measure' | 'temporal' | null;
 }
 
 export interface DatasetColumn {
@@ -59,6 +111,9 @@ export interface DatasetColumn {
   type: string;                          // 'text' | 'bigint' | 'numeric' | 'boolean' | 'timestamp' | etc.
   displayName?: string;
   role?: 'dimension' | 'measure' | 'temporal';
+  /** True when the column is a calculated field — a client-side derived
+   *  column, not a real column in the underlying dataset. */
+  calculated?: boolean;
 }
 
 // ============================================================================
@@ -109,16 +164,22 @@ export interface DashboardWidget {
   y?: number;              // grid row position
   w: number;
   h: number;
-  datasetId?: string;           // → DashboardDataset.id (NEW: replaces sourceId)
-  sourceId?: string;            // DEPRECATED: kept for backward compat migration
+  datasetId?: string;           // → DashboardDataset.id
   fieldX?: string;
   fieldY?: string;
   fieldColor?: string;
   fieldSize?: string;           // scatter dot sizing
-  fieldTooltip?: string;        // extra tooltip field
   fieldLat?: string;            // latitude for map widgets
   fieldLng?: string;            // longitude for map widgets
   aggregation?: string;
+  /**
+   * Drill-down hierarchy (3.E). Ordered list of dimension columns; the
+   * widget shows hierarchy[currentDrillLevel] as its X axis. When set, a
+   * click on a datum drills into the next level instead of emitting a
+   * cross-filter to other widgets. Empty/undefined = no drill, click
+   * cross-filters as before.
+   */
+  hierarchy?: string[];
 }
 
 // ============================================================================
@@ -153,16 +214,6 @@ export interface WidgetFilter {
   value: any;
 }
 
-export interface GlobalFilter {
-  id: string;
-  datasetId: string;            // which dataset this filter targets
-  field: string;
-  label: string;
-  type: 'single_select' | 'multi_select' | 'date_range' | 'number_range';
-  value: any;
-  options?: string[];           // for select filters: available values
-}
-
 // ============================================================================
 // HELPERS
 // ============================================================================
@@ -181,27 +232,39 @@ export function uid(prefix = 'ds'): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-/** Migrate old sourceId-based widgets to datasetId */
+/**
+ * Migrate legacy widgets that still carry a top-level `sourceId` (pre-hybrid
+ * model) to the canonical `datasetId` binding. Reads `sourceId` defensively
+ * via cast — the field no longer exists on `DashboardWidget` but may persist
+ * in stored JSON for old dashboards.
+ *
+ * Returns null when no migration is needed so callers can short-circuit.
+ */
 export function migrateWidgetsToDatasets(
   widgets: DashboardWidget[],
   attachedSources: AttachedSource[],
   existingDatasets: DashboardDataset[],
-): { widgets: DashboardWidget[]; datasets: DashboardDataset[] } {
+): { widgets: DashboardWidget[]; datasets: DashboardDataset[] } | null {
+  const needsMigration = widgets.some(w => !w.datasetId && (w as any).sourceId);
+  if (!needsMigration) return null;
+
   const datasets = [...existingDatasets];
   const datasetBySourceId = new Map<string, string>();
 
-  // Index existing datasets by sourceId
   for (const ds of datasets) {
     if (ds.sourceId) datasetBySourceId.set(ds.sourceId, ds.id);
   }
 
-  // For each widget with sourceId but no datasetId, create a reference dataset
   const migratedWidgets = widgets.map(w => {
-    if (w.datasetId || !w.sourceId) return w;
+    const legacySourceId = (w as any).sourceId as string | undefined;
+    if (w.datasetId || !legacySourceId) {
+      const { sourceId: _drop, ...clean } = w as any;
+      return clean as DashboardWidget;
+    }
 
-    let dsId = datasetBySourceId.get(w.sourceId);
+    let dsId = datasetBySourceId.get(legacySourceId);
     if (!dsId) {
-      const src = attachedSources.find(s => s.id === w.sourceId);
+      const src = attachedSources.find(s => s.id === legacySourceId);
       if (src) {
         const newDs: DashboardDataset = {
           id: uid('ref'),
@@ -218,12 +281,13 @@ export function migrateWidgetsToDatasets(
           })),
         };
         datasets.push(newDs);
-        datasetBySourceId.set(w.sourceId, newDs.id);
+        datasetBySourceId.set(legacySourceId, newDs.id);
         dsId = newDs.id;
       }
     }
 
-    return dsId ? { ...w, datasetId: dsId } : w;
+    const { sourceId: _drop, ...clean } = w as any;
+    return dsId ? { ...clean, datasetId: dsId } as DashboardWidget : clean as DashboardWidget;
   });
 
   return { widgets: migratedWidgets, datasets };

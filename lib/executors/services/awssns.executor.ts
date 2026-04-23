@@ -8,7 +8,15 @@ export const awsSnsExecutor: ServiceExecutor = {
   name: 'AWS SNS',
   supportedOperations: [':create', ':delete', ':publish'],
 
-  supportedContracts: ['stepped'],
+  // Fase 8.8 — SNS revertido a governed-only tras recalibración.
+  // En producción real ~90% de uses de SNS son infra-to-infra
+  // (CloudWatch alarms, S3 events, Lambda fanout) — NO workflows de
+  // negocio que publiquen a topics desde OT. El caso "OT → topic"
+  // existe en microservicios pero es minoría clara. Governed cubre
+  // perfectamente: audit de publicaciones + versioning + kill-switch
+  // para freeze emergente. La composición OT → message se hace con
+  // expressions en el canvas node cuando aplique.
+  supportedContracts: ['governed'],
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;

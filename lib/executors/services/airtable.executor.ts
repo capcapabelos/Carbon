@@ -21,7 +21,27 @@ export const airtableExecutor: ServiceExecutor = {
     'record:upsert',
   ],
 
-  supportedContracts: ['reciprocal', 'stepped'],
+  // Fase 8.8 — Airtable es el caso pivote del paradigma: una tabla
+  // Airtable es un OT visual. Cliente típico — PyME con CRM/inventory
+  // legacy en Airtable que migra a Storely manteniendo Airtable como
+  // UI del equipo. Los 4 contratos ontológicos tienen caso real.
+  // governed se mantiene como opción para quien solo quiera trazabilidad.
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  // Override por operation — la heurística global daría outbound a
+  // create/update/delete (write-ish) y inbound a get/search (read-ish).
+  // Para Airtable los write ops son reciprocal porque necesitamos el
+  // recordId y las fórmulas/rollups de vuelta; getMany debe forzarse a
+  // inbound (la heurística lo deja en reciprocal por fallback).
+  defaultContractPerOperation: {
+    'record:create':  'reciprocal', // create + recibe recordId/timestamps
+    'record:update':  'reciprocal', // update + recibe fórmulas/rollups recomputados
+    'record:upsert':  'reciprocal', // bi-sync canónico vía fieldsToMergeOn
+    'record:delete':  'outbound',   // fire-and-forget, sólo success/fail
+    'record:get':     'inbound',    // hidratar OT desde Airtable por recordId
+    'record:getMany': 'inbound',    // sync batch (import inicial o periódico)
+    'record:search':  'inbound',    // enriquecimiento selectivo vía filterByFormula
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

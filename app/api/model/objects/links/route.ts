@@ -290,8 +290,8 @@ export async function PUT(request: NextRequest) {
               status: 'active',
             })
             .select('id').single();
-          if (ltErr) console.error('[Links API] Failed to auto-create link type:', ltErr);
-          else linkTypeId = newLt.id;
+          if (ltErr) throw ltErr;
+          linkTypeId = newLt.id;
         }
       }
 
@@ -306,7 +306,7 @@ export async function PUT(request: NextRequest) {
             confidence: pl.confidence || 0.9,
             created_by: 'user-resolve',
           }, { onConflict: 'link_type_id,source_object_id,target_object_id' });
-        if (linkErr) console.error('[Links API] Failed to create object_link:', linkErr);
+        if (linkErr) throw linkErr;
       }
 
       const { error: updateErr } = await supabaseRLS.from('object_pending_links')

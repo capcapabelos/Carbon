@@ -7,7 +7,16 @@ export const awsSqsExecutor: ServiceExecutor = {
   name: 'AWS SQS',
   supportedOperations: [':sendMessage'],
 
-  supportedContracts: ['stepped'],
+  // Fase 8.8 — SQS message queue:
+  //   · sendMessage → outbound. OT `Job.queued` → sendMessage a worker
+  //                   queue con payload desde OT (jobId, priority, params).
+  //                   Consumer worker lo procesa asincrónicamente.
+  //                   Mapping OT → message body reusable como plantilla.
+  supportedContracts: ['governed', 'outbound'],
+
+  defaultContractPerOperation: {
+    ':sendMessage': 'outbound', // OT enqueue trabajo al worker pool
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;

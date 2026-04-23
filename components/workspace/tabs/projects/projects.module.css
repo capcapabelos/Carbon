@@ -65,6 +65,22 @@
 .ptCell { font-size:13px; color:var(--ws-text-secondary); }
 .ptEmpty { padding:48px 24px; text-align:center; color:var(--ws-text-tertiary); font-size:14px; }
 
+.ptEmptyIconOutlined { display:flex; align-items:center; justify-content:center; overflow:visible; opacity:1; }
+.ptEmptyIconOutlined svg { overflow:visible; }
+.ptEmptyIconOutlined svg path,
+.ptEmptyIconOutlined svg rect,
+.ptEmptyIconOutlined svg circle,
+.ptEmptyIconOutlined svg polygon,
+.ptEmptyIconOutlined svg polyline,
+.ptEmptyIconOutlined svg line {
+  fill: var(--ws-bg, #f8f9fa) !important;
+  stroke: rgba(139,139,150,0.7);
+  stroke-width: 0.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
 /* ============================================================================
    PROJECT DETAIL VIEW
    ============================================================================ */

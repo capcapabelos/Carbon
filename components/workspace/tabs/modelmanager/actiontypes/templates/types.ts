@@ -120,8 +120,9 @@ export interface ConnectorMappingValue {
     primaryKeyColumn: string | null;
   } | null;
   rows: ConnectorMappingRow[];
-  /** Fase 8.5 — declarative contract. Auto-derived in ConnectorPicker
+  /** Fase 8.5/8.7 — declarative contract. Auto-derived in ConnectorPicker
    *  from operation; user can override in the mapping step header.
-   *  Optional for back-compat with pre-migration drafts. */
-  contract?: 'reciprocal' | 'inbound' | 'outbound' | 'stepped';
+   *  `governed` (8.7) skips the mapping step entirely. Optional for
+   *  back-compat with pre-migration drafts. */
+  contract?: 'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed';
 }

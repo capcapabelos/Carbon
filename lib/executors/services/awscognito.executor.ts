@@ -124,7 +124,31 @@ export const awsCognitoExecutor: ServiceExecutor = {
     'userPool:get', 'userPool:getMany',
   ],
 
-  supportedContracts: ['inbound'],
+  // Fase 8.8 — Cognito = SoT de identidad. Caso pivote: empresa con OT
+  // `Employee` / `Role` que complementa los attrs de negocio sobre users
+  // que se autentican en Cognito. Flujo direccional por operation:
+  // nunca bi-sync para evitar que un mapping mal configurado cree users
+  // en Cognito por accidente (regla de seguridad heredada de Fase 8.6 —
+  // "Cognito rule"). reciprocal excluido deliberadamente.
+  supportedContracts: ['governed', 'inbound', 'outbound'],
+
+  // Cada op tiene dirección fija — los reads hidratan OT (inbound),
+  // los writes lo dictan (outbound), userPool queda governed porque
+  // es metadata de infra sin afinidad ontológica.
+  defaultContractPerOperation: {
+    'user:create':      'outbound', // onboarding HR → crea user en Cognito, sin sync-back
+    'user:update':      'outbound', // propagar attrs custom (role/department) a Cognito
+    'user:delete':      'outbound', // offboarding → borra user
+    'user:get':         'inbound',  // hidrata OT con attrs frescos (email_verified, last_login)
+    'user:getMany':     'inbound',  // sync batch del pool al OT Employee
+    'group:create':     'outbound', // admin crea OT Role → dispara group en Cognito
+    'group:update':     'outbound', // actualizar description/precedence
+    'group:delete':     'outbound', // borra group al archivar OT Role
+    'group:get':        'inbound',  // lee config de un group específico
+    'group:getMany':    'inbound',  // sync grupos para UI admin o validación RBAC
+    'userPool:get':     'governed', // metadata de infra, no modelable como OT
+    'userPool:getMany': 'governed', // idem
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

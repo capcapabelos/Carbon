@@ -8,6 +8,7 @@ import DatasetPreview from './DatasetPreview';
 import FileBrowserModal, { type BrowsedItem } from '../FileBrowserModal';
 import MapPrimaryKeyModal from './MapPrimaryKeyModal';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import { renderIconByName } from './IconColorPicker';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
 interface Props {
@@ -164,21 +165,16 @@ export default function ObjectTypeDatasources({ objectType, properties, userId, 
             <div className={styles.spinner} style={{ width: 18, height: 18, borderWidth: 2 }} />
           </div>
         ) : datasets.length === 0 ? (
-          <div className={styles.sectionEmpty}>
-            <div className={styles.sectionEmptyIcon}>
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-quaternary, #d0d7de)" strokeWidth="1.5" strokeLinecap="round">
-                <ellipse cx="12" cy="5" rx="9" ry="3" />
-                <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
-                <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-              </svg>
+          <div className={styles.sectionEmpty} style={{ minHeight: 320, gap: 14 }}>
+            <div className={styles.sectionEmptyIconOutlined}>
+              {renderIconByName('data-cloud', 84, '#8b8b96')}
             </div>
-            No datasources linked yet.
-            <div style={{ fontSize: 12, marginTop: 4, color: 'var(--ws-text-tertiary, #8b949e)' }}>
-              Link a dataset to back this object type. Each row becomes an object.
+            <div style={{ whiteSpace: 'nowrap' }}>
+              No datasources linked yet.
             </div>
             <button
               className={styles.sectionBtnPrimary}
-              style={{ marginTop: 12, padding: '7px 16px', fontSize: 13, borderRadius: 6, border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              style={{ marginTop: 4, padding: '7px 16px', fontSize: 13, borderRadius: 6, border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}
               onClick={() => setShowBrowser(true)}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">

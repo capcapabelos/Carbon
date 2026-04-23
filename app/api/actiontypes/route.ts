@@ -20,11 +20,13 @@ import { validateActionTypeExpressions } from '@/lib/transformations';
 
 type Kind = 'object' | 'link' | 'connector' | 'function' | 'webhook' | 'interface' | 'notification';
 
-// Fase 8.5 — declarative contract (mirror del type Contract en lib).
+// Fase 8.5/8.7 — declarative contract (mirror del type Contract en lib).
 // Mantenido como literal inline para evitar una cadena de imports
-// cliente↔servidor en la API route.
-type Contract = 'reciprocal' | 'inbound' | 'outbound' | 'stepped';
-const CONTRACT_VALUES: readonly Contract[] = ['reciprocal', 'inbound', 'outbound', 'stepped'];
+// cliente↔servidor en la API route. `governed` (8.7) es el contrato
+// policy-only: no requiere OT ni mapping, solo identity + submission.
+type Contract = 'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed';
+const CONTRACT_VALUES: readonly Contract[] =
+  ['reciprocal', 'inbound', 'outbound', 'stepped', 'governed'];
 
 interface CreateBody {
   kind: Kind;
@@ -150,7 +152,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '`targetLinkTypeId` required for kind=link' }, { status: 400 });
   }
   if (body.kind === 'connector') {
-    if (!body.targetObjectTypeId) {
+    // Fase 8.7 — governed connectors no requieren target_object_type_id
+    // (el wrapper es policy-only, no hay OT que enriquezca).
+    if (body.contract !== 'governed' && !body.targetObjectTypeId) {
       return NextResponse.json({ error: '`targetObjectTypeId` required for kind=connector' }, { status: 400 });
     }
     const cfg = body.config ?? {};

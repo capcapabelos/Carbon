@@ -8,7 +8,6 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
-import { GripVertical } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Node } from 'reactflow';
 
@@ -91,8 +90,6 @@ export function NodePropertiesPanel({
 }: NodePropertiesPanelProps) {
   // ============ State ============
   const [activeTab, setActiveTab] = useState<ActiveTab>('settings');
-  const [isDragging, setIsDragging] = useState(false);
-  const [mainPanelWidth, setMainPanelWidth] = useState(36);
   const modalRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -474,23 +471,6 @@ export function NodePropertiesPanel({
     resetExecution();
   }, [node.id, resetExecution]);
 
-  // ============ Panel Resizing ============
-  const handleDragStart = useCallback(() => {
-    setIsDragging(true);
-  }, []);
-
-  const handleDrag = useCallback((e: React.MouseEvent) => {
-    if (!isDragging || !containerRef.current) return;
-
-    const rect = containerRef.current.getBoundingClientRect();
-    const percentage = ((e.clientX - rect.left) / rect.width) * 100;
-    setMainPanelWidth(Math.max(20, Math.min(80, percentage)));
-  }, [isDragging]);
-
-  const handleDragEnd = useCallback(() => {
-    setIsDragging(false);
-  }, []);
-
   // ============ Calculate Panel Widths ============
   // Trigger nodes: 2-column layout (settings left, output right) — no input panel
   // Action nodes: 3-column layout (input, settings, output)
@@ -544,9 +524,6 @@ export function NodePropertiesPanel({
         <div
           ref={containerRef}
           className={styles.container}
-          onMouseMove={isDragging ? handleDrag : undefined}
-          onMouseUp={handleDragEnd}
-          onMouseLeave={handleDragEnd}
         >
           {/* ============ HEADER ============ */}
           <NodePanelHeader
@@ -610,16 +587,6 @@ export function NodePropertiesPanel({
               className={styles.column}
               style={{ width: `${panelWidths.main}%` }}
             >
-              {/* Drag Handle — only between input and settings */}
-              {!isTriggerNode && hasInputPanel && (
-                <div
-                  className={styles.dragHandle}
-                  onMouseDown={handleDragStart}
-                >
-                  <GripVertical size={14} />
-                </div>
-              )}
-
               <div className={styles.settingsWrapper}>
                 {actionTypeRecord && (
                   <ActionTypePanel record={actionTypeRecord} darkMode={darkMode} />

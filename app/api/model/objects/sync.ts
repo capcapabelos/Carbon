@@ -57,7 +57,7 @@ export async function syncDatasetToObjects(params: {
     // 1. Fetch object type config
     const { data: ot, error: otErr } = await supabaseAdmin
       .from('object_types')
-      .select('primary_key_column, title_column')
+      .select('primary_key_column, title_column, workspace_id')
       .eq('id', objectTypeId)
       .single();
 
@@ -69,10 +69,15 @@ export async function syncDatasetToObjects(params: {
       result.errors.push('Primary key column not configured — sync skipped');
       return result;
     }
+    if (!ot.workspace_id) {
+      result.errors.push('Object type has no workspace_id — sync skipped');
+      return result;
+    }
 
     const pkCol = ot.primary_key_column;
     const titleCol = ot.title_column;
     const dsKeyCol = keyColumn || pkCol;
+    const workspaceId = ot.workspace_id;
 
     // 2. Stream dataset_rows in keyset-paginated batches.
     //    Use row_index as the cursor — guaranteed monotonic, indexed.
@@ -94,7 +99,7 @@ export async function syncDatasetToObjects(params: {
       }
       if (!batch || batch.length === 0) break;
 
-      await processBatch(batch, objectTypeId, userId, datasetId, pkCol, titleCol, dsKeyCol, result);
+      await processBatch(batch, objectTypeId, workspaceId, userId, datasetId, pkCol, titleCol, dsKeyCol, result);
 
       cursor = batch[batch.length - 1].row_index;
       totalProcessed += batch.length;
@@ -140,6 +145,7 @@ export async function syncDatasetToObjects(params: {
 async function processBatch(
   rows: { id: string; row_index: number; data: Record<string, any> }[],
   objectTypeId: string,
+  workspaceId: string,
   userId: string,
   datasetId: string,
   pkCol: string,
@@ -234,6 +240,7 @@ async function processBatch(
       }
       newObjects.push({
         object_type_id: objectTypeId,
+        workspace_id: workspaceId,
         user_id: userId,
         name,
         primary_key: pk,

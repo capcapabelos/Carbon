@@ -73,7 +73,18 @@ export type SaveEvent = BaseEvent & {
   failureMode?: string;
 };
 
-export type TelemetryEvent = RenderEvent | QueryEvent | ErrorEvent | SaveEvent;
+export type CrossFilterAction = 'apply' | 'replace' | 'clear';
+
+export type CrossFilterEvent = BaseEvent & {
+  kind: 'crossFilter';
+  widgetId: string;
+  widgetType: string;
+  sourceKind: SourceKind;
+  field: string;
+  action: CrossFilterAction;
+};
+
+export type TelemetryEvent = RenderEvent | QueryEvent | ErrorEvent | SaveEvent | CrossFilterEvent;
 
 // ============================================================================
 // QUEUE
@@ -234,6 +245,27 @@ export function trackError(input: {
     userId: input.userId,
   });
   return errorId;
+}
+
+export function trackCrossFilter(input: {
+  widget: DashboardWidget;
+  dataset: DashboardDataset | undefined;
+  field: string;
+  action: CrossFilterAction;
+  dashboardId?: string;
+  userId?: string;
+}): void {
+  enqueue({
+    kind: 'crossFilter',
+    ts: now(),
+    widgetId: input.widget.id,
+    widgetType: input.widget.type,
+    sourceKind: deriveSourceKind(input.dataset),
+    field: input.field,
+    action: input.action,
+    dashboardId: input.dashboardId,
+    userId: input.userId,
+  });
 }
 
 export function trackSave(input: {

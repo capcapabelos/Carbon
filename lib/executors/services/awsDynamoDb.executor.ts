@@ -20,7 +20,19 @@ export const awsDynamoDbExecutor: ServiceExecutor = {
     'item:upsert',
   ],
 
-  supportedContracts: ['reciprocal', 'stepped'],
+  // Fase 8.8 — DynamoDB tiene dos usos reales en producción:
+  //   A. Business data store (IoT ingestion, single-table app-specific DB,
+  //      game state) → contratos ontológicos aplican
+  //   B. Session/cache/locks/rate-limit → governed escape hatch
+  // Los 4 contratos declarados — el cliente elige según su caso.
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    'item:upsert':  'reciprocal', // bi-sync OT ↔ Dynamo table (app-specific DB pattern)
+    'item:get':     'inbound',    // hidrata OT por PK
+    'item:getAll':  'inbound',    // scan/query — IoT ingestion + sync batch
+    'item:delete':  'outbound',   // archivar OT → delete item, fire-and-forget
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

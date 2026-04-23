@@ -115,21 +115,27 @@ export default function CreateActionTypeWizard({
     rows: [],
   });
 
-  // ── Dynamic step order (Delete action skips Mapping) ──
+  // ── Dynamic step order (Delete + Governed skip Mapping) ──
   const isDelete = step1.kind === 'object' && step1.objectOperation === 'delete';
+  // Fase 8.7 — `governed` connectors no tienen mapping ontológico.
+  // Los params del service viven en el node instance del canvas; el
+  // wizard solo declara identity + policy.
+  const isGoverned = step1.kind === 'connector' && connectorMapping.contract === 'governed';
+  const skipsMapping = isDelete || isGoverned;
 
   const steps: StepDef[] = useMemo(() => {
-    const filtered = isDelete ? ALL_STEPS.filter(s => s.id !== 'mapping') : ALL_STEPS;
+    const filtered = skipsMapping ? ALL_STEPS.filter(s => s.id !== 'mapping') : ALL_STEPS;
     return filtered.map((s, i) => ({ ...s, number: i + 1 }));
-  }, [isDelete]);
+  }, [skipsMapping]);
 
   const stepOrder = useMemo(() => steps.map(s => s.id), [steps]);
   const currentIdx = steps.findIndex(s => s.id === currentStep);
 
-  // If operation toggles to delete while on the mapping step, bounce to metadata.
+  // Bounce off the mapping step if the current selection no longer needs it
+  // (delete operation OR governed contract — both skip mapping entirely).
   React.useEffect(() => {
-    if (currentStep === 'mapping' && isDelete) setCurrentStep('metadata');
-  }, [isDelete, currentStep]);
+    if (currentStep === 'mapping' && skipsMapping) setCurrentStep('metadata');
+  }, [skipsMapping, currentStep]);
 
   // Fase 8.5 — auto-sync derived contract from connector selection into
   // the connectorMapping state. User can override later in the mapping
@@ -153,7 +159,7 @@ export default function CreateActionTypeWizard({
       if (step1.objectOperation === 'delete') return step1.deleteObjectType;
       return null;
     }
-    if (step1.kind === 'connector' && connectorMapping.objectType) {
+    if (step1.kind === 'connector' && !isGoverned && connectorMapping.objectType) {
       const ot = connectorMapping.objectType;
       return { id: ot.id, name: ot.name, icon: ot.icon, color: ot.color, status: 'active', primaryKeyColumn: ot.primaryKeyColumn };
     }

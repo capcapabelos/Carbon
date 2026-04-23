@@ -14,6 +14,7 @@
 'use client';
 
 import React, { useEffect, useState, useMemo } from 'react';
+import { ChevronUp } from 'lucide-react';
 import { renderIconByName, renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from '@/components/workspace/tabs/modelmanager/objecttype/PropertyRoleBadges';
 import styles from './ActionTypePanel.module.css';
@@ -34,6 +35,9 @@ export interface ActionTypeBannerData {
   target_object_type?: { id: string; name: string; icon: string; color: string } | null;
   config: Record<string, any>;
   metadata: Record<string, any>;
+  /** Fase 8.5/8.7 — declarative contract. Optional for back-compat
+   *  with banners hydrated before the contract column existed. */
+  contract?: 'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed';
 }
 
 interface Props {
@@ -57,6 +61,11 @@ export default function ActionTypePanel({ record, darkMode }: Props) {
   const cfg = record.config ?? {};
   const isConnector = record.kind === 'connector';
   const connectorMeta = record.metadata?.connector;
+  // Fase 8.7 — governed connectors no tienen mapping ontológico ni
+  // OT target. El banner colapsa Target OT + mapping rows y muestra
+  // un chip de gobernabilidad en su lugar.
+  const isGoverned = record.contract === 'governed';
+  const [collapsed, setCollapsed] = useState(false);
 
   // ── OT properties (for real property icons on mapping rows) ──
   const [properties, setProperties] = useState<OtProperty[]>([]);
@@ -95,57 +104,103 @@ export default function ActionTypePanel({ record, darkMode }: Props) {
 
   return (
     <div className={`${styles.root} ${darkMode ? styles.dark : ''}`}>
-      {/* ── Summary banner ── */}
-      <div className={styles.summary}>
-        <span className={styles.summaryIcon} style={{ color: record.color }}>
-          {renderIconByName(record.icon || 'take-action', 20, record.color || 'currentColor')}
-        </span>
-        <div className={styles.summaryText}>
-          <div className={styles.summaryTitle}>{record.name}</div>
-          {record.description && <div className={styles.summaryDesc}>{record.description}</div>}
+      <div className={`${styles.collapsible} ${collapsed ? styles.collapsed : ''}`}>
+        <div className={styles.collapsibleInner}>
+          {/* ── Summary banner ── */}
+          <div className={styles.summary}>
+            <span className={styles.summaryIcon} style={{ color: record.color }}>
+              {renderIconByName(record.icon || 'take-action', 20, record.color || 'currentColor')}
+            </span>
+            <div className={styles.summaryText}>
+              <div className={styles.summaryTitle}>{record.name}</div>
+              {record.description && <div className={styles.summaryDesc}>{record.description}</div>}
+            </div>
+            <span className={styles.kindBadge} data-kind={record.kind}>{record.kind.toUpperCase()}</span>
+          </div>
+
+          {/* ── Action metadata (Operation / Service / Resource / Target OT / Mapping rows) ── */}
+          <Section label="Action">
+            <KvRow k="Operation" v={record.operation} />
+            {isConnector && connectorMeta && (
+              <>
+                <KvRow k="Service" v={connectorMeta.appDisplayName || connectorMeta.appName} />
+                <KvRow k="Resource" v={cfg.resource} />
+              </>
+            )}
+            {!isGoverned && record.target_object_type && (
+              <KvRow
+                k="Target Object Type"
+                v={
+                  <span className={styles.otChip}>
+                    {renderIconByName(record.target_object_type.icon, 14, record.target_object_type.color)}
+                    <span>{record.target_object_type.name}</span>
+                  </span>
+                }
+              />
+            )}
+
+            {isGoverned ? (
+              <div
+                style={{
+                  marginTop:    8,
+                  padding:      '8px 10px',
+                  borderRadius: 6,
+                  background:   'rgba(71,85,105,0.06)',
+                  border:       '1px solid rgba(71,85,105,0.18)',
+                  display:      'flex',
+                  alignItems:   'center',
+                  gap:          8,
+                  fontSize:     11.5,
+                  color:        '#334155',
+                  lineHeight:   1.4,
+                }}
+                title="Governance-only envelope — versioning, audit, RLS, submission gating and chain lineage are applied to every invocation."
+              >
+                <span style={{
+                  display:      'inline-block',
+                  width:        6,
+                  height:       6,
+                  borderRadius: '50%',
+                  background:   '#475569',
+                  flexShrink:   0,
+                }} />
+                <span><strong>Governed only</strong> — params come from this node; the wrapper adds audit, versioning &amp; policy.</span>
+              </div>
+            ) : (
+              <>
+                {inputRows.length > 0 && (
+                  <>
+                    <div className={styles.subLabel}>Input mapping</div>
+                    {inputRows.map((r, i) => (
+                      <MappingRow key={r.id ?? `in-${i}`} row={r} propByColumn={propByColumn} />
+                    ))}
+                  </>
+                )}
+
+                {outputRows.length > 0 && (
+                  <>
+                    <div className={styles.subLabel}>Output mapping</div>
+                    {outputRows.map((r, i) => (
+                      <MappingRow key={r.id ?? `out-${i}`} row={r} propByColumn={propByColumn} />
+                    ))}
+                  </>
+                )}
+              </>
+            )}
+          </Section>
         </div>
-        <span className={styles.kindBadge} data-kind={record.kind}>{record.kind.toUpperCase()}</span>
       </div>
 
-      {/* ── Action metadata (Operation / Service / Resource / Target OT / Mapping rows) ── */}
-      <Section label="Action">
-        <KvRow k="Operation" v={record.operation} />
-        {isConnector && connectorMeta && (
-          <>
-            <KvRow k="Service" v={connectorMeta.appDisplayName || connectorMeta.appName} />
-            <KvRow k="Resource" v={cfg.resource} />
-          </>
-        )}
-        {record.target_object_type && (
-          <KvRow
-            k="Target Object Type"
-            v={
-              <span className={styles.otChip}>
-                {renderIconByName(record.target_object_type.icon, 14, record.target_object_type.color)}
-                <span>{record.target_object_type.name}</span>
-              </span>
-            }
-          />
-        )}
-
-        {inputRows.length > 0 && (
-          <>
-            <div className={styles.subLabel}>Input mapping</div>
-            {inputRows.map((r, i) => (
-              <MappingRow key={r.id ?? `in-${i}`} row={r} propByColumn={propByColumn} />
-            ))}
-          </>
-        )}
-
-        {outputRows.length > 0 && (
-          <>
-            <div className={styles.subLabel}>Output mapping</div>
-            {outputRows.map((r, i) => (
-              <MappingRow key={r.id ?? `out-${i}`} row={r} propByColumn={propByColumn} />
-            ))}
-          </>
-        )}
-      </Section>
+      <button
+        type="button"
+        className={styles.collapseToggle}
+        onClick={() => setCollapsed(c => !c)}
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? 'Expand action details' : 'Collapse action details'}
+        title={collapsed ? 'Expand action details' : 'Collapse action details'}
+      >
+        <ChevronUp size={14} className={collapsed ? styles.chevronRotated : ''} />
+      </button>
     </div>
   );
 }

@@ -364,6 +364,42 @@ export function listOperations(nodeType: string): string[] | null {
 }
 
 /**
+ * Fase 8.7 — expose per-service `supportedContracts` for client-side
+ * wizards (ConnectorPicker) so the default derived from operation can
+ * be reconciled against what the service actually supports. Services
+ * that don't declare `supportedContracts` are omitted (they use the
+ * default set DEFAULT_SUPPORTED_CONTRACTS — handled client-side).
+ */
+export function listAllSupportedContracts(): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [name, executor] of executorMap.entries()) {
+    if (executor.supportedContracts && executor.supportedContracts.length > 0) {
+      out[name] = [...executor.supportedContracts];
+    }
+  }
+  return out;
+}
+
+/**
+ * Fase 8.8 — expose per-service `defaultContractPerOperation` maps for
+ * client-side wizards. Takes precedence over the heuristic
+ * deriveContractFromOperation when extracting actions.
+ *
+ * Services that don't declare the map are omitted; the client falls
+ * back to the heuristic for those.
+ */
+export function listAllDefaultContracts(): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
+  for (const [name, executor] of executorMap.entries()) {
+    const map = executor.defaultContractPerOperation;
+    if (map && Object.keys(map).length > 0) {
+      out[name] = { ...map };
+    }
+  }
+  return out;
+}
+
+/**
  * Register a new executor at runtime (useful for plugins/dynamic loading).
  */
 export function registerExecutor(name: string, executor: ServiceExecutor): void {

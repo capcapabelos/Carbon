@@ -50,9 +50,10 @@ export interface ActionTypeRecord {
   // Fase 5 — expression cache (compilado/validado en save). Null si no hay exprs.
   expression_cache?: Record<string, any> | null;
 
-  // Fase 8.5 — declarative wrapper contract (NOT NULL in DB, default 'reciprocal').
-  // Opcional aquí para tolerar responses de endpoints pre-migration.
-  contract?: 'reciprocal' | 'inbound' | 'outbound' | 'stepped';
+  // Fase 8.5/8.7 — declarative wrapper contract (NOT NULL in DB, default 'reciprocal').
+  // 8.7 añade `governed` (governance-only envelope sin mapping). Opcional
+  // aquí para tolerar responses de endpoints pre-migration.
+  contract?: 'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed';
 
   project_id: string | null;
   created_by: string | null;

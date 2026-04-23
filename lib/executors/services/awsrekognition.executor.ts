@@ -7,7 +7,7 @@ export const awsRekognitionExecutor: ServiceExecutor = {
   name: 'AWS Rekognition',
   supportedOperations: ['image:analyze'],
 
-  supportedContracts: ['stepped'],
+  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

@@ -19,7 +19,7 @@ export const shopifyExecutor: ServiceExecutor = {
     'trigger:webhook',
   ],
 
-  supportedContracts: ['reciprocal', 'outbound', 'inbound', 'stepped'],
+  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

@@ -113,7 +113,7 @@ export interface LineageNode {
   id: string;
   type: 'credential' | 'dataset' | 'sync' | 'mapping' | 'object_type' | 'link_type'
     | 'file' | 'graph' | 'page' | 'workflow' | 'dashboard' | 'notebook'
-    | 'training_run' | 'trained_model';
+    | 'training_run' | 'trained_model' | 'action_type';
   name: string;
   metadata: Record<string, any>;
   depth: number;
@@ -142,7 +142,8 @@ const ONE_HOP_DOWN: Record<string, Set<string>> = {
   sync:         new Set(['dataset']),
   dataset:      new Set(['mapping', 'object_type', 'training_run', 'file']),
   mapping:      new Set(['object_type']),
-  object_type:  new Set(['link_type', 'file']),
+  object_type:  new Set(['link_type', 'file', 'action_type']),
+  link_type:    new Set(['action_type']),
   training_run: new Set(['trained_model']),
 };
 const ONE_HOP_UP: Record<string, Set<string>> = {
@@ -155,6 +156,7 @@ const ONE_HOP_UP: Record<string, Set<string>> = {
   trained_model: new Set(['training_run']),
   file:          new Set(['dataset', 'object_type', 'link_type']),
   graph:         new Set(['credential']),
+  action_type:   new Set(['object_type', 'link_type']),
 };
 
 interface GraphData {
@@ -500,6 +502,7 @@ export const LINEAGE_TYPE_ACCENT: Record<string, string> = {
   mapping: '#c2410c', link_type: '#64748b', object_type: '#2d72d2',
   file: '#78909C', graph: '#2d72d2', page: '#FBBF24', workflow: '#F59E0B',
   dashboard: '#2d72d2', notebook: '#845EF7', training_run: '#8B5CF6', trained_model: '#8B5CF6',
+  action_type: '#5c7080',
 };
 
 // Default appearance: white/neutral cards waiting to be painted
@@ -519,6 +522,7 @@ export const LINEAGE_COLORS: Record<string, { bg: string; border: string; text: 
   notebook:   { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#845EF7', icon: 'manual' },
   training_run:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8B5CF6', icon: 'learning' },
   trained_model: { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8B5CF6', icon: 'model' },
+  action_type:   { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#5c7080', icon: 'take-action' },
 };
 
 function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onContextMenu, colorOverride, isPaintMode, onExpandLeft, onExpandRight, hasLeft, hasRight, leftExpanded, rightExpanded, dimmed, isDragging }: {
@@ -592,7 +596,7 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
     credential: 'SOURCE', sync: 'SYNC', dataset: 'DATASET', mapping: 'MAPPING',
     link_type: 'LINK TYPE', object_type: 'OBJECT TYPE', file: 'FILE', graph: 'GRAPH',
     page: 'PAGE', workflow: 'WORKFLOW', dashboard: 'DASHBOARD', notebook: 'NOTEBOOK',
-    training_run: 'TRAINING RUN', trained_model: 'MODEL',
+    training_run: 'TRAINING RUN', trained_model: 'MODEL', action_type: 'ACTION TYPE',
   };
   const typeLabel = TYPE_LABELS[node.type] || node.type.toUpperCase().replace(/_/g, ' ');
 
@@ -604,6 +608,11 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
   else if (node.type === 'mapping') subtitle = `${node.metadata?.propertyCount || 0} properties mapped`;
   else if (node.type === 'object_type') subtitle = node.metadata?.objectCount ? `${node.metadata.objectCount} objects` : '';
   else if (node.type === 'link_type') subtitle = node.metadata?.cardinality?.replace(/_/g, ' ') || '';
+  else if (node.type === 'action_type') {
+    const op = node.metadata?.operation;
+    const contract = node.metadata?.contract;
+    subtitle = [op, contract].filter(Boolean).join(' · ');
+  }
 
   // ── Colors: dimmed = painted keeps color but tenue, unpainted goes gray ──
   // Determine if painted color is dark (needs white text) or light (keeps dark text).
@@ -1425,7 +1434,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
 
   const fetchRelationCache = useCallback(async () => {
     if (relationCacheRef.current) return relationCacheRef.current;
-    const r = await fetch(`/api/data-lineage?scope=relation_index)}`);
+    const r = await fetch(`/api/data-lineage?scope=relation_index`);
     const j = r.ok ? await r.json() : { datasetCredentials: [], datasetObjectTypes: [] };
     return buildRelationCache(j);
   }, [userId, buildRelationCache]);
@@ -1705,6 +1714,29 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
             for (const lt of (j.linkTypes || [])) { if (ids?.has(lt.id)) detailMap.set(lt.id, { name: lt.display_name || lt.name, metadata: { _sourceItemId: lt.id } }); }
           }).catch(() => {}));
         }
+        if (byType.has('action_type')) {
+          fetches.push(fetch('/api/actiontypes').then(r => r.ok ? r.json() : { actionTypes: [] }).then(j => {
+            const ids = new Set(byType.get('action_type'));
+            for (const at of (j.actionTypes || [])) {
+              if (ids?.has(at.id)) {
+                detailMap.set(at.id, {
+                  name: at.name,
+                  metadata: {
+                    kind: at.kind,
+                    operation: at.operation,
+                    contract: at.contract,
+                    status: at.status,
+                    icon: at.icon || 'take-action',
+                    color: at.color || '#5c7080',
+                    target_object_type_id: at.target_object_type?.id ?? null,
+                    target_link_type_id: at.target_link_type?.id ?? null,
+                    _sourceItemId: at.id,
+                  },
+                });
+              }
+            }
+          }).catch(() => {}));
+        }
         // Camino Z: `sync` is a project_files row, hydrated via files_by_ids
         // alongside the other project_files-based artifact types.
         const fileTypes = ['training_run', 'trained_model', 'notebook', 'sync'];
@@ -1832,7 +1864,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Artifact types render as LineageArtifactElement, not the two-band card
-  const ARTIFACT_TYPES = new Set<string>(['data_source', 'dataset', 'file', 'object_type', 'training_run', 'trained_model', 'graph']);
+  const ARTIFACT_TYPES = new Set<string>(['data_source', 'dataset', 'file', 'object_type', 'training_run', 'trained_model', 'graph', 'action_type']);
 
   const handleLineageSelect = useCallback((item: LineageItemSelection) => {
     const canvas = canvasRef.current;
@@ -1903,6 +1935,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
           item.type === 'data_source' ? 'credential'
         : item.type === 'dataset' ? 'dataset'
         : item.type === 'object_type' ? 'object_type'
+        : item.type === 'action_type' ? 'action_type'
         : item.type === 'training_run' ? 'training_run'
         : item.type === 'trained_model' ? 'trained_model'
         : item.type === 'graph' ? 'graph'
@@ -2475,8 +2508,6 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
           selectedLineageNode={selectedLineageNode}
           onSelectArtifact={(id) => { setSelectedLineageId(id); setSidebarTab('selection'); }}
         />
-
-        {sidebarCollapsed && (<button onClick={() => setSidebarCollapsed(false)} style={{ position: 'absolute', left: 4, top: '50%', transform: 'translateY(-50%)', zIndex: 12, width: 20, height: 40, borderRadius: '0 6px 6px 0', border: '1px solid var(--ws-border, #e5e7eb)', borderLeft: 'none', background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg></button>)}
 
         <div ref={canvasRef} className={styles.canvas} onContextMenu={ann.canvasHandlers.onContextMenu || (e => { if (!(e.target as HTMLElement).closest('g')) { e.preventDefault(); setContextMenu(null); setArtifactContextMenu(null); } })} onMouseMove={pendingPlacement ? handlePlacementMouseMove : ann.canvasHandlers.onMouseMove} onMouseDown={ann.canvasHandlers.onMouseDown} onClick={pendingPlacement ? handlePlacementClick : ann.canvasHandlers.onClick} style={(pendingPlacement || ann.active) ? { cursor: ann.canvasHandlers.cursor || 'crosshair' } : undefined}>
           {/* Selection bridge: prefer the auto-selection set from artifact expansion (multi); fall back to single-select. */}

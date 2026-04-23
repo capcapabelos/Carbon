@@ -45,6 +45,7 @@ interface Props {
 //   inbound:    "{service} will pull data into your {OT} records"
 //   outbound:   "Your {OT} records will trigger {service}"
 //   stepped:    "{service} will run inside this workflow — no ontology binding"
+//   governed:   "{service} runs as a governed action — fully audited, no ontology binding"
 //
 // Cuando no hay OT seleccionada todavía, caemos a frases genéricas.
 
@@ -67,9 +68,11 @@ function composeSentence(
     case 'outbound':
       return ot
         ? `Your ${ot} records will trigger ${svc} actions.`
-        : `Your ontology will trigger ${svc} actions.`;
+        : `Your model will trigger ${svc} actions.`;
     case 'stepped':
       return `${svc} will run inside this workflow — no ontology binding.`;
+    case 'governed':
+      return `${svc} runs as a governed action — fully audited and policy-gated, no ontology binding.`;
     default:
       return contractUiCopy(contract).description;
   }

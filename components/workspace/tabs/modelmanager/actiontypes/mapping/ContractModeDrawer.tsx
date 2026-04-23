@@ -70,6 +70,14 @@ const CONTRACT_PREVIEW: Record<Contract, string[]> = {
     'Object type optional (audit only)',
     'No sync-back · workflow-scoped',
   ],
+  // Fase 8.7 — policy-only envelope. Previews mantienen el mismo
+  // shape (3 items) y el mismo tono textual que los otros contratos
+  // para no romper la paridad visual del drawer.
+  governed: [
+    'Params come from the canvas node',
+    'No ontology binding · no mapping',
+    'Full audit · versioning · submission · chains',
+  ],
 };
 
 // ────────────────────────────────────────────────────────────────────

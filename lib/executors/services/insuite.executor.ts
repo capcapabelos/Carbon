@@ -82,7 +82,7 @@ export const insuiteExecutor: ServiceExecutor = {
     'alert:send', 'eventLog:log', 'eventLog:decision', 'dashboardQuery:query',
   ],
 
-  supportedContracts: ['reciprocal', 'stepped'],
+  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, userId } = request;
