@@ -64,6 +64,7 @@ function quoteIdent(name: string): string {
 export async function compileSchema(
   graphId: string,
   userId: string,
+  workspaceId: string,
   extraction: SchemaExtractionResult,
   diagnostics: Diagnostic[],
 ): Promise<CompiledCatalog> {
@@ -80,8 +81,8 @@ export async function compileSchema(
         id: string;
         version: number;
       }>(
-        `INSERT INTO graph_catalogs (graph_id, user_id, status, compiled_at, diagnostics)
-         VALUES ($1, $2, $3, NOW(), $4)
+        `INSERT INTO graph_catalogs (graph_id, workspace_id, created_by, status, compiled_at, diagnostics)
+         VALUES ($1, $2, $3, $4, NOW(), $5)
          ON CONFLICT (graph_id)
          DO UPDATE SET
            version = graph_catalogs.version + 1,
@@ -89,7 +90,7 @@ export async function compileSchema(
            compiled_at = NOW(),
            diagnostics = EXCLUDED.diagnostics
          RETURNING id, version`,
-        [graphId, userId, status, JSON.stringify(diagnostics)],
+        [graphId, workspaceId, userId, status, JSON.stringify(diagnostics)],
       );
       if (!catalogRow.rows[0]) {
         throw new Error('Failed to upsert graph_catalogs — no row returned');

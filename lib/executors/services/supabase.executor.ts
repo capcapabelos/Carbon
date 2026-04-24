@@ -14,7 +14,16 @@ export const supabaseExecutor: ServiceExecutor = {
     'row:create', 'row:delete', 'row:get', 'row:getAll', 'row:update',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    // PostgREST con return=representation devuelve rows completas en writes
+    'row:create': 'reciprocal',
+    'row:update': 'reciprocal',
+    'row:get':    'inbound',
+    'row:getAll': 'inbound',
+    'row:delete': 'outbound',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

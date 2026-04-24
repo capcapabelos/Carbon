@@ -16,7 +16,18 @@ export const googleBigQueryExecutor: ServiceExecutor = {
     'record:getAll',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  // Fase 8.8 — BigQuery es analytics warehouse columnar append-only.
+  // Sin upsert ni update individual eficiente: bi-sync no aplica.
+  // Caso pivote canónico: query enriquece OT (Airbnb, Spotify, cualquier
+  // empresa GCP-native con stack data-driven). Inserts desde workflow
+  // son marginales — los ETL pipelines (Dataflow, Airflow, Pub/Sub→BQ)
+  // dominan ese caso. Governed cubre inserts ad-hoc con audit completo.
+  supportedContracts: ['governed', 'inbound'],
+
+  defaultContractPerOperation: {
+    'record:getAll': 'inbound',  // query → enriquece OT (pattern canónico data-driven)
+    'record:create': 'governed', // insert desde workflow ad-hoc; ETL pipelines dominan el caso
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

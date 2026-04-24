@@ -15,7 +15,28 @@ export const mongodbExecutor: ServiceExecutor = {
     ':insert', ':listSearchIndexes', ':update', ':updateSearchIndex',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    // Reads
+    ':find':      'inbound',
+    ':aggregate': 'inbound',
+
+    // Write-and-return (reciprocal nativo de MongoDB; returnDocument: 'after')
+    ':findOneAndUpdate':  'reciprocal',
+    ':findOneAndReplace': 'reciprocal',
+
+    // Writes (OT-driven, response thin)
+    ':insert': 'outbound',
+    ':update': 'outbound',
+    ':delete': 'outbound',
+
+    // Search index admin
+    ':createSearchIndex': 'governed',
+    ':dropSearchIndex':   'governed',
+    ':listSearchIndexes': 'governed',
+    ':updateSearchIndex': 'governed',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;

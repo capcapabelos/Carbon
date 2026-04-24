@@ -1,0 +1,197 @@
+/* ═════════════════════════════════════════════════════════════════
+   CanvasToolbar.module.css
+   ═════════════════════════════════════════════════════════════════ */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--ws-border, rgba(0, 0, 0, 0.06));
+  background: var(--ws-bg-subtle, #fafbfc);
+  min-height: 56px;
+  flex-shrink: 0;
+}
+
+/* ── Left cluster — service + action identity ─────────── */
+
+.left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.fallbackIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: var(--ws-bg-subtle, #f6f8fa);
+  color: var(--ws-text-secondary, #57606a);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.titleStack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.actionName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ws-text, #24292f);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 280px;
+}
+
+.serviceName {
+  font-size: 12.5px;
+  color: var(--ws-text-secondary, #57606a);
+  font-weight: 500;
+}
+
+.subtitleRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.opcode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--ws-text-tertiary, #8b949e);
+  background: var(--ws-bg, #ffffff);
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.06));
+}
+
+.actionDesc {
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary, #8b949e);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 360px;
+}
+
+.dotSeparator {
+  color: var(--ws-text-quaternary, #a0a8b0);
+  opacity: 0.6;
+  font-size: 12px;
+}
+
+/* ── Right cluster — contract chip + action buttons ────── */
+
+.right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Contract chip */
+
+.contractChip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 8px;
+  border-radius: 20px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.1));
+  background: var(--ws-bg-elevated, #ffffff);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text, #24292f);
+  transition: all 0.1s ease;
+}
+
+.contractChip:hover {
+  border-color: var(--ws-border-strong, rgba(0, 0, 0, 0.18));
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.03));
+}
+
+.contractDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.contractDot[data-tone='blue']   { background: #2d72d2; }
+.contractDot[data-tone='green']  { background: #238551; }
+.contractDot[data-tone='amber']  { background: #b86e00; }
+.contractDot[data-tone='violet'] { background: #8250df; }
+.contractDot[data-tone='grey']   { background: #57606a; }
+
+.contractLabel {
+  line-height: 1;
+}
+
+.contractChip svg {
+  opacity: 0.5;
+}
+
+/* Test / Validate / AI buttons */
+
+.btn,
+.btnAi {
+  padding: 6px 12px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.1s ease;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.08));
+  background: var(--ws-bg-elevated, #ffffff);
+  color: var(--ws-text, #24292f);
+}
+
+.btn:hover,
+.btnAi:hover {
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.04));
+  border-color: var(--ws-border-strong, rgba(0, 0, 0, 0.14));
+}
+
+.btnAi {
+  border-color: rgba(130, 80, 223, 0.35);
+  color: #8250df;
+}
+
+.btnAi:hover {
+  background: rgba(130, 80, 223, 0.05);
+  border-color: #8250df;
+}
+
+.btn:disabled,
+.btnAi:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: var(--ws-bg-subtle, #fafbfc);
+}
+
+.btn:disabled:hover,
+.btnAi:disabled:hover {
+  background: var(--ws-bg-subtle, #fafbfc);
+  border-color: var(--ws-border, rgba(0, 0, 0, 0.08));
+}

@@ -24,7 +24,23 @@ export const microsoftEntraExecutor: ServiceExecutor = {
     'user:update',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    // User — identity core, JML provisioning + audit
+    'user:create': 'reciprocal',
+    'user:update': 'reciprocal',
+    'user:get':    'inbound',
+    'user:getAll': 'inbound',
+    'user:delete': 'outbound',
+
+    // Group — access boundaries + M365 provisioning
+    'group:create': 'reciprocal',
+    'group:update': 'outbound',
+    'group:get':    'inbound',
+    'group:getAll': 'inbound',
+    'group:delete': 'outbound',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

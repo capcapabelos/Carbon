@@ -103,7 +103,7 @@ export const sharepointTemplate: ConnectorTemplate = {
 
     // ── 8. Create List Item ────────────────────────────────
     {
-      resource: 'listItem',
+      resource: 'item',
       operation: 'create',
       displayName: 'Create a List Item',
       description: 'Add a row to a SharePoint list — add input columns per target list column (fields.*), output columns to capture the returned item id and fields',
@@ -113,7 +113,7 @@ export const sharepointTemplate: ConnectorTemplate = {
 
     // ── 9. Get List Item ───────────────────────────────────
     {
-      resource: 'listItem',
+      resource: 'item',
       operation: 'get',
       displayName: 'Get a List Item',
       description: 'Fetch a single list item with expanded fields — add output columns per field to read, using the list\'s schema as guide',
@@ -123,7 +123,7 @@ export const sharepointTemplate: ConnectorTemplate = {
 
     // ── 10. Get Many List Items ────────────────────────────
     {
-      resource: 'listItem',
+      resource: 'item',
       operation: 'getMany',
       displayName: 'Get Many List Items',
       description: 'Query items in a list with pagination and $expand=fields — this is the canonical ontology-sync action for SharePoint structured data, PK = item id (scoped to list)',
@@ -133,7 +133,7 @@ export const sharepointTemplate: ConnectorTemplate = {
 
     // ── 11. Update List Item ───────────────────────────────
     {
-      resource: 'listItem',
+      resource: 'item',
       operation: 'update',
       displayName: 'Update a List Item',
       description: 'Modify fields of an existing list item — add input columns to drive the changes, output columns to capture the refreshed item',
@@ -143,7 +143,7 @@ export const sharepointTemplate: ConnectorTemplate = {
 
     // ── 12. Delete List Item ───────────────────────────────
     {
-      resource: 'listItem',
+      resource: 'item',
       operation: 'delete',
       displayName: 'Delete a List Item',
       description: 'Remove an item by siteId/listId/itemId — add input columns to drive the ids from upstream data',

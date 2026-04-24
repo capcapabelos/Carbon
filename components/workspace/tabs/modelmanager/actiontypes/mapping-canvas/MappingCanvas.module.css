@@ -1,0 +1,156 @@
+/* ═════════════════════════════════════════════════════════════════
+   MappingCanvas.module.css — Shell layout
+   Three-panel flex: palette · canvas · inspector
+   ═════════════════════════════════════════════════════════════════ */
+
+.canvasRoot {
+  display: flex;
+  flex-direction: row;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  background: var(--ws-bg-elevated, #ffffff);
+}
+
+/* ── Side panels (collapsible) ────────────────────────── */
+/*
+   Each side panel is a horizontal flex container:
+   [ toggle strip ][ panel content ]
+   Collapsed → width: 36px (only the toggle strip visible).
+   Open      → width: 280px/340px (toggle + content).
+   The toggle sits on the *inner* edge (next to the canvas) so the
+   chevron points toward what will change.
+*/
+
+.leftPanel,
+.rightPanel {
+  display: flex;
+  flex-direction: row;
+  flex-shrink: 0;
+  background: var(--ws-bg-subtle, #fafbfc);
+  min-height: 0;
+  overflow: hidden;
+  transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.leftPanel  { border-right: 1px solid var(--ws-border, rgba(0, 0, 0, 0.08)); }
+.rightPanel { border-left:  1px solid var(--ws-border, rgba(0, 0, 0, 0.08)); }
+
+.leftPanel.panelCollapsed,
+.rightPanel.panelCollapsed { width: 36px; }
+
+.leftPanel.panelOpen   { width: 280px; }
+.rightPanel.panelOpen  { width: 340px; }
+
+/* Panel content wrapper — scrolls independently */
+
+.panelContent {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Toggle strip — the chevron button that lives on the inner edge */
+
+.panelToggle {
+  flex-shrink: 0;
+  width: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--ws-text-tertiary, #8b949e);
+  font-family: inherit;
+  padding: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.panelToggle:hover {
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.04));
+  color: var(--ws-text, #24292f);
+}
+
+/* Subtle divider between toggle strip and content */
+
+.leftPanel.panelOpen .panelToggle {
+  border-left: 1px solid var(--ws-border, rgba(0, 0, 0, 0.06));
+  order: 2;
+}
+.leftPanel.panelOpen .panelContent {
+  order: 1;
+}
+
+.rightPanel.panelOpen .panelToggle {
+  border-right: 1px solid var(--ws-border, rgba(0, 0, 0, 0.06));
+  order: 1;
+}
+.rightPanel.panelOpen .panelContent {
+  order: 2;
+}
+
+/* ── Center — toolbar + canvas + status ───────────────── */
+
+.centerPanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.canvasSurface {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: var(--ws-bg, #ffffff);
+}
+
+/* ReactFlow chrome overrides to match the workspace palette */
+
+.canvasSurface :global(.react-flow__attribution) {
+  display: none;
+}
+
+.canvasSurface :global(.react-flow__controls) {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.08));
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.canvasSurface :global(.react-flow__controls-button) {
+  background: var(--ws-bg-elevated, #ffffff);
+  color: var(--ws-text, #24292f);
+  border-bottom: 1px solid var(--ws-border, rgba(0, 0, 0, 0.06));
+}
+
+.canvasSurface :global(.react-flow__controls-button:hover) {
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.04));
+}
+
+/* Status bar at bottom of the centre column */
+
+.statusBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-top: 1px solid var(--ws-border, rgba(0, 0, 0, 0.08));
+  background: var(--ws-bg-subtle, #fafbfc);
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary, #8b949e);
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.statusText {
+  font-weight: 500;
+}
+
+.statusHint {
+  font-style: italic;
+  opacity: 0.85;
+}

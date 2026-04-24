@@ -68,15 +68,6 @@ export default function GraphSidebar({
           <div className={styles.eyebrow}>Canvas</div>
           <h2 className={styles.title}>Configuration</h2>
         </div>
-        <button
-          type="button"
-          className={styles.closeBtn}
-          onClick={onClose}
-          title="Close panel"
-          aria-label="Close panel"
-        >
-          ›
-        </button>
       </header>
 
       {/* ── Stats strip ────────────────────────────────────────── */}

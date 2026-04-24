@@ -32,7 +32,34 @@ export const googleSheetsExecutor: ServiceExecutor = {
     'trigger:anyUpdate',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  // Fase 8.8 — Sheets es la "DB visual de pobre" de millones de SMBs.
+  // Más penetración real que Airtable (gratuito + Google Workspace).
+  // Caso pivote: startups pre-seed/seed con Sheets como CRM, ops teams
+  // con tracking que escapa al ERP, local businesses, marketing agencies.
+  // Pattern canónico: Sheets como source of truth + Storely automation.
+  // Cada sheet = OT efectivo, cada row = entidad de negocio modelable.
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    // Sheet rows — caso pivote canónico, bi-sync con OT
+    'sheet:appendOrUpdate': 'reciprocal', // upsert por key column → bi-sync genuino
+    'sheet:read':           'inbound',    // hidrata OT desde Sheets (sync periódico)
+    'sheet:append':         'outbound',   // fire-and-forget add row
+    'sheet:update':         'outbound',   // update por index conocido, sin retorno útil
+    'sheet:clear':          'outbound',   // archive workflow
+    'sheet:remove':         'outbound',   // maintenance ops
+
+    // Sheet/document admin — gestión, no business workflow
+    'sheet:create':         'governed',   // crear tab dentro de un document
+    'sheet:delete':         'governed',   // borrar tab
+    'document:create':      'governed',   // crear spreadsheet entero
+    'document:delete':      'governed',   // borrar spreadsheet
+
+    // Triggers — eventos del canvas, no ops del wizard ontológico
+    'trigger:rowAdded':     'governed',
+    'trigger:rowUpdate':    'governed',
+    'trigger:anyUpdate':    'governed',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

@@ -23,7 +23,27 @@ export const telegramExecutor: ServiceExecutor = {
     'trigger:webhook',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'outbound'],
+
+  defaultContractPerOperation: {
+    // Message sends — workflow alerts/notifications (pattern dominante)
+    'message:sendMessage':    'outbound',
+    'message:sendPhoto':      'outbound',
+    'message:sendDocument':   'outbound',
+    'message:sendAudio':      'outbound',
+    'message:sendVideo':      'outbound',
+    'message:sendAnimation':  'outbound',
+    'message:sendSticker':    'outbound',
+    'message:sendLocation':   'outbound',
+    'message:sendMediaGroup': 'outbound',
+
+    // Message edit — workflow updates previous notifications
+    'message:editMessageText': 'outbound',
+
+    // Callback responses — bot UX pattern (answer inline buttons)
+    'callback:answerQuery':       'outbound',
+    'callback:answerInlineQuery': 'outbound',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

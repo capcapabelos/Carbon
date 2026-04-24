@@ -26,7 +26,62 @@ export const hubspotExecutor: ServiceExecutor = {
     'trigger:webhook',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  // Fase 8.8 — HubSpot es el caso pivote más fuerte del corpus.
+  // CRM dominante en SMB/mid-market global (~250K customers). Caso real:
+  // SaaS B2B con OT `Account` (product side: healthScore, usage, MRR
+  // computed) ↔ HubSpot company (sales side: deal value, lifecycle,
+  // owner). Bi-sync por domain. El product team ve pipeline, el sales
+  // team ve product health. Decenas de miles de empresas en este patrón
+  // (Vercel, Linear, Webflow, miles de YC startups). HubSpot dogfoodea
+  // su propio CRM. Multi-modal: 4 entidades CRM + forms + engagements.
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    // ── CRM: contact (6) — entidad canónica B2B ────────────────
+    'contact:create': 'reciprocal', // recibe hubspotId + lifecycle calculated
+    'contact:update': 'reciprocal', // recibe properties recomputadas
+    'contact:get':    'inbound',    // hidrata OT por ID
+    'contact:getAll': 'inbound',    // sync batch del pool
+    'contact:search': 'inbound',    // query selectivo (filterGroups)
+    'contact:delete': 'outbound',   // archivar, sin retorno útil
+
+    // ── CRM: company (6) — paralelo ────────────────────────────
+    'company:create': 'reciprocal',
+    'company:update': 'reciprocal',
+    'company:get':    'inbound',
+    'company:getAll': 'inbound',
+    'company:search': 'inbound',
+    'company:delete': 'outbound',
+
+    // ── CRM: deal (6) — paralelo ───────────────────────────────
+    'deal:create': 'reciprocal',
+    'deal:update': 'reciprocal',
+    'deal:get':    'inbound',
+    'deal:getAll': 'inbound',
+    'deal:search': 'inbound',
+    'deal:delete': 'outbound',
+
+    // ── CRM: ticket (5, no search) ─────────────────────────────
+    'ticket:create': 'reciprocal',
+    'ticket:update': 'reciprocal',
+    'ticket:get':    'inbound',
+    'ticket:getAll': 'inbound',
+    'ticket:delete': 'outbound',
+
+    // ── Forms (3) — captura de leads canónica ──────────────────
+    'form:get':             'governed', // setup admin
+    'form:getAll':          'governed', // setup admin
+    'form:getSubmissions':  'inbound',  // form submissions → OT Lead pipeline
+
+    // ── Engagements (4) — customer-360 timeline ────────────────
+    'engagement:create':  'outbound',  // log activity en HubSpot
+    'engagement:delete':  'outbound',
+    'engagement:get':     'inbound',   // hidratar OT Activity
+    'engagement:getAll':  'inbound',   // sync timeline al OT
+
+    // ── Trigger event (no op del wizard) ───────────────────────
+    'trigger:webhook':    'governed',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

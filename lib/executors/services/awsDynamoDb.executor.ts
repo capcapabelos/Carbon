@@ -20,18 +20,22 @@ export const awsDynamoDbExecutor: ServiceExecutor = {
     'item:upsert',
   ],
 
-  // Fase 8.8 — DynamoDB tiene dos usos reales en producción:
-  //   A. Business data store (IoT ingestion, single-table app-specific DB,
-  //      game state) → contratos ontológicos aplican
-  //   B. Session/cache/locks/rate-limit → governed escape hatch
-  // Los 4 contratos declarados — el cliente elige según su caso.
-  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+  // Fase 8.8 — DynamoDB recalibrado bajo el mantra "elevar requiere
+  // valor incremental dominante". Reverso del análisis previo:
+  //   · Single-table app pattern (Storely as DB owner) — niche real
+  //     (decenas de empresas, no miles). Composable con governed.
+  //   · IoT ingestion read-side — único caso pivote dominante:
+  //     scan/query masiva del bucket de events para enriquecer OT
+  //     `SensorReading` con readings del día. Empresas IoT en GCP/AWS
+  //     stack lo usan como pattern canónico.
+  // Veredicto: solo inbound del getAll pasa el filtro estricto.
+  supportedContracts: ['governed', 'inbound'],
 
   defaultContractPerOperation: {
-    'item:upsert':  'reciprocal', // bi-sync OT ↔ Dynamo table (app-specific DB pattern)
-    'item:get':     'inbound',    // hidrata OT por PK
-    'item:getAll':  'inbound',    // scan/query — IoT ingestion + sync batch
-    'item:delete':  'outbound',   // archivar OT → delete item, fire-and-forget
+    'item:getAll':  'inbound',  // IoT ingestion sync batch — único caso pivote dominante
+    'item:get':     'governed', // hidratar OT individual es niche, composable
+    'item:upsert':  'governed', // single-table app pattern es niche
+    'item:delete':  'governed', // archive de items es niche, governed cubre
   },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {

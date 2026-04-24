@@ -87,14 +87,6 @@ export default function GraphCanvasRightRail({
       />
 
       <RailButton
-        icon="build"
-        title="Build"
-        ariaLabel="Open build panel"
-        onClick={onToggleBuild}
-        active={buildOpen}
-      />
-
-      <RailButton
         icon="data-cloud"
         logoSrc={dataSourceLogoSrc ?? undefined}
         title={

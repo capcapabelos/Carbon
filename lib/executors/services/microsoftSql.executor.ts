@@ -16,7 +16,14 @@ export const microsoftSqlExecutor: ServiceExecutor = {
     ':delete',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    ':executeQuery': 'inbound',
+    ':insert':       'outbound',
+    ':update':       'outbound',
+    ':delete':       'outbound',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
