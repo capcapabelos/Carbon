@@ -26,7 +26,101 @@ export const salesforceExecutor: ServiceExecutor = {
     'trigger:poll',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    // Lead — pilar CRM pre-funnel
+    'lead:create':        'reciprocal',
+    'lead:upsert':        'reciprocal',
+    'lead:update':        'reciprocal',
+    'lead:get':           'inbound',
+    'lead:getAll':        'inbound',
+    'lead:delete':        'outbound',
+    'lead:addNote':       'outbound',
+    'lead:addToCampaign': 'outbound',
+    'lead:getSummary':    'governed',
+
+    // Contact — pilar CRM personas
+    'contact:create':        'reciprocal',
+    'contact:upsert':        'reciprocal',
+    'contact:update':        'reciprocal',
+    'contact:get':           'inbound',
+    'contact:getAll':        'inbound',
+    'contact:delete':        'outbound',
+    'contact:addNote':       'outbound',
+    'contact:addToCampaign': 'outbound',
+    'contact:getSummary':    'governed',
+
+    // Account — pilar CRM orgs (B2B canónico)
+    'account:create':     'reciprocal',
+    'account:upsert':     'reciprocal',
+    'account:update':     'reciprocal',
+    'account:get':        'inbound',
+    'account:getAll':     'inbound',
+    'account:delete':     'outbound',
+    'account:addNote':    'outbound',
+    'account:getSummary': 'governed',
+
+    // Case — pilar servicio/soporte
+    'case:create':     'reciprocal',
+    'case:update':     'reciprocal',
+    'case:get':        'inbound',
+    'case:getAll':     'inbound',
+    'case:delete':     'outbound',
+    'case:addComment': 'outbound',
+    'case:getSummary': 'governed',
+
+    // Opportunity — pilar revenue (amount/stage/probability)
+    'opportunity:create':     'reciprocal',
+    'opportunity:upsert':     'reciprocal',
+    'opportunity:update':     'reciprocal',
+    'opportunity:get':        'inbound',
+    'opportunity:getAll':     'inbound',
+    'opportunity:delete':     'outbound',
+    'opportunity:addNote':    'outbound',
+    'opportunity:getSummary': 'governed',
+
+    // Task — actividades CRM
+    'task:create':     'reciprocal',
+    'task:update':     'reciprocal',
+    'task:get':        'inbound',
+    'task:getAll':     'inbound',
+    'task:delete':     'outbound',
+    'task:getSummary': 'governed',
+
+    // User — owner lookups + directory sync
+    'user:get':    'inbound',
+    'user:getAll': 'inbound',
+
+    // CustomObject — user-defined OTs literales
+    'customObject:create': 'reciprocal',
+    'customObject:upsert': 'reciprocal',
+    'customObject:update': 'reciprocal',
+    'customObject:get':    'inbound',
+    'customObject:getAll': 'inbound',
+    'customObject:delete': 'outbound',
+
+    // Attachment — files niche
+    'attachment:create':     'governed',
+    'attachment:update':     'governed',
+    'attachment:get':        'governed',
+    'attachment:getAll':     'governed',
+    'attachment:delete':     'governed',
+    'attachment:getSummary': 'governed',
+
+    // Document
+    'document:upload': 'governed',
+
+    // Flow — runtime dinámico
+    'flow:getAll': 'governed',
+    'flow:invoke': 'governed',
+
+    // Search — SOQL arbitrario, composable
+    'search:query': 'governed',
+
+    // Trigger — polling sObjects
+    'trigger:poll': 'inbound',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

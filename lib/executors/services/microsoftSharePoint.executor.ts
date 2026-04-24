@@ -17,7 +17,27 @@ export const microsoftSharePointExecutor: ServiceExecutor = {
     'list:get', 'list:getMany',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    // File — storage puro, paralelo OneDrive
+    'file:get':      'governed',
+    'file:getMany':  'governed',
+    'file:download': 'governed',
+    'file:upload':   'governed',
+    'file:delete':   'governed',
+
+    // Item — SharePoint List items SON OT rows (joya del servicio)
+    'item:create':  'reciprocal',
+    'item:update':  'reciprocal',
+    'item:get':     'inbound',
+    'item:getMany': 'inbound',
+    'item:delete':  'outbound',
+
+    // List — schema admin
+    'list:get':     'governed',
+    'list:getMany': 'governed',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

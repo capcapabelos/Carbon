@@ -364,12 +364,33 @@ export default function ConnectorPicker({ onSelect }: ConnectorPickerProps) {
 
   const handleActionClick = useCallback((action: ExtractedAction, app: AppGroup) => {
     setSelectedActionId(action.id);
+
+    // Fase 9 — re-resolve contract at click-time.  The action's cached
+    // contract may have been computed before the /api/executors/contracts
+    // fetch had resolved (empty `serviceContracts` in the initial render),
+    // which caused reconcileContract to skip and return the heuristic
+    // candidate instead of clamping to the service's `supportedContracts`.
+    // Symptom: governed-only services (git, redis, …) showed up as
+    // 'reciprocal' and the wizard failed to skip the mapping step.
+    const sourceName = (app.actionNodes[0]?.name ?? app.name).toLowerCase();
+    const serviceKey = sourceName.includes('.')
+      ? sourceName.split('.').pop()!
+      : sourceName;
+    const supported = serviceContracts[serviceKey];
+    const overrides = serviceDefaults[serviceKey];
+    const freshContract = resolveInitialContract(
+      action.resource,
+      action.operation ?? '',
+      overrides,
+      supported,
+    );
+
     onSelect?.({
       app: { name: app.name, displayName: app.displayName, icon: app.icon },
-      action,
+      action: { ...action, contract: freshContract },
       sourceNodeName: app.actionNodes[0]?.name ?? app.name,
     });
-  }, [onSelect]);
+  }, [onSelect, serviceContracts, serviceDefaults]);
 
   const toggleGroup = useCallback((resource: string) => {
     setExpandedGroups(prev => {

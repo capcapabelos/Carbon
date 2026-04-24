@@ -377,7 +377,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: G
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
-    fetch(`/api/graphs/explorer)}&count=true`)
+    fetch(`/api/graphs/explorer?count=true`)
       .then(r => r.json())
       .then((data: { count?: number }) => {
         if (!cancelled) setExplorerCount(data.count ?? 0);
@@ -397,7 +397,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: G
 
     const fetchRuns = (isFirst: boolean) => {
       if (isFirst) setRunsLoading(true);
-      fetch(`/api/graphs/import)}`)
+      fetch(`/api/graphs/import`)
         .then(r => r.json())
         .then((data: { runs?: ImportRun[]; error?: string }) => {
           if (cancelled) return;

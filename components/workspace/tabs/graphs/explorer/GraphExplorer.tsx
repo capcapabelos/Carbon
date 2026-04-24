@@ -23,7 +23,7 @@ import {
   RelStyleEditor,
 } from '@/components/workspace/tabs/twin/TwinStyleEditor';
 import type { NodeLabelStyle, RelTypeStyle } from '@/components/workspace/tabs/twin/hooks/useTwinGraph';
-import ExplorerSidebar from './ExplorerSidebar';
+import GraphSidebar from '../canvas/GraphSidebar';
 import ExplorerSearch, { type SearchResult, type SchemaLabel, type SchemaEdgeLabel, type PatternResult } from './ExplorerSearch';
 import NodeContextMenu from './NodeContextMenu';
 import NodeInspector, { type SchemaProperty } from './NodeInspector';
@@ -72,6 +72,12 @@ export default function GraphExplorer({ userId, onBack }: Props) {
   const nvlRef = useRef<NVLClass | null>(null);
   const [colorSidebarOpen, setColorSidebarOpen] = useState(true);
   const [configSidebarOpen, setConfigSidebarOpen] = useState(false);
+
+  // GraphSidebar controls — kept as local state. Wiring into the NVL
+  // layout is deferred; toggles here just drive the panel UI for now.
+  const [clickToAdd, setClickToAdd] = useState(false);
+  const [onionEnabled, setOnionEnabled] = useState(false);
+  const [minLayer, setMinLayer] = useState(0);
 
   // Schema — loaded on mount for the faceted search
   const [schemaLabels, setSchemaLabels] = useState<SchemaLabel[]>([]);
@@ -159,7 +165,7 @@ export default function GraphExplorer({ userId, onBack }: Props) {
     let cancelled = false;
 
     // Load schema
-    fetch(`/api/graphs/explorer)}&view=schema`)
+    fetch(`/api/graphs/explorer?view=schema`)
       .then((r) => r.json())
       .then((data: { schema?: { nodeLabels: any[]; edgeLabels: any[] } }) => {
         if (cancelled || !data.schema) return;
@@ -188,7 +194,7 @@ export default function GraphExplorer({ userId, onBack }: Props) {
       .catch(() => {});
 
     // Hydrate saved canvas
-    fetch(`/api/graphs/explorer/config)}`)
+    fetch(`/api/graphs/explorer/config`)
       .then((r) => r.json())
       .then((data) => {
         if (cancelled) return;
@@ -297,7 +303,7 @@ export default function GraphExplorer({ userId, onBack }: Props) {
       setExpanding(nodeId);
       try {
         const res = await fetch(
-          `/api/graphs/explorer/expand)}&nodeId=${encodeURIComponent(nodeId)}&label=${encodeURIComponent(label)}&datasetId=${encodeURIComponent(datasetId)}&properties=${encodeURIComponent(JSON.stringify(properties))}`,
+          `/api/graphs/explorer/expand?nodeId=${encodeURIComponent(nodeId)}&label=${encodeURIComponent(label)}&datasetId=${encodeURIComponent(datasetId)}&properties=${encodeURIComponent(JSON.stringify(properties))}`,
         );
         const data = await res.json();
 
@@ -638,14 +644,6 @@ export default function GraphExplorer({ userId, onBack }: Props) {
         <span className={styles.topNavStats}>
           {canvasNodes.size} nodes · {canvasEdges.size} edges
         </span>
-        <button
-          type="button"
-          className={`${styles.buildBtn} ${configSidebarOpen ? styles.buildBtnActive : ''}`}
-          onClick={() => setConfigSidebarOpen((o) => !o)}
-          title="Settings"
-        >
-          {renderIconByName('build', 16, 'currentColor')}
-        </button>
       </div>
 
       {/* ── Canvas ── */}
@@ -694,19 +692,55 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           )}
         </div>
 
-        {/* Color sidebar toggle */}
-        {!colorSidebarOpen && canvasNodes.size > 0 && (
-          <button
-            type="button"
-            className={styles.sidebarToggle}
-            onClick={() => setColorSidebarOpen(true)}
-            title="Open style sidebar"
-          >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-              <path d="M10 3l-5 5 5 5" />
-            </svg>
-          </button>
-        )}
+        {/* Floating toolbar (top-right). Shifts left when either
+            right-edge sidebar opens so the buttons stay visible. */}
+        {(() => {
+          const anySidebarOpen =
+            configSidebarOpen || (colorSidebarOpen && canvasNodes.size > 0);
+          const closeBoth = () => {
+            setColorSidebarOpen(false);
+            setConfigSidebarOpen(false);
+          };
+          return (
+            <div
+              className={`${styles.canvasTopRight} ${
+                anySidebarOpen ? styles.canvasTopRightShifted : ''
+              }`}
+            >
+              <button
+                type="button"
+                className={styles.sidebarToggle}
+                onClick={() => setColorSidebarOpen((o) => !o)}
+                title={colorSidebarOpen ? 'Close style sidebar' : 'Open style sidebar'}
+                aria-label="Toggle style sidebar"
+                aria-pressed={colorSidebarOpen}
+              >
+                {renderIconByName('select', 16, 'currentColor')}
+              </button>
+
+              <button
+                type="button"
+                className={`${styles.configToggle} ${configSidebarOpen ? styles.configToggleActive : ''}`}
+                onClick={() => setConfigSidebarOpen((o) => !o)}
+                title="Configuration"
+                aria-label="Toggle configuration panel"
+              >
+                {renderIconByName('build', 16, 'currentColor')}
+              </button>
+
+              <button
+                type="button"
+                className={styles.sidebarToggle}
+                onClick={closeBoth}
+                disabled={!anySidebarOpen}
+                title={anySidebarOpen ? 'Close panel' : 'No panel open'}
+                aria-label="Close open sidebar(s)"
+              >
+                {renderIconByName('double-chevron-right', 16, 'currentColor')}
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Expanding indicator */}
         {expanding && (
@@ -718,11 +752,6 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           <div className={styles.colorSidebar}>
             <div className={styles.colorSidebarHeader}>
               <span className={styles.colorSidebarTitle}>Styles</span>
-              <button type="button" className={styles.colorSidebarClose} onClick={() => setColorSidebarOpen(false)}>
-                <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                  <path d="M2 2l10 10M12 2L2 12" />
-                </svg>
-              </button>
             </div>
             <div className={styles.colorSidebarContent}>
               <div className={styles.colorSidebarSection}>
@@ -797,10 +826,22 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           />
         )}
 
-        {/* ── Config sidebar ── */}
-        {configSidebarOpen && (
-          <ExplorerSidebar onClose={() => setConfigSidebarOpen(false)} />
-        )}
+        {/* ── Config sidebar (shared with canvas) ── */}
+        <GraphSidebar
+          open={configSidebarOpen}
+          onClose={() => setConfigSidebarOpen(false)}
+          clickToAdd={clickToAdd}
+          onToggleClickToAdd={() => setClickToAdd((v) => !v)}
+          onionEnabled={onionEnabled}
+          onToggleOnion={() => setOnionEnabled((v) => !v)}
+          minLayer={minLayer}
+          maxLayer={0}
+          onMinLayerChange={setMinLayer}
+          onExpandAll={() => {
+            try { nvlRef.current?.fit(Array.from(canvasNodes.keys())); } catch {}
+          }}
+          nodeCount={canvasNodes.size}
+        />
       </div>
 
       {/* ── Node context menu ── */}

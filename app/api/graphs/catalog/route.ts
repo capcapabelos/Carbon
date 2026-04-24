@@ -238,6 +238,7 @@ export async function POST(request: NextRequest) {
     const catalog = await compileSchema(
       graph.id,
       userId,
+      workspaceId,
       extraction,
       validation.diagnostics,
     );

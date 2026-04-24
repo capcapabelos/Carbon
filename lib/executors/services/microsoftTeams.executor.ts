@@ -22,7 +22,13 @@ export const microsoftTeamsExecutor: ServiceExecutor = {
     'trigger:webhook',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'outbound'],
+
+  defaultContractPerOperation: {
+    // Messages — workflow alerts/DMs driven by OT data
+    'channelMessage:create': 'outbound',
+    'chatMessage:create':    'outbound',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

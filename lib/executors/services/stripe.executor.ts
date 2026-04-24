@@ -23,7 +23,45 @@ export const stripeExecutor: ServiceExecutor = {
     'token:create',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    // Balance — cash position
+    'balance:get': 'inbound',
+
+    // Charge — payment events (factual money movement)
+    'charge:create': 'reciprocal',
+    'charge:update': 'reciprocal',
+    'charge:get':    'inbound',
+    'charge:getAll': 'inbound',
+
+    // Coupon — promotional tracking
+    'coupon:create': 'reciprocal',
+    'coupon:getAll': 'inbound',
+
+    // Customer — canonical billing entity
+    'customer:create': 'reciprocal',
+    'customer:update': 'reciprocal',
+    'customer:get':    'inbound',
+    'customer:getAll': 'inbound',
+    'customer:delete': 'outbound',
+
+    // CustomerCard — payment method ops (security-sensitive)
+    'customerCard:add':    'outbound',
+    'customerCard:get':    'governed',
+    'customerCard:remove': 'outbound',
+
+    // MeterEvent — usage-based billing event
+    'meterEvent:create': 'outbound',
+
+    // Source — legacy payment method
+    'source:create': 'outbound',
+    'source:delete': 'outbound',
+    'source:get':    'governed',
+
+    // Token — card tokenization (security-sensitive)
+    'token:create': 'outbound',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

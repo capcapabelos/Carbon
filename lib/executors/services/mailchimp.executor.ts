@@ -17,7 +17,34 @@ export const mailchimpExecutor: ServiceExecutor = {
     'trigger:webhook',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'outbound'],
+
+  defaultContractPerOperation: {
+    // Member writes — OT Contact canónico dicta el sync
+    'member:create': 'outbound',
+    'member:update': 'outbound',
+    'member:delete': 'outbound',
+
+    // MemberTag — tagging desde OT
+    'memberTag:create': 'outbound',
+    'memberTag:delete': 'outbound',
+
+    // Campaign actions — side-effects puros
+    'campaign:send':      'outbound',
+    'campaign:replicate': 'outbound',
+    'campaign:resend':    'outbound',
+    'campaign:delete':    'outbound',
+
+    // Reads — dashboards niche, composable si aparece
+    'member:get':       'governed',
+    'member:getAll':    'governed',
+    'campaign:get':     'governed',
+    'campaign:getAll':  'governed',
+    'listGroup:getAll': 'governed',
+
+    // Trigger
+    'trigger:webhook': 'governed',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

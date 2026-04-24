@@ -108,32 +108,6 @@
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
 }
 
-.buildBtn {
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
-  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
-  background: transparent;
-  color: var(--ws-text-tertiary, #8a8a92);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition: background 0.12s, color 0.12s, border-color 0.12s;
-}
-
-.buildBtn:hover {
-  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
-  color: var(--ws-text, #e6e6e8);
-}
-
-.buildBtnActive {
-  background: rgba(45, 114, 210, 0.12);
-  border-color: rgba(45, 114, 210, 0.3);
-  color: #2d72d2;
-}
-
 /* ── Canvas area ── */
 
 .canvasWrap {
@@ -168,7 +142,7 @@
   top: 0;
   right: 0;
   bottom: 0;
-  width: 240px;
+  width: 420px;
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--ws-border, rgba(255, 255, 255, 0.06));
@@ -332,12 +306,25 @@
   background: rgba(255, 255, 255, 0.07);
 }
 
-/* ── Sidebar toggle ── */
+/* ── Canvas floating toolbar (top-right) ──
+ * Slides left when any right-edge sidebar opens so the buttons stay
+ * visible. Both sidebars are 420px wide → single shift class.
+ */
 
-.sidebarToggle {
+.canvasTopRight {
   position: absolute;
   top: 12px;
   right: 12px;
+  display: flex;
+  gap: 8px;
+  z-index: 14;
+  transition: right 0.22s ease;
+}
+
+.canvasTopRightShifted { right: 432px; }
+
+.sidebarToggle,
+.configToggle {
   width: 32px;
   height: 32px;
   border-radius: 6px;
@@ -348,11 +335,17 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 14;
-  transition: background 0.12s, color 0.12s;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
 
-.sidebarToggle:hover {
+.sidebarToggle:hover,
+.configToggle:hover {
   background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
   color: var(--ws-text, #e6e6e8);
+}
+
+.configToggleActive {
+  background: rgba(45, 114, 210, 0.12);
+  border-color: rgba(45, 114, 210, 0.3);
+  color: #2d72d2;
 }

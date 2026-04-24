@@ -36,6 +36,9 @@ import {
   deriveContractFromOperation,
 } from '@/lib/executors/actiontype/contract';
 import type { Contract } from '@/lib/executors/actiontype/types';
+// Fase 9 — Mapping Canvas (graph-based mapping surface)
+import MappingCanvas from '../mapping-canvas/MappingCanvas';
+import type { MappingCanvasValue, MappingNode, MappingEdge } from '../mapping-canvas/types';
 
 // ============================================================================
 // TYPES
@@ -382,165 +385,136 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
   const needsIdentity = actionTemplate.direction === 'read' || actionTemplate.direction === 'readwrite';
   const identityAnchor = findIdentityAnchor(value.rows as any, pkColumn);
 
+  // ── Fase 9 — Canvas value built from persisted state, or seeded with
+  // an ot-slot artifact carrying the current objectType (if any).  This
+  // keeps the OT anchor always present on the canvas; the user picks
+  // the OT by clicking the cube and using the inspector picker.
+  //
+  // The seed and any legacy-shaped persisted nodes are normalised so
+  // the shared N8nNodeRenderer can render them without crashing on
+  // missing fields (nodeName, parameters, render, inputs/outputs).
+  const canvasValue: MappingCanvasValue = (() => {
+    const buildOtSlot = (ot: ConnectorMappingValue['objectType']): MappingNode => ({
+      id:       'ot-slot:root',
+      type:     'ot-slot',
+      position: { x: 200, y: 160 },
+      data: {
+        kind:       'ot-slot',
+        selectedOt: ot ?? null,
+        label:       ot?.name ?? 'Object Type',
+        description: 'Pick an Object Type from your workspace',
+        nodeName:    'actiontype.objecttype-slot',
+        parameters:  { icon: ot?.icon ?? 'cube', color: ot?.color ?? '#8b949e' },
+        inputs:      [{ type: 'main', index: 0 }],
+        outputs:     [{ type: 'main', index: 0 }],
+        render:      { type: 'default', options: {} },
+        validationState: 'idle',
+      } as any,
+    });
+
+    const normalise = (node: any): MappingNode => {
+      // Legacy persisted ot-slot nodes (pre-Fase 9 N8n migration) lack
+      // the renderer fields.  Backfill from the domain selectedOt.
+      if (node?.data?.kind === 'ot-slot' && !node.data.nodeName) {
+        const ot = node.data.selectedOt ?? null;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            label:       ot?.name ?? node.data.label ?? 'Object Type',
+            description: node.data.description ?? 'Pick an Object Type from your workspace',
+            nodeName:    'actiontype.objecttype-slot',
+            parameters:  { icon: ot?.icon ?? 'cube', color: ot?.color ?? '#8b949e' },
+            inputs:      node.data.inputs  ?? [{ type: 'main', index: 0 }],
+            outputs:     node.data.outputs ?? [{ type: 'main', index: 0 }],
+            render:      node.data.render  ?? { type: 'default', options: {} },
+            validationState: node.data.validationState ?? 'idle',
+          },
+        };
+      }
+      return node as MappingNode;
+    };
+
+    if (value.canvas && value.canvas.nodes.length > 0) {
+      return {
+        service, resource, operation,
+        nodes: value.canvas.nodes.map(normalise),
+        edges: value.canvas.edges as unknown as MappingEdge[],
+      };
+    }
+    return {
+      service, resource, operation,
+      nodes: [buildOtSlot(value.objectType)],
+      edges: [],
+    };
+  })();
+
+  // ── Canvas → ConnectorMappingValue bridge
+  //   · Persist the canvas graph under `value.canvas`
+  //   · Keep `value.objectType` in sync by extracting the ot-slot's
+  //     selectedOt (so downstream wizard steps keep working without
+  //     migration).
+  const handleCanvasChange = (next: MappingCanvasValue) => {
+    const otSlotNode = next.nodes.find(
+      (n) => (n.data as any)?.kind === 'ot-slot',
+    );
+    const selectedOt = otSlotNode
+      ? ((otSlotNode.data as any).selectedOt ?? null)
+      : null;
+
+    onChange({
+      ...value,
+      objectType: selectedOt,
+      canvas: {
+        nodes: next.nodes.map((n) => ({
+          id:       n.id,
+          type:     n.type,
+          position: n.position,
+          data:     n.data as unknown as Record<string, unknown>,
+        })),
+        edges: next.edges.map((e) => ({
+          id:           e.id,
+          source:       e.source,
+          target:       e.target,
+          sourceHandle: e.sourceHandle ?? null,
+          targetHandle: e.targetHandle ?? null,
+          data:         (e.data as unknown) as Record<string, unknown> | undefined,
+        })),
+      },
+    });
+  };
+
   return (
-    <div>
-      {/* ── Action summary header ── */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
-        background: 'var(--ws-bg-subtle, #fafbfc)', borderRadius: 8,
-        border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', marginBottom: 12 }}>
-        <ServiceIcon serviceName={service} size={22} />
-        <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #24292f)' }}>
-            {app.displayName} — {actionTemplate.displayName}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)', marginTop: 1 }}>
-            {actionTemplate.description}
-          </div>
-        </div>
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      height: '100%',
+      minHeight: 0,
+    }}>
+      {/* Fase 9 — the canvas IS the step 2 surface: toolbar (action +
+          contract chip) + palette + canvas + inspector, no external
+          framing. */}
+      <div style={{
+        flex: 1,
+        minHeight: 0,
+        border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
+        borderRadius: 8,
+        overflow: 'hidden',
+        background: 'var(--ws-bg-elevated, #ffffff)',
+      }}>
+        <MappingCanvas
+          service={service}
+          resource={resource}
+          operation={operation}
+          serviceDisplayName={app.displayName}
+          actionDisplayName={actionTemplate.displayName}
+          actionDescription={actionTemplate.description}
+          contract={contract}
+          onRequestContractChange={() => setDrawerOpen(true)}
+          value={canvasValue}
+          onChange={handleCanvasChange}
+        />
       </div>
-
-      {/* ── Fase 8.5.c — contract mode header (reemplaza el WRITE/READ badge) ── */}
-      <ContractModeHeader
-        contract={contract}
-        serviceDisplayName={app.displayName}
-        objectTypeName={value.objectType?.name ?? null}
-        onChangeRequest={() => setDrawerOpen(true)}
-      />
-
-      {/* ── Object Type selector ── */}
-      {/* Fase 8.5.c — en contracts stepped el OT es opcional (solo audit). */}
-      <div className={s.sectionLabel}>
-        {behavior.requiresOt ? 'Backing Object Type' : 'Audit object type (optional)'}
-      </div>
-      <ObjectTypeSelector value={selectedOt} onChange={handleOtChange} />
-
-      {/* ════════════════════════════════════════════════════════
-          Input mapping (OT → External) — hidden when the action
-          semantically does not accept inputs AND has no pre-existing
-          input rows (common sense: no blue "Add" button where it
-          wouldn't apply).
-
-          Fase 8.5.c — además gateado por el contract:
-          inbound (service → OT) nunca tiene input mapping.
-          ════════════════════════════════════════════════════════ */}
-      {behavior.requiresInputMapping && (allowedDirs.input || dataInputRows.length > 0) && (
-      <>
-      <div className={s.sectionLabel} style={{ marginTop: 20 }}>
-        Input mapping
-        <span style={{ fontWeight: 400, color: 'var(--ws-text-tertiary, #8b949e)', marginLeft: 6, fontSize: 11 }}>
-          OT properties → {app.displayName} columns
-        </span>
-      </div>
-      {dataInputRows.length > 0 ? (
-        <div style={{ border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', borderRadius: 8, overflow: 'hidden' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 36px 1fr 28px', padding: '8px 6px 8px 14px',
-            fontSize: 11, fontWeight: 600, color: 'var(--ws-text-tertiary, #8b949e)',
-            letterSpacing: '0.05em', borderBottom: '1px solid var(--ws-border, rgba(0,0,0,0.06))',
-            background: 'var(--ws-bg-subtle, #fafbfc)' }}>
-            <span>EXTERNAL FIELD</span>
-            <span />
-            <span>ONTOLOGY SOURCE</span>
-            <span />
-          </div>
-          {dataInputRows.map(row => (
-            <MappingRowView
-              key={row.id}
-              row={row}
-              isActive={activeRowId === row.id}
-              hasOt={!!value.objectType}
-              properties={properties}
-              onOpenMenu={(rect) => openMenu(row.id, rect)}
-              onRemove={() => removeRow(row.id)}
-              onStaticChange={(v) => applyMapping(row.id, { strategy: 'static', value: v })}
-            />
-          ))}
-        </div>
-      ) : (
-        <div style={{ padding: '16px', border: '1px dashed var(--ws-border, rgba(0,0,0,0.12))',
-          borderRadius: 8, textAlign: 'center', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}>
-          Add fields to send data to the external service
-        </div>
-      )}
-      <FieldToolbar
-        direction="input"
-        canAdd={allowedDirs.input && remainingSlots > 0}
-        allowedTypes={allowedTypes}
-        addingField={addingField}
-        setAddingField={setAddingField}
-        newFieldName={newFieldName}
-        setNewFieldName={setNewFieldName}
-        newFieldType={newFieldType}
-        setNewFieldType={setNewFieldType}
-        onAdd={addCustomField}
-        restoreFields={restoreRemovedFields.filter(f => f.direction === 'input' || f.direction === 'bidirectional')}
-        onRestore={restoreField}
-      />
-      </>
-      )}
-
-      {/* ════════════════════════════════════════════════════════
-          Output mapping (External → OT) — hidden when the action
-          semantically does not produce outputs AND has no pre-existing
-          output rows.
-
-          Fase 8.5.c — gateado también por contract:
-          outbound (OT → service) y stepped no tienen output mapping.
-          ════════════════════════════════════════════════════════ */}
-      {behavior.requiresOutputMapping && (allowedDirs.output || dataOutputRows.length > 0) && (
-      <>
-      <div className={s.sectionLabel} style={{ marginTop: 20 }}>
-        Output mapping
-        <span style={{ fontWeight: 400, color: 'var(--ws-text-tertiary, #8b949e)', marginLeft: 6, fontSize: 11 }}>
-          {app.displayName} response → OT properties
-        </span>
-      </div>
-
-      {dataOutputRows.length > 0 ? (
-        <div style={{ border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', borderRadius: 8, overflow: 'hidden' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 36px 1fr 28px', padding: '8px 6px 8px 14px',
-            fontSize: 11, fontWeight: 600, color: 'var(--ws-text-tertiary, #8b949e)',
-            letterSpacing: '0.05em', borderBottom: '1px solid var(--ws-border, rgba(0,0,0,0.06))',
-            background: 'var(--ws-bg-subtle, #fafbfc)' }}>
-            <span>EXTERNAL FIELD</span>
-            <span />
-            <span>ONTOLOGY TARGET</span>
-            <span />
-          </div>
-          {dataOutputRows.map(row => (
-            <MappingRowView
-              key={row.id}
-              row={row}
-              isActive={activeRowId === row.id}
-              hasOt={!!value.objectType}
-              properties={properties}
-              onOpenMenu={(rect) => openMenu(row.id, rect)}
-              onRemove={() => removeRow(row.id)}
-              onStaticChange={(v) => applyMapping(row.id, { strategy: 'static', value: v })}
-            />
-          ))}
-        </div>
-      ) : (
-        <div style={{ padding: '16px', border: '1px dashed var(--ws-border, rgba(0,0,0,0.12))',
-          borderRadius: 8, textAlign: 'center', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}>
-          Add fields to capture data from the response
-        </div>
-      )}
-      <FieldToolbar
-        direction="output"
-        canAdd={allowedDirs.output && remainingSlots > 0}
-        allowedTypes={allowedTypes}
-        addingField={addingField}
-        setAddingField={setAddingField}
-        newFieldName={newFieldName}
-        setNewFieldName={setNewFieldName}
-        newFieldType={newFieldType}
-        setNewFieldType={setNewFieldType}
-        onAdd={addCustomField}
-        restoreFields={restoreRemovedFields.filter(f => f.direction === 'output' || f.direction === 'bidirectional')}
-        onRestore={restoreField}
-      />
-      </>
-      )}
 
       {/* ── Portal: mapping dropdown ── */}
       {activeRowId && menuStrategy && menuPos && typeof document !== 'undefined' && (() => {

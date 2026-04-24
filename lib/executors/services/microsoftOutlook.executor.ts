@@ -24,7 +24,28 @@ export const microsoftOutlookExecutor: ServiceExecutor = {
     'trigger:messageReceived',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'outbound'],
+
+  defaultContractPerOperation: {
+    // Message — email actions driven by OT workflows
+    'message:send':   'outbound',
+    'message:reply':  'outbound',
+    'message:move':   'outbound',
+    'message:update': 'outbound',
+
+    // Draft — OT → draft for review → send
+    'draft:create':   'outbound',
+    'draft:send':     'outbound',
+    'draft:update':   'outbound',
+
+    // Calendar Event — OT-triggered meeting lifecycle
+    'calendarEvent:create': 'outbound',
+    'calendarEvent:update': 'outbound',
+    'calendarEvent:delete': 'outbound',
+
+    // Attachment write
+    'messageAttachment:add': 'outbound',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

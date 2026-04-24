@@ -1,0 +1,150 @@
+/* ═════════════════════════════════════════════════════════════════
+   PalettePanel.module.css
+   ═════════════════════════════════════════════════════════════════ */
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+
+/* ── Header ──────────────────────────────────────────── */
+
+.paletteHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--ws-border, rgba(0, 0, 0, 0.06));
+  position: sticky;
+  top: 0;
+  background: var(--ws-bg-subtle, #fafbfc);
+  z-index: 1;
+}
+
+.paletteTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-text, #24292f);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.paletteHint {
+  font-size: 10.5px;
+  color: var(--ws-text-tertiary, #8b949e);
+  font-style: italic;
+}
+
+/* ── Groups ──────────────────────────────────────────── */
+
+.group {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 10px 14px;
+  border-bottom: 1px solid var(--ws-border, rgba(0, 0, 0, 0.06));
+}
+
+.group:last-child {
+  border-bottom: none;
+}
+
+.groupHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px 8px;
+}
+
+.groupLabel {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary, #8b949e);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.groupEmpty {
+  padding: 8px 10px;
+  font-size: 11.5px;
+  color: var(--ws-text-quaternary, #a0a8b0);
+  font-style: italic;
+  line-height: 1.4;
+  background: var(--ws-bg, #ffffff);
+  border: 1px dashed var(--ws-border, rgba(0, 0, 0, 0.1));
+  border-radius: 6px;
+}
+
+/* ── Items (draggable) ──────────────────────────────── */
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 9px 10px;
+  margin-bottom: 2px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ws-text, #24292f);
+  text-align: left;
+  cursor: grab;
+  font-family: inherit;
+  transition: all 0.1s ease;
+}
+
+.item:hover {
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.04));
+  border-color: var(--ws-border, rgba(0, 0, 0, 0.08));
+}
+
+.item:active {
+  cursor: grabbing;
+}
+
+.itemLabel {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.itemDescription {
+  font-size: 10.5px;
+  color: var(--ws-text-tertiary, #8b949e);
+  line-height: 1.3;
+}
+
+/* Kind accent stripes — visual coherence with placeholder nodes */
+
+.item[data-kind='transform'] {
+  border-left: 2px solid rgba(184, 110, 0, 0.35);
+}
+
+.item[data-kind='transform']:hover {
+  border-left-color: #b86e00;
+}
+
+.item[data-kind='policy'] {
+  border-left: 2px solid rgba(130, 80, 223, 0.35);
+}
+
+.item[data-kind='policy']:hover {
+  border-left-color: #8250df;
+}
+
+.item[data-kind='ot-field'] {
+  border-left: 2px solid rgba(45, 114, 210, 0.35);
+}
+
+.item[data-kind='ot-field']:hover {
+  border-left-color: #2d72d2;
+}
+
+.item[data-kind='service-field'] {
+  border-left: 2px solid rgba(35, 133, 81, 0.35);
+}
+
+.item[data-kind='service-field']:hover {
+  border-left-color: #238551;
+}

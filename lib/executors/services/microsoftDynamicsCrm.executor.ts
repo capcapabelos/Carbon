@@ -17,7 +17,15 @@ export const microsoftDynamicsCrmExecutor: ServiceExecutor = {
     'account:update',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    'account:create': 'reciprocal',
+    'account:update': 'reciprocal',
+    'account:get':    'inbound',
+    'account:getAll': 'inbound',
+    'account:delete': 'outbound',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

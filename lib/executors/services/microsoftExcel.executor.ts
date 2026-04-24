@@ -33,7 +33,31 @@ export const microsoftExcelExecutor: ServiceExecutor = {
     'table:lookup',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    // Worksheet — ranges crudas
+    'worksheet:append':   'outbound',
+    'worksheet:update':   'outbound',
+    'worksheet:upsert':   'reciprocal',
+    'worksheet:clear':    'outbound',
+    'worksheet:delete':   'outbound',
+    'worksheet:readRows': 'inbound',
+    'worksheet:getAll':   'governed',
+
+    // Table — Excel Tables son OT-shaped por naturaleza
+    'table:addRow':         'outbound',
+    'table:deleteRow':      'outbound',
+    'table:getRows':        'inbound',
+    'table:lookup':         'inbound',
+    'table:getColumns':     'governed',
+    'table:getAll':         'governed',
+    'table:convertToRange': 'governed',
+
+    // Workbook — admin
+    'workbook:addWorksheet': 'governed',
+    'workbook:getAll':       'governed',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

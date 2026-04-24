@@ -17,7 +17,33 @@ export const woocommerceExecutor: ServiceExecutor = {
     'trigger:webhook',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    // Customer — ecommerce customer canónico
+    'customer:create': 'reciprocal',
+    'customer:update': 'reciprocal',
+    'customer:get':    'inbound',
+    'customer:getAll': 'inbound',
+    'customer:delete': 'outbound',
+
+    // Product — catalog canónico
+    'product:create': 'reciprocal',
+    'product:update': 'reciprocal',
+    'product:get':    'inbound',
+    'product:getAll': 'inbound',
+    'product:delete': 'outbound',
+
+    // Order — transaction pilar
+    'order:create': 'reciprocal',
+    'order:update': 'reciprocal',
+    'order:get':    'inbound',
+    'order:getAll': 'inbound',
+    'order:delete': 'outbound',
+
+    // Trigger
+    'trigger:webhook': 'governed',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

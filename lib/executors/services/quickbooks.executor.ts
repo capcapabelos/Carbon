@@ -23,7 +23,71 @@ export const quickbooksExecutor: ServiceExecutor = {
     'vendor:create', 'vendor:get', 'vendor:getAll', 'vendor:update',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
+
+  defaultContractPerOperation: {
+    // Bill — accounts payable
+    'bill:create': 'reciprocal',
+    'bill:update': 'reciprocal',
+    'bill:get':    'inbound',
+    'bill:getAll': 'inbound',
+    'bill:delete': 'outbound',
+
+    // Customer — canonical accounting view
+    'customer:create': 'reciprocal',
+    'customer:update': 'reciprocal',
+    'customer:get':    'inbound',
+    'customer:getAll': 'inbound',
+
+    // Employee — payroll
+    'employee:create': 'reciprocal',
+    'employee:update': 'reciprocal',
+    'employee:get':    'inbound',
+    'employee:getAll': 'inbound',
+
+    // Estimate — quotes
+    'estimate:create': 'reciprocal',
+    'estimate:update': 'reciprocal',
+    'estimate:get':    'inbound',
+    'estimate:getAll': 'inbound',
+    'estimate:delete': 'outbound',
+    'estimate:send':   'outbound',
+
+    // Invoice — core revenue (pilar financiero)
+    'invoice:create': 'reciprocal',
+    'invoice:update': 'reciprocal',
+    'invoice:get':    'inbound',
+    'invoice:getAll': 'inbound',
+    'invoice:delete': 'outbound',
+    'invoice:send':   'outbound',
+    'invoice:void':   'outbound',
+
+    // Item — catalog (read-only)
+    'item:get':    'inbound',
+    'item:getAll': 'inbound',
+
+    // Payment — cash in
+    'payment:create': 'reciprocal',
+    'payment:update': 'reciprocal',
+    'payment:get':    'inbound',
+    'payment:getAll': 'inbound',
+    'payment:delete': 'outbound',
+    'payment:send':   'outbound',
+    'payment:void':   'outbound',
+
+    // Purchase — AP detail (read-only)
+    'purchase:get':    'inbound',
+    'purchase:getAll': 'inbound',
+
+    // Transaction — general ledger reports
+    'transaction:getReport': 'inbound',
+
+    // Vendor — AP supplier
+    'vendor:create': 'reciprocal',
+    'vendor:update': 'reciprocal',
+    'vendor:get':    'inbound',
+    'vendor:getAll': 'inbound',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

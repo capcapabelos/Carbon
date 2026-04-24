@@ -18,7 +18,16 @@ export const whatsappExecutor: ServiceExecutor = {
     'trigger:webhook',
   ],
 
-  supportedContracts: ['governed'], // Fase 8.7 — baseline governed-only; elevar con caso de uso real
+  supportedContracts: ['governed', 'outbound'],
+
+  defaultContractPerOperation: {
+    // Message sends — customer communication impulsada por OT
+    'message:send':         'outbound',
+    'message:sendTemplate': 'outbound',
+
+    // Media upload — parte del send pipeline
+    'media:mediaUpload': 'outbound',
+  },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

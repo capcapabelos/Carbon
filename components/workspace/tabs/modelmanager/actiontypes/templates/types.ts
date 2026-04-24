@@ -125,4 +125,24 @@ export interface ConnectorMappingValue {
    *  `governed` (8.7) skips the mapping step entirely. Optional for
    *  back-compat with pre-migration drafts. */
   contract?: 'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed';
+  /** Fase 9 — Mapping Canvas graph. Node+edge config (artifacts,
+   *  transforms, policies) that becomes the primary mapping surface.
+   *  Shape mirrors ReactFlow's Node/Edge.  Optional for back-compat:
+   *  legacy drafts may have only `rows`. */
+  canvas?: {
+    nodes: Array<{
+      id: string;
+      type?: string;
+      position: { x: number; y: number };
+      data: Record<string, unknown>;
+    }>;
+    edges: Array<{
+      id: string;
+      source: string;
+      target: string;
+      sourceHandle?: string | null;
+      targetHandle?: string | null;
+      data?: Record<string, unknown>;
+    }>;
+  };
 }

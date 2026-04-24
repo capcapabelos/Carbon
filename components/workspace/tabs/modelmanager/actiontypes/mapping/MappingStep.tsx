@@ -39,16 +39,39 @@ export default function MappingStep({
 
   const connectorSel = step1.connectorSelection;
 
+  // Fase 9 — connector variant fills the available height so the
+  // mapping canvas can breathe.  Other variants keep the original
+  // block-flow layout.
+  if (isConnector && connectorSel) {
+    return (
+      <div style={{
+        flex: 1,
+        minHeight: 0,
+        display: 'flex',
+        flexDirection: 'column',
+      }}>
+        <div className={wz.wizStepLabel}>STEP 2</div>
+        <h2 className={wz.wizStepTitle}>Map connector fields</h2>
+        <p className={wz.wizStepDesc}>
+          Connect {connectorSel.app.displayName} fields to your ontology properties
+        </p>
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          <ConnectorMapping
+            connectorSelection={connectorSel}
+            value={connectorValue}
+            onChange={onChangeConnector}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div>
       <div className={wz.wizStepLabel}>STEP 2</div>
-      <h2 className={wz.wizStepTitle}>
-        {isConnector ? 'Map connector fields' : 'Map action parameters'}
-      </h2>
+      <h2 className={wz.wizStepTitle}>Map action parameters</h2>
       <p className={wz.wizStepDesc}>
-        {isConnector
-          ? `Connect ${connectorSel?.app.displayName} fields to your ontology properties`
-          : 'Map the action parameters that will be used as inputs to this action'}
+        Map the action parameters that will be used as inputs to this action
       </p>
 
       {isCreateObject ? (
@@ -57,12 +80,6 @@ export default function MappingStep({
         <ModifyObjectMapping value={modifyObjectValue} onChange={onChangeModifyObject} />
       ) : isModifyOrCreate ? (
         <ModifyObjectMapping value={modifyObjectValue} onChange={onChangeModifyObject} upsertHeader />
-      ) : isConnector && connectorSel ? (
-        <ConnectorMapping
-          connectorSelection={connectorSel}
-          value={connectorValue}
-          onChange={onChangeConnector}
-        />
       ) : (
         <div className={s.otEmpty} style={{ padding: '40px 0' }}>
           Mapping for this action variant isn&apos;t available yet.
